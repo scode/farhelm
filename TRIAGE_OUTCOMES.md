@@ -12640,28 +12640,6 @@
   Farhelm'. Alternative: a separate download step in the plan. About 50 lines, tests included.
 - Execution: planned in `plans/queue/host-updates-land-safely.md`
 
-## last-host-checks-precede-release-download.md
-
-- Outcome: `fix code`
-- Assessment: You confirm a host setup, and Farhelm checks the host and then spends minutes downloading. Meanwhile
-  someone installs a newer Farhelm, or the Farhelm app, on that host. Farhelm doesn't look again and installs over it.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. revalidate
-  (crates/farhelm-helm/src/provisioning/service.rs:3255) makes the final owner, identity, version and Mac app checks.
-  execute_actions then waits for prepare_payloads (3852), which may download, and no later step repeats the checks.
-  R-CAMDZ (final check before writing to the Mac) is met literally. No data loss was established: an older supervisor
-  refuses a newer database (R-DKVDX). Not verified: The consequences come from the rules and source; nothing was run.
-  Bucket: `other`. `other` is right: it needs an outside change during the download, and no loss was shown.
-- Decision: One question settled 26 findings: "Should adding, updating, removing and resuming a host work from the
-  host's real state, and never leave you stuck?" The maintainer chose "Fix all, and let a container host's address
-  change" on 2026-12-24: Includes a clearly worded “Forget this host” for a machine that is gone, which also drops
-  Farhelm's record of the containers and images there. If the machine only got a new address, you can enter it, and
-  Farhelm accepts it once it has confirmed the same machine and account. Nobody has worked out the size of that last
-  part. For this finding that means `fix code`.
-- Completion criteria: Download the files before the final sign-in and checks. The same change fixes
-  release-download-outlasts-ssh-sign-in.md. About 60 lines, tests included. Doing the download first covers both. (With
-  `release-download-outlasts-ssh-sign-in.md`.)
-- Execution: planned in `plans/queue/host-updates-land-safely.md`
-
 ## unreadable-cached-binary-test-never-reads.md
 
 - Outcome: `fix code`
@@ -12801,29 +12779,6 @@
 - Completion criteria: Close the host's tunnels in the shared step that forgets a host, so Remove and uninstall behave
   alike. About 45 lines, tests included.
 - Execution: planned in `plans/queue/host-uninstall-is-complete.md`
-
-## release-download-outlasts-ssh-sign-in.md
-
-- Outcome: `fix code`
-- Assessment: Your host asks for a password or a security key. You confirm setup and sign in, and then Farhelm downloads
-  its files for a few minutes. By the time it needs the host, your sign-in has expired and setup fails, so you have to
-  start over and sign in again. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The run
-  signs in during revalidation (crates/farhelm-helm/src/provisioning/service.rs, about 3290 and 3410), then downloads in
-  prepare_payloads (3852). The shared SSH connection lasts 60 s without use (ssh.rs:430, ControlPersist), and later
-  steps can't ask again (ssh.rs:353, BatchMode=yes). R-XERNH, R-17698 and R-R4XDT don't accept it. A retry normally
-  works, because the download is cached by then. Not verified: The failure was not observed; it follows from the order
-  and the 60 s limit. Hosts that sign in with a key without asking are not affected. Bucket: `other`. `other` is right:
-  the second attempt works and nothing is lost.
-- Decision: One question settled 26 findings: "Should adding, updating, removing and resuming a host work from the
-  host's real state, and never leave you stuck?" The maintainer chose "Fix all, and let a container host's address
-  change" on 2026-12-24: Includes a clearly worded “Forget this host” for a machine that is gone, which also drops
-  Farhelm's record of the containers and images there. If the machine only got a new address, you can enter it, and
-  Farhelm accepts it once it has confirmed the same machine and account. Nobody has worked out the size of that last
-  part. For this finding that means `fix code`.
-- Completion criteria: Download the files before the sign-in and the final checks; this also fixes
-  last-host-checks-precede-release-download.md. Alternative: sign in again after the download. About 60 lines, tests
-  included. Doing the download first covers both. (With `last-host-checks-precede-release-download.md`.)
-- Execution: planned in `plans/queue/host-updates-land-safely.md`
 
 ## helm-errors-quoted-as-host-stderr.md
 

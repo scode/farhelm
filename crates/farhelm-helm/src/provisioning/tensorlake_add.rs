@@ -1890,7 +1890,13 @@ impl ProvisioningService {
         self.manager.release_hold(host, true);
         // The plan's end (completed, or failed at one of its steps) is a plain
         // add's end, so the lock goes with it (see `end_run`).
-        self.execute_actions(host, inner, *index, host_write.take())
+        let Ok(prepared) = self
+            .prepare_payloads(host, &inner, *index, host_write)
+            .await
+        else {
+            return Ok(());
+        };
+        self.execute_actions(host, inner, *index, prepared, host_write.take())
             .await;
         Ok(())
     }

@@ -153,6 +153,46 @@ mod tests {
         }
     }
 
+    /// A payload source whose downloads a test can hold open, standing in for
+    /// a release that takes minutes to arrive. Open until [`Self::hold`].
+    #[derive(Debug)]
+    pub(super) struct HeldPayloads {
+        path: PathBuf,
+        /// One permit per request, so a test can wait for several runs that
+        /// download at once.
+        requests: tokio::sync::Semaphore,
+        held: tokio::sync::watch::Sender<bool>,
+    }
+
+    impl HeldPayloads {
+        pub(super) fn hold(&self) {
+            self.held.send_replace(true);
+        }
+
+        pub(super) fn release(&self) {
+            self.held.send_replace(false);
+        }
+
+        /// Wait until `runs` runs are inside their download. Call it after
+        /// [`Self::hold`], or a request may already have gone through.
+        pub(super) async fn downloading(&self, runs: u32) {
+            tokio::time::timeout(Duration::from_secs(5), self.requests.acquire_many(runs))
+                .await
+                .expect("every confirmed run asks for its files")
+                .unwrap()
+                .forget();
+        }
+    }
+
+    #[async_trait]
+    impl PayloadSource for HeldPayloads {
+        async fn path(&self, _target: PayloadTarget) -> anyhow::Result<PathBuf> {
+            self.requests.add_permits(1);
+            self.held.subscribe().wait_for(|held| !held).await?;
+            Ok(self.path.clone())
+        }
+    }
+
     /// Answer each launch with the next scripted remote command, recording
     /// the program the backend asked for. The script stands in for what sshd
     /// would run, behind [`super::ssh_stand_in`], so an ssh launch gets a
@@ -1473,6 +1513,23 @@ mod tests {
         let payload = root.join("payload");
         std::fs::write(&payload, b"farhelm test payload").expect("write fixed payload fixture");
         service_with_payloads(harness, backend, root, Arc::new(FixedPayloads(payload)))
+    }
+
+    /// [`service`], with downloads the test can hold open.
+    pub(super) fn service_with_held_payloads(
+        harness: &Harness,
+        backend: Arc<FakeBackend>,
+        root: &Path,
+    ) -> (Arc<ProvisioningService>, Arc<HeldPayloads>) {
+        let path = root.join("payload");
+        std::fs::write(&path, b"farhelm test payload").expect("write held payload fixture");
+        let payloads = Arc::new(HeldPayloads {
+            path,
+            requests: tokio::sync::Semaphore::new(0),
+            held: tokio::sync::watch::Sender::new(false),
+        });
+        let service = service_with_payloads(harness, backend, root, payloads.clone());
+        (service, payloads)
     }
 
     /// Drive a real payload source through planning and execution with a
@@ -6275,9 +6332,77 @@ mod tests {
         );
     }
 
+    /// An Update checks the host after its files have arrived, so a newer
+    /// Farhelm installed there during the download is noticed.
+    ///
+    /// Why it matters: a release download can take minutes on a slow link.
+    /// Checks made before it describe a host that may since have been updated
+    /// from another computer, and the run would then downgrade it. Specified:
+    /// a confirmed Update asks the host nothing while its download is open; a
+    /// host that reports a newer build once the files are there is refused
+    /// with both versions named, and nothing on it changes.
+    #[farhelm_testtrace::test]
+    async fn an_update_notices_a_newer_host_after_its_download() {
+        let harness = harness().await;
+        let root = tempfile::tempdir().unwrap();
+        let host = harness
+            .store
+            .add_ssh_host("download.example", None, None)
+            .await
+            .unwrap();
+        let backend = FakeBackend::absent(root.path().to_path_buf());
+        let (service, payloads) =
+            service_with_held_payloads(&harness, backend.clone(), root.path());
+        *service.helm_build_override.lock().unwrap() = Some("2.0.0".into());
+        let reports = |build: &str| {
+            Some(Ok(ProbeObservation::Supervisor {
+                database_schema: None,
+                build_version: build.to_string(),
+                host_identity: None,
+                dial_farhelm: root.path().join("farhelm"),
+                dial_state_dir: Some(root.path().join("state")),
+            }))
+        };
+        *backend.probe.lock().unwrap() = reports("1.0.0");
+        let planned = service.plan_update(host).await.unwrap();
+        let probes = || backend.probes.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(probes(), 1, "premise: planning asked the host once");
+
+        payloads.hold();
+        service
+            .start_update(
+                host,
+                ProvisionRequest {
+                    probe_id: planned.probe_id,
+                },
+            )
+            .await
+            .unwrap();
+        payloads.downloading(1).await;
+        assert_eq!(probes(), 1, "the last checks wait for the files");
+        assert_eq!(
+            service.view(host).await.unwrap().status,
+            RunStatus::Running,
+            "premise: the run is still downloading"
+        );
+        *backend.probe.lock().unwrap() = reports("3.0.0");
+        payloads.release();
+
+        let view = wait_finished(&service, host).await;
+        assert_eq!(view.status, RunStatus::Failed);
+        let message = view.message.unwrap_or_default();
+        assert!(
+            message.contains("3.0.0") && message.contains("2.0.0"),
+            "{message}"
+        );
+        assert_eq!(probes(), 2);
+        assert!(backend.operations.lock().unwrap().is_empty());
+    }
+
     /// Setup and Update authorize the Mac login that planning inspected.
     /// Refuse if the app now owns the next launch or the same SSH name reaches
-    /// a different launchd user.
+    /// a different launchd user, including when that changes while the run is
+    /// still downloading its files, which can take minutes.
     #[farhelm_testtrace::test]
     async fn confirmed_mac_provisioning_refuses_a_new_app_or_changed_target() {
         for app_installed in [true, false] {
@@ -6292,7 +6417,8 @@ mod tests {
                 launchd_domain: Some("user/501".into()),
             };
             *backend.reach.lock().unwrap() = ReachOutcome::Supported(reach.clone());
-            let service = service(&harness, backend.clone(), root.path());
+            let (service, payloads) =
+                service_with_held_payloads(&harness, backend.clone(), root.path());
             let ProbeResponse::Provisionable { probe_id, plan, .. } = service
                 .probe(ProbeRequest {
                     target: ProbeDestination::Ssh {
@@ -6323,12 +6449,15 @@ mod tests {
                 reach.launchd_domain = Some("user/502".into());
                 (ReachOutcome::Supported(reach), "target changed")
             };
-            *backend.reach.lock().unwrap() = current;
+            payloads.hold();
             let setup = service.start_add(ordinary_add(probe_id)).await.unwrap();
             let request = ProvisionRequest {
                 probe_id: update.probe_id,
             };
             let update = service.start_update(host, request).await.unwrap();
+            payloads.downloading(2).await;
+            *backend.reach.lock().unwrap() = current;
+            payloads.release();
             for accepted in [setup, update] {
                 let view = wait_finished(&service, accepted.host_id).await;
                 assert_eq!(view.status, RunStatus::Failed);
@@ -15006,6 +15135,10 @@ if gate.exists():
     /// `FARHELM_TEST_BINARY` lets clean or nonstandard target layouts name a
     /// known artifact. The conventional workspace debug path remains a
     /// convenience for the CI sequence, which builds binaries before tests.
+    /// It is the nearest `farhelm` file above this test binary, because Cargo
+    /// decides how deep below the profile directory a test binary lands: Rust
+    /// 1.100 moved it from `deps/` to `build/<crate>/<hash>/out/`, and a fixed
+    /// depth then found nothing, which only shows as a skipped test.
     ///
     /// It is also what makes a REMOTE target possible at all: the workspace
     /// debug binary is linked against the runner's glibc and would not
@@ -15023,12 +15156,14 @@ if gate.exists():
             return Some(configured);
         }
         let test_binary = std::env::current_exe().expect("locate the test binary");
-        let debug_dir = test_binary
-            .parent()
-            .and_then(Path::parent)
-            .expect("the test binary lives under target/debug/deps");
-        let payload = debug_dir.join(format!("farhelm{}", std::env::consts::EXE_SUFFIX));
-        payload.is_file().then_some(payload)
+        // Five levels reach the profile directory in both layouts. On the way
+        // up, `build/farhelm` is a directory, so only a file counts.
+        test_binary
+            .ancestors()
+            .skip(1)
+            .take(5)
+            .map(|dir| dir.join(format!("farhelm{}", std::env::consts::EXE_SUFFIX)))
+            .find(|payload| payload.is_file())
     }
 
     /// How long [`wait_real_run`] tolerates seeing the SAME step list

@@ -239,7 +239,8 @@ rule here that starts "Beyond R-..." adds to that product rule.
 **Plans and confirmation**
 
 - R-FPR86: Add and Update keep their concrete plan behind an opaque one-use confirmation id; planning only inspects, and
-  consuming the id revalidates the facts the plan relied on before any planned action.
+  consuming the id first gets the files to install, then revalidates the facts the plan relied on before any planned
+  action.
 - R-4G4QQ: If Add or Update finds no answering supervisor on a Mac while revalidating, it repeats the desktop-app and
   reach checks before any planned action.
 - R-1NQV8: A changed native target, home or launchd user fails revalidation; a new plan with those facts is needed.
@@ -456,11 +457,15 @@ rule here that starts "Beyond R-..." adds to that product rule.
 
 Beyond R-WXT75 (remote updates use the same one-use plan mechanism): Add and Update both retain the concrete plan behind
 an opaque, one-use confirmation id. Planning is inspection-only; consuming the id revalidates the host and registry
-facts the plan relied on before the run executes its planned actions.
+facts the plan relied on before the run executes its planned actions. The files come before the final sign-in (R-XERNH)
+and the last checks because a download can take minutes: a sign-in can expire meanwhile, and the host can change.
 
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning.rs::positive_absence_returns_a_concrete_plan_without_touching_the_host,
 test:/crates/farhelm-helm/src/provisioning.rs::confirmed_update_rechecks_identity_before_mutation,
+test:/crates/farhelm-helm/src/provisioning.rs::an_update_notices_a_newer_host_after_its_download,
+test:/crates/farhelm-helm/src/provisioning.rs::confirmed_mac_provisioning_refuses_a_new_app_or_changed_target,
+test:tests/automatic_sign_in.rs::a_confirmed_update_signs_in_after_its_download,
 test:/crates/farhelm-helm/src/provisioning.rs::update_route_plans_confirms_and_enforces_in_flight_exclusion
 
 ### R-4G4QQ: A Mac with no supervisor is checked again
@@ -567,7 +572,8 @@ test:/crates/farhelm-helm/src/provisioning.rs::attach_waits_for_the_sessions_que
 A confirmed manual run already has progress and performs the same sign-in before revalidating or changing its host, even
 when the setup master used during planning has expired.
 
-enforced_by: test:tests/automatic_sign_in.rs::an_automatic_run_with_an_expired_master_fails_without_asking_again, review
+enforced_by: test:tests/automatic_sign_in.rs::an_automatic_run_with_an_expired_master_fails_without_asking_again,
+test:tests/automatic_sign_in.rs::a_confirmed_update_signs_in_after_its_download, review
 
 ### R-NS3AP: The Tailscale mode edit's bounded wait
 
