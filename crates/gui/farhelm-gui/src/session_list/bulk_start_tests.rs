@@ -26,10 +26,12 @@ use super::environment_tests::{
 use super::host_rail::tests::hover_help;
 use super::lifecycle_tests::{PERMANENT_REPLACE_ANSWER, drawn_inside, refuse_for_yolo};
 use super::marking::COUNT_ID;
-use super::marking_tests::{click_with, count, ctrl, markers, open_list, requests, start_rename};
+use super::marking_tests::{
+    click_with, count, ctrl, ctrl_click_before_redraw, markers, open_list, requests, start_rename,
+};
 use super::menu_tests::{drawn, ended, label_of, snapshot};
 use super::retired_tests::retired;
-use super::tests::{change, listing_meta, selected, session};
+use super::tests::{carrying, change, listing_meta, selected, session};
 use crate::environment_ui::ProviderUi;
 use crate::launcher::launch_tests::{HostChange, start_host_change};
 use crate::session_list::outcome::PROGRESS_SHOWS_AFTER;
@@ -422,6 +424,60 @@ fn each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs(
     assert!(
         super::marking_tests::stored(&list, "c", cx),
         "c was never the batch's, so it stays marked"
+    );
+}
+
+/// Why this matters: Replace ends a session for good and asks nothing here, so an unmark handled in the same frame as
+/// the press must hold. A line on that row would be wrong too, since the user no longer asked for anything there.
+/// Specified: a (exited, not resumable, listing a tab, so that a press would leave it a line) and b (exited) are marked;
+/// a is unmarked and Restart/Replace pressed within one frame, and b's Restart goes alone with no line on a's row.
+#[gpui::test]
+fn a_session_unmarked_just_before_restart_replace_is_left_out(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) = open_list(
+        cx,
+        snapshot(&[(unresumable("a"), 1), (ended("b"), 0)], false),
+    );
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    assert_eq!(count(cx).as_deref(), Some("2 marked"), "the premise");
+    test_support::show_next_frame(cx);
+    let button = test_support::center(cx, START_ID);
+    let row = test_support::center(cx, "session-row-a");
+    cx.update(|window, cx| {
+        ctrl_click_before_redraw(row, window, cx);
+        test_support::click_before_redraw(button, window, cx);
+    });
+    test_support::settle(cx);
+    assert_eq!(
+        paths(&settle_queries(&mut fake)),
+        ["/api/sessions/b/restart"]
+    );
+    assert_eq!(label_of(cx, "session-outcome-a"), None);
+}
+
+/// Why this matters: as for a bulk Delete, a session the list no longer shows is not one the user can see they are
+/// restarting (R-PTEYX), and Restart/Replace makes that check for itself. The helm goes on sending the open session while
+/// the list leaves it out. Specified: with a (open) and b marked, both exited, a push that keeps a but no longer lists
+/// it, and Restart/Replace pressed before the next frame, only b's Restart goes.
+#[gpui::test]
+fn a_session_the_list_just_lost_is_left_out_of_a_bulk_restart(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) = open_list(cx, snapshot(&[(ended("a"), 0), (ended("b"), 0)], false));
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    assert_eq!(count(cx).as_deref(), Some("2 marked"), "the premise");
+    test_support::show_next_frame(cx);
+    let button = test_support::center(cx, START_ID);
+    let meta = carrying(listing_meta(&["b"], 2, false), "a");
+    let hidden = decode_changes(change(meta, &[], &[])).unwrap();
+    cx.update(|window, cx| {
+        let store = crate::session::current_store(cx).unwrap();
+        store.update(cx, |store, cx| store.apply(&hidden, cx));
+        test_support::click_before_redraw(button, window, cx);
+    });
+    test_support::settle(cx);
+    assert_eq!(
+        paths(&settle_queries(&mut fake)),
+        ["/api/sessions/b/restart"]
     );
 }
 

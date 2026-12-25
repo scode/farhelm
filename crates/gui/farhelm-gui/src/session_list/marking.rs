@@ -243,8 +243,19 @@ enum Choice {
     Group(super::groups::Destination),
 }
 
-/// The targets of `drawn` still shown (`displayed`) and still marked when the action runs, with their drawn values: a
-/// session marked or shown since the draw is never added.
+/// Whether a bulk action may still act on the session `key`: it is among the ones shown (`displayed`) and still marked.
+/// Every bulk action checks this for its drawn targets when it runs, since an unmark can be handled in the same moment
+/// as the press after it, before the bar is drawn without that session (R-PTEYX, R-G7ACS).
+///
+/// The actions that end or start something pass what the list shows now ([`SessionList::shown_now`]). Pin, Mute, Mark
+/// read and Move to group pass what the last frame showed: a push that has just hidden a session does not stop them, and
+/// what they did is easy to undo.
+pub(super) fn still_marked(key: &str, displayed: &[impl AsRef<str>], marks: &Marks) -> bool {
+    marks.contains(key) && displayed.iter().any(|shown| shown.as_ref() == key)
+}
+
+/// The targets of `drawn` still shown (`displayed`) and still marked when the action runs ([`still_marked`]), with
+/// their drawn values: a session marked or shown since the draw is never added.
 pub(super) fn admitted(
     drawn: &[Target],
     displayed: &[impl AsRef<str>],
@@ -252,8 +263,7 @@ pub(super) fn admitted(
 ) -> Vec<Target> {
     drawn
         .iter()
-        .filter(|target| marks.contains(&target.key))
-        .filter(|target| displayed.iter().any(|key| key.as_ref() == target.key))
+        .filter(|target| still_marked(&target.key, displayed, marks))
         .cloned()
         .collect()
 }

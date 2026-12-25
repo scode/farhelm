@@ -13,7 +13,9 @@
 //!   as a [`Target`]: what the question draws of it and the precondition its request carries, from the row and
 //!   preferences the rendered control captured. The request a target gets is the one its
 //!   row would send ([`super::stop`], [`super::delete`]), so a session that became more alive since is refused rather
-//!   than killed.
+//!   than killed. A press then leaves out every target unmarked or gone from the list since that frame
+//!   ([`marking::still_marked`], [`SessionList::shown_now`]), before anything else is decided: it gets no request and
+//!   no line, and has no say in whether to ask.
 //! - **A retired containerized session is never a Stop target** ([`super::retired`]): it supports Delete only, so the
 //!   bar's Stop leaves it out with no line said and its mark left alone (it was never the batch's), and the bar draws
 //!   no Stop while every mark shown is one ([`super::marking`]). The bar's Delete takes it like any other mark. The old
@@ -136,7 +138,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use farhelm_helm_client::Collections;
-use farhelm_proto::ui_channel::{HostView, SessionRow};
+use farhelm_proto::ui_channel::{Availability, Collection, HostView, SessionRow};
 use farhelm_proto::{DeleteGuard, SessionStopRequest};
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, ElementId, EntityId, FontWeight,
@@ -149,7 +151,7 @@ use super::environment::{Environment, StopDisposition, stop_disposition};
 use super::environment_delete::{self, Lane};
 use super::row_marks::{self, Locality};
 use super::status::{self, EndedWords, Live};
-use super::{SessionList, delete, menu, outcome, replace, restart, retired, stop};
+use super::{SessionList, delete, marking, menu, outcome, replace, restart, retired, stop};
 use crate::components::{HoverHelp, Tier};
 use crate::environment_ui::{BULK_STOP_UNRESOLVED, ProviderUi};
 use crate::focus::{self, Mark};
@@ -1039,8 +1041,30 @@ impl DrawnAction {
 }
 
 impl SessionList {
+    /// The marked sessions the last frame showed that the list still shows, by `collections` as they are now. A push
+    /// can take a row away before the next frame does, and so can the switch to Hosts. The helm can also carry the open
+    /// session outside the order it serves for the current query, so a row in the store is not yet a row in the list.
+    pub(super) fn shown_now(&mut self, collections: &Collections, cx: &App) -> Vec<String> {
+        let hosts_shown = self.current.current(cx).hosts_shown;
+        let Some(meta) = collections
+            .meta(Collection::Sessions)
+            .filter(|meta| !hosts_shown && meta.availability == Availability::Available)
+        else {
+            return Vec::new();
+        };
+        let listed: HashSet<&String> = meta.order.iter().collect();
+        self.marking
+            .shown()
+            .iter()
+            .filter(|key| listed.contains(key))
+            .cloned()
+            .collect()
+    }
+
     /// Use the presented bar's targets and consent to ask or run at once: the batch asks when any row it would act on
-    /// asked in that frame ([`DrawnTarget`]'s `asks`), and a row left out of it, then or now, has no say.
+    /// asked in that frame ([`DrawnTarget`]'s `asks`), and a row left out of it, then or now, has no say. A row
+    /// unmarked since that frame is left out without a line ([`marking::still_marked`]), since the user took it back,
+    /// and so is one the list no longer shows.
     /// A reset invalidates the press, and a second press queued behind a question leaves that question in charge.
     /// The question returns focus to what held it when it opened ([`ask_bulk`](SessionList::ask_bulk)), so a marked
     /// menu that asks closes itself first.
@@ -1058,10 +1082,17 @@ impl SessionList {
         if self.bulk_question_open(window, cx) || store.entity_id() != drawn.store {
             return;
         }
+        let shown = self.shown_now(store.read(cx).collections(), cx);
+        let marks = &self.current.current(cx).marks;
+        let marked: Vec<&DrawnTarget> = drawn
+            .targets
+            .iter()
+            .filter(|row| marking::still_marked(&row.target.key, &shown, marks))
+            .collect();
         // Prefer current advice but never add a row the presented frame excluded.
-        let mut targets = Vec::with_capacity(drawn.targets.len());
+        let mut targets = Vec::with_capacity(marked.len());
         let mut asks = false;
-        for row in &drawn.targets {
+        for row in marked {
             let target = &row.target;
             let refusal = match action {
                 Lifecycle::Stop => target.stop_exclusion(store.read(cx).collections()),
@@ -1151,13 +1182,15 @@ impl SessionList {
     /// The bulk question about `targets` was confirmed: move focus to "N marked", then run the targets still shown and
     /// still marked (an answer may lose a target, never gain one).
     fn confirm_bulk(&mut self, targets: Targets, window: &mut Window, cx: &mut Context<Self>) {
-        let shown = self.marking.shown();
+        let shown = session::current_store(cx)
+            .map(|store| self.shown_now(store.read(cx).collections(), cx))
+            .unwrap_or_default();
         let current = self.current.current(cx);
         current.bulk.question = None;
         let marks = &current.marks;
         let admitted: Vec<Queued> = targets
             .iter()
-            .filter(|target| marks.contains(&target.key) && shown.contains(&target.key))
+            .filter(|target| marking::still_marked(&target.key, &shown, marks))
             .cloned()
             .map(|target| Queued::Lifecycle(Box::new(target)))
             .collect();
@@ -1372,7 +1405,8 @@ impl SessionList {
     /// The bar's Restart/Replace was pressed: start the targets the presented bar drew ([`DrawnStart`]) as one batch,
     /// asking nothing (the module docs' "Restart/Replace"). A reset invalidates the press, and a bulk question still
     /// open leaves it in charge, as for Stop and Delete. A row whose Restart or Replace is already held or in flight
-    /// (an earlier press, a double click) is left alone without a line, since it is starting already. A row that
+    /// (an earlier press, a double click) is left alone without a line, since it is starting already, and so is a row
+    /// unmarked or gone from the list since the bar drew, as for Stop and Delete. A row that
     /// cannot start now keeps its mark and gets a line naming its frozen or deleting environment, a needed launch edit,
     /// or a Replace that would end something it may still run. The rest go to [`Self::run_batch`], whose admission refuses
     /// a busy row and whose turns refuse a changed row or a start while a host change is in flight.
@@ -1388,13 +1422,21 @@ impl SessionList {
         cx: &mut Context<Self>,
     ) {
         let mark = Mark::take(cx);
-        if self.bulk_question_open(window, cx)
-            || session::current_store(cx).is_none_or(|store| store.entity_id() != drawn.store)
-        {
+        let Some(store) = session::current_store(cx) else {
+            return;
+        };
+        if self.bulk_question_open(window, cx) || store.entity_id() != drawn.store {
             return;
         }
-        let mut queued = Vec::with_capacity(drawn.targets.len());
-        for target in &drawn.targets {
+        let shown = self.shown_now(store.read(cx).collections(), cx);
+        let marks = &self.current.current(cx).marks;
+        let marked: Vec<&StartTarget> = drawn
+            .targets
+            .iter()
+            .filter(|target| marking::still_marked(&target.key, &shown, marks))
+            .collect();
+        let mut queued = Vec::with_capacity(marked.len());
+        for target in marked {
             let key = &target.key;
             if matches!(
                 outcome::in_flight(key, cx),

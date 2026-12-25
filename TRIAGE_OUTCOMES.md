@@ -83,23 +83,6 @@
   this turns out to need a lot of complexity for a tiny consequence, block and bring it back.
 - Execution: planned in `plans/queue/card-presses-hit-their-target.md`
 
-## bulk-action-hits-session-just-unmarked.md
-
-- Outcome: `fix code`
-- Assessment: The window is frozen. You unmark a session and press Delete. When it catches up, the session you removed
-  is deleted too. Confirmed in code. Very unlikely; shown for one Linux display system only. Checked on main
-  (`c755f4a1f`) by source inspection, not reproduced.
-- Decision: One question settled 21 findings: "When a click or key lands on something other than what you aimed at,
-  should Farhelm ignore it?" The maintainer chose "Ignore stray input everywhere" on 2026-12-24: Fix all 21 with a
-  handful of small shared guards: a press counts only for what it began on, the second half of a double-click never
-  answers a question, a menu closes if its items change, and a held key counts only where it was first pressed. About 12
-  small changes, roughly 1,300 lines with tests. On the council's opinion they wrote: "As a principle, it is clearly
-  correct. The only reason we would not fix something like this is if the consequences are tiny and it's a ton of
-  complexity to actually make it completely correct."
-- Completion criteria: Use the check other bulk actions already make; about 40–70 lines. Covered by a test. If this
-  turns out to need a lot of complexity for a tiny consequence, block and bring it back.
-- Execution: planned in `plans/queue/menus-act-on-what-you-chose.md`
-
 ## approval-buttons-shift-without-pause.md
 
 - Outcome: `fix spec+code`

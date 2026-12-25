@@ -16,8 +16,8 @@ use farhelm_helm_client::Method;
 use farhelm_helm_client::fake::FakeHelm;
 use farhelm_proto::ui_channel::{Availability, CollectionState};
 use gpui::{
-    AppContext as _, Context, Entity, IntoElement, Modifiers, Render, Styled, TestAppContext,
-    VisualTestContext, Window, div, px,
+    App, AppContext as _, Context, Entity, IntoElement, Modifiers, Pixels, PlatformInput, Point,
+    Render, Styled, TestAppContext, VisualTestContext, Window, div, px,
 };
 use serde_json::{Value, json};
 
@@ -374,6 +374,19 @@ pub(super) fn click_with(cx: &mut VisualTestContext, selector: &'static str, mod
     let at = test_support::center(cx, selector);
     cx.simulate_click(at, modifiers);
     test_support::settle(cx);
+}
+
+/// Ctrl-click what was drawn at `at` without letting the window redraw: the unmark a user makes just before pressing
+/// a bulk action, both handled against the frame that still shows the mark.
+pub(super) fn ctrl_click_before_redraw(at: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    for mut event in test_support::click_at(at) {
+        match &mut event {
+            PlatformInput::MouseDown(event) => event.modifiers = ctrl(),
+            PlatformInput::MouseUp(event) => event.modifiers = ctrl(),
+            _ => unreachable!("a click is a press and a release"),
+        }
+        window.dispatch_event(event, cx);
+    }
 }
 
 /// The rows of a to e, p, u and v that the last frame drew marked, by their marker, in that order.
