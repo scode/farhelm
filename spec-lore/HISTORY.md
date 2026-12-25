@@ -90,6 +90,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   ended. The terminal stays connected to its last screen then, and what is typed there is discarded, so the path used to
   vanish without a word. Source: triage outcome `upload-into-ended-terminal-vanishes.md` ("Fix them all"), plan
   `files-arrive-whole`.
+- 2026-12-24 (R-PW8TS): the maintainer decided that a reply's table indented by four or more columns, as under a list
+  item, is drawn as a table at that indentation when all of its lines share it. Until then it stayed raw text, which
+  Markdown calls indented code. Farhelm's reader knows no lists, so it can't tell the two apart by context. The limit of
+  half the room for text came with the plan. Source: triage outcome `indented-reply-table-stays-raw.md`, plan
+  `direct-transcript-reads-right`.
 - 2026-12-24 (R-QTED7): the maintainer decided that Claude's `--settings` is reserved in Custom permission flags too, as
   Grok's leader flags and Codex's profile flag already were. Farhelm passes that flag itself, and a user's own beside it
   could leave one of the two unused with nothing said. Which one Claude honors was not checked; refusing is right either

@@ -6795,25 +6795,6 @@
   with one test. About 20 lines, tests included.
 - Execution: planned in `plans/queue/direct-transcript-reads-right.md`
 
-## indented-reply-table-stays-raw.md
-
-- Outcome: `fix spec+code`
-- Assessment: When an agent puts a table under a numbered or nested list item, the table is indented. Farhelm then shows
-  the raw pipes and dashes instead of a table, which is hard to read. Confirmed. Checked on main (`230cbcdb1`) by
-  reading the code, not reproduced. crates/gui/farhelm-gui/src/direct_agent/table.rs `starts_block` (about 240) refuses
-  a line indented by more than three spaces or a tab as indented code. The tests `a_near_miss_stays_prose` and
-  `a_table_ends_where_another_block_begins` pin it, so it is deliberate. The reply reader itself has no indented code,
-  only fences, so the lines are drawn as prose. R-PW8TS says "outside code" and nothing about indentation. Not verified:
-  How often the shipped agent indents tables by four or more columns. Bucket: `other`. other is right: all the text is
-  still shown.
-- Decision: One question settled 24 findings: "Should these separate, ordinary bugs be fixed?" The maintainer chose "Fix
-  them all" on 2026-12-24: Right-to-left wrapping is the largest, at about 250 lines. For this finding that means
-  `fix spec+code`. Rules to change: R-PW8TS.
-- Completion criteria: Shapes: (a) accept a table whose heading, delimiter and rows share an indentation, drawn at that
-  indentation; (b) only state the limit in R-PW8TS. Suggested: (a). About 60 lines, tests included. The rule states the
-  behavior.
-- Execution: planned in `plans/queue/direct-transcript-reads-right.md`
-
 ## table-pan-wiring-untested.md
 
 - Outcome: `fix code`

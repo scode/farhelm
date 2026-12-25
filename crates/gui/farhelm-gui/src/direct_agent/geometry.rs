@@ -8,7 +8,7 @@
 //!
 //! - What the row says and how it is folded: [`Geometry::follow`], for every new layout of the transcript.
 //! - The pane's width, the text size and the display's scale: [`Room`].
-//! - The columns of the table the row is in: [`Geometry::begin`].
+//! - The columns and the indentation of the table the row is in: [`Geometry::begin`].
 //! - How many characters the time beside the row has, since the text wraps beside it: [`Clocks`].
 //!
 //! Heights are whole numbers of the display's own pixels. GPUI rounds every length in a row before it lays the row out,
@@ -114,6 +114,9 @@ struct Table {
     rows: Range<usize>,
     /// The columns its rows were measured with.
     widths: Rc<[Pixels]>,
+    /// The indentation they were measured with. A row with too many cells wraps in what it leaves of the pane, and in a
+    /// narrow pane it changes with the pane's width while the columns stay as they are.
+    indent: Pixels,
     /// The line above its heading.
     tools: Dots,
     /// The scrollbar below its last row. Nothing for a table that fits.
@@ -262,13 +265,15 @@ impl Geometry {
                     id: grid.id,
                     rows: 0..0,
                     widths: Rc::default(),
+                    indent: Pixels::ZERO,
                     tools: 0,
                     rail: 0,
                 });
-                if table.widths != grid.widths {
+                if table.widths != grid.widths || table.indent != grid.indent {
                     index.settled = false;
                     index.heights[grid.rows.clone()].fill(None);
                     table.widths = grid.widths.clone();
+                    table.indent = grid.indent;
                 }
                 table.rows = grid.rows.clone();
                 // One that is drawn says how tall it is after the layout. One that isn't any more says nothing.

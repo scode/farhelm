@@ -477,11 +477,11 @@ redraws the visible values without bumping `Transcript::generation`, changing ro
 Where every row is follows from the rows' heights, and those are kept from frame to frame (`Geometry`) so that it can be
 told without laying a row out. A height is measured once and holds until something it depends on changes: what the row
 says or how it is folded, whether it ends a prompt's band, the pane's width, the text size, the display's scale, the
-columns of its table, or the number of characters in the time beside it. Panning, a selection, a hover, a pulse and a
-tick that changes no such number measure nothing. Keep heights as whole numbers of the display's own pixels, which is
-how GPUI lays rows out, so that adding them up drifts at no display scale. The gap above a short transcript (R-Q76YA) is
-part of every place, once. Keep nothing of a finished frame's layout, no GPUI `LayoutId` in particular. In debug builds
-every row that is drawn checks its height and its place.
+columns or the indentation of its table, or the number of characters in the time beside it. Panning, a selection, a
+hover, a pulse and a tick that changes no such number measure nothing. Keep heights as whole numbers of the display's
+own pixels, which is how GPUI lays rows out, so that adding them up drifts at no display scale. The gap above a short
+transcript (R-Q76YA) is part of every place, once. Keep nothing of a finished frame's layout, no GPUI `LayoutId` in
+particular. In debug builds every row that is drawn checks its height and its place.
 
 A model change keeps the heights of the rows at the beginning and at the end that are the same rows saying the same, and
 measures those in between. That also goes for a trim, a replacing snapshot and `/clear`, which usually leave neither end

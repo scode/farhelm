@@ -670,6 +670,8 @@ pub(super) struct TableRows {
     pub(super) growing: bool,
     /// Its last row can still change.
     pub(super) arriving: bool,
+    /// How many columns it is indented by, with its tabs expanded as in any other line. Its rows don't have it.
+    pub(super) indent: usize,
 }
 
 /// What is known about the end of a reply ([`Transcript::reply_end`]).
@@ -3075,6 +3077,11 @@ fn reply_into(
                     complete: table.complete,
                     growing,
                     arriving: growing && table.lines.end == text.split('\n').count(),
+                    indent: if table.lead == 0 {
+                        0
+                    } else {
+                        body.len() - body.trim_start_matches(' ').len()
+                    },
                 });
             }
             // As in `layout_lines`, a `\r` goes only with the `\n` right after it. One that ends the text is shown.
@@ -3083,7 +3090,7 @@ fn reply_into(
             } else {
                 source
             };
-            let mut row = table_row(mark, shown, table.columns.len(), within == Some(0));
+            let mut row = table_row(mark, shown, table, within == Some(0));
             // A literal line has nothing to open.
             // Keyed by the whole line, as below, so a line opened before its table formed stays open.
             if matches!(row.text, RowText::Cells { .. }) {
@@ -3119,16 +3126,18 @@ fn reply_into(
     found.pending
 }
 
-/// The row of one line of a table with `columns` columns, read from the reply as it was written: unlike in prose a tab
-/// isn't layout here, and shows as the escape it would be anywhere else in host text (R-67S0N).
+/// The row of one line of `table`, read from the reply as it was written: unlike in prose a tab isn't layout here, and
+/// shows as the escape it would be anywhere else in host text (R-67S0N). Only the table's own indentation is layout. The
+/// view draws that beside the rows, so it isn't in them and no copy has it.
 ///
 /// A line with more cells than there are columns has nowhere to put the rest. It stays as the agent typed it, because
 /// dropping cells would hide output and moving them would misplace it.
-fn table_row(mark: Mark, line: &str, columns: usize, heading: bool) -> Row {
+fn table_row(mark: Mark, line: &str, table: &table::Table, heading: bool) -> Row {
     // A table never holds a code block, so its lines' quote marks don't depend on the lines above.
     let (_, body, _) = ReplyBlocks::default().read(line);
+    let body = &body[table.lead..];
     let cells = table::cells(body);
-    let text = if cells.len() > columns {
+    let text = if cells.len() > table.columns.len() {
         RowText::Host(body.to_owned())
     } else {
         RowText::Cells {
@@ -6629,6 +6638,31 @@ mod tests {
                 ("after", Block::Text),
             ])
         );
+    }
+
+    /// An indented table is drawn that far in, so its rows must not hold the indentation as well, and a copy would show
+    /// it if they did. Specified: the table says how many columns it is indented by, with a tab reaching the stop it
+    /// reaches in prose, and neither its cells nor a row with too many of them start with it. Up to three spaces are no
+    /// indentation.
+    #[test]
+    fn a_tables_indentation_is_in_none_of_its_rows() {
+        for (lead, indent) in [("   ", 0), ("     ", 5), ("\t", 8), ("> \t", 6)] {
+            let mut tables = Tables::default();
+            let mut rows = Vec::new();
+            reply_into(
+                &mut rows,
+                &format!("{lead}a|b\n{lead}-|-\n{lead}1|2\n{lead}3|4|5"),
+                &HashMap::new(),
+                ReplyEnd::Over,
+                0,
+                &mut tables,
+            );
+            assert_eq!(tables.found.len(), 1, "{lead:?}");
+            assert_eq!(tables.found[0].indent, indent, "{lead:?}");
+            assert_eq!(texts(&rows)[..2], ["a\tb", "1\t2"], "{lead:?}");
+            let literal = if indent == 0 { "   3|4|5" } else { "3|4|5" };
+            assert_eq!(rows[2].text, RowText::Host(literal.into()), "{lead:?}");
+        }
     }
 
     /// Identical lines disclose together through replay. Appending text must collapse just
