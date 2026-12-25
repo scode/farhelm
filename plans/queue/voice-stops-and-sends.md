@@ -528,3 +528,74 @@ text. The other modules already declare these parts and rules.
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-25 (claim ee68e1).
+
+### What is done
+
+This plan makes dictation on a Mac do what the screen says when you press another key, press Send, clear the
+conversation, or your agent ends. It fixes six findings. On 2026-12-24 you decided on five of them; the sixth was
+recorded without asking you, because an existing rule already requires it. All six are built, tested and reviewed, each
+in its own draft pull request: [#6477](https://github.com/scode/farhelm/pull/6477/changes),
+[#6478](https://github.com/scode/farhelm/pull/6478/changes),
+[#6479](https://github.com/scode/farhelm/pull/6479/changes),
+[#6480](https://github.com/scode/farhelm/pull/6480/changes), [#6481](https://github.com/scode/farhelm/pull/6481/changes)
+and [#6482](https://github.com/scode/farhelm/pull/6482/changes).
+
+Five of them are finished as you decided. For example, a prompt you dictated is no longer typed at an agent that has
+ended, and a microphone that never closes no longer leaves you waiting without a word. Two things are left that this run
+may not settle by itself.
+
+### Question 1: may the fix for microphone names be larger than its limit?
+
+The sixth fix ([#6482](https://github.com/scode/farhelm/pull/6482/changes)) is about a microphone name or an error
+message in Hebrew or Arabic. The finding said that such text could swap the order of Farhelm's own words around it in
+two places: the hover help of the microphone button, and the notice that the microphone couldn't be changed. The triage
+gave this fix a limit: if it goes over about 100 lines, it comes back to you. It doesn't say whether removed lines
+count. Earlier fixes mostly counted them, so I do too.
+
+- **Size.** It adds 112 lines and removes 63, so about 175 changed lines. 38 of the added lines are its test. Most of
+  the rest replaces plain text with the type Farhelm uses for text from outside, everywhere a microphone name is shown.
+- **Benefit.** It is smaller than the finding suggested. In both places the name or the error stands at the end of an
+  English line. A code reviewer concluded, from how such text is laid out and without drawing it, that Farhelm's words
+  keep their order there even without the fix. So you probably won't see a difference today. What the fix does is follow
+  Farhelm's rule for all text from outside (R-N9C6S), so that a later change to these lines is less likely to bring the
+  problem in.
+
+The options:
+
+1. **Accept it at this size** (recommended). It is built, its tests pass, and the reviews found no bug in it. It does
+   what the rule asks, and it makes the microphone button, its menu, the notice and Settings all treat text from outside
+   the same way.
+2. **Drop it.** The next agent closes this one pull request and puts the finding back in the queue, or discards it if
+   you say so. The other five don't depend on it. The code then goes on breaking the rule in these places, probably with
+   no effect that you can see.
+3. **Cut it down to the two places the finding names.** The microphone menu and Settings would stay as they were. That
+   saves about a fifth and leaves about 136 lines, still over the limit, and it leaves out part of what the triage asked
+   for.
+
+### Question 2: how should the wording review be settled?
+
+Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
+reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed out
+on the machine this plan ran on, and signing in needs your account.
+
+The plan adds one message. It appears when you press Send and macOS hasn't closed the microphone ten seconds later: "The
+microphone didn't close in time, so nothing was sent. If your Mac still shows it in use, quit and reopen Farhelm." The
+recording is then kept at its session with a Send button, which the message itself doesn't say.
+
+An existing message, "Not sent because the agent ended.", now also appears when only the session's status says that the
+agent has ended. Right after a Restart that status can lag, so for a moment the message can be untrue: the new agent is
+already running. The recording is kept then too, and pressing Send again sends it.
+
+1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer** (recommended).
+   The range is `a07501e4127184f0b73ccadb5b302f302a0f3f5d..a16cde84f64743d30f7c66932f2cd8b6e9237b54`. Earlier plans that
+   stopped for this reason were settled this way, on the machine of the agent that lands the plans. It needs nothing
+   from you while that machine is signed in, and one sign-in to Antigravity otherwise.
+2. **Accept both messages as they are, for this plan only.** The next agent delivers without the review, and the report
+   says so. The risks are one clumsy sentence in a case that nobody has seen happen yet, and the untrue sentence right
+   after a Restart.
+
+If no machine is signed in and that can't change soon, take the second.
