@@ -97,8 +97,8 @@ pub(crate) fn shortcut(cx: &App) -> String {
     preference(cx, |p| p.voice_shortcut.clone()).unwrap_or_else(|| DEFAULT_VOICE_SHORTCUT.into())
 }
 
-/// The open session and its mounted tabs. `None` also while a recovery card
-/// stands in for them.
+/// The open session and its mounted tabs. `None` also while a recovery card stands alone in their place. Beside listed
+/// shell tabs the set stays, and [`TerminalSet::holds_card`] says that the card has the main tab's place (R-S4T8H).
 pub(crate) fn shown_set(cx: &App) -> Option<(String, Entity<TerminalSet>)> {
     let pane = cx.try_global::<Route>()?.pane.upgrade()?;
     pane.read(cx).voice_set(cx)
@@ -124,7 +124,9 @@ pub(crate) fn main_tab_open(key: &str, cx: &App) -> bool {
 /// knows. [`send_to_open`] asks the agent's own surface.
 pub(crate) fn open_agent(cx: &App) -> Option<Recipient> {
     let (key, set) = shown_set(cx)?;
-    if set.read(cx).is_inert() {
+    let shown = set.read(cx);
+    // Beside shell tabs the recovery card has the agent's place, whatever the row's last status says.
+    if shown.is_inert() || shown.holds_card() {
         return None;
     }
     let store = session::current_store(cx)?;

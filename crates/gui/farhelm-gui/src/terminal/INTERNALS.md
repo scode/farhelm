@@ -205,18 +205,20 @@ the same way, but its holder (R-37E83) keeps the recording, and no interruption 
 shown attachment failures and pending upload interruptions survive a reset in `Carried` (`attachments.rs`). For a
 session that stays open, the new terminal set gives them to its shown terminal once it knows which tab to restore. The
 notice center gets the interruptions when the selection moves on, or when a connected pane settles without a terminal
-set, including when a filtered listing cannot prove the session gone. Each notice names the original files and session
-title and says whether the upload was sent. Once posted, those interruptions are out of `Carried`, so the user sees them
-once. A complete listing that proves the session gone still prunes its already-shown failures when a terminal's
-attachments check the store.
+set or on the recovery card in the main tab's place (R-S4T8H), including when a filtered listing cannot prove the
+session gone. Each notice names the original files and session title and says whether the upload was sent. Once posted,
+those interruptions are out of `Carried`, so the user sees them once. A complete listing that proves the session gone
+still prunes its already-shown failures when a terminal's attachments check the store.
 
 A directly integrated agent's session has the direct-agent surface as its main surface (R-GB343), whose own attachments
 take the carried notices as an agent terminal's do: the set hands them to the surface while no shell tab is chosen, and
-to the shown shell tab otherwise.
+to the shown shell tab otherwise. While the recovery card is shown in the main tab's place (R-S4T8H), of either kind of
+agent, interruptions become window notices and shown failures wait for the next surface.
 
 enforced_by: test:attachments/tests.rs::a_reset_reports_a_cut_off_upload_in_the_new_agent_terminal,
 test:set/tests.rs::an_interrupted_upload_is_reported_once_across_a_tab_restore,
 test:set/tests.rs::leaving_during_tab_restore_posts_the_pending_upload_notice,
+test:set/tests.rs::an_upload_the_recovery_card_cuts_off_is_reported_once,
 test:attachments/tests.rs::after_a_reset_the_lines_of_a_session_gone_from_the_listing_go, review
 
 ### R-P79B4: Upload notices wait for tab restoration

@@ -22,10 +22,13 @@ filters in the session-list part, and the terminal's own behavior in the termina
 
 **Cards in place of the terminal**
 
-- R-ZW3YM: When a reachable host reports a session has no agent terminal, the pane shows its metadata and a recovery
-  card explaining the missing terminal. It offers Restart if resumable and Replace. For a legacy launch or a session
-  that selected or declared Cursor or old Grok it offers Replace with in place of Replace.
-- R-S4T8H: While the recovery card shows, the pane makes no attach attempt and hides the terminal tab strip.
+- R-ZW3YM: When a reachable host reports a session has no agent terminal, the pane shows its metadata and, in the main
+  tab's place (R-S4T8H), a recovery card explaining the missing terminal. It offers Restart if resumable and Replace.
+  For a legacy launch or a session that selected or declared Cursor or old Grok it offers Replace with in place of
+  Replace.
+- R-S4T8H: While the recovery card applies, the pane never attaches the agent's terminal or direct-agent surface. The
+  card takes only the main tab's place: listed shell tabs stay usable in the tab strip, where New terminal is
+  unavailable. With none listed the card shows alone, without the strip.
 - R-2ASCV: An Interrupted session keeps its explanation about the reboot or update.
 - R-5Z5D9: Lifecycle operations on an unreachable host are refused with a clear error and never queued (environment
   Suspend/Resume and Delete excepted).
@@ -164,12 +167,20 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::missing_terminal_opens_on_recovery_until_the_host_reports_one,
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::a_legacy_sessions_card_offers_replace_with_in_place_of_replace,
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::old_grok_recovery_explains_both_restart_refusals,
-test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::cursor_recovery_requires_replace_with
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::cursor_recovery_requires_replace_with,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_shell_tab_works_beside_the_recovery_card
 
-### R-S4T8H: No attach behind the recovery card
+### R-S4T8H: What the recovery card replaces
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::missing_terminal_opens_on_recovery_until_the_host_reports_one
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::missing_terminal_opens_on_recovery_until_the_host_reports_one,
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::a_tab_listed_beside_a_lone_card_brings_the_strip,
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::a_card_beside_a_tab_mounts_no_agent_terminal_as_its_host_drops_away,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_shell_tab_works_beside_the_recovery_card,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::new_terminal_is_refused_beside_the_recovery_card,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_shown_shell_tab_stays_as_the_agents_terminal_goes_and_comes_back,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_direct_agents_surface_gives_way_to_the_card_beside_its_tabs,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::closing_the_last_tab_leaves_the_recovery_card_alone
 
 ### R-2ASCV: Interrupted sessions keep their explanation
 
@@ -228,9 +239,9 @@ test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::a_host_back_w
 A dropped terminal stream between the window and the helm uses the same card with `Session unavailable — reconnecting`
 and a neutral `Reconnect now` button. Recoverable drops show no red detach banner.
 
-Exceptions: the recovery card (R-ZW3YM) takes over when a reachable host reports no agent terminal; stall decisions keep
-their explicit banners; and a window displaced from the seat says so in place of everything else (the helm-connection
-part's one GUI at a time).
+Exceptions: the recovery card (R-ZW3YM) takes over in the main tab's place when a reachable host reports no agent
+terminal; stall decisions keep their explicit banners; and a window displaced from the seat says so in place of
+everything else (the helm-connection part's one GUI at a time).
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::a_refused_delete_shows_the_notices_it_held,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::detached_and_refused_offer_reconnect, review
@@ -517,12 +528,12 @@ test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::escape_returns_to_
 Beyond R-CR7XB (what the switch skips, and what it still asks about): the session view's skipped questions are the top
 row's Stop, Delete, Replace and Restart, the interrupted card's Replace, and tab Close, and each acts with the screen's
 consent and the existing guards. Replace, from the top row or the card, still asks while the session has an open
-terminal tab, which the card does not show.
+terminal tab.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_skipped_restart_question_goes_ahead_with_consent_for_the_working_agent,
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::skipped_confirmations_replace_from_the_card_at_once,
-test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::with_confirmations_skipped_the_card_still_asks_about_a_hidden_tab,
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::with_confirmations_skipped_the_card_still_asks_about_an_open_tab,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::with_confirmations_skipped_replace_still_asks_about_open_tabs
 
 ### R-TB8SP: Split menus and the keyboard

@@ -544,10 +544,6 @@ consequences.
   host settings discard questions, a click on empty space moves focus off Cancel, and Enter then presses the risky
   answer (`hosts/add.rs:653`, `hosts/settings.rs:1211`; `R-K8WN2`).
 
-- [`recovery-card-strands-live-shell-tabs.md`](recovery-card-strands-live-shell-tabs.md) — `SessionPane::sync`
-  (`session_pane.rs:581`) drops the whole terminal set behind the recovery card, so shell tabs that still run are
-  unreachable, and without Resume every way forward ends them (`R-S4T8H` requires the hiding).
-
 - [`connection-screens-silent-to-screen-readers.md`](connection-screens-silent-to-screen-readers.md) — The Reconnecting,
   taken-over and refused screens and the lost-connection and launch notices reach no assistive technology
   (`main_view.rs:501`), so a screen reader finds an empty window or a bare Retry (`R-R6TZG`).

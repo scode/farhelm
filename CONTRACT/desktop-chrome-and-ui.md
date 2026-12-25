@@ -427,12 +427,13 @@ review
 These key actions apply only to presses and repeats that dictation has not consumed under R-6VHWT.
 
 The shortcut keeps the header Delete's ordinary confirmation and busy rules. In the Mac app it deletes while the
-session's main terminal is shown; with a shell tab shown, Cmd+W closes that tab instead (the terminal-tabs part).
+session's main terminal is shown, or the recovery card in its place (R-S4T8H); with a shell tab shown, Cmd+W closes that
+tab instead (the terminal-tabs part).
 
-When the shown shell tab goes and the main terminal takes its place, a Cmd+W pressed before any other key press or click
-asks before deleting, even with Skip session confirmations on. A Cmd+W that did nothing because the main terminal was
-not on screen yet (R-M0DN7) does not end this. Why: the press was meant for the tab, and it would end the session
-unasked.
+When the shown shell tab goes and the main terminal, or the recovery card standing in for it, takes its place, a Cmd+W
+pressed before any other key press or click asks before deleting, even with Skip session confirmations on. A Cmd+W that
+did nothing because the main terminal or the card was not on screen yet (R-M0DN7) does not end this. Why: the press was
+meant for the tab, and it would end the session unasked.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::the_delete_shortcut_from_a_focused_terminal_asks_and_never_reaches_the_program,
@@ -445,6 +446,10 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::after_another_key_cmd_w_d
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::after_a_click_cmd_w_deletes_at_once_again,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_refused_cmd_w_does_not_bring_back_a_question_another_key_ended,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::when_another_tab_takes_over_cmd_w_closes_it_unasked,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::cmd_w_asks_after_the_last_tab_beside_the_recovery_card_goes,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::cmd_w_asks_when_the_shown_tab_goes_with_the_agents_terminal,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::cmd_w_asks_when_the_shown_tab_goes_just_before_the_agents_terminal,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::cmd_w_on_the_recovery_card_beside_a_tab_is_the_sessions_delete,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_delete_shortcut_asks_the_headers_question_even_with_nothing_alive,
 review
 

@@ -155,7 +155,8 @@ impl Fixture {
         self
     }
 
-    /// Report a missing agent terminal. Keep the rest of the listing intact so hiding the tabs is the pane's choice.
+    /// Report a missing agent terminal. Keep the rest of the listing intact so what becomes of the tabs is the pane's
+    /// choice.
     pub(crate) fn terminal_missing(mut self) -> Self {
         self.terminal_missing = true;
         self

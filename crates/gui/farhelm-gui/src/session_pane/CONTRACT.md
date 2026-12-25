@@ -28,8 +28,8 @@ The header, menus, cards and Delete shortcut share session action availability w
   floor), an agent there that the session's process markers and scopes do not reach keeps running beside the one Restart
   starts (accepted gap).
 - R-CA47T: Replace on the interrupted card keeps its destructive confirmation inline and reuses the row's Replace; on
-  success it opens the new session if the source is still the open one, and a refusal stays on the card. An open Replace
-  confirmation keeps its trigger visibly pressed.
+  success it opens the new session if the source is still the open one, and a refusal stays on the card, or shows under
+  the top row while a shell tab is shown. An open Replace confirmation keeps its trigger visibly pressed.
 - R-BQP53: An acknowledged Restart that published a terminal can dismiss the recovery card before the listing catches
   up.
 
@@ -68,11 +68,13 @@ enforced_by: test:card_tests.rs::the_cards_restart_is_one_click_and_its_wait_and
 Beyond R-2DFP2: Replace on the card starts as a normal trigger. It reuses the existing create-then-delete endpoint
 through the row's Replace (`crates/gui/farhelm-gui/src/session_list/replace.rs`). On success it opens the new session if
 the source is still the open one, so the fresh conversation becomes visible immediately. A refusal remains on the card
-with the endpoint's actionable wording. An open Replace confirmation keeps its trigger visibly pressed.
+with the endpoint's actionable wording. While a shell tab is shown the card is not drawn (R-S4T8H), and the refusal
+shows under the top row instead. An open Replace confirmation keeps its trigger visibly pressed.
 
 enforced_by: test:card_tests.rs::the_cards_replace_asks_inline_and_sends_the_guard_it_froze,
 test:card_tests.rs::a_replace_from_the_card_holds_until_its_reply_and_opens_the_replacement,
-test:card_tests.rs::the_cards_replace_shows_its_wait_and_refusal_in_the_card, review
+test:card_tests.rs::the_cards_replace_shows_its_wait_and_refusal_in_the_card,
+test:card_tests.rs::a_refusal_shows_under_the_top_row_while_a_tab_is_shown_beside_the_card, review
 
 ### R-BQP53: Restart can dismiss the recovery card early
 

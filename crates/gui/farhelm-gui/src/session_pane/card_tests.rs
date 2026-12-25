@@ -1,6 +1,7 @@
-//! Tests of the recovery card (`card.rs`): when the pane shows it in place of the open session's terminals and mounts
-//! none, how it gives way to a new terminal once the session recovers, its Restart and inline Replace, Replace with
-//! for launches that can't be copied, the lines it takes over from the header, and the card as where focus rests.
+//! Tests of the recovery card (`card.rs`): when the pane shows it in place of the open session's agent terminal, how it
+//! gives way to a new terminal once the session recovers, its Restart and inline Replace, Replace with for launches
+//! that can't be copied, the lines it takes over from the header, and the card as where focus rests. What the shell
+//! tabs do beside it is in `terminal/set/tests.rs`, "Beside the recovery card".
 //!
 //! Everything runs in the real main view over the helm client's fake, whose connection hands out fake terminal streams
 //! and records them (`test_support::open_main`), and reads what the window sent from the fake and what it drew from
@@ -29,7 +30,7 @@ use crate::session_list::outcome::PROGRESS_SHOWS_AFTER;
 use crate::session_list::tests::{
     Fixture, change, launcher_drawn, listing_meta, painted, selected, session,
 };
-use crate::terminal::set::STRIP_ID;
+use crate::terminal::set::{AGENT_TAB_ID, STRIP_ID};
 use crate::test_support::{self, MainWindow, focused_id, frame, open_main};
 
 // ---- Helpers -------------------------------------------------------------------------------------------------------
@@ -42,12 +43,12 @@ fn interrupted(key: &'static str) -> Fixture {
     session(key).status(json!({"state": "interrupted"}))
 }
 
-/// An exited row whose agent terminal is absent, with a separate shell tab still listed by the server.
+/// An exited row whose agent terminal is absent. How many shell tabs it lists is the snapshot's to say
+/// ([`snapshot`]).
 fn missing_terminal(key: &'static str) -> Fixture {
     session(key)
         .status(json!({"state": "exited", "exit_code": 0}))
         .terminal_missing()
-        .tabs(1)
 }
 
 /// The lifecycle requests the window sent since the last call, as (id, path, body), left unanswered; every other
@@ -148,19 +149,24 @@ const ROW_ACTIONS: [&str; 6] = [
     "session-menu-delete",
 ];
 
-/// Push `fixture` as the open session `a`'s new state, under the listing `a`, `b`.
+/// Push `fixture` as the open session `a`'s new state, under the listing `a`, `b`, with no shell tab.
 fn push_a(main: &mut MainWindow, fixture: Fixture) {
-    push(&mut main.helm, &["a", "b"], &[(fixture, 0)], main.cx);
+    push_a_with_tabs(main, fixture, 0);
+}
+
+/// [`push_a`] with `tabs` shell tabs listed (`tab-0`, `tab-1`, ...).
+fn push_a_with_tabs(main: &mut MainWindow, fixture: Fixture, tabs: usize) {
+    push(&mut main.helm, &["a", "b"], &[(fixture, tabs)], main.cx);
 }
 
 // ---- The terminal or the card --------------------------------------------------------------------------------------
 
-/// R-8D35C, R-2DFP2: an interrupted session's "terminal contents are gone", and opening it "shows a
-/// centered neutral card in the empty terminal area"; R-ZW3YM: the pane then shows "the session's metadata and
-/// says why there is no terminal, rather than an empty pane". Attaching would only meet the missing terminal, and a tab
-/// strip would offer tabs of a terminal that is gone. Specified: with an interrupted a open at startup, the pane opens
-/// no stream and mounts no terminal set, draws the card (named by its words, which say what ended the agent) between
-/// the top row and the details bar, which still names the session and reads Interrupted; and the card holds focus.
+/// R-8D35C, R-2DFP2: an interrupted session's "terminal contents are gone", and opening it "shows a centered neutral
+/// card in the empty terminal area"; R-ZW3YM: the pane then shows "the session's metadata and says why there is no
+/// terminal, rather than an empty pane". Attaching would only meet the missing terminal, and with no shell tab listed a
+/// tab strip would offer nothing (R-S4T8H). Specified: with an interrupted a open at startup, the pane opens no stream
+/// and mounts no terminal set, draws the card (named by its words, which say what ended the agent) between the top row
+/// and the details bar, which still names the session and reads Interrupted; and the card holds focus.
 #[gpui::test]
 fn an_interrupted_session_opens_on_its_card_with_no_terminal(cx: &mut TestAppContext) {
     let mut main = open_main(
@@ -443,8 +449,9 @@ fn a_session_opened_unreachable_takes_no_interrupted_card(cx: &mut TestAppContex
     assert!(drawn(main.cx, super::unavailable::CARD_ID));
 }
 
-/// A missing agent terminal prevents the pane from dialing or exposing shell tabs. A fresh listing can still
-/// publish a terminal with the same Exited status, which gives the pane a screen it can attach to.
+/// A missing agent terminal prevents the pane from dialing one, and with no shell tab listed the card stands alone,
+/// without a strip (R-S4T8H). A fresh listing can still publish a terminal with the same Exited status, which gives the
+/// pane a screen it can attach to.
 #[gpui::test]
 fn missing_terminal_opens_on_recovery_until_the_host_reports_one(cx: &mut TestAppContext) {
     let mut main = open_main(
@@ -460,14 +467,8 @@ fn missing_terminal_opens_on_recovery_until_the_host_reports_one(cx: &mut TestAp
     assert_eq!(focused_id(main.cx).as_deref(), Some(CARD));
     assert!(drawn(main.cx, "session-card-restart"));
     assert!(drawn(main.cx, "session-card-replace"));
-    assert!(
-        !drawn(main.cx, STRIP_ID),
-        "the still-listed shell tab is hidden"
-    );
-    assert!(
-        streams(&main).is_empty(),
-        "there was no attach for either terminal"
-    );
+    assert!(!drawn(main.cx, STRIP_ID), "no shell tab, no strip");
+    assert!(streams(&main).is_empty(), "there was no attach");
 
     push_a(
         &mut main,
@@ -479,13 +480,31 @@ fn missing_terminal_opens_on_recovery_until_the_host_reports_one(cx: &mut TestAp
     push_a(&mut main, missing_terminal("a"));
     assert_eq!(streams(&main), [FakePhase::Closed]);
     assert!(drawn(main.cx, CARD));
-    push_a(&mut main, interrupted("a").terminal_missing().tabs(1));
+    push_a(&mut main, interrupted("a").terminal_missing());
     assert!(
         label_of(main.cx, CARD)
             .unwrap()
             .starts_with("A host reboot or a Farhelm update ended this session's agent")
     );
     assert_eq!(streams(&main), [FakePhase::Closed]);
+}
+
+/// R-S4T8H: the pane mounts terminals only for what the row lists, so a shell tab that appears while the card stands
+/// alone (another client's, or one a restarted host reports late) has to bring the strip by itself. Specified: a opens
+/// on its card with no tab, no strip and no stream; a push that lists one tab draws the strip and opens that tab's
+/// stream, and the card is still drawn and focused.
+#[gpui::test]
+fn a_tab_listed_beside_a_lone_card_brings_the_strip(cx: &mut TestAppContext) {
+    let mut main = open_main(
+        cx,
+        snapshot(&[(missing_terminal("a"), 0), (session("b"), 0)], false),
+    );
+    assert!(drawn(main.cx, CARD) && !drawn(main.cx, STRIP_ID));
+    assert_eq!(streams(&main), []);
+    push_a_with_tabs(&mut main, missing_terminal("a"), 1);
+    assert!(drawn(main.cx, STRIP_ID) && drawn(main.cx, CARD));
+    assert_eq!(focused_id(main.cx).as_deref(), Some(CARD));
+    assert_eq!(streams(&main), [FakePhase::Attaching]);
 }
 
 /// Availability from the host still determines whether its recovery controls can be used.
@@ -544,7 +563,7 @@ fn a_restart_reply_still_missing_its_terminal_keeps_the_card(cx: &mut TestAppCon
 /// absence, the earlier success no longer justifies mounting a terminal.
 #[gpui::test]
 fn a_newer_restart_reply_reporting_absence_restores_the_card(cx: &mut TestAppContext) {
-    let mut main = open_main(cx, snapshot(&[(missing_terminal("a").tabs(0), 0)], false));
+    let mut main = open_main(cx, snapshot(&[(missing_terminal("a"), 0)], false));
     assert!(drawn(main.cx, CARD));
     lifecycle(&mut main.helm);
     test_support::click(main.cx, "session-card-restart");
@@ -571,7 +590,7 @@ fn a_newer_restart_reply_reporting_absence_restores_the_card(cx: &mut TestAppCon
 /// listing with a terminal retires it, so a subsequent loss shows the recovery card again.
 #[gpui::test]
 fn a_restart_mark_lasts_until_terminal_presence_changes(cx: &mut TestAppContext) {
-    let no_terminal = || missing_terminal("a").tabs(0);
+    let no_terminal = || missing_terminal("a");
     let mut main = open_main(
         cx,
         snapshot(&[(no_terminal(), 0), (session("b"), 0)], false),
@@ -771,6 +790,34 @@ fn the_cards_question_goes_when_its_host_drops_away(cx: &mut TestAppContext) {
     assert!(!drawn(main.cx, "prompt-confirm"), "with no question open");
 }
 
+/// R-WHJ9X, R-S4T8H: with shell tabs beside the card the terminals stay mounted as the host drops away, and a set left
+/// to itself would then make the agent's terminal again, which that host does not have. Specified: a on its card with a
+/// shell tab listed, whose only stream is the tab's, turns unreachable: the unavailable card covers both, the tab's
+/// stream stays and nothing else attaches. Reachable and still without its terminal, a shows the card again. Once the
+/// host lists a terminal, one stream opens for it.
+#[gpui::test]
+fn a_card_beside_a_tab_mounts_no_agent_terminal_as_its_host_drops_away(cx: &mut TestAppContext) {
+    let mut main = open_main(
+        cx,
+        snapshot(&[(missing_terminal("a"), 1), (session("b"), 0)], false),
+    );
+    assert!(drawn(main.cx, CARD) && drawn(main.cx, STRIP_ID));
+    assert_eq!(streams(&main), [FakePhase::Attaching], "the tab's");
+
+    push_a_with_tabs(&mut main, missing_terminal("a").stale(), 1);
+    assert!(drawn(main.cx, super::unavailable::CARD_ID));
+    assert!(!drawn(main.cx, CARD));
+    assert_eq!(streams(&main), [FakePhase::Attaching], "unreachable");
+
+    push_a_with_tabs(&mut main, missing_terminal("a"), 1);
+    assert!(drawn(main.cx, CARD), "back, still without a terminal");
+    assert_eq!(streams(&main), [FakePhase::Attaching]);
+
+    push_a_with_tabs(&mut main, session("a").status(json!({"state": "idle"})), 1);
+    assert!(!drawn(main.cx, CARD));
+    assert_eq!(streams(&main), [FakePhase::Attaching; 2]);
+}
+
 // ---- Replace -------------------------------------------------------------------------------------------------------
 
 /// R-2DFP2: Replace "keeps its inline destructive confirmation", and the old card asked it inside the card, without
@@ -826,17 +873,15 @@ fn skipped_confirmations_replace_from_the_card_at_once(cx: &mut TestAppContext) 
     assert!(!drawn(main.cx, "prompt-confirm"));
 }
 
-/// R-CR7XB, R-3VXG8: a session whose agent terminal is gone can still have a shell tab running, and the card that takes
-/// the terminals' place draws no tab strip, so with **Skip session confirmations** on one click used to end that shell
-/// with nothing on screen saying it was there. Specified: with the preference on, the card's Replace of such a session
-/// asks inside the card and names the open tab; Cancel sends nothing; asked again, Confirm sends one Replace whose
-/// guard lets it close that tab.
+/// R-CR7XB, R-3VXG8: a session whose agent terminal is gone can still have a shell tab running, and Replace ends that
+/// shell too, which the card's own words do not say, so even with **Skip session confirmations** on the click asks.
+/// Specified: with the preference on, the card's Replace of such a session asks inside the card and names the open tab;
+/// Cancel sends nothing; asked again, Confirm sends one Replace whose guard lets it close that tab.
 #[gpui::test]
-fn with_confirmations_skipped_the_card_still_asks_about_a_hidden_tab(cx: &mut TestAppContext) {
+fn with_confirmations_skipped_the_card_still_asks_about_an_open_tab(cx: &mut TestAppContext) {
     let mut main = open_main(cx, snapshot(&[(missing_terminal("a"), 1)], true));
     lifecycle(&mut main.helm);
     assert!(drawn(main.cx, CARD), "the premise: the card shows");
-    assert!(!drawn(main.cx, STRIP_ID), "the premise: no tab is drawn");
     for answer in ["prompt-cancel", "prompt-confirm"] {
         test_support::click(main.cx, "session-card-replace");
         assert!(drawn_inside(main.cx, answer, CARD), "asked in the card");
@@ -855,6 +900,57 @@ fn with_confirmations_skipped_the_card_still_asks_about_a_hidden_tab(cx: &mut Te
         };
         assert_eq!(sent(&mut main.helm), expected, "{answer}");
     }
+}
+
+/// The card's Replace question is drawn in the card, and while it is open every lifecycle command of the session is
+/// refused. With a shell tab shown in the card's stead nothing would draw it, so it has to go, as it does when the host
+/// drops away ([`the_cards_question_goes_when_its_host_drops_away`]). Specified: with the question open on the card, a
+/// press on the shell tab beside it closes the question and sends nothing; back on the main tab the card asks nothing,
+/// and its Restart is available.
+#[gpui::test]
+fn the_cards_question_goes_when_a_shell_tab_is_shown(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, snapshot(&[(missing_terminal("a"), 1)], false));
+    lifecycle(&mut main.helm);
+    test_support::click(main.cx, "session-card-replace");
+    assert!(drawn_inside(main.cx, "prompt-confirm", CARD), "the premise");
+    assert!(!available(main.cx, "session-card-restart"), "the premise");
+
+    test_support::click(main.cx, "session-terminal-tab-tab-0");
+    assert!(!drawn(main.cx, CARD), "the premise: the shell is shown");
+    test_support::click(main.cx, AGENT_TAB_ID);
+    assert!(drawn(main.cx, CARD));
+    assert!(!drawn(main.cx, "prompt-confirm"), "no question is left");
+    assert!(available(main.cx, "session-card-restart"));
+    assert_eq!(sent(&mut main.helm), []);
+}
+
+/// R-CA47T: a refusal has to show where the user is. The card draws it while the card is on screen, but beside a shown
+/// shell tab the card is not, and the top row has to take it, or a refused Restart would say nothing. Specified: a
+/// Restart pressed on the card and refused once the shell tab beside it is shown draws its refusal once, under the top
+/// row; back on the main tab it is drawn once, in the card.
+#[gpui::test]
+fn a_refusal_shows_under_the_top_row_while_a_tab_is_shown_beside_the_card(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, snapshot(&[(missing_terminal("a"), 1)], false));
+    lifecycle(&mut main.helm);
+    test_support::click(main.cx, "session-card-restart");
+    let [(id, _, _)] = lifecycle(&mut main.helm)[..] else {
+        panic!("one Restart was sent");
+    };
+    test_support::click(main.cx, "session-terminal-tab-tab-0");
+    main.helm.reply(id, 409, Some(json!("not now")));
+    test_support::settle(main.cx);
+    let refusals = |main: &mut MainWindow| {
+        frame(main.cx)
+            .iter()
+            .filter(|node| node.element_id.as_deref() == Some("session-header-outcome-a"))
+            .count()
+    };
+    assert!(!drawn(main.cx, CARD), "the premise: the shell is shown");
+    assert_eq!(refusals(&mut main), 1, "under the top row");
+
+    test_support::click(main.cx, AGENT_TAB_ID);
+    assert_eq!(refusals(&mut main), 1);
+    assert!(drawn_inside(main.cx, "session-header-outcome-a", CARD));
 }
 
 /// R-1QBY8: the YOLO question shows "with the control or surface that started the launch", and the
@@ -1645,11 +1741,11 @@ fn the_cards_replace_with_says_why_it_waits_while_a_launch_is_pending(cx: &mut T
 
 // ---- Focus ---------------------------------------------------------------------------------------------------------
 
-/// R-KE5VJ: when the selected session has stopped, "focus rests on its card; Enter there does nothing, and Tab reaches
-/// Restart and Replace", so typing that was already under way cannot restart anything; and Escape on the card's
-/// question is its Cancel (R-KB8RG: "Escape on an inline question is Cancel"). Specified: Enter on the focused card
-/// sends nothing and opens nothing; Tab moves to the card's Restart, then its Replace; Enter there opens the question
-/// on Confirm replace, and Escape takes it away, sends nothing and leaves focus on Replace.
+/// R-KE5VJ: when the selected session has stopped, "focus rests on its card while the main tab is shown; Enter there
+/// does nothing, and Tab reaches Restart and Replace", so typing that was already under way cannot restart anything;
+/// and Escape on the card's question is its Cancel (R-KB8RG: "Escape on an inline question is Cancel"). Specified:
+/// Enter on the focused card sends nothing and opens nothing; Tab moves to the card's Restart, then its Replace; Enter
+/// there opens the question on Confirm replace, and Escape takes it away, sends nothing and leaves focus on Replace.
 #[gpui::test]
 fn the_card_is_home_enter_does_nothing_and_tab_reaches_restart_then_replace(
     cx: &mut TestAppContext,

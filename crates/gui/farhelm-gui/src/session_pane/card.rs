@@ -1,5 +1,5 @@
-//! The recovery card stands in for the open session's terminals when its agent was interrupted or its terminal
-//! is missing. Both cases use the same lifecycle controls, with an explanation specific to the row.
+//! The recovery card stands in for the open session's agent terminal when its agent was interrupted or that terminal
+//! is missing (R-S4T8H). Both cases use the same lifecycle controls, with an explanation specific to the row.
 //!
 //! R-2DFP2, R-3XDE5. Restart resumes a conversation. Replace starts a fresh one. When Farhelm can't copy the saved
 //! launch, Replace with lets the user edit it first. Ported from the old app's `.interrupted-card` (`session_view.rs`
@@ -8,8 +8,12 @@
 //!
 //! - **When.** The card takes a reachable session whose row says Interrupted or whose supervisor reports no agent
 //!   terminal ([`shows`]), unless a Restart has just brought it back (below). An unreachable host has its own card,
-//!   and retired containerized sessions have their own rules. While recovery shows, the pane drops its terminal set, including
-//!   the tab strip. The top row and details bar stay, so the session's metadata remains visible.
+//!   and retired containerized sessions have their own rules. The top row and details bar stay, so the session's
+//!   metadata remains visible.
+//! - **Where.** The card takes the main tab's place and no more. Shell tabs can outlive the agent, so while any are
+//!   listed ([`lists_tabs`]) the tab strip stays and a chosen shell tab shows instead of the card, which still applies:
+//!   nothing attaches for the agent, and New terminal is unavailable. With none listed the card stands alone, without
+//!   the strip. The module docs of `session_pane` say how the pane does this.
 //! - **Restarted, until the list says so.** The helm's reply to a Restart comes before its list stops saying
 //!   Interrupted: the supervisor's reply carries a provisional Unknown status, which the helm's session cache never
 //!   lets overwrite a definite one, and the real status arrives with the host's next listing, after the reply. So a Restart that
@@ -25,8 +29,8 @@
 //!   nothing is asked, even when the last status the helm kept still reads working (a terminal that went missing leaves
 //!   the last definite status in place). It is drawn only when the conversation can be resumed. **Replace** asks its
 //!   inline question in the card through `replace::begin` and `confirm`, as the row and the header do. With Skip
-//!   session confirmations on it asks only when the session has an open terminal tab: the card stands where the tab
-//!   strip would be, so its question is the only thing here that says a tab is open. A legacy launch (a session from
+//!   session confirmations on it asks only when the session has an open terminal tab, whose shell the Replace would
+//!   end (R-3VXG8). A legacy launch (a session from
 //!   before launch kinds) or a launch naming a retired agent cannot be copied, so its card offers the launcher's
 //!   Replace with in Replace's place. Once the launcher opens, the sidebar shows Sessions in place of the Hosts panel,
 //!   a New handoff like the header's Replace with… (`super::header`). Restart and Replace need the supervisor. The
@@ -41,19 +45,21 @@
 //!   for, rather than by the pane alone, and [`asks`] is the fact `session_list::menu::refused` reads with only `&App`.
 //!   The fact goes when the question closes by any path: an answer (Escape is Cancel) closes it, which [`asks`] reads
 //!   from the prompt itself, and the pane drops it unanswered ([`drop_question`]) whenever the selection moves (the
-//!   session deleted elsewhere included) and whenever the card does not show: the session recovered, or its host
-//!   dropped away, which hides the card and with it the question. A card that shows again starts with no question, as
-//!   the old card's did. A reset makes a new UI session, under which nothing kept earlier is read.
-//! - **The lines move in.** While the card shows, a long Restart's or Replace's wait, the session's refusal or notice,
-//!   and the YOLO question its Replace met are drawn in the card and not below the top row, so nothing shows twice; the
-//!   wait line is the one copy announced, as the header's is otherwise.
-//! - **Focus.** The card is home while it shows (R-KE5VJ: focus rests "on a stopped session's card
-//!   when the selected session has stopped"; the migration's orchestrator decided on 2026-11-14 that the stopped
-//!   session's card is this one): a tab stop with nothing bound to Enter, so typing already under way cannot restart
-//!   anything, with Restart and Replace the next stops after it. The old card was never a stop; R-KE5VJ was
-//!   written after the old app. It is the component layer's focus stop (`components::focus_stop`) on a handle the pane
-//!   keeps, so the pane can make it home before its first frame. It has no hover help: a tooltip over the whole card
-//!   would cover the explanation it is there to show.
+//!   session deleted elsewhere included) and whenever the card is not shown: the session recovered, its host dropped
+//!   away, or the user switched to a shell tab, each of which hides the card and with it the question. A card that
+//!   shows again starts with no question, as the old card's did. A reset makes a new UI session, under which nothing
+//!   kept earlier is read.
+//! - **The lines move in.** While the card is drawn, a long Restart's or Replace's wait, the session's refusal or
+//!   notice, and the YOLO question its Replace met are drawn in the card and not below the top row, so nothing shows
+//!   twice; the wait line is the one copy announced, as the header's is otherwise. While a shell tab is shown instead,
+//!   they are below the top row, as without a card.
+//! - **Focus.** The card is home while it is drawn (R-KE5VJ: "When the selected session has stopped, focus rests on its
+//!   card while the main tab is shown"; the migration's orchestrator decided on 2026-11-14 that the stopped session's
+//!   card is this one), and a shown shell tab is home instead. The card is a tab stop with nothing bound to Enter, so
+//!   typing already under way cannot restart anything, with Restart and Replace the next stops after it. The old card
+//!   was never a stop; R-KE5VJ was written after the old app. It is the component layer's focus stop
+//!   (`components::focus_stop`) on a handle the pane keeps, so the pane can make it home before its first frame. It has
+//!   no hover help: a tooltip over the whole card would cover the explanation it is there to show.
 
 use std::collections::HashSet;
 
@@ -112,7 +118,8 @@ fn shown_reason(key: &str, row: &SessionRow, cx: &App) -> Option<Reason> {
     reason(row).filter(|_| !is_restarted(key, cx))
 }
 
-/// Whether the open session filed under `key` shows its recovery card.
+/// Whether the recovery card applies to the open session filed under `key`. It is drawn only while no shell tab is
+/// shown in the main tab's stead (the module docs, "Where").
 pub(crate) fn shows_row(key: &str, row: &SessionRow, cx: &App) -> bool {
     shown_reason(key, row, cx).is_some()
 }
@@ -121,6 +128,12 @@ pub(crate) fn shows_row(key: &str, row: &SessionRow, cx: &App) -> bool {
 /// selection the helm has not answered for yet), which gets a terminal as before.
 pub(crate) fn shows(key: &str, cx: &App) -> bool {
     row(key, cx).is_some_and(|row| shows_row(key, &row, cx))
+}
+
+/// Whether the row of the session filed under `key` lists shell tabs, which stay usable beside its recovery card
+/// (R-S4T8H).
+pub(super) fn lists_tabs(key: &str, cx: &App) -> bool {
+    row(key, cx).is_some_and(|row| !row.info.tabs.is_empty())
 }
 
 /// Whether the store holds a row for the session filed under `key` on a host the helm reaches. The pane mounts
@@ -239,11 +252,12 @@ fn keep_question(key: &str, question: Inline<replace::Frozen>, cx: &mut App) {
     });
 }
 
-/// Drop the card's question, unanswered if it is still open: the pane calls this whenever it stops showing the card
-/// the question belongs to. Dropping is what ends the fact then, since a question dropped unanswered still reads open
-/// for any clone of it (`prompt::Inline::is_open`), this one included. A question kept under an earlier UI session goes
-/// too, as it always has: removing the whole global needs no comparison with the session, and since the global exists
-/// only while it holds a question, the pane's calls while none is kept change nothing.
+/// Drop the card's question, unanswered if it is still open: the pane calls this whenever it stops showing the card the
+/// question belongs to, for a shell tab beside it included. Dropping is what ends the fact then, since a question
+/// dropped unanswered still reads open for any clone of it (`prompt::Inline::is_open`), this one included. A question
+/// kept under an earlier UI session goes too, as it always has: removing the whole global needs no comparison with the
+/// session, and since the global exists only while it holds a question, the pane's calls while none is kept change
+/// nothing.
 pub(super) fn drop_question(cx: &mut App) {
     if cx.has_global::<Asked>() {
         cx.remove_global::<Asked>();
@@ -314,7 +328,8 @@ fn text(row: &SessionRow) -> HostSentence {
 
 // ---- Following the store ---------------------------------------------------------------------------------------------
 
-/// What tells the pane that the open session's recovery card or its reason changed, or its host came into or out of reach
+/// What tells the pane that the open session's recovery card, its reason or whether shell tabs are listed beside it
+/// changed, or its host came into or out of reach
 /// (and so into or out of the unavailable card, `unavailable.rs`), or that its row turned out to be a retired
 /// containerized session's (`retired.rs`), so it can drop, mount or make inert its terminals then, and that the fleet
 /// became empty or stopped being empty, so it can make Welcome's Start a session home or stop: the store pushes the change (or a Restart
@@ -324,25 +339,38 @@ fn text(row: &SessionRow) -> HostSentence {
 /// It is built on [`session::observe_current`], which cannot serve the pane by itself: its callback gets no window,
 /// which every focus move the pane makes needs, and it calls on every pushed change, where the pane wants only these
 /// transitions. So the pane observes this entity with its window, as it observes the terminal set that follows the
-/// session's tabs, and this entity notifies when the open session, its shown recovery reason, the
-/// state of its row's host (reached, not reached, or no row at all), whether it is retired, or whether the fleet is
-/// empty changes. The two unreached states are told apart because a stale row shows the unavailable card and a missing
-/// one does not, so a row that goes from one to the other changes what the pane does with its terminals although
-/// neither is reachable. The fleet's emptiness is followed on its own, apart from the open session, because it can
-/// change with nothing open and the selection staying as it was: a failed or cut listing, which opens nothing, coming
-/// back complete and empty.
+/// session's tabs, and this entity notifies when the open session, its shown recovery reason, whether that comes with
+/// listed shell tabs, the state of its row's host (reached, not reached, or no row at all), whether it is retired, or
+/// whether the fleet is empty changes. The two unreached states are told apart because a stale row shows the
+/// unavailable card and a missing one does not, so a row that goes from one to the other changes what the pane does
+/// with its terminals although neither is reachable. The fleet's emptiness is followed on its own, apart from the open
+/// session, because it can change with nothing open and the selection staying as it was: a failed or cut listing, which
+/// opens nothing, coming back complete and empty.
 ///
 /// It also notifies while the pane's own map still parks a set for a session that is over, so the pane drops it.
 pub(super) struct Follow {
     /// The pane this follows the store for.
     pane: WeakEntity<SessionPane>,
-    /// The open session, its card's reason if it shows, whether its row is stale (`None` with no row), and
-    /// whether it is a retired containerized session, which never gets terminals (`super::retired`).
-    last: Option<(String, Option<Reason>, Option<bool>, bool)>,
+    last: Option<Followed>,
     /// Whether the store showed an empty fleet at the last check ([`empty_fleet`]).
     empty: bool,
     _following: ObservingCurrent,
     _marks: Subscription,
+}
+
+/// What [`Follow`] compares of the open session from one push to the next.
+#[derive(PartialEq, Eq)]
+struct Followed {
+    key: String,
+    /// The recovery card's reason, if it applies.
+    card: Option<Reason>,
+    /// Whether the card applies and the row lists shell tabs, which decides whether the pane mounts terminals beside
+    /// the card. `false` without a card, when the listed tabs change nothing the pane decides.
+    tabs: bool,
+    /// Whether the row is stale; `None` with no row.
+    stale: Option<bool>,
+    /// Whether it is a retired containerized session, which never gets terminals (`super::retired`).
+    retired: bool,
 }
 
 impl Follow {
@@ -357,8 +385,8 @@ impl Follow {
         }
     }
 
-    /// Drop the settled marks, then notify when the open session, its shown recovery reason, its host state,
-    /// retirement or the fleet's emptiness changes, or while a set is parked for a session that is over.
+    /// Drop the settled marks, then notify when what [`Followed`] says of the open session or the fleet's emptiness
+    /// changes, or while a set is parked for a session that is over.
     ///
     /// Reading the pane is safe here: GPUI calls observers, and the deferred first check, only once every update has
     /// returned, so the pane is never being updated.
@@ -368,9 +396,13 @@ impl Follow {
             // One read of the row for both answers, so they describe the same push.
             let row = row(&key, cx);
             let card = row.as_ref().and_then(|row| shown_reason(&key, row, cx));
-            let retired = row.as_ref().is_some_and(session_list::retired::is);
-            let stale = row.map(|row| row.stale);
-            (key, card, stale, retired)
+            Followed {
+                tabs: card.is_some() && row.as_ref().is_some_and(|row| !row.info.tabs.is_empty()),
+                retired: row.as_ref().is_some_and(session_list::retired::is),
+                stale: row.map(|row| row.stale),
+                key,
+                card,
+            }
         });
         let empty = empty_fleet(cx);
         let pane = self.pane.upgrade();
@@ -613,7 +645,7 @@ fn restart_from_card(snapshot: Option<&ShownAction<menu::Actionable>>, cx: &mut 
 impl SessionPane {
     /// The card's Replace at `mark`: ask Replace's question inside the card and keep it ([`keep_question`]), or send it
     /// at once when confirmations are skipped and no terminal tab is open (`replace::begin` decides). Nothing happens
-    /// while the card's question is open, when the card no longer owns this target, or when the session refuses
+    /// while the card's question is open, when the card is no longer shown for this target, or when the session refuses
     /// competing commands.
     fn replace_from_card(
         &mut self,
@@ -624,7 +656,11 @@ impl SessionPane {
     ) {
         let key = &target.key;
         if self.open_key(cx).as_ref() != Some(key)
-            || !shows(key, cx)
+            || !self
+                .mounted
+                .current(cx)
+                .as_ref()
+                .is_some_and(|mounted| mounted.draws_card(cx))
             || !target.allows_action(SessionAction::Replace, cx)
         {
             return;

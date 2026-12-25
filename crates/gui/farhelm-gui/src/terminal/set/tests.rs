@@ -1435,11 +1435,19 @@ fn pending_upload_in_first_tab(
     assert_eq!(window.chosen().as_deref(), Some("t1"));
     let tab = window.stream_of(Some("t1"));
     window.go_live(tab, "shell");
+    pending_upload_in_shown(window, transfers)
+}
+
+/// [`pending_upload_in_first_tab`] in whichever terminal is shown, which must be live.
+fn pending_upload_in_shown(
+    window: &mut Window<'_>,
+    transfers: &mut FakeTransfers,
+) -> FakeAnswer<String> {
     {
         let set = window.set();
         window.cx.update(|_, cx| {
-            let owner = set.read(cx).shown().expect("the shell is shown").read(cx);
-            assert!(owner.is_live(), "the shell can take an upload");
+            let owner = set.read(cx).shown().expect("a terminal is shown").read(cx);
+            assert!(owner.is_live(), "it can take an upload");
             owner.attachments().clone().update(cx, |attachments, cx| {
                 attachments.attach(vec![Offered::File(PathBuf::from("Cargo.toml"))], cx);
             });
@@ -1629,14 +1637,15 @@ fn leaving_during_tab_restore_posts_the_pending_upload_notice(cx: &mut TestAppCo
     );
 }
 
-/// A recovery card can replace the shell while its session stays selected. The pending upload then needs a window
-/// banner because no terminal will show it.
+/// A recovery card can come up as the last shell tab goes, with the session still selected. The tab's pending upload
+/// then needs a window banner, because no terminal will show it. Specified: a push that lists a as interrupted with no
+/// tabs cuts t1's upload off, draws the card and posts one notice.
 #[gpui::test]
 fn a_recovery_card_reports_the_selected_sessions_interrupted_upload(cx: &mut TestAppContext) {
     let (mut transfers, handle) = FakeTransfers::new();
     let mut window = open_with_transfers(cx, snapshot(&["t1"]), Some(handle));
     let answer = pending_upload_in_first_tab(&mut window, &mut transfers);
-    let mut interrupted = row("a", &["t1"]);
+    let mut interrupted = row("a", &[]);
     interrupted.value["status"] = json!({"state": "interrupted"});
     window.helm.push(CollectionChanges {
         collection: Collection::Sessions,
@@ -4242,11 +4251,12 @@ fn a_refused_close_follows_the_user_to_another_session_once(cx: &mut TestAppCont
     );
 }
 
-/// The recovery card takes the strip away with the user still in the session, and a session can leave the list
-/// altogether (its host was removed) while a close is on its way. Neither confirms any cleanup, so both must report the
-/// refusal. Specified: t1's refusal followed by a push that puts session a on its recovery card leaves one notice; with
-/// a's terminals back, t2's refusal, which comes after a push dropped session a from the list, leaves another, naming a
-/// by the title it had.
+/// A session can leave the list altogether (its host was removed) with a close refused or still on its way. That
+/// confirms no cleanup, so both must be reported. The recovery card alone takes neither the tabs nor their lines away
+/// (R-S4T8H), so it must not report a line the user can still read. Specified: t1's refusal stays under the strip, with
+/// no notice, as a push puts session a on its recovery card with both tabs listed; the push that drops a from the list
+/// then posts one notice for t1, and t2's refusal, which comes after it, leaves another, each naming a by the title it
+/// had.
 #[gpui::test]
 fn a_refused_close_is_reported_when_its_session_loses_its_terminals(cx: &mut TestAppContext) {
     let mut window = open(cx, skipping(&["t1", "t2"]));
@@ -4266,10 +4276,12 @@ fn a_refused_close_is_reported_when_its_session_loses_its_terminals(cx: &mut Tes
         drawn(window.cx, "session-interrupted-card"),
         "the premise: the card shows"
     );
-    let first = "Problem closing a terminal tab in a: then the card".to_owned();
-    assert_eq!(notice_texts(&mut window), std::slice::from_ref(&first));
+    assert!(
+        drawn(window.cx, "session-terminal-close-refusal-t1"),
+        "the line stays, above the card"
+    );
+    assert_eq!(notice_texts(&mut window), Vec::<String>::new());
 
-    window.push_tabs(&["t1", "t2"]);
     let gone = press_close(&mut window, "t2");
     window.helm.push(CollectionChanges {
         collection: Collection::Sessions,
@@ -4282,6 +4294,8 @@ fn a_refused_close_is_reported_when_its_session_loses_its_terminals(cx: &mut Tes
         !drawn(window.cx, "session-row-a"),
         "the premise: a has left the list"
     );
+    let first = "Problem closing a terminal tab in a: then the card".to_owned();
+    assert_eq!(notice_texts(&mut window), std::slice::from_ref(&first));
     refuse_close(&mut window, gone, 500, "its session is gone");
     assert_eq!(
         notice_texts(&mut window),
@@ -5081,7 +5095,7 @@ fn close_terminal_tab_on_the_main_terminal_does_nothing(cx: &mut TestAppContext)
 }
 
 /// The Delete shortcut per platform (R-453WA, R-X3S14): on a Mac, Cmd+W closes the
-/// shown shell tab as a terminal emulator's does, and deletes the session only from its main terminal; on Linux the
+/// shown shell tab as a terminal emulator's does, and deletes the session only from its main tab; on Linux the
 /// Delete chord is Ctrl+Shift+Backspace, which deletes whatever is shown, since Ctrl+Shift+W closes tabs there. Driven
 /// through the main view's own entry point with each platform named, so a Linux run checks the Mac's rule too.
 /// Specified: with t1 shown, the Mac's Delete asks "Close Terminal 1?" and sends nothing, and Escape closes it; the
@@ -5934,11 +5948,11 @@ fn the_close_chord_asks_or_skips_as_the_frame_on_screen_drew_the_switch(cx: &mut
     );
 }
 
-/// R-M0DN7 ("while a card covers the terminal, the Mac's Cmd+W still deletes the session"), R-TS3VJ and R-2TZ5M: the
+/// R-M0DN7 ("while a card covers every tab, ... the Mac's Cmd+W still deletes the session"), R-TS3VJ and R-2TZ5M: the
 /// set goes inert as soon as the session pane learns the session is unavailable, a frame before the card that covers
 /// the strip is on screen. A Mac's Cmd+W in that frame is aimed at the shell tab the user still sees, so it must not
-/// fall through to deleting the whole session from under a card the user has not seen; and since that tab's session
-/// is unavailable now, the close is refused rather than asked. Once the card's frame is on screen, Cmd+W deletes as the
+/// fall through to deleting the whole session from under a card the user has not seen; and since that tab's session is
+/// unavailable now, the close is refused rather than asked. Once the card's frame is on screen, Cmd+W deletes as the
 /// card's rule says. Specified: with t1 shown on screen, in one update the set turns inert (the premise: it reports
 /// inert) and the Mac's Cmd+W is handled: it asks nothing (neither "Close Terminal 1?" nor the Delete question) and
 /// sends no tab request. Once the inert strip's frame is on screen (the premise: it shows t1 with its × disabled),
@@ -7782,9 +7796,10 @@ fn a_note_on_an_agent_that_ended_parks_the_surface_only_until_the_user_returns(
     assert_eq!(sent_prompts(&agents, 0), Vec::<String>::new());
 }
 
-/// R-S4T8H: nothing attaches behind the recovery card. A parked set kept there would go on retrying a terminal that
-/// is gone, never settling its prompt, and after a Restart would meet the new run only on its next retry instead of a
-/// fresh attach. Specified: with "first" sent while a starts and b open, and after an unrelated update as in
+/// R-S4T8H: the agent's surface never attaches while the recovery card applies, so a set parked for that surface is not
+/// kept, whatever shell tabs it also has. One kept there would go on retrying a terminal that is gone, never settling
+/// its prompt, and after a Restart would meet the new run only on its next retry instead of a fresh attach. Specified:
+/// with "first" sent while a starts and b open, and after an unrelated update as in
 /// `a_parked_surface_goes_when_its_session_does`, a's row turning Interrupted closes a's direct-agent stream and the
 /// pane lets the surface go, with nothing sent again.
 #[gpui::test]
@@ -9179,4 +9194,322 @@ fn a_shell_tab_exiting_under_a_held_key_leaves_the_draft_alone(cx: &mut TestAppC
         keys(window.cx, key);
         assert_eq!(draft(&mut window).as_deref(), Some(after), "a fresh {key}");
     }
+}
+
+// ---- Beside the recovery card --------------------------------------------------------------------------------------
+
+/// The recovery card's element id.
+const CARD: &str = "session-interrupted-card";
+
+/// Session a's row listing `tabs`, on a reachable host that has no terminal for its agent: what brings up the recovery
+/// card (R-ZW3YM).
+fn missing_row(tabs: &[&str]) -> KeyedEntry {
+    let mut entry = row("a", tabs);
+    entry.value["status"] = json!({"state": "exited", "exit_code": 0});
+    entry.value["terminal_missing"] = json!(true);
+    entry
+}
+
+/// `state` with session a listed as [`missing_row`] lists it.
+fn with_missing_terminal(mut state: Vec<CollectionState>, tabs: &[&str]) -> Vec<CollectionState> {
+    state[0].entries[0] = missing_row(tabs);
+    state
+}
+
+impl Window<'_> {
+    /// Push session a's row as [`missing_row`] lists it.
+    fn push_missing(&mut self, tabs: &[&str]) {
+        self.helm.push(CollectionChanges {
+            collection: Collection::Sessions,
+            meta: listing_meta(&["a", "b"], 2, false),
+            upsert: vec![missing_row(tabs)],
+            remove: Vec::new(),
+        });
+        settle(self.cx);
+    }
+
+    /// Whether focus is on the recovery card itself.
+    fn card_focused(&mut self) -> bool {
+        test_support::focused_id(self.cx).as_deref() == Some(CARD)
+    }
+}
+
+/// R-S4T8H, R-KE5VJ, R-KGT1P: a shell tab outlives its agent's terminal, and a card over the whole pane kept the user
+/// from a shell that was still running their work. The agent's own terminal must still not be dialed, since there is
+/// none. Specified: a opened with its agent's terminal missing and t1 listed draws the strip and the card, with the
+/// card focused, and opens one stream, for t1, before the user chooses it. Terminal 1 shows t1's terminal in the card's
+/// place and a typed key reaches it; the tab shortcuts lead back to the card, which is focused again, and from there to
+/// t1.
+#[gpui::test]
+fn a_shell_tab_works_beside_the_recovery_card(cx: &mut TestAppContext) {
+    let (previous, next) = tab_chords();
+    let mut window = open(cx, with_missing_terminal(snapshot(&["t1"]), &["t1"]));
+    assert!(drawn(window.cx, STRIP_ID), "the strip stays");
+    assert!(drawn(window.cx, CARD));
+    assert!(window.card_focused());
+    assert_eq!(window.tabs_attached(), [Some("t1".to_owned())]);
+
+    click(window.cx, T1_TAB);
+    assert!(!drawn(window.cx, CARD), "the shell is shown instead");
+    window.go_live(0, "shell");
+    window.received(0);
+    keys(window.cx, "x");
+    assert!(window.typed_into(0), "the shell takes typing");
+
+    keys(window.cx, next);
+    assert_eq!(window.chosen(), None);
+    assert!(drawn(window.cx, CARD));
+    assert!(window.card_focused(), "the card is home again");
+    keys(window.cx, previous);
+    assert_eq!(window.chosen().as_deref(), Some("t1"));
+    assert!(!drawn(window.cx, CARD));
+    assert!(!window.typed_into(0), "the shortcuts reach no shell");
+    assert_eq!(window.tabs_attached().len(), 1, "nothing else attached");
+}
+
+/// R-M0DN7, R-HHQBD: a tab opens only beside a running main terminal, so New terminal would send a request the host
+/// refuses. Specified: beside the card New terminal's help says that the session has to be running again, and neither
+/// its press nor its shortcut sends anything, from the card or from a shown shell tab. Once the agent's terminal is
+/// back, the shortcut sends one request.
+#[gpui::test]
+fn new_terminal_is_refused_beside_the_recovery_card(cx: &mut TestAppContext) {
+    let mut window = open(cx, with_missing_terminal(snapshot(&["t1"]), &["t1"]));
+    tab_requests(&mut window.helm);
+    for shown in [AGENT_TAB_ID, T1_TAB] {
+        click(window.cx, shown);
+        click(window.cx, super::ADD_ID);
+        keys(window.cx, crate::actions::NEW_TERMINAL_TAB_CHORD);
+        assert_eq!(tab_requests(&mut window.helm), [], "with {shown} shown");
+    }
+    let add = test_support::center(window.cx, super::ADD_ID);
+    window.point_at(add);
+    test_support::advance(window.cx, crate::layers::HOVER_DELAY);
+    let help = window
+        .cx
+        .update(|w, cx| crate::layers::shown_tooltip(w, cx))
+        .map(|shown| shown.text.to_string());
+    assert_eq!(
+        help.as_deref(),
+        Some("Can't open a new shell tab until this session is running again")
+    );
+
+    window.push_tabs(&["t1"]);
+    keys(window.cx, crate::actions::NEW_TERMINAL_TAB_CHORD);
+    assert_eq!(tab_requests(&mut window.helm).len(), 1);
+}
+
+/// R-S4T8H, R-75PZX: losing the agent's terminal must not take the shell the user is working in off the screen, and a
+/// Restart must bring the agent back without a replay of that shell. Specified: with t1 shown and live, a push that
+/// says a's terminal is missing closes the agent's stream alone, t1 stays shown and takes typing, and the main tab
+/// shows the card. The card's Restart, answered, then attaches one new stream, for the agent and under the lease t1
+/// attached with, takes the card away and focuses the new terminal, while t1 keeps the stream it had.
+#[gpui::test]
+fn a_shown_shell_tab_stays_as_the_agents_terminal_goes_and_comes_back(cx: &mut TestAppContext) {
+    let mut window = open(cx, snapshot(&["t1"]));
+    let (agent, t1) = (window.stream_of(None), window.stream_of(Some("t1")));
+    window.go_live(agent, "agent");
+    window.go_live(t1, "shell");
+    click(window.cx, T1_TAB);
+
+    window.push_missing(&["t1"]);
+    assert_eq!(window.phase(agent), FakePhase::Closed);
+    assert_eq!(window.phase(t1), FakePhase::Attached);
+    assert_eq!(window.chosen().as_deref(), Some("t1"));
+    assert!(!drawn(window.cx, CARD));
+    window.received(t1);
+    keys(window.cx, "x");
+    assert!(window.typed_into(t1), "the shell goes on");
+
+    click(window.cx, AGENT_TAB_ID);
+    assert!(drawn(window.cx, CARD));
+    tab_requests(&mut window.helm);
+    click(window.cx, "session-card-restart");
+    let (id, _) = test_support::one_command(
+        &mut window.helm,
+        farhelm_helm_client::Method::Post,
+        "/api/sessions/a/restart",
+    );
+    window.helm.reply(id, 200, Some(json!({})));
+    settle(window.cx);
+    window.push_tabs(&["t1"]);
+    assert!(!drawn(window.cx, CARD));
+    assert_eq!(
+        window.tabs_attached(),
+        [None, Some("t1".to_owned()), None],
+        "one new stream, for the agent"
+    );
+    {
+        let opened = window.opened.borrow();
+        assert_eq!(opened[2].1.lease, opened[t1].1.lease);
+    }
+    assert_eq!(window.phase(t1), FakePhase::Attached, "the shell's own");
+    window.go_live(2, "agent again");
+    window.received(2);
+    keys(window.cx, "y");
+    assert!(window.typed_into(2), "the agent's terminal is home");
+}
+
+/// R-S4T8H holds for a directly integrated agent's surface as for a terminal. Specified: with t1 listed, a push that
+/// says the agent was interrupted closes the direct-agent stream, draws the card beside the strip and keeps t1's
+/// stream; a push that says it is idle again opens a second direct-agent stream and draws that surface.
+#[gpui::test]
+fn a_direct_agents_surface_gives_way_to_the_card_beside_its_tabs(cx: &mut TestAppContext) {
+    let (mut window, agents) = open_direct(cx, &["t1"]);
+    attach_direct(&mut window, &agents, 0);
+    let t1 = window.stream_of(Some("t1"));
+    window.go_live(t1, "shell");
+
+    let push = |window: &mut Window<'_>, state: &str| {
+        push_direct_a(window, |row| {
+            row["tabs"] = json!([{ "id": "t1" }]);
+            row["status"] = json!({ "state": state });
+        });
+    };
+    push(&mut window, "interrupted");
+    assert_eq!(agents.borrow_mut()[0].0.phase(), FakePhase::Closed);
+    assert!(drawn(window.cx, CARD) && drawn(window.cx, STRIP_ID));
+    assert_eq!(window.phase(t1), FakePhase::Attached);
+
+    push(&mut window, "idle");
+    assert_eq!(agents.borrow().len(), 2, "one new stream");
+    assert!(!drawn(window.cx, CARD));
+    assert!(drawn(window.cx, crate::direct_agent::view::VIEW_ID));
+    assert_eq!(window.phase(t1), FakePhase::Attached);
+}
+
+/// R-S4T8H: a strip with no shell tab in it would offer nothing but an unavailable New terminal. Specified: closing the
+/// only tab from beside the card, once the row drops it, leaves the card alone and focused with no strip, and New
+/// terminal's shortcut sends nothing there. A tab that the row lists later brings the strip back.
+#[gpui::test]
+fn closing_the_last_tab_leaves_the_recovery_card_alone(cx: &mut TestAppContext) {
+    let mut window = open(cx, with_missing_terminal(skipping(&["t1"]), &["t1"]));
+    tab_requests(&mut window.helm);
+    click(window.cx, T1_TAB);
+    let close = press_close(&mut window, "t1");
+    window.helm.reply(close, 200, None);
+    window.push_missing(&[]);
+    assert!(!drawn(window.cx, STRIP_ID), "no strip");
+    assert!(drawn(window.cx, CARD));
+    assert!(window.card_focused());
+    keys(window.cx, crate::actions::NEW_TERMINAL_TAB_CHORD);
+    assert_eq!(tab_requests(&mut window.helm), []);
+
+    window.push_missing(&["t2"]);
+    assert!(drawn(window.cx, STRIP_ID) && drawn(window.cx, T2_TAB));
+}
+
+/// R-X3S14, R-M0DN7: beside the card too, a Cmd+W can be meant for a shell tab that has just gone, and the card in its
+/// place turns the key into the session's Delete. The frame that draws the card alone draws no strip, which is what
+/// used to record what was on screen. Specified: with confirmations skipped and t1 shown, its shell exits and the card
+/// stands alone. Until that frame is on screen Cmd+W does nothing; after that it asks and sends nothing. After another
+/// key press instead, it deletes at once, as the setting says.
+#[gpui::test]
+fn cmd_w_asks_after_the_last_tab_beside_the_recovery_card_goes(cx: &mut TestAppContext) {
+    let mut window = open(cx, with_missing_terminal(skipping(&["t1"]), &["t1"]));
+    click(window.cx, T1_TAB);
+    test_support::show_next_frame(window.cx);
+    deletes_sent(&mut window);
+    window.push_missing(&[]);
+    assert!(drawn(window.cx, CARD), "the premise: the card took over");
+    assert_eq!(window.strip_on_screen(), None, "the premise: not shown yet");
+    type_mac_cmd_w(&mut window);
+    assert_eq!(window.questions(), (None, 0), "nothing asked");
+    assert_eq!(deletes_sent(&mut window), [""; 0], "nothing sent");
+
+    test_support::show_next_frame(window.cx);
+    type_mac_cmd_w(&mut window);
+    assert_asks_to_delete(&mut window);
+    keys(window.cx, "escape");
+    test_support::show_next_frame(window.cx);
+    type_mac_cmd_w(&mut window);
+    assert_deleted_unasked(&mut window);
+}
+
+/// R-X3S14: on the main tab the Mac's Cmd+W deletes the session, and the recovery card there changes nothing.
+/// Specified: with t1 listed and the card shown, Cmd+W asks the session's Delete question and closes no tab.
+#[gpui::test]
+fn cmd_w_on_the_recovery_card_beside_a_tab_is_the_sessions_delete(cx: &mut TestAppContext) {
+    let mut window = open(cx, with_missing_terminal(snapshot(&["t1"]), &["t1"]));
+    test_support::show_next_frame(window.cx);
+    assert!(
+        drawn(window.cx, CARD) && drawn(window.cx, T1_TAB),
+        "the premise: the card beside a tab"
+    );
+    deletes_sent(&mut window);
+    type_mac_cmd_w(&mut window);
+    assert_asks_to_delete(&mut window);
+}
+
+/// R-X3S14: a host that restarts ends the shell and the agent's terminal together, and one push says both. The card
+/// then stands alone, with no strip and nothing else to say that a tab was there, while the user's Cmd+W for the tab is
+/// on its way. Specified: with confirmations skipped and t1 shown, a push lists neither; Cmd+W on the card asks and
+/// sends nothing.
+#[gpui::test]
+fn cmd_w_asks_when_the_shown_tab_goes_with_the_agents_terminal(cx: &mut TestAppContext) {
+    let mut window = skipping_with_shown(cx, &["t1"], T1_TAB);
+    window.push_missing(&[]);
+    assert_card_alone_asks(&mut window);
+}
+
+/// As [`cmd_w_asks_when_the_shown_tab_goes_with_the_agents_terminal`], but the tab's exit arrives first, so the card
+/// replaces a main terminal the user has seen for a moment.
+#[gpui::test]
+fn cmd_w_asks_when_the_shown_tab_goes_just_before_the_agents_terminal(cx: &mut TestAppContext) {
+    let mut window = skipping_with_shown(cx, &["t1"], T1_TAB);
+    window.push_tabs(&[]);
+    test_support::show_next_frame(window.cx);
+    assert!(!drawn(window.cx, CARD), "the premise: the main terminal");
+    window.push_missing(&[]);
+    assert_card_alone_asks(&mut window);
+}
+
+/// The recovery card stands alone, and Cmd+W on it asks before deleting.
+fn assert_card_alone_asks(window: &mut Window) {
+    test_support::show_next_frame(window.cx);
+    assert!(
+        drawn(window.cx, CARD) && !drawn(window.cx, STRIP_ID),
+        "the premise: the card alone"
+    );
+    type_mac_cmd_w(window);
+    assert_asks_to_delete(window);
+}
+
+/// R-DYVZK, R-6YTCT: the agent's terminal takes its uploads with it, and the card in its place has no strip to report
+/// them on, while a shown shell tab does. Exactly one of the two may report each, or the user reads one loss twice.
+/// Specified: with an upload pending in the agent's terminal, a push that says that terminal is missing, with t1
+/// listed, cuts it off. With the main tab shown the window posts one notice and t1's strip says nothing; with t1 shown,
+/// its strip reports it and the window posts nothing.
+#[gpui::test]
+fn an_upload_the_recovery_card_cuts_off_is_reported_once(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let mut window = open_with_transfers(cx, snapshot(&["t1"]), Some(handle));
+    let t1 = window.stream_of(Some("t1"));
+    window.go_live(t1, "shell");
+    let agent = window.stream_of(None);
+    window.go_live(agent, "agent");
+    let answer = pending_upload_in_shown(&mut window, &mut transfers);
+    window.push_missing(&["t1"]);
+    assert!(answer.abandoned());
+    let posted = window.cx.update(|_, cx| notices::posted(cx));
+    assert!(
+        matches!(posted.as_slice(), [Notice::InterruptedUpload(_)]),
+        "{posted:?}"
+    );
+    assert!(window.upload_lines(Some("t1")).is_empty());
+
+    let first = window.opened.borrow().len();
+    window.push_tabs(&["t1"]);
+    let agent = window.reopened_stream(first, None);
+    window.go_live(agent, "agent again");
+    let answer = pending_upload_in_shown(&mut window, &mut transfers);
+    click(window.cx, T1_TAB);
+    window.push_missing(&["t1"]);
+    assert!(answer.abandoned());
+    let lines = window.upload_lines(Some("t1"));
+    assert_eq!(lines.len(), 1);
+    assert!(
+        lines[0].contains("Attaching Cargo.toml was interrupted"),
+        "{lines:?}"
+    );
+    assert_eq!(window.cx.update(|_, cx| notices::posted(cx)), posted);
 }

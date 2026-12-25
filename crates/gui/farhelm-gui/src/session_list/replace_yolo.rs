@@ -83,8 +83,8 @@ pub(crate) enum Surface {
     Header,
     /// The open session's interrupted card (`session_pane/card.rs`), from its Replace button. The card stands in the
     /// open session's pane as the header does, so its question shows where the header's would ([`shown`]): in the card
-    /// while the card shows, below the top row once it does not (the session recovered meanwhile), and at the row while
-    /// the session is not open.
+    /// while the card is drawn, below the top row once it is not (the session recovered meanwhile, or a shell tab is
+    /// shown in the card's stead, R-S4T8H), and at the row while the session is not open.
     Card,
 }
 

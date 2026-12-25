@@ -518,7 +518,7 @@ impl SessionPane {
             .and_then(|mounted| mounted.set.clone());
         let strip = set
             .as_ref()
-            .map(|set| crate::terminal::set::TerminalSet::strip(set, window, cx));
+            .and_then(|set| crate::terminal::set::TerminalSet::strip(set, window, cx));
         let main = set.map(|set| set.read(cx).main().clone());
         let pill_of = |window: &mut Window, cx: &mut Context<Self>| {
             main.as_ref().and_then(|main| main.tunnel_pill(window, cx))
@@ -676,7 +676,8 @@ impl SessionPane {
     /// seconds, then the session's refusal or notice, as the old header's progress and error lines were, then the YOLO
     /// question a Replace from this header met ([`replace_yolo`]). The wait sits below the row, never in it, so a long
     /// host name cannot push an action out of the 650-pixel floor; the question sits there for the same reason. None
-    /// while the session shows its interrupted card (`card`), which draws all three itself, so nothing shows twice.
+    /// while the recovery card is drawn (`card`), which draws all three itself, so nothing shows twice. A card that
+    /// applies while a shell tab is shown in its stead draws nothing, so the lines show here then.
     pub(super) fn header_lines(
         &self,
         key: &str,

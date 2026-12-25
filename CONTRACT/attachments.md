@@ -257,14 +257,15 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_new_upload_failure_scro
 
 The notice names the file and the session (the session when a nonempty title is available) and stays until dismissed.
 Separate interruptions each get a notice, even if they name the same file in the same session. If the open session
-settles without a terminal, the window also shows its pending upload interruptions. A dictated recording leaves no such
-notice. Leaving its session doesn't cut off its upload, and the recording is kept, with the reason (R-MC1DX, R-3J7J9).
+settles without a terminal, or on its recovery card, the window also shows its pending upload interruptions. A dictated
+recording leaves no such notice. Leaving its session doesn't cut off its upload, and the recording is kept, with the
+reason (R-MC1DX, R-3J7J9).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_closed_tab_reports_its_cut_off_uploads_in_the_agent_terminal,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::interrupted_upload_batches_use_the_first_nonempty_title,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::deleting_the_only_filtered_session_shows_interrupted_uploads_without_a_terminal,
-review
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::an_upload_the_recovery_card_cuts_off_is_reported_once, review
 
 ### R-8QVF2: Partial files are never published
 

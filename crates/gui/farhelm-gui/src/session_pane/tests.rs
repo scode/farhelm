@@ -4007,6 +4007,112 @@ mod voice {
         assert!(fleet.cx.update(|_, cx| recordings::waiting(cx).is_empty()));
     }
 
+    /// The recovery card can stand beside shell tabs, and then the session's
+    /// last known status may still say "running" (R-3J7J9, R-S4T8H). There is
+    /// no agent to send to, so the notice must say how to get one instead of
+    /// naming a session whose Send would do nothing. That holds with the card
+    /// shown and with a shell tab shown.
+    #[gpui::test]
+    fn voice_recording_is_not_offered_to_a_session_on_its_recovery_card(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        listen(&mut fleet, &mic, 0);
+        say(&mut fleet, &mic, 0, vec![1, 2]);
+        click(fleet.cx, "session-row-b");
+        settle(fleet.cx);
+        fleet.go_live(1);
+        fleet.helm.push(change(
+            listing_meta(&["b"], 1, false),
+            &[session("b").tabs(1)],
+            &["a"],
+        ));
+        settle(fleet.cx);
+        let offered = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| controller::open_agent(cx).map(|agent| agent.key))
+        };
+        assert_eq!(offered(fleet.cx).as_deref(), Some("b"), "the premise");
+
+        fleet.helm.push(change(
+            listing_meta(&["b"], 1, false),
+            &[session("b").terminal_missing().tabs(1)],
+            &[],
+        ));
+        settle(fleet.cx);
+        assert!(fleet.drawn("session-interrupted-card"), "the premise");
+        assert_eq!(notice_buttons(fleet.cx), ["send", "discard"]);
+        assert_eq!(offered(fleet.cx), None, "with the card shown");
+        click(fleet.cx, "session-terminal-tab-tab-0");
+        settle(fleet.cx);
+        assert_eq!(offered(fleet.cx), None, "with the shell tab shown");
+        press_notice(fleet.cx, "send");
+        assert!(
+            !fleet.cx.update(|_, cx| controller::main_tab_open("b", cx)),
+            "a disabled Send does not move the user off the shell tab"
+        );
+        assert!(transfers.take().is_empty());
+        assert_eq!(kept_notices(fleet.cx).len(), 1);
+    }
+
+    /// The card can take the main tab while the session's shell tabs stay. What
+    /// was said is kept then too, and the notice gives the agent's end as the
+    /// reason (R-2P4J5).
+    #[gpui::test]
+    fn voice_card_beside_shell_tabs_keeps_the_speech(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        listen(&mut fleet, &mic, 0);
+        say(&mut fleet, &mic, 0, vec![1, 2]);
+        fleet.helm.push(change(
+            listing_meta(&["a", "b"], 2, false),
+            &[session("a").terminal_missing().tabs(1)],
+            &[],
+        ));
+        settle(fleet.cx);
+        assert!(fleet.drawn("session-interrupted-card"), "the premise");
+        assert!(fleet.drawn("session-terminal-tab-tab-0"), "the premise");
+        assert!(mic.starts.borrow()[0].events.is_closed());
+        let notices = kept_notices(fleet.cx);
+        assert_eq!(notices.len(), 1);
+        assert!(
+            notices[0].ends_with("Recording stopped because the agent ended."),
+            "{notices:?}"
+        );
+        assert!(transfers.take().is_empty());
+    }
+
+    /// A cut-off recording's reason may still change to "suspended" during the
+    /// same outage only (R-2P4J5). The recovery card ends that outage: the agent
+    /// is gone, whatever its host does later. The user may have moved to a shell
+    /// tab before the card came, so the card has to end the wait there too.
+    #[gpui::test]
+    fn voice_card_behind_a_shell_tab_settles_the_kept_reason(cx: &mut TestAppContext) {
+        let (mut fleet, mic, _transfers) = live(cx);
+        fleet.helm.push(change(
+            listing_meta(&["a", "b"], 2, false),
+            &[session("a").tabs(1)],
+            &[],
+        ));
+        settle(fleet.cx);
+        listen(&mut fleet, &mic, 0);
+        say(&mut fleet, &mic, 0, vec![1]);
+        fleet.opened.borrow_mut()[0]
+            .0
+            .detach(Some(DetachCode::Other), "the agent is gone");
+        settle(fleet.cx);
+        let reason = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| recordings::kept("a", cx).unwrap().reason)
+        };
+        assert_eq!(reason(fleet.cx), Some(Stopped::Disconnected), "the premise");
+        click(fleet.cx, "session-terminal-tab-tab-0");
+        settle(fleet.cx);
+        fleet.helm.push(change(
+            listing_meta(&["a", "b"], 2, false),
+            &[session("a").terminal_missing().tabs(1)],
+            &[],
+        ));
+        settle(fleet.cx);
+        suspend(&mut fleet, 2);
+        assert_eq!(reason(fleet.cx), Some(Stopped::Disconnected));
+    }
+
     /// A list that is filtered or cut doesn't prove that a session is gone.
     /// Calling it gone would offer the speech to the wrong agent.
     #[gpui::test]
@@ -4152,6 +4258,63 @@ mod voice {
                     .text()
                     .contains("Recording discarded because the host was suspended")))
         );
+        assert!(transfers.take().is_empty());
+    }
+
+    /// The recovery card has no prompt to dictate into (R-2P4J5, R-S4T8H).
+    /// A recording under way must end with the surface it was meant for, and
+    /// none may start on the card, even though the session's terminals stay
+    /// mounted for its shell tab. The row can change before or after the
+    /// agent's stream ends, so check both orders. Nothing may be uploaded.
+    /// When the stream ended first, that is why the recording was cut off, and
+    /// suspending the host afterwards must not rewrite the notice.
+    #[gpui::test]
+    fn voice_ends_as_the_recovery_card_takes_the_main_tab(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        let push = |fleet: &mut Fleet<'_>, row: crate::session_list::tests::Fixture| {
+            fleet.helm.push(change(
+                listing_meta(&["a", "b"], 2, false),
+                &[row.tabs(1)],
+                &[],
+            ));
+            settle(fleet.cx);
+        };
+        for (recording, stream_ends_first) in [false, true].into_iter().enumerate() {
+            assert!(terminal_focused(fleet.cx), "the premise");
+            assert!(fleet.cx.update(controller::press));
+            fleet.cx.update(controller::release);
+            settle(fleet.cx);
+            assert!(fleet.cx.update(|_, cx| controller::active(cx)));
+            if stream_ends_first {
+                let agent = fleet.opened.borrow().len() - 1;
+                fleet.opened.borrow_mut()[agent]
+                    .0
+                    .detach(Some(DetachCode::Other), "the agent is gone");
+                settle(fleet.cx);
+            }
+            push(&mut fleet, session("a").terminal_missing());
+            assert!(fleet.drawn("session-interrupted-card"), "the premise");
+            assert!(fleet.drawn("session-terminal-tab-tab-0"), "the premise");
+            assert!(mic.starts.borrow()[recording].events.is_closed());
+            assert_eq!(fleet.helm.recording_host(), None);
+            fleet.cx.update(controller::press);
+            settle(fleet.cx);
+            assert_eq!(mic.starts.borrow().len(), recording + 1, "no new one");
+            if stream_ends_first {
+                let before = fleet.cx.update(|_, cx| notices::posted(cx));
+                assert!(
+                    (before.iter()).any(|n| n.text().contains("session disconnected")),
+                    "the premise: the lost recording was reported"
+                );
+                suspend(&mut fleet, 2);
+                assert_eq!(fleet.cx.update(|_, cx| notices::posted(cx)), before);
+                break;
+            }
+
+            push(&mut fleet, session("a"));
+            let agent = fleet.opened.borrow().len() - 1;
+            fleet.go_live(agent);
+        }
         assert!(transfers.take().is_empty());
     }
 

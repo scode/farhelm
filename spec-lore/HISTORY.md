@@ -1756,6 +1756,12 @@ retired: R-ZP6WB
 - 2026-12-20 (R-S63QS): the maintainer confirmed that the row menu and open-session top bar should both disable Stop and
   Stop and suspend with an offline explanation when the host is unreachable. Plain bulk Stop keeps its existing
   eligibility rules. Source: planning answers for `unify-session-action-availability`.
+- 2026-12-24 (R-S4T8H, R-ZW3YM, R-KE5VJ, R-DKAHM, R-KGT1P, R-M0DN7, R-X3S14): the maintainer decided that shell tabs
+  which outlive their agent's terminal stay reachable: the recovery card takes only the main tab's place, where it used
+  to replace the whole pane and hide the strip (the triage outcome `recovery-card-strands-live-shell-tabs`). For R-KE5VJ
+  this narrows the focus rulebook confirmed on 2026-11-10: the card is home only while the main tab is shown, because a
+  usable shell tab must hold focus. The maintainer approved the wording of R-KE5VJ, R-M0DN7 and R-X3S14. Source: triage
+  and planning answers for the `tab-closes-ask-and-report` plan.
 
 ## Deleting sessions
 
