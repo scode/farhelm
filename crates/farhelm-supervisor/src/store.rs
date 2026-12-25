@@ -1828,12 +1828,15 @@ pub(crate) enum NotificationAdmission {
 /// not understand" — a candidate that then loses the exclusivity race has
 /// bricked a supervisor it never replaced. So a process without the lock
 /// opens a current-version database read/write (it may still serve
-/// requests) but refuses to migrate an older one at all.
+/// requests) but refuses to migrate an older one at all. A newer version is
+/// refused as one this build doesn't understand, with the lock or without.
 fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
     let mut version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .context("reading schema version")?;
-    if version != SCHEMA_VERSION && !may_migrate {
+    // Only an older database asks for an upgrade. A newer one matches no step
+    // below and gets the message at the end: this build doesn't understand it.
+    if version < SCHEMA_VERSION && !may_migrate {
         anyhow::bail!(
             "supervisor.db is at schema version {version} and needs upgrading to \
              {SCHEMA_VERSION}, but another supervisor holds this state directory; refusing \
@@ -9408,6 +9411,47 @@ mod tests {
         SessionStore::open(&db_path, false)
             .await
             .expect("a current database needs no migration rights");
+    }
+
+    /// Why: during a handoff an older supervisor can find a database that
+    /// the newer one already upgraded. It used to say that the database
+    /// "needs upgrading" to its own, lower version, which sends the reader
+    /// after the wrong program. It is this supervisor that is too old.
+    ///
+    /// Specified: a database one version above this build's, opened without
+    /// the right to migrate, is refused as one this build does not
+    /// understand, with no word of upgrading it, and the file stays as it
+    /// was.
+    #[farhelm_testtrace::test]
+    async fn opening_a_newer_database_without_the_right_to_migrate_says_it_is_newer() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let db_path = dir.path().join("supervisor.db");
+        drop(SessionStore::open(&db_path, true).await.expect("create"));
+        let newer = SCHEMA_VERSION + 1;
+        let conn = Connection::open(&db_path).expect("raw open");
+        conn.pragma_update(None, "user_version", newer)
+            .expect("stamp a newer version");
+        // Everything is in the one file, so that its bytes say whether the
+        // refused open changed anything.
+        conn.query_row("PRAGMA journal_mode=DELETE", [], |_| Ok(()))
+            .expect("fold the journal in");
+        drop(conn);
+        let before = std::fs::read(&db_path).expect("read the database file");
+
+        let error = SessionStore::open(&db_path, false)
+            .await
+            .expect_err("a newer database must be refused");
+        let error = format!("{error:#}");
+        assert!(
+            error.contains(&format!("schema version {newer}"))
+                && error.contains(&format!("only understands version {SCHEMA_VERSION}")),
+            "{error}"
+        );
+        assert!(!error.contains("upgrad"), "{error}");
+        assert!(
+            std::fs::read(&db_path).expect("read it again") == before,
+            "the refused open must leave the file as it was"
+        );
     }
 
     /// Why: the environment seal is decided from this count, and a wrong

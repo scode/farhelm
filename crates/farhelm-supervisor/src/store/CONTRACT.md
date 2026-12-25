@@ -235,7 +235,8 @@ enforced_by: review
 This is the store's half of R-K25S1 (supervisor database upgrades are one-way). A build refuses a schema version it does
 not know.
 
-enforced_by: test:crates/farhelm-supervisor/src/store.rs::open_refuses_an_unrecognized_schema_version
+enforced_by: test:crates/farhelm-supervisor/src/store.rs::open_refuses_an_unrecognized_schema_version,
+test:crates/farhelm-supervisor/src/store.rs::opening_a_newer_database_without_the_right_to_migrate_says_it_is_newer
 
 ### R-2BAZZ: The seal is a schema step
 
