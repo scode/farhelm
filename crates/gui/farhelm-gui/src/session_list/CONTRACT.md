@@ -3,7 +3,7 @@ summary = "The sidebar's session list and host rail: rows, status marks, selecti
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/launcher/launch","crates/gui/farhelm-gui/src/launcher/recents","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_pane","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/templates"]
 wire_depends = ["crates/farhelm-helm/src/environment","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel","crates/farhelm-supervisor/src/service/status"]
 implements = ["session-list","session-status-row","direct-agents","session-view","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","session-identity","checkouts-trash","hosts-ui","hosts-connection","desktop-chrome-and-ui","environments-sandbox-sessions","environments-containers","environments-credentials","environments-recipes","settings-and-preferences","keyboard-focus","templates-quick-launch","launch-agent-options","launcher-flow","harness-custom","notifications-alerts","notifications-notices","security","harness-cursor","harness-grok","helm-connection","tensorlake-hosts","durability-and-upgrades"]
-implements_rules = ["R-2P4J5","R-4MQ7F","R-WEFWM"]
+implements_rules = ["R-2P4J5","R-4MQ7F","R-WEFWM","R-M0DN7"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/session_list.rs"
@@ -435,7 +435,8 @@ The unavailable card's **Resume host** targets a standalone host (R-HBM0E). Use 
 `menu::refused` directly. Quick-launch naming can precede its row (R-4THBT), and drawing a status dot needs no lifecycle
 snapshot (R-WA74T). Bulk eligibility stays in `bulk.rs` and `bulk_environment.rs` (R-RY01J, R-X4PSX).
 
-enforced_by: test:availability.rs::session_action_matrix, test:environment_tests.rs::session_action_parity, review
+enforced_by: test:availability.rs::session_action_matrix, test:environment_tests.rs::session_action_parity,
+test:lifecycle_tests.rs::a_consented_replace_that_finds_its_session_busy_says_so, review
 
 ### R-M9ES0: When plain Stop is safe
 

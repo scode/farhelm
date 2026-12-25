@@ -29,6 +29,7 @@
 //!   the batch has cleared its marks. Success opens the replacement under Replace's own rule, counting
 //!   "moved on" from that answer's press rather than from the original Replace (`super::replace`).
 //! - **While it is open** ([`open`]), the session's other lifecycle actions (Stop, Restart, Replace, Delete and Rename)
+//!   and New terminal
 //!   are refused and drawn unavailable, as for any open lifecycle confirmation (R-DEXZZ: an open lifecycle confirmation
 //!   or a pending request refuses another lifecycle action; `super::menu::refused`). That also keeps the permanent
 //!   answer's host write from meeting a second Replace of the session, and the answer's Replace from meeting a Stop or
@@ -226,14 +227,12 @@ pub(crate) fn ask(
                     if let Some(operations) = session::current_operations(cx) {
                         let op_key = OpKey::session(&key);
                         operations.update(cx, |operations, cx| {
-                            if operations.in_flight(&op_key).is_none() {
-                                operations.note(
-                                    &op_key,
-                                    Work::Replace,
-                                    HostText::from_host("This session changed while the dialog was open. Try Replace again."),
-                                    cx,
-                                );
-                            }
+                            operations.note(
+                                &op_key,
+                                Work::Replace,
+                                HostText::from_host("This session changed while the dialog was open. Try Replace again."),
+                                cx,
+                            );
                         });
                     }
                     return;

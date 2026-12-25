@@ -471,11 +471,12 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_press_against_a_busy_cl
 
 Both do nothing with no session open, while a card covers the terminal, while a dialog or menu holds the keyboard, or
 while the focused terminal, or a focused text field of a directly integrated agent's surface (its prompt editor or its
-open form's, R-YC4WY), has marked text from an input method. The new-tab chord also does nothing while a request on the
-session is pending, as New terminal does. The close chord does nothing where the tab's close button is disabled (an
-inert strip or a close already in flight), and also, with that button enabled, when the tab it would close was drawn but
-is not yet on screen, or is gone, when the press is handled (R-TS3VJ, R-2TZ5M): the shown tab can change on its own (its
-shell exits, another window closes it, a remembered tab is restored), and the user presses again once the new tab shows.
+open form's, R-YC4WY), has marked text from an input method. The new-tab chord also does nothing while New terminal is
+refused: while a request on the session or a change to its environment is pending, or one of its lifecycle questions is
+open (R-DEXZZ). The close chord does nothing where the tab's close button is disabled (an inert strip or a close already
+in flight), and also, with that button enabled, when the tab it would close was drawn but is not yet on screen, or is
+gone, when the press is handled (R-TS3VJ, R-2TZ5M): the shown tab can change on its own (its shell exits, another window
+closes it, a remembered tab is restored), and the user presses again once the new tab shows.
 
 Exception: while a card covers the terminal, the Mac's `Cmd+W` still deletes the session, as on the main terminal.
 
@@ -484,6 +485,8 @@ Why: the chord closes the shown shell tab, and closing one the user never saw ca
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_held_new_terminal_tab_chord_opens_one_tab,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_tab_shortcuts_leave_an_inert_strip_alone,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_new_terminal_tab_chord_is_refused_where_new_terminal_is,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::an_open_yolo_question_refuses_the_sessions_other_lifecycle_actions,
+test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::a_container_suspend_past_the_bound_stays_pending_and_held,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_second_cmd_w_while_the_tabs_close_is_in_flight_does_nothing,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_close_chord_refuses_a_tab_shown_on_its_own_until_it_is_on_screen,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_close_shortcut_waits_for_a_parked_sessions_tab_to_be_shown_again,

@@ -188,6 +188,7 @@ Exception: opening the session is not excluded, even while its Delete is pending
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_pending_stop_shows_beside_the_title_and_refuses_only_its_own_sessions_actions,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::an_open_yolo_question_refuses_the_sessions_other_lifecycle_actions,
+test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::a_container_suspend_past_the_bound_stays_pending_and_held,
 review
 
 ### R-FYHV7: Results survive switching sessions

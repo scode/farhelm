@@ -822,7 +822,8 @@ pub(crate) fn actionable(key: &str, cx: &App) -> Option<Actionable> {
 }
 
 /// Whether `key`'s lifecycle commands (Rename, Clone, Replace with, Replace, Stop and Delete here, and Restart, Restart
-/// with and Clone in the open session's header) are refused now, and drawn unavailable: R-DEXZZ's rule that an open
+/// with and Clone in the open session's header, and New terminal in its tab strip)
+/// are refused now, and drawn unavailable: R-DEXZZ's rule that an open
 /// lifecycle confirmation or a pending request refuses another lifecycle action. A request of the session in flight is
 /// one ([`delete::busy`]), as is a Replace with or Restart with waking the source's host before its request. Its host's
 /// Suspend or Resume also holds it, through the activity read and the provider's change after it, and its environment
