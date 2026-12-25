@@ -368,6 +368,42 @@ fn a_dialog_body_has_its_own_stop_whenever_it_holds_nothing_to_focus(cx: &mut Te
     assert!(body_stop_drawn(cx), "a region named by its label");
 }
 
+/// Why this matters: the body can get a control at any moment, when a read answers and a list's buttons become available.
+/// If the stop went then, focus would jump to the closest control, and the next Space of a user paging through the text
+/// would press it (R-1AA63).
+///
+/// Specified: the stop holds focus in a dialog whose body holds nothing else to focus. A link appears in the body, and
+/// the stop keeps focus and is still a named region. Tab goes from it to the link, and then the stop is gone.
+#[gpui::test]
+fn a_body_stop_keeps_focus_when_the_body_gets_a_control(cx: &mut TestAppContext) {
+    let link = Rc::new(Cell::new(false));
+    let close = cx.update(|cx| cx.focus_handle().tab_stop(true));
+    let drawn_link = link.clone();
+    let cx = open(cx, move |_, _| {
+        announcement(3, drawn_link.get(), &close).into_any_element()
+    });
+    cx.simulate_resize(size(px(720.), px(400.)));
+    cx.run_until_parked();
+    check(cx);
+    keys(cx, "tab");
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("news-body-stop"),
+        "the premise: the stop holds focus"
+    );
+
+    link.set(true);
+    redraw(cx);
+    // The region reports the link in one frame and its owner draws from that in the next.
+    check(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("news-body-stop"));
+    assert!(body_stop_drawn(cx), "still a region named by its label");
+    keys(cx, "tab");
+    assert_eq!(focused_id(cx).as_deref(), Some("link"));
+    check(cx);
+    assert!(!body_stop_drawn(cx), "nobody is on the stop any more");
+}
+
 /// Why this matters: a stop the keys do not scroll leaves the body as unreadable as no stop at all; GPUI scrolls nothing
 /// from the keyboard by itself. The keys are the scroll box's (one function draws both stops), and this pins that the
 /// dialog's stop is wired to the body's own scroll rather than to some other container.

@@ -50,7 +50,7 @@ use gpui::{
 };
 
 use super::{
-    Button, HoverHelp, IconButton, Ring, scroll_from_controls, scroll_handle, scroll_stop,
+    Button, HoverHelp, IconButton, Ring, scroll_from_controls, scroll_handle, scroll_stop_on,
 };
 use crate::assets::Icon;
 use crate::focus::{self, RegionReport};
@@ -354,10 +354,11 @@ impl DialogFrame {
     /// Give the body a tab stop named `label` ("Announcement content") whenever it holds no tab stop, as a long
     /// announcement without a link or a list whose every action is disabled holds none (a button counts, whatever Tab
     /// reaches on macOS; a disabled control does not). The keys scroll it as they do the scroll box; `scroll_box.rs`'s
-    /// module docs have the full account. The stop follows the body one frame behind ([`focus::ScrollRegion::report`]),
-    /// and one taken away while it has focus hands focus to the closest control left, as any control that goes away
-    /// does. It has no hover help: a tooltip over the whole body would cover what the user reads. Without this the body
-    /// is drawn exactly as before.
+    /// module docs have the full account. The stop follows the body one frame behind ([`focus::ScrollRegion::report`]).
+    /// While it has focus it also stays once the body holds a tab stop again, until focus leaves it: only the user moves
+    /// focus (R-1AA63), and the closest control left could be a button that acts on the next Space of someone scrolling
+    /// with it, such as a Delete in Trash that asks nothing. It has no hover help: a tooltip over the whole body would
+    /// cover what the user reads. Without this the body is drawn exactly as before.
     pub fn scroll_stop(mut self, label: impl Into<SharedString>) -> Self {
         self.scroll_stop = Some(label.into());
         self
@@ -722,7 +723,8 @@ impl RenderOnce for DialogFrame {
 /// or `<frame id>-notices`), inside the box that is its scroll stop named `label` ([`DialogFrame::scroll_stop`],
 /// [`DialogFrame::notices_stop`]), with its ring at `ring`. The box is drawn in every frame, so the region's layout
 /// never changes with the stop; only whether the box is a stop does, read from what the region reported the last time
-/// it was prepared. The caller places the box where the region would otherwise sit.
+/// it was prepared, and from whether the stop has focus, which it keeps ([`DialogFrame::scroll_stop`]). The caller
+/// places the box where the region would otherwise sit.
 fn region_with_stop(
     part: &str,
     label: SharedString,
@@ -749,12 +751,31 @@ fn region_with_stop(
         .flex()
         .flex_col()
         .child(region);
-    if holds_stops {
-        return stop;
+    // The stop's handle is kept here in every frame, not only while the box is a stop: its focus is read before that is
+    // decided, and focus can return to it.
+    let focus = focus::control_handle(
+        ElementId::Name(format!("{stop_id}-focus").into()),
+        window,
+        cx,
+    );
+    if holds_stops && !focus.is_focused(window) {
+        // A question asked with a click that focuses no button (macOS) returns focus to the stop it was asked from
+        // (R-DK175). By then the stop is no longer drawn, and focus moves only to what is. So its handle keeps an empty
+        // place here, out of Tab's reach and too small to press, and the next frame draws the stop again because it has
+        // focus.
+        let place = focus::track(
+            div().absolute(),
+            &focus.tab_stop(false),
+            focus::OnPress::Keep,
+        );
+        return stop.child(place);
     }
-    scroll_stop(
+    // Whether a handle is a stop is kept once for all its clones, and the empty place above may have taken it away.
+    let focus = focus.tab_stop(true);
+    scroll_stop_on(
         stop,
         &stop_id,
+        &focus,
         scroll,
         Role::Region,
         label,

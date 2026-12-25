@@ -1574,8 +1574,8 @@ pub struct ScrollRegion {
 }
 
 impl ScrollRegion {
-    /// Have the region write into `report`, at each prepaint, whether its content holds a tab stop, for an owner that
-    /// draws something only while it holds none (`components::DialogFrame::scroll_stop`).
+    /// Have the region write into `report`, at each prepaint, whether its content holds a tab stop, for an owner whose
+    /// drawing depends on that (`components::DialogFrame::scroll_stop`).
     ///
     /// That is known only once the frame is laid out, after its owner has rendered, so the owner draws from the
     /// previous frame's answer. When the answer changes, the region asks for one more frame (deferred until this one is

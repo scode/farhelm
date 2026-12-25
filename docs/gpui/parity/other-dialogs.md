@@ -215,8 +215,8 @@ button's, `trash/listing/tests.rs` the rules'):
   `opening_measures_each_reachable_host_and_starts_on_footer_close` (every entry's Delete unavailable while the
   opening's measured reads are out, focus on footer Close, Tab to the footer's Delete all, then round to the header's
   close, the first host's "Delete all on" and its first entry's Delete) and
-  `the_archive_list_has_its_own_stop_while_every_action_is_unavailable` (the list's own stop, "Archived checkouts",
-  while nothing in it can take focus; the keys that scroll it are the shared stop's, tested in
+  `the_archive_list_has_its_own_stop_while_every_action_is_unavailable` (the list's own stop, "Trashed checkouts", while
+  nothing in it can take focus, and until focus leaves it; the keys that scroll it are the shared stop's, tested in
   `components::tests::dialog`).
 - "stuck trash retries in place until its host confirms the files are gone":
   `a_failed_removal_offers_retry_through_the_same_delete`,
@@ -237,7 +237,8 @@ button's, `trash/listing/tests.rs` the rules'):
   `opening_measures_each_reachable_host_and_starts_on_footer_close` and
   `deletes_wait_for_a_readable_registry_and_say_why`; the guards themselves in
   `an_entry_delete_selects_one_listed_checkout_only_under_the_hosts_guards` (`trash/listing/tests.rs`).
-- "trash entry deletes pause after rows move under the pointer": `rows_moving_pause_every_entrys_delete`.
+- "trash entry deletes pause after rows move under the pointer": `rows_moving_pause_every_entrys_delete`, and for
+  changes between the rows `a_reread_that_moves_rows_pauses_the_deletes`.
 - "trash polls only the host freeing space and stops on its completion":
   `only_a_host_freeing_space_is_rechecked_until_it_reports_completion` and
   `reads_follow_each_hosts_connection_and_trash_epoch_only` in `trash/tests.rs`.
@@ -552,6 +553,13 @@ Where the port does not match the old app, and why. Each stays until the work na
   decisions of 2026-12-08, a failed read paused the rechecks until the host's trash epoch moved instead.)
 - **The button's help says first that some checkouts could not be deleted.** The old tooltip said it last. Short help
   stops after eight lines here (R-AVV1M), so a long list of hosts freeing space in front of that sentence would hide it.
+- **A host's totals are under its name and button, and sizes have a fixed place.** The old header had the name and the
+  totals beside the button, and a checkout's size went away while its host was read. Here such a read doesn't pause the
+  entries' Deletes (R-3N7MJ), so nothing it changes may move a row: the totals have a line of their own across the card,
+  and each size has a slot of fixed width that keeps the last known size during the read.
+- **A dialog's scroll stop that has focus stays.** The old region stopped being a stop as soon as a control in it could
+  take focus. Here it waits until focus leaves it, so that nobody scrolling the list by keyboard lands on a Delete that
+  asks nothing when the hosts answer (R-1AA63, R-KNSJK).
 - **The question's band is the old band with the prompt's plain text.** The band is the old strip, red-tinted under a
   red rule with 10 by 12 pixels of padding, drawn only while the question is open. The words inside are the prompt's
   plain look, 13-pixel text at a line height of 19.5, where the old band had the dialog's 12-pixel text at 1.6: the

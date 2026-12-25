@@ -121,8 +121,9 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
   dialog at once and the work outlives it, while an entry Delete keeps the dialog open.
 - R-BTF02: On a capable host, accepted IDs stay listed and counted as removing, old failures cleared, until a later
   listing confirms them gone; older hosts remove them optimistically (details in detail).
-- R-3N7MJ: A row's Retry uses Delete's single-ID selection and guards; queued or running rows offer no second action; a
-  change in a row's failure text or time starts the settle pause on every Delete.
+- R-3N7MJ: A row's Retry uses Delete's single-ID selection and guards; queued or running rows offer no second action;
+  any change that can move a row, a change in its failure text or time included, starts the settle pause on every
+  entry's Delete, and a read that moves none starts none.
 - R-E07VN: Only the persistent trash icon turns upside down and bobs while requests are pending or a connected host's
   last listing reports removal, never under Reduce Motion; its tooltip names the hosts freeing space and retained
   issues.
@@ -361,13 +362,18 @@ test:crates/gui/farhelm-gui/src/trash/listing/tests.rs::an_accepted_delete_keeps
 
 ### R-3N7MJ: Retry is Delete for one row
 
-The row's Retry uses the same single-ID selection and guards as Delete; queued or running rows offer no second action. A
-change in a row's failure text or time can move other rows' Deletes, so it starts the dialog's settle pause on every
-entry's Delete.
+The row's Retry uses the same single-ID selection and guards as Delete; queued or running rows offer no second action.
+An entry's Delete asks nothing, so any change that can move the rows, such as a row's failure text or time, a kept
+notice or a host's card appearing, starts the dialog's settle pause on every entry's Delete. A read in progress is not
+such a change.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_failed_removal_offers_retry_through_the_same_delete,
-test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::rows_moving_pause_every_entrys_delete
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::rows_moving_pause_every_entrys_delete,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_recheck_leaves_other_hosts_deletes_usable,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_reread_that_moves_rows_pauses_the_deletes,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::sizes_and_totals_move_no_row_beside_names_that_wrap,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::the_fingerprint_covers_everything_drawn_but_sizes_and_reads
 
 ### R-E07VN: Only the trash icon bobs
 

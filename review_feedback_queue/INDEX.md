@@ -399,9 +399,10 @@ consequences.
   was not archived' notice is lost when the window's connection to the helm resets, and is kept nowhere else
   (`session_list/delete_notice.rs`; `R-74JV4` allows it today; borderline `high`/`other`).
 
-- [`trash-recheck-disables-buttons-and-moves-focus.md`](trash-recheck-disables-buttons-and-moves-focus.md) — While any
-  host frees space, the open Trash dialog disables every Delete and Retry about every 3 seconds and throws keyboard
-  focus off them (`trash/dialog.rs:398`, `R-1AA63`; borderline `high`/`other`).
+- [`trash-recheck-disables-buttons-and-moves-focus.md`](trash-recheck-disables-buttons-and-moves-focus.md) — After a
+  trashed checkout's removal, focus goes to the closest control and not the next entry's button, and a host's total
+  still turns to "Measuring…" at every recheck, which measures sizes it doesn't need (`trash/dialog.rs`, `host_section`;
+  `trash.rs`, `read`).
 
 - [`connection-screens-silent-to-screen-readers.md`](connection-screens-silent-to-screen-readers.md) — The Reconnecting,
   taken-over and refused screens and the lost-connection and launch notices reach no assistive technology

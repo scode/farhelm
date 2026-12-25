@@ -568,11 +568,10 @@ impl<T: Clone + 'static> Question<T> {
     /// able to scroll it into view before answering, and R-FSJA7 keeps Tab within a modal's "visible, enabled controls
     /// and keyboard scroll regions".
     ///
-    /// It is the dialog frame's stop ([`DialogFrame::scroll_stop`]), under the frame's rule: present whenever the text
-    /// holds no tab stop, overflowing or not, as the old app's scroll region was, and absent while a control in the
-    /// body is the keyboard's way in. It comes first in Tab's order, before the answers, since it is drawn above them;
-    /// focus still starts on the answer the rules pick. Without this the text is drawn exactly as before. Only the
-    /// centered question has a scrolling body; a debug build asserts the others are not given one.
+    /// It is the dialog frame's stop ([`DialogFrame::scroll_stop`]), under the frame's rule (R-KNSJK). It comes first in
+    /// Tab's order, before the answers, since it is drawn above them; focus still starts on the answer the rules pick.
+    /// Without this the text is drawn exactly as before. Only the centered question has a scrolling body; a debug build
+    /// asserts the others are not given one.
     pub fn scroll_stop(mut self, label: impl Into<SharedString>) -> Self {
         self.scroll_stop = Some(label.into());
         self

@@ -1,7 +1,9 @@
 //! Tests of the Trash dialog over the helm client's fake: opening and its measured reads, focus and Tab order, what
 //! each host's card shows, an entry's immediate Delete and Retry and their answers, the settle pause after rows move,
-//! the refusals the dialog keeps (and when it lets them go), and the face an archive time is drawn in, which only the
-//! real text system can tell apart, so that one test lays the dialog out in a headless app with the bundled fonts.
+//! the refusals the dialog keeps (and when it lets them go), and the face an archive time is drawn in.
+//!
+//! Two tests need the real text system with the bundled fonts, since the test context's gives every character the same
+//! width: the archive time's, whose outcome is a font face, and the one about names that wrap beside their sizes.
 //!
 //! The dialog opens from the button's own press, as the user opens it, and the tests read what it drew from GPUI's
 //! driver record of the frame by element id (`trash-entry-delete-<host>-<id>`, `trash-host-totals-<host>`,
@@ -14,6 +16,7 @@ use std::sync::Arc;
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
 use farhelm_helm_client::{ApiPath, Method};
 use farhelm_proto::ui_channel::{Collection, CollectionChanges, HostView};
+use farhelm_proto::{CheckoutTrashIssue, CheckoutTrashListing};
 use gpui::{
     AppContext as _, DriverNode, DriverText, HeadlessAppContext, Pixels, TestAppContext, TextStyle,
     VisualTestContext, WindowTextSystem, px, size,
@@ -21,13 +24,15 @@ use gpui::{
 use gpui_component::Root;
 use serde_json::{Value, json};
 
-use super::{SETTLE, SMALL};
+use super::{SETTLE, SMALL, layout};
 use crate::focus::{self, Mark};
+use crate::host_text::HostText;
 use crate::host_text::tests::painted_words;
 use crate::local_time;
 use crate::operations::{Command, OpKey, Work};
 use crate::session;
 use crate::test_support::{self, focused_id, frame, meta};
+use crate::trash::listing::{self as rules, HostSnapshot, Notice, Snapshot};
 use crate::trash::tests::{
     Harness, answer, answer_reads, checkout, down, epoch, listing, local, open_button, push_hosts,
     push_registry_failure, reads, remote, snapshot, take,
@@ -262,7 +267,9 @@ fn an_empty_trash_says_so(cx: &mut TestAppContext) {
 /// unavailable, both Close controls are not, the host's trash key is busy and its own key is not, and the can is over.
 /// The helm pushes the host's advanced trash epoch before it replies, as it does for an accepted delete, and that push
 /// reads the host once; the reply itself reads nothing more, and `a`'s row reads "Removing…", unavailable; a listing
-/// without it removes the row, and the count follows.
+/// without it removes the row, and the count follows. The click gave `a`'s button focus (the default click rule), and
+/// it stays there, through the delete and as "Removing…", until the row goes; then it is on a control of the dialog that
+/// deletes nothing without asking.
 #[gpui::test]
 fn an_entrys_delete_runs_at_once_and_keeps_its_row_until_a_listing_confirms_it_gone(
     cx: &mut TestAppContext,
@@ -280,6 +287,12 @@ fn an_entrys_delete_runs_at_once_and_keeps_its_row_until_a_listing_confirms_it_g
     for control in ["trash-entry-delete-1-b", "trash-entry-delete-2-c"] {
         assert!(!enabled(&nodes, control), "{control} waits for the delete");
     }
+    assert!(!pressable(&nodes, "trash-entry-delete-1-a"));
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("trash-entry-delete-1-a"),
+        "the pressed button keeps focus"
+    );
     assert!(enabled(&nodes, "trash-close") && enabled(&nodes, "checkout-trash-dialog-close"));
     let (trash_key, host_key) = cx.update(|_, cx| {
         let operations = session::current_operations(cx).unwrap();
@@ -311,14 +324,23 @@ fn an_entrys_delete_runs_at_once_and_keeps_its_row_until_a_listing_confirms_it_g
         label(&nodes, "trash-entry-delete-1-a"),
         "Removing a-20261113T174055Z"
     );
-    assert!(!enabled(&nodes, "trash-entry-delete-1-a"));
+    assert!(!pressable(&nodes, "trash-entry-delete-1-a"));
     assert!(node(&nodes, "trash-entry-removing-1-a").is_some());
+    assert_eq!(focused_id(cx).as_deref(), Some("trash-entry-delete-1-a"));
 
     answer(
         &mut helm,
         &reread,
         |_| (200, listing(&[checkout("b", None)], true)),
         |_| (500, Value::Null),
+    );
+    test_support::settle(cx);
+    let moved = focused_id(cx);
+    assert!(
+        moved
+            .as_deref()
+            .is_some_and(|id| !id.starts_with("trash-entry-delete-")),
+        "focus left with the row, for a control in the dialog that asks before it deletes: {moved:?}"
     );
     test_support::advance(cx, SETTLE);
     let nodes = frame(cx);
@@ -756,6 +778,427 @@ fn rows_moving_pause_every_entrys_delete(cx: &mut TestAppContext) {
     assert!(take(&mut helm).is_empty(), "nothing was deleted");
 }
 
+/// The local host's checkout `a`, measured, and `b`, which that host is removing, with removal active, so the host is
+/// rechecked; and `build-box`'s archives.
+fn one_going(host: i64) -> Value {
+    match host {
+        1 => listing(
+            &[checkout("a", Some(4096)), being_removed("b", Some(1024))],
+            true,
+        ),
+        _ => archives(host),
+    }
+}
+
+/// Let the local host's recheck come due and take its read, which must be the only command; the caller answers it.
+fn recheck_out(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> Vec<FakeCommand> {
+    test_support::advance(cx, crate::trash::RECHECK);
+    let out = take(helm);
+    assert_eq!(
+        reads(&out).iter().map(|read| read.1).collect::<Vec<_>>(),
+        [1],
+        "the premise: only the host freeing space is read again"
+    );
+    assert_eq!(out.len(), 1);
+    out
+}
+
+/// Why this matters: a host removing a large folder is read again every few seconds, and if each read paused the
+/// deletes, the ones on every other host would be off about as often as on (R-3N7MJ: a read that moves no row starts no
+/// pause). Specified, with the local host removing `b`: while its recheck is out, build-box's Delete can be pressed;
+/// the local host's own `a` and Delete all wait for the answer (R-HVZFM, R-61PDF), and its sizes stay on screen; an
+/// answer that lists the same rows makes `a` and Delete all available at once, without a settle pause; pressing
+/// build-box's Delete during the next recheck deletes there.
+#[gpui::test]
+fn a_recheck_leaves_other_hosts_deletes_usable(cx: &mut TestAppContext) {
+    let (mut helm, cx) = opened_on(cx, one_going, "trash-close");
+    let out = recheck_out(&mut helm, cx);
+    let nodes = frame(cx);
+    assert_eq!(
+        label(&nodes, "trash-host-totals-1"),
+        "2 checkouts · Measuring…",
+        "the premise: the dialog shows the read"
+    );
+    assert!(pressable(&nodes, "trash-entry-delete-2-c"));
+    assert!(!pressable(&nodes, "trash-entry-delete-1-a"));
+    assert!(!pressable(&nodes, "trash-delete-all"));
+    for size in ["4.0 KiB", "1.0 KiB"] {
+        assert!(painted(&nodes, size), "{size} stays during the read");
+    }
+
+    answer(
+        &mut helm,
+        &out,
+        |host| (200, one_going(host)),
+        |command| panic!("unexpected command {command:?}"),
+    );
+    test_support::settle(cx);
+    let nodes = frame(cx);
+    for control in [
+        "trash-entry-delete-1-a",
+        "trash-entry-delete-2-c",
+        "trash-delete-all",
+    ] {
+        assert!(pressable(&nodes, control), "{control}: no pause");
+    }
+
+    recheck_out(&mut helm, cx);
+    test_support::click(cx, "trash-entry-delete-2-c");
+    let (_, body) = one_delete(&mut helm);
+    assert_eq!(body["ids"], json!(["c"]));
+}
+
+/// Why this matters: the button a keyboard user has reached must not lose focus because its host is read again
+/// (R-1AA63), and a press must still not act on a button that is unavailable. An unchanged answer starts no pause, so
+/// an entry's Delete, which asks nothing, must also ignore an Enter pressed before the user was shown the button
+/// available again (R-G9KB0).
+///
+/// Specified, with the local host removing `b` and focus on `a`'s Delete, then on that host's "Delete all on": during
+/// the recheck focus stays on the button, which cannot be pressed, and Enter does nothing. Once the same rows come back
+/// focus is still there. An Enter on `a`'s Delete before the frame showing it available was presented deletes nothing,
+/// then or later. The next Enter acts: it deletes `a`, and opens the host's question.
+#[gpui::test]
+fn a_focused_button_keeps_focus_through_its_hosts_recheck(cx: &mut TestAppContext) {
+    for (control, asks) in [
+        ("trash-entry-delete-1-a", false),
+        ("trash-host-delete-1", true),
+    ] {
+        let (mut helm, cx) = opened_on(cx, one_going, control);
+        let out = recheck_out(&mut helm, cx);
+        assert_eq!(focused_id(cx).as_deref(), Some(control), "during the read");
+        assert!(!pressable(&frame(cx), control), "{control} waits");
+        test_support::keys(cx, "enter");
+        assert!(take(&mut helm).is_empty(), "{control}: nothing is sent");
+        assert!(!test_support::drawn(cx, "prompt-confirm"), "{control}");
+
+        answer(
+            &mut helm,
+            &out,
+            |host| (200, one_going(host)),
+            |command| panic!("unexpected command {command:?}"),
+        );
+        test_support::settle(cx);
+        assert_eq!(focused_id(cx).as_deref(), Some(control), "after the read");
+        assert!(pressable(&frame(cx), control), "{control} is back");
+        if !asks {
+            // Raw input: the shared helper would present the frame first.
+            cx.simulate_keystrokes("enter");
+            test_support::show_next_frame(cx);
+            assert!(take(&mut helm).is_empty(), "not presented yet");
+        }
+        test_support::keys(cx, "enter");
+        if asks {
+            assert!(test_support::drawn(cx, "prompt-confirm"));
+        } else {
+            let (_, body) = one_delete(&mut helm);
+            assert_eq!(body["ids"], json!(["a"]));
+        }
+    }
+}
+
+/// Why this matters: an entry's Delete asks nothing, so a re-read that moves rows must pause the deletes on every host,
+/// also when the rows themselves are the same and only words between them changed (R-3N7MJ). The read itself no longer
+/// does that, so each kind of change has to. Specified, for build-box's listing changing under the local host's `a`:
+/// `a`'s Delete is available while the read is out, and unavailable from the answer until the settle pause ends, when
+/// the answer changes a failed read's words, an issue's message, a removal's failure text, or the folders on disk; and
+/// also when the registry renames build-box, with no read at all. An empty build-box's card appears for the time it is
+/// read, so there the read's start and its end each pause.
+#[gpui::test]
+fn a_reread_that_moves_rows_pauses_the_deletes(cx: &mut TestAppContext) {
+    let entry = "trash-entry-delete-1-a";
+    let failed = |words: &str| (502, json!(words));
+    let issue = |words: &str| {
+        let mut answer = listing(&[], false);
+        answer["issues"] =
+            json!([{ "id": "u", "path": "/work/.farhelm-trash/u", "message": words }]);
+        (200, answer)
+    };
+    let stuck = |words: &str| {
+        let mut left = checkout("c", None);
+        left["stuck"] = json!({ "reason": words, "at": 1_794_591_715_i64 });
+        (200, listing(&[left], false))
+    };
+    let folder = |path: &str| {
+        let mut moved = checkout("c", None);
+        moved["path"] = json!(format!("{path}/c"));
+        (200, listing(&[moved, checkout("d", None)], false))
+    };
+    let changes = [
+        ("a failed read's words", failed("one"), failed("two")),
+        ("an issue's message", issue("one"), issue("two")),
+        ("a removal's failure", stuck("one"), stuck("two")),
+        (
+            "a folder on disk",
+            folder("/work/.farhelm-trash"),
+            folder("/mnt/.farhelm-trash"),
+        ),
+    ];
+    let (mut helm, _, cx) = opened(cx);
+    let mut at = 0;
+    let mut reread = |helm: &mut FakeHelm, cx: &mut VisualTestContext| {
+        at += 1;
+        push_hosts(helm, &[local(), epoch(remote(), at), down()]);
+        test_support::settle(cx);
+        let out = take(helm);
+        assert_eq!(reads(&out).len(), 1, "the premise: build-box is read");
+        out
+    };
+    let send = |helm: &mut FakeHelm, out: &[FakeCommand], body: &(u16, Value), cx: &mut _| {
+        answer(
+            helm,
+            out,
+            |_| body.clone(),
+            |command| panic!("unexpected command {command:?}"),
+        );
+        test_support::settle(cx);
+    };
+    let paused = |what: &str, cx: &mut VisualTestContext| {
+        assert!(!pressable(&frame(cx), entry), "{what} pauses the deletes");
+        test_support::advance(cx, SETTLE);
+        assert!(pressable(&frame(cx), entry), "{what}: the pause ends");
+    };
+    for (what, before, after) in &changes {
+        let out = reread(&mut helm, cx);
+        send(&mut helm, &out, before, cx);
+        test_support::advance(cx, SETTLE);
+        let out = reread(&mut helm, cx);
+        assert!(
+            pressable(&frame(cx), entry),
+            "{what}: the read alone pauses nothing"
+        );
+        send(&mut helm, &out, after, cx);
+        paused(what, cx);
+    }
+
+    let mut renamed = epoch(remote(), changes.len() as u64 * 2);
+    renamed.name = "build-box, renamed".into();
+    push_hosts(&mut helm, &[local(), renamed, down()]);
+    test_support::settle(cx);
+    assert!(take(&mut helm).is_empty(), "the premise: no read");
+    paused("a renamed host", cx);
+
+    let empty = (200, listing(&[], false));
+    let out = reread(&mut helm, cx);
+    send(&mut helm, &out, &empty, cx);
+    test_support::advance(cx, SETTLE);
+    assert!(
+        node(&frame(cx), "trash-host-2").is_none(),
+        "the premise: an empty host has no card"
+    );
+    let out = reread(&mut helm, cx);
+    assert!(
+        node(&frame(cx), "trash-host-2").is_some(),
+        "the premise: its card is there while it is read"
+    );
+    paused("a card that appears", cx);
+    send(&mut helm, &out, &empty, cx);
+    paused("a card that goes", cx);
+}
+
+/// Why this matters: sizes and totals change with almost every re-read of a host freeing space, and the settle pause
+/// leaves them out, so they must not move a row whatever they say (R-3N7MJ), or a click could delete the wrong folder.
+/// A name beside its size, or beside the totals, wraps where the room left for it ends, so names of many lengths are
+/// drawn: a size that took room from the name would give some of them one more line. Specified, with the local host's
+/// name wrapping and one checkout for each name length, some without a size: every entry and the host below keep
+/// their position when the host is read again and when the answer has other sizes, long, short and missing; and that
+/// answer starts no pause.
+///
+/// Where a name wraps depends on real glyph widths, so this runs on the real text system (R-VE9DD).
+#[test]
+fn sizes_and_totals_move_no_row_beside_names_that_wrap() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let lengths = 20..60;
+        let sized = |sizes: [Option<u64>; 3]| {
+            let checkouts: Vec<Value> = lengths
+                .clone()
+                .map(|length| {
+                    let mut entry = checkout(&length.to_string(), sizes[length % 3]);
+                    entry["name"] = json!("ab ".repeat(length));
+                    entry
+                })
+                .collect();
+            listing(&checkouts, false)
+        };
+        let tops = |cx: &mut VisualTestContext| -> Vec<Pixels> {
+            let nodes = frame(cx);
+            let entries = lengths
+                .clone()
+                .map(|length| format!("trash-entry-delete-1-{length}"));
+            entries
+                .chain(["trash-host-delete-2".to_owned()])
+                .map(|id| match node(&nodes, &id) {
+                    Some(node) => node.bounds.top(),
+                    None => panic!("{id} was not drawn"),
+                })
+                .collect()
+        };
+        let named = |at| {
+            let mut host = epoch(local(), at);
+            host.name = "a machine with quite a long name ".repeat(6);
+            host
+        };
+        let (mut helm, _, cx) = opened(cx);
+        push_hosts(&mut helm, &[named(1), remote(), down()]);
+        test_support::settle(cx);
+        answer_reads(&mut helm, |_| sized([Some(4096), None, Some(512)]));
+        test_support::advance(cx, SETTLE);
+        let nodes = frame(cx);
+        let height = |id: &str| match node(&nodes, id) {
+            Some(node) => node.bounds.size.height,
+            None => panic!("{id} was not drawn"),
+        };
+        let one_line = height("trash-host-name-2");
+        assert!(
+            height("trash-host-name-1") > one_line,
+            "the premise: the host's name wraps"
+        );
+        assert!(
+            height("trash-entry-name-1-20") < height("trash-entry-name-1-59"),
+            "the premise: the names take different numbers of lines"
+        );
+        let before = tops(cx);
+
+        push_hosts(&mut helm, &[named(2), remote(), down()]);
+        test_support::settle(cx);
+        let out = take(&mut helm);
+        assert_eq!(
+            label(&frame(cx), "trash-host-totals-1"),
+            "40 checkouts · Measuring…",
+            "the premise: the host is being read"
+        );
+        assert_eq!(tops(cx), before, "as the read starts");
+        answer(
+            &mut helm,
+            &out,
+            |_| (200, sized([None, Some(1_099_000_000_000), Some(1)])),
+            |command| panic!("unexpected command {command:?}"),
+        );
+        test_support::settle(cx);
+        let nodes = frame(cx);
+        assert!(painted(&nodes, "1023.5 GiB"), "the premise: other sizes");
+        assert_eq!(tops(cx), before, "as it answers");
+        assert!(pressable(&nodes, "trash-entry-delete-1-20"), "no pause");
+    });
+}
+
+/// Why this matters: the settle pause is only as good as what its fingerprint covers (R-3N7MJ): anything drawn above or
+/// between the rows that is left out lets a press land on the wrong row. This covers what no re-read can show alone
+/// in the dialog (a kept notice changes only with a delete, which pauses by itself) and every other word there is.
+/// Specified: each of these changes the fingerprint: the registry's error, a host's name, an entry's name, repository
+/// or archive time, its removal starting, an issue's path, a kept notice's path, words or doubt, the note about the
+/// notices panel, and the paragraph of a host over the bulk limit. These do not: a read being out, a size, whether
+/// the host reports removal, and an unread host turning out to hold nothing beside a kept notice.
+#[test]
+fn the_fingerprint_covers_everything_drawn_but_sizes_and_reads() {
+    let notice = Notice {
+        ids: vec!["a".into()],
+        path: None,
+        message: HostText::from_host("timed out"),
+        unconfirmed: true,
+    };
+    let host = HostSnapshot {
+        id: 1,
+        name: HostText::from_host("build-box"),
+        incarnation: 1,
+        connected: true,
+        listing: Some(Ok(Rc::new(CheckoutTrashListing {
+            checkouts: vec![serde_json::from_value(checkout("a", Some(4096))).unwrap()],
+            issues: vec![CheckoutTrashIssue {
+                id: "u".into(),
+                path: "/work/.farhelm-trash/u".into(),
+                message: "could not check ownership".into(),
+            }],
+            ..CheckoutTrashListing::default()
+        }))),
+        pending: false,
+        removing: false,
+        deleting: false,
+        notice_error: None,
+        notices: vec![notice],
+        busy: false,
+    };
+    fn listed(host: &mut HostSnapshot) -> &mut CheckoutTrashListing {
+        match &mut host.listing {
+            Some(Ok(listing)) => Rc::make_mut(listing),
+            _ => panic!("the fixture has a listing"),
+        }
+    }
+    let of = |host: &HostSnapshot, error: Option<&str>| {
+        let snapshot = Snapshot {
+            hosts_known: true,
+            hosts_error: error.map(HostText::from_host),
+            hosts: vec![host.clone()],
+            delete_in_flight: false,
+        };
+        layout(&snapshot, None)
+    };
+    let base = of(&host, None);
+    assert_ne!(of(&host, Some("registry locked")), base, "registry error");
+
+    type Change = fn(&mut HostSnapshot);
+    let moves: [(&str, Change); 10] = [
+        ("host name", |host| host.name = HostText::from_host("other")),
+        ("name", |host| listed(host).checkouts[0].name.push('x')),
+        ("repository", |host| {
+            listed(host).checkouts[0].repository.push('x')
+        }),
+        ("archive time", |host| {
+            listed(host).checkouts[0].archived_at = None
+        }),
+        ("removing", |host| listed(host).checkouts[0].removing = true),
+        ("issue path", |host| listed(host).issues[0].path.push('x')),
+        ("notice path", |host| {
+            host.notices[0].path = Some(HostText::from_host("/work"))
+        }),
+        ("notice words", |host| {
+            host.notices[0].message = HostText::from_host("timed out, and more")
+        }),
+        ("notice doubt", |host| host.notices[0].unconfirmed = false),
+        ("notices panel", |host| {
+            host.notice_error = Some(HostText::from_host("not updated"))
+        }),
+    ];
+    for (what, change) in moves {
+        let mut changed = host.clone();
+        change(&mut changed);
+        assert_ne!(of(&changed, None), base, "{what}");
+    }
+
+    // The same number of issues, drawn alike: only the paragraph that a host over the bulk limit gets is new.
+    let mut full = host.clone();
+    let issue = listed(&mut full).issues[0].clone();
+    let one_too_many = 0..=rules::MAX_SELECTION;
+    listed(&mut full).issues = one_too_many
+        .map(|at| CheckoutTrashIssue {
+            id: at.to_string(),
+            ..issue.clone()
+        })
+        .collect();
+    let mut within = full.clone();
+    for issue in &mut listed(&mut within).issues {
+        issue.id = "u".into();
+    }
+    assert_ne!(of(&full, None), of(&within, None), "over the limit");
+
+    let still: [(&str, Change); 3] = [
+        ("a read out", |host| host.pending = true),
+        ("a size", |host| listed(host).checkouts[0].bytes = None),
+        ("removal reported", |host| {
+            host.removing = true;
+            listed(host).removing = true;
+        }),
+    ];
+    for (what, change) in still {
+        let mut changed = host.clone();
+        change(&mut changed);
+        assert_eq!(of(&changed, None), base, "{what}");
+    }
+    let (mut unread, mut empty) = (host.clone(), host);
+    (unread.listing, unread.pending) = (None, true);
+    *listed(&mut empty) = CheckoutTrashListing::default();
+    assert_eq!(of(&unread, None), of(&empty, None), "an empty first answer");
+}
+
 /// Why this matters: cleanup must not act on a registry the helm could not read (the old "single trash delete requires
 /// settled listings and a healthy host refresh"), and the user must be told why the deletes are unavailable.
 /// Specified: when the registry fails, the dialog says host reachability could not be refreshed, with the helm's
@@ -840,8 +1283,11 @@ fn a_readable_registry_that_drops_a_host_drops_its_notices(cx: &mut TestAppConte
 /// R-A06TZ: "A scrollable region whose content holds nothing focusable gets its own tab stop with an accessible name",
 /// and the old app's "trash list stays keyboard-scrollable while every list action is disabled". While a host's
 /// measured read is out every entry's Delete is unavailable, so nothing in the list can take focus. The list provides a
-/// stop named "Trashed checkouts" for keyboard scrolling. Once the reads make Delete available again, the stop
-/// disappears, and someone using it must be able to keep tabbing inside Trash.
+/// stop named "Trashed checkouts" for keyboard scrolling.
+///
+/// Once the reads make Delete available again, someone scrolling from the stop keeps focus there. Focus must not land
+/// on an entry's Delete by itself: that asks nothing, so the next Space would delete a checkout for good (R-1AA63). Tab
+/// goes on to the list's first control, and then the stop is gone.
 #[gpui::test]
 fn the_archive_list_has_its_own_stop_while_every_action_is_unavailable(cx: &mut TestAppContext) {
     let (mut helm, _, cx) = open_button(
@@ -881,10 +1327,17 @@ fn the_archive_list_has_its_own_stop_while_every_action_is_unavailable(cx: &mut 
     );
     test_support::settle(cx);
     assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("checkout-trash-dialog-body-stop"),
+        "the answers move no focus"
+    );
+    test_support::keys(cx, "tab");
+    assert_eq!(focused_id(cx).as_deref(), Some("trash-host-delete-1"));
+    test_support::settle(cx);
+    assert_eq!(
         test_support::label(cx, "checkout-trash-dialog-body-stop"),
         None
     );
-    assert_eq!(focused_id(cx).as_deref(), Some("trash-host-delete-1"));
     test_support::keys(cx, "tab");
     assert_eq!(focused_id(cx).as_deref(), Some("trash-entry-delete-1-a"));
 }
@@ -1307,6 +1760,46 @@ fn under_the_macos_click_rule_cancelling_returns_focus_where_it_was_before_the_p
     test_support::click(cx, "prompt-cancel");
     assert_eq!(focused_id(cx).as_deref(), Some("trash-close"));
     assert!(cx.debug_bounds("trash-host-confirmation-2").is_none());
+}
+
+/// Why this matters: the list's own stop keeps focus after the buttons come back, so a question can be asked while focus
+/// is there. The stop is not drawn while the question has focus, and cancelling must still return focus to it (R-DK175,
+/// R-SD38R). On the closest control instead, often a Delete all, the next Space of someone scrolling the list would ask
+/// again, with focus on the confirming button.
+///
+/// Specified, under the macOS click rule with focus on the list's stop and the buttons available: Escape on the local
+/// host's question, and on the footer's global one, returns focus to the stop, named as before.
+#[gpui::test]
+fn under_the_macos_click_rule_cancelling_returns_focus_to_the_lists_own_stop(
+    cx: &mut TestAppContext,
+) {
+    let stop = "checkout-trash-dialog-body-stop";
+    let (mut helm, _, cx) = open_button(
+        cx,
+        vec![crate::hosts::tests::hosts(&[local(), remote(), down()])],
+    );
+    cx.update(|_, cx| focus::set_click_focuses_controls(false, cx));
+    answer_reads(&mut helm, archives);
+    test_support::settle(cx);
+    test_support::click(cx, BUTTON_ID);
+    test_support::keys(cx, "shift-tab");
+    answer_reads(&mut helm, archives);
+    test_support::settle(cx);
+    for ask in ["trash-host-delete-1", "trash-delete-all"] {
+        assert_eq!(focused_id(cx).as_deref(), Some(stop), "{ask}: the premise");
+        assert!(pressable(&frame(cx), ask), "{ask}: the premise");
+        test_support::click(cx, ask);
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"), "{ask}");
+        assert_eq!(test_support::label(cx, stop), None, "{ask}: the premise");
+        test_support::keys(cx, "escape");
+        assert!(!test_support::drawn(cx, "prompt-confirm"), "{ask}");
+        assert_eq!(focused_id(cx).as_deref(), Some(stop), "{ask}");
+        assert_eq!(
+            test_support::label(cx, stop).as_deref(),
+            Some("Trashed checkouts"),
+            "{ask}"
+        );
+    }
 }
 
 /// Why this matters: dismissing an open question without answering it (the footer's Close, the header's close, or
