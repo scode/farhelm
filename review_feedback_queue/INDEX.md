@@ -473,10 +473,6 @@ consequences.
   (`farhelm-input-mapping/src/pointer.rs:189`) does not add up fractions of a line, so on Linux an X11 touchpad or
   high-resolution wheel sends a full-screen program a whole step per tiny move.
 
-- [`agent-delete-card-omits-checkout-trash.md`](agent-delete-card-omits-checkout-trash.md) — An agent's Delete card
-  never says that the session's managed checkout can move to the trash, as the app's own Delete question does
-  (`approvals/model.rs:595`; could be `highest` under `R-MSEN9`).
-
 - [`one-line-code-fence-hides-reply-text.md`](one-line-code-fence-hides-reply-text.md) — `ReplyBlocks::read`
   (`direct_agent/transcript.rs`) doesn't know code blocks fenced with tildes, so it shows the tilde lines and reads the
   code between them as Markdown (`R-Z6HX9`).

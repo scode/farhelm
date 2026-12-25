@@ -3090,6 +3090,7 @@ async fn agent_delete(
         )
         .await,
         guard,
+        managed_checkout: Some(shown.working_copy.is_some()),
     };
     approved(state, origin, asking, target.host == origin.host, action).await?;
     let connection = Some(client.connection_id());
@@ -8511,8 +8512,9 @@ mod tests {
     /// Delete describes the live program it bound to the liveness guard even
     /// while the cache holds a different description. The splice verifies the
     /// exact target and guard dispatched. The live shell's card covers all
-    /// tabs even with none listed. Checkout advice must reach both the
-    /// agent's reply and the notices bell.
+    /// tabs even with none listed. The card also says that the live session
+    /// uses a managed checkout, which the cached one doesn't (R-WEFWM).
+    /// Checkout advice must reach both the agent's reply and the notices bell.
     #[farhelm_testtrace::test]
     async fn agent_delete_preserves_the_card_guard_and_checkout_notice() {
         use farhelm_proto::ControlMsg;
@@ -8570,6 +8572,13 @@ mod tests {
         );
         let mut shell = scripted_shell("target", "bash", SessionStatus::Running);
         shell.title = "Live shell title".into();
+        shell.working_copy = Some(farhelm_proto::WorkingCopyInfo {
+            id: "target-working-copy".into(),
+            repo: farhelm_proto::parse_github_repo("acme/repo").unwrap(),
+            canonical_path: shell.cwd.clone(),
+            origin_session_id: shell.id.clone(),
+        });
+        assert!(cached.working_copy.is_none());
         assert!(shell.tabs.is_empty());
         h.fleet.edit(local, |script| script.sessions[1] = shell);
         h.store
@@ -8601,6 +8610,7 @@ mod tests {
             card.action,
             ApprovalAction::Delete {
                 guard: farhelm_proto::DeleteGuard::Unconditional,
+                managed_checkout: Some(true),
                 target
             } if target.id == full_id(&h, local, "target")
                 && target.title.as_deref() == Some("Live shell title")
@@ -14158,11 +14168,13 @@ mod tests {
                 .await
         });
         let card = await_card_or_outcome(&h, &mut task).await;
-        assert!(
-            matches!(card.action, ApprovalAction::Delete { target, guard: DeleteGuard::NothingAlive }
+        assert!(matches!(card.action, ApprovalAction::Delete {
+                target,
+                guard: DeleteGuard::NothingAlive,
+                managed_checkout: Some(false),
+            }
             if target.id == ended && target.title.as_deref() == Some("Ended shell")
-                && target.launch_kind == Some(ApprovalLaunchKind::Shell))
-        );
+                && target.launch_kind == Some(ApprovalLaunchKind::Shell)));
         assert_eq!(
             answer_card(&h, "deny").await,
             axum::http::StatusCode::NO_CONTENT

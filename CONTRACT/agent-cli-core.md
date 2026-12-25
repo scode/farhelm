@@ -96,7 +96,7 @@ agent-cli-launch, and what an agent inside a sandbox or container may do in agen
   running, except that verified unreachable leftover agent runs (earlier or half-started runs, or a run whose runtime
   was lost) are ended with the session (`CONTRACT/destructive-consent.md`, R-9BG71).
 - R-WEFWM: The delete card says what deletion can stop and what would make Farhelm refuse; deletion is held to that
-  displayed state.
+  displayed state. For a session in a managed checkout the card also says what happens to the checkout.
 - R-1SZ6C: A session cannot delete itself through the agent CLI; it can still stop itself.
 - R-91RPV: Agent delete refuses a target that has an agent command still in flight, instead of waiting.
 - R-M2GWR: A lost agent-delete reply means the outcome is unknown; it never claims the session survived.
@@ -501,10 +501,16 @@ test:crates/farhelm-helm/src/agent_requests.rs::agent_delete_guard_covers_ended_
 
 ### R-WEFWM: Delete is held to its card
 
-Deletion is held to the displayed state just as a UI confirmation is.
+Deletion is held to the displayed state just as a UI confirmation is. That state is what deletion can stop (R-2RM4X);
+the checkout's line is information, not a condition. The line is the UI question's own sentence, which covers both a
+checkout that other sessions still use and one whose last session goes. When the helm doesn't say whether the session
+uses a managed checkout, the card says so.
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::agent_delete_preserves_the_card_guard_and_checkout_notice,
-test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::stop_and_delete_cards_describe_the_target_program
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::stop_and_delete_cards_describe_the_target_program,
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::a_delete_card_says_what_happens_to_a_managed_checkout,
+test:crates/farhelm-helm/src/agent_requests.rs::approval_cards_name_uncached_running_and_ended_shells,
+test:crates/farhelm-proto/src/approvals.rs::a_deletes_managed_checkout_is_optional
 
 ### R-1SZ6C: No self-delete
 

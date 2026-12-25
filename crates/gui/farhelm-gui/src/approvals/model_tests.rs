@@ -26,6 +26,7 @@ use super::model::{
 };
 use crate::host_text::HostText;
 use crate::permission::Shield;
+use crate::session_list::delete::MANAGED_CHECKOUT;
 
 // ---- Fixtures -------------------------------------------------------------------------------------------------------
 
@@ -318,6 +319,7 @@ fn session_references_stay_raw_copyable_identities() {
             ApprovalAction::Delete {
                 target: target.clone(),
                 guard: DeleteGuard::Unconditional,
+                managed_checkout: Some(false),
             },
             ApprovalAction::Restart {
                 target: target.clone(),
@@ -1137,6 +1139,7 @@ fn stop_and_delete_cards_describe_the_target_program() {
             let delete = ApprovalAction::Delete {
                 target: target.clone(),
                 guard,
+                managed_checkout: Some(false),
             };
             assert_eq!(kind(&delete), "delete");
             let shown = facts(&delete).into_iter().find_map(|fact| match fact {
@@ -1145,6 +1148,37 @@ fn stop_and_delete_cards_describe_the_target_program() {
             });
             assert_eq!(shown, Some(expected.as_str()));
         }
+    }
+}
+
+/// An agent's Delete can move a project folder to the trash, so its card says so in the words of the app's own Delete
+/// question (R-WEFWM): it compares with that question's constant, since two copies could drift apart. A helm too old to
+/// say whether there is a managed checkout is named as such, because silence would read as "no checkout". A session
+/// known to use none gets no line at all.
+#[test]
+fn a_delete_card_says_what_happens_to_a_managed_checkout() {
+    for (managed_checkout, expected) in [
+        (Some(true), Some(MANAGED_CHECKOUT)),
+        (Some(false), None),
+        (
+            None,
+            Some("this helm doesn't say whether the session uses one"),
+        ),
+    ] {
+        let shown = facts(&ApprovalAction::Delete {
+            target: unknown("t"),
+            guard: DeleteGuard::NothingAlive,
+            managed_checkout,
+        });
+        let mut said = shown.iter().filter(|fact| fact.key() == "managed checkout");
+        assert_eq!(
+            said.next(),
+            expected
+                .map(|words| Fact::Words("managed checkout", words))
+                .as_ref(),
+            "{managed_checkout:?}"
+        );
+        assert_eq!(said.next(), None, "{managed_checkout:?}");
     }
 }
 
@@ -2083,6 +2117,7 @@ fn every_kind_shows_exactly_the_old_cards_content() {
             ApprovalAction::Delete {
                 target: target.clone(),
                 guard: DeleteGuard::Unconditional,
+                managed_checkout: Some(false),
             },
             "Delete a session and its saved history",
             target_facts(vec![Fact::Words(
