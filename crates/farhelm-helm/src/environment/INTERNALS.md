@@ -167,7 +167,7 @@ apply to that provider. Holding a host's actor during removal and the in-memory 
   probe, place, and build failures surface bounded, control-escaped command stderr, exit status, and OS/timeout errors
   with proxy URL userinfo/passwords (and any Farhelm-supplied secrets) masked, leaving `no_proxy` and unauthenticated
   proxy hosts readable. Verified place errors omit machine IDs, UIDs and check/proof digests. See detail for short
-  passwords and transformed credentials.
+  passwords, transformed credentials and an `@` in a proxy URL's path.
 - R-QXJ36: Image helpers never write the boot `environment.d` file, and every capture removes it first, refusing the
   capture if removal fails.
 - R-G3FTE: A prepared image built on an older release's software image still carries that image's proxy file,
@@ -669,13 +669,18 @@ test:crates/farhelm-helm/src/environment/podman_probe.rs::probe_falls_back_to_ex
 
 In `script_with_proxy` (on both non-zero exit and transport/timeout failure), mask the userinfo and password (when at
 least four characters) of every authenticated proxy URL passed to the script, plus any Farhelm-supplied secret, rather
-than masking `no_proxy`/`NO_PROXY` entries or unauthenticated proxy hostnames. Accepted gap: exact-string masking cannot
-catch a tool that prints a transformed credential (for example, percent-decoded). Verified place commands keep
-`R-M94MJ`'s and `R-PZCF1`'s proof rules and never include raw machine-ID/UID values or check/proof digests in errors.
+than masking `no_proxy`/`NO_PROXY` entries or unauthenticated proxy hostnames. The login is found by the last `@` of the
+whole value as well as by the last `@` of its host part, so a password containing `/`, `?` or `#` is masked too.
+Accepted gap: a proxy URL with an `@` later in its path can have its host hidden along with it, even without a login.
+Accepted gap: exact-string masking cannot catch a tool that prints a transformed credential (for example,
+percent-decoded). Verified place commands keep `R-M94MJ`'s and `R-PZCF1`'s proof rules and never include raw
+machine-ID/UID values or check/proof digests in errors.
 
 enforced_by: test:podman_probe.rs::failed_probe_and_place_command_quote_only_status_and_stderr,
 test:podman_probe.rs::manager_read_errors_never_quote_either_environment_command,
 test:podman/tests.rs::a_failed_setup_script_shows_its_error_with_proxy_values_masked,
+test:podman/tests.rs::proxy_passwords_with_url_delimiters_are_masked,
+test:podman/tests.rs::proxies_without_a_special_password_keep_their_hosts_readable,
 test:podman/failure_tests.rs::cold_provider_command_failures_cleanup_each_reachable_phase,
 test:podman/failure_tests.rs::failed_initial_proxy_restart_leaves_installation_unadmitted, review
 

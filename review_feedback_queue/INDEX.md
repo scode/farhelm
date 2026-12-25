@@ -204,10 +204,6 @@ consequences.
   lingering, setup says only 'starts at login, not at boot' (`provisioning/backend.rs:4115`), not that sessions there
   can end when the last login does, against `R-X1JQC`.
 
-- [`proxy-password-special-character-unmasked.md`](proxy-password-special-character-unmasked.md) —
-  `mask_proxy_credentials` (`environment/podman.rs:1922`) cuts the proxy URL at the first `/`, `?` or `#` before looking
-  for `@`, so such a password appears unmasked in the shown and stored container setup failure.
-
 - [`container-host-without-lingering-loses-sessions.md`](container-host-without-lingering-loses-sessions.md) — The
   container host check (`podman_probe.rs:1777`) ignores lingering, so on an account without it the containers and their
   agents are expected to stop when Farhelm's last SSH login ends; no warning is given.

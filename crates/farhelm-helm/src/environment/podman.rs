@@ -1908,7 +1908,16 @@ fn script_failure_output(stderr: &str, proxies: &BTreeMap<String, String>) -> St
 /// so replacing the password doesn't leave the username behind. Short
 /// passwords only get masked as part of the userinfo because replacing
 /// them everywhere can garble unrelated words. Exact matches miss a
-/// transformed credential (e.g. after percent decoding, R-Q0BDK).
+/// transformed credential (e.g. after percent decoding, or cut short by a
+/// tool that prints only its own reading of the address, R-Q0BDK).
+///
+/// The login is looked for twice. A proper URL ends its host part at the
+/// first `/`, `?` or `#`, so the login ends at the last `@` before that. A
+/// password holding one of those characters unencoded puts the real `@`
+/// after the cut, and tools quote such a malformed address back whole, so
+/// the login is also taken up to the last `@` of the entire value. The cost
+/// is that a proxy with an `@` in its path can have its host hidden too
+/// (accepted, R-Q0BDK).
 fn mask_proxy_credentials(stderr: &str, proxies: &BTreeMap<String, String>) -> String {
     const MASK: &str = "[proxy setting hidden]";
     let mut secrets: Vec<&str> = Vec::new();
@@ -1916,11 +1925,17 @@ fn mask_proxy_credentials(stderr: &str, proxies: &BTreeMap<String, String>) -> S
         if name.eq_ignore_ascii_case("no_proxy") {
             continue;
         }
-        let authority = value
+        // A scheme has no `:` of its own, so a `://` after one belongs to
+        // the password of an address given without a scheme.
+        let address = value
             .split_once("://")
+            .filter(|(scheme, _)| !scheme.contains(':'))
             .map_or(value.as_str(), |(_, rest)| rest);
-        let authority = authority.split(['/', '?', '#']).next().unwrap_or(authority);
-        if let Some((userinfo, _)) = authority.rsplit_once('@') {
+        let authority = address.split(['/', '?', '#']).next().unwrap_or(address);
+        for login_and_host in [authority, address] {
+            let Some((userinfo, _)) = login_and_host.rsplit_once('@') else {
+                continue;
+            };
             if !userinfo.is_empty() {
                 secrets.push(userinfo);
             }
@@ -1931,7 +1946,10 @@ fn mask_proxy_credentials(stderr: &str, proxies: &BTreeMap<String, String>) -> S
             }
         }
     }
-    secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
+    // Longest first, and each once, since an ordinary URL gives the same
+    // login both ways.
+    secrets.sort_unstable_by_key(|secret| (std::cmp::Reverse(secret.len()), *secret));
+    secrets.dedup();
     let mut masked = stderr.to_string();
     for secret in secrets {
         masked = masked.replace(secret, MASK);
