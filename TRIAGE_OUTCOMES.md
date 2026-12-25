@@ -3303,27 +3303,6 @@
   something. About 15 lines, tests included.
 - Execution: planned in `plans/queue/tests-end-to-end.md`
 
-## codex-nested-pending-clear-test-gap.md
-
-- Outcome: `fix code`
-- Assessment: After a user clears a Codex conversation, a second Codex started inside the first must not take the
-  session over, or Restart could bring back the wrong conversation. Farhelm prevents this today. The test step for the
-  moment right after a clear would pass even if it didn't. Confirmed. Checked on main (`230cbcdb1`) by reading the code,
-  not reproduced. codex_identity.rs:1186-1204 runs nested-ephemeral after the pending clear and checks a different id,
-  some supervisor verdict (assert_nested_hook_reached_supervisor accepts any, 132-139) and NotCaptured, which holds
-  either way. The fixture's ephemeral child reports source 'startup' without a transcript
-  (codex_conversation.rs:532-544), which report_codex_conversation refuses regardless of the pin ('no persisted root
-  record'). The stronger shapes run only over a ready conversation (977-1086). Production judges the pin before it reads
-  the binding (vendor/codex.rs, PinDecision::Refuse). Not verified: That no other test covers a pending clear rests on
-  the finding's search, which was only partly repeated. Bucket: `other`. other is right: test gap over correct code.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: While the clear is pending, run the two existing stronger nested shapes, require the refusal that
-  names the pinned process, and compare the stored conversation before and after. About 40 lines, tests included.
-- Execution: planned in `plans/queue/tests-supervisor-store.md`
-
 ## download-abort-untested.md
 
 - Outcome: `fix code`
@@ -3345,25 +3324,6 @@
   arrives for it, using a later reply as the boundary; or check directly that its task ends. About 30 lines, tests
   included.
 - Execution: planned in `plans/queue/tests-supervisor-sessions.md`
-
-## codex-mismatch-withdrawal-untested.md
-
-- Outcome: `fix code`
-- Assessment: If a Codex session's saved file turns out to belong to another conversation, Restart refuses and Farhelm
-  stops offering to resume it. That works today. If the offer stayed, the user would keep seeing a Restart that always
-  fails, and no test would notice. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  codex_identity.rs:1481-1518 checks the Conflict refusal, unchanged notifications ('withdraws silently') and an
-  unchanged generation, then restores the record and waits for Resume, which a never-withdrawn offer also meets. Nothing
-  in between reads the offer. verify_codex_resume (vendor/codex.rs:15-60) does store the withdrawal, and R-816JY and
-  R-GPBTV require it. Not verified: That no other Codex test covers a mismatch rests on the finding's search. Bucket:
-  `other`. other is right: test gap over correct code.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: After the refusal, require that the session no longer offers to resume. About 10 lines, tests
-  included.
-- Execution: planned in `plans/queue/tests-supervisor-store.md`
 
 ## cancelled-relay-channel-test-masks-reuse.md
 

@@ -1798,16 +1798,9 @@ consequences.
   `a_peer_may_not_ask_as_another_session` (`agent_relay.rs:679`) checks only the error, so relaying another session's
   request to the helm before refusing it would pass.
 
-- [`codex-nested-pending-clear-test-gap.md`](codex-nested-pending-clear-test-gap.md) — Test gap: while a cleared Codex
-  conversation is pending, `codex_identity.rs:1181` sends a nested report that is invalid anyway and never compares the
-  binding, so a takeover would pass.
-
 - [`download-abort-untested.md`](download-abort-untested.md) — Test gap:
   `paused_download_allows_control_and_abort_allows_a_fresh_read` (`file_downloads.rs:118`) only shows that a second
   download can start, which works even if the first never stopped.
-
-- [`codex-mismatch-withdrawal-untested.md`](codex-mismatch-withdrawal-untested.md) — Test gap: `codex_identity.rs:1494`
-  says a different saved conversation withdraws Resume silently, but checks only the silence (`R-816JY`, `R-GPBTV`).
 
 - [`cancelled-relay-channel-test-masks-reuse.md`](cancelled-relay-channel-test-masks-reuse.md) — Test gap:
   `cancelled_tcp_channel_cannot_become_a_file_or_terminal_stream` (`tcp_relays.rs:307`) downloads a missing file, which
