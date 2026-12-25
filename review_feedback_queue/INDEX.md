@@ -244,10 +244,6 @@ consequences.
   `is_presentation_unsafe` (`farhelm-proto/src/text.rs:86`) leaves out variation selectors and other characters that
   draw as nothing, so an approval card can hide a difference in a command or folder, against `R-07RYQ`.
 
-- [`claude-custom-settings-flag-overridden.md`](claude-custom-settings-flag-overridden.md) — Farhelm appends its own
-  `--settings` after a user's in Claude Custom flags (`agent_kind/mod.rs:846`), and by R-KRQ5X Claude honors only the
-  last, so the user's deny rules and guard hooks silently stop applying.
-
 - [`startup-sweep-deletes-attachments-after-db-restore.md`](startup-sweep-deletes-attachments-after-db-restore.md) —
   After `supervisor.db` is restored from an older copy or goes missing, the next start deletes the attachments of every
   session it lacks (`attachments.rs:472`), even while their agents run; the app's own message advises such a restore.
