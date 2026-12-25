@@ -171,8 +171,12 @@ impl Launcher {
     }
 
     /// Undo: put back the draft from before the switch, whatever was edited since, and go on in the search box, where
-    /// the old launcher put focus.
+    /// the old launcher put focus. Not while an answer's setting is being saved ([`Self::answer_saving`]), since the
+    /// earlier draft would take the place of the launch the user has just confirmed.
     fn undo_escalation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.answer_saving(cx) {
+            return;
+        }
         let Some(banner) = self.escalation.take() else {
             return;
         };

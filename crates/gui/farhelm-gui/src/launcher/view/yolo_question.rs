@@ -49,7 +49,7 @@ use crate::host_text::{HostSentence, HostText};
 use crate::hosts::identity::display_name;
 use crate::launcher::draft::{Install, Tab};
 use crate::launcher::launch::YoloTarget;
-use crate::launcher::request::has_checkout_identity;
+use crate::launcher::request::{Refusal, has_checkout_identity};
 use crate::launcher::yolo::YoloReason;
 use crate::operations::{OpKey, Outcome};
 use crate::prompt::{self, Answer, Attempt, Inline, Question};
@@ -286,7 +286,7 @@ impl Launcher {
     /// A refusal or answer from an earlier installation cannot authorize a wake or a launch here.
     pub(super) fn yolo_installation_changed(&mut self, cx: &mut Context<Self>) {
         self.yolo = None;
-        self.note = Some(super::Note::WakeRefusal(yolo_installation_refusal().into()));
+        self.note = Some(super::Note::StaleAnswer(StaleAnswer::Installation));
         cx.notify();
     }
 
@@ -417,10 +417,39 @@ impl Launcher {
     }
 }
 
-/// Both answers explain a changed host in the same words. Only a current answer can consent for an installation.
-fn yolo_installation_refusal() -> HostSentence {
-    HostSentence::new("launcher-yolo-installation-changed")
-        .text("Couldn't verify that this is still the same host. Press Launch again to confirm.")
+/// What changed under a YOLO question, so that its answer could start nothing (R-Y0FQK). The launcher keeps which one
+/// it was and not the finished sentence, because the sentence names the main button, whose name can change while the
+/// sentence is shown: Restart with's is "Restart" or "Stop and restart" as its agent stops or starts working (R-V600X).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum StaleAnswer {
+    /// The host may be another installation now. Both answers explain that in the same words, since only a current
+    /// answer can consent for an installation.
+    Installation,
+    /// The host is the same but the launch is not the one shown with the question.
+    Launch,
+}
+
+impl StaleAnswer {
+    /// The reason, asking for another press of the main button by its present name, `verb` ([`Launcher::verb`]). A name
+    /// of several words is quoted: "press Stop and restart again" reads as two things to do.
+    pub(super) fn refusal(self, verb: &str) -> Refusal {
+        let button = if verb.contains(' ') {
+            format!("\"{verb}\"")
+        } else {
+            verb.to_owned()
+        };
+        match self {
+            StaleAnswer::Installation => HostSentence::new("launcher-yolo-installation-changed")
+                .text("Couldn't verify that this is still the same host. Press ")
+                .text(button)
+                .text(" again to confirm."),
+            StaleAnswer::Launch => HostSentence::new("launcher-yolo-launch-changed")
+                .text("Your session settings changed. Review them and press ")
+                .text(button)
+                .text(" again."),
+        }
+        .into()
+    }
 }
 
 /// What became of a permanent answer's host setting once the answer had lost its question or its launch, in the words
@@ -568,8 +597,7 @@ impl Owner {
                 .as_ref()
                 .is_some_and(|target| launcher.matches_yolo_target(target, cx))
             {
-                launcher.note =
-                    Some(super::Note::WakeRefusal(yolo_installation_refusal().into()));
+                launcher.note = Some(super::Note::StaleAnswer(StaleAnswer::Installation));
             } else if launcher.refusal(cx).is_some() {
                 // The launcher's own refusal (Save as template open, a template waiting, a host change or the source
                 // busy) is often transient. Show it the way a refused press does, recomputed every frame, so it goes as
@@ -578,11 +606,7 @@ impl Owner {
                 launcher.pressed = true;
                 launcher.note = None;
             } else {
-                launcher.note = Some(super::Note::WakeRefusal(
-                    HostSentence::new("launcher-yolo-launch-changed")
-                        .text("Your session settings changed. Review them and press Launch again.")
-                        .into(),
-                ));
+                launcher.note = Some(super::Note::StaleAnswer(StaleAnswer::Launch));
             }
             cx.notify();
         });

@@ -788,6 +788,42 @@ fn cancel_creates_nothing_and_keeps_the_draft(cx: &mut TestAppContext) {
     assert_eq!(shown_refusal(cx), None);
 }
 
+/// An answered question draws nothing, and a notices region kept for it would be a Tab stop with nothing to scroll:
+/// one press of Tab that seems to do nothing, and a name for a screen reader about a question that is gone (R-E3V4R).
+/// Specified: the notices region holds the question while it is open. After Cancel no notices region is drawn, and Tab
+/// goes all the way around the launcher without stopping on one.
+#[gpui::test]
+fn a_canceled_creation_question_leaves_no_tab_stop(cx: &mut TestAppContext) {
+    let (mut helm, cx) = opened(cx, &usable());
+    press_in_new_sandbox(&mut helm, cx, &usable());
+    assert!(
+        cx.debug_bounds("launcher-notices").is_some(),
+        "the premise: the open question's region"
+    );
+    test_support::click(cx, "prompt-cancel");
+    assert!(any_open(cx), "the premise: the launcher stays open");
+    assert_eq!(
+        cx.debug_bounds("launcher-notices"),
+        None,
+        "the region went with the question"
+    );
+
+    let start = focused_id(cx).expect("focus rests on a control");
+    let mut stops = Vec::new();
+    for _ in 0..60 {
+        test_support::keys(cx, "tab");
+        stops.push(focused_id(cx).expect("every stop is a drawn control"));
+        if stops.last() == Some(&start) {
+            break;
+        }
+    }
+    assert_eq!(stops.last(), Some(&start), "Tab came around: {stops:?}");
+    assert!(
+        !stops.iter().any(|stop| stop.contains("notices")),
+        "no stop on an empty region: {stops:?}"
+    );
+}
+
 /// A recipe can be edited elsewhere while its confirmation is open. The answer must send the size shown in the
 /// question, even if the catalog already holds a new one. A refusal restores the same launch draft, and the next
 /// press asks about the new size without sending a request.
@@ -1912,6 +1948,40 @@ fn the_pill_wraps_a_preparations_reason_instead_of_clipping_it() {
             );
             assert!(lines.iter().any(|line| line == "2 s"), "{lines:?}");
         }
+    });
+}
+
+/// A message cut without a sign reads as the whole message, so the user may act on half a sentence (R-E733N). Specified,
+/// with the real fonts: a message longer than the pill's two lines is painted ending in an ellipsis, and its accessible
+/// name still has all of it.
+#[test]
+fn a_long_message_in_the_pill_ends_in_an_ellipsis() {
+    super::view_tests::with_real_text_system(|cx| {
+        let (mut helm, cx) = preparing(cx);
+        let long = "installing another package and checking what it needs ".repeat(8);
+        push_run(
+            &mut helm,
+            cx,
+            sandbox_run(
+                "prepare-snapshot",
+                "Preparing ready for sessions…",
+                Some(EXPLANATION),
+                Some(long.trim()),
+            ),
+        );
+        assert_eq!(
+            name_of(cx, "launch-progress-message").as_deref(),
+            Some(long.trim())
+        );
+        let lines = super::view_tests::painted_under(cx, "launch-progress-message");
+        assert!(
+            lines.last().is_some_and(|line| line.ends_with('…')),
+            "the cut shows: {lines:?}"
+        );
+        assert!(
+            !lines.concat().contains(long.trim()),
+            "the premise: the message is cut: {lines:?}"
+        );
     });
 }
 

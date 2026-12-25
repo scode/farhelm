@@ -270,28 +270,6 @@
   do it for the voice notice only. About 40 lines, tests included.
 - Execution: planned in `plans/queue/screen-readers-hear-changes.md`
 
-## trailing-cancelled-sandbox-inline-ghost-tab-stop.md
-
-- Outcome: `fix code`
-- Assessment: You press Launch, then cancel the question about creating a sandbox. The launcher keeps a small extra gap
-  and an invisible stop, so one press of Tab seems to go nowhere until you edit something or launch again. Partly
-  correct. Checked on main (`230cbcdb1`) by reading the code, not reproduced. All under crates/gui/farhelm-gui/src.
-  sandbox_inline (launcher/view/sandbox_question.rs:188-192) lacks the is_open check that the matching YOLO and hook
-  questions have. An answered question draws an empty element (prompt.rs:1035), and the footer still wraps it as a
-  notice region (launcher/view.rs:3370), which becomes a Tab stop when nothing inside it is one
-  (components/dialog.rs:726-765). Corrected: the finding also says a template refusal is swallowed behind the closed
-  question. It is not. Template refusals are drawn beside the command field (launcher/view/search.rs:861), not in the
-  footer alert (launcher/view.rs:3142), and every submit (view.rs:1686) and edit (view.rs:1123) clears the old question.
-  I found no ordinary route to a hidden refusal. Not verified: Not run; the ghost stop follows from the source. Bucket:
-  `high`. Other fits better: with the hidden-refusal half wrong, only a stray Tab stop and a gap remain.
-- Decision: One question settled 20 findings: "Should everything work with only the keyboard, and be read out by a
-  screen reader?" The maintainer chose "Fix them all" on 2026-12-24: Includes telling screen readers which controls are
-  unavailable, everywhere (about 120 lines and an addition to the interface toolkit). For this finding that means
-  `fix code`.
-- Completion criteria: Give the sandbox question the same is-it-open check its two siblings have, and update its two
-  callers. About 30 lines, tests included.
-- Execution: planned in `plans/queue/launcher-environments-explain.md`
-
 ## trailing-scrollable-question-drawn-bounds-clipping.md
 
 - Outcome: `fix code`
@@ -1114,23 +1092,6 @@
   terminal host module to both dependency lists. No code change.
 - Execution: planned in `plans/queue/rules-reach-their-code.md`
 
-## trailing-launcher-reset-choices-missing-busy-guard.md
-
-- Outcome: `fix code`
-- Assessment: You answer a safety question in the launcher and, before the screen updates, click Reset choices. The
-  reset still goes through, clearing your form and dropping the launch you had just confirmed. Confirmed. Checked on
-  main (`230cbcdb1`) by reading the code, not reproduced. launcher/view.rs:1768 `reset_choices` does not check whether
-  an answer is being sent; only the button's drawing (about :3286) is made busy. `cancel` (:1808) and `press_at` (:1581)
-  check for themselves. `changed()` (about :1116) drops the pending YOLO question. launcher/view/save.rs:39
-  `open_save_panel` checks only one of the two states. Not verified: Not reproduced; it follows from reading the guards.
-  Bucket: `other`. `other` is right: only the form's contents are lost.
-- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
-  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
-  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
-- Completion criteria: Return early from the reset while either answer is out, as the neighboring actions do, and check
-  both in the save panel. About 25 lines, tests included.
-- Execution: planned in `plans/queue/launcher-environments-explain.md`
-
 ## trailing-model-enter-empty-leaves-stale-row-error.md
 
 - Outcome: `fix code`
@@ -1418,26 +1379,6 @@
   rules to match the shorter wording. About 25 lines, tests included.
 - Execution: planned in `plans/queue/menus-and-help-stay-clear.md`
 
-## trailing-yolo-refusal-hardcodes-press-launch-again.md
-
-- Outcome: `fix code`
-- Assessment: You are replacing or restarting a session without approval checks, and something changes while the
-  confirmation is open. Farhelm tells you to press Launch again, but the button in front of you says Replace, Restart or
-  Stop and restart. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  launcher/view/yolo_question.rs:392-395 and :514 contain the fixed words "Press Launch again" and "press Launch again".
-  verb() at launcher/view.rs:2110-2117 names the button Replace, Restart or Stop and restart in the other modes, and
-  view.rs:3188 already inserts the real name in a similar message. Corrected: the finding's line numbers (382, 501) have
-  moved, and the same fixed wording also exists at launcher/view/sandbox_question.rs:114, which it does not name. Paths
-  under crates/gui/farhelm-gui/src/. Bucket: `other`. `other` is right: confusing wording only; nothing runs without
-  confirmation.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Insert the button's current name in the three messages, as the neighbouring message does, and
-  test one non-launch mode. About 30 lines, tests included.
-- Execution: planned in `plans/queue/launcher-environments-explain.md`
-
 ## trailing-feedback-close-tooltip-after-sent.md
 
 - Outcome: `fix code`
@@ -1609,23 +1550,6 @@
   `implements_rules = ["R-MC1DX"]` to that manifest and run the spec check. No code change.
 - Execution: planned in `plans/queue/rules-reach-their-code.md`
 
-## trailing-hidden-launcher-retains-recipe-build-pulse.md
-
-- Outcome: `fix code`
-- Assessment: You launch while a container recipe is building, and the launcher closes. Its "building" animation can
-  keep ticking in the background until the launcher is released, using a little power with nothing visible. Confirmed.
-  Checked on main (`230cbcdb1`) by reading the code, not reproduced. launcher/view/recipe_build.rs (about 221) updates
-  its animation handle only while drawing. Submitting closes the dialog while the launcher itself is kept for the
-  pending launch, so the handle stays held. I found nothing that releases it on hide. The settings page does so
-  (settings/recipes.rs:558), and the comments in ticker.rs (about 300) forbid holding it while not drawn. Not verified:
-  The cost was not measured. Bucket: `other`. `other` fits: no visible effect.
-- Decision: One question settled 12 findings: "Should these internal loose ends be tidied, although nothing goes wrong
-  today?" The maintainer chose "Fix the six small ones, drop the rest" on 2026-12-24: Each needs up to about 25 lines.
-  For this finding that means `fix code`.
-- Completion criteria: Drop the animation handle when the launcher is hidden, as the recipe settings page does. About 25
-  lines, tests included.
-- Execution: planned in `plans/queue/launcher-environments-explain.md`
-
 ## trailing-gui-hand-writes-build-snapshot-json.md
 
 - Outcome: `fix code`
@@ -1641,26 +1565,6 @@
   For this finding that means `fix code`.
 - Completion criteria: Send the shared type instead of the hand-written object. About 5 lines, tests included.
 - Execution: planned in `plans/queue/recipes-and-containers-settings.md`
-
-## trailing-progress-pill-line-clamp-missing-ellipsis.md
-
-- Outcome: `fix code`
-- Assessment: While a session is launching, a long progress or error message is cut at its line limit with nothing
-  showing that there is more. You may read half a sentence as the whole message. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. launcher/pill.rs:71 documents the line limit as the point where the
-  message "ends in an ellipsis", but :256 uses `.line_clamp(MESSAGE_LINES)` without `.text_ellipsis()`.
-  vendor/gpui/src/styled.rs:145-149 shows that the clamp sets only the line limit, and
-  vendor/gpui/src/elements/text.rs:748-766 truncates with an ellipsis only when a text overflow is set.
-  direct_agent/view.rs:9171 sets both. Correction: the finding cites vendor/gpui-pre, which is now vendor/gpui.
-  Introduced by 3b63ec73d. Not verified: Not rendered, so neither the look of the cut nor which real messages are long
-  enough. Bucket: `other`. `other` is right: cosmetic, with some loss of meaning.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Add the ellipsis call beside the clamp, with a test for a long message. About 25 lines, tests
-  included.
-- Execution: planned in `plans/queue/launcher-environments-explain.md`
 
 ## trailing-restart-with-wakes-host-shown-connected.md
 

@@ -253,7 +253,12 @@ impl Report {
                 .aria_label(spoken.accessible_name())
                 .min_w_0()
                 .text_color(quiet)
-                .child(host_text::element(now).line_clamp(MESSAGE_LINES))
+                .child(
+                    // The clamp alone cuts the text without a sign that there was more.
+                    host_text::element(now)
+                        .line_clamp(MESSAGE_LINES)
+                        .text_ellipsis(),
+                )
         });
         capsule("launch-progress-pill", palette)
             .flex()

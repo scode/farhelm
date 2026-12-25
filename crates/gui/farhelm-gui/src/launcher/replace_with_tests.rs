@@ -1458,6 +1458,49 @@ fn a_yolo_answer_holds_the_failed_run_but_not_its_tabs(cx: &mut TestAppContext) 
     assert_stops_only(&body, 1);
 }
 
+/// Push host 9, which `a` runs on, as another installation of Farhelm, connected as before.
+pub(super) fn reinstall_the_sources_host(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    let mut hosts = super::view_tests::fixture_hosts(&[0, 8]);
+    let host = &mut hosts.entries[1].value;
+    assert_eq!(host["id"], json!(9), "the premise: the source's host");
+    host["identity"] = json!("replacement-installation");
+    host["state"]["identity"] = host["identity"].clone();
+    host["incarnation"] = json!(host["incarnation"].as_u64().unwrap() + 1);
+    helm.push(farhelm_proto::ui_channel::CollectionChanges {
+        collection: hosts.collection,
+        meta: hosts.meta,
+        upsert: hosts.entries,
+        remove: Vec::new(),
+    });
+    settle(cx);
+}
+
+/// Advice to press a button that is not on screen sends the user looking for it. In Replace with the main button reads
+/// "Replace" (R-V600X). Specified: when the host turns out to be another installation under the open question, the
+/// permanent answer writes nothing and the reason asks for another press of Replace.
+#[gpui::test]
+fn a_yolo_answer_for_another_installation_names_the_replace_button(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(replace_with(cx, "a"));
+    let refused = pressed(&mut helm, cx);
+    ask_about_yolo(&mut helm, cx, refused.id);
+    reinstall_the_sources_host(&mut helm, cx);
+    test_support::click(cx, "prompt-alternative-1");
+    settle(cx);
+    assert!(
+        helm.commands()
+            .iter()
+            .all(|sent| sent.path != "/api/hosts/9/yolo-without-asking"),
+        "nothing was written"
+    );
+    assert_eq!(
+        name_of(cx, "launcher-refusal").as_deref(),
+        Some(
+            "Not launched. Couldn't verify that this is still the same host. Press Replace again to confirm."
+        )
+    );
+}
+
 /// The source can fail again while the request is out and the launcher hidden, before there is a question to watch the
 /// listing. The run therefore comes from the refused request. The permanent answer is used here because it also checks,
 /// before and after it writes the host setting, that the launcher would still send what it showed. A held run that

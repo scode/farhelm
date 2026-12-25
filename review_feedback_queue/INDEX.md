@@ -355,11 +355,6 @@ consequences.
   `Role::Region` instead of a live `Role::Status`/`Role::Alert`, leaving async voice discards and mic-shutdown warnings
   unannounced by screen readers on arrival (borderline `high`/`other`, elevated from reviewer's `other`).
 
-- [`trailing-cancelled-sandbox-inline-ghost-tab-stop.md`](trailing-cancelled-sandbox-inline-ghost-tab-stop.md) —
-  `Launcher::sandbox_inline` (`launcher/view/sandbox_question.rs:188-192`) omits `.filter(|inline| inline.is_open(cx))`,
-  so cancelling the launcher's inline sandbox creation prompt leaves a ghost `"Creation confirmation"` tab stop in Tab
-  order and swallows subsequent `apply_batch` refusal alerts (`R-0GZCQ`; borderline `high`/`other`).
-
 - [`trailing-scrollable-question-drawn-bounds-clipping.md`](trailing-scrollable-question-drawn-bounds-clipping.md) —
   `scrollable_question` / `focus::fully_clipped` (`launcher/view/sandbox_question.rs:198-213`, `focus.rs:1264-1287`)
   checks drawn bounds rather than shown frames and checks only full clipping, letting a fast double Enter/Space (or
@@ -1362,9 +1357,6 @@ consequences.
   — Spec manifests: `#5461` omitted `hosts/terminal` from `depends` in `grid/CONTRACT.md` (`grid_stream.rs`) and
   `agent_kind/CONTRACT.md` (`agent_screen.rs`), breaking terminal-runtime contract routing.
 
-- [`trailing-launcher-reset-choices-missing-busy-guard.md`](trailing-launcher-reset-choices-missing-busy-guard.md) —
-  Launcher::reset_choices lacks the busy guard for in-flight YOLO/hook writes on pre-redraw clicks.
-
 - [`trailing-model-enter-empty-leaves-stale-row-error.md`](trailing-model-enter-empty-leaves-stale-row-error.md) —
   Pressing Enter on an empty model field after #5504's stale-row refusal closes the list while leaving STALE_ROW stuck
   under the field.
@@ -1423,10 +1415,6 @@ consequences.
   — `permission/words.rs:103,116-119` dropped "always-allow answers" from the Guarded caveat (`R-X68AF`) and states YOLO
   as an unqualified runtime claim rather than Farhelm's classification (`R-PE5YE`).
 
-- [`trailing-yolo-refusal-hardcodes-press-launch-again.md`](trailing-yolo-refusal-hardcodes-press-launch-again.md) —
-  `launcher/view/yolo_question.rs:382,501` hardcode "Press Launch again" instead of interpolating `launcher.verb(cx)` in
-  Replace with and Restart with modes.
-
 - [`trailing-feedback-close-tooltip-after-sent.md`](trailing-feedback-close-tooltip-after-sent.md) — `feedback.rs:809`
   unconditionally sets the header Close (×) tooltip to "Close without sending" even in `Phase::Sent` (unlike the footer
   button at line 757).
@@ -1464,18 +1452,9 @@ consequences.
   Spec manifest: `crates/farhelm-proto/src/direct_agent/CONTRACT.md` omits `implements_rules = ["R-MC1DX"]` despite
   enforcing the 10-minute (`600_000` ms) voice recording cap (`DIRECT_AGENT_MAX_RECORDING_MS`).
 
-- [`trailing-hidden-launcher-retains-recipe-build-pulse.md`](trailing-hidden-launcher-retains-recipe-build-pulse.md) —
-  Hidden launcher retains `self.recipe_builds.pulse` (`launcher/view/recipe_build.rs:162-166`,
-  `launcher/view.rs:1704-1710,3426-3428`) while `LaunchSlot::held` keeps the entity alive during a pending launch or
-  behind `Notice::LaunchNotStarted`, keeping the animation timer awake off-screen (`R-YHQG8`).
-
 - [`trailing-gui-hand-writes-build-snapshot-json.md`](trailing-gui-hand-writes-build-snapshot-json.md) — `build_command`
   (`settings/recipes/build.rs:48`) hand-writes `serde_json::json!({ "only_missing": true })` instead of serializing
   shared `farhelm_proto::recipes::BuildSnapshot` (`R-5MTN3`, `R-MV2BV`).
-
-- [`trailing-progress-pill-line-clamp-missing-ellipsis.md`](trailing-progress-pill-line-clamp-missing-ellipsis.md) —
-  `ProgressPill` (`launcher/pill.rs:70-71,256`) draws step messages with `host_text::element(now).line_clamp(2)` without
-  `.text_ellipsis()`, hard-clipping messages longer than two lines with no ellipsis.
 
 - [`trailing-restart-with-wakes-host-shown-connected.md`](trailing-restart-with-wakes-host-shown-connected.md) —
   `SourceAction` (`launcher/view.rs:627`) omits the wake offer, so Restart with or Replace with pressed just as a

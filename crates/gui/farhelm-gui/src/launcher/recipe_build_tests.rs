@@ -647,6 +647,40 @@ fn closing_the_launcher_leaves_the_build_running(cx: &mut TestAppContext) {
     assert_eq!(billed(&mut helm, cx, &usable()), [], "nothing cancels it");
 }
 
+/// A launcher hidden for its launch is kept for the reply, which can take minutes for a sandbox. A pulse it still held
+/// would wake the app ten times a second with nothing to show (R-YHQG8). Specified: when `plain` starts building, the
+/// open launcher adds one animation to those of the page behind it. Launching `ready` closes the launcher and takes that
+/// one away, and the next build step doesn't bring it back. A refused launch brings the launcher back, which animates
+/// again.
+#[gpui::test]
+fn a_launcher_hidden_for_its_launch_stops_the_build_animation(cx: &mut TestAppContext) {
+    let mut skipping = usable();
+    skipping.create_without_asking = true;
+    let (mut helm, cx) = in_new_sandbox(cx, &skipping, BuildView::Idle);
+    // The count includes handles already let go until the next tick, so give it one.
+    let animating = |cx: &mut VisualTestContext| {
+        test_support::advance(cx, std::time::Duration::from_millis(300));
+        cx.update(|_, cx| crate::ticker::animation_subscribers(cx))
+    };
+    let page = animating(cx);
+    push_build(&mut helm, cx, building());
+    assert_eq!(animating(cx), page + 1, "the premise: the row's dot pulses");
+    test_support::click(cx, "launcher-launch");
+    let sent = billed(&mut helm, cx, &skipping);
+    let [create] = &sent[..] else {
+        panic!("one create, not {sent:?}");
+    };
+    assert!(!any_open(cx), "the premise: the launcher is hidden");
+    assert_eq!(animating(cx), page);
+    push_build(&mut helm, cx, building());
+    assert_eq!(animating(cx), page, "a pushed step takes no animation");
+
+    helm.reply(create.id, 500, Some(json!("no capacity")));
+    settle(cx);
+    assert!(any_open(cx), "the premise: the refusal brings it back");
+    assert_eq!(animating(cx), page + 1);
+}
+
 /// A build takes minutes, so a user may well be in Settings when it finishes, and the promise that a build never leads
 /// to a launch must hold there too (R-X40DV, R-RW94D). Specified: Build is pressed from the keyboard, and Settings is
 /// then opened with a click that moves no focus, as on macOS, so closing it should return focus to Build. When the

@@ -244,10 +244,7 @@ pub(super) fn show(
                 let Some(launcher) = dismissing.upgrade() else {
                     return layers::Dismissal::Close;
                 };
-                if launcher.read(cx).yolo_in_flight(cx)
-                    || launcher.read(cx).hook_write_in_flight(cx)
-                    || launcher.read(cx).template_saving(cx)
-                {
+                if launcher.read(cx).answer_saving(cx) || launcher.read(cx).template_saving(cx) {
                     return layers::Dismissal::Stay;
                 }
                 if launcher.update(cx, |launcher, cx| launcher.dismiss_command_pane(window, cx)) {
@@ -311,12 +308,13 @@ pub enum Note {
     /// box as one plain line in the warning ink, as the box's own refusal is, where the old launcher said why a
     /// template did not apply (`view::search`), and cleared by the next press of Launch as by an edit.
     Refusal(HostSentence),
-    /// Why the environment proposal was unavailable, the host could not be prepared, a launch waiting for its checkout
-    /// folder was dropped (R-QHP63), or a YOLO answer could no longer start the launch it was given for (a changed draft
-    /// or host installation). Holds the reason only: the launcher draws it beside Launch after the mode's own lead ("Not
-    /// launched." or "Restart error."). One with a link goes away when Settings closes over this launcher
-    /// ([`Launcher::settings_closed`]).
+    /// Why the environment proposal was unavailable, the host could not be prepared, or a launch waiting for its
+    /// checkout folder was dropped (R-QHP63). Holds the reason only: the launcher draws it beside Launch after the
+    /// mode's own lead ("Not launched." or "Restart error."). One with a link goes away when Settings closes over this
+    /// launcher ([`Launcher::settings_closed`]).
     WakeRefusal(Refusal),
+    /// Why a YOLO answer could no longer start the launch it was given for. Drawn where a [`Note::WakeRefusal`] is.
+    StaleAnswer(yolo_question::StaleAnswer),
     /// An edit dropped the templates still waiting for the model list ([`Launcher::drop_waiting_templates`]). Drawn on
     /// [`Note::Refusal`]'s line. Unlike the others it stays through further edits, since the next typed character would
     /// otherwise take it away unread: only a press of Launch or another template does (R-4VP47).
@@ -1953,16 +1951,37 @@ impl Launcher {
         }
         // Taken only here, where the launch goes out: a press that wakes the host launches on a later connection.
         self.launched_folder = self.check_key(cx);
-        if launch::start(cx.entity(), request, host, target, mark, window, cx)
-            && let Some(layer) = self.layer.take()
-        {
+        if launch::start(cx.entity(), request, host, target, mark, window, cx) {
+            self.hide(window, cx);
+        }
+    }
+
+    /// Close the dialog for a launch or wake that has gone out. Unlike [`Self::cancel`], this keeps the launcher itself
+    /// for the reply, so everything that only a drawn launcher may hold has to go here: the recipe builds' pulse would
+    /// otherwise keep the ticker running with nothing to show. A launcher that comes back takes it again when it draws.
+    fn hide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.recipe_builds.hidden();
+        if let Some(layer) = self.layer.take() {
             layers::close(layer, window, cx);
         }
     }
 
+    /// Whether a setting that an answer changes is being saved: a permanent YOLO answer's, or hook setup's. Until the
+    /// reply, the launcher has to stay open to receive it (R-JGR7C), and one press on Launch, Reset choices, Undo or Save
+    /// as template must not throw away the launch just confirmed, so those do nothing. Each checks this itself besides
+    /// being drawn busy, because a click can reach it before the frame that draws it busy. The form's fields stay
+    /// editable: an edit there retires the question, and the save goes on without it (`yolo_question`).
+    pub(super) fn answer_saving(&self, cx: &App) -> bool {
+        self.yolo_in_flight(cx) || self.hook_write_in_flight(cx)
+    }
+
     /// Reset choices: the agent choices back to New's, with the remembered permission; in Restart with, the source's
-    /// own launch.
+    /// own launch. Not while an answer's setting is being saved ([`Self::answer_saving`]), since the reset would drop
+    /// the launch the user has just confirmed.
     fn reset_choices(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.answer_saving(cx) {
+            return;
+        }
         let remembered = self
             .store
             .read(cx)
@@ -2007,7 +2026,7 @@ impl Launcher {
     /// say whether it did. Refused too while Save as template's save is out, as the old launcher's Cancel was, so its
     /// refusal can still be said in the panel.
     fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.yolo_in_flight(cx) || self.hook_write_in_flight(cx) || self.template_saving(cx) {
+        if self.answer_saving(cx) || self.template_saving(cx) {
             return;
         }
         if let Some(layer) = self.layer.take() {
@@ -2892,7 +2911,7 @@ impl Render for Launcher {
         let refusal = self.refusal(cx);
         let target = self.target(cx);
         // While the YOLO question's host write is out, the launcher holds still (`yolo_question`).
-        let holding = self.yolo_in_flight(cx) || self.hook_write_in_flight(cx);
+        let holding = self.answer_saving(cx);
         let restart = matches!(self.draft.mode, Mode::RestartWith(_));
         // The footer below follows the live source. An open question keeps the failed run it was asked about, whose
         // replacement by a newer one would not change a word of the warning (`FailedRunPin`).
@@ -3350,8 +3369,13 @@ impl Render for Launcher {
         let registration_reason =
             unread_registration.and_then(|registration| registration.refusal(""));
         // The app's own reason: an ended preparation's, or else the draft's after a press.
+        let stale_answer = match &self.note {
+            Some(Note::StaleAnswer(stale)) => Some(stale.refusal(self.verb(cx))),
+            _ => None,
+        };
         let reason = match &self.note {
             Some(Note::WakeRefusal(reason)) => Some(reason),
+            Some(Note::StaleAnswer(_)) => stale_answer.as_ref(),
             _ => refusal.as_ref().filter(|reason| {
                 self.pressed && Some(reason.words()) != registration_reason.map(Line::from).as_ref()
             }),
@@ -3432,7 +3456,7 @@ impl Render for Launcher {
             .cloned()
             .map(IntoElement::into_any_element)
             .or_else(|| {
-                self.sandbox_inline()
+                self.sandbox_inline(cx)
                     .cloned()
                     .map(IntoElement::into_any_element)
             })
@@ -3588,7 +3612,7 @@ impl Render for Launcher {
             frame = frame.notices(notices).notices_below();
             // Focus reveals Cancel at the bottom. Let the user page back
             // through the terms without leaving the question or answering it.
-            if self.sandbox_inline().is_some() {
+            if self.sandbox_inline(cx).is_some() {
                 frame = frame.notices_stop("Creation confirmation");
             }
         }
@@ -3605,7 +3629,10 @@ impl Launcher {
     /// the words in bold). A template refusal note sits below the command field (`view::search`).
     fn note_element(&self, palette: &theme::Palette) -> Option<AnyElement> {
         let sentence = match self.note.as_ref()? {
-            Note::Refusal(_) | Note::WakeRefusal(_) | Note::TemplateDropped => return None,
+            Note::Refusal(_)
+            | Note::WakeRefusal(_)
+            | Note::StaleAnswer(_)
+            | Note::TemplateDropped => return None,
             Note::Banner(sentence) => sentence,
         };
         Some(
@@ -3732,9 +3759,7 @@ impl Launcher {
                 Install::of(&host),
             );
         }
-        if let Some(layer) = self.layer.take() {
-            layers::close(layer, window, cx);
-        }
+        self.hide(window, cx);
         true
     }
 

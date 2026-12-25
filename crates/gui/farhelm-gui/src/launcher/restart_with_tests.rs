@@ -24,7 +24,9 @@ use super::draft::{LaunchDraft, Mode};
 use super::entry::{open_restart_with, restart_with_unavailable};
 use super::entry_tests::{window_on, window_with};
 use super::folder_default_tests::edit_draft;
-use super::replace_with_tests::{tab_to_chip, window_with_marked_template};
+use super::replace_with_tests::{
+    reinstall_the_sources_host, tab_to_chip, window_with_marked_template,
+};
 use super::view_tests::{
     answer_catalog, click_in_body, draft, empty_custom_catalog, fixture_hosts, has_node,
     launch_help, name_of, shown_refusal,
@@ -1163,6 +1165,39 @@ fn the_yolo_question_of_a_restart_with_leaves_no_failure_on_the_session(cx: &mut
         "the premise: the launcher asks the question"
     );
     assert_eq!(cx.update(|_, cx| outcome::current_line("a", cx)), None);
+}
+
+/// Restart with's button changes its name as the agent starts and stops working (R-V600X), so advice that kept the name
+/// it had at the answer would soon name a button that is gone. Specified: with a idle, an answer that went stale asks
+/// for another press of Restart; once a is listed as running, the same line asks for "Stop and restart", in quotes, since
+/// "Press Stop and restart again" would read as two things to do.
+#[gpui::test]
+fn a_stale_yolo_answer_names_the_button_as_it_is_now(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(restart_with(cx, "a"));
+    edit_effort(cx);
+    a_idles(&mut helm, cx);
+    let refused = pressed(&mut helm, cx);
+    refuse_for_yolo(&mut helm, cx, refused.id);
+    reinstall_the_sources_host(&mut helm, cx);
+    test_support::click(cx, "prompt-alternative-1");
+    settle(cx);
+    for (state, button, named) in [
+        ("idle", "Restart", "Restart"),
+        ("running", "Stop and restart", "\"Stop and restart\""),
+    ] {
+        a_becomes(&mut helm, cx, state);
+        let action = name_of(cx, "launcher-launch").unwrap_or_default();
+        assert!(
+            action.starts_with(&format!("{button} ")),
+            "the premise: {action}"
+        );
+        let said = name_of(cx, "launcher-refusal").unwrap_or_default();
+        assert!(
+            said.ends_with(&format!("Press {named} again to confirm.")),
+            "{state}: {said}"
+        );
+    }
 }
 
 /// The command tab marks its edits too, with the old bare "● Changed", and Restart with of a resumable session is
