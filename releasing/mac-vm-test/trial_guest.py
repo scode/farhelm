@@ -8,6 +8,7 @@ import hashlib
 import json
 from pathlib import Path
 import shlex
+import time
 import uuid
 
 from guest_operations import installer_environment, write_json
@@ -54,11 +55,35 @@ def require_versions(value, installed, supervisor=None):
         raise RuntimeError('unexpected local supervisor version')
 
 
-def observe(ops, action, facts):
+def wait_for_override(ops, facts, clock, pause):
+    """Give the launched app time to say that the update override reached it.
+
+The app counts as running as soon as its process and its supervisor are up,
+but it looks up the login environment (up to 30 seconds) before it starts the
+updater that writes this line. The log file itself can appear late too. Only
+the log is read again, never the launch repeated. A timeout reports only that
+the line is missing, because log text stays on the guest.
+"""
+    start = clock()
+    while True:
+        facts['logs'] = ops.perform('update_logs')
+        found = any('FARHELM_DESKTOP_UPDATE_LATEST override is active' in line
+                    for line in facts['logs'].get('lines', []))
+        elapsed = clock() - start
+        if found or elapsed >= 60:
+            facts['wait_seconds'] = facts.get('wait_seconds', 0) + elapsed
+            if not found:
+                raise RuntimeError('missing override startup announcement')
+            return
+        pause(1)
+
+
+def observe(ops, action, facts, *, clock=time.monotonic, pause=time.sleep):
     """Record observations before checking them so mismatches survive a failed handoff.
 
 Use the existing fixed operations without their native tool protocol. The
 guest sequence owns ordering and assigns a fresh evidence file to each observation.
+Every action takes one reading, except that `override` waits for a log line.
 """
     from fixture_probe import require_clean_pair
 
@@ -130,10 +155,7 @@ guest sequence owns ordering and assigns a fresh evidence file to each observati
         if len(running['desktop_pids']) != 1:
             raise RuntimeError('ambiguous desktop instance')
         if action == 'override':
-            facts['logs'] = ops.perform('update_logs')
-            if not any('FARHELM_DESKTOP_UPDATE_LATEST override is active' in line
-                       for line in facts['logs'].get('lines', [])):
-                raise RuntimeError('missing override startup announcement')
+            wait_for_override(ops, facts, clock, pause)
         return
 
     if len(pids) != 1:

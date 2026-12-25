@@ -1611,19 +1611,9 @@ consequences.
   — Maintainer tooling: `scripts/spec-for:3350-3363` (`is_bookkeeping_only_expansion`) suppresses a real
   `INDEX -> SUMMARY` escalation from `newly_routed` when a `[[bookkeeping]]` file is also added in that module.
 
-- [`trailing-trial-override-races-updater-startup-log.md`](trailing-trial-override-races-updater-startup-log.md) —
-  Maintainer tooling: `releasing/mac-vm-test/trial_guest.py:124-132` checks `update_logs` once immediately after
-  `wait_running()` (which the reused detached supervisor satisfies before `updater::start()` logs), spuriously aborting
-  `p0-updater-upgrade` pairs.
-
 - [`trailing-trial-staging-failure-wedges-pair.md`](trailing-trial-staging-failure-wedges-pair.md) — Maintainer tooling:
   `releasing/mac-vm-test/trial.py:345-359` persists `pending_task` before `root.mkdir()`, wedging `ask`, `collect`,
   `inspect`, and `stop` when staging fails early.
-
-- [`trailing-trial-ps-lstart-tz-and-width-mismatch.md`](trailing-trial-ps-lstart-tz-and-width-mismatch.md) — Maintainer
-  tooling: `releasing/mac-vm-test/trial_commands.py:55-61` preserves ambient `TZ` and omits `-ww`, while
-  `trial_monitor.py:44-45` strips `TZ` and passes `-ww`, breaking `observed_prefix()` restart matching when `TZ` differs
-  from `/etc/localtime`.
 
 - [`trailing-r-9a5tq-rewrite-and-r-bq832-miscitation.md`](trailing-r-9a5tq-rewrite-and-r-bq832-miscitation.md) — Spec
   text: `#5732` rewrote `R-9A5TQ` (`service/core/host_launch/CONTRACT.md:148-152,516-528`) to narrow direct-agent
@@ -1641,10 +1631,6 @@ consequences.
 - [`trailing-skydive-p1-p2-error-latches-automation-failure.md`](trailing-skydive-p1-p2-error-latches-automation-failure.md)
   — Maintainer tooling: `releasing/mac-vm-test/skydive.py:249-261` latches `entry['automation_failure']` for
   non-permission P1/P2 helper errors on `p0-installer-upgrade`, blocking P2 and ordinary cleanup.
-
-- [`trailing-skydive-bonus-upgrade-skips-supervisor-wait.md`](trailing-skydive-bonus-upgrade-skips-supervisor-wait.md) —
-  Maintainer tooling: `releasing/mac-vm-test/trial_commands.py:165` runs bonus `upgrade-*` `restarted` with
-  `supervisor=False`, so the immediately following `preserved` check fails if the local supervisor is still upgrading.
 
 - [`trailing-skydive-reconcile-skips-non-common-desktop-track.md`](trailing-skydive-reconcile-skips-non-common-desktop-track.md)
   — Maintainer tooling: `releasing/mac-vm-test/skydive.py:136-140` skips `track_desktop` for all non-`COMMON` actions

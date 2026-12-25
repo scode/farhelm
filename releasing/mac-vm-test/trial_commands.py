@@ -15,9 +15,11 @@ import sys
 import time
 import uuid
 
+from checkpoint_contract import relaunch_checks_app_only
 from guest_operations import Operations, write_json
 from guest_ui import wait_running
 from trial_guest import FRESH, FRESH_PAIRS, INSTALLER, UPDATER, install_command, observe, track_desktop
+from trial_monitor import PS_ENV
 
 
 def groups(pair, path):
@@ -54,10 +56,13 @@ def operations(task, action):
 
 
 def desktop(ops, value):
-    """A PID alone isn't a persistent identity. Recheck its program when sampling the start."""
+    """A PID alone isn't a persistent identity. Recheck its program when sampling the start.
+
+    The environment and the full width match the monitor's own reading, which the host compares with this one.
+    """
     pid, = value['desktop_pids']
-    row = ops.command(['/bin/ps', '-p', str(pid), '-o', 'lstart=,comm='],
-                      env=dict(os.environ, LC_ALL='C'))['stdout'].split(None, 5)
+    row = ops.command(['/bin/ps', '-ww', '-p', str(pid), '-o', 'lstart=,comm='],
+                      env=PS_ENV)['stdout'].split(None, 5)
     if len(row) != 6 or row[5].strip() != str(ops.home / 'Applications/Farhelm.app/Contents/MacOS/farhelm-desktop'):
         raise RuntimeError('desktop changed during observation')
     return {'pid': pid, 'start': ' '.join(row[:5])}
@@ -166,10 +171,14 @@ def gate(ops, state, action, facts):
         install(ops, state, False)
     if action in ('restarted', 'local'):
         old = [state['trial_desktop']['pid']] if action == 'restarted' else None
+        # A bonus upgrade looks at the supervisor right after this. The P0
+        # pairs judge the returned app alone and leave the supervisor to
+        # `local`, which can need the Update action first.
+        supervisor = action == 'local' or not relaunch_checks_app_only(ops.task)
         start = time.monotonic()
         try:
             wait_running(ops, ctx['candidate'].removeprefix('v'), label=action,
-                         previous_pids=old, supervisor=action == 'local')
+                         previous_pids=old, supervisor=supervisor)
         finally:
             facts['wait_seconds'] = time.monotonic() - start
     deadline = time.monotonic() + 60
