@@ -81985,3 +81985,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   blocks and brings the item back to the maintainer.
 - Execution: Fixed as decided. Change `qpklpplwvttx`, bookmark `plan/screen-readers-hear-changes/02-connection-screens`,
   [#6661](https://github.com/scode/farhelm/pull/6661/changes).
+
+## trailing-voice-overlay-readiness-missing-aria-live.md
+
+- Outcome: `fix code`
+- Assessment: You hold the dictation key on a Mac while using a screen reader. On screen the indicator changes from
+  Opening microphone to Listening, speak now, but the screen reader does not say so. You have to guess when to start
+  talking and may lose your first words. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  The status has a role and a name but no value and no live setting (voice/overlay.rs:201-206); the comment above it
+  says it is meant to announce the instruction (overlay.rs:185). The Mac accessibility layer announces only nodes with
+  both (accesskit_macos-0.26.3/src/event.rs:228-240, 293-303). Only two places in the app set it today,
+  session_pane/trust_band.rs:447 and launcher/view/checkout.rs:1037. The elapsed-time part of the original finding is
+  reported there as already fixed. Not verified: Not tried with VoiceOver. Bucket: `high`. Borderline: it affects every
+  dictation by a screen-reader user, which supports `high`; the group is small, which supports `other`.
+- Decision: One question settled 20 findings: "Should everything work with only the keyboard, and be read out by a
+  screen reader?" The maintainer chose "Fix them all" on 2026-12-24: Includes telling screen readers which controls are
+  unavailable, everywhere (about 120 lines and an addition to the interface toolkit). For this finding that means
+  `fix code`.
+- Completion criteria: Give the readiness status its words as a value and a polite live setting, as the workspace-trust
+  hint has, leaving the running clock out. About 30 lines, tests included.
+- Execution: Fixed as decided. Change `yvwllxoylxxw`, bookmark `plan/screen-readers-hear-changes/03-voice-readiness`,
+  [#6662](https://github.com/scode/farhelm/pull/6662/changes).

@@ -345,11 +345,6 @@ consequences.
   retract an unseen prompt after supervisor-restart ID reuse or cancel an unseen turn behind covering overlays
   (borderline `high`/`other`; the tab-switch and park half is fixed).
 
-- [`trailing-voice-overlay-readiness-missing-aria-live.md`](trailing-voice-overlay-readiness-missing-aria-live.md) —
-  `voice-readiness` (`Role::Status`, `voice/overlay.rs`) has no accessible value and no live setting, so macOS VoiceOver
-  does not announce when the microphone is ready (`R-EF4P7`; borderline `high`/`other`, elevated from the reviewer's
-  `other`).
-
 - [`trailing-reopened-runtime-lost-prompt-unwarned.md`](trailing-reopened-runtime-lost-prompt-unwarned.md) — A runtime
   reopened after a failed Delete or Restart never compares the closed run's queue with the checkpoint it adopts
   (`direct_agent/runtime.rs:4110`), so a prompt the host had not saved vanishes without the warning `R-650Q4` requires.

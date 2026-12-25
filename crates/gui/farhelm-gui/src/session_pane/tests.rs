@@ -2178,6 +2178,7 @@ mod voice {
     use farhelm_helm_client::fake::transfers::FakeAnswer;
     use farhelm_helm_client::transfers::UploadSource;
     use farhelm_proto::direct_agent::{DirectAgentInput, PermissionRequest};
+    use gpui::accesskit::Live;
     use std::cell::Cell;
     use std::time::Duration;
 
@@ -2338,6 +2339,8 @@ mod voice {
 
     /// The pill must announce real readiness without resizing the PTY.
     /// A refused choice leaves that same recording live and cancellable.
+    /// Each state is announced politely as it comes. The clock beside it is not, or a screen reader
+    /// would count the seconds into the recording.
     #[gpui::test]
     fn voice_pill_waits_for_ready_and_keeps_the_mic_after_refusal(cx: &mut TestAppContext) {
         let (mut fleet, mic, mut transfers) = live(cx);
@@ -2345,9 +2348,10 @@ mod voice {
         assert!(fleet.cx.update(controller::press));
         fleet.cx.update(controller::release);
         settle(fleet.cx);
+        let said = |cx: &mut VisualTestContext| test_support::announced(cx, "voice-readiness");
         assert_eq!(
-            test_support::label(fleet.cx, "voice-readiness").as_deref(),
-            Some("Opening microphone…")
+            said(fleet.cx),
+            Some(("Opening microphone…".into(), Live::Polite))
         );
         assert!(test_support::label(fleet.cx, "voice-send").is_some());
         assert!(
@@ -2362,9 +2366,18 @@ mod voice {
             .unwrap();
         settle(fleet.cx);
         assert_eq!(
-            test_support::label(fleet.cx, "voice-readiness").as_deref(),
-            Some("Listening — speak now")
+            said(fleet.cx),
+            Some(("Listening — speak now".into(), Live::Polite))
         );
+        assert!(test_support::label(fleet.cx, "voice-elapsed").is_some());
+        // Whatever is inside a live element is live too, so look at the whole window, not only at the clock.
+        let tree = test_support::accessibility_tree(fleet.cx);
+        let live: Vec<_> = tree
+            .iter()
+            .filter(|node| !node["aria"]["live"].is_null())
+            .map(|node| node["element_id"].as_str())
+            .collect();
+        assert_eq!(live, [Some("voice-readiness")]);
         assert!(
             !fleet.opened.borrow_mut()[0]
                 .0
@@ -4928,15 +4941,20 @@ mod voice {
 
     /// A rendered instruction and an accessible announcement have to
     /// agree, including in the short interval before a tap latches.
+    /// The state's words are the same with and without the hint. If the
+    /// hint were part of them, releasing a tap would announce the state again.
     fn check_hint(cx: &mut VisualTestContext, readiness: &str, held: bool) {
         settle(cx);
-        let expected = if held {
-            let stop = if readiness.ends_with('…') { "" } else { "." };
-            format!("{readiness}{stop} Keep holding and press any other key to cancel.")
-        } else {
-            readiness.to_owned()
-        };
-        assert_eq!(test_support::label(cx, "voice-readiness"), Some(expected));
+        let polite = |words: &str| Some((words.to_owned(), Live::Polite));
+        assert_eq!(
+            test_support::announced(cx, "voice-readiness"),
+            polite(readiness)
+        );
+        assert_eq!(
+            test_support::announced(cx, "voice-cancel-hint"),
+            held.then(|| polite("Keep holding and press any other key to cancel."))
+                .flatten()
+        );
         let nodes = frame(cx);
         assert!(
             nodes
@@ -4955,6 +4973,8 @@ mod voice {
 
     /// Both phases of a terminal hold advertise cancellation. Tapping
     /// switches to hands-free even when the microphone was quick to open.
+    /// The state stays the same element when the hint goes, or a screen
+    /// reader would announce it a second time.
     #[gpui::test]
     fn voice_cancel_hint_follows_the_hold(cx: &mut TestAppContext) {
         let (fleet, mic, _transfers) = live(cx);
@@ -4966,8 +4986,14 @@ mod voice {
             .unwrap();
         check_hint(fleet.cx, "Listening — speak now", true);
         assert!(terminal_focused(fleet.cx));
+        let state = test_support::accessible_node(fleet.cx, "voice-readiness");
         fleet.cx.simulate_event(option(61, false));
         check_hint(fleet.cx, "Listening — speak now", false);
+        assert!(state.is_some());
+        assert_eq!(
+            test_support::accessible_node(fleet.cx, "voice-readiness"),
+            state
+        );
         assert!(
             fleet
                 .cx
@@ -5441,7 +5467,8 @@ mod voice {
 
     /// Losing the pin is a refusal, never permission to record with whatever
     /// other device happens to be available. Choosing a replacement by itself
-    /// must not start an unattended recording.
+    /// must not start an unattended recording. The reason is announced like
+    /// any other state (R-EF4P7).
     #[gpui::test]
     fn voice_missing_pin_never_falls_back(cx: &mut TestAppContext) {
         let (mut fleet, mic, mut transfers) = live(cx);
@@ -5463,8 +5490,13 @@ mod voice {
         let status = fleet.cx.update(|_, cx| controller::status(cx).unwrap());
         assert_eq!(status.uid.as_deref(), Some("missing"));
         assert_eq!(fleet.helm.recording_host(), None);
-        assert!(
-            matches!(status.phase,controller::Phase::Error(reason) if reason.contains("disconnected"))
+        let controller::Phase::Error(reason) = status.phase else {
+            panic!("the missing microphone is refused");
+        };
+        assert!(reason.contains("disconnected"));
+        assert_eq!(
+            test_support::announced(fleet.cx, "voice-readiness"),
+            Some((reason, Live::Polite))
         );
         fleet.cx.update(|_, cx| choose_input(None, cx));
         assert!(fleet.cx.update(|_, cx| controller::status(cx).is_none()));
@@ -5472,9 +5504,28 @@ mod voice {
         assert!(transfers.take().is_empty());
     }
 
+    /// Above a composer, an error is drawn in a box that scrolls, not on the
+    /// pill, and must be announced there as well (R-EF4P7).
+    #[gpui::test]
+    fn voice_errors_above_a_composer_are_announced(cx: &mut TestAppContext) {
+        let (cx, _view, mic, _agent, _helm) = live_editor(cx, None, vec![]);
+        assert!(cx.update(controller::press));
+        mic.starts.borrow()[0]
+            .events
+            .try_send(VoiceEvent::Failed("Check the microphone.".into()))
+            .unwrap();
+        settle(cx);
+        assert!(test_support::label(cx, "voice-message").is_some());
+        assert_eq!(
+            test_support::announced(cx, "voice-readiness"),
+            Some(("Check the microphone.".into(), Live::Polite))
+        );
+    }
+
     /// The native recorder enforces the actual sample count. Simulate its
     /// cap event here to check that a pending hold needs no release to upload,
     /// and that the eventual release cannot submit the same audio twice.
+    /// The note that says so is announced (R-EF4P7).
     #[gpui::test]
     fn voice_cap_sends_without_a_release(cx: &mut TestAppContext) {
         let (fleet, mic, mut transfers) = live(cx);
@@ -5494,10 +5545,14 @@ mod voice {
             transfers.take().as_slice(),
             [FakeTransfer::Upload { .. }]
         ));
-        assert!(fleet.cx.update(|_, cx| matches!(
-            controller::status(cx).unwrap().phase,
-            controller::Phase::Note(_)
-        )));
+        let status = fleet.cx.update(|_, cx| controller::status(cx).unwrap());
+        let controller::Phase::Note(note) = status.phase else {
+            panic!("a capped recording leaves a note");
+        };
+        assert_eq!(
+            test_support::announced(fleet.cx, "voice-readiness"),
+            Some((note, Live::Polite))
+        );
         fleet.cx.update(controller::release);
         settle(fleet.cx);
         assert!(!fleet.cx.update(|_, cx| controller::active(cx)));
@@ -5788,9 +5843,10 @@ mod voice {
     }
 
     /// A lost microphone must not cost the user what they said. They get it
-    /// back with the reason and can send it, and until then Farhelm sends
-    /// nothing by itself. Escape and blur are about dictation, which is over.
-    /// The program gets its Escape back and the recording stays.
+    /// back with the reason, which a screen reader is told (R-EF4P7), and can
+    /// send it, and until then Farhelm sends nothing by itself. Escape and
+    /// blur are about dictation, which is over. The program gets its Escape
+    /// back and the recording stays.
     #[gpui::test]
     fn voice_lost_microphone_keeps_the_audio_to_send(cx: &mut TestAppContext) {
         let (mut fleet, mic, mut transfers) = live(cx);
@@ -5803,6 +5859,10 @@ mod voice {
         assert_eq!(
             test_support::label(fleet.cx, "voice-kept-status").as_deref(),
             Some("Unplugged. Voice recording · 0:00 · Saved on this computer")
+        );
+        assert_eq!(
+            test_support::announced(fleet.cx, "voice-kept-reason"),
+            Some(("Unplugged.".to_owned(), Live::Polite))
         );
         assert!(frame(fleet.cx).iter().any(|node| node.element_id.as_deref()
             == Some("voice-kept-status")
@@ -5842,6 +5902,9 @@ mod voice {
         };
         assert_eq!(bytes, voice::wav(&[1, 2]));
         assert_eq!(kept(&mut fleet).unwrap().reason, None);
+        // The bar is still there while it uploads, but that is no reason to speak.
+        assert!(test_support::label(fleet.cx, "voice-kept-status").is_some());
+        assert_eq!(test_support::announced(fleet.cx, "voice-kept-reason"), None);
         assert_delivery(&mut fleet, answer, true, "a kept recording");
         assert_eq!(kept(&mut fleet), None);
         assert!(test_support::label(fleet.cx, "voice-kept-status").is_none());
@@ -6002,6 +6065,8 @@ mod voice {
     /// Dictating again while a recording waits starts a second one. Neither
     /// may end up in the other, and the older one is dealt with first. The new
     /// recording's pill takes the bar's place, so a notice stands in for it.
+    /// When the bar comes back, a screen reader is not told the old reason a
+    /// second time, which would sound like the new recording's (R-EF4P7).
     #[gpui::test]
     fn voice_new_dictation_leaves_a_kept_recording_alone(cx: &mut TestAppContext) {
         let (mut fleet, mic, mut transfers) = live(cx);
@@ -6019,6 +6084,8 @@ mod voice {
         fleet.cx.update(|_, cx| controller::cancel(cx));
         settle(fleet.cx);
         assert_eq!(kept_notices(fleet.cx), [""; 0]);
+        assert_kept(&mut fleet, "Unplugged.");
+        assert_eq!(test_support::announced(fleet.cx, "voice-kept-reason"), None);
         lose_the_microphone(&mut fleet, &mic, 2);
         assert_eq!(kept_notices(fleet.cx), [""; 0]);
         assert_eq!(mic.starts.borrow()[2].remaining, MAX_SAMPLES);

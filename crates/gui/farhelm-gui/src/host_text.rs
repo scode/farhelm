@@ -434,8 +434,9 @@ impl Emphasis {
 ///
 /// `Live::Polite` waits until the reader has finished what it is saying, and `Live::Assertive` interrupts it. `label`
 /// needs an id, `Role::Label` and an accessible name. The role gives it a value, without which macOS announces nothing,
-/// and Linux announces the name (`vendor/README.md`, "GPUI", the label-value layer). A status or alert role alone is
-/// announced on neither.
+/// and Linux announces the name (`vendor/README.md`, "GPUI", the label-value layer). Another role works if the caller
+/// also sets `aria_value` to the same words, as the dictation status does. A status or alert role alone is announced on
+/// neither.
 ///
 /// Put this on the words alone. Everything inside a live element is live too, so on a group it would also read out the
 /// buttons and clocks in it.

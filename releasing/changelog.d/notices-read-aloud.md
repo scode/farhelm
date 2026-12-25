@@ -10,4 +10,7 @@ The screens shown while Farhelm has no connection to its helm are read out too: 
 window and refused. A screen reader couldn't find their words at all. The connecting screen at startup can be read now
 as well, but may not be read out by itself.
 
+While you dictate, "Opening microphone…", "Listening — speak now", a microphone error and the hint on how to cancel are
+read out as they come.
+
 Not tried with a real screen reader. Checked in the information that Farhelm gives to the system for one.

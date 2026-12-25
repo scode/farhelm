@@ -26,9 +26,10 @@ connection for dictation.
 - R-CTAZT: You can edit or reset the preamble. The configuration bundle carries the shortcut and preamble and leaves the
   microphone choice local. Apply the same validation on import, including the 2,000-character ASCII allowlist.
 - R-EF4P7: Only the first real audio buffer turns amber Opening microphone into green Listening. Show the live level and
-  elapsed time without resizing the terminal. Expose both states to assistive technology. Only while a lone modifier is
-  held to record, show and expose to assistive technology that another key cancels the recording. Follow the placement,
-  controls, motion and reduced-motion limits below.
+  elapsed time without resizing the terminal. Expose both states, and an error or note shown in their place, to
+  assistive technology and announce each as it appears, without the elapsed time or the level. Only while a lone
+  modifier is held to record, show, expose to assistive technology and announce once that another key cancels the
+  recording. Follow the placement, controls, motion and reduced-motion limits below.
 - R-2P4J5: An open recording prevents idle auto-suspend. Only Cancel, plain Escape while recording (after keyboard
   capture, focus-taking layers and the half-second guard; also cancel any sidebar drag or Shift sweep), Discard and a
   held modifier's cancel gesture (R-6VHWT) throw speech away. Everything else that ends a recording closes the
@@ -157,10 +158,14 @@ failures with a concrete next step. Keep the status at amber **Opening microphon
 arrives. Permission, a successful start request and elapsed time are all insufficient. Switch immediately to green
 **Listening — speak now** on that first buffer, even if silent.
 
-Expose both states as an accessible status (`Role::Status`). While a lone modifier is held to record, show and expose to
-assistive technology that pressing another key cancels the recording. Show this hint only during that hold. In both
-states, center “Keep holding and press any other key to cancel.” below the microphone row without taking focus. Wrap the
-hint when needed.
+Expose both states as an accessible status (`Role::Status`) and announce each politely when it appears, without the
+elapsed time or the level. A microphone error or a note shown in its place is exposed and announced the same way, and so
+is the reason a kept recording's bar gives there (R-3J7J9). Once the user has pressed the shortcut to dictate there
+again, even if nothing was recorded, that reason stays readable but is not announced again until the recording stops
+anew (a failed Send included) or Farhelm restarts. Continue is not such a press. The cancel hint is announced once, when
+it appears. While a lone modifier is held to record, show and expose to assistive technology that pressing another key
+cancels the recording. Show this hint only during that hold. In both states, center “Keep holding and press any other
+key to cancel.” below the microphone row without taking focus. Wrap the hint when needed.
 
 In a terminal, pulse an inset amber glow inside any host frame, then show steady green. Float the interactive pill at
 bottom center inside the pane, below dialogs, menus and link disclosures. Neither the grid nor the PTY changes size. In
@@ -172,7 +177,10 @@ times a second, and stay static under reduced motion.
 enforced_by: check:scripts/test-install-sh.sh,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancel_hint_follows_the_hold,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_pill_waits_for_ready_and_keeps_the_mic_after_refusal,
-test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_hold_waits_for_pcm_then_hands_off_one_wav, review
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_hold_waits_for_pcm_then_hands_off_one_wav,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_errors_above_a_composer_are_announced,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_lost_microphone_keeps_the_audio_to_send,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_new_dictation_leaves_a_kept_recording_alone, review
 
 ### R-2P4J5: Stopping, keeping and discarding
 
