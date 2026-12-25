@@ -1487,10 +1487,6 @@ consequences.
   — `terminal/tunnels.rs:1357` tells users open tunnels "stay active even if the host goes offline", contradicting
   `R-PSNSB` (relays end while offline; only local listeners stay open).
 
-- [`trailing-trash-confirmation-dangling-also.md`](trailing-trash-confirmation-dangling-also.md) —
-  `trash/listing.rs:274` (`confirmation_text`) unconditionally emits "Also try to delete ..." even when `count == 0` and
-  nothing precedes it.
-
 - [`trailing-too-new-host-hover-drops-protocol-version.md`](trailing-too-new-host-hover-drops-protocol-version.md) —
   `hosts/identity/phase.rs:233-244` dropped `PROTOCOL_VERSION` from the same-protocol "Too new" hover (violating
   `R-15A3P`) and weakened its enforcing test (`phase/tests.rs:179-189`).

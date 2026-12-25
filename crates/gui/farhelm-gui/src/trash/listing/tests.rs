@@ -263,7 +263,7 @@ fn delete_all_batches_every_reachable_host_and_waits_on_any_unsettled_one() {
 /// confirmed hosts, the checkout count and size, and warns that uncommitted or unpushed work is permanently lost").
 /// Specified: the checkouts of two hosts are counted together with their partial size and both hosts named, escaped,
 /// then the warning; the unchecked entries name only the host that listed them; a batch of unchecked entries alone has
-/// no checkout lines.
+/// no checkout lines, so its sentence does not begin "Also".
 #[test]
 fn the_confirmation_names_counts_size_and_hosts_and_warns() {
     let host = |id: i64, name: &str, checkouts: Vec<ArchivedCheckout>, issues| Batch {
@@ -304,7 +304,7 @@ fn the_confirmation_names_counts_size_and_hosts_and_warns() {
         [
             "Delete 2 trashed checkouts (2.0 KiB measured · partial) on this machine, build<U+202E>box?",
             "Work in them that was never committed or pushed is lost permanently.",
-            "Also try to delete 1 unchecked entry on this machine.",
+            "Also try to delete 1 unchecked entry on this machine?",
             "Farhelm will delete any of these it can verify, permanently losing any uncommitted or unpushed work in \
              them. Anything it can't verify stays on disk and may disappear from Trash.",
         ]
@@ -317,7 +317,7 @@ fn the_confirmation_names_counts_size_and_hosts_and_warns() {
     )];
     assert_eq!(
         words(&only_unchecked)[0],
-        "Also try to delete 2 unchecked entries on this machine."
+        "Try to delete 2 unchecked entries on this machine?"
     );
     assert_eq!(words(&only_unchecked).len(), 2);
 }

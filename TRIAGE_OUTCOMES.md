@@ -1764,23 +1764,6 @@
   returns". About 8 lines, tests included.
 - Execution: planned in `plans/queue/menus-and-help-stay-clear.md`
 
-## trailing-trash-confirmation-dangling-also.md
-
-- Outcome: `fix code`
-- Assessment: Trash on a host holds only entries that Farhelm could not check. You press Delete all, and the question
-  begins "Also try to delete 2 unchecked entries", as if a first part were missing. It makes you wonder what else would
-  be deleted. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. listing.rs confirmation_text
-  writes "Also try to delete ..." whenever there are unchecked entries, while the first paragraph is written only when
-  there are checked checkouts. listing/tests.rs:320 pins the dangling sentence for unchecked entries alone. Bucket:
-  `other`. other is right: the meaning stays clear.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Say "Try to delete" when no checked checkouts come first, and update the test. About 8 lines,
-  tests included.
-- Execution: planned in `plans/queue/tests-gui-hosts-and-settings.md`
-
 ## trailing-too-new-host-hover-drops-protocol-version.md
 
 - Outcome: `fix spec`
