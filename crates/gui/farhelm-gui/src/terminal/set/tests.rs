@@ -35,7 +35,7 @@ use crate::session::Connection;
 use crate::session_list::host_rail::tests::{answer_everything, filtered};
 use crate::session_list::tests::{listing_meta, painted, preferences, session};
 use crate::session_pane::SessionPane;
-use crate::terminal::attached::STATUS_RECONNECT_ID;
+use crate::terminal::attached::{AttachedTerminal, STATUS_RECONNECT_ID};
 use crate::terminal::attachments::{self, Offered};
 use crate::test_support::{self, click, drawn, keys, settle, started};
 
@@ -6100,7 +6100,19 @@ fn sent_while_starting(
     OpenedAgents,
     WeakEntity<crate::direct_agent::DirectAgentView>,
 ) {
-    let (mut window, agents) = open_direct(cx, &[]);
+    sent_while_starting_beside(cx, &[])
+}
+
+/// [`sent_while_starting`] in a session that also has the shell tabs `tabs`; the agent's surface is the one shown.
+fn sent_while_starting_beside<'a>(
+    cx: &'a mut TestAppContext,
+    tabs: &[&str],
+) -> (
+    Window<'a>,
+    OpenedAgents,
+    WeakEntity<crate::direct_agent::DirectAgentView>,
+) {
+    let (mut window, agents) = open_direct(cx, tabs);
     attach_direct_in(
         &mut window,
         &agents,
@@ -7427,6 +7439,148 @@ fn a_tab_switch_copies_a_word_double_clicked_and_still_held(cx: &mut TestAppCont
     settle(cx);
     let copied = cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(copied.as_deref(), Some("hello"));
+}
+
+/// Leave session a for b and come back, each by a choice that presses no mouse button, as the quick switcher makes it.
+/// `away` runs while b is shown. A prompt on its way keeps a's set mounted meanwhile, so the terminal that comes back
+/// is the one that was left; without that premise there would be nothing for a held press to survive in.
+fn leave_and_return(
+    window: &mut Window<'_>,
+    view: &WeakEntity<crate::direct_agent::DirectAgentView>,
+    away: impl FnOnce(&mut VisualTestContext),
+) {
+    let set = window.set();
+    let choose = |key: &'static str, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| crate::session_list::selection::choose(key, cx));
+        settle(cx);
+        let open = cx.update(|_, cx| crate::local_state::selected(cx));
+        assert_eq!(open.as_deref(), Some(key), "the premise: {key} is open");
+    };
+    choose("b", window.cx);
+    assert!(
+        still_holds(window, view),
+        "the premise: a's set stays mounted out of view"
+    );
+    away(window.cx);
+    choose("a", window.cx);
+    assert_eq!(window.set(), set, "the premise: the same set came back");
+}
+
+/// A shell tab beside a direct agent whose prompt is on its way, live and shown with `text` on its first row, and a
+/// point inside that text.
+fn shell_beside_a_pending_prompt<'a>(
+    cx: &'a mut TestAppContext,
+    text: &str,
+) -> (
+    Window<'a>,
+    WeakEntity<crate::direct_agent::DirectAgentView>,
+    Entity<AttachedTerminal>,
+    Point<Pixels>,
+) {
+    let (mut window, _, view) = sent_while_starting_beside(cx, &["t1"]);
+    window.go_live(window.stream_of(Some("t1")), text);
+    let set = window.set();
+    let terminal = window.cx.update(|window, cx| {
+        let mark = Mark::take(cx);
+        set.update(cx, |set, cx| {
+            set.choose(Some("t1".into()), &mark, window, cx)
+        });
+        set.read(cx).shown().expect("a live terminal").clone()
+    });
+    settle(window.cx);
+    let on = window.node("terminal-grid").unwrap().bounds.origin
+        + gpui::point(gpui::px(24.), gpui::px(14.));
+    (window, view, terminal, on)
+}
+
+/// Switching sessions hides a shell tab as switching tabs does, whenever the session left behind stays mounted for its
+/// agent's submitted work. The hidden tab misses the drag away and the release, so a link press that outlived the
+/// switch would open the link on return, with no preview of its target (R-DVRZ1, R-Y6G4A). Specified: with a link in
+/// a's shell tab pressed and held, leaving for b drops the press and its selection at once; dragging there, coming back
+/// and releasing on the link opens nothing; a fresh click opens the link.
+#[gpui::test]
+fn leaving_the_session_cancels_a_shell_tabs_link_press(cx: &mut TestAppContext) {
+    use gpui::{MouseButton::Left, point, px};
+
+    let (mut window, view, terminal, on) = shell_beside_a_pending_prompt(cx, REPLY_URL);
+    let (away, plain) = (on + point(px(40.), px(0.)), Modifiers::none());
+    let gestures = |cx: &mut VisualTestContext| cx.update(|_, cx| terminal.read(cx).gestures(cx));
+    window.cx.simulate_mouse_move(on, None, plain);
+    window.cx.simulate_mouse_down(on, Left, plain);
+    assert_eq!(
+        gestures(window.cx),
+        (true, true, true),
+        "the premise: the press is held on the link"
+    );
+    leave_and_return(&mut window, &view, |cx| {
+        assert_eq!(gestures(cx), (false, false, false));
+        cx.simulate_mouse_move(away, Some(Left), plain);
+    });
+    let cx = window.cx;
+    cx.simulate_mouse_up(on, Left, plain);
+    settle(cx);
+    assert_eq!(cx.opened_url(), None);
+    cx.simulate_click(on, plain);
+    assert_eq!(cx.opened_url().as_deref(), Some(REPLY_URL));
+}
+
+/// The same switch must abandon a selection still being dragged. The hidden tab never sees the button go up, so the
+/// first move after coming back would end the drag there and copy it over whatever the user copied meanwhile
+/// (R-DVRZ1). Specified: with "hello" being dragged over in a's shell tab, leaving for b drops the selection; after
+/// something else is copied and the user comes back, moving with no button held leaves the clipboard alone and nothing
+/// selected.
+#[gpui::test]
+fn leaving_the_session_abandons_a_shell_tabs_selection_drag(cx: &mut TestAppContext) {
+    use gpui::{MouseButton::Left, point, px};
+
+    let (mut window, view, terminal, on) = shell_beside_a_pending_prompt(cx, "hello world");
+    let (along, plain) = (on + point(px(40.), px(0.)), Modifiers::none());
+    let gestures = |cx: &mut VisualTestContext| cx.update(|_, cx| terminal.read(cx).gestures(cx));
+    window.cx.simulate_mouse_down(on, Left, plain);
+    window.cx.simulate_mouse_move(along, Some(Left), plain);
+    assert_eq!(
+        gestures(window.cx),
+        (false, true, true),
+        "the premise: text is being dragged over"
+    );
+    leave_and_return(&mut window, &view, |cx| {
+        assert_eq!(gestures(cx), (false, false, false));
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("since".into()));
+    });
+    let cx = window.cx;
+    cx.simulate_mouse_move(on, None, plain);
+    settle(cx);
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("since"));
+    assert_eq!(gestures(cx), (false, false, false));
+}
+
+/// A word a double-click selected is finished at the press, so leaving the session before the release copies it, as
+/// leaving the tab does ([`a_tab_switch_copies_a_word_double_clicked_and_still_held`]). Specified: a double-click held
+/// on "hello" in a's shell tab, then a switch to b, puts "hello" on the clipboard while b is still shown, and the word
+/// is still selected on return.
+#[gpui::test]
+fn leaving_the_session_copies_a_word_double_clicked_and_still_held(cx: &mut TestAppContext) {
+    let (mut window, view, terminal, on) = shell_beside_a_pending_prompt(cx, "hello world");
+    let gestures = |cx: &mut VisualTestContext| cx.update(|_, cx| terminal.read(cx).gestures(cx));
+    window
+        .cx
+        .write_to_clipboard(gpui::ClipboardItem::new_string("before".into()));
+    window.cx.simulate_event(gpui::MouseDownEvent {
+        position: on,
+        click_count: 2,
+        ..gpui::MouseDownEvent::default()
+    });
+    assert_eq!(
+        gestures(window.cx),
+        (false, true, true),
+        "the premise: the word is selected and the button held"
+    );
+    leave_and_return(&mut window, &view, |cx| {
+        let copied = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some("hello"));
+    });
+    assert_eq!(gestures(window.cx), (false, false, true));
 }
 
 /// A press can reach the transcript's old listeners after the choice but before the shell paints.

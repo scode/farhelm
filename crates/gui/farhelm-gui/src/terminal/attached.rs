@@ -460,7 +460,7 @@ pub struct AttachedTerminal {
     select: Option<SelectGesture>,
     /// A primary press on a link, until its release decides whether it was a click.
     link_press: Option<LinkPress>,
-    /// The set chose another tab and this terminal hasn't been drawn since ([`AttachedTerminal::tab_hidden`]).
+    /// Another tab or session was chosen and this terminal hasn't been drawn since ([`AttachedTerminal::tab_hidden`]).
     hidden: bool,
     /// Where the pointer last rested over the grid (window coordinates), by which a destination display is anchored.
     hover_point: Option<Point<Pixels>>,
@@ -1747,9 +1747,10 @@ impl AttachedTerminal {
         Ok(())
     }
 
-    /// The set is about to draw another tab. This one keeps its stream but loses its mouse listeners, so it could miss
-    /// the drag or release of a press held across the switch, and a later release here would open the link. The frame
-    /// still on screen can deliver one more press, which [`AttachedTerminal::press`] ignores for the same reason.
+    /// The set is about to draw another tab, or the pane another session while it keeps this set mounted. This terminal
+    /// keeps its stream but loses its mouse listeners, so it could miss the drag or release of a press held across the
+    /// switch, and a later release here would open the link. The frame still on screen can deliver one more press, which
+    /// [`AttachedTerminal::press`] ignores for the same reason.
     pub(super) fn tab_hidden(&mut self, cx: &mut Context<Self>) {
         self.hidden = true;
         self.cancel_gesture(cx);

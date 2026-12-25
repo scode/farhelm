@@ -1488,9 +1488,9 @@ impl TerminalSet {
     /// The caller notifies so the strip can reveal the chosen tab even when restoring a saved choice.
     fn show_tab(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         if self.chosen != id {
-            if let Some(terminal) = self.shown() {
-                terminal.update(cx, |terminal, cx| terminal.tab_hidden(cx));
-            } else if self.chosen.is_none()
+            let hid = self.hide_shown_terminal(cx);
+            if !hid
+                && self.chosen.is_none()
                 && let Some(view) = self.main.direct_agent()
             {
                 view.update(cx, |view, cx| view.tab_hidden(cx));
@@ -1498,6 +1498,21 @@ impl TerminalSet {
         }
         self.chosen = id;
         self.chosen_reveal.set(ChosenReveal::Wanted);
+    }
+
+    /// Tell the terminal the set draws, if it draws one, that it goes out of view while it may stay mounted
+    /// ([`AttachedTerminal::tab_hidden`]). Returns whether there was one: `false` when a directly integrated agent's
+    /// transcript is shown instead, or nothing yet.
+    ///
+    /// Both ways out of view take this, another tab ([`Self::show_tab`]) and another session whose switch leaves this
+    /// set parked (`session_pane`). A terminal nobody draws misses the rest of a held press, so a link or a selection
+    /// pressed before would otherwise finish on return (R-DVRZ1).
+    pub(crate) fn hide_shown_terminal(&self, cx: &mut Context<Self>) -> bool {
+        let Some(terminal) = self.shown() else {
+            return false;
+        };
+        terminal.update(cx, |terminal, cx| terminal.tab_hidden(cx));
+        true
     }
 
     /// Return the nearest earlier tab in the old strip that still appears in the roster and has no confirmed close.

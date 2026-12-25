@@ -32,7 +32,8 @@
 //!   keys (focus on an undrawn handle takes none, `crate::focus`), and neither the automatic seen mark, which follows
 //!   the open session (`session_list::selection`), nor the pane's interaction watch, which reports attention only for
 //!   the open session, sees it. The rest of the set carries on too: its shell tabs stay attached, and a transfer
-//!   started in it finishes rather than being cut off by the switch (R-CZFGC).
+//!   started in it finishes rather than being cut off by the switch (R-CZFGC). A press still held on a shell tab's
+//!   link or text selection does not: it ends as on a tab switch (R-DVRZ1, [`TerminalSet::hide_shown_terminal`]).
 //! - **One UI session.** The terminal is made with the current UI session's opener and retires with that session. The
 //!   pane keeps it in [`PerSession`], which compares the current UI session with the one it was made under each time
 //!   the pane reaches it, drawing included, so a terminal made for an earlier connection is never drawn or focused. The
@@ -662,6 +663,10 @@ impl SessionPane {
     /// let them go with it. A note on a run that takes no prompts does not park the set: no send can clear it, so it
     /// would park on every switch for as long as the session lists (`DirectAgentView::parks_on_switch`).
     ///
+    /// Whatever `previous` showed, its transcript or a shell tab, is told it goes out of view first, so a link press or
+    /// selection drag held across the switch ends there. Going back finds the same surfaces, and one that kept the
+    /// press would act on a release that belongs to something else (R-DVRZ1).
+    ///
     /// A parked set is made live (not inert) even if the unavailable card had it inert: nothing draws it, and an inert
     /// surface sends nothing, so it would otherwise hold its queue until the user came back. Its stream still sends
     /// only on a live attachment. The watch drops the set when its surface settles: no submitted work left and no note
@@ -695,6 +700,8 @@ impl SessionPane {
         // that takes no prompts, whose note no send can clear: that one parks only until the user has seen it.
         // A voice upload can finish while this surface is parked, or after a switch back.
         view.update(cx, |view, cx| view.tab_hidden(cx));
+        // A shell tab may be what the set shows, and it can hold a press too.
+        set.update(cx, |set, cx| set.hide_shown_terminal(cx));
         if !view.read(cx).parks_on_switch() {
             return;
         }
