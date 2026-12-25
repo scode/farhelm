@@ -621,7 +621,11 @@ impl Supervisor {
         // `abort_session_uploads` waits for the async tasks, not abandoned
         // blocking operations. A late publication can still race the
         // directory teardown below; cancellation itself is not rollback.
-        abort_session_uploads(self, session_id, "the session was deleted").await;
+        //
+        // The reason goes to the client at once, while every step below can
+        // still fail and keep the session, so it must not say that the
+        // session was deleted (R-A24HN, R-1N89H).
+        abort_session_uploads(self, session_id, "the session is being deleted").await;
 
         // An already-running old creator may still own or await its original
         // lock. Hold that permanent inode through revocation and confirmed
@@ -764,6 +768,11 @@ impl Supervisor {
         // transaction journals their removal, and the rename and queueing
         // finish right after it, still under directory admission.
         let mut discard: Vec<String> = Vec::new();
+        // Held from just before the transaction that journals a discard until
+        // the trash remover has it. A trash listing in between would find a
+        // journaled folder that nothing is removing, record that as a failed
+        // removal, and leave the user a notice about it (R-M2PHD).
+        let mut retirement = None;
         // Only a confirmed archive/missing decision authorizes trust cleanup;
         // releasing an unarchived checkout must retain its vendor entry.
         let mut trust_cleanup = std::collections::HashMap::new();
@@ -941,6 +950,9 @@ impl Supervisor {
             // gone-error, never a dead id and never a fresh
             // duplicate (PLAN_M3.md item 6; the store method's own
             // docs carry the argument).
+            if !discard.is_empty() {
+                retirement = Some(self.trash_remover.retiring());
+            }
             self.store
                 .delete_session_archiving_memberships(session_id, &released, &discard)
                 .await
@@ -976,6 +988,9 @@ impl Supervisor {
                     // not a reason to fail a Delete whose row is already
                     // gone, and the journal keeps them for the next startup.
                     let ids = std::mem::take(&mut discard);
+                    if let Some(gate) = self.seams.faults.delete_discard_gate() {
+                        gate().await;
+                    }
                     let db = self.store.conn.clone();
                     let resumed = tokio::task::spawn_blocking(move || {
                         let live = crate::store::session_directory_paths(&db.lock())?;
@@ -1006,6 +1021,9 @@ impl Supervisor {
                         )),
                     }
                 }
+                // Before directory admission can go to the cleanup worker
+                // below: admission is what makes this the marker's one owner.
+                drop(retirement);
                 retired
             }
             Err(err_msg) => {
@@ -1297,12 +1315,27 @@ impl Supervisor {
                     Err(e) if rename_refused(&e) => {
                         Err(ArchiveSkipped::untouched(format!("{e:#}")))
                     }
-                    // Otherwise the move may have happened before a later
-                    // durability step failed, so do not claim the folder
-                    // stayed put.
-                    Err(e) => Err(ArchiveSkipped {
-                        reason: format!("the archive move failed: {e:#}"),
-                        may_have_moved: Some(self.current_archive_destination(row).await),
+                    // Otherwise the registry says whether a move can have
+                    // happened (R-02QYE, R-JT6BN). With no move journaled (a
+                    // trash folder that cannot be created, say), the folder
+                    // is where it was. With one, the rename may have happened
+                    // before a later durability step failed. A registry that
+                    // cannot be read rules neither out.
+                    Err(e) => Err(match self.current_checkout_row(&row.id).await {
+                        Some(current)
+                            if current.allocation_state
+                                != crate::working_copies::AllocationState::ArchivePending =>
+                        {
+                            ArchiveSkipped::untouched(format!("{e:#}"))
+                        }
+                        current => ArchiveSkipped {
+                            reason: format!("the archive move failed: {e:#}"),
+                            may_have_moved: Some(
+                                current
+                                    .and_then(|current| current.archive_destination)
+                                    .map(|name| journaled_destination_path(row, &name)),
+                            ),
+                        },
                     }),
                 }
             }
@@ -1341,12 +1374,22 @@ impl Supervisor {
         &self,
         row: &crate::working_copies::WorkingCopyRow,
     ) -> Option<String> {
-        let rows = self.store.working_copy_rows().await.ok()?;
-        let name = rows
-            .into_iter()
-            .find(|current| current.id == row.id)?
+        let name = self
+            .current_checkout_row(&row.id)
+            .await?
             .archive_destination?;
         Some(journaled_destination_path(row, &name))
+    }
+
+    /// The registry's row for checkout `id` as it stands now, or `None` when
+    /// it cannot be read or is not there. An archive attempt changes the row
+    /// under the caller's snapshot, so what it left is only told from here.
+    async fn current_checkout_row(
+        &self,
+        id: &str,
+    ) -> Option<crate::working_copies::WorkingCopyRow> {
+        let rows = self.store.working_copy_rows().await.ok()?;
+        rows.into_iter().find(|current| current.id == id)
     }
 
     /// End every attachment this supervisor holds, because the process is
@@ -1791,6 +1834,95 @@ mod tests {
         assert!(
             matches!(result, Err(super::super::sweep::StopFailure::Sweep(_))),
             "an unconfirmed scope must fail the stop"
+        );
+    }
+
+    /// An upload that a Delete stops before it starts is not told that the
+    /// session was deleted, because that Delete can still fail.
+    ///
+    /// Why it matters: Delete ends its session's uploads before the steps
+    /// that can refuse. The client used to hear that the session "was
+    /// deleted", and the session was still there when the Delete then failed.
+    /// Specified: an upload waiting for the session's lifecycle claim, which
+    /// the Delete holds, is refused as `NotFound` with a message that says
+    /// the session is being deleted; the Delete fails over a scope it cannot
+    /// confirm, and the session's row stays.
+    #[farhelm_testtrace::test]
+    async fn a_failed_delete_never_tells_a_waiting_upload_the_session_was_deleted() {
+        use super::super::uploads::{
+            UPLOAD_CHUNK_QUEUE, UPLOAD_SIGNAL_QUEUE, UploadHandle, UploadOutcome, UploadRequest,
+            run_upload,
+        };
+        use farhelm_proto::{ControlMsg, ErrorKind};
+        use tokio::sync::mpsc;
+
+        let id = uuid::Uuid::new_v4().to_string();
+        let (_state, sup, entry) = scoped_session(
+            crate::scope::ScopeManager::fake_failing_kills(Arc::new(|_| {})),
+            &id,
+        )
+        .await;
+        // What `handle_delete_session` holds around a teardown, and what
+        // keeps the upload from starting.
+        let _claim = sup.lifecycle_locks.claim(&id).await;
+        let (priority, mut replies) = mpsc::channel(4);
+        let (_commands_tx, commands) = mpsc::channel(UPLOAD_CHUNK_QUEUE);
+        let (signals_tx, signals) = mpsc::channel(UPLOAD_SIGNAL_QUEUE);
+        let (finished_tx, finished) = oneshot::channel();
+        sup.uploads.lock().await.insert(
+            1,
+            UploadHandle {
+                session: id.clone(),
+                signals: signals_tx,
+                finished,
+            },
+        );
+        let transfer = tokio::spawn(run_upload(
+            Arc::clone(&sup),
+            priority,
+            UploadRequest {
+                req_id: 7,
+                session_id: id.clone(),
+                channel: 5,
+                name: "file.txt".to_string(),
+                size: 4,
+                transfer: 1,
+            },
+            commands,
+            signals,
+            finished_tx,
+            UploadOutcome::live(),
+        ));
+
+        let result = sup
+            .teardown_session(&entry, &id, test_admission(&sup).await)
+            .await;
+
+        assert!(result.is_err(), "test premise: this Delete fails");
+        assert!(
+            sup.store
+                .session(&id)
+                .await
+                .expect("read the row")
+                .is_some(),
+            "test premise: the session is still there"
+        );
+        transfer.await.expect("the transfer task");
+        let reply: ControlMsg =
+            serde_json::from_slice(&replies.try_recv().expect("the upload is answered").body)
+                .expect("a control message");
+        let ControlMsg::Error {
+            req_id: 7,
+            kind: ErrorKind::NotFound,
+            message,
+            ..
+        } = reply
+        else {
+            panic!("the upload is refused as a deletion: {reply:?}");
+        };
+        assert!(
+            message.contains("is being deleted") && !message.contains("was deleted"),
+            "{message}"
         );
     }
 
@@ -3146,6 +3278,104 @@ mod tests {
         );
     }
 
+    /// Why: the Delete that discards a checkout journals the removal in the
+    /// transaction that removes the session, and queues it a moment later. A
+    /// trash listing in between found a removal that nothing was doing, saved
+    /// that as a failure and left the user a notice about a checkout that was
+    /// then removed as usual. Spec: with the Delete held in that window, the
+    /// listing shows the checkout as being removed and reports nothing stuck;
+    /// the released Delete completes without a notice, and a listing after it
+    /// still reports nothing stuck.
+    #[farhelm_testtrace::test]
+    async fn a_listing_while_a_discard_is_being_queued_reports_no_failed_removal() {
+        let (reached_tx, reached_rx) = oneshot::channel::<()>();
+        let (release_tx, release_rx) = oneshot::channel::<()>();
+        let reached = Arc::new(std::sync::Mutex::new(Some(reached_tx)));
+        let release = Arc::new(tokio::sync::Mutex::new(Some(release_rx)));
+        let gate: super::super::core::BoundaryGate = Arc::new(move || {
+            let reached = Arc::clone(&reached);
+            let release = Arc::clone(&release);
+            Box::pin(async move {
+                if let Some(tx) = reached.lock().expect("gate mutex").take() {
+                    let _ = tx.send(());
+                }
+                if let Some(rx) = release.lock().await.take() {
+                    let _ = rx.await;
+                }
+            })
+        });
+        let state = StateDir::new();
+        let mut seams = host_seams();
+        seams.faults.delete_discard_gate = Some(gate);
+        let sup = Supervisor::new_with_seams(
+            state.path(),
+            dummy_exe(),
+            SupervisorTimeouts::default(),
+            seams,
+        )
+        .await
+        .expect("supervisor");
+        let root = state.path().join("workroot");
+        std::fs::create_dir_all(&root).expect("the checkout root");
+        let checkout = planted_checkout(&sup, &root, "doomed", &["s-a"]);
+        let entry = seeded_session(&sup, "s-a", &root.join("doomed").to_string_lossy()).await;
+        let listed = async || {
+            let listing = sup
+                .list_checkout_trash(false)
+                .await
+                .expect("list the trash");
+            let archive = listing
+                .checkouts
+                .iter()
+                .find(|archive| archive.id == checkout)
+                .cloned();
+            (listing, archive)
+        };
+
+        let delete = tokio::spawn({
+            let sup = Arc::clone(&sup);
+            async move {
+                let admission = test_admission(&sup).await;
+                let prepared = sup
+                    .prepare_teardown(&entry, "s-a", None)
+                    .await
+                    .unwrap_or_else(|_| panic!("prepare the delete"));
+                sup.finish_teardown(
+                    &entry,
+                    "s-a",
+                    admission,
+                    prepared,
+                    CheckoutDisposition::Discard,
+                )
+                .await
+                .unwrap_or_else(|_| panic!("finish the delete"))
+            }
+        });
+        tokio::time::timeout(std::time::Duration::from_secs(30), reached_rx)
+            .await
+            .expect("the delete must reach the window before queueing")
+            .expect("the gate reports arrival");
+        assert!(
+            !sup.trash_remover.removing(),
+            "test premise: the removal is journaled but not queued yet"
+        );
+        let (listing, archive) = listed().await;
+        let archive = archive.expect("test premise: the journaled checkout is listed");
+        assert!(
+            archive.removing && archive.stuck.is_none() && listing.issues.is_empty(),
+            "a removal about to be queued is not a failed one: {listing:?}"
+        );
+
+        release_tx.send(()).expect("the delete waits at the gate");
+        let deleted = delete.await.expect("the delete task");
+        assert_eq!(deleted.notice, None, "{:?}", deleted.notice);
+        let (listing, archive) = listed().await;
+        assert!(
+            archive.is_none_or(|archive| archive.stuck.is_none()),
+            "nothing recorded a failed removal: {listing:?}"
+        );
+    }
+
     /// Why: a crash right after the environment Delete's final transaction
     /// must not leave a discarded checkout behind as an ordinary archive the
     /// user is offered back, nor lose the removal for good. Spec: once the
@@ -4063,6 +4293,52 @@ mod tests {
                 .any(|row| row.id == checkout_id),
             "the checkout is released from Farhelm's management"
         );
+    }
+
+    /// An archive attempt that fails before it could move anything says that
+    /// the checkout stayed where it was, and does not send the user to the
+    /// trash.
+    ///
+    /// Why it matters: Delete used to say that the folder "may be" in the
+    /// trash after any failure but a refused rename. When the trash folder
+    /// itself could not be used, nothing had moved, and the user was sent
+    /// looking for the folder in a place that need not even exist.
+    /// Specified, with a plain file where the trash folder belongs (which
+    /// fails for a privileged test process too): Delete succeeds, its notice
+    /// says the checkout stays where it is, names its path and does not say
+    /// that it may have moved, and the folder and its contents are untouched.
+    #[farhelm_testtrace::test]
+    async fn an_archive_that_never_journaled_a_move_leaves_the_checkout_with_a_notice() {
+        let state = StateDir::new();
+        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+            .await
+            .expect("supervisor");
+        let root = state.path().join("workroot");
+        std::fs::create_dir(&root).expect("the checkout root");
+        planted_checkout(&sup, &root, "kept", &["s-a"]);
+        let source = root.join("kept");
+        let entry = seeded_session(&sup, "s-a", &source.to_string_lossy()).await;
+        std::fs::write(root.join(crate::working_copies::ARCHIVE_DIR_NAME), b"")
+            .expect("a file where the trash folder belongs");
+
+        let deleted = sup
+            .teardown_session(&entry, "s-a", test_admission(&sup).await)
+            .await
+            .unwrap_or_else(|_| panic!("an archive failure never blocks the Delete"));
+
+        assert!(!deleted.archived, "nothing was archived");
+        let notice = deleted.notice.expect("the checkout left behind is named");
+        assert!(
+            notice.contains("stays where it is")
+                && notice.contains(&source.display().to_string())
+                && !notice.contains("may be"),
+            "the notice says the folder did not move and names it: {notice}"
+        );
+        assert_eq!(
+            std::fs::read(source.join("file.txt")).expect("the untouched folder"),
+            b"contents"
+        );
+        assert!(sup.store.session("s-a").await.unwrap().is_none());
     }
 
     /// A crash recovery that moves the checkout under a fresh name and then

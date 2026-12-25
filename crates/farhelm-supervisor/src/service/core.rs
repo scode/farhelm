@@ -885,6 +885,10 @@ fault_hooks! {
     /// Hold Delete between its uncertainty check and live-tab count, so a
     /// test can make a running tab unreadable in between.
     delete_tab_count_gate: BoundaryGate,
+    /// Hold a Delete that discards a checkout after the transaction that
+    /// journals the removal and before the remover has it, so a test can
+    /// list the trash in between. `None` in production.
+    delete_discard_gate: BoundaryGate,
     /// Called before a tab's close ends its host (`host_tabs`); an error
     /// stands for an end that could not be confirmed (a host that survives
     /// its signals, a process table that cannot be read), so a test can show

@@ -578,8 +578,9 @@ test:crates/farhelm-supervisor/src/service/handlers.rs::a_delete_waits_for_the_s
 ### R-S3E58: A non-final Delete
 
 Beyond R-NZZMZ (only the chosen session goes, its checkout discarded rather than trashed): the checkout's last reference
-is renamed into the trash folder for immediate removal and never listed. A checkout another session still uses stays, as
-it does for any Delete.
+is renamed into the trash folder for immediate removal and never listed as a recoverable archive; until the removal
+finishes, Trash lists it as a removal in progress or a failed one (R-VBMDN, R-M3446). A checkout another session still
+uses stays, as it does for any Delete.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/handlers.rs::a_delete_with_other_sessions_left_removes_only_that_one_and_counts_the_rest,

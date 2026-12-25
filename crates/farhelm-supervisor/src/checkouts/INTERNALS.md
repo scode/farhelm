@@ -19,8 +19,6 @@ scheduler, the guarded build and spare publication. The code lives in `crates/fa
 
 **The archive journal**
 
-- R-02QYE: Last-reference Delete journals the source identity and destination before one no-replace rename; parent
-  fsyncs precede journal retirement and atomic metadata settlement.
 - R-ZK19R: Root identity is checked even before an apparently missing source is accepted, and archive entry points
   refuse overlapping active registry paths, startup included.
 
@@ -175,13 +173,6 @@ test:crates/farhelm-supervisor/src/service/core.rs::identity_write_failure_after
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::interrupted_borrower_retries_without_checkout_preparation,
 test:crates/farhelm-supervisor/src/service/core.rs::checkout_restart_requires_ready_only_for_origin, review
-
-### R-02QYE: The journalled archive rename
-
-Linux uses `renameat2` through its syscall with `RENAME_NOREPLACE`; macOS uses `renameatx_np(RENAME_EXCL)`.
-
-enforced_by: test:crates/farhelm-supervisor/src/working_copies.rs::archive_move_happy_path_archives_once_and_journals,
-test:crates/farhelm-supervisor/src/working_copies.rs::reconcile_retries_the_commit_after_a_journalled_crash
 
 ### R-ZK19R: Archive paths check their root
 

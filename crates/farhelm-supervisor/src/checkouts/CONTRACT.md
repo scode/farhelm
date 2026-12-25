@@ -43,12 +43,12 @@ reason = "process-level test of this module through the real farhelm binary; sta
 [[allowance]]
 file = "CONTRACT.md"
 kind = "size"
-reason = "managed checkouts and spares merged into one module (about 33 consumer rules on admission, archive, cache and spares); splitting spares out is a module redesign"
+reason = "managed checkouts and spares merged into one module (about 34 consumer rules on admission, archive, cache and spares); splitting spares out is a module redesign"
 
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "33 rule summaries come to 5.3 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+reason = "34 rule summaries come to 5.7 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 
 [[allowance]]
 file = "INTERNALS.md"
@@ -58,7 +58,7 @@ reason = "about 60 ordering and recovery rules across the registry, cache, spare
 [[allowance]]
 file = "INTERNALS.md"
 kind = "summary"
-reason = "63 rule summaries come to 9.9 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
+reason = "62 rule summaries come to 9.8 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Managed checkouts
@@ -104,6 +104,8 @@ checkouts, sessions-delete and checkouts-trash parts; the rules here add the sup
 
 **Delete's archive move**
 
+- R-02QYE: Last-reference Delete journals the source identity and destination before one no-replace rename; parent
+  fsyncs precede journal retirement and atomic metadata settlement.
 - R-JT6BN: A rename the filesystem refuses outright rolls the journal back and leaves the checkout in place with a
   notice; any other rename error keeps the journal.
 - R-WW20Z: Archive recovery accepts a matching already-moved destination but never adopts a foreign object at the
@@ -255,6 +257,13 @@ test:crates/farhelm-supervisor/src/working_copies.rs::managed_directory_snapshot
 Both the launcher's advisory path check and the helm's trusted approval path use the canonical directory.
 
 enforced_by: review
+
+### R-02QYE: The journalled archive rename
+
+Linux uses `renameat2` through its syscall with `RENAME_NOREPLACE`; macOS uses `renameatx_np(RENAME_EXCL)`.
+
+enforced_by: test:crates/farhelm-supervisor/src/working_copies.rs::archive_move_happy_path_archives_once_and_journals,
+test:crates/farhelm-supervisor/src/working_copies.rs::reconcile_retries_the_commit_after_a_journalled_crash
 
 ### R-JT6BN: When the archive rename fails
 
