@@ -1,5 +1,5 @@
 +++
-participants = ["packaging/installer","crates/farhelm-supervisor/src/installation","crates/farhelm-desktop","crates/farhelm-desktop/src/updater","crates/farhelm/src/uninstall","crates/farhelm-supervisor/src/launch","crates/farhelm","crates/farhelm/src/hook","crates/farhelm-supervisor/src/service/core"]
+participants = ["packaging/installer","crates/farhelm-supervisor/src/installation","crates/farhelm-desktop","crates/farhelm-desktop/src/updater","crates/farhelm/src/uninstall","crates/farhelm-supervisor/src/launch","crates/farhelm","crates/farhelm/src/hook","crates/farhelm-supervisor/src/service/core","releasing"]
 parts = ["install-local","app-updates"]
 +++
 

@@ -274,7 +274,11 @@ def menu(ops, action, proof):
         if len(before['session_ids']) != (1 if pair == REMOTE_MAC_PASS else 2):
             raise RuntimeError('expected saved sessions missing')
         if verb == 'remove':
-            proof['original'] = remember(ops, 'conversations', identities(ops.sample_sessions('remote')))
+            original = proof['original'] = remember(ops, 'conversations', identities(ops.sample_sessions('remote')))
+            # Re-adding the host has to bring these back. Without them the
+            # operator would remove it and then have nothing to compare.
+            if not all(row.get('captured_conversation') for row in original):
+                raise RuntimeError('a session has no captured conversation before Remove')
     else:
         before = recall(ops, 'remote_host_before')
         after = ops.perform('remote_host_after')
@@ -550,7 +554,9 @@ def validate(run, pair, action, facts):
         if not facts['snapshot']['session']['captured_conversation'] or not facts['snapshot']['templates']:
             raise ValueError('missing seed data')
     elif action == 'extra':
-        if facts['addendum'] != hashlib.sha256((run.directory / 'addendum.md').read_text().encode()).hexdigest():
+        # Compare with the text this assignment carried. The file can change
+        # or disappear while the operator works.
+        if facts['addendum'] != hashlib.sha256(entry['pending_task']['addendum'].encode()).hexdigest():
             raise ValueError('addendum changed')
     elif action in FRAMES:
         require_samples(action, facts, facts['desktop']['pid'])
