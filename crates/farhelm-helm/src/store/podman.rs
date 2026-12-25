@@ -930,11 +930,19 @@ impl HelmStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::environment::recipes::PodmanRecipeState;
 
     /// A place without a supervisor can be first to claim an endpoint. When
     /// an ordinary supervisor later identifies its entry, give that entry
     /// the place claim only if there are no containers or artifacts to keep.
     /// A new twin refusal frees the previous place only while it is unused.
+    ///
+    /// A retired image, a builder, a preparer and a pending container are each
+    /// checked while nothing else keeps the claim. If one stopped counting, its
+    /// place could move to another account, and cleanup would never find what
+    /// is left in the old account's store. That every other recorded artifact
+    /// counts too is what `every_owned_podman_resource_blocks_recipe_removal`
+    /// checks.
     #[farhelm_testtrace::test]
     async fn podman_place_claim_follows_the_supervisor_only_when_unused() {
         let directory = tempfile::tempdir().unwrap();
@@ -1035,6 +1043,70 @@ mod tests {
             store.podman_place_identity(first.id).await.unwrap(),
             Some(endpoint(1001))
         );
+        crate::environment::recipes::tests_support::create(&store, "dev").await;
+        for (artifact, owned) in [
+            (
+                "a retired image",
+                PodmanRecipeState {
+                    retired_images: vec!["retired-image".into()],
+                    ..Default::default()
+                },
+            ),
+            (
+                "a builder",
+                PodmanRecipeState {
+                    builder_container_id: Some("builder".into()),
+                    ..Default::default()
+                },
+            ),
+            (
+                "a preparer",
+                PodmanRecipeState {
+                    preparer_container_id: Some("preparer".into()),
+                    ..Default::default()
+                },
+            ),
+        ] {
+            let place = first.id;
+            store
+                .update_recipe_place_state("dev", first, None, move |_, state| {
+                    state.podman.insert(place, owned);
+                })
+                .await
+                .unwrap()
+                .expect("premise: the recipe exists");
+            assert_eq!(
+                store
+                    .claim_podman_place(first, endpoint(1000), None, None)
+                    .await
+                    .unwrap(),
+                Some(PlaceClaim::Changed),
+                "{artifact} keeps the place on its account"
+            );
+            assert_eq!(
+                store
+                    .claim_podman_place(
+                        second,
+                        endpoint(1001),
+                        Some("supervisor-install".into()),
+                        None
+                    )
+                    .await
+                    .unwrap(),
+                Some(PlaceClaim::Twin {
+                    owner: first.id,
+                    name: "place-first.test".into()
+                }),
+                "{artifact} keeps the account with its place"
+            );
+            store
+                .update_recipe_place_state("dev", first, None, move |_, state| {
+                    state.podman.remove(&place);
+                })
+                .await
+                .unwrap()
+                .expect("premise: the recipe exists");
+        }
         store
             .register_pending_session_container(
                 "farhelm-sess-identity".into(),

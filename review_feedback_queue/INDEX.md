@@ -2139,10 +2139,6 @@ consequences.
   `replay_complete` (`farhelm-helm-client/src/fake/terminal.rs:307`) emits a second or late end-of-replay event that the
   real stream drops, and `parity.rs` never sends one.
 
-- [`podman-claim-images-helpers-untested.md`](podman-claim-images-helpers-untested.md) — Test gap: the test cited by
-  `R-H69T6` pins a container host's claim with a session container only (`store/podman.rs:888`), so the images and
-  helpers half of the guard is untested.
-
 - [`podman-prepared-create-wrong-claim-untested.md`](podman-prepared-create-wrong-claim-untested.md) — Test gap:
   `pending_login_and_selected_facts_are_admitted_atomically_before_send` (`store/podman.rs:1140`) tries only a host with
   no claim, so accepting a claim for the wrong account would pass.
