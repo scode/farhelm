@@ -169,10 +169,10 @@ checkouts-trash part.
 - R-DJZYG: A spare-based checkout visibly differs from a fresh clone: reflog, `FETCH_HEAD`/`ORIG_HEAD`, older file
   times, stale objects (known gap).
 - R-N2WX2: For a spare, Git hooks and checkout filters ran at build time elsewhere; at launch they run only for the
-  update, with `post-merge` not `post-checkout` (known gap).
+  update, with `post-merge` not `post-checkout`, except that the check before it can run a clean filter (known gap).
 - R-W02AG: A spare-based checkout keeps the GitHub origin and has no dependency on the cache.
-- R-KTMR7: An empty, unexpected or structurally unusable spare falls back to the ordinary cache-and-clone path before
-  any content moves.
+- R-KTMR7: An empty, unexpected or structurally unusable spare, or one with changed or untracked files that the update
+  would overwrite (ignored files aside), falls back to the ordinary cache-and-clone path before any content moves.
 - R-303V6: A spare whose upstream branch was deleted, rewound or rewritten past the spare's commit falls back to the
   ordinary clone; Git 2.48 and later also detects a changed default branch, while older take-capable Git keeps its
   clone-time default branch if it still exists upstream (accepted gap in detail).
@@ -798,9 +798,11 @@ enforced_by: review
 
 ### R-N2WX2: Hooks and filters for a spare
 
-The filters include Git LFS and process filters.
+The filters include Git LFS and process filters. The check for files in the way, made before the move, can also run a
+clean filter, in the hidden folder.
 
-enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_updates_refs_filters_and_hooks_in_final_folder
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_updates_refs_filters_and_hooks_in_final_folder,
+review
 
 ### R-W02AG: A spare-based checkout is independent
 
@@ -810,7 +812,8 @@ enforced_by: test:crates/farhelm/tests/spare_builder.rs::spare_builder_cli_real_
 
 ### R-KTMR7: Unusable spares fall back
 
-enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_off_old_unknown_and_empty_decline,
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_files_in_the_way_fall_back_to_real_clone,
+test:crates/farhelm-supervisor/src/launch.rs::spare_take_off_old_unknown_and_empty_decline,
 test:crates/farhelm-supervisor/src/launch.rs::spare_take_refuses_unsupported_git_layouts_before_fetch
 
 ### R-303V6: Upstream changes fall back

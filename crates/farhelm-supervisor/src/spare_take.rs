@@ -1,6 +1,7 @@
 //! Consume a complete spare inside the shim's existing clone stage.
 //!
-//! Before the first moved entry, structural uncertainty means ordinary clone.
+//! Before the first moved entry, structural uncertainty means ordinary clone,
+//! and so do files in the spare that the update would overwrite (R-9ZF76).
 //! Fetch errors and every error after that boundary instead retain evidence and
 //! fail preparation. The supervisor alone removes abandoned claimed trees.
 
@@ -26,11 +27,17 @@ use std::time::Duration;
 /// one-second/4 KiB boundary; never accept truncated metadata. The ancestry
 /// check shares it although it walks the fetched history: a very large fetch
 /// can then time out and decline to ordinary clone, which is slower, not wrong.
+/// Only the check for files in the way gets longer (`OVERWRITE_CHECK_DEADLINE`).
 const QUERY_CAPS: OutputCaps = OutputCaps {
     stdout: 4096,
     stderr: None,
 };
 const QUERY_DEADLINE: Duration = Duration::from_secs(1);
+/// The check for files in the way reads the whole file list on every take, also
+/// when nothing is to be updated. Within one second a large repository on a
+/// busy machine would never use its spare (R-JZFWY). It still has a limit, and
+/// running into it costs an ordinary clone.
+const OVERWRITE_CHECK_DEADLINE: Duration = Duration::from_secs(10);
 /// A normal tree can have many top-level entries, but inspection must not
 /// retain an unbounded directory listing before committing to any move.
 const ENTRY_CAP: usize = 100_000;
@@ -139,6 +146,35 @@ pub(super) fn take_with_rename(
         .run(
             Some(&candidate.path),
             &["merge-base", "--is-ancestor", "HEAD", &tracking],
+            QUERY_DEADLINE,
+        )
+        .is_some_and(|output| output.status.success())
+    {
+        return Ok(false);
+    }
+    // A Git hook may have changed or added files after the spare was cloned.
+    // Where the update touches one of them, the fast-forward refuses, and it
+    // runs only after the move, when no ordinary clone is possible any more.
+    // So Git answers here, through a dry run of the fast-forward's two-tree
+    // update (R-WM8AM). Changes the update doesn't touch pass and stay.
+    //
+    // The empty `core.fsmonitor` keeps a program the user set there from
+    // starting. The index is not refreshed first: that would write to it, only
+    // to spare a clone for a file whose timestamps changed but not its content.
+    if !query
+        .run(
+            Some(&candidate.path),
+            &[
+                "-c",
+                "core.fsmonitor=",
+                "read-tree",
+                "-n",
+                "-m",
+                "-u",
+                "HEAD",
+                &tracking,
+            ],
+            OVERWRITE_CHECK_DEADLINE,
         )
         .is_some_and(|output| output.status.success())
     {
@@ -233,8 +269,9 @@ impl<'a> Queries<'a> {
     }
 
     /// Bound capture and child lifetime, including descendants holding a pipe.
-    /// Stderr is discarded because these are silent local inspections.
-    fn run(&self, cwd: Option<&Path>, args: &[&str]) -> Option<Output> {
+    /// Stderr is discarded because these are silent local inspections. `limit`
+    /// is the longest the query may run; one that runs into it gives no answer.
+    fn run(&self, cwd: Option<&Path>, args: &[&str], limit: Duration) -> Option<Output> {
         let mut command = git_preparation_command(self.spec);
         command.args(args);
         if let Some(cwd) = cwd {
@@ -244,7 +281,7 @@ impl<'a> Queries<'a> {
         self.runtime.block_on(async {
             let mut child = GroupChild::spawn(&mut command, QUERY_CAPS).ok()?;
             let ended = child
-                .finish(tokio::time::Instant::now() + QUERY_DEADLINE, QUERY_CAPS)
+                .finish(tokio::time::Instant::now() + limit, QUERY_CAPS)
                 .await;
             if !child.is_reaped() {
                 child.kill_and_reap().await.ok()?;
@@ -259,7 +296,7 @@ impl<'a> Queries<'a> {
     /// Accept exactly one nonempty output line. Ambiguous wrapper chatter
     /// cannot become a remote, ref or pathname later used by Git.
     fn line(&self, cwd: Option<&Path>, args: &[&str]) -> Option<String> {
-        let output = self.run(cwd, args)?;
+        let output = self.run(cwd, args, QUERY_DEADLINE)?;
         if !output.status.success() {
             return None;
         }
@@ -407,7 +444,11 @@ impl Candidate {
         {
             return None;
         }
-        let worktree = query.run(Some(&self.path), &["config", "--get-all", "core.worktree"])?;
+        let worktree = query.run(
+            Some(&self.path),
+            &["config", "--get-all", "core.worktree"],
+            QUERY_DEADLINE,
+        )?;
         if worktree.status.code() != Some(1) || !worktree.stdout.is_empty() {
             return None;
         }
