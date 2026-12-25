@@ -43,3 +43,18 @@ Confidence: confirmed by source; for a create, the reply (launch.rs:816-832) pas
 `opened`.
 
 Possible cover: none known.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds this: the wait is invisible
+even if the user never presses Launch a second time. After "Start guarded session instead" the question closes and the
+form comes back. The changed permission needs a new folder lookup, so the launch waits for it, for up to 20 seconds on a
+slow host. All the user sees is the ordinary "Resolving checkout folder…" in the Folder line and "(preview pending)" in
+the footer, the same as when no launch is waiting. They pressed a button that says a session will start, and the form
+looks as if it did not take the press. That is what invites the second press this entry describes, or an edit, which
+cancels the launch.
+
+The waiting launch is armed in `submit_or_wait_for_preview` (crates/gui/farhelm-gui/src/launcher/view/checkout.rs:417)
+and settled in `settle_waiting_launch` (line 468). No drawing code reads that state. One line near Launch, such as
+"Launching once the checkout folder is known", would be enough. The plan `plans/queue/launch-answers-tell-the-truth.md`
+(PR 8) lists a busy look for the button as not built, so this is a separate decision for the maintainer. Launches that
+are dropped without a message are covered by `dropped-checkout-launch-gives-no-reason.md` and are not part of this
+addition. Confidence: confirmed from source; not run.

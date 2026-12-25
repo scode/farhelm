@@ -75,3 +75,22 @@ Possible cover: R-08DR0 (CONTRACT/session-view.md) requires cause, remedy, diagn
 does not prescribe or accept this sentence.
 
 Confidence: confirmed from source; not executed.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds a case in which Farhelm
+already knows that the session is gone. A user removes a container on its host, with `podman rm` or
+`podman system prune`, and opens its session. The card says that the session is still running there and that Farhelm
+will reconnect automatically. The small print under it says that the container was deleted outside Farhelm.
+
+`Podman::status` answers `EnvironmentStatus::Missing` with that sentence
+(`crates/farhelm-helm/src/environment/podman.rs:1681`), and the Tensorlake provider has an equivalent
+(`crates/farhelm-helm/src/tensorlake/hosts.rs:115-120`). `environment_gate` (`crates/farhelm-helm/src/manager.rs`, lines
+4432-4447) turns a missing environment into the same refusal as one that is changing or unknown. The host therefore
+reads as unreachable and is retried forever, and the card uses its general sentence
+(`crates/gui/farhelm-gui/src/session_pane/unavailable.rs`, lines 305-310).
+
+The planned wording removes the claim that the session is running, but it still says "Farhelm keeps trying to reconnect"
+for an environment that cannot come back. The plan leaves the missing-sandbox advice in the small print as a planner's
+decision, so whoever does that work should decide this case knowingly. A fuller fix carries the missing environment as
+its own state, says "This container was deleted outside Farhelm, so this session can't be reopened", and points to
+Delete. Confidence: confirmed from source, not reproduced. Suggested bucket: `other`, because the correct line is on the
+card too.

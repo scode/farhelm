@@ -38,3 +38,15 @@ Confidence: likely; the wording and mapping are confirmed from source, the unver
 environment host reaches one of these states in ordinary use.
 
 Possible cover: none known.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds an ordinary route to this
+state, which the entry above left unverified. A sandbox or container keeps the Farhelm version it had when it was
+suspended. The protocol number changed in each of the last stable releases: `PROTOCOL_VERSION` in
+`crates/farhelm-proto/src/lib.rs` is 90 in v0.45.0, 94 in v0.46.0 and 107 in v0.47.0, and 117 at the reviewed commit. So
+a user who updates Farhelm and then launches on, restarts in or replaces in a sandbox that was suspended before the
+update wakes it, and the launch ends at once with "This host is unavailable. Wait for it to reconnect before launching."
+
+Nothing warns them earlier, because a suspended host shows only Suspended. With "Update remote hosts automatically" on,
+which is the default, the update may follow by itself and a later try works, but the message does not mention it. With
+it off, waiting never helps, and the sandbox now runs and bills until the user finds Update in Hosts. This was read from
+source and the release tags, not run.

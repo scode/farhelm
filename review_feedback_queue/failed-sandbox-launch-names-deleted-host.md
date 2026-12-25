@@ -44,3 +44,19 @@ Confidence: confirmed by source.
 
 Possible cover: none found. R-0NTQR makes the run's message the whole text to show, and R-DS5H8 asks for 'Not launched.'
 with the reason.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds two more messages on the same
+launch path that give advice meant for Add host. Neither is among the arms listed above or in the plan
+`replaced-key-keeps-sandboxes`.
+
+In `ensure_prepared`, a recipe disk that has become smaller than the prepared snapshot fails with "the prepared snapshot
+needs at least N GB disk; choose a larger host" (`crates/farhelm-helm/src/tensorlake/hosts.rs:300-304` at that commit).
+A session launch chooses no host: the size belongs to the recipe. The advice should be to increase the recipe's disk
+size or rebuild its snapshot in Settings.
+
+In `create_recorded`, a create without a source fails with "the sandbox disappeared before setup; run setup again"
+(`crates/farhelm-helm/src/tensorlake/hosts.rs:493`). A session launch has no setup to run again. How a session launch
+would reach this arm was not established.
+
+The review also confirms the three arms already listed, now at lines 553, 554 and 565. All of this was read in source
+and not run.

@@ -44,3 +44,24 @@ Confidence: confirmed in source.
 
 Possible cover: search_tests.rs no_history_offers_no_history_rows (1341) pins 'No folder matches' when there is no
 history ('none yet, or none for this host'); its stated reason is about not offering stale rows, not about the words.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds this. Three reviewers reported
+the search answers described above, and two of them the same silence in a second place: the list of recent setups beside
+the form.
+
+When the chosen host is offline or reconnecting, or its history could not be read, that list simply has no Recent group.
+`recent_rows` (crates/gui/farhelm-gui/src/launcher/view/recents.rs:53) returns nothing when there is no history, and no
+line explains it. A user who normally starts from that list concludes that their setups are gone. Templates in the same
+column do better: `start_rows` (crates/gui/farhelm-gui/src/launcher/view/search/start.rs:74-90) passes on the reason
+when they cannot be listed. Setups that ran in new sandboxes or containers come from a separate read and still show.
+
+Waiting does not help after a failed read on a connected host. The history is read once per connection
+(`follow_history`, crates/gui/farhelm-gui/src/launcher/view/history.rs:110), and the failure is only stored (line 215).
+Reopening New, or a reconnect, asks again. Nothing tells the user so.
+
+The fix proposed above, passing the history read's state on, should also give the side list a line for loading, failed
+and not connected, and the failed state a way to ask again. The recorded completion criteria mention only the search.
+R-CHJ9S shows the Recent group only when it has matches and does not speak of history that could not be read.
+
+One reviewer suggested `high` because the information is false in an ordinary situation; the other two suggested
+`other`. Confidence: confirmed from source, not run.

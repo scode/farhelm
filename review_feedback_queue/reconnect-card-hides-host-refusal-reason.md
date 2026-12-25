@@ -66,3 +66,69 @@ lasting reason, and whether some other notice in the window names the cause.
 Possible cover: R-NVPBC (`crates/farhelm-helm-client/CONTRACT.md`) requires reattaching after `other`, and R-48MNQ
 (`CONTRACT/session-view.md`) fixes the card's title and forbids a red banner for 'recoverable drops'; neither says the
 reason may be withheld.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds this for directly integrated
+agents (source analysis only).
+
+For such an agent some refusals are final: its saved state was written by a newer Farhelm or can't be read, or the
+process at its socket can't be used. The supervisor then stops trying
+(`crates/farhelm-supervisor/src/direct_agent/runtime.rs`, the `Ended::Unusable` arm of `run`, about lines 3700-3725) and
+refuses each attach with 'the agent's host cannot be read (…)', leaving out the 'attach again shortly' that a passing
+refusal gets (`unserved_link`, `runtime.rs:3535-3558`). The app still shows the 'Session unavailable' card with
+'reconnecting' and promises to reconnect by itself, and the session's row shows no words for its unknown status. The
+user checks the network and presses Reconnect now, and neither can help.
+
+Showing the refusal's text on the card, as `plans/queue/hosts-reconnect-with-reasons.md` plans, leaves two things. The
+text names a cause but no way out. Stop, Restart and Delete already word one for the same states: 'update Farhelm on
+this host to use it, or delete the session' (`stopped_direct_refusal`,
+`crates/farhelm-supervisor/src/service/core/direct_agents.rs:682-742`). And beside a final reason the card would go on
+promising an automatic reconnect. The refusal could carry the same remedy, and the promise could be left out when the
+reason is final; that second part needs a flag, as the paragraph on the protocol above says.
+
+A passing refusal that the user can fix, a socket folder with unsafe permissions, loses its reason the same way
+(`socket_dir_reason`, `runtime.rs`, about line 3643). Showing the text is enough there.
+
+Confidence: confirmed from source for what is shown once the state is reached; how often users reach it is not known.
+This is about the promise and the missing remedy, and does not change the suggested bucket, `other`.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds three things that the recorded
+outcome and its plan (`plans/queue/hosts-reconnect-with-reasons.md`, PR 6) leave open.
+
+First, a terminal that was already attached loses its reason in the same way. The client logs the reason of any detach
+that doesn't stop it and drops it (`crates/farhelm-helm-client/src/terminal.rs:880-883`), while the plan carries a
+reason only "when the attempt never attached". One such reason matters to someone who was typing: the supervisor says
+that the connection to the terminal ended before it confirmed the input, "so some of it may be lost"
+(`crates/farhelm-supervisor/src/service/grid_stream.rs`, about line 1300). The user never sees that, and the reconnected
+terminal gives no hint that a line may be missing.
+
+Second, the card's own words stay false for lasting reasons. It says "It will reconnect automatically once the
+connection is back" (`crates/gui/farhelm-gui/src/terminal/chrome.rs:52-56`) and "it will reconnect automatically when
+back online" (about line 230), while the host is connected and other sessions on it work. The supervisor distinguishes
+reasons that can pass from those that won't until it restarts (`may_pass`,
+`crates/farhelm-supervisor/src/hosts/terminal.rs:633`; `host_attach_refusal`,
+`crates/farhelm-supervisor/src/service/handlers.rs:1732`). An extra line below a promise that contradicts it leaves the
+user to pick. The heading and the explanation should change when the host refused, and stop promising when the reason is
+lasting.
+
+Third, the user isn't told the way out. In this state the session's row keeps its old status and Stop and Restart are
+refused, while Delete with no tabs open can work (R-NNGTQ). One cause that passes needs the user to act: changed
+permissions on Farhelm's private folder of terminals. The refusal names the folder and the mode it needs, and the attach
+is retried, so showing that text is enough to fix it. R-YP71A asks a message like this to say what can help.
+
+A directly integrated agent's chat has the same gap (`crates/farhelm-supervisor/src/direct_agent/runtime.rs`, about
+lines 3533-3556). The wording of the reasons themselves needs work before they are shown and is a separate finding of
+the same review, about messages for a terminal that can't be read. R-48MNQ describes this card for a dropped stream
+between the window and its helm, which this isn't.
+
+Confidence: confirmed from source, not reproduced. Suggested bucket: `high`, against the recorded `other`. The causes
+are uncommon, but the user is left with a session that looks broken for good, false information and a hidden warning
+about lost typing.
+
+Seven reviewers reported this defect independently. The session's row shows neither a status nor a reason in this state
+(`crates/farhelm-supervisor/src/service/status.rs:334`; `crates/gui/farhelm-gui/src/session_list/status.rs:416-419`), so
+the card is the only place where a user can learn what is wrong before trying an action. An unreachable host has a card
+of its own, so this one shows only while the helm can reach the host.
+
+The host's sentences say "this terminal's host could not be adopted yet" and "this terminal's host cannot be read".
+There, "host" means the small process that holds the terminal, and a user reads it as their machine. Those words are
+recorded in `shell-tab-band-misdescribes-lost-terminal.md`.

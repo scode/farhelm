@@ -44,3 +44,18 @@ Reviewer's suggested bucket: other (wrong advice in a rare partial failure, corr
 Confidence: confirmed from source, not executed.
 
 Possible cover: R-TN1R7 does not extend to partial removals.
+
+The whole-product user-experience review at `a81241ccde7526f6b3020e5624c9e9c6accffef9` adds this. The same note is also
+shown in the wrong place when its advice is possible. `after_stop` (`crates/farhelm/src/uninstall.rs:577-586`) adds the
+note with `error.context`, which makes it the outermost message. `main` prints it as
+`Error: uninstall had already stopped the desktop app's supervisor; opening Farhelm starts it again`, and the real
+reason follows under `Caused by:`.
+
+An ordinary case: the app is closed, its supervisor still runs, the user confirms, and a Farhelm command in another
+terminal holds the version. The headline then tells the user to open Farhelm, while the reason below it tells them to
+quit whatever uses Farhelm and run uninstall again. The plan `host-uninstall-is-complete`, PR 1, keeps wrapping refusals
+in `after_stop`, so it would keep this order.
+
+Fix: print the cause first and the note about the supervisor after it. The test
+`a_refusal_after_the_stop_says_the_supervisor_was_stopped` checks only that both texts appear. Confirmed from source;
+nothing was run.

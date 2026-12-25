@@ -62,3 +62,20 @@ dropped. Not observed in execution.
 Possible cover: R-VQ08N and R-DEQC2 (`CONTRACT/session-creation.md`) accept a duplicate only 'around a lost connection
 to the helm', not to a host; R-Q8HQG says a refused helm launch starts 'Not launched.', but a lost answer is not a
 refusal.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds Restart with, which has the
+same fault and which the planned fix does not reach. `do_restart_session_named`
+(`crates/farhelm-helm/src/sessions.rs:3732-3770`) passes the client's `SentUnanswered` error on unchanged. If the link
+drops while a Restart with is out, the launcher says "Restart error. the supervisor connection closed after the request
+was sent", or, if the user moved on, the banner says that the session didn't start. The host may already have stopped
+the agent and started it with the new settings. The plan `launch-answers-tell-the-truth`, PR 5, changes only the create
+dispatch, which serves New, Clone, checkouts and Replace.
+
+The harm is smaller than for a launch. Once the restarted session's new settings have been listed, a second press is
+refused because the settings changed. When only a conversation was entered, it restarts the agent again. The fix is the
+same: answer this error as an unknown outcome and tell the user to look at the session once the host is back. Read from
+source, not run.
+
+The review also found when this happens. On a link that dies silently, the helm's 20-second answer comes first and is
+worded correctly. The false statement needs the connection to end within those 20 seconds, for example an SSH reset or a
+host whose Farhelm is being replaced by an update.

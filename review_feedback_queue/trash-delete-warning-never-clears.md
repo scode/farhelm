@@ -63,3 +63,17 @@ the read after a timeout without the ID, and one showing that a refusal survives
 Possible cover: R-B2D43 and R-4D4AN say a registry read prunes notices only for hosts it no longer lists; R-Y84VP and
 R-77RVK say later reports shrink them. Read strictly they specify the persistence, but none of their detail sections
 says that a notice for checkouts already gone is accepted, or why. This may be a spec change as much as a code fix.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds this. The notifications panel
+repeats the stale message. For a stuck cleanup, `Actions::of` (`crates/gui/farhelm-gui/src/rail_notices.rs:630-656`)
+takes the message Trash kept for that checkout, and `entry` draws it in red (`:812-816`) without checking whether the
+notice is resolved. After a Retry now that timed out and then worked, one entry reads "Resolved" with "the host did not
+answer" in red below it. Clear resolved removes that entry, but not the line in Trash. A fix also leaves the refusal off
+a resolved notice.
+
+The unconfirmed notice names no folder. It is built with no path (`trash/listing.rs:336-346`), so the user cannot tell
+which deletion it means, and one for a whole host does not say how many checkouts it covers.
+
+Its words are also untrue after a timeout. `notice_block` (`trash/dialog.rs:1148-1153`) says "Rechecking Trash", but
+after a 504 answer no read is sent until the host reports a change to its trash (`trash.rs:675-712`). A fix says so only
+while a read is out.

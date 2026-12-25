@@ -34,3 +34,15 @@ Fix: choose the wording from host, for example 'disables the hook for hosts with
 Confidence: confirmed from source.
 
 Possible cover: none known (R-QCSJ1 covers only the per-host meaning).
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds this. The same command has a
+second wording problem that is best fixed in the same edit. It calls the two settings by other names than the app does.
+The app refuses a managed checkout with "no checkout folder is configured; set one in this host's settings or a default
+in Settings", under Checkouts (`crates/farhelm-helm/src/sessions.rs:277`). Someone who then runs
+`farhelm helm checkout-config show` reads "root: unset". Nothing connects the two, and `show` does not say that new
+checkouts are refused while it is unset. The help says "working-copy root" and "hook"
+(`crates/farhelm/src/main.rs:1335-1420`) where the app says "checkout folder" and "post-clone command".
+
+Fix: use the app's two names in the help and in the output, and keep the names of the subcommands. Have `show` say that
+checkouts are refused while no folder is set. Confidence: confirmed from source, not executed. Suggested bucket stays
+`other`.

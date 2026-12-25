@@ -54,3 +54,42 @@ text that the hosts list will show the result.
 Confidence: confirmed from source; not executed.
 
 Possible cover: R-AJ1SR, R-3575J, R-19PR4 and R-HH78C, as above. Fixing this means changing an accepted gap.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds the host-level route, which
+this entry left untraced, and two texts that promise the opposite.
+
+Delete sandbox and Delete container in Hosts have the same gap. `remove_host`
+(`crates/farhelm-helm/src/hosts.rs:1571-1589`) answers after 20 seconds with "the removal carries on, and the hosts list
+will show the result". Its own documentation (`crates/farhelm-helm/src/hosts.rs:1541-1543`) says that an unsealed host
+returns to its ordinary state, with the failure in the helm's log. `await_host_reply` passes the late failure to
+`log_late_failure` (`crates/farhelm-helm/src/sessions.rs:4034-4035`), and the question in the app drops its record
+(`crates/gui/farhelm-gui/src/hosts/remove.rs:399-407`). The user who closed the question believes the machine is gone.
+For a sandbox, compute charges may then go on; that it keeps running after such a failure was not established.
+
+The specification asks for more on this route than the entry assumed. R-ZSN74 (`CONTRACT/tensorlake-hosts.md`) says that
+a removal Tensorlake refuses "leaves the host listed with the reason", which today holds only for a refusal within the
+20 seconds. R-0Z07M (`CONTRACT/environments-containers.md`) specifies the log-only outcome for containers without
+calling it accepted or giving a reason. The accepted gap in R-AJ1SR is about a session's Delete of the whole sandbox and
+only refers to host removal in passing.
+
+The user documentation promises the reason without exception:
+`website/src/content/docs/docs/agents/containerized-sessions.md`, "Stopping and deleting", says that failed deletions
+show **Delete failed** with the reason and **Details** in the attention list.
+
+Fix for this route: keep the late failure on the host's row with Retry, as already happens for an environment that was
+sealed before the deletion began. Confirmed from source; nothing was run. The suggested bucket stays `high`.
+
+The wait for Tensorlake to end a sandbox lasts 30 seconds (`TERMINATION_WAIT`,
+`crates/farhelm-helm/src/tensorlake/hosts.rs:51`), longer than the 20-second reply. Its careful message, "has not
+finished terminating after 30 seconds", can therefore never be the answer to a Delete in Hosts. `forget_host_locked`
+(`crates/farhelm-helm/src/hosts.rs:1766-1772`) only releases the hold.
+
+On the route from a session, the user does not see the timeout text either. The window drops the 504 (`settle`,
+`crates/gui/farhelm-gui/src/session_list/environment_delete.rs:300`), so the host shows as being deleted and then as it
+was before.
+
+A container whose host is switched off probably always ends here, because each command to that host may take 30 seconds
+(`crates/farhelm-helm/src/environment/podman.rs:32`). This is likely and not confirmed. A sandbox that the user asked to
+destroy still exists, and at least its snapshot storage is still billed. The test
+`a_whole_environment_delete_answers_at_the_bound_and_carries_on` in `crates/farhelm-helm/src/agent_requests.rs` pins
+that the host is listed as usual after the late failure. One fix should cover both routes.

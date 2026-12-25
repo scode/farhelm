@@ -46,3 +46,17 @@ opens, and add a test.
 Confidence: confirmed from source.
 
 Possible cover: R-R42A3 lists the known places the UI is behind these rules; this window is not among them.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds this. On a Mac, no key closes
+this window either. Escape and Cmd+W, the usual keys for a secondary window, do nothing. The next key a person is likely
+to try is Cmd+Q, which quits all of Farhelm.
+
+From source: Escape is bound to an action whose root handler only dismisses an open layer
+(`crates/gui/farhelm-gui/src/focus.rs:1143-1147`), and this window has none. Cmd+W is bound to deleting the selected
+session (`crates/gui/farhelm-gui/src/actions.rs:182` and `:538`) and is handled only by the main view
+(`crates/gui/farhelm-gui/src/main_view.rs:337`). The Mac menu bar has no close item
+(`crates/gui/farhelm-gui/src/desktop/menu.rs:44-70`). R-W8J6F specifies the missing item. Its reason, that Cmd+W belongs
+to the session, applies to the main window only.
+
+The change that gives the list its scroll stop could also let Escape and Cmd+W close this window, with a test that
+neither key reaches a session. This was read from source and not run.

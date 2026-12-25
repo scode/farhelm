@@ -47,3 +47,18 @@ Possible cover: R-1TGWM and R-1ZDXK list the join conditions, and this input mee
 as written. R-1ZDXK says 'A tail may still start with `/` or `.`, since a program may break a path before a slash or a
 hidden name's dot'. Neither rule says that losing two complete paths is accepted, and R-0XTTT says printed paths can be
 downloaded. The fix probably needs a rule change.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds this. The opposite fault comes
+from the same test. When a program that wraps its own text lists several absolute paths that each take two lines, none
+of them links, although a single such path does. The last row of the first path ends in something path-like
+(`ary/report.pdf`), and the next row starts with a path (`/home/...`) that could not have fit after it, so
+`cut_path_link` (`crates/gui/farhelm-grid-model/src/paths.rs:472-525`) counts that pair as a possible cut too. The chain
+rule in `path_links` (347-370) then refuses every join, and only the halves remain, which the host does not find.
+
+R-1TGWM says that the exception covers one pair of rows and not chains. It has one path over three rows in mind and does
+not mention separate paths. Paths starting with `~/` and bulleted lists are not affected.
+
+A change that recognizes a finished path, for example a head that already ends in a file extension above a tail that
+starts with `/`, would stop counting that pair and restore the joins. Test two paths over four rows. PR 5 of
+`plans/queue/terminal-links-open-whole.md` works on the same joins and leaves this case out: "Three or more such rows
+are not joined today and need nothing." Confidence: confirmed from source, not executed.

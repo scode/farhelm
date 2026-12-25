@@ -53,3 +53,15 @@ Confidence: confirmed from source that the help is cut at eight lines and that t
 where the cut falls for each mode.
 
 Possible cover: none. The plan names the cut and leaves it out of its scope.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds this. The same cut happens in
+a third place: the launcher's search results show the Guarded help in the short, cut form too
+(`crates/gui/farhelm-gui/src/launcher/search.rs:464`, drawn at `launcher/view/search.rs:1186`). The fix should change
+all three.
+
+R-VVCRW says that help whose closing sentences matter uses paragraphs, so the launcher departs from a written rule and
+no new one is needed.
+
+By estimate, Codex loses nearly all of the warning, Antigravity started through Farhelm's own integration about half of
+it, and Antigravity and Muse the last sentence. Claude and OMP fit. These counts were computed from the length of the
+text, not from a rendered window. Confidence: the third place is confirmed from source; nothing was run.

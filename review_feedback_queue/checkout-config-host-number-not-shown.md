@@ -42,3 +42,13 @@ Confidence: confirmed by source for the selector and the messages, not executed;
 user-facing surface shows the number.
 
 Possible cover: R-BBSA6 and R-CNYS2, as above; neither accepts the missing lookup.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds this. The list of numbers in
+the refusal is longer than the list of hosts a user knows. `checkout_config_cli`
+(`crates/farhelm-helm/src/checkout_config.rs:1764-1779`) joins the IDs of every row from `store.list_hosts()`. That also
+returns the entries that belong to sandbox and container sessions, which the agents' host listing leaves out. Someone
+with three hosts and two container sessions is offered five numbers without names, and two of them are not hosts they
+could mean. A guess is therefore even less likely to be right.
+
+When the names are added, leave out the entries that a session owns, or mark them. The rows are already loaded at that
+point, so names cost nothing. Confidence: confirmed from source, not executed. Suggested bucket stays `other`.

@@ -62,3 +62,31 @@ Possible cover: R-HVZFM and R-61PDF make a host's own actions and the global one
 covers the rechecked host's buttons and Delete all while the read is out. R-3N7MJ starts the pause on a changed failure
 text or time. None says that an unchanged recheck pauses other hosts' entries or may move focus. R-KR9GC sends focus to
 the closest control when the focused one goes, but this one is still there.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds this. The user's own Delete
+moves focus as well, every time and without a slow host. A keyboard user tabs to the third entry's Delete and presses
+Enter. While that delete runs, every Delete in the dialog is unavailable, the pressed one included, so focus jumps to
+another control and does not come back. Clearing twenty entries means finding the place in the list twenty times.
+
+From source: entries are available only while no delete is in flight
+(`crates/gui/farhelm-gui/src/trash/dialog.rs:581-586`). `offered` (`:525-536`) draws an unavailable button busy only
+when it is the one a closed question returns focus to, and disabled otherwise. A disabled button cannot keep focus
+(`crates/gui/farhelm-gui/src/components/button.rs:477-480`), so recovery moves to the closest remaining control
+(`crates/gui/farhelm-gui/src/focus.rs:1447-1471`). Exactly which control that is was not worked out.
+
+Keeping the focused button focusable, as the completion criteria say, fixes the first half. The second half is the entry
+leaving the list once the delete succeeds. Focus should then go to the next entry's button, or the previous one's at the
+end of the list, without letting a held or repeated Enter act on it.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds this. The same recheck also
+takes the sizes away. While the read is out, the host's header changes from its total to "Measuring"
+(`crates/gui/farhelm-gui/src/trash/dialog.rs:797-805`), and every row of that host loses its size (`:1078-1083` draws it
+only when the host is not pending). The dialog's total turning "partial" during the same read is a separate item,
+`trash-total-turns-partial-while-reading.md`. The user opened the dialog to see which checkout frees the most space, and
+that figure blinks away every few seconds until the removal ends.
+
+Nothing explains the dead buttons: each keeps its ordinary hover help, so a press simply does nothing.
+
+A fix keeps the last sizes and the host's total on screen during a background recheck of the same connection. The
+recheck does not need to measure at all, since it only asks whether the removal has ended. That would also shorten each
+read by up to the two seconds the host may spend measuring (`crates/farhelm-supervisor/src/checkout_trash.rs:31`).

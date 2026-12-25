@@ -73,3 +73,16 @@ Possible cover: none accepts it. R-632BV's detail (CONTRACT/attachments.md:243-2
 that an unknown outcome must not claim that nothing was stored. R-EH4TX accepts the unknown outcome of an abandoned
 publication, not reporting a known one as unknown. The code comment in transfers.rs explains the choice for lost
 connections but is not a rule.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds this. The reason in the same
+line is internal wording too. When the connection to a remote host drops during an upload, the user reads "Attaching
+report.pdf failed: supervisor connection lost", and after a stall "transfer stopped making progress (stalled)". The user
+knows the host by its name and has never seen the word "supervisor", so the line does not say that the host's connection
+was the problem or that attaching again once it is back will work.
+
+The words come from `crates/farhelm-helm/src/client.rs:2035`, `:4662` and `:4701`, and from
+`UPLOAD_ABORT_REASON_STALLED` (`crates/farhelm-proto/src/lib.rs:2421`). `upload_ended_error`
+(`crates/farhelm-helm/src/uploads.rs:94`) passes them on, and `failure_line`
+(`crates/gui/farhelm-gui/src/terminal/attachments.rs:1204`) shows them unchanged. A fix that marks these endings as not
+stored touches the same place and could also say "the connection to the host was lost" and "no data got through for a
+minute". R-0GZCQ asks for a concrete, actionable error. Confirmed from source, not run.

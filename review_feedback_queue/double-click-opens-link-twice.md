@@ -32,3 +32,20 @@ Fix: ignore a link press whose click_count is above 1.
 
 Confidence: likely; not observed running. Unverified premise: that the second click still reaches Farhelm once the first
 has brought the browser forward.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds a second place with the same
+defect: links in a directly integrated agent's conversation. Double-clicking a web address in a reply, out of habit or
+to select it, opens two browser tabs. Double-clicking a file path can save the file twice, the second copy under a free
+name beside the first.
+
+`pressed` and `released` in `crates/gui/farhelm-gui/src/direct_agent/links.rs` (lines 1232 and 1366) take only the
+position and the modifiers, so nothing there knows that a press is the second of a pair. A web address that opens in the
+browser needs no display first, and the second release calls `open_url` again (`links.rs:1403`). For a file, the first
+press closes its preview and a new one opens after the release; once that is on screen, the next click saves again.
+Unlike the terminal, this happens whatever program runs, and no word is selected on the second click that could stop it.
+The same code is on main at `f3cacd97a`.
+
+PR 6 of `plans/queue/terminal-links-open-whole.md` fixes the terminal only and says "The transcript's own clicks belong
+to other findings". The fix is the same: pass the click count on and ignore a link press whose count is above 1.
+Confidence: confirmed from source for web addresses. For files it is likely, on the unverified premise that the new
+preview is on screen before the second press. Nothing was run.

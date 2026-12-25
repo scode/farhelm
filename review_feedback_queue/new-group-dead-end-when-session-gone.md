@@ -59,3 +59,21 @@ containerized one (`cached_active_launch`, `refuse_retired_source`). Any of thes
 request is deliberate and avoids a partial group; the defect is that the refusal is not actionable (R-0GZCQ in
 `CONTRACT/global.md` asks for a 'concrete, actionable error'). The proof to use in the dialog is
 `session::listing_proves_gone`.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds this, from reading the source
+only.
+
+The marks are also lost after a more ordinary refusal, in which every chosen session still exists: the name is already
+in use. The user marks eight scattered sessions, chooses New group and types a name. The dialog answers that a group
+already has that name (`crates/farhelm-helm/src/store/session_groups.rs:41`). The natural next step is to close the
+dialog and move the sessions to that existing group. By then all eight marks are gone and nothing has been moved, so the
+user has to mark every session again.
+
+The cause is the same place. `RenameEditor::save` (`crates/gui/farhelm-gui/src/session_list/rename.rs:478-487` at the
+commit above) clears the marks when the request starts, and the dialog closes only on success.
+`marked_new_group_sends_one_request_and_clears_marks_at_dispatch`
+(`crates/gui/farhelm-gui/src/session_list/groups_tests.rs:249`) uses this very refusal.
+
+Leaving out sessions that are gone would not fix this case. Clearing the marks only when the group has been made fixes
+both. R-EG5RF specifies clearing at dispatch and gives no reason, so its text and the test would have to change. The
+bucket stays `other`: only the selection is lost.

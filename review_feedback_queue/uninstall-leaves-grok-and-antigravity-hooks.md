@@ -74,3 +74,17 @@ shows when the extension can't start was not verified.
 Confidence: confirmed from source for both uninstalls; the visible effect is unverified.
 
 Possible cover: none that covers uninstall; R-VH2PB is the nearest.
+
+The whole-product user-experience review at `a81241ccde7526f6b3020e5624c9e9c6accffef9` adds this. The text that asks for
+the user's consent makes a promise that uninstalling breaks. It says that the hooks stay installed and that outside
+Farhelm the agent still runs them, `and they quietly do nothing` (`consent()`,
+`crates/gui/farhelm-gui/src/hook_setup.rs:103-108`). That holds only while the Farhelm program is there. The text that
+says which file to delete (`removal()`, `:114-122`) is in the same app, so it goes with the uninstall.
+
+Naming the files at uninstall, as planned, leaves that sentence as it is. Fix it in the same change: say that the hooks
+need Farhelm to stay installed and should be deleted when it is uninstalled. A hook command that ends quietly when the
+program is missing, with Antigravity's empty answer, would make the promise true instead.
+
+The two website pages about uninstalling say that coding agents and their settings are kept, without saying that Farhelm
+changed those settings. Confirmed from source. What Grok and Antigravity show when a hook's program is missing is still
+unverified.

@@ -65,3 +65,20 @@ Confidence: confirmed from source for both panels; not executed.
 Possible cover: R-DNXMR's sentence quoted above, if read as fixing the lifetime. For sandboxes, the module docs say the
 words stay 'until the next Delete is asked' (field doc on delete_failure), which is a code comment and not a rule; none
 of R-JGA4K, R-7XK88 or R-M4MM3 covers it.
+
+The whole-product user-experience review at a81241ccde7526f6b3020e5624c9e9c6accffef9 adds this about the container list:
+before the message can outlive the container, the row does too. Nothing reads the list again when the slow deletion
+ends.
+
+On the 20-second reply `Containers::delete` takes the error arm
+(`crates/gui/farhelm-gui/src/settings/containers.rs:373`), which only sets `failure`. `read_leftovers` is called only
+after a successful reply (371). The helm announces a change on its host feed when the removal completes, but `follow`
+(200-211) answers such changes by checking hosts, never by reading the leftovers. So the deleted container stays listed
+with a working Delete until the user presses Refresh. That button stands beside the other heading, 'Container hosts',
+and only its hover help mentions this list, while the message says the list shows whether the container is gone 'when it
+is read again'.
+
+A fix that ties the message to its container could also read the list again when the helm's feed changes while such a
+message is shown. R-TV9YX describes the reading that is needed and does not say that the user must start it;
+`docs/gpui/parity/settings-and-hosts.md`, 'Containers', records the missing automatic read as a known difference from
+the old app. Confidence: confirmed from source, not observed running.
