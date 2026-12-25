@@ -854,7 +854,7 @@ impl RenderOnce for LongText {
         let text_box = ScrollBox::new(
             id,
             label.clone(),
-            HoverHelp::tooltip(format!("Full {label} (scroll to read more)")),
+            HoverHelp::tooltip("Scroll to read in full"),
             Role::Region,
             lines,
         )

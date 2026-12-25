@@ -1023,8 +1023,10 @@ fn direct_agent_cards_show_the_start_command_and_explain_protocol_resume() {
     }
 }
 
-/// With a separate resume command, Restart shows only that command, including for legacy launches. A plain
-/// Restart skips the YOLO rule because it re-runs what the user approved. The card explains that exemption.
+/// With a separate resume command, Restart shows only that command, including for legacy launches, unless the agent can
+/// fall back to a fresh start (`a_restart_that_may_start_fresh_shows_both_commands`). Here a start command on the card
+/// would name something that never runs. A plain Restart skips the YOLO rule because it re-runs what the user approved.
+/// The card explains that exemption.
 #[test]
 fn a_restart_with_a_resume_command_shows_only_that_command() {
     let action = ApprovalAction::Restart {
@@ -1041,7 +1043,7 @@ fn a_restart_with_a_resume_command_shows_only_that_command() {
     assert!(
         !rows
             .iter()
-            .any(|fact| matches!(fact, Fact::Box("command", _)))
+            .any(|fact| matches!(fact, Fact::Box(key, _) if *key != "resume command"))
     );
     assert!(rows.contains(&Fact::Words("if busy", "stop it first")));
     let unknown_launch = ApprovalAction::Restart {
@@ -1075,13 +1077,82 @@ fn a_restart_with_a_resume_command_shows_only_that_command() {
     assert!(
         !rows
             .iter()
-            .any(|fact| matches!(fact, Fact::Box("command", _)))
+            .any(|fact| matches!(fact, Fact::Box(key, _) if *key != "resume command"))
     );
     assert_eq!(chips(&rows)[0].kind, ChipKind::Yolo);
     assert_eq!(
         chips(&rows)[0].description(),
         "Restarting doesn't check the host's YOLO setting"
     );
+}
+
+/// Claude's Restart may run the start command instead of the resume command (R-KFY26), and the user would otherwise
+/// approve a resume and get an empty conversation. So the card shows that command as well, and says when it runs
+/// (R-6CE4M).
+///
+/// Specified, for a Claude agent launch, a command launch that declares Claude and an old saved Claude launch: a Restart
+/// shows the resume command and then the start command under the label that gives its condition, and no box claims that
+/// the start command simply runs. Without a resume command there is no Restart that could fall back, and no such box.
+#[test]
+fn a_restart_that_may_start_fresh_shows_both_commands() {
+    const FRESH: &str = "start command (runs only if no saved conversation is found)";
+    let agent = |resume: serde_json::Value| {
+        serde_json::from_value(serde_json::json!({
+            "kind": "agent",
+            "selection": {"harness": "claude"},
+            "start": ["claude", "{farhelm_args}"],
+            "resume": resume,
+        }))
+        .unwrap()
+    };
+    let boxes = |launch: SessionLaunch| -> Vec<Fact> {
+        facts(&ApprovalAction::Restart {
+            target: unknown("s"),
+            stop_if_running: false,
+            launch: Some(launch),
+        })
+        .into_iter()
+        .filter(|fact| matches!(fact, Fact::Box(..)))
+        .collect()
+    };
+    for (launch, resumes, starts) in [
+        (
+            agent(serde_json::json!([
+                "claude",
+                "--resume",
+                "{conversation}",
+                "{farhelm_args}"
+            ])),
+            "claude --resume {conversation}",
+            "claude",
+        ),
+        (
+            SessionLaunch::Command(CommandLaunch {
+                custom_agent: None,
+                command: "ENV=1 claude --model opus".into(),
+                yolo: false,
+                agent: Some(LaunchHarness::Claude),
+                resume: Some("ENV=1 claude --resume {conversation}".into()),
+            }),
+            "ENV=1 claude --resume {conversation}",
+            "ENV=1 claude --model opus",
+        ),
+        (
+            SessionLaunch::Legacy {
+                invocation: "claude --verbose".into(),
+                agent_kind: AgentKind::Claude,
+                resume_template: Some(vec!["claude".into(), "--resume".into()]),
+            },
+            "claude --resume",
+            "claude --verbose",
+        ),
+    ] {
+        assert_eq!(
+            boxes(launch),
+            [boxed("resume command", resumes), boxed(FRESH, starts)]
+        );
+    }
+    assert_eq!(boxes(agent(serde_json::Value::Null)), []);
 }
 
 /// Stop names the program in the heading alone. Delete must distinguish permission to stop the main program

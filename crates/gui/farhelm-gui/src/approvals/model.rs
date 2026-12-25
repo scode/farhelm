@@ -849,12 +849,13 @@ fn session_facts(role: Role, session: &ApprovalSession, facts: &mut Vec<Fact>) {
     });
 }
 
-/// Which operation the user is approving. A direct agent runs its start command for both.
+/// Which operation the user is approving. A direct agent runs its start command for both, and another agent's Restart
+/// may fall back to it ([`farhelm_proto::AgentKind::restart_can_start_fresh`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Runs {
     /// A new session. Show what runs now and what a later Restart can run.
     Start,
-    /// A plain Restart. Show only the command it runs.
+    /// A plain Restart. Show the command it runs, and the start command too where it may run that one instead (R-6CE4M).
     Restart,
 }
 
@@ -912,6 +913,18 @@ fn launch_facts(launch: &SessionLaunch, runs: Runs, facts: &mut Vec<Fact>) {
             }
             facts.push(resume(launch));
         }
+    }
+    // The supervisor picks between the two commands only once the old agent has stopped, so the card shows the start
+    // command for every Restart of such an agent, also for a session that would resume right now (R-6CE4M). It goes by
+    // the agent alone, so command launches that declare one and old saved launches get it too.
+    if runs == Runs::Restart
+        && launch.display_resume().is_some()
+        && launch.agent_kind().restart_can_start_fresh()
+    {
+        facts.push(boxed(
+            "start command (runs only if no saved conversation is found)",
+            &launch.display_command(),
+        ));
     }
 }
 

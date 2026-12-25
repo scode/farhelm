@@ -6073,30 +6073,6 @@
   comments and tests. About 25 lines, tests included.
 - Execution: planned in `plans/queue/terminal-scrolls-and-draws.md`
 
-## agent-restart-card-omits-fresh-start.md
-
-- Outcome: `fix spec+code`
-- Assessment: An agent asks to restart a Claude session, and the card says that the conversation will be resumed and
-  shows the command for that. If Claude's saved conversation is missing, allowing it runs a different command and starts
-  a new, empty conversation. The card mentions neither. Confirmed. Checked on main (`230cbcdb1`) by reading the code,
-  not reproduced. approvals/model.rs `launch_facts` adds the start command only for a new session or for agents that
-  resume over their protocol; for `Runs::Restart` it shows only the resume command, and the enum's doc says so.
-  model_tests.rs `a_restart_with_a_resume_command_shows_only_that_command` pins it. R-KFY26 has Restart run the start
-  command when the transcript is missing after the stop. Both commands are the session's own and the start command
-  already ran once, so an agent gains nothing new to run. The queued plan on hidden approval text covers text out of
-  view and first messages, not this. Not verified: Not run. The supervisor's code (service/core.rs, about 13713) says
-  that which of the two commands runs is decided after the stop, which matches R-KFY26. Bucket: `other`. `other` fits:
-  both commands are the session's own. It would be higher only if running a command the card doesn't show counts as a
-  security matter.
-- Decision: One question settled 13 findings: "Should a question or approval always show everything you are agreeing
-  to?" The maintainer chose "Fix all" on 2026-12-24: Every question and card shows the whole action and what it leads
-  to, or says what it can't show. Where Farhelm no longer knows what was reported, it withdraws the request and says so.
-  For this finding that means `fix spec+code`. Rules to change: R-6CE4M.
-- Completion criteria: On a Restart card for a session that can fall back this way, add the start command, labelled as
-  what runs if no saved conversation is found. The smaller shape is one sentence saying so without the command. About 80
-  lines, tests included. The rule states the behavior.
-- Execution: planned in `plans/queue/approval-cards-tell-everything.md`
-
 ## review-host-double-click-advises-denying.md
 
 - Outcome: `fix code`
