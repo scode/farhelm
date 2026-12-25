@@ -177,8 +177,8 @@ their own records.
   dropped only after Tensorlake confirms deletion or 404.
 - R-B0VDK: A snapshot build runs fixed steps with fixed bounds: cleaning, creating, starting, connecting, packages,
   agents, snapshotting, finishing (list in detail).
-- R-D6B9J: Sweeping a builder terminates it and deletes the snapshots sourced from it, except any a recipe records as
-  current; a failure keeps the builder recorded.
+- R-D6B9J: Sweeping a builder terminates it, waits for the termination and deletes the snapshots sourced from it, except
+  any a recipe records as current; a failure keeps the builder recorded.
 - R-DKE2D: After a failed build step a recorded builder is swept (two-minute bound), an unrecorded one is left under its
   pending create, the failure is recorded and the old snapshot kept.
 - R-3C4T1: Deleting a recipe marks it deleting, cancels and awaits its build, reconciles, deletes current and retired
@@ -219,8 +219,8 @@ their own records.
   LocalReady.
 - R-NX86K: Current and retired built and prepared snapshot IDs are protected from sweeps and refused as recipe bases.
 - R-RKA57: The new prepared ID and the retirement of the old one land in one state write.
-- R-CBBM5: Preparer cleanup terminates it, deletes its other snapshots and retries retired deletions; failures keep
-  ownership recorded.
+- R-CBBM5: Preparer cleanup terminates it, waits for the termination, deletes its other snapshots and retries retired
+  deletions; failures keep ownership recorded.
 - R-TBEXT: Recipe deletion cancels and awaits both build and preparation, without holding their source mutex, cleans
   both resource roles, then forgets the row.
 - R-2AHN9: A per-recipe async mutex keeps source selection and create, up to first Running, apart from snapshot
@@ -847,7 +847,8 @@ test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_retired_snapshot_that_
 
 Beyond R-ZK4YA (the builder is `farhelm-build-<helm tag>-<recipe>` from the recipe's base and size): the steps are
 
-- **cleaning**: reconcile, retry retired deletions, wait up to two minutes for the builder name to be free;
+- **cleaning**: reconcile, which gives a recorded leftover builder at most 30 seconds to terminate (R-D6B9J), retry
+  retired deletions, wait up to two minutes for the builder name to be free;
 - **creating**: the recipe's image or snapshot base, with Tensorlake Ubuntu resolved through the one
   `tensorlake/ubuntu-systemd` constant; the recipe's CPUs, memory and disk; a 900-second idle timeout; `auto_resume`
   off;
@@ -874,10 +875,17 @@ review
 
 ### R-D6B9J: Sweeping a builder
 
-Sweeping lists every snapshot and deletes those whose `sandbox_id` is the builder's.
+Sweeping lists every snapshot and deletes those whose `sandbox_id` is the builder's. The wait lasts at most 30 seconds,
+as for a host (R-PEHDG), so that a snapshot a suspend was still writing exists before the sweep. A leftover machine that
+is still terminating then fails the build or preparation that was cleaning it up. A recipe's deletion allows less: 15
+seconds for the whole sweep of both its machines together, snapshot deletions included, so that its reason can arrive
+within the reply bound (R-KF51V).
 
 enforced_by:
-test:crates/farhelm-helm/src/tensorlake/build_tests.rs::recovery_sweeps_a_recorded_builder_and_keeps_recorded_snapshots
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::recovery_sweeps_a_recorded_builder_and_keeps_recorded_snapshots,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::a_sweep_waits_for_a_snapshot_that_appears_at_termination,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::a_machine_that_never_terminates_stays_recorded,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::a_delete_says_why_a_machine_is_left_within_its_reply_bound
 
 ### R-DKE2D: After a failed step
 
@@ -887,7 +895,8 @@ find by name and record before terminating it. The failure is recorded with its 
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_failed_step_cleans_up_and_keeps_the_previous_snapshot,
-test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_failed_builder_record_leaves_the_builder_for_reconciliation
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_failed_builder_record_leaves_the_builder_for_reconciliation,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::a_machine_that_never_terminates_stays_recorded
 
 ### R-3C4T1: Deleting a recipe
 
@@ -1052,7 +1061,9 @@ Beyond R-TE2SD (preparation terminates its preparer and deletes its other snapsh
 deletions.
 
 enforced_by:
-test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::every_preparation_ownership_record_requires_cleanup, review
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::every_preparation_ownership_record_requires_cleanup,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::a_sweep_waits_for_a_snapshot_that_appears_at_termination,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::a_machine_that_never_terminates_stays_recorded, review
 
 ### R-TBEXT: Deleting a recipe with a preparation
 

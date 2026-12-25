@@ -45,6 +45,12 @@ struct MemoryApi {
     poll_failures: StdMutex<HashMap<&'static str, VecDeque<TensorlakeError>>>,
     /// While set, a sandbox read by its ID is still pending, for this reason.
     pending: StdMutex<Option<String>>,
+    /// How many reads by ID a terminated sandbox still answers as suspending.
+    /// When they are used up, it is terminated and a snapshot of it appears,
+    /// as when a suspend was under way. Unset, a termination is immediate.
+    slow_termination: StdMutex<Option<u32>>,
+    /// A sandbox ID whose slow termination never ends, whatever the count.
+    stuck_termination: StdMutex<Option<String>>,
     create_reply: StdMutex<Option<TensorlakeError>>,
     hold_create: watch::Sender<bool>,
     create_committed: watch::Sender<bool>,
@@ -62,6 +68,8 @@ impl Default for MemoryApi {
             fail_once: StdMutex::default(),
             poll_failures: StdMutex::default(),
             pending: StdMutex::default(),
+            slow_termination: StdMutex::default(),
+            stuck_termination: StdMutex::default(),
             create_reply: StdMutex::default(),
             hold_create: watch::channel(false).0,
             create_committed: watch::channel(false).0,
@@ -142,6 +150,33 @@ impl MemoryApi {
         .unwrap_or_else(|_| panic!("{op} was called {} times", self.count(op)));
     }
 
+    fn set_status(&self, id: &str, status: &str) {
+        let mut model = self.model();
+        let sandbox = model.sandboxes.iter_mut().find(|s| s.id == id).unwrap();
+        sandbox.status = status.into();
+    }
+
+    /// Count one read of `id` against [`Self::slow_termination`].
+    fn finish_slow_termination(&self, id: &str) {
+        if self.stuck_termination.lock().unwrap().as_deref() == Some(id) {
+            return;
+        }
+        let mut left = self.slow_termination.lock().unwrap();
+        let suspending = self
+            .model()
+            .sandboxes
+            .iter()
+            .any(|s| s.id == id && s.status == "suspending");
+        match left.as_mut() {
+            Some(0) if suspending => {
+                self.set_status(id, "terminated");
+                self.model().plant_snapshot(id);
+            }
+            Some(reads) if suspending => *reads -= 1,
+            _ => {}
+        }
+    }
+
     fn ops(&self) -> Vec<String> {
         self.ops.lock().unwrap().clone()
     }
@@ -174,6 +209,7 @@ impl TensorlakeApi for MemoryApi {
     }
     async fn get_sandbox(&self, _: &ApiKey, sandbox: &str) -> Result<SandboxInfo, TensorlakeError> {
         self.call("get_sandbox", sandbox)?;
+        self.finish_slow_termination(sandbox);
         let mut info = self.model().get(sandbox)?;
         if info.id == sandbox
             && let Some(reason) = self.pending.lock().unwrap().clone()
@@ -209,7 +245,11 @@ impl TensorlakeApi for MemoryApi {
     }
     async fn terminate_sandbox(&self, _: &ApiKey, sandbox: &str) -> Result<(), TensorlakeError> {
         self.call("terminate_sandbox", sandbox)?;
-        self.model().terminate(sandbox)
+        self.model().terminate(sandbox)?;
+        if self.slow_termination.lock().unwrap().is_some() {
+            self.set_status(sandbox, "suspending");
+        }
+        Ok(())
     }
     async fn create_snapshot(
         &self,

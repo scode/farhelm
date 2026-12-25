@@ -43,19 +43,21 @@ pub(crate) struct PreparedSandbox {
 /// out of time counts as "Tensorlake could not answer", which dials anyway.
 const STATUS_CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The bound on each API call a removal makes. A removal answers its request
-/// directly (R-09A25 asks removal to answer promptly), so each call gets a
-/// bound of its own and the whole removal stays around a minute at worst.
+/// The bound on each API call a removal makes, and on each read of
+/// [`wait_until_terminated`]. A removal answers its request directly (R-09A25
+/// asks removal to answer promptly), so each call gets a bound of its own and
+/// the whole removal stays around a minute at worst.
 const REMOVAL_CALL_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// How long a removal waits for Tensorlake to report the sandbox terminated
-/// before giving up (the row stays, and removing again resumes). Waiting at
-/// all matters: a suspend that was in flight when the sandbox was terminated
-/// can still be writing its snapshot, and sweeping before it exists would
-/// leave that snapshot billing.
+/// How long [`wait_until_terminated`] waits for Tensorlake to report the
+/// sandbox terminated before giving up (the caller's record stays, and
+/// repeating the removal or cleanup resumes). Waiting at all matters: a
+/// suspend that was in flight when the sandbox was terminated can still be
+/// writing its snapshot, and sweeping before it exists would leave that
+/// snapshot billing.
 const TERMINATION_WAIT: Duration = Duration::from_secs(30);
 
-/// How often a removal asks whether the sandbox has terminated.
+/// How often [`wait_until_terminated`] asks whether the sandbox has terminated.
 const TERMINATION_POLL: Duration = Duration::from_secs(1);
 
 /// Confirmed cleanup or a never-sent create permits forgetting this host row.
@@ -973,9 +975,10 @@ impl From<TerminationUnconfirmed> for TensorlakeError {
 /// Poll until Tensorlake reports the sandbox terminated or no longer has it,
 /// within [`TERMINATION_WAIT`].
 ///
-/// The error says only what happened, never what to do next: a host's removal
-/// and a leftover's cleanup share this wait, and a leftover has no host whose
-/// removal could be repeated. Each caller adds its own advice.
+/// The error says only what happened, never what to do next: a host's removal,
+/// a leftover's cleanup and the sweep of a recipe's build or preparation
+/// machine share this wait, and only the first has a host whose removal could
+/// be repeated. A caller that has advice adds it.
 ///
 /// Unlike the waits for a start, this one ends at the first failed read
 /// (R-1T7K3). Its callers keep their record and can simply be repeated.
