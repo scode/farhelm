@@ -39,8 +39,8 @@ use crate::operations::{OpKey, Work};
 use crate::session;
 use crate::settings::Refused;
 use crate::test_support::{
-    any_open, bounds, click, focused_id, frame, keys, nudge_held_pointer, press, select_all_text,
-    settle, show_next_frame,
+    any_open, bounds, center, click, focused_id, frame, keys, nudge_held_pointer, press,
+    select_all_text, settle, show_next_frame,
 };
 
 // ---- Helpers -------------------------------------------------------------------------------------------------------
@@ -615,6 +615,49 @@ fn a_permission_switch_ignores_a_press_until_its_value_is_on_screen(cx: &mut Tes
     );
 
     keys(cx, "space");
+    let (_, path, body) = one_command(&mut helm);
+    assert_eq!(path, "/api/hosts/2/yolo-without-asking");
+    assert_eq!(body, json!({ "yolo_without_asking": true }));
+}
+
+/// Why this matters: a permission switch that flips back while the user is pressing it must not turn the click into its
+/// opposite. The user pressed on to turn agents' free rein off, sees off, and leaves, and letting go of the button used
+/// to grant it again (R-2743Q). Specified: with the YOLO switch shown on while its save is out and the button held on
+/// it, the helm refuses the save; letting go once off is on screen sends nothing; the next click asks for on.
+#[gpui::test]
+fn a_click_held_while_a_permission_changes_grants_nothing(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box(cx);
+    show(cx, Page::Permissions);
+    let yolo = "host-yolo-without-asking";
+    click(cx, yolo);
+    let (id, _, _) = one_command(&mut helm);
+    show_next_frame(cx);
+    assert_eq!(
+        on(cx, yolo),
+        Some(true),
+        "the premise: on is on screen while it saves"
+    );
+    let at = center(cx, yolo);
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    helm.reply(id, 409, Some(json!("refused")));
+    show_next_frame(cx);
+    assert_eq!(
+        on(cx, yolo),
+        Some(false),
+        "the premise: off is on screen again"
+    );
+    assert!(
+        bounds(cx, yolo).contains(&at),
+        "the premise: the switch is still under the pointer"
+    );
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    settle(cx);
+    assert!(
+        helm.commands().is_empty(),
+        "the click pressed on on asked for nothing"
+    );
+
+    click(cx, yolo);
     let (_, path, body) = one_command(&mut helm);
     assert_eq!(path, "/api/hosts/2/yolo-without-asking");
     assert_eq!(body, json!({ "yolo_without_asking": true }));

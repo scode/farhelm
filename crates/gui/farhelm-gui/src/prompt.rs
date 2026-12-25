@@ -1242,7 +1242,8 @@ pub(crate) struct ShownAction<T>(Rc<ActionData<T>>);
 
 struct ActionData<T> {
     value: T,
-    shown: Cell<bool>,
+    /// The user's input as of the frame that first showed the value, `None` until then.
+    shown: Cell<Option<Mark>>,
 }
 
 impl<T> Clone for ShownAction<T> {
@@ -1254,7 +1255,15 @@ impl<T> Clone for ShownAction<T> {
 impl<T> ShownAction<T> {
     /// The action data after presentation. A rejected press is never replayed when the frame appears.
     pub(crate) fn shown(&self) -> Option<&T> {
-        self.0.shown.get().then_some(&self.0.value)
+        self.0.shown.get().map(|_| &self.0.value)
+    }
+
+    /// The action data, if the press being handled also began after presentation ([`focus::press_began_after`]). For a
+    /// control whose action can change under a held mouse button: a click runs when the button comes up, by which time
+    /// the frame with the new action may be on screen. Call it from the control's own handler.
+    pub(crate) fn shown_before_press(&self, cx: &App) -> Option<&T> {
+        let shown = self.0.shown.get()?;
+        focus::press_began_after(&shown, cx).then_some(&self.0.value)
     }
 }
 
@@ -1280,10 +1289,10 @@ impl<T: PartialEq + 'static, Offer: PartialEq> ActionFrame<T, Offer> {
         }
         let action = ShownAction(Rc::new(ActionData {
             value: data,
-            shown: Cell::new(false),
+            shown: Cell::new(None),
         }));
         let drawn = action.clone();
-        when_shown(window, move |_, _| drawn.0.shown.set(true));
+        when_shown(window, move |_, cx| drawn.0.shown.set(Some(Mark::take(cx))));
         self.0 = Some((action.clone(), offer));
         action
     }
