@@ -50,7 +50,7 @@ use farhelm_proto::{
 };
 
 use crate::launcher::draft::{
-    Catalog, Escalation, Field, LaunchDraft, Mode, RunsOn, Tab, repo_identifier,
+    Catalog, Escalation, Field, Install, LaunchDraft, Mode, RunsOn, Tab, repo_identifier,
 };
 use crate::launcher::request::is_container_host;
 
@@ -653,11 +653,13 @@ fn replay(
     }
 
     // 5. The destination and the session name.
-    if let Some(identity) = &fields.host
-        && let Some(host) = context.hosts.iter().find(|host| {
-            !host.is_session_owned && install_identity(host) == Some(identity.as_str())
-        })
-    {
+    let named_host = fields.host.as_deref().and_then(|identity| {
+        context
+            .hosts
+            .iter()
+            .find(|host| !host.is_session_owned && install_identity(host) == Some(identity))
+    });
+    if let Some(host) = named_host {
         draft.choose_host(host.id, (context.default_folder)(host.id));
     }
     // The placement after the host, as the fold takes them; the fold refuses both in one template, so at most one of
@@ -679,7 +681,13 @@ fn replay(
     if let Some(repo) = repository {
         draft.choose_repository(repo.clone());
     } else if let Some(TemplateDestination::Folder(folder)) = &fields.destination {
-        draft.edit_folder(folder.clone());
+        // A template that names both a host and a folder means the folder on that installation, so the folder is taken
+        // as one from that host's history is: should the host row name another installation before Launch, Launch
+        // refuses (R-EJQPF, R-N5PTQ). A folder alone, or with the host from another template, is bound to nothing.
+        match named_host {
+            Some(host) => draft.take_history_folder(folder.clone(), Install::of(host)),
+            None => draft.edit_folder(folder.clone()),
+        }
     }
     if let Some(name) = &fields.name {
         draft.edit_name(name.clone());

@@ -9,6 +9,9 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-24 (R-EJQPF, R-N5PTQ): the maintainer decided that a folder set by a template that also names its host stays
+  bound to that installation, as a folder from the host's history does, and approved the wording. Source: triage outcome
+  `template-folder-follows-host-to-new-machine.md`, plan `folders-stay-with-their-machine`.
 - 2026-12-24 (R-EJQPF): the maintainer decided that a folder from a host's history stays bound to its installation when
   the user switches to a managed checkout and back, and approved the wording. Until then the launcher dropped the tie
   there on purpose. Source: triage outcome `checkout-detour-drops-folder-machine-check.md`, plan

@@ -589,10 +589,6 @@ consequences.
   field resets the typed text before the button acts, so model_pending (launcher/view/model_field.rs:137) is false and
   Launch or Restart goes out on the old model with no message.
 
-- [`template-folder-follows-host-to-new-machine.md`](template-folder-follows-host-to-new-machine.md) — Applying a
-  template that names both a host and a folder calls edit_folder (templates/apply.rs:689), which records no
-  installation, so a launch after the host is adopted onto another machine is not refused (R-N5PTQ, R-YX48Z).
-
 - [`dismissed-launch-notice-blocks-quick-launch.md`](dismissed-launch-notice-blocks-quick-launch.md) — The launch
   notice's Dismiss (main_view.rs) withdraws only the banner; a failed New form stays held, so quick-launch chords and
   Cmd+J do nothing without a word until New brings it back.

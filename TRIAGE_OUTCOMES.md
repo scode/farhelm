@@ -1510,30 +1510,6 @@
   rule states the behavior.
 - Execution: planned in `plans/queue/launch-answers-tell-the-truth.md`
 
-## template-folder-follows-host-to-new-machine.md
-
-- Outcome: `fix code`
-- Assessment: You apply a template that names a machine and a folder on it, and the launch is refused while you are
-  doing something else. You then accept a different machine behind that same host entry, reopen the waiting launch from
-  its notice and press Launch. The session starts in the folder of the same name on the new machine, without the warning
-  you get for folders picked from history. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  Applying matches the host by its recorded installation (templates/apply.rs:661-668), then calls edit_folder
-  (apply.rs:681-683), which clears the folder's installation (launcher/draft.rs:1272-1287). With none recorded,
-  folder_moved is false (draft.rs:1202-1211) and the refusal at launcher/request.rs:334 cannot fire; the finding cited
-  request.rs:283-286. Reopening a waiting launch rechecks nothing itself (launcher/launch.rs:1282-1299). Not verified:
-  Not run. That the host entry can be moved to another machine while the refused launch waits was taken from the
-  comments and not traced through every step. Bucket: `high`. `other` fits better given the route and that no damage is
-  established. The plan trust-stays-with-its-machine.md covers only container templates, not this.
-- Decision: One question settled 25 findings: "Can these very rare cases stay as they are, although the result would
-  matter?" The maintainer chose "Fix the 13 where Farhelm would act wrongly or leave you stuck, leave the rest" on
-  2026-12-24: Fixes the cases where Farhelm acts on a machine or service it didn't check, weakens an approval, leaves an
-  agent running unseen, or loses your words or a control you need. Leaves lost notices after a double failure, very
-  narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
-  harmless twice in November. For this finding that means `fix code`.
-- Completion criteria: When a template names both a machine and a folder, bind the folder to that machine as history
-  folders are, so Launch refuses with the existing message. About 45 lines, tests included.
-- Execution: planned in `plans/queue/folders-stay-with-their-machine.md`
-
 ## dismissed-launch-notice-blocks-quick-launch.md
 
 - Outcome: `fix spec+code`

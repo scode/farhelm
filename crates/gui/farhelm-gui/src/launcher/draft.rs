@@ -423,13 +423,14 @@ pub struct LaunchDraft {
     /// ([`FolderDefault`]). Kept in the draft, so a permission Undo, which puts back the whole draft, puts it back too.
     pub folder_default: FolderDefault,
     /// The installation the folder came from, when it came from one: the user took it from that installation's
-    /// history (a recent setup, a saved folder), or it is New's default decided for that installation (its last folder,
-    /// or the open session's there). `None` for a folder the user typed or chose otherwise, and for a source's own
-    /// folder. R-EJQPF: such a folder "stays bound to the installation it came from", so a path
-    /// that exists on two installations, possibly holding different work, never quietly launches on the other. Once
-    /// the host row names another installation, a folder the user took is refused
-    /// ([`Self::folder_installation_moved`]), and one that is still the untouched default is decided again
-    /// ([`Self::redecide_moved_default`]): the user's edit mark tells the two apart.
+    /// history (a recent setup, a saved folder), a launch template that also names the host set it, or it is New's
+    /// default decided for that installation (its last folder, or the open session's there). `None` for a folder the
+    /// user typed or chose otherwise, one from a template that names no host, and a source's own folder. R-EJQPF keeps
+    /// such a folder bound to the installation it came from, so a path that exists on two installations, possibly
+    /// holding different work, never quietly launches on the other. Once the host row names another installation, a
+    /// folder the user took, or a template set, is refused ([`Self::folder_installation_moved`]), and one that is still
+    /// the untouched default is decided again ([`Self::redecide_moved_default`]): the user's edit mark tells the two
+    /// apart.
     pub folder_install: Option<Install>,
     /// Where the launch runs when it is not an existing host: a new disposable environment made from a recipe at a
     /// place, which the helm creates for this launch alone (`CONTRACT/environments-sandbox-sessions.md` and
@@ -478,8 +479,8 @@ impl Install {
     }
 }
 
-/// Why a folder the user took on one installation cannot launch once its host row names another, the old launcher's
-/// words.
+/// Why a folder the user took, or a template set, on one installation cannot launch once its host row names another, the
+/// old launcher's words.
 pub const FOLDER_INSTALLATION_MOVED: &str = "This host now connects to a different machine or Farhelm setup than the one that folder came from. Choose the host or folder again before launching.";
 
 /// Where New's folder default stands for the chosen host (R-FB2G4: New prefills "the selected session's directory when
@@ -1211,8 +1212,9 @@ impl LaunchDraft {
         }
     }
 
-    /// A folder the user took from `install`'s history (a recent setup, a saved folder): the folder, as any pick is,
-    /// and bound to that installation ([`Self::folder_install`]).
+    /// A folder the user took from `install`'s history (a recent setup, a saved folder), or one a launch template names
+    /// together with that installation's host: the folder, as any pick is, and bound to that installation
+    /// ([`Self::folder_install`]).
     pub fn take_history_folder(&mut self, folder: String, install: Install) {
         if self.holds(Field::Destination) || self.target.is_some() {
             return;
@@ -1234,9 +1236,9 @@ impl LaunchDraft {
         current.as_ref() != Some(bound)
     }
 
-    /// Whether Launch is refused because the folder the user took on one installation would launch on another
-    /// ([`FOLDER_INSTALLATION_MOVED`]). Only for a folder destination this draft may change: a managed checkout puts the
-    /// folder aside, and Replace with and Restart with keep their own.
+    /// Whether Launch is refused because the folder the user took, or a template set, on one installation would launch on
+    /// another ([`FOLDER_INSTALLATION_MOVED`]). Only for a folder destination this draft may change: a managed checkout
+    /// puts the folder aside, and Replace with and Restart with keep their own.
     pub fn folder_installation_moved(&self, hosts: &[HostView]) -> bool {
         self.folder.is_touched()
             && self.checkout.is_none()

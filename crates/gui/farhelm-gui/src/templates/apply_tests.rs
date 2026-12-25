@@ -1081,6 +1081,67 @@ fn a_templates_host_reseeds_only_an_untouched_folder() {
     );
 }
 
+/// A template that names both a host and a folder binds the folder to that host's installation, so once the host row
+/// names another one, Launch is refused until the host or folder is chosen again. A template that names only a folder
+/// binds it to nothing, also when an earlier template in the same press named the host, and so does a later template's
+/// folder. Why: R-N5PTQ and R-EJQPF: the template means the folder on the machine it names; the same path on the machine
+/// that took over the row can hold different work, and the launcher is the only guard (R-YX48Z).
+#[test]
+fn a_templates_folder_is_bound_to_the_host_it_names() {
+    let fixture = Fixture::new();
+    let fields = |host: Option<&str>, folder: Option<&str>| TemplateFields {
+        host: host.map(str::to_owned),
+        destination: folder.map(|folder| TemplateDestination::Folder(folder.into())),
+        ..TemplateFields::default()
+    };
+    let both = template("both", fields(Some("install-two"), Some("/srv/work")));
+    let host_only = template("host", fields(Some("install-two"), None));
+    let folder_only = template("folder", fields(None, Some("/srv/work")));
+    let mut retargeted = fixture.hosts.clone();
+    retargeted[1].identity = Some("install-three".into());
+
+    let mut bound = new_draft();
+    fixture
+        .apply(&mut bound, std::slice::from_ref(&both))
+        .unwrap();
+    assert_eq!(
+        (bound.host, bound.folder.value().as_str()),
+        (Some(2), "/srv/work")
+    );
+    assert!(
+        !bound.folder_installation_moved(&fixture.hosts),
+        "same install"
+    );
+    assert!(bound.folder_installation_moved(&retargeted), "retargeted");
+
+    let mut typed = bound.clone();
+    typed.edit_folder("/srv/work".into());
+    assert!(
+        !typed.folder_installation_moved(&retargeted),
+        "the folder chosen again"
+    );
+    let mut chosen = bound.clone();
+    chosen.choose_host(2, default_folder(2));
+    assert!(
+        !chosen.folder_installation_moved(&retargeted),
+        "the host chosen again"
+    );
+
+    for (what, batch) in [
+        ("a folder alone", vec![folder_only.clone()]),
+        (
+            "host and folder from two templates",
+            vec![host_only, folder_only.clone()],
+        ),
+        ("a later template's folder", vec![both, folder_only]),
+    ] {
+        let mut unbound = new_draft();
+        fixture.apply(&mut unbound, &batch).unwrap();
+        assert_eq!(unbound.folder.value(), "/srv/work", "{what}");
+        assert_eq!(unbound.folder_install, None, "{what}");
+    }
+}
+
 /// R-VBXRE: applying a template makes its edits "in the same way and with the same effects as making
 /// them by hand". A repository destination is the repository field's choice, so it goes through
 /// `LaunchDraft::choose_repository`, which also asks the helm for a new checkout preview; a folder destination is the
