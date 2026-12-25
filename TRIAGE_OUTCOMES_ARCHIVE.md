@@ -61612,3 +61612,57 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   The tab must predate the upgrade, and its shell must also have ended while the supervisor was down.
 - Completion criteria: Remove the feedback file and its index entry.
 - Execution: complete (queue cleanup).
+
+## held-key-types-after-reconnect.md
+
+- Outcome: `fix code`
+- Assessment: You hold a dictation key, such as F5, or another key while the app briefly loses its connection to
+  Farhelm's server. When it reconnects with the key still down, the key's repeats go into the agent's terminal as if you
+  had pressed it there. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. session.rs
+  `receive` retires the session, closes layers and calls `actions::reset_key_capture`, which resets the record of
+  consumed keys (`VoiceKeys::default()`). With no layer open nothing arms the closing guard, so `note_press`
+  (focus.rs:349) lets the repeat through. The remounted terminal becomes home and takes focus. The default dictation key
+  is a lone modifier and sends no key presses, so this needs a rebound key or another held key. Not verified: That
+  anyone holds a key that long; not run. Bucket: `other`. `other` is right: no route to answering a question was shown.
+- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
+  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
+  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
+- Completion criteria: The queued plan `held-keys-stay-put` removes the cause. Once it has landed, confirm that it
+  covers a key held across a reconnect, adding at most one test. About 25 lines, tests included.
+- Execution: Fixed as decided. Change `mwoxwzwn`, bookmark `plan/held-keys-stay-put/01-held-key-origin`,
+  [#6126](https://github.com/scode/farhelm/pull/6126/changes).
+
+## trailing-focus-rs-cites-r-sd38r-without-pin.md
+
+- Outcome: `fix code`
+- Assessment: No user sees this. Someone changing the keyboard-focus code is not automatically shown one rule that the
+  code says it follows, so a review could miss a conflict with that rule. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. `spec-for check --warnings crates/gui/farhelm-gui/src/focus.rs` reports that
+  focus.rs cites R-SD38R, which the module's CONTRACT.md does not list in implements_rules. The same file draws two more
+  such warnings for other parts, and the check counts 374 other warnings in the repository. It is a warning; the check
+  does not fail. Bucket: `other`.
+- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
+  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
+  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
+  For this finding that means `fix code`.
+- Completion criteria: Add the rule to the focus module's manifest. About 3 lines, tests included.
+- Execution: Fixed as decided. Change `mwoxwzwn`, bookmark `plan/held-keys-stay-put/01-held-key-origin`,
+  [#6126](https://github.com/scode/farhelm/pull/6126/changes).
+
+## held-enter-on-session-row-types-into-agent.md
+
+- Outcome: `fix code`
+- Assessment: You open a session from the sidebar with Enter and hold it slightly long. The repeats go to the agent's
+  terminal, where they can send a half-written draft or accept a prompt. Confirmed. Plausible for keyboard users. How
+  each agent reacts wasn't checked. Checked on main (`c755f4a1f`) by source inspection, not reproduced.
+- Decision: One question settled 21 findings: "When a click or key lands on something other than what you aimed at,
+  should Farhelm ignore it?" The maintainer chose "Ignore stray input everywhere" on 2026-12-24: Fix all 21 with a
+  handful of small shared guards: a press counts only for what it began on, the second half of a double-click never
+  answers a question, a menu closes if its items change, and a held key counts only where it was first pressed. About 12
+  small changes, roughly 1,300 lines with tests. On the council's opinion they wrote: "As a principle, it is clearly
+  correct. The only reason we would not fix something like this is if the consequences are tiny and it's a ton of
+  complexity to actually make it completely correct."
+- Completion criteria: A held key counts only where it was first pressed; about 105 lines, shared with the next one.
+  Covered by a test. If this turns out to need a lot of complexity for a tiny consequence, block and bring it back.
+- Execution: Fixed as decided. Change `mwoxwzwn`, bookmark `plan/held-keys-stay-put/01-held-key-origin`,
+  [#6126](https://github.com/scode/farhelm/pull/6126/changes).

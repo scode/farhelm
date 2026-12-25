@@ -18,7 +18,8 @@ guards around closing layers, how the keystroke interceptor orders its work, and
 - R-X3YRT: Key presses count toward "the user moved on" before any binding runs.
 - R-B6QNX: After Escape closes the last layer or cancels voice dictation, the interceptor swallows a second Escape
   within 500 ms inclusive. A fresh Escape can still dismiss a layer that stayed open or opened in the meantime.
-- R-TJPYT: A held key's repeat never crosses a focus handoff; a fresh press or a click ends the guard.
+- R-TJPYT: A held key counts only where it was first pressed: once focus has moved, its repeats do nothing until a fresh
+  press or a click, except for keys that walk through controls and shortcuts that repeat across tabs (detail).
 - R-WDPFA: A key press is recorded before anything acts on it.
 - R-A1GBA: GPUI's own `last_input_was_keyboard` does not decide the ring or focus help.
 - R-GWT54: Clippy bans GPUI's `Window::last_input_was_keyboard` in the GUI crates.
@@ -32,8 +33,9 @@ guards around closing layers, how the keystroke interceptor orders its work, and
 
 - R-QG05J: The interceptor drops a held repeat when the binding GPUI would try first runs a listed action.
 - R-N4AK9: A physical-key row matches a key position and exact modifiers by the key's native identity.
-- R-DYCFS: For keys left by focus guards, capture and dictation, the interceptor matches physical-key rows before any
-  binding or listener and stops the key.
+- R-DYCFS: For keys left by the after-close guards, capture and dictation, the interceptor matches physical-key rows
+  before any binding or listener and stops the key; R-TJPYT's check for a key first pressed elsewhere comes after the
+  rows.
 - R-QDSMJ: Only a key event with no native identity is matched by its unshifted US key.
 - R-D2K6J: Refusing a physical-key chord typed mid-composition is the action handler's job.
 - R-CVHG3: On Linux the shortcuts overview can open for a press that began during composition (known gap).
@@ -131,19 +133,39 @@ test:crates/gui/farhelm-gui/src/focus_tests.rs::a_held_escape_closes_one_layer_a
 
 Beyond R-9K1CK (a held or composing Enter never answers or confirms): for Enter and every other key the coordinator
 keeps a held repeat from crossing the focus handoff (the answering Enter's auto-repeat must not submit a terminal's
-draft), including a held Tab when a caret menu closes. Any other fresh key press or a click ends the guard.
+draft), including a held Tab when a caret menu closes. The same holds for any other move of focus while the key is down:
+a session chosen from its row, a pressed control that goes away, a shell tab that exits. Only Tab, the arrows, Page Up,
+Page Down, Home and End, with or without modifiers, keep repeating after such a move, because moving on is what they
+were pressed for. They stop too when focus is now in a terminal or in a text field of a directly integrated agent's
+surface, where they mean something else. A tab shortcut that is meant to repeat across tabs still does. A fresh key
+press, a key an input method takes or a click ends the guard.
+
+Known gap: the check sees only repeats the platform marks as held. Text an input method commits is not among them: it
+arrives without a key-down (R-52JBW) or, for a single ASCII character on Wayland, as a key-down never marked held
+(R-K1HWE), so a held letter can still type after focus has moved.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_layer_closed_without_a_key_swallows_only_a_key_still_held,
-test:crates/gui/farhelm-gui/src/focus_tests.rs::another_key_ends_the_escape_guard
+test:crates/gui/farhelm-gui/src/focus_tests.rs::another_key_ends_the_escape_guard,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_key_held_from_elsewhere_never_edits_a_text_field,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::backspace_held_through_a_composition_goes_on_deleting,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_key_the_input_method_takes_ends_the_closing_guard,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_click_lets_a_held_key_act_where_it_landed,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::held_tab_and_arrows_walk_on_through_controls,
+test:crates/gui/farhelm-gui/src/actions_tests.rs::a_key_held_from_elsewhere_never_reaches_a_terminal,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::enter_held_on_a_session_row_types_nothing_into_the_terminal_it_opens,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_key_held_through_a_reconnect_reaches_no_terminal,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::enter_held_on_a_direct_agents_row_neither_sends_nor_answers,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::tab_held_into_a_prompt_editor_stops_there
 
 ### R-WDPFA: Presses are recorded first
 
 The coordinator records a key press (`note_press`) before anything acts on the key. A layer that the key capture closes
 (its handler runs inside the keystroke interceptor) is therefore taken as closed by that press, which the after-close
-guards (R-B6QNX, R-TJPYT) depend on. GPUI shows no key release before bindings run, and the focus guards need none: a
-held repeat is marked as one, and only a fresh press follows a release, so the guards need no key release. Voice
-dictation observes window key-up and `ModifiersChangedEvent` separately to distinguish a tap from a hold.
+guards (R-B6QNX, R-TJPYT) depend on, as does the record of what held focus when the key went down (R-TJPYT). GPUI shows
+no key release before bindings run, and the focus guards need none: a held repeat is marked as one, and only a fresh
+press follows a release, so the guards need no key release. Voice dictation observes window key-up and
+`ModifiersChangedEvent` separately to distinguish a tap from a hold.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_layer_the_key_capture_closes_is_taken_as_closed_by_that_press
@@ -225,14 +247,17 @@ test:crates/gui/farhelm-gui/src/actions_tests.rs::keypad_digits_and_extra_modifi
 
 ### R-DYCFS: Rows run before bindings
 
-For keys left by focus guards, capture and dictation, the keystroke interceptor matches the rows before any binding or
-listener: it dispatches the row's action and stops the key, so no terminal program or text field receives it, whether or
-not a feature handles the action yet. A held repeat of a row whose action ignores repeat is stopped without dispatching.
+For keys left by the after-close guards, capture and dictation, the keystroke interceptor matches the rows before any
+binding or listener: it dispatches the row's action and stops the key, so no terminal program or text field receives it,
+whether or not a feature handles the action yet. The check that drops the repeats of a key first pressed elsewhere
+(R-TJPYT) comes after the rows, so a chord that repeats across tabs (R-T9ZRX) keeps repeating. A held repeat of a row
+whose action ignores repeat is stopped without dispatching.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/actions_tests.rs::every_physical_shortcut_runs_from_a_focused_terminal_and_never_reaches_it,
 test:crates/gui/farhelm-gui/src/actions_tests.rs::a_held_number_key_acts_once_and_held_terminal_chords_repeat,
-test:crates/gui/farhelm-gui/src/actions_tests.rs::a_physical_shortcut_with_no_handler_never_reaches_a_focused_text_field
+test:crates/gui/farhelm-gui/src/actions_tests.rs::a_physical_shortcut_with_no_handler_never_reaches_a_focused_text_field,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_held_tab_chord_walks_from_terminal_to_terminal
 
 ### R-QDSMJ: The US fallback
 

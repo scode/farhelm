@@ -7602,3 +7602,271 @@ fn the_text_size_shortcut_steps_a_direct_agent_session_with_no_shell_tab(cx: &mu
         "the chord typed nothing into the editor"
     );
 }
+
+// ---- A key held while focus moves into an agent -------------------------------------------------------------------
+
+/// Put focus on `session`'s row with the keyboard, as a user who Tabs to it does, from the actions button beside it.
+fn focus_row(window: &mut Window<'_>, menu: &'static str, chord: &str, row: &str) {
+    window
+        .cx
+        .update(|_, cx| crate::focus::set_click_focuses_controls(true, cx));
+    click(window.cx, menu);
+    keys(window.cx, "escape");
+    keys(window.cx, chord);
+    assert_eq!(
+        test_support::focused_id(window.cx).as_deref(),
+        Some(row),
+        "the premise: focus is on the row"
+    );
+}
+
+/// Why this matters: opening a session from its row with Enter puts focus in its terminal at once, so holding that Enter
+/// a little too long used to submit whatever draft the agent's prompt held (R-TJPYT, R-CAC7H).
+///
+/// Specified: with a open and focus on b's row, Enter opens b and focuses its terminal. Repeats of that Enter send b's
+/// terminal nothing, once it is live too. After the release a fresh Enter reaches it at once, and so does its repeat.
+#[gpui::test]
+fn enter_held_on_a_session_row_types_nothing_into_the_terminal_it_opens(cx: &mut TestAppContext) {
+    let mut window = open(cx, snapshot(&[]));
+    let agent = window.stream_of(None);
+    window.go_live(agent, "agent a");
+    focus_row(&mut window, "session-menu-a", "tab", "session-row-b");
+
+    test_support::press(window.cx, "enter", false);
+    let b = window
+        .opened
+        .borrow()
+        .iter()
+        .position(|(_, attach)| attach.session == "b")
+        .expect("Enter opened b");
+    window.go_live(b, "agent b");
+    assert!(
+        test_support::terminal_focused(window.cx),
+        "the premise: b's terminal has focus"
+    );
+    window.received(b);
+    test_support::press(window.cx, "enter", true);
+    test_support::press(window.cx, "enter", true);
+    assert!(!window.typed_into(b), "no repeat reached b's agent");
+
+    test_support::release(window.cx, "enter");
+    test_support::press(window.cx, "enter", false);
+    assert!(window.typed_into(b), "a fresh Enter counts at once");
+    test_support::press(window.cx, "enter", true);
+    assert!(window.typed_into(b), "and so does its own repeat");
+}
+
+/// Why this matters: losing the helm's connection throws the terminals away and forgets what held a key back until then
+/// (a dictation chord, a launch sequence), and once it is back a new terminal takes focus by itself. A key still down
+/// from before used to type into it (R-TJPYT, R-6VHWT). A plain letter stands in for all of them here: the check asks
+/// only where the key went down, not what it was doing there.
+///
+/// Specified: with a letter pressed in a's terminal and held, the connection breaks and comes back, and a's new
+/// terminal has focus. The letter's repeats send it nothing, and a fresh press types.
+#[gpui::test]
+fn a_key_held_through_a_reconnect_reaches_no_terminal(cx: &mut TestAppContext) {
+    let mut window = open(cx, snapshot(&[]));
+    window.go_live(0, "agent");
+    test_support::press(window.cx, "x", false);
+    assert!(window.typed_into(0), "the premise: the letter was typed");
+
+    window.helm.break_channel();
+    settle(window.cx);
+    let first = window.opened.borrow().len();
+    window.helm.connect(snapshot(&[]));
+    settle(window.cx);
+    let again = window.reopened_stream(first, None);
+    window.go_live(again, "agent");
+    assert!(
+        test_support::terminal_focused(window.cx),
+        "the premise: the new terminal has focus"
+    );
+    window.received(again);
+    test_support::press(window.cx, "x", true);
+    test_support::press(window.cx, "x", true);
+    assert!(!window.typed_into(again), "no repeat reached the agent");
+    test_support::release(window.cx, "x");
+    test_support::press(window.cx, "x", false);
+    assert!(window.typed_into(again), "a fresh press counts at once");
+}
+
+/// Why this matters: the tab chords are meant to be held, stepping from tab to tab (R-T9ZRX), and each step moves focus
+/// into another terminal. The guard against a key held since before focus moved must not end the walk after one step,
+/// nor let any of it into a terminal on the way.
+///
+/// Specified: with the agent terminal and tabs t1 to t3 live, the next-tab chord pressed on the agent terminal and held
+/// shows t1, t2, t3 and the agent terminal again, one per event, and none of the terminals receives anything typed.
+#[gpui::test]
+fn a_held_tab_chord_walks_from_terminal_to_terminal(cx: &mut TestAppContext) {
+    let (_, next) = tab_chords();
+    let mut window = open(cx, snapshot(&["t1", "t2", "t3"]));
+    let streams = [None, Some("t1"), Some("t2"), Some("t3")].map(|tab| window.stream_of(tab));
+    for stream in streams {
+        window.go_live(stream, "ready");
+        window.received(stream);
+    }
+    assert!(
+        test_support::terminal_focused(window.cx),
+        "the premise: the agent terminal has focus"
+    );
+    for (step, shown) in [Some("t1"), Some("t2"), Some("t3"), None]
+        .into_iter()
+        .enumerate()
+    {
+        test_support::press(window.cx, next, step > 0);
+        assert_eq!(window.chosen().as_deref(), shown, "step {step}");
+        assert!(test_support::terminal_focused(window.cx), "step {step}");
+    }
+    for stream in streams {
+        assert!(!window.typed_into(stream), "stream {stream} got a key");
+    }
+}
+
+/// Why this matters: a directly integrated agent's prompt editor keeps the user's draft between visits, and a request
+/// may be waiting when the user arrives. Enter held on the session's row must neither send the one nor approve the other
+/// (R-TJPYT, R-N40W8). The editor itself refuses a held Enter too, so this also holds two keys it would take: a held
+/// Backspace would delete the draft and a held letter would run on into it.
+///
+/// Specified, for a session with a kept draft and for one with an empty editor and a request past its guard: Enter on
+/// the row opens the session with focus in its editor, and its repeats send the agent nothing. Backspace and a letter
+/// pressed on the row and held while the app moves focus into the editor leave the draft as it was. A fresh Enter sends
+/// the draft in the first case and answers the request in the second.
+#[gpui::test]
+fn enter_held_on_a_direct_agents_row_neither_sends_nor_answers(cx: &mut TestAppContext) {
+    use crate::direct_agent::{tests::three_way_ask, view::ASK_GUARD};
+    use crate::focus_tests::held;
+    use farhelm_proto::direct_agent::{DirectAgentInput, DirectAgentOutput};
+
+    for draft in [Some("d"), None] {
+        // An app for each case: the prompt the first one sends would keep its surface parked for the second.
+        let mut app = cx.new_app();
+        let (mut window, agents) = open_direct(&mut app, &[]);
+        attach_direct(&mut window, &agents, 0);
+        let surface = |window: &mut Window<'_>| {
+            let set = window.set();
+            window
+                .cx
+                .update(|_, cx| set.read(cx).main().direct_agent().cloned())
+                .expect("the premise: a's surface is open")
+        };
+        let view = surface(&mut window);
+        choose_direct(&mut window, &view);
+        drop(view);
+        if let Some(draft) = draft {
+            keys(window.cx, draft);
+        }
+        click(window.cx, "session-row-b");
+        settle(window.cx);
+        focus_row(&mut window, "session-menu-a", "shift-tab", "session-row-a");
+
+        test_support::press(window.cx, "enter", false);
+        assert_eq!(
+            agents.borrow().len(),
+            2,
+            "the premise: Enter opened a again"
+        );
+        attach_direct(&mut window, &agents, 1);
+        if draft.is_none() {
+            let request = DirectAgentOutput::PermissionRequested(three_way_ask("r1", None));
+            agent_says(&mut window, &agents, 1, vec![request]);
+        }
+        test_support::show_next_frame(window.cx);
+        test_support::advance(window.cx, ASK_GUARD * 2);
+        sent_inputs(&agents, 1);
+        test_support::press(window.cx, "enter", true);
+        test_support::press(window.cx, "enter", true);
+        assert_eq!(sent_inputs(&agents, 1), [], "{draft:?}: the repeats");
+        test_support::release(window.cx, "enter");
+
+        if let Some(draft) = draft {
+            let view = surface(&mut window);
+            for key in ["backspace", "x"] {
+                focus_row(&mut window, "session-menu-a", "shift-tab", "session-row-a");
+                keys(window.cx, key);
+                choose_direct(&mut window, &view);
+                assert!(!held(window.cx, key), "held {key} goes no further");
+                assert!(!held(window.cx, key), "nor does its next repeat");
+                let text = window.cx.update(|_, cx| {
+                    let editor = view.read(cx).composer_state()?;
+                    Some(editor.text(cx).to_string())
+                });
+                assert_eq!(text.as_deref(), Some(draft), "held {key} edited the draft");
+            }
+        }
+
+        test_support::press(window.cx, "enter", false);
+        let sent = sent_inputs(&agents, 1);
+        match (draft, sent.as_slice()) {
+            (Some(draft), [DirectAgentInput::SendPrompt { text, .. }]) => assert_eq!(text, draft),
+            (None, [DirectAgentInput::RespondPermission { option_id, .. }]) => {
+                assert_eq!(option_id, "o-once");
+            }
+            _ => panic!("{draft:?}: a fresh Enter sent {sent:?}"),
+        }
+        app.quit();
+    }
+}
+
+/// Why this matters: Tab held to walk through a session's window must not walk on out of the prompt editor, where Tab
+/// can complete a command, but must still get there through the surface's other stops, which share the surface's key
+/// context (R-TJPYT, R-7Q1B1). Held arrows recall earlier prompts in the editor, so they stop there as well.
+///
+/// Specified: with focus two stops before a direct agent's prompt editor, Tab goes to the transcript, its first repeat
+/// to the editor, and further repeats leave focus there. Up held since before focus came to the editor recalls nothing,
+/// while a fresh Up recalls the prompt sent before. A fresh Tab goes on.
+#[gpui::test]
+fn tab_held_into_a_prompt_editor_stops_there(cx: &mut TestAppContext) {
+    let (mut window, agents) = open_direct(cx, &["t1"]);
+    attach_direct(&mut window, &agents, 0);
+    let set = window.set();
+    let view = window
+        .cx
+        .update(|_, cx| set.read(cx).main().direct_agent().cloned())
+        .expect("the premise: a's surface is open");
+    choose_direct(&mut window, &view);
+    let draft = |window: &mut Window<'_>| {
+        window.cx.update(|_, cx| {
+            view.read(cx)
+                .composer_state()
+                .map(|editor| editor.text(cx).to_string())
+        })
+    };
+    let editor = test_support::focused_id(window.cx);
+    keys(window.cx, "h i enter");
+    assert_eq!(
+        sent_prompts(&agents, 0),
+        ["hi"],
+        "the premise: a prompt went"
+    );
+
+    keys(window.cx, "shift-tab");
+    test_support::press(window.cx, "up", false);
+    choose_direct(&mut window, &view);
+    test_support::press(window.cx, "up", true);
+    assert_eq!(
+        draft(&mut window).as_deref(),
+        Some(""),
+        "held Up recalls nothing"
+    );
+    test_support::press(window.cx, "up", false);
+    assert_eq!(draft(&mut window).as_deref(), Some("hi"), "a fresh Up does");
+    test_support::press(window.cx, "down", false);
+
+    keys(window.cx, "shift-tab shift-tab");
+    test_support::press(window.cx, "tab", false);
+    assert_eq!(
+        test_support::focused_id(window.cx).as_deref(),
+        Some(crate::direct_agent::view::TRANSCRIPT_STOP_ID),
+        "the press goes to the transcript"
+    );
+    for _ in 0..3 {
+        test_support::press(window.cx, "tab", true);
+        assert_eq!(test_support::focused_id(window.cx), editor);
+    }
+    test_support::press(window.cx, "tab", false);
+    assert_ne!(
+        test_support::focused_id(window.cx),
+        editor,
+        "a fresh Tab goes on"
+    );
+}

@@ -141,10 +141,6 @@ consequences.
   is replayed as a click at the control's center, so for a covered or scrolled-away control it can allow an agent's
   request or delete a trashed folder (`vendor/gpui/src/window.rs:8329`; overlaps calculated).
 
-- [`held-enter-on-session-row-types-into-agent.md`](held-enter-on-session-row-types-into-agent.md) — Holding Enter on a
-  sidebar session or a terminal tab opens it and then sends repeated Enters to its agent, which can submit a draft or
-  accept a prompt (`focus.rs:648`; `R-TJPYT`).
-
 - [`held-enter-on-vanishing-control-types-into-agent.md`](held-enter-on-vanishing-control-types-into-agent.md) — Holding
   Enter on Allow, Clear or Dismiss sends the key's repeats to the open session's agent once the control goes and focus
   returns home (`focus.rs:2071`; `R-TJPYT` forbids it, `R-S0XCJ` may accept it).
@@ -1303,10 +1299,6 @@ consequences.
 - [`trailing-host-credentials-first-contact-replaced-alert.md`](trailing-host-credentials-first-contact-replaced-alert.md)
   — `hosts/settings/credentials.rs:900,946` display "This host was replaced or reinstalled while settings were open"
   (and "before the host changed") on ordinary `None -> Some` first contact.
-
-- [`trailing-focus-rs-cites-r-sd38r-without-pin.md`](trailing-focus-rs-cites-r-sd38r-without-pin.md) — Spec manifest:
-  `focus.rs:372` cites `R-SD38R` without `focus/CONTRACT.md` pinning it in `implements_rules`, producing a new
-  `spec-for check --warnings` warning.
 
 - [`trailing-host-credentials-save-frame-omits-discard-offer.md`](trailing-host-credentials-save-frame-omits-discard-offer.md)
   — `HostCredentialsSection::save_frame` (`hosts/settings/credentials.rs:212`) omits `!self.saving` (Discard presence)
@@ -3013,10 +3005,6 @@ consequences.
   `without_a_readable_ssh_key_build_is_unavailable_and_says_why` (`settings/recipe_tests.rs:1127`) claims to cover an
   unreadable key but checks only a missing one (`R-VBYPY`).
 
-- [`held-key-types-after-reconnect.md`](held-key-types-after-reconnect.md) — A key held while the helm connection drops
-  and returns repeats into the agent's terminal (`actions.rs:1044`), a dictation chord included, because the reset
-  forgets it (`R-TJPYT`; `R-S0XCJ` may accept it).
-
 - [`held-shortcut-tests-bind-own-chords.md`](held-shortcut-tests-bind-own-chords.md) — Test gap: `session_shortcuts`
   (`actions_tests.rs:337`) binds Delete, Rename and the switcher itself, so the tests cited by `R-SSWX3` and `R-17VXP`
   pass if the app binds a wrong chord or none.
@@ -3130,8 +3118,8 @@ consequences.
   for a marked but incomplete template, although the shortcut opens New (`R-4FH5Z`, `R-MMHY4`).
 
 - [`held-enter-shows-template-name-error.md`](held-enter-shows-template-name-error.md) — `SavePanel::new`
-  (`templates/save_panel.rs:104`) saves on held Enter repeats, so holding Enter on Save as template opens the panel with
-  a missing-name error, and a refused save is re-sent while the key is held (likely).
+  (`templates/save_panel.rs:104`) saves on held Enter repeats, so a save the helm refuses is sent again on each repeat
+  while Enter is held in the name field (likely).
 
 - [`tab-switch-sends-no-focus-report.md`](tab-switch-sends-no-focus-report.md) — `tab_hidden`
   (`terminal/attached.rs:1743`) leaves `window_focus` true, so a program in mode 1004 gets no focus-out when its tab is

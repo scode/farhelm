@@ -1783,19 +1783,25 @@ fn open_recording_terminal(
 }
 
 /// Send an auto-repeat of `key`, held down since its last press: a key-down with `is_held` set, spelled as a press
-/// of the key is ([`keys`] adds the text a key types), and check.
-pub(crate) fn held(cx: &mut VisualTestContext, key: &'static str) {
+/// of the key is ([`keys`] adds the text a key types), and check. Whether Farhelm let the key go on is the answer: for
+/// a letter or Space that is when the platform types it into the focused field, which this does not do, since GPUI's
+/// test window types only for a simulated fresh press. So a test about a held letter has to look at the answer; the
+/// field's text stays the same either way. For a key a binding handles, such as Backspace, the answer is `false`
+/// whether the binding ran or the repeat was dropped, so a test looks at the text instead.
+pub(crate) fn held(cx: &mut VisualTestContext, key: &'static str) -> bool {
     let keystroke = match Keystroke::parse(key) {
         Ok(keystroke) => keystroke.with_simulated_ime(),
         Err(error) => panic!("{key} is not a keystroke: {error}"),
     };
-    cx.simulate_event(KeyDownEvent {
+    let event = gpui::PlatformInput::KeyDown(KeyDownEvent {
         native_key: None,
         keystroke,
         is_held: true,
         prefer_character_input: false,
     });
-    check(cx);
+    let result = cx.update(|window, cx| window.dispatch_event(event, cx));
+    settle(cx);
+    result.propagate
 }
 
 /// Whether the user has moved on since `mark`.
@@ -1882,6 +1888,25 @@ fn another_key_ends_the_escape_guard(cx: &mut TestAppContext) {
         ["a", "escape"],
         "the next Escape reaches the program"
     );
+}
+
+/// Why this matters: on macOS an input method takes the keys of a composition, so the interceptor never sees them. A
+/// user who answers a question with Enter, composes a word in the terminal and commits it with a held Enter would
+/// otherwise lose that Enter's repeats to the guard of the first one (R-TJPYT).
+///
+/// Specified: Enter closes a question over the terminal, and a held repeat of it reaches nothing. Once an input method
+/// has taken a key, a held Enter reaches the terminal.
+#[gpui::test]
+fn a_key_the_input_method_takes_ends_the_closing_guard(cx: &mut TestAppContext) {
+    let (cx, terminal, typed) = open_recording_terminal(cx);
+    close_question_with(cx, "enter");
+    assert!(focused(cx, &terminal));
+    held(cx, "enter");
+    assert!(typed.borrow().is_empty(), "the premise: the guard is up");
+
+    cx.simulate_event(gpui::ImeConsumedKeyEvent);
+    held(cx, "enter");
+    assert_eq!(*typed.borrow(), ["enter held"]);
 }
 
 /// Why this matters: the rule covers every layer a key closes, and Escape closes the most. A held Escape must close one
@@ -2301,6 +2326,202 @@ fn a_layer_the_key_capture_closes_is_taken_as_closed_by_that_press(cx: &mut Test
     held(cx, "x");
     keys(cx, "x");
     assert_eq!(*typed.borrow(), ["x"]);
+}
+
+// ---- A key held since before focus moved -----------------------------------------------------------------------------
+
+/// Move focus to `target` as an action of the app's does, after the user's latest input.
+fn move_focus(cx: &mut VisualTestContext, target: &FocusHandle) {
+    let target = target.clone();
+    cx.update(|window, cx| {
+        let mark = Mark::take(cx);
+        focus::focus_in_layer(&target, &mark, window, cx);
+    });
+    settle(cx);
+    redraw(cx);
+}
+
+/// Why this matters: a held key's repeats were aimed at what the user pressed. If focus moves to a text field while the
+/// key is down, a letter would type there and Backspace would eat what the user had written, one repeat at a time
+/// (R-TJPYT: "A held key counts only where it was first pressed"). Letting go must be all it takes: a press after that
+/// is ordinary input at once, and so are its own repeats, or a user could not hold Backspace in the field.
+///
+/// Specified: in a dialog with a button and a text field reading `ab`, a letter, Backspace, Space, Enter and Delete
+/// each pressed on the button do nothing to the field when focus then moves to it and the key repeats. With no time
+/// passing, a fresh press of Backspace or the letter edits the field, and so does a repeat of that press.
+#[gpui::test]
+fn a_key_held_from_elsewhere_never_edits_a_text_field(cx: &mut TestAppContext) {
+    let cx = open(cx, |_, _| div().into_any_element());
+    let pressed = handle(cx);
+    let (_, _, field) = open_placed_dialog(
+        cx,
+        vec![
+            ("pressed", 0., PlacedKind::Button(pressed.clone())),
+            ("field", 100., PlacedKind::Field),
+        ],
+        &pressed,
+    );
+    let state = field.borrow().clone().expect("the field was drawn");
+    let target = cx.update(|_, cx| state.focus_handle(cx));
+    let text = |cx: &mut VisualTestContext| cx.update(|_, cx| state.text(cx).to_string());
+    click(cx, "field");
+    keys(cx, "a b");
+    assert_eq!(text(cx), "ab", "the premise: the field takes typing");
+
+    for key in ["x", "backspace", "space", "enter", "delete"] {
+        keys(cx, "left");
+        move_focus(cx, &pressed);
+        assert!(focused(cx, &pressed), "the premise: the button has focus");
+        keys(cx, key);
+        move_focus(cx, &target);
+        assert!(
+            focused(cx, &target),
+            "the premise: focus moved to the field"
+        );
+        assert!(!held(cx, key), "held {key} goes no further");
+        assert!(!held(cx, key), "nor does its next repeat");
+        assert_eq!(text(cx), "ab", "held {key} edited nothing");
+        keys(cx, "end");
+    }
+
+    keys(cx, "x");
+    assert_eq!(text(cx), "abx", "a fresh letter types");
+    assert!(held(cx, "x"), "and its repeat goes on to type");
+    keys(cx, "backspace");
+    held(cx, "backspace");
+    assert_eq!(text(cx), "a", "a fresh Backspace and its repeats delete");
+}
+
+/// Why this matters: on macOS an input method takes the keys of a composition, so Farhelm never sees them go down. The
+/// held-key guard (R-TJPYT) compares focus with where the last key was pressed. If it still went by a key pressed
+/// before focus moved, a user who holds Backspace to clear a composition and the text before it would see the deleting
+/// stop halfway.
+///
+/// Specified: Enter is pressed on a button, focus moves to a text field reading `ab`, and an input method takes a key
+/// there. The repeats of a Backspace that follow delete from the field.
+#[gpui::test]
+fn backspace_held_through_a_composition_goes_on_deleting(cx: &mut TestAppContext) {
+    let cx = open(cx, |_, _| div().into_any_element());
+    let pressed = handle(cx);
+    let (_, _, field) = open_placed_dialog(
+        cx,
+        vec![
+            ("pressed", 0., PlacedKind::Button(pressed.clone())),
+            ("field", 100., PlacedKind::Field),
+        ],
+        &pressed,
+    );
+    let state = field.borrow().clone().expect("the field was drawn");
+    let target = cx.update(|_, cx| state.focus_handle(cx));
+    let text = |cx: &mut VisualTestContext| cx.update(|_, cx| state.text(cx).to_string());
+    click(cx, "field");
+    keys(cx, "a b");
+    move_focus(cx, &pressed);
+    keys(cx, "enter");
+    move_focus(cx, &target);
+    assert!(
+        focused(cx, &target),
+        "the premise: focus moved to the field"
+    );
+    held(cx, "backspace");
+    assert_eq!(text(cx), "ab", "the premise: the guard is up");
+
+    cx.simulate_event(gpui::ImeConsumedKeyEvent);
+    held(cx, "backspace");
+    assert_eq!(text(cx), "a", "the first repeat after the input method's");
+    held(cx, "backspace");
+    assert_eq!(text(cx), "", "and the next");
+}
+
+/// Why this matters: a click is a new gesture and says where the user wants to type. Someone who clicks into a field
+/// with a key still down gets that key there, as in any other app, and a guard that outlived the click would drop input
+/// aimed at exactly what has focus.
+///
+/// Specified: with a letter pressed on a dialog's button and held, the user clicks a text field, and the letter's
+/// repeat goes on to be typed there.
+#[gpui::test]
+fn a_click_lets_a_held_key_act_where_it_landed(cx: &mut TestAppContext) {
+    let cx = open(cx, |_, _| div().into_any_element());
+    let pressed = handle(cx);
+    let (_, _, field) = open_placed_dialog(
+        cx,
+        vec![
+            ("pressed", 0., PlacedKind::Button(pressed.clone())),
+            ("field", 100., PlacedKind::Field),
+        ],
+        &pressed,
+    );
+    let state = field.borrow().clone().expect("the field was drawn");
+    let target = cx.update(|_, cx| state.focus_handle(cx));
+    keys(cx, "x");
+    click(cx, "field");
+    assert!(focused(cx, &target), "the premise: the click took focus");
+    assert!(held(cx, "x"), "the repeat goes on to type there");
+}
+
+/// Why this matters: Tab and the arrows are held to go on past several controls, and each repeat arrives where the one
+/// before it moved focus to. The guard for a key held since before focus moved would stop them after one step if it did
+/// not know them (R-W4PPP, R-TJPYT).
+///
+/// Specified: in a dialog of a button, a text field and two more buttons, Tab pressed on the first and held walks one
+/// control per repeat, through the field; Shift+Tab held walks back the same way. In a menu of four items, Down
+/// pressed on the first and held walks one item per repeat, and Up held walks back.
+#[gpui::test]
+fn held_tab_and_arrows_walk_on_through_controls(cx: &mut TestAppContext) {
+    let anchor: Rc<RefCell<Option<Anchor>>> = Rc::default();
+    let drawn = anchor.clone();
+    let cx = open(cx, move |window, cx| {
+        anchor_element("opener", &drawn, window, cx).into_any_element()
+    });
+    let anchor = anchor.borrow().clone().expect("the anchor was drawn");
+    let buttons = [handle(cx), handle(cx), handle(cx)];
+    let (_, _, field) = open_placed_dialog(
+        cx,
+        vec![
+            ("one", 0., PlacedKind::Button(buttons[0].clone())),
+            ("two", 100., PlacedKind::Field),
+            ("three", 200., PlacedKind::Button(buttons[1].clone())),
+            ("four", 300., PlacedKind::Button(buttons[2].clone())),
+        ],
+        &buttons[0],
+    );
+    let state = field.borrow().clone().expect("the field was drawn");
+    let walk = [
+        buttons[0].clone(),
+        cx.update(|_, cx| state.focus_handle(cx)),
+        buttons[1].clone(),
+        buttons[2].clone(),
+    ];
+    assert!(focused(cx, &walk[0]), "the premise: focus starts on one");
+    keys(cx, "tab");
+    held(cx, "tab");
+    held(cx, "tab");
+    assert!(focused(cx, &walk[3]), "held Tab walked to the last control");
+    keys(cx, "shift-tab");
+    held(cx, "shift-tab");
+    held(cx, "shift-tab");
+    assert!(focused(cx, &walk[0]), "held Shift+Tab walked back");
+
+    let items = [handle(cx), handle(cx), handle(cx), handle(cx)];
+    open_menu(
+        cx,
+        anchor,
+        ["first", "second", "third", "fourth"]
+            .into_iter()
+            .zip(items.clone())
+            .collect(),
+    );
+    assert!(
+        focused(cx, &items[0]),
+        "the premise: the menu starts on first"
+    );
+    keys(cx, "down");
+    held(cx, "down");
+    held(cx, "down");
+    assert!(focused(cx, &items[3]), "held Down walked to the last item");
+    keys(cx, "up");
+    held(cx, "up");
+    assert!(focused(cx, &items[1]), "held Up walked back");
 }
 
 // ---- Scrolling the focused control into view -------------------------------------------------------------------------

@@ -219,8 +219,9 @@ pub enum TextInputEvent {
     /// that treats a held Enter like any other matches `Submitted { .. }`.
     Submitted {
         /// Whether this Enter was an auto-repeat of a key already down: the platform's `is_held`, which the checkbox,
-        /// the radio group and the select read the same way. That is so wherever the key's first press went, so a held
-        /// Enter that carried focus into this field from another control is held here too. Reported, never acted on:
+        /// the radio group and the select read the same way. That is so wherever the key's first press went, so an
+        /// Enter still down as the user clicks into this field is held here too. (One that came here by any other move
+        /// of focus never arrives, R-TJPYT.) Reported, never acted on:
         /// whether a held Enter may run the editor's action is the editor's to decide (the module docs, "A held
         /// Enter"). Always `false` for a Shift+Enter in the field that keeps line breaks
         /// ([`TextInputState::new_keeping_line_breaks`]), whose key-down no listener sees (the module docs' NOTE).

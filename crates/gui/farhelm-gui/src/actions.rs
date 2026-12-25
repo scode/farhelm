@@ -86,8 +86,9 @@
 //!
 //! The guard asks what the key would run, not which chord it is, because a chord means different things in different
 //! places: R-QZBPF has the Linux Delete chord, Ctrl+Shift+Backspace, leave text editors other than the terminal alone,
-//! so where a text field's own binding wins, holding that chord keeps repeating as the field wants. A key that is not
-//! bound to a listed action keeps every repeat, which a terminal's program needs for held arrows and letters.
+//! so where a text field's own binding wins, holding that chord keeps repeating as the field wants. This guard leaves
+//! every other key its repeats, which a terminal's program needs for held arrows and letters; "A held key counts only
+//! where it was pressed" below says which of those are dropped.
 //!
 //! The list is for actions that ignore repeat wherever their binding wins. A key that ignores repeat for one owner and
 //! only in some states is checked in that owner's hook instead (R-17VXP): an agent's prompt editor runs its Escape and
@@ -104,6 +105,16 @@
 //! stops its keys before the focused element sees them, so the Keyboard shortcuts and terminal tab actions check
 //! composition in their handlers.
 //!
+//! ## A held key counts only where it was pressed
+//!
+//! When focus moves while a key is down, the rest of its repeats were not aimed at whatever has focus now, so the
+//! interceptor drops them (R-TJPYT): without that, Enter held a little too long on a session's row would open the session
+//! and then submit whatever draft its agent holds. The focus coordinator knows where the key went down
+//! ([`crate::focus::key_held_from_elsewhere`]). The keys that walk (Tab, the arrows and the paging keys, `WALKING_KEYS`)
+//! are excepted, since moving on is what they were pressed for, except in a terminal and in a text field of a directly
+//! integrated agent's surface, where they do something else (complete a command, bring back an earlier message). The
+//! check comes after the physical-key rows and dictation's keys, so a held tab chord goes on from tab to tab.
+//!
 //! ## Shortcuts matched by the physical key
 //!
 //! Some shortcuts match by where the key sits rather than what it prints: the template number keys (R-1SFYJ: "the
@@ -111,8 +122,8 @@
 //! (R-NV6YA: "physical Slash, no extra modifiers"), terminal text size (R-B0PDJ: the US positions of = and −) and
 //! terminal tabs (R-T9ZRX: the US positions of `[` and `]`). A key binding cannot express that, because GPUI matches
 //! bindings by the logical key: on Linux it reports Ctrl+Shift+1 as Ctrl+`!` on a US layout and as something else on
-//! others. So [`PHYSICAL_KEYS`] lists them by key. For presses left by focus guards, key capture and dictation
-//! cancellation, the interceptor dispatches the row's action before any binding or listener and stops the
+//! others. So [`PHYSICAL_KEYS`] lists them by key. For presses left by the after-close guards, key capture and
+//! dictation cancellation, the interceptor dispatches the row's action before any binding or listener and stops the
 //! key, so neither a focused terminal's program nor a text field receives it, whether or not a feature handles the
 //! action yet. A held repeat of a row whose action is in `ONCE_PER_PRESS` is stopped without dispatching; any other row
 //! acts on every repeat.
@@ -609,7 +620,8 @@ fn install_interceptor(cx: &mut App) {
 
 /// The keystroke interceptor, which sees every key before GPUI matches a binding for it: it hands the key to an armed
 /// key capture first. Dictation can take a cancellation key even from [`PHYSICAL_KEYS`]. Those rows still win over
-/// configurable triggers. Finally stop held repeats of keys that would run a `ONCE_PER_PRESS` action.
+/// configurable triggers. Finally stop held repeats of keys that would run a `ONCE_PER_PRESS` action, and those of a
+/// key first pressed while something else held focus ([`stray_repeat`]).
 ///
 /// The capture goes first so that it sees the number-key chords and Escape before their rows and bindings take them; a
 /// key it cancels on is judged by the rest as it would be with nothing armed (a held repeat stays a repeat).
@@ -647,9 +659,40 @@ fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
             voice_interaction(&event.context_stack, window, cx);
         }
         cx.stop_propagation();
-    } else if down.is_held && runs_once_per_press(&down.keystroke, &event.context_stack, cx) {
+    } else if down.is_held
+        && (runs_once_per_press(&down.keystroke, &event.context_stack, cx)
+            || stray_repeat(&down.keystroke, &event.context_stack, window, cx))
+    {
         cx.stop_propagation();
     }
+}
+
+/// The keys that move focus or a highlight one step, by GPUI's key names. Their repeats go on after they have moved
+/// focus, since that is what holding them asks for ([`stray_repeat`]).
+const WALKING_KEYS: &[&str] = &[
+    "tab", "up", "down", "left", "right", "pageup", "pagedown", "home", "end",
+];
+
+/// Whether a held repeat of `keystroke`, about to go to the focused element whose context stack is `context_stack`, was
+/// aimed at something else: the key was pressed before focus came here (R-TJPYT).
+///
+/// A walking key ([`WALKING_KEYS`], whatever its modifiers) is no stray while it walks through controls, lists and
+/// menus. It is one in a terminal and in a directly integrated agent's prompt editor or form field, where the same key
+/// means something else to the agent. [`DIRECT_AGENT_CONTEXT`] alone does not say so: it covers the whole surface, and
+/// with it the answer buttons and scroll stops Tab walks through.
+fn stray_repeat(
+    keystroke: &Keystroke,
+    context_stack: &[KeyContext],
+    window: &Window,
+    cx: &App,
+) -> bool {
+    if !crate::focus::key_held_from_elsewhere(window, cx) {
+        return false;
+    }
+    let within = |name: &str| context_stack.iter().any(|context| context.contains(name));
+    let agent_takes_it =
+        within(TERMINAL_CONTEXT) || within(DIRECT_AGENT_CONTEXT) && within(TEXT_INPUT_CONTEXT);
+    agent_takes_it || !WALKING_KEYS.contains(&keystroke.key.as_str())
 }
 
 // ---- Voice dictation ------------------------------------------------------------------------------------------------

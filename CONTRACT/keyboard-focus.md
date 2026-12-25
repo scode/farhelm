@@ -42,12 +42,12 @@ the test in R-8E0C9.
 - R-54J4H: A waiting item is reached with the pointer or a shortcut that answers or focuses it (known gap: how each kind
   announces itself and which shortcuts reach it is not settled).
 - R-Y35VV: While a terminal has focus, Tab, Escape, Enter and ordinary keys go to its program, even while an item waits,
-  except the configured voice shortcut, the key that cancels a held recording and its repeats (R-6VHWT), and plain
-  Escape during active dictation. During opening, listening or a pending microphone retry, Escape cancels dictation and
-  arms the half-second guard. A waiting item takes none of a directly integrated agent's prompt editor's keys either.
-  Its open slash-command menu and active dictation still take their keys, while its own ask bar takes answer keys only
-  when uncovered (not while an approval card waits, R-N40W8; R-QHC43, R-6VHWT). A form open in the editor's place takes
-  the keys R-YC4WY names.
+  except the configured voice shortcut, the key that cancels a held recording and its repeats (R-6VHWT), plain Escape
+  during active dictation, and the repeats of a key first pressed elsewhere (detail). During opening, listening or a
+  pending microphone retry, Escape cancels dictation and arms the half-second guard. A waiting item takes none of a
+  directly integrated agent's prompt editor's keys either. Its open slash-command menu and active dictation still take
+  their keys, while its own ask bar takes answer keys only when uncovered (not while an approval card waits, R-N40W8;
+  R-QHC43, R-6VHWT). A form open in the editor's place takes the keys R-YC4WY names.
 - R-2A0B1: An SSH question from a host's first connection attempt at startup may open its popover on the answer field,
   only before the first key or click after opening Farhelm.
 - R-AMC9A: SSH questions from later connection attempts wait in the sidebar, except a sign-in the user just started and
@@ -292,7 +292,9 @@ enforced_by: review
 
 ### R-Y35VV: A focused terminal keeps its keys
 
-A waiting item never gets Escape from a focused terminal. Normally the press goes to the terminal's program.
+A waiting item never gets Escape from a focused terminal. Normally the press goes to the terminal's program. If focus
+moves into a terminal or a directly integrated agent's prompt editor while a key is down, by any route but a click, that
+key's repeats never reach it, whatever the key. A fresh press counts at once, and a click ends the guard (R-TJPYT).
 
 The terminal and the direct-agent editor give the configured voice shortcut to dictation (R-6VHWT). Dictation also takes
 the key that cancels a lone-modifier recording and its repeats before any app shortcut, permission answer, terminal or
@@ -317,7 +319,10 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_batch_is_answ
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::an_arriving_request_takes_no_focus_and_enter_answers_nothing,
 test:crates/gui/farhelm-gui/src/actions_tests.rs::escape_in_a_terminal_goes_to_the_program_and_leaves_a_tooltip_open,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_escape_right_after_a_dialog_closed_does_not_cancel_the_turn,
-review
+test:crates/gui/farhelm-gui/src/actions_tests.rs::a_key_held_from_elsewhere_never_reaches_a_terminal,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::enter_held_on_a_session_row_types_nothing_into_the_terminal_it_opens,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::enter_held_on_a_direct_agents_row_neither_sends_nor_answers,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::tab_held_into_a_prompt_editor_stops_there, review
 
 ### R-2A0B1: The startup SSH question may open
 

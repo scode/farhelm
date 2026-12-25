@@ -11,7 +11,10 @@
 //!   [`note_press`] before anything else): a key that a binding handles, Farhelm's own Tab and Escape or GPUI Kit's
 //!   editing keys in a text input, never reaches an ordinary key listener, and R-X3YRT counts every key press. The same
 //!   interceptor stops a repeat of a key press that closed a layer before any binding sees it, and it is not counted,
-//!   although focus has moved since ([`Closing`] says which presses repeat it). Enter goes through as ordinary input. Work
+//!   although focus has moved since ([`Closing`] says which presses repeat it). A fresh Enter goes through as ordinary input.
+//!   Any other move of focus while a key is down (a session chosen from its row, a pressed button that goes away, a
+//!   shell tab that exits) ends that key's repeats too, with no guard at the move itself: each press records what held
+//!   focus as it began, and the interceptor asks [`key_held_from_elsewhere`] (R-TJPYT). Work
 //!   that finishes later takes a [`Mark`] when the user starts it and asks [`has_moved_on`] before it moves focus or
 //!   opens anything. The layer manager refuses to open a layer for a mark the user has moved on from, which is how
 //!   "things the user did not start never open over what they are doing" is kept. The three public moves a feature
@@ -213,9 +216,10 @@ struct MovedOn {
     /// before anything can return early, so no key-down leaves another's flag behind. Separate from [`Closing`], which
     /// guards a focus handoff, while this answers handlers that act on a key in place.
     held: bool,
-    /// What held focus as the latest press began, with the count that press made, for [`focus_as_the_press_began`].
-    /// Weak, so a record nobody asks about keeps no control alive.
-    press_began: Option<(u64, WeakFocusHandle)>,
+    /// What held focus as the latest press began, a fresh key's, a click's or a key's that an input method took, for
+    /// [`focus_as_the_press_began`] and [`key_held_from_elsewhere`]. `None` when nothing held focus then. Weak, so a
+    /// record nobody asks about keeps no control alive.
+    press_began: Option<WeakFocusHandle>,
 }
 
 impl Global for MovedOn {}
@@ -345,7 +349,8 @@ pub fn has_moved_on(mark: &Mark, cx: &App) -> bool {
 /// The actions module's keystroke interceptor, which sees every key before GPUI matches a binding, calls this before
 /// it does anything else with the key (hands it to the key capture, queues a physical-key row's action), and stops a
 /// swallowed key itself once the key capture has had it. Recording first is what lets a layer the key capture's
-/// handler closes, which it does inside the interceptor, be taken as closed by this press.
+/// handler closes, which it does inside the interceptor, be taken as closed by this press. It is also why a fresh press
+/// can record what holds focus here: nothing the key does has moved focus yet.
 pub(crate) fn note_press(
     down: &KeyDownEvent,
     window: &mut Window,
@@ -353,6 +358,7 @@ pub(crate) fn note_press(
 ) -> (bool, Instant) {
     note_input(true, window, cx);
     let now = cx.background_executor().now();
+    let focused = window.focused(cx);
     let Some(moved) = installed_mut::<MovedOn>(cx) else {
         return (false, now);
     };
@@ -374,6 +380,7 @@ pub(crate) fn note_press(
     moved.closing = None;
     moved.last_press = Some((down.keystroke.clone(), now));
     moved.count += 1;
+    moved.press_began = focused.map(|handle| handle.downgrade());
     (false, now)
 }
 
@@ -384,15 +391,28 @@ fn note_click(focused: Option<FocusHandle>, cx: &mut App) {
         return;
     };
     moved.count += 1;
-    moved.press_began = focused.map(|handle| (moved.count, handle.downgrade()));
+    moved.press_began = focused.map(|handle| handle.downgrade());
     // A layer the click closes has no closing key to guard.
     moved.last_press = None;
     moved.closing = None;
     moved.held = false;
 }
 
-/// What held focus as the latest press began, while that press is still the user's latest input: `None` once a key or
-/// another click has come since, or when nothing held focus then (or it has gone).
+/// An input method took a key, so it never reaches [`note_press`]. Record that it was pressed where focus is, or the
+/// record would still name wherever an earlier key was pressed. Backspace held through the end of a composition starts
+/// in the input method and goes on as ordinary repeats, which [`key_held_from_elsewhere`] would then swallow. Like any
+/// other key it also ends the repeats of a press that closed a layer ([`Closing`]). The event doesn't say whether the key
+/// was held, but a repeat the input method takes has typed already.
+fn note_ime_press(window: &Window, cx: &mut App) {
+    let focused = window.focused(cx);
+    if let Some(moved) = installed_mut::<MovedOn>(cx) {
+        moved.closing = None;
+        moved.press_began = focused.map(|handle| handle.downgrade());
+    }
+}
+
+/// What held focus as the user's latest press began, a click, a fresh key press or a key that an input method took:
+/// `None` when nothing held focus then, or when it has gone since.
 ///
 /// For a question asked by a click whose press moved focus without giving it to any control, when "where it was before
 /// the question opened" is to mean before the click: on macOS a press on a button focuses nothing, so a dialog that
@@ -400,14 +420,12 @@ fn note_click(focused: Option<FocusHandle>, cx: &mut App) {
 /// control in use, and what held focus as the question opens is the dialog itself. The Templates dialog's leave
 /// question (R-1AB5B) and Checkout Trash's "Delete all" questions (R-SD38R) ask here; other layers opened by such a
 /// click still name the dialog as their opener. The release that completes the click adds no input, so the answer
-/// holds through the click's own handler.
+/// holds through the click's own handler. Both ask only while focus is on the dialog itself. When a key press opens the
+/// question there, the dialog held focus as that press began too, so the answer is the dialog, the control they would
+/// have fallen back to.
 pub(crate) fn focus_as_the_press_began(cx: &App) -> Option<FocusHandle> {
     let moved = installed::<MovedOn>(cx)?;
-    let (count, handle) = moved.press_began.as_ref()?;
-    if *count != moved.count {
-        return None;
-    }
-    handle.upgrade()
+    moved.press_began.as_ref()?.upgrade()
 }
 
 /// Whether the key being handled now is an auto-repeat of a held key rather than a fresh press (R-7H6BW). For a
@@ -424,6 +442,37 @@ pub(crate) fn focus_as_the_press_began(cx: &App) -> Option<FocusHandle> {
 /// key-down before it. False when the app state was never installed.
 pub(crate) fn key_held(cx: &App) -> bool {
     installed::<MovedOn>(cx).is_some_and(|moved| moved.held)
+}
+
+/// Whether the key being handled now is a held repeat of a key that was pressed while something else held focus. A held
+/// key counts only where it was first pressed (R-TJPYT): Enter held a little too long on a session's row opens the
+/// session, and without this the rest of the hold would go to that session's agent.
+///
+/// It compares where focus is now with where it was as the latest fresh press began, so it needs no word from whatever
+/// moved focus, and covers a pressed control that went away (its handle is gone, or no longer the focused one). Nothing
+/// focused both then and now counts as no move. It does not check that the repeat is of the latest key pressed: a key
+/// already down when Farhelm became active was pressed somewhere else too. A click answers no: it is a new gesture, and
+/// whoever clicks while holding a key gets that key's repeats where they clicked.
+///
+/// It can only judge what the platform marks as held. A single ASCII character that a Wayland input method commits
+/// arrives as a fresh press every time (R-K1HWE), so with one that commits plain letters itself, a held letter can still
+/// type after focus has moved. Enter, Backspace and the walking keys never arrive that way.
+///
+/// This says nothing about which keys may go on after a move. The keystroke interceptor (`actions::intercept`), its one
+/// caller, lets the ones that walk through controls do so. Beside it, [`Closing`] still guards what this cannot see:
+/// Escape's half second, and a held Tab that closed a menu.
+pub(crate) fn key_held_from_elsewhere(window: &Window, cx: &App) -> bool {
+    let Some(moved) = installed::<MovedOn>(cx) else {
+        return false;
+    };
+    if !moved.held || moved.last_press.is_none() {
+        return false;
+    }
+    match (&moved.press_began, window.focused(cx)) {
+        (Some(began), Some(focused)) => began.upgrade() != Some(focused),
+        (None, None) => false,
+        _ => true,
+    }
 }
 
 // ---- Per-window state ------------------------------------------------------------------------------------------------
@@ -1006,7 +1055,10 @@ pub fn root(element: Div, attachment: &Attachment) -> Div {
         // Its release still belongs to the window that started recording.
         .capture_key_up(actions::voice_key_up)
         .on_modifiers_changed(actions::voice_modifiers)
-        .capture_ime_consumed_key(|_, window, cx| actions::cancel_modifier_combo(window, cx))
+        .capture_ime_consumed_key(|_, window, cx| {
+            note_ime_press(window, cx);
+            actions::cancel_modifier_combo(window, cx);
+        })
         // A press that no control took (the page's empty space) leaves nothing focused, as a click on a web page's
         // background did, and then focus rests where it rests: home if there is one. GPUI would otherwise focus the root
         // itself, and home would never get focus back. A dialog's veil keeps such presses from reaching here.

@@ -725,6 +725,39 @@ fn a_spaced_or_taken_name_is_refused_without_a_write(cx: &mut TestAppContext) {
     assert!(helm.commands().is_empty());
 }
 
+/// Why this matters: Save as template opens its panel on the key press and puts focus in the name field, so an Enter
+/// held a little too long used to save at once and greet the user with a complaint about the missing name (R-TJPYT).
+///
+/// Specified: Enter on the button opens the panel with focus in the name field, and its repeats bring up no complaint.
+/// A fresh Enter does.
+#[gpui::test]
+fn enter_held_on_save_as_template_does_not_save(cx: &mut TestAppContext) {
+    const COMPLAINT: &str = "template needs a name";
+    let (mut helm, cx) = launcher_on(cx, codex_draft(), &[]);
+    for _ in 0..80 {
+        if focused_id(cx).as_deref() == Some("launcher-save-template") {
+            break;
+        }
+        keys(cx, "tab");
+    }
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("launcher-save-template"),
+        "the premise: focus is on the button"
+    );
+    test_support::press(cx, "enter", false);
+    assert!(
+        test_support::focus_in(cx, "save-template-name"),
+        "the premise: the panel opened with focus in its name field"
+    );
+    test_support::press(cx, "enter", true);
+    test_support::press(cx, "enter", true);
+    assert!(!painted(cx).contains(COMPLAINT), "{}", painted(cx));
+    keys(cx, "enter");
+    assert!(painted(cx).contains(COMPLAINT), "{}", painted(cx));
+    assert!(helm.commands().is_empty(), "nothing was sent");
+}
+
 /// R-THAAP: "errors preserve the launcher draft", and a failed save is reported and never retried (R-ZAXXN, R-9VCZC).
 /// While the save is out the launcher holds still, so its refusal has somewhere to be said. Specified: while the PUT is
 /// in flight Cancel, the header Close and Escape do nothing; the helm's refusal shows in the panel, the launcher stays

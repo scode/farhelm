@@ -509,10 +509,10 @@ fn an_enter_says_whether_it_was_a_held_repeat(cx: &mut TestAppContext) {
     }
 }
 
-/// Why this matters: Enter pressed elsewhere (on one field, or on a control that moves focus) can go on repeating into
-/// a field once focus is there. Were that first repeat reported as a fresh press, an owner's once-per-press action
-/// would run on a key the user pressed for something else. The checkbox, the radio group and the select read the
-/// platform's held flag the same way, so no control disagrees about which Enter is held.
+/// Why this matters: Enter pressed elsewhere goes on repeating into a field the user clicks while it is down, the one
+/// move of focus a held Enter follows (R-TJPYT). Were that first repeat reported as a fresh press, an owner's
+/// once-per-press action would run on a key the user pressed for something else. The checkbox, the radio group and the
+/// select read the platform's held flag the same way, so no control disagrees about which Enter is held.
 ///
 /// Specification: after a fresh Enter in one field and a click on a second, the held repeat that arrives in the second
 /// reports `Submitted { held: true }` there, and the first field reports nothing more.
