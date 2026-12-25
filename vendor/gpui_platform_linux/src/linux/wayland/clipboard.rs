@@ -114,7 +114,8 @@ mod attachment_clipboard_tests {
     }
 
     /// A file manager's mixed offer can contain comments, blank lines, and non-file URIs. Only local files become
-    /// attachments, in their original order, and the presence of a local file ends MIME selection.
+    /// attachments, in their original order, and the presence of a local file ends MIME selection. A name with characters
+    /// its producer left unescaped is one of them, unless its line is damaged too.
     #[test]
     fn attachment_clipboard_prefers_local_files_from_a_mixed_list() {
         let offer = offer_with(&["text/plain", "image/png", FILE_LIST_MIME_TYPE]);
@@ -127,7 +128,8 @@ mod attachment_clipboard_tests {
                 Task::ready(decode_payload(
                     b"# files\r\nfile:///files/a%20b\r\n\r\nhttps://example.org/a\n\xff\n\
                       file://server/files/c\nfile://server/c:/remote\nfile:///files/invalid%q0\n\
-                      file://localhost/files/d\nfile:/files/e\nfile:relative\n"
+                      file://localhost/files/d\nfile:/files/e\nfile:relative\n\
+                      file:///files/photo[1].png\nfile:///files/a^b|c\nfile:///files/ab|\nfile:///files/[bad]%q0\n"
                         .to_vec(),
                     true,
                     format,
@@ -139,12 +141,17 @@ mod attachment_clipboard_tests {
         let [ClipboardEntry::ExternalPaths(paths)] = item.entries.as_slice() else {
             panic!("a valid file list supplies a file payload");
         };
+        // Compared as text: two paths are equal even when only one ends in the slash that keeps a file from opening.
+        let names: Vec<_> = paths.0.iter().map(|path| path.as_os_str()).collect();
         assert_eq!(
-            paths.0.as_slice(),
+            names,
             [
-                PathBuf::from("/files/a b"),
-                PathBuf::from("/files/d"),
-                PathBuf::from("/files/e"),
+                "/files/a b",
+                "/files/d",
+                "/files/e",
+                "/files/photo[1].png",
+                "/files/a^b|c",
+                "/files/ab|",
             ]
         );
     }
@@ -574,14 +581,22 @@ fn parse_file_uri_list(bytes: &[u8]) -> ExternalPaths {
 
 /// The URL parser can repair malformed input, including dropping a remote authority before a drive-letter path.
 /// Use the parser's syntax notices to keep those repaired URLs out of the local file list.
+///
+/// Two notices are no damage and pass. A file URI can use a single slash when it gives an absolute path without an
+/// authority. And a character that belongs escaped, such as `[` or `|`, still names the file it stands for: the parser's
+/// own `Url::from_file_path`, which COSMIC's file manager builds its list with, leaves several of them as they are. The
+/// one exception is a root folder named with one letter and `|`, which the parser turns into a drive letter such as
+/// `c:`.
 fn local_file_uri(line: &str) -> Option<PathBuf> {
     if !line.get(..6)?.eq_ignore_ascii_case("file:/") {
         return None;
     }
     let invalid = Cell::new(false);
     let note_violation = |violation| {
-        // A file URI can use a single slash when it gives an absolute path without an authority.
-        if violation != url::SyntaxViolation::ExpectedFileDoubleSlash {
+        if !matches!(
+            violation,
+            url::SyntaxViolation::ExpectedFileDoubleSlash | url::SyntaxViolation::NonUrlCodePoint
+        ) {
             invalid.set(true);
         }
     };
@@ -592,7 +607,10 @@ fn local_file_uri(line: &str) -> Option<PathBuf> {
     if invalid.get() || url.query().is_some() || url.fragment().is_some() {
         return None;
     }
-    url.to_file_path().ok()
+    // `to_file_path` takes a name that ends like `ab|` or `ab:` for a drive letter and ends it with a slash, and no file
+    // opens under such a path. Collecting the components drops the slash.
+    let path = url.to_file_path().ok()?;
+    Some(path.components().collect())
 }
 
 /// `item`'s text with CRLF line endings made LF, as the synchronous text read always made them.

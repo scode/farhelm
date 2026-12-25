@@ -1318,7 +1318,7 @@ Here's what each layer changes and why, in application order. Sizes are `git app
 | `bridge`                 | gpui 480 / 4, gpui_platform_linux 30 / 1, gpui_renderer_wgpu 149 / 102, gpui-agent 22 / 1 | Hooks the automation bridge reads; window screenshots       |
 | `gpui-agent`             | gpui-agent 96 / 83 and a lockfile refresh                                                 | Build the bridge against these gpui 0.3.0 trees             |
 | `native-key`             | gpui 475 / 11, gpui_platform_linux 134 / 6, gpui_platform_macos 218 / 32                  | Physical key identity and the original Shift on key events  |
-| `attachment-clipboard`   | gpui 131 / 0, gpui_platform_linux 614 / 18, gpui_platform_macos 113 / 0                   | Text-first and files-first async paste; no blocking read    |
+| `attachment-clipboard`   | gpui 131 / 0, gpui_platform_linux 632 / 18, gpui_platform_macos 113 / 0                   | Text-first and files-first async paste; no blocking read    |
 | `activation-token`       | gpui 46 / 0, gpui_platform_linux 9 / 0                                                    | Activate a window with another client's Wayland token       |
 | `no-kde-blur`            | gpui_platform_linux 4 / 36                                                                | Drop the KDE-blur fallback and its LGPL-bundling crate      |
 | `wayland-drop-position`  | gpui_platform_linux 47 / 17                                                               | Keep motion while Wayland reads the drag's file list        |
