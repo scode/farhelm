@@ -420,7 +420,7 @@
 - Completion criteria: Treat a retired agent as no agent chosen when the search decides what a word means, and add
   search tests for "grok", a model and a permission word. The queued shell-chosen-search-cannot-switch-to-grok.md is in
   the same lines and can be fixed with it. About 50 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
 
 ## trailing-parked-direct-agent-stops-pruning.md
 
@@ -1080,7 +1080,7 @@
   written into the rules, with the reason. For this finding that means `fix spec`. Rules to change: R-DCCV6.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. State in the
   rule that a stalled network drive used for checkouts is accepted too. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
 ## old-checkout-folder-gone-stops-spares.md
 
@@ -1554,7 +1554,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. State in the
   rule that only folders from a host's history are tied to the machine they came from, and why: accepting a new machine
   keeps the entry one logical host. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-sessions-and-launching.md`
 
 ## checkout-detour-drops-folder-machine-check.md
 
@@ -1950,7 +1950,7 @@
   `fix code`.
 - Completion criteria: Stop counting a read in progress as rows moving, and keep the focused button focusable while it
   is unavailable, as is already done after a question. About 80 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/trash-counts-and-warnings.md`
 
 ## take-over-question-loses-cancel-focus.md
 
@@ -2597,7 +2597,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Say in the
   rules that Update of a host where nothing answers acts on whatever machine the entry reaches, with the bounds R-0AYHN
   already lists. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
 ## update-downgrades-stopped-host.md
 
@@ -3417,7 +3417,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add
   harness-grok, sessions-restart and the launch dependency to the session list's rule file, and sessions-delete to the
   terminal and re-adoption ones; then run spec-for check. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-reach-their-code.md`
 
 ## trailing-failed-run-delete-hides-undeletable-host.md
 
@@ -3453,7 +3453,7 @@
   For this finding that means `fix spec`.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add R-SBZ3E
   to the rules the module says it implements. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-reach-their-code.md`
 
 ## trailing-fit-event-omits-json-envelope-headroom.md
 
@@ -3675,7 +3675,7 @@
   For this finding that means `fix spec`. Rules to change: R-JC44E.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Name
   uninstall and the pending sign-in in the rule, with pointers to the rules that define them. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
 ## trailing-service-core-manifest-omits-agent-credentials.md
 
@@ -3692,7 +3692,7 @@
   For this finding that means `fix spec`.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add the
   module to the participants and the part to its manifest. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-reach-their-code.md`
 
 ## trailing-5366-manifests-omit-direct-depends-edges.md
 
@@ -3712,7 +3712,7 @@
   For this finding that means `fix spec`.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add the
   remaining dependency entries to the three module manifests. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-reach-their-code.md`
 
 ## trailing-launcher-split-underdeclares-and-breaks-routing.md
 
@@ -3733,7 +3733,7 @@
   that means `fix spec`.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add the
   missing entries to the two module listings. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-reach-their-code.md`
 
 ## trailing-gui-split-internals-unrouted-for-parent-files.md
 
@@ -3756,7 +3756,7 @@
   rules implemented by parent files back to the parent's internals, or add dependency edges from the parents to the
   child modules, and correct the launcher introduction. Edges are fewer lines but undo part of the split's size saving.
   No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-reach-their-code.md`
 
 ## trailing-settings-split-drops-security-and-tensorlake-routing.md
 
@@ -3796,7 +3796,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Restore the
   replacement-launch clause in R-KFY26's detail, and give R-P529B's detail a sentence that points to R-1CJK0, R-6T8VQ
   and R-19PR4. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-sessions-and-launching.md`
 
 ## trailing-hosts-terminal-split-omits-depends-and-implements.md
 
@@ -3819,7 +3819,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add the
   missing dependency, the missing implemented parts and the shared-file participant to the manifests. Can be done
   together with trailing-manifests-omit-grok-and-delete-consent.md. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-reach-their-code.md`
 
 ## trailing-hosts-terminal-split-leaves-stale-path-citations.md
 
@@ -3837,7 +3837,7 @@
   For this finding that means `fix spec`. Rules to change: R-VWAAM, R-KMFRF, R-BQ832, R-BYFGV, R-4TBST, R-E9QT5.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Correct the
   six paths. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-reach-their-code.md`
 
 ## trailing-service-core-vendor-manifest-underdeclares.md
 
@@ -3856,7 +3856,7 @@
   For this finding that means `fix spec`.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add the
   missing dependencies and agent parts to the manifest, and correct the parent module's summary. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-reach-their-code.md`
 
 ## trailing-r-mt5qx-dropped-template-name-bounds.md
 
@@ -3911,7 +3911,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Move the
   rules the parent implements back to service/core/INTERNALS.md. Or promote the few that other files rely on to
   vendor/CONTRACT.md. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-reach-their-code.md`
 
 ## trailing-r-a6jec-summary-reverted-unsupported-setting-exception.md
 
@@ -3949,7 +3949,7 @@
   For this finding that means `fix spec`.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add the
   terminal host module to both dependency lists. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-reach-their-code.md`
 
 ## trailing-boat-tests-renew-toctou-usable-members.md
 
@@ -4208,7 +4208,7 @@
   over?" The maintainer chose "Fix them all" on 2026-12-24: A message is tied to what it is about and goes away with it.
   For this finding that means `fix code`.
 - Completion criteria: Clear the error when Enter on an empty field closes the list. About 10 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
 
 ## trailing-prompt-contract-manifest-overdeclare.md
 
@@ -4226,7 +4226,7 @@
   For this finding that means `fix spec`.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Replace the
   whole-area claim with the individual rule. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-reach-their-code.md`
 
 ## trailing-r-5pk8w-still-promises-probe-isolation.md
 
@@ -4243,7 +4243,7 @@
   For this finding that means `fix spec`. Rules to change: R-5PK8W.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Remove
   "probes" from the rule's summary. The larger alternative is a separate slot for automatic planning. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
 ## trailing-r-c6p0z-still-scopes-non-restartable.md
 
@@ -4262,7 +4262,7 @@
   For this finding that means `fix code`.
 - Completion criteria: Keep the sentence in R-C6P0Z, which the maintainer kept on purpose on 2026-12-12, and point it to
   R-2DFP2 for the general case. About 5 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-sessions-and-launching.md`
 
 ## trailing-r-dk175-omits-r-jv4t2-exception.md
 
@@ -4304,7 +4304,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Reword
   R-EY4Z6 so that agent clone names Clone alone and the other three keep their remedy. Optionally assert the wording in
   the legacy clone test. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-sessions-and-launching.md`
 
 ## trailing-r-w310d-lists-duplicate-outside-editor.md
 
@@ -4322,7 +4322,7 @@
   For this finding that means `fix spec`. Rules to change: R-W310D.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Remove
   Duplicate from the examples. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-sessions-and-launching.md`
 
 ## trailing-rename-body-no-scroll-stop.md
 
@@ -4498,7 +4498,7 @@
   For this finding that means `fix spec`. Rules to change: R-EJQPF.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Change
   "Pick" to "Choose" in the rule's quotation. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-sessions-and-launching.md`
 
 ## trailing-permission-help-omits-always-allow-and-yolo-claim.md
 
@@ -4739,7 +4739,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Change the
   rule to name protocol versions only when they differ, and correct the test's comment. Alternative: put the protocol
   versions back in the hint. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
 ## trailing-host-credentials-first-contact-replaced-alert.md
 
@@ -4924,7 +4924,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Drop the
   citation and state in R-9A5TQ itself why direct agents are exempt. The other shape is to make the direct agents' code
   follow the original rule (60 lines or more). No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-reach-their-code.md`
 
 ## trailing-todo-picker-read-efforts-unfenced-status.md
 
@@ -5447,7 +5447,7 @@
   For this finding that means `fix spec`.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add
   `implements_rules = ["R-MC1DX"]` to that manifest and run the spec check. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-reach-their-code.md`
 
 ## trailing-prompt-parts-misses-crlf-after-instruction.md
 
@@ -5695,7 +5695,7 @@
   For this finding that means `fix spec`. Rules to change: R-SBZ3E, R-MSEN9.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Limit the
   first statement to a refusal of the final delete, and name the longer gaps in the second. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-sessions-and-launching.md`
 
 ## trailing-r-53q3v-omits-refusal-wait.md
 
@@ -5862,7 +5862,7 @@
   For this finding that means `fix spec`. Rules to change: R-CZ0W6, R-4MQ7F, R-A2A3P.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add the
   exception to R-CZ0W6 and R-4MQ7F, and one line on the lasting no-status case to R-A2A3P or R-NDD3T. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
 ## trailing-linux-remote-loopback-link-unwarned.md
 
@@ -5926,7 +5926,7 @@
   `fix code`.
 - Completion criteria: Rank an agent that matches only through the word in parentheses below folder and recent matches,
   or give agents explicit search words. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
 
 ## trailing-restart-resends-custom-operands.md
 
@@ -5946,7 +5946,7 @@
   written into the rules, with the reason. For this finding that means `fix spec`. Rules to change: R-DHX8N.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. State in
   R-DHX8N that such words are sent again on restart. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-sessions-and-launching.md`
 
 ## trailing-host-length-test-path-echo-check.md
 
@@ -6450,7 +6450,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Say in the
   rule that a maximized window reopens maximized with a safe size behind it, and make the test that covers it match (a
   test-only change). No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
 ## busy-user-check-cancels-automatic-retry.md
 
@@ -6524,7 +6524,7 @@
   written into the rules, with the reason. For this finding that means `fix spec`. Rules to change: R-2P4J5, R-22S1P.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. State the
   five-second limit after recording has started in the rules. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
 ## changed-installation-refusal-claims-no-changes.md
 
@@ -6547,7 +6547,7 @@
   R-S32AJ that clearing an interrupted run's leftovers comes first, together with the fix for
   installer-recovery-order-rules-contradict.md. Optionally reword the log line to 'this update changed nothing'. No code
   change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
 ## stale-update-answer-tests-cannot-fail.md
 
@@ -7852,7 +7852,7 @@
 - Completion criteria: Ask for the notices stop whenever the launcher shows a failure, or have every dialog add it when
   its notices overflow. The queued plan questions-need-a-fresh-click (its PR 6) reworks the nearby question check, so do
   this after it. About 60 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/screen-readers-reach-controls.md`
 
 ## unavailable-menu-item-shows-no-focus.md
 
@@ -7871,7 +7871,7 @@
   `fix code`.
 - Completion criteria: Draw the keyboard ring on a focused unavailable item too, in a color visible without the fill,
   and keep it unfilled. About 35 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/screen-readers-reach-controls.md`
 
 ## unavailable-controls-read-as-available.md
 
@@ -7892,7 +7892,7 @@
 - Completion criteria: Set the disabled state in the shared button, menu item, checkbox, select and option components,
   either through one helper on the existing accessibility hook or with a small builder added to vendored GPUI. A rule
   should state it. About 120 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/screen-readers-reach-controls.md`
 
 ## menu-help-never-reaches-screen-readers.md
 
@@ -7915,7 +7915,7 @@
 - Completion criteria: In the shared menu item, use the help as the spoken description when there is none and add it
   when it says something else. Or give these three items visible descriptions with the reason and the consequence, which
   would help everyone. About 50 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/screen-readers-reach-controls.md`
 
 ## launcher-tab-strip-rule-stale.md
 
@@ -7933,7 +7933,7 @@
   For this finding that means `fix spec`. Rules to change: R-XBXJ6.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Correct the
   rule and the two stale comments. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-sessions-and-launching.md`
 
 ## template-hint-and-loading-lines-silent.md
 
@@ -7994,7 +7994,7 @@
   candidates and hint, with names spelled as shown, and check it in the sequence tests. About 60 lines, tests included.
   Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue
   removal or the changelog fragment), execution blocks and brings the item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/screen-readers-reach-controls.md`
 
 ## focus-help-stays-after-empty-space-press.md
 
@@ -8015,7 +8015,7 @@
   About 50 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting
   `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item back to the
   maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/screen-readers-reach-controls.md`
 
 ## block-selection-with-empty-top-row-ignored.md
 
@@ -8584,7 +8584,7 @@
   For this finding that means `fix spec`. Rules to change: R-4NQ49.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Reword
   R-4NQ49 to say that the preference is saved once and shown when stored, with a failure reported. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
 ## confirmed-uninstall-dropped-by-quick-launch.md
 
@@ -8732,7 +8732,7 @@
   For this finding that means `fix spec`. Rules to change: R-EZSBF, R-38S1R.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Reword
   R-EZSBF and R-38S1R so that they limit only the Hosts row's list. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
 ## progress-rule-cites-removed-check.md
 
@@ -8748,7 +8748,7 @@
   For this finding that means `fix spec`. Rules to change: R-EZSBF.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Delete the
   clause, together with step-explanation-rules-contradict.md, which edits the same rule. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
 ## guarded-answer-launches-in-unseen-checkout-folder.md
 
@@ -8901,7 +8901,7 @@
   see being filled in, and focus and typed text stay where they are. For this finding that means `fix code`.
 - Completion criteria: Ignore focus changes caused by the window losing or regaining activation, so the typed text and
   list state stay as they were. About 50 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
 
 ## model-list-does-not-reopen.md
 
@@ -8920,7 +8920,7 @@
   `fix code`.
 - Completion criteria: Open the list on a click in the already focused field and on Up or Down while it is closed, as
   the folder field does for the arrows. About 45 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
 
 ## leaving-new-environment-leaves-folder-at-home.md
 
@@ -8978,7 +8978,7 @@
   see being filled in, and focus and typed text stay where they are. For this finding that means `fix code`.
 - Completion criteria: Select or empty the displayed text when typing starts again after a pick, so new typing replaces
   it. About 35 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
 
 ## model-refusal-outlives-its-fix.md
 
@@ -8995,7 +8995,7 @@
   For this finding that means `fix code`.
 - Completion criteria: Clear the model error whenever a completed choice changes the agent or the model, whichever
   control made it. About 35 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
 
 ## busy-wake-minute-limit-untested.md
 
@@ -9034,7 +9034,7 @@
   versus extreme complexity tradeoff."
 - Completion criteria: When the answer cannot launch, show the same reason or missing-field marks that the Launch button
   would. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
 
 ## woken-host-needing-user-told-to-wait.md
 
@@ -9072,7 +9072,7 @@
   `fix code`.
 - Completion criteria: Either remember the press and launch when the setting read finds nothing to ask, or skip the read
   when the same agent is already chosen and its setup is known to be on. About 60 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
 
 ## replace-with-checkout-hint-test-cannot-fail.md
 
@@ -9146,7 +9146,7 @@
   that means `fix spec+code`. Rules to change: R-PZ31S.
 - Completion criteria: Pass the history's state to the search and say loading, failed or not connected instead of no
   match, as repositories and templates do. About 90 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
 
 ## shell-chosen-search-cannot-switch-to-grok.md
 
@@ -9165,7 +9165,7 @@
   `fix code`.
 - Completion criteria: Treat a chosen shell as no agent when deciding whether the word names an agent or a model. About
   20 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
 
 ## effort-word-names-session-while-models-load.md
 
@@ -9184,7 +9184,7 @@
   see being filled in, and focus and typed text stay where they are. For this finding that means `fix code`.
 - Completion criteria: While the model list is unread, show a loading message for known effort words instead of the name
   row, and add a loading text for the effort search. About 50 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
 
 ## refused-side-column-row-silent-on-enter.md
 
@@ -9296,7 +9296,7 @@
   `fix code`.
 - Completion criteria: Either refuse or undo a focus move that lands outside the open dialog, or hide the page behind a
   dialog from assistive technology, which also stops it from being read out. About 60 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/screen-readers-reach-controls.md`
 
 ## submenu-hover-rule-cites-placement-test.md
 
@@ -9723,7 +9723,7 @@
   For this finding that means `fix spec`. Rules to change: R-JPHQX.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Correct the
   list in the rule, and add one test case for a host owned elsewhere. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
 ## cut-session-list-wording-differs-from-spec.md
 
@@ -9743,7 +9743,7 @@
   For this finding that means `fix spec`. Rules to change: R-39S32, R-CTQCG, R-CYJQ1, R-XDAA9.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Update the
   four rules and the stale test comments to the current behaviour. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-sessions-and-launching.md`
 
 ## compact-row-hides-failed-environment-delete.md
 
@@ -10214,7 +10214,7 @@
   `fix code`.
 - Completion criteria: Give the panel the shared keyboard scrolling keys, ideally together with the session bell's list.
   Alternatively make its body a keyboard stop. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/screen-readers-reach-controls.md`
 
 ## trash-delete-warning-never-clears.md
 
@@ -10236,7 +10236,7 @@
   longer lists, only for a host that reports accepted removals and never for a refusal, as the helm already does for its
   own notices (R-W86AT). Or add a dismiss button, which also covers refusals. About 90 lines, tests included. The rule
   states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/trash-counts-and-warnings.md`
 
 ## trash-help-names-one-freeing-host.md
 
@@ -10257,7 +10257,7 @@
   two-host test. About 45 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs,
   not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item
   back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/trash-counts-and-warnings.md`
 
 ## trash-reading-shown-as-failed-check.md
 
@@ -10278,7 +10278,7 @@
 - Completion criteria: Say that hosts are still being checked while a first answer is awaited, keep the settled wording
   during a recheck whose last listing is held, and keep "couldn't be checked" for failed reads and unchecked entries.
   About 60 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/trash-counts-and-warnings.md`
 
 ## delete-all-repeats-running-trash-removals.md
 
@@ -10297,7 +10297,7 @@
   For this finding that means `fix spec+code`. Rules to change: R-ADFJ2.
 - Completion criteria: Leave checkouts already being removed out of the bulk delete and its count, and offer no Delete
   all when nothing else is listed. About 50 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/trash-counts-and-warnings.md`
 
 ## delete-all-question-outlives-trash.md
 
@@ -10342,7 +10342,7 @@
   versus extreme complexity tradeoff."
 - Completion criteria: Put the failure sentence first, or name at most two or three hosts and count the rest. About 12
   lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/trash-counts-and-warnings.md`
 
 ## voice-send-waits-forever-for-microphone.md
 
@@ -10558,7 +10558,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add one
   sentence to R-7KJS4 giving the reason for the after-the-question case too: the user cannot type into a tab while the
   question holds the keyboard. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-sessions-and-launching.md`
 
 ## voice-blur-and-tab-switch-untested.md
 
@@ -10640,7 +10640,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. State one
   principle in R-H800G, R-51HMW and R-898GY: a control may show its own pending choice until the save's reply, and an
   unsaved choice never applies outside that control. Then align R-Z9VG6, R-MX3GK and R-P8E54 with it. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-sessions-and-launching.md`
 
 ## settings-footer-claims-switches-save.md
 
@@ -10814,7 +10814,7 @@
   For this finding that means `fix spec`. Rules to change: R-GS2BM.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Put the
   current sentence in the rule's summary and detail, and in the one test docstring. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
 ## container-delete-drops-keyboard-focus.md
 
@@ -11095,7 +11095,7 @@
   Down and End move the text. About 60 lines, tests included. Size gate: if the diff goes over about 100 lines (code,
   tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and
   brings the item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/screen-readers-reach-controls.md`
 
 ## update-results-not-announced.md
 
@@ -11165,7 +11165,7 @@
   for the drawn bar: when it shows, its three buttons, dragging and double-clicking, and that it leaves focus alone.
   Limit R-ZF97Y to the app's own rows, citing the existing tests. The smaller shape is one exception sentence in
   R-ZF97Y. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
 ## harness-marks-ship-without-licenses.md
 
@@ -12358,7 +12358,7 @@
   written into the rules, with the reason. For this finding that means `fix spec`. Rules to change: R-4B4CD.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. State the
   limit in the rule and suggest `Host` or `Match originalhost`. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
 ## reconnect-card-hides-host-refusal-reason.md
 
@@ -12808,7 +12808,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. In R-ZC715
   and in R-4H358's summary, say that the shown-field check is for edits and that a removal compares only the
   destination. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
 ## session-ids-logged-unescaped.md
 
@@ -12944,7 +12944,7 @@
   For this finding that means `fix spec`. Rules to change: R-2K0SM, R-VW8VG.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Correct the
   two sentences. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
 ## status-pair-test-single-threaded.md
 
@@ -14208,7 +14208,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Take the
   folders beside the app out of step 2 in R-7G5AM and in the module docs, and say that they are cleared before the
   installation is inspected. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
 ## installer-follows-linked-applications-folder.md
 
@@ -14228,7 +14228,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Say in
   R-792JG that ~/Applications itself may be a link the user made, and that everything below it is opened without
   following links. The other shape, refusing the link, would lock out people who use one. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
 ## version-lock-busy-retry-untested.md
 
@@ -14342,7 +14342,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Narrow the
   two rules to what is checked: an open app is recognized by the lock of the two data folders that uninstall knows. No
   code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
 ## failed-uninstall-advises-opening-deleted-app.md
 
@@ -15104,7 +15104,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Say in
   R-BPTZ2 that this refusal after the stop is accepted for terminal agents too, because comparing once more just before
   the stop would only narrow the window. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-sessions-and-launching.md`
 
 ## grok-clock-step-back-keeps-old-conversation.md
 
@@ -15125,7 +15125,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Restore the
   earlier acceptance and its reason to the ordering rule: ordering reports by arrival after the clock moved back would
   risk accepting late ones. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-sessions-and-launching.md`
 
 ## failed-direct-create-skips-pinning-agent.md
 

@@ -3433,3 +3433,28 @@ consequences.
 - [`settings-help-text-silent.md`](settings-help-text-silent.md) — The plain help helpers of Settings
   (`settings/choices.rs:706`), Host settings (`hosts/settings.rs:2235`) and Add host give their text no role, so a
   screen reader can't find it (R-R6TZG for lines that state a consequence).
+
+- [`rule-says-silent-microphone-unnoticed.md`](rule-says-silent-microphone-unnoticed.md) — R-AM9XZ
+  (`CONTRACT/environments-sandbox-sessions.md:505`) accepts that a microphone gone silent keeps a sandbox awake without
+  limit, but the recording loop fails after five seconds without audio (`farhelm-desktop/src/voice.rs:751`).
+
+- [`uninstall-misses-app-with-override.md`](uninstall-misses-app-with-override.md) — On a Mac, an app opened with
+  `FARHELM_DESKTOP_FARHELM` and another data folder holds no lock that `lock_and_recheck` or `hold_versions`
+  (`farhelm/src/uninstall.rs:358`, `:264`) tries, so uninstall removes Farhelm while it is open (R-KRH2Q, R-NZQBG; needs
+  a small decision).
+
+- [`launcher-rules-not-shown-for-view.md`](launcher-rules-not-shown-for-view.md) — Maintainer tooling:
+  `scripts/spec-for` on `launcher/view.rs` does not list `launcher/search/INTERNALS.md`, whose R-RJ347, R-SSYB3, R-N11WK
+  and R-GCKJP that file helps implement.
+
+- [`hosts-contract-introduction-outdated.md`](hosts-contract-introduction-outdated.md) — Spec text: the introductions of
+  the supervisor's `hosts/CONTRACT.md:65` and `hosts/INTERNALS.md:3` still list a host terminal's runtime and other
+  subjects that moved to `hosts/terminal`.
+
+- [`group-count-rule-differs-in-cut-list.md`](group-count-rule-differs-in-cut-list.md) — R-DCSD3
+  (`CONTRACT/session-list.md:200`) says that an incomplete group count carries the warning, but in a cut list the app
+  shows no group count (`session_list/groups.rs:794`) and warns above the list.
+
+- [`grok-new-race-missing-from-accepted-gaps.md`](grok-new-race-missing-from-accepted-gaps.md) — R-75ND8 and R-3XDE5
+  (`CONTRACT/sessions-restart.md:160`, `:171`) list Restart's accepted gaps by ID without R-YA6QK, the Grok `/new` that
+  Grok never got to report, so they still call it a bug.

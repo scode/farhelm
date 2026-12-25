@@ -68,3 +68,9 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `tests-direct-agent.md` — Refuse a late permission request whose command Farhelm no longer knows, count cut bytes correctly, and repair six tests. (after `direct-approvals-show-the-action.md`)
 - [pending] `screen-readers-hear-changes.md` — Announce warnings, failures and progress to screen readers, make questions readable, and say why Sign in has to wait.
 - [pending] `rules-terminal-and-agents.md` — Correct thirty wrong or contradicting rule texts about terminals, uploads, Settings and agents; the app doesn't change.
+- [pending] `screen-readers-reach-controls.md` — Make long messages, notification lists, menus and unavailable controls work by keyboard and screen reader.
+- [pending] `rules-hosts-and-app.md` — Make the rules for hosts, sandboxes, the Mac app and dictation say what Farhelm really does, with no change in the app. (after `hosts-reconnect-with-reasons.md`, `ssh-sign-in-completes.md`)
+- [pending] `rules-sessions-and-launching.md` — Correct the rules for launching, restarting, deleting and listing sessions to match the app, and accept five gaps. (after `folders-stay-with-their-machine.md`)
+- [pending] `launcher-finds-agents-and-models.md` — Make launcher search find the agent, model or folder you typed, keep typed model text, and never drop a launch without a word. (after `launch-answers-tell-the-truth.md`)
+- [pending] `trash-counts-and-warnings.md` — Keep Trash usable while a host frees space, and make its count, help and warnings say what is really going on.
+- [pending] `rules-reach-their-code.md` — Show everyone who changes Farhelm all the written rules for the code they touch, with no change to the app.
