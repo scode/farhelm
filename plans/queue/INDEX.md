@@ -10,7 +10,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `warnings-name-the-loss.md` — Name the full consequence in the questions for sandbox deletion, settings import, environment deletion and offline uninstall.
 - [blocked] `warn-sessions-end-at-logout.md` — Say when a Linux host may end sessions at logout, and offer to turn that off on a container host.
 - [pending] `always-ask-before-hidden-loss.md` — Ask before Replace, closing a tab or deleting a credential destroys something, also with confirmations skipped. (after `menus-act-on-what-you-chose.md`)
-- [pending] `keep-dictated-speech.md` — Keep a voice recording on the computer until it is delivered or discarded, through a lost microphone, an ended agent, a failed upload, a switch or a quit. (after `direct-agent-viewport-rendering.md`)
+- [in-flight e5111c] `keep-dictated-speech.md` — Keep a voice recording on the computer until it is delivered or discarded, through a lost microphone, an ended agent, a failed upload, a switch or a quit. (after `direct-agent-viewport-rendering.md`)
 - [held] `keep-typed-messages.md` — Bring back under Up every message an agent in the Farhelm interface never read, and keep a set-aside draft across session switches. (after `chat-answers-match-the-screen.md`, `failed-restart-keeps-conversation.md`)
 - [in-flight 994aba] `failed-restart-keeps-conversation.md` — Keep the conversation in the Farhelm interface when a Restart fails, and refuse a bulk Replace that would lose an unsaved one.
 - [in-flight bc64de] `removed-credentials-stay-removed.md` — Make sure that withdrawn credentials leave their hosts, also after interrupted deliveries and take-overs, and clean up copies already left behind.
