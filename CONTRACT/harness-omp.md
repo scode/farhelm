@@ -65,8 +65,7 @@ own `auto` level is not offered. The modes compile to `--approval-mode`: `yolo` 
 workspace edits are approved automatically and other actions ask) to `write`, and `approve` to `always-ask`.
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::omp_vocabulary_is_closed_and_model_optional,
-test:crates/farhelm-helm/src/launches.rs::omp_compiles_its_native_openrouter_contract_with_an_explicit_approval_mode,
-test:crates/farhelm/tests/e2e/structured_launches.rs::omp_approval_mode_witness_rejects_wrong_shapes
+test:crates/farhelm-helm/src/launches.rs::omp_compiles_its_native_openrouter_contract_with_an_explicit_approval_mode
 
 ### R-0YQ0K: No waiting state for OMP
 

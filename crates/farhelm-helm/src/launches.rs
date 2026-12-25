@@ -648,8 +648,9 @@ pub(crate) fn recompose(selection: LaunchSelection) -> Result<SessionLaunch, Str
             }
         }
     }
-    // OMP carries its effective permission as one explicit approval-mode flag,
-    // including the YOLO default selected when the caller omits it.
+    // OMP carries YOLO and Approve as one explicit approval-mode flag.
+    // Guarded, which an omitted permission was already filled in with, adds
+    // its own words below.
     if selection.harness == LaunchHarness::Omp {
         match selection.permissions {
             Some(LaunchPermission::Yolo) => {
@@ -3594,8 +3595,8 @@ mod tests {
             .is_err(),
             "ultra is not in OMP's released offering"
         );
-        // OMP offers no permission beyond Approve and YOLO: the Goose-only
-        // labels refuse exactly as they do for Pi.
+        // OMP offers no smart approve or chat mode: the Goose-only labels
+        // refuse exactly as they do for Pi.
         for permission in [LaunchPermission::SmartApprove, LaunchPermission::Chat] {
             assert!(
                 compile(LaunchSelection {

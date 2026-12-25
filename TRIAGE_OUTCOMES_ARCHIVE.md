@@ -76379,3 +76379,26 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   small test seam. Alternatively, make the runner's probe as strict as the product's. About 45 lines, tests included.
 - Execution: Fixed as decided. Change `wowvttnn`, bookmark `plan/tests-real-agents/07-grok-version-check`,
   [#6495](https://github.com/scode/farhelm/pull/6495/changes).
+
+## omp-permission-test-checks-helper.md
+
+- Outcome: `fix spec+code`
+- Assessment: You choose how freely the OMP agent may act, and Farhelm passes that on. The specification names three
+  tests as proof. One of them checks only the test suite's own helper and expects a looser default than Farhelm has, so
+  a reader would believe in protection it does not give. The other two tests are real. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. R-Z7D9B (CONTRACT/harness-omp.md) cites
+  omp_approval_mode_witness_rejects_wrong_shapes, which only passes literal strings to the file's own assert_forwarded
+  (crates/farhelm/tests/e2e/structured_launches.rs, end of file). That helper treats an omitted permission as yolo,
+  while the product's default is Guarded (crates/farhelm-proto/src/launch.rs:623-638) and compiles to
+  `--approval-mode write` (crates/farhelm-helm/src/launches.rs:3469-3472). The fixture creates no `omp` program, so no
+  test in the file launches OMP. A comment in the fixture says it builds supervisor inputs and that compiler tests prove
+  the rest. Bucket: `other`. `other` is right: only a test is affected and the shipped code reads correct.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix spec+code`. Rules to change: R-Z7D9B.
+- Completion criteria: Drop the citation, and correct the helper's default and Guarded cases or remove its unused OMP
+  parts with the self-test. Launching a fake OMP per mode would be the larger alternative. About 25 lines, tests
+  included. The rule states the behavior.
+- Execution: Fixed as decided. Change `rxslyktq`, bookmark `plan/tests-real-agents/08-omp-citation`,
+  [#6496](https://github.com/scode/farhelm/pull/6496/changes).
