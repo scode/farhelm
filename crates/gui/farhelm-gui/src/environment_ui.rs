@@ -882,6 +882,7 @@ impl ProviderUi {
                 ready_on: "Ready on",
                 first_launch: "Builds on first launch here (a few minutes)",
                 checking: "Checking build status…",
+                not_offered_on: "This recipe isn't available on",
             }),
         }
     }
@@ -2128,8 +2129,10 @@ pub(crate) struct LaunchPlaceNote {
     pub(crate) ready_on: &'static str,
     /// Before anything is built there.
     pub(crate) first_launch: &'static str,
-    /// While the place's state for the recipe has not been pushed.
+    /// Until the helm first pushes how recipes stand at their places.
     pub(crate) checking: &'static str,
+    /// Before the place's name, when the helm's list has no entry for the recipe there.
+    pub(crate) not_offered_on: &'static str,
 }
 
 /// How the launcher's Recipe select lists one recipe, as [`ProviderUi::recipe_listing`] chooses it: the mark drawn

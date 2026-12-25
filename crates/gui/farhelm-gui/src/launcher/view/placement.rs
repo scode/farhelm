@@ -50,7 +50,7 @@ use crate::launcher::destination_rows::{
 use crate::launcher::draft::RunsOn;
 use crate::launcher::request::{Account, Recipes, container_reason, is_container_host};
 use crate::session;
-use crate::settings;
+use crate::settings::{self, RecipePlaces};
 use crate::theme::{self, metrics};
 
 /// The gap between the setup line's words and its button.
@@ -243,11 +243,40 @@ impl Launcher {
         )
     }
 
-    /// The quiet note under Container host, for a provider whose places build the recipe (R-2D97P: "the note says
-    /// whether the recipe is ready there or builds on first launch"): the place's own reason first, then running work,
-    /// then the recipe place's reason as the helm pushes it, ready on the host, or building on first launch, and
-    /// "Checking build status…" before the place's state has arrived. Its words are the provider's
-    /// ([`ProviderUi::launch_place_note`]).
+    /// The note under Container host ([`Self::place_note_words`]), as a status that assistive technology reads.
+    pub(super) fn place_note(
+        &self,
+        target: &LaunchTarget,
+        palette: &theme::Palette,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        let (sentence, ink) = self.place_note_words(target, palette, cx)?;
+        Some(
+            div()
+                .id("launcher-place-note")
+                .debug_selector(|| "launcher-place-note".into())
+                .role(Role::Status)
+                .aria_label(sentence.accessible_name())
+                .text_size(metrics::TEXT_SM)
+                .text_color(theme::color(ink))
+                .child(sentence)
+                .into_any_element(),
+        )
+    }
+
+    /// What the note under Container host says and its ink, for a provider whose places build the recipe, in R-2D97P's
+    /// order: the place's own reason first, then what the recipe's pushed status there says, then why there is no such
+    /// status. Its words are the provider's ([`ProviderUi::launch_place_note`]).
+    ///
+    /// The note is quiet, except that a failed read is a request error and takes the launcher's warning color
+    /// (R-QXVGM).
+    ///
+    /// "Checking build status…" promises an answer, so it shows only before the helm's first push of the statuses. A
+    /// failed read gives its reason instead, and is never taken for the recipe missing there (R-YAEY1). With no recipe
+    /// chosen there is nothing to say about a build.
+    ///
+    /// Hosts, recipes and their statuses are pushed separately, so between two pushes the note can say for a moment that
+    /// a recipe isn't available where it is. The next push corrects it, and Launch doesn't depend on the note.
     ///
     /// A recipe edited since the place's image was built adds that this launch still uses the old one (R-1Q83D), beside
     /// whatever else the note says. An unavailable place and running work leave it out: what to deal with first is why
@@ -255,14 +284,14 @@ impl Launcher {
     /// place's reason because the helm keeps sending why an image is old while that very image is being replaced.
     ///
     /// No note while the chosen container host is no longer listed, as the old `PlacementPicker` drew none without a
-    /// listed place; otherwise it would say "Checking build status…" about a host that is gone. The Container host
+    /// listed place; otherwise it would describe a recipe's build on a host that is gone. The Container host
     /// select keeps it as unavailable, and a press of Launch says why it cannot launch there.
-    pub(super) fn place_note(
+    pub(in crate::launcher) fn place_note_words(
         &self,
         target: &LaunchTarget,
         palette: &theme::Palette,
         cx: &App,
-    ) -> Option<AnyElement> {
+    ) -> Option<(HostSentence, theme::Token)> {
         let note = ProviderUi(target.provider()).launch_place_note()?;
         let host = target.place().container_host();
         let host_view = host.and_then(|id| self.hosts(cx).into_iter().find(|host| host.id == id));
@@ -279,9 +308,23 @@ impl Launcher {
         // A build's reasons are the helm's words, which can quote a host, so they are host values; the rest is the
         // app's. The container host's own reason already says which it is.
         let sentence = HostSentence::new("launcher-place-note-words");
+        let mut ink = palette.fg_2;
+        let on_place = |sentence: HostSentence, words: &'static str| match &host_view {
+            Some(host) => sentence.text(format!("{words} ")).host(&display_name(host)),
+            None => sentence.text(words),
+        };
         let sentence = match (place_reason, build) {
             (Some(reason), _) => sentence.line(&reason),
-            (None, None) => sentence.text(note.checking),
+            (None, None) if target.recipe().is_empty() => return None,
+            // Copies every row, so only a recipe without one pays for it.
+            (None, None) => match settings::recipe_places(cx) {
+                RecipePlaces::Unknown => sentence.text(note.checking),
+                RecipePlaces::Unreadable(reason, _) => {
+                    ink = palette.warn;
+                    sentence.text("Couldn't load build status: ").host(&reason)
+                }
+                RecipePlaces::Listed(_) => on_place(sentence, note.not_offered_on),
+            },
             (None, Some(build)) => {
                 let change = (build.unavailable_reason.is_none() && !build.building)
                     .then(|| ProviderUi::recipe_change(&build.details, true))
@@ -295,12 +338,7 @@ impl Launcher {
                     (Some(reason), false, _) => {
                         sentence.host(&HostText::from_host(reason.as_str()))
                     }
-                    (None, false, true) => match &host_view {
-                        Some(host) => sentence
-                            .text(format!("{} ", note.ready_on))
-                            .host(&display_name(host)),
-                        None => sentence.text(note.ready_on),
-                    },
+                    (None, false, true) => on_place(sentence, note.ready_on),
                     (None, false, false) => sentence.text(note.first_launch),
                 };
                 match change {
@@ -309,17 +347,7 @@ impl Launcher {
                 }
             }
         };
-        Some(
-            div()
-                .id("launcher-place-note")
-                .debug_selector(|| "launcher-place-note".into())
-                .role(Role::Status)
-                .aria_label(sentence.accessible_name())
-                .text_size(metrics::TEXT_SM)
-                .text_color(theme::color(palette.fg_2))
-                .child(sentence)
-                .into_any_element(),
-        )
+        Some((sentence, ink))
     }
 
     /// The warning that sessions on the chosen container host may end at logout, with the button that prevents it, or

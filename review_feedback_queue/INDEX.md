@@ -1639,10 +1639,6 @@ consequences.
   drawing code reads the launch armed for a checkout preview (`launcher/view/checkout.rs`), so after "Start guarded
   session instead" the form looks as if nothing had been pressed for up to 20 seconds.
 
-- [`container-build-status-checks-forever.md`](container-build-status-checks-forever.md) — place_note
-  (launcher/view/placement.rs:249) treats a missing recipe row as not arrived yet, so New container shows 'Checking
-  build status…' forever when no recipe is chosen or the chosen one is gone.
-
 - [`restart-with-omits-changed-marks.md`](restart-with-omits-changed-marks.md) — The Changed markers in Restart with
   (launcher/view/changed.rs:25) omit the wrapper prefix and custom permission flags, although either edit alone enables
   Restart and is sent (R-RXD4A).

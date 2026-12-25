@@ -33,9 +33,10 @@ link the refusal there as well, and give an empty select an unavailable row that
 Confidence: confirmed from source; that nothing seeds a recipe rests on a keyword search. Suggested bucket: `high`,
 because every first use of either feature from the launcher meets it.
 
-Partly covered elsewhere: the endless "Checking build status" line is `container-build-status-checks-forever.md`, and a
-template saved without a recipe is `template-editor-saves-missing-recipe.md`. Neither gives the user a way to a first
-recipe. R-DHHS2, R-B0KFE and R-9BKQW do not mention an empty catalog.
+Partly covered elsewhere: the endless "Checking build status" line and a template saved without a recipe. Both are fixed
+(`container-build-status-checks-forever.md` and `template-editor-saves-missing-recipe.md` in
+`TRIAGE_OUTCOMES_ARCHIVE.md`). Neither gives the user a way to a first recipe. R-DHHS2, R-B0KFE and R-9BKQW do not
+mention an empty catalog.
 
 This came from the whole-product user-experience review. It was read in source and not run. The behavior is unchanged on
 main at `f3cacd97a`.

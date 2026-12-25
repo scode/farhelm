@@ -464,7 +464,8 @@ fn the_setup_line_names_the_first_missing_step(cx: &mut TestAppContext) {
 /// and Launch's name used to say "new  sandbox", with two spaces around the missing recipe, as the old footer did too.
 /// R-84YN8 and R-HD03Q: Launch's accessible name describes the target. With no recipe chosen it names only the
 /// environment, its host when known, and the path.
-/// New sandbox also shows its setup line with no recipe chosen (R-DHHS2), and New container has none.
+/// New sandbox also shows its setup line with no recipe chosen (R-DHHS2), and New container has none. Neither says
+/// anything about a build, since there is no recipe to build (R-2D97P).
 #[gpui::test]
 fn a_new_environment_without_a_recipe_is_named_without_one(cx: &mut TestAppContext) {
     let empty = CollectionState {
@@ -503,6 +504,7 @@ fn a_new_environment_without_a_recipe_is_named_without_one(cx: &mut TestAppConte
             segment == "launcher-host-option-New sandbox",
             "{segment}: the setup line"
         );
+        assert_eq!(name_of(cx, "launcher-place-note"), None, "{segment}");
     }
 }
 

@@ -51,6 +51,5 @@ Confidence: confirmed from source; not executed.
 
 Possible cover: none that accepts it. R-Y8CT1 keeps a refusal apart from build failure and freshness, and does not say
 which of freshness and a running job is shown. R-P2A7C sets the order only for the prepared-snapshot line. R-2D97P
-(CONTRACT/launcher-flow.md) only requires the launcher's note to say whether the recipe is ready there or builds on
-first launch. The places.rs module doc says the disabled-button reason appears in hover help even with a stored build
-failure.
+(CONTRACT/launcher-flow.md) puts running work first for the launcher's note and says nothing about Settings. The
+places.rs module doc says the disabled-button reason appears in hover help even with a stored build failure.
