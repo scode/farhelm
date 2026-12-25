@@ -2371,10 +2371,6 @@ consequences.
   the drag-copy notice (`terminal/attached.rs:3627`), just when the user tries to copy; `R-5QGED` says it shows on every
   such drag, `R-35JH4` causes the refusal.
 
-- [`agent-environment-launch-success-untested.md`](agent-environment-launch-success-untested.md) — Test gap: every test
-  that allows an agent's environment launch ends in failure (such as `agent_requests.rs:17173`, the only one `R-4K56R`
-  cites), so the reply with the new session ID is never checked.
-
 - [`open-url-lost-answer-says-retry-free.md`](open-url-lost-answer-says-retry-free.md) —
   `connection_lost_after_queueing` (`agent_relay.rs:528`) answers a lost open-url as `Unavailable`, which means a retry
   is free, so an approved link can open twice; `R-8K281` and `R-66SF7` do not cover a verb that acts.

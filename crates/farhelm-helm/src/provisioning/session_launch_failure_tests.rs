@@ -20,7 +20,7 @@ pub(crate) struct Fixture {
     pub(crate) provider: Arc<Podman>,
     pub(crate) place: HostId,
     pub(crate) store: HelmStore,
-    harness: Harness,
+    pub(crate) harness: Harness,
     service: Arc<ProvisioningService>,
     recipe: StoredRecipe,
     backend_root: PathBuf,
@@ -313,7 +313,7 @@ impl Fixture {
 
     /// Wait for the run-send oracle before installing a spliced live peer.
     /// The row is already durable, while create remains blocked by our gate.
-    async fn at_session_run(&self) -> HostId {
+    pub(crate) async fn at_session_run(&self) -> HostId {
         let mut phases = self.commands.gate_reached();
         tokio::time::timeout(
             Duration::from_secs(10),
@@ -341,7 +341,7 @@ impl Fixture {
 
     /// Spliced supervisors handle real CreateSession frames. The harness owns
     /// heartbeat/list traffic; this peer owns exactly the initial create reply.
-    fn peer(
+    pub(crate) fn peer(
         &self,
         host: HostId,
         refused: bool,

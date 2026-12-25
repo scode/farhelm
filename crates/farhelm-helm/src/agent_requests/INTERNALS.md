@@ -223,7 +223,8 @@ After Allow (R-VC2HW), the helm passes the approved scope and place pin directly
 REST route checks the shape of the user's answer and passes it to the same method, which checks the scope or current
 skip authorization at admission. The route cannot supply an agent approval.
 
-enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::an_allowed_environment_launch_runs_the_launch_task
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::an_allowed_environment_launch_runs_the_launch_task,
+test:crates/farhelm-helm/src/agent_requests.rs::an_allowed_tensorlake_launch_needs_no_second_confirmation
 
 ### R-5C6XA: YOLO for environment launches
 
