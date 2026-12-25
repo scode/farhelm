@@ -279,6 +279,71 @@ impl TensorlakeError {
             _ => Self::Status { status, message },
         }
     }
+
+    /// Whether a failed status read says nothing about the thing it asked for,
+    /// so that a later read may still answer.
+    ///
+    /// Only for reads inside a wait that has its own deadline ([`StatusPolls`]).
+    /// It is not permission to repeat a request that changes something: a lost
+    /// reply to one of those does not mean that nothing happened (R-1T7K3).
+    /// The match names every variant so that a new one has to be classified.
+    fn is_passing(&self) -> bool {
+        match self {
+            Self::Transport(_) | Self::Decode => true,
+            Self::Status { status, .. } => matches!(status, 429 | 500..=599),
+            Self::Auth { .. }
+            | Self::NotFound { .. }
+            | Self::Conflict { .. }
+            | Self::Refused { .. } => false,
+        }
+    }
+}
+
+/// The status reads of one wait: what lets a wait outlive a failed read, and
+/// say at its deadline that its last read failed.
+///
+/// A wait can last many minutes and cost money, so a dropped connection, a
+/// server error or a rate limit must not end it. A rejected key, a missing
+/// resource and a refused request will not change by asking again, so those
+/// still end it at once.
+///
+/// Each wait keeps its own loop, interval, deadline and cancellation, and must
+/// check its deadline after a failed read too. A read's failure is remembered
+/// only until the next read succeeds: from then on, the status explains the
+/// wait and the old failure does not.
+#[derive(Default)]
+pub(super) struct StatusPolls {
+    last_failure: Option<TensorlakeError>,
+}
+
+impl StatusPolls {
+    /// Judge one read: `Some` is an answer, `None` means "not known yet, keep
+    /// waiting", and an error is final.
+    pub(super) fn settle<T>(
+        &mut self,
+        read: Result<T, TensorlakeError>,
+    ) -> Result<Option<T>, TensorlakeError> {
+        match read {
+            Ok(answer) => {
+                self.last_failure = None;
+                Ok(Some(answer))
+            }
+            Err(error) if error.is_passing() => {
+                self.last_failure = Some(error);
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// What a wait that ran out of time appends to its message: the failure of
+    /// its last read, or nothing if that read was answered.
+    pub(super) fn failure_note(&self) -> String {
+        self.last_failure
+            .as_ref()
+            .map(|error| format!("; the last status check failed: {error}"))
+            .unwrap_or_default()
+    }
 }
 
 /// Every Tensorlake call Farhelm makes. Each takes the key explicitly, since

@@ -73974,3 +73974,31 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   included.
 - Execution: Fixed as decided. Change `ppytvltn`, bookmark `plan/tests-supervisor-store/05-spare-record-limit`,
   [#6459](https://github.com/scode/farhelm/pull/6459/changes).
+
+## one-failed-poll-discards-snapshot-build.md
+
+- Outcome: `fix code`
+- Assessment: You build a sandbox recipe, which can take many minutes and is billed. If a single status check to
+  Tensorlake fails near the end, for example because of a brief network drop, Farhelm reports the build as failed and
+  deletes the build machine and its snapshot. You have to pay and wait for the whole build again; the previous version
+  of the recipe keeps working. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. All four
+  waits turn any error into a failed step: wait_running (crates/farhelm-helm/src/tensorlake/build.rs:1060-1068),
+  take_snapshot (1173-1178), and the preparer's Starting and Snapshotting loops (about 1831-1835 and 1886-1890). Each
+  has its own deadline and polls a known ID, so retrying a read is safe. The neighbouring connect step retries 'could
+  not reach it' within its window (1100-1122). The HTTP client never retries (R-1T7K3). R-B0VDK only bounds the polling,
+  and R-ZT96Z deletes the builder only for a failed build. Not verified: How often Tensorlake status checks fail in
+  practice. Bucket: `high`. high is right: a moderate cost from an ordinary network blip, with no user work lost.
+- Decision: One question settled 29 findings: "Should one slow, failed or oversized thing be kept from breaking or
+  blocking everything around it?" The maintainer chose "Fix all" on 2026-12-24: Farhelm retries a failed check before
+  giving up, does slow work without holding up other actions, and refuses an oversized request instead of dropping the
+  connection. Whatever it does to be faster falls back to the slower way when it fails. For this finding that means
+  `fix code`.
+- Completion criteria: In these waits, treat a connection error, a server error or rate limiting as 'not known yet' and
+  keep polling until the existing deadline, reporting the last error if it passes; fail at once for a rejected key, a
+  missing resource or a refused request. One shared helper also serves the queued
+  one-failed-poll-aborts-sandbox-start.md and one-failed-poll-reports-resume-failed.md. About 120 lines, tests included.
+  Use one shared helper that tolerates a failed poll. (With `one-failed-poll-aborts-sandbox-start.md`,
+  `one-failed-poll-reports-resume-failed.md`.)
+- Execution: Fixed as decided. Change `snvwzzmswktz`, bookmark
+  `plan/replaced-key-keeps-sandboxes/01-keep-polling-builds`,
+  [#6351](https://github.com/scode/farhelm/pull/6351/changes).

@@ -796,3 +796,110 @@ async fn source_use_excludes_build_publication_and_retirement() {
     assert_ne!(f.state().await.snapshot.unwrap().id, old);
     assert!(f.api.ops().contains(&format!("delete_snapshot {old}")));
 }
+
+/// Spec: one failed status read, whether by a broken connection, a 503 or a
+/// 429, ends neither the wait for the preparer to start nor the wait for its
+/// snapshot. The preparation finishes with one preparer and one installation.
+///
+/// Why: a new sandbox waits for this preparation, so failing it for one lost
+/// reply fails the setup or launch that asked for it.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_status_read_that_fails_in_passing_does_not_end_a_preparation() {
+    for op in ["get_sandbox", "get_snapshot"] {
+        for error in passing_failures() {
+            let (f, preparer, frozen) = preparation_fixture().await;
+            let creates = f.api.count("create_sandbox");
+            f.api.fail_polls(op, &error, 1);
+            let prepared = ensure(&f, &frozen).await.unwrap();
+            assert!(prepared.is_ok(), "{op}: {error}: {prepared:?}");
+            assert_eq!(f.api.unused_poll_failures(op), 0, "{op}: {error}");
+            assert_eq!(f.api.count("create_sandbox"), creates + 1, "{op}: {error}");
+            assert_eq!(preparer.calls.load(Ordering::SeqCst), 1, "{op}: {error}");
+        }
+    }
+}
+
+/// Spec: when every status read fails until the wait's own deadline, the
+/// preparation fails at that step and its message ends with the last error.
+///
+/// Why: as for a build, the limit on a billed wait stays, and the message must
+/// not hide that Farhelm never got an answer.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn status_reads_that_keep_failing_end_a_preparation_at_its_deadline() {
+    let busy = TensorlakeError::from_status(503, "busy".into());
+    for (op, step, message) in [
+        (
+            "get_sandbox",
+            PrepareStep::Starting,
+            "the preparation sandbox did not start in time; the last status check failed: \
+             Tensorlake answered HTTP 503: busy",
+        ),
+        (
+            "get_snapshot",
+            PrepareStep::Snapshotting,
+            "the prepared snapshot did not complete in time; the last status check failed: \
+             Tensorlake answered HTTP 503: busy",
+        ),
+    ] {
+        let (f, _, frozen) = preparation_fixture().await;
+        f.api.fail_polls(op, &busy, MORE_THAN_ANY_WAIT);
+        let error = ensure(&f, &frozen).await.unwrap().unwrap_err();
+        assert_eq!(error.to_string(), message);
+        let failure = f
+            .state()
+            .await
+            .last_prepare_failure
+            .expect("it is recorded");
+        assert_eq!((failure.step, failure.message.as_str()), (step, message));
+    }
+}
+
+/// Spec: a rejected key, a missing resource, a refused request and a status
+/// without a special meaning each end the preparation's waits after a single
+/// read, with Tensorlake's answer as the reason.
+///
+/// Why: a launch waits on this. Only one failure is injected, so a wait that
+/// went on would finish the preparation.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_final_answer_ends_a_preparation_after_one_read() {
+    for (op, step) in [
+        ("get_sandbox", PrepareStep::Starting),
+        ("get_snapshot", PrepareStep::Snapshotting),
+    ] {
+        for error in final_failures() {
+            let (f, _, frozen) = preparation_fixture().await;
+            f.api.fail_polls(op, &error, 1);
+            assert!(ensure(&f, &frozen).await.unwrap().is_err());
+            let state = f.state().await;
+            let failure = state.last_prepare_failure.expect("it is recorded");
+            assert_eq!((failure.step, failure.message), (step, error.to_string()));
+            assert_eq!(state.prepared, None, "{op}: {error}");
+        }
+    }
+}
+
+/// Spec: deleting a recipe while its preparation's status reads keep failing
+/// cancels the preparation and cleans up, long before the wait's 30-minute
+/// deadline.
+///
+/// Why: the preparation has its own cancellation, apart from the build's, and
+/// Delete waits for both.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn cancelling_a_preparation_does_not_wait_for_its_failing_reads() {
+    let (f, _, frozen) = preparation_fixture().await;
+    let lost = TensorlakeError::Transport("connection reset".into());
+    f.api.fail_polls("get_snapshot", &lost, MORE_THAN_ANY_WAIT);
+    let earlier = f.api.count("get_snapshot");
+    let waiter = ensure(&f, &frozen);
+    f.api.called("get_snapshot", earlier + 3).await;
+    assert!(!waiter.is_finished());
+    let cancelled = tokio::time::Instant::now();
+    let _guard = f
+        .builds
+        .clean_for_delete(RECIPE)
+        .await
+        .expect("the cleanup succeeds");
+    assert!(cancelled.elapsed() < Duration::from_secs(60));
+    assert!(waiter.await.unwrap().is_err());
+    assert!(!f.state().await.needs_cleanup(), "{:?}", f.state().await);
+}

@@ -526,10 +526,6 @@ consequences.
   'Restart error.' or that the session didn't start (`launcher/launch.rs`) when the host link drops after the restart
   was sent, though the host may have restarted the agent (`R-Q8HQG`, `R-9972H`).
 
-- [`one-failed-poll-discards-snapshot-build.md`](one-failed-poll-discards-snapshot-build.md) — `take_snapshot` and the
-  other build waits (`tensorlake/build.rs:1176`) treat any single failed status read as a failed build, then delete the
-  builder and its snapshot, so the billed build starts over.
-
 - [`replaced-tensorlake-key-forgets-live-sandboxes.md`](replaced-tensorlake-key-forgets-live-sandboxes.md) — After
   saving another account's Tensorlake key, Delete takes a 404 as proof of deletion (`tensorlake/hosts.rs:675`,
   `build.rs:1238`) and forgets sandboxes and snapshots that still exist and bill (404 unverified).
