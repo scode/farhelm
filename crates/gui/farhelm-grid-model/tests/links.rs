@@ -283,6 +283,61 @@ fn table_borders_end_printed_urls_on_and_off_the_grid() {
     }
 }
 
+/// Every mark R-N67K8 lists: the ideographic and full-width stops, commas and closing brackets, each with the columns it
+/// takes in a terminal (the half-width forms take one).
+const CJK_MARKS: [(char, u16); 20] = [
+    ('。', 2),
+    ('．', 2),
+    ('｡', 1),
+    ('、', 2),
+    ('，', 2),
+    ('､', 1),
+    ('〉', 2),
+    ('》', 2),
+    ('」', 2),
+    ('』', 2),
+    ('】', 2),
+    ('〕', 2),
+    ('〗', 2),
+    ('〙', 2),
+    ('〛', 2),
+    ('）', 2),
+    ('］', 2),
+    ('｝', 2),
+    ('｠', 2),
+    ('｣', 1),
+];
+
+/// Chinese and Japanese text puts no space after a stop, comma or closing bracket, so without a boundary there an
+/// address swallowed the mark and the rest of the sentence, and the click opened a page that does not exist (R-N67K8,
+/// R-D3RVW). Specified, on the grid and in plain text, after a path and directly after a host: the address ends before
+/// each listed mark, its cells end where the mark's first column starts, and the mark's cells are no link.
+#[test]
+fn cjk_marks_end_printed_urls_on_and_off_the_grid() {
+    for url in ["https://example.test", "https://example.test/path"] {
+        for (mark, width) in CJK_MARKS {
+            let col = url.len() as u16;
+            let row = json!({"w":false,"r":[
+                [0,col,url,[0,-1,-1]],
+                [col,width,mark,[0,-1,-1]],
+                [col+width,4,"next",[0,-1,-1]]
+            ]});
+            let grid = model(col + width + 4, vec![row], vec![]);
+            let links = grid.row_links(0);
+            assert_eq!(links.len(), 1, "{url}{mark}");
+            assert_eq!(links[0].kind, LinkKind::Text);
+            assert_eq!(links[0].uri, url, "{mark}");
+            assert_eq!(links[0].ranges[0].end, Position { line: 0, col }, "{mark}");
+            assert!(grid.link_at(Position { line: 0, col }).is_none(), "{mark}");
+            assert_eq!(
+                farhelm_grid_model::text_links(&format!("{url}{mark}next")),
+                [(LinkKind::Text, 0..url.len())],
+                "{mark}"
+            );
+        }
+    }
+}
+
 /// A URL can continue over soft wraps; underlining follows cell ranges, while
 /// evidence includes the neighboring boundary whose edit could extend it.
 #[test]

@@ -8,7 +8,8 @@ scope = "Printed file paths become download links: detection and joining, hover 
 This part is the promise that a file path printed in a session's terminal can be fetched from the session's host to the
 user's machine. It spans the terminal's path recognition, the desktop app's hover and click handling, the helm's
 transfers and its opening of saved files, the supervisor's file reads and the Settings field for file types to open: any
-of them can break it. Program hyperlinks and web addresses are in the terminal-links part.
+of them can break it. Program hyperlinks and web addresses are in the terminal-links part, except that R-N67K8 lists the
+ideographic and full-width marks that end a printed path or web address.
 
 ## Summary
 
@@ -17,7 +18,8 @@ of them can break it. Program hyperlinks and web addresses are in the terminal-l
 - R-0XTTT: File paths printed in terminal output can be downloaded from the session's host, including the local host.
 - R-57YR9: Absolute, `~/`, and relative paths with a slash or extension count as file paths; plain words, version
   numbers and scheme-bearing text do not.
-- R-N67K8: Diagnostic line/column suffixes and trailing punctuation are excluded from paths; relative paths resolve
+- R-N67K8: Diagnostic line/column suffixes and trailing punctuation are excluded from paths; printed paths and web
+  addresses end at ideographic and full-width stops, commas and closing brackets (detail); relative paths resolve
   against the session's directory, not the shell's later one.
 - R-7RD79: A printed path never includes a cell a program's hyperlink owns (any scheme, even concealed), and such a cell
   is never skipped when joining a cut path.
@@ -133,8 +135,14 @@ test:crates/gui/farhelm-grid-model/tests/paths.rs::version_spellings_stay_out_in
 
 ### R-N67K8: Suffixes, punctuation and the base directory
 
+The marks are the stops `。` `．` `｡`, the commas `、` `，` `､`, and the closing brackets `〉` `》` `」` `』` `】` `〕`
+`〗` `〙` `〛` `）` `］` `｝` `｠` `｣`. Chinese and Japanese text puts no space after them, so they end a link even when
+more text follows. A file name or an unescaped address that contains one is cut there.
+
 enforced_by:
 test:crates/gui/farhelm-grid-model/tests/paths.rs::paths_exclude_diagnostic_locations_prose_punctuation_urls_and_versions,
+test:crates/gui/farhelm-grid-model/tests/paths.rs::cjk_marks_end_printed_paths_and_separate_what_follows,
+test:crates/gui/farhelm-grid-model/tests/links.rs::cjk_marks_end_printed_urls_on_and_off_the_grid,
 test:crates/farhelm-supervisor/src/service/downloads.rs::paths_use_session_cwd_and_captured_home
 
 ### R-7RD79: Hyperlink cells are never part of a path

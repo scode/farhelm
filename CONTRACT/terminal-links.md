@@ -7,8 +7,8 @@ scope = "Web links in terminals: click behavior choice, drag never opens, OSC 8 
 
 What a session's terminal does with web links (who gets the click, the hover that discloses where a program's hyperlink
 really goes, and when it warns) and with the clipboard (selection copy, a program's OSC 52 writes, paste, the drag-copy
-notice). File links are the file-links part; the remote-localhost tunnel hint and Cmd-click tunnels are the
-open-url-and-tunnels part.
+notice). File links are the file-links part (its R-N67K8 also lists the marks that end a printed web address); the
+remote-localhost tunnel hint and Cmd-click tunnels are the open-url-and-tunnels part.
 
 ## Summary
 

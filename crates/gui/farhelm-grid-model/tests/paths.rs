@@ -79,15 +79,14 @@ fn wrapped(text: &str, cols: usize) -> Vec<(u16, Value)> {
         .collect()
 }
 
-/// The paths on one printed row: its ASCII as plain cells, CJK characters as two-cell runs.
+/// The paths on one printed row: its ASCII as plain cells, CJK characters and full-width forms as two-cell runs.
 fn printed(text: &str) -> GridModel {
     let mut runs = Vec::new();
     let mut col = 0;
     for (at, ch) in text.char_indices() {
-        let width = if ('\u{2e80}'..='\u{9fff}').contains(&ch) {
-            2
-        } else {
-            1
+        let width = match ch {
+            '\u{2e80}'..='\u{9fff}' | '\u{ff01}'..='\u{ff60}' => 2,
+            _ => 1,
         };
         runs.push((col, width, &text[at..at + ch.len_utf8()]));
         col += width;
@@ -190,6 +189,78 @@ fn paths_exclude_diagnostic_locations_prose_punctuation_urls_and_versions() {
     ] {
         assert!(paths(&printed(input), 0).is_empty(), "{input}");
     }
+}
+
+/// A path in a Chinese or Japanese sentence is followed directly by that language's stop, comma or closing bracket, with
+/// more text after it; the host was then asked for a file with that text in its name, and the path never became a link
+/// (R-N67K8). Specified, on the grid and in plain text: each listed mark ends the path, whose cells end where the mark
+/// starts; the text after a mark is judged on its own, so a second path there links, also after a web address.
+///
+/// The refusal of scheme-bearing text ends at a mark as it does at a space, so `document.domain` after one is offered.
+/// Only the host's answer can make it a link, and no file of that name means none.
+#[test]
+fn cjk_marks_end_printed_paths_and_separate_what_follows() {
+    for mark in "。．｡、，､〉》」』】〕〗〙〛）］｝｠｣".chars() {
+        let text = format!("src/a.rs{mark}続き src/b.rs:3{mark}src/c.rs");
+        let names = ["src/a.rs", "src/b.rs", "src/c.rs"];
+        let grid = printed(&text);
+        assert_eq!(paths(&grid, 0), names, "{mark}");
+        assert_eq!(found(&grid, 0)[0].2, (0, 8), "{mark}");
+        let plain: Vec<&str> = farhelm_grid_model::text_links(&text)
+            .into_iter()
+            .map(|(_, range)| &text[range])
+            .collect();
+        assert_eq!(plain, names, "{mark}");
+    }
+    assert_eq!(
+        paths(&printed("https://a.test/x，src/main.rs"), 0),
+        ["src/main.rs"]
+    );
+    let text = "https://a.test/x，src/main.rs";
+    let plain: Vec<_> = farhelm_grid_model::text_links(text)
+        .into_iter()
+        .map(|(kind, range)| (kind, &text[range]))
+        .collect();
+    assert_eq!(
+        plain,
+        [
+            (LinkKind::Text, "https://a.test/x"),
+            (LinkKind::Path, "src/main.rs"),
+        ]
+    );
+    assert_eq!(
+        paths(&printed("javascript:alert。document.domain"), 0),
+        ["document.domain"]
+    );
+}
+
+/// The continuation of a path that a program cut over two rows ends at a CJK mark like any other path (R-1ZDXK), or the
+/// joined name would carry the rest of the sentence. Specified: both rows offer the joined path, whose cells end before
+/// the mark; and a head row that ends in a mark is finished, so it joins nothing.
+#[test]
+fn a_cut_paths_continuation_ends_at_a_cjk_mark() {
+    let cut = lines(vec![
+        ascii("/work/reports/", 14, false),
+        (
+            20,
+            row(false, &[(0, 9, "daily.csv"), (9, 2, "。"), (11, 4, "next")]),
+        ),
+    ]);
+    for line in [0, 1] {
+        assert_eq!(
+            found(&cut, line),
+            [("/work/reports/daily.csv".to_owned(), (0, 0), (1, 9))]
+        );
+    }
+    let finished = lines(vec![
+        (16, row(false, &[(0, 14, "/work/a/report"), (14, 2, "，")])),
+        ascii("daily/b.csv", 20, false),
+    ]);
+    assert_rows(
+        &finished,
+        [&["/work/a/report"], &["daily/b.csv"]],
+        "a head ending in a mark",
+    );
 }
 
 /// Replaces "bare digit-leading extensions retain numeric-token exclusions". A digit-leading extension is still file
