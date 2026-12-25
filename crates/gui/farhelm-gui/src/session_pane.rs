@@ -382,9 +382,13 @@ struct Parked {
 }
 
 impl Parked {
-    /// Hand the set back to be mounted again, on the tab the user now wants.
-    fn unpark(self, cx: &mut App) -> Entity<TerminalSet> {
-        self.set.update(cx, |set, cx| set.returned(cx));
+    /// Hand the set back to be mounted and shown again ([`TerminalSet::unpark`]), on the tab the user now wants
+    /// ([`TerminalSet::returned`]).
+    fn bring_back(self, cx: &mut App) -> Entity<TerminalSet> {
+        self.set.update(cx, |set, cx| {
+            set.unpark();
+            set.returned(cx);
+        });
         self.set
     }
 }
@@ -585,7 +589,7 @@ impl SessionPane {
                 .as_deref()
                 .filter(|_| !card && !unavailable && !retired)
                 .and_then(|key| self.parked.current(cx).remove(key))
-                .map(|parked| parked.unpark(cx));
+                .map(|parked| parked.bring_back(cx));
             *mounted = session.zip(wanted).and_then(|(session, key)| {
                 Mounted::new(&session, key, parked, !card && !unavailable && !retired, cx)
             });
@@ -615,7 +619,7 @@ impl SessionPane {
                 None
             } else {
                 match self.parked.current(cx).remove(&mounted.key) {
-                    Some(parked) => Some(parked.unpark(cx)),
+                    Some(parked) => Some(parked.bring_back(cx)),
                     None => terminals(session, &mounted.key, cx),
                 }
             };
@@ -706,7 +710,7 @@ impl SessionPane {
     /// run; on a run that takes prompts, it then lasts until the user's next send.
     ///
     /// A parked set also forgets which terminal the user was last shown, so that the close shortcut waits for the
-    /// returning frame ([`TerminalSet::forget_shown_choice`]).
+    /// returning frame, and says in window notices why closing one of its tabs failed ([`TerminalSet::park`]).
     ///
     /// A session that is already over ([`parking_over`]) is never parked: the sync that parks has already pruned, and
     /// the follower may have made its last check before the selection moved.
@@ -737,7 +741,7 @@ impl SessionPane {
         }
         view.update(cx, |view, cx| view.left_for_another_session(cx));
         set.update(cx, |set, cx| {
-            set.forget_shown_choice();
+            set.park(cx);
             set.set_inert(false, cx)
         });
         let watched = key.clone();

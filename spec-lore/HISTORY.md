@@ -2087,6 +2087,16 @@ retired: R-M5WZD
 - 2026-12-21 (R-174A5): aligned terminal pass-through with the user-configured shortcut exception in R-Y35VV. There is
   still no interface zoom or default binding for these keys.
 
+- 2026-12-24 (R-W9PAV): the maintainer decided that a refused tab close whose tab is no longer listed shows its reason
+  somewhere that outlives the tab, leaving out the harmless answer that the tab was already gone (the triage outcome
+  `unconfirmed-tab-close-error-dropped`), and approved the rule's text. The outcome left open where; the plan chose a
+  window notice rather than the session's own failure line, which the next failure overwrites, and to count only a tab
+  that goes within a few seconds of its refusal, so that a refusal the user has read does not come back when the tab
+  later goes for a reason of its own. The sentence on a refusal that a reset kept from arriving was added while
+  building, to say what R-2N7QS already requires. So was the clause that the strip shows a harmless refusal while it
+  still lists the tab, where the approved text said only that such a refusal is not reported. Source: triage and
+  planning answers for the `tab-closes-ask-and-report` plan.
+
 ## Attachments, file links and downloads
 
 - 2026-10-10 (R-ZG8YS): confirmed that the attachment failure guarantee covers Farhelm's own failures and crashes, and

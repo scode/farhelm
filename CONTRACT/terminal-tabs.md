@@ -202,15 +202,20 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::new_terminal_sends_once_a
 
 This covers a close that cannot confirm that the tab's terminal host ended, that what outlived the host's hangup was
 reaped, or, for a tab whose shell had exited, that its processes were reaped. The close reports what it could not
-confirm, never that a sweep succeeded when it did not. Farhelm keeps the tab and tries again on its own: after a second
-or two, then less and less often, at most about a minute apart. While the tab still shows, closing it by hand tries
-again too; a tab whose host the close confirmed ended is hidden at once (R-YDVED), and only the automatic retry, Stop
-(R-R9KTJ) or Delete finish it. This is R-A2RY0 applied to tab close.
+confirm, never that a sweep succeeded when it did not. If the tab leaves the strip before the refusal arrives or shortly
+after, or the user leaves the session, or the window resets, before it arrives or shortly after, the report is a window
+notice that stays until dismissed and names the session when its title is known. A refusal that a reset kept from
+reaching the window is covered by the connection-lost notice alone (R-2N7QS). A close refused because the tab was
+already gone, or because Farhelm no longer knows its session or host, gets no window notice; the strip shows that
+refusal only while it still lists the tab. Farhelm keeps the tab and tries again on its own: after a second or two, then
+less and less often, at most about a minute apart. While the tab still shows, closing it by hand tries again too; a tab
+whose host the close confirmed ended is hidden at once (R-YDVED), and only the automatic retry, Stop (R-R9KTJ) or Delete
+finish it. This is R-A2RY0 applied to tab close.
 
 A user's close (the close button or chord, confirmed or with the question skipped) whose first step, stopping what the
-still-running shell started, fails is the exception. The failure shows under the tab strip and the tab stays, but
-Farhelm does not try again on its own: the user retries by closing the tab again. If the shell later exits, the ordinary
-cleanup of an exited tab (R-X6VMT) closes it.
+still-running shell started, fails is the exception. The failure shows under the tab strip, or in that window notice,
+and the tab stays, but Farhelm does not try again on its own: the user retries by closing the tab again. If the shell
+later exits, the ordinary cleanup of an exited tab (R-X6VMT) closes it.
 
 Why: an automatic retry would end a shell that is still running without a click, perhaps after the user went back to
 typing in it.
@@ -222,7 +227,13 @@ test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_close_whose_last_sweep_fails_k
 test:crates/farhelm/tests/e2e/host_tabs.rs::an_exited_tabs_failed_first_sweep_backs_off,
 test:crates/farhelm-supervisor/src/service/core/host_tabs.rs::a_failed_ends_retry_backs_off_to_a_minute,
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_signal_ended_tab_whose_last_sweep_fails_is_hidden_and_does_not_hold_stop,
-review
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_refused_close_leaves_one_notice_in_either_order,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_close_refused_because_the_tab_was_gone_posts_nothing,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_refusal_is_forgotten_once_its_tab_goes_for_another_reason,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_refused_close_follows_the_user_to_another_session_once,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_refused_close_is_reported_when_its_session_loses_its_terminals,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_refused_close_of_a_session_held_out_of_view_is_a_notice,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_refused_closes_notice_outlives_a_reset, review
 
 ### R-BV9CM: The retry does not outlive the supervisor
 

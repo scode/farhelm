@@ -9393,30 +9393,6 @@
   pressed again (~25 lines). About 120 lines, tests included.
 - Execution: planned in `plans/queue/host-commands-do-not-wait.md`
 
-## unconfirmed-tab-close-error-dropped.md
-
-- Outcome: `fix code`
-- Assessment: You close a terminal tab whose shell had started other programs. The shell ends, but Farhelm cannot
-  confirm that those programs stopped. The tab just disappears, so you are not told that something may still be running
-  on that machine. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. host_tabs.rs:1143-1150:
-  when the host ended but the last sweep could not be confirmed, the tab is marked ended (hidden at once,
-  host_tabs.rs:214) and the close still answers with an error (core.rs:18004). The window records it under the tab's own
-  key, whose only reader is TerminalSet::render (set.rs:2886-2908), over listed tabs only. A search for OpKey::tab and
-  TabClose finds no other place that shows it. close_tab's completion (set.rs:2856-2872) acts only on success. The
-  supervisor does retry the cleanup by itself until it restarts. Not verified: How often a last sweep really fails; no
-  observed case. Not run. Bucket: `other`. other is right: the established harm is a missing report. It would only rise
-  if leftovers were shown to survive the automatic retries.
-- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
-  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
-  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
-  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
-  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
-  versus extreme complexity tradeoff."
-- Completion criteria: When a close is refused and its tab is no longer listed, show the reason somewhere that outlives
-  the tab: either a window notice or the session's own failure line. Leave out the harmless answer that the tab was
-  already gone. About 90 lines, tests included.
-- Execution: planned in `plans/queue/tab-closes-ask-and-report.md`
-
 ## copy-key-suppresses-drag-notice.md
 
 - Outcome: `fix spec+code`

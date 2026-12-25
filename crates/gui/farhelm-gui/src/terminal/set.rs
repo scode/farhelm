@@ -38,15 +38,18 @@
 //!   that holds focus keeps it.
 //!
 //! - **New terminal and Close.** New terminal (`POST /api/sessions/{id}/tabs`) runs on the session's own operation key,
-//!   so a pending lifecycle request refuses it (R-DEXZZ), and it is unavailable while a question,
-//!   dialog or menu holds the keyboard, which covers an open lifecycle question (the session's questions hang from its
-//!   row and header, and are not modal); its refusal shows on the session's row and header as "Open tab: " and the helm's
-//!   words. If the user waited, the tab it opened is chosen and focused once the helm has answered and listed it, in
-//!   either order. Each tab's × (`DELETE /api/sessions/{id}/tabs/{tab}`) runs on that tab's own key, so siblings close
-//!   side by side and a close holds none of the session's lifecycle actions; it asks first, hung under the ×, naming the
-//!   tab and that its shell and everything it started die, unless **Skip session confirmations** is on (R-CR7XB: the
-//!   switch skips "terminal-tab Close"). A refused close shows under the strip on that tab alone ("Close tab: " and the
-//!   helm's words) until its next close.
+//!   so a pending lifecycle request refuses it (R-DEXZZ), and it is unavailable while a question, dialog or menu holds
+//!   the keyboard, which covers an open lifecycle question (the session's questions hang from its row and header, and
+//!   are not modal); its refusal shows on the session's row and header as "Open tab: " and the helm's words. If the
+//!   user waited, the tab it opened is chosen and focused once the helm has answered and listed it, in either order.
+//!   Each tab's × (`DELETE /api/sessions/{id}/tabs/{tab}`) runs on that tab's own key, so siblings close side by side
+//!   and a close holds none of the session's lifecycle actions; it asks first, hung under the ×, naming the tab and
+//!   that its shell and everything it started die, unless **Skip session confirmations** is on (R-CR7XB: the switch
+//!   skips "terminal-tab Close"). A refused close shows under the strip, on a line of that tab's own ("Close tab: " and
+//!   the helm's words), until its next close. The line goes with its tab, and the usual refusal comes just before the
+//!   push that drops the tab: the host confirmed the shell ended, and hides the tab, but not what it left running. So a
+//!   refusal whose tab leaves the strip first or within a few seconds, or whose set does, becomes a window notice that
+//!   stays until dismissed ([`TerminalSet::remember_refused_close`], R-W9PAV).
 //!
 //! - **The close chord closes only the tab on screen.** The shown tab can change with no press of the user's (its
 //!   shell exits or another window closes it and the strip falls back to the tab on its left, or a remembered tab is
@@ -110,6 +113,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::Duration;
 
 use farhelm_helm_client::terminal::AttachmentLease;
 use farhelm_helm_client::{ApiPath, Method};
@@ -139,10 +143,12 @@ use crate::direct_agent::{DirectAgentTarget, DirectAgentView};
 use crate::focus::{self, Mark};
 use crate::host_text::HostSentence;
 use crate::layers::{self, Anchor, LayerId, Popover, Subject};
+use crate::notices::{self, Notice, RefusedTabClose};
 use crate::operations::{Command, OpKey, Outcome, Work};
 use crate::prompt::{self, ActionFrame, Answer, Question, ShownAction};
 use crate::session::{self, UiSession};
 use crate::theme;
+use crate::ticker::{self, Deadline};
 use crate::voice::files::Stopped;
 
 /// How many tabs are attached at most (the old app's `MAX_MOUNTED_TAB_ISLANDS`). See the module docs.
@@ -866,6 +872,23 @@ fn choose_in(
 /// [`AttachedTerminal::hold_notices`]).
 pub(crate) type SharedHold = Rc<dyn Fn(&App) -> Hold>;
 
+/// How long after a close was refused its tab, or the whole set, leaving the window still turns the refusal into a
+/// notice. The push that drops the tab usually follows within a second, and one the helm retried after a failed read
+/// within about three. Longer would bring back a refusal the user has read under the strip when the tab goes for a
+/// reason of its own, which should be silent (R-X6VMT).
+const REFUSED_CLOSE_KEPT: Duration = Duration::from_millis(3500);
+
+/// A refused close whose tab the strip still lists, kept for [`REFUSED_CLOSE_KEPT`] in case the tab or the set goes and
+/// takes the refusal's line with it.
+struct RefusedClose {
+    /// The tab's id.
+    tab: String,
+    /// The notice to post then. Made as the refusal came, since a reset drops the store that holds its words.
+    notice: Notice,
+    /// Forgets the refusal once the time is up.
+    _forget: Deadline,
+}
+
 /// One shell tab, in the helm's order.
 struct Tab {
     /// The helm's id for it, never parsed.
@@ -1185,11 +1208,15 @@ pub struct TerminalSet {
     /// no element of its own to carry what it was pressed against, as a × does, so it reads this instead
     /// ([`TerminalSet::close_shown`]), and [`ShownAction::shown`] admits it only once that frame is on screen, not
     /// merely drawn (R-TS3VJ). The same choice drawn again keeps its snapshot until the set is parked
-    /// ([`TerminalSet::forget_shown_choice`]), so an unrelated redraw (a hover, a
-    /// terminal's output) never makes the chord wait a frame; a new choice, the shown tab's new name, or its × turning
-    /// busy or available again starts a new one ([`DrawnTab`]), and so does the strip turning inert or live
-    /// ([`DrawnChoice`]). A `RefCell` for the same reason as `close_anchors`.
+    /// ([`TerminalSet::park`]), so an unrelated redraw (a hover, a terminal's output) never makes the chord wait a
+    /// frame; a new choice, the shown tab's new name, or its × turning busy or available again starts a new one
+    /// ([`DrawnTab`]), and so does the strip turning inert or live ([`DrawnChoice`]). A `RefCell` for the same reason
+    /// as `close_anchors`.
     shown_choice: RefCell<ActionFrame<DrawnChoice>>,
+    /// The closes refused a moment ago, at most one per tab ([`Self::remember_refused_close`]).
+    refused_closes: Vec<RefusedClose>,
+    /// Whether the session pane holds the set out of view for another session ([`Self::park`]).
+    parked: bool,
     /// The last open whose reply beat the row, with its input mark and window for choosing it if the user waited.
     opened: Option<(String, Mark, AnyWindowHandle)>,
     /// Protect unidentified arrivals between admission of a pointer open and its reply.
@@ -1207,6 +1234,8 @@ pub struct TerminalSet {
     _tabs_follow: session::ObservingCurrent,
     /// Routes upload notices left by retired terminals, including a tab closed in this set.
     _carried: Subscription,
+    /// Posts what `refused_closes` still holds when the set goes, whatever made it go.
+    _released: Subscription,
 }
 
 impl TerminalSet {
@@ -1224,6 +1253,7 @@ impl TerminalSet {
         let main = Self::make_main(session, &key, &lease, metrics, &hold, false, cx);
         let tabs_follow = session::observe_current(cx, |set: &mut Self, cx| set.follow_tabs(cx));
         let carried = cx.observe_global::<Carried>(|set, cx| set.take_carried(cx));
+        let released = cx.on_release(|set, cx| set.post_refused_closes(|_| true, cx));
         let restore = cx
             .try_global::<ShownTerminals>()
             .is_some_and(|shown| shown.0.contains_key(&key))
@@ -1263,12 +1293,15 @@ impl TerminalSet {
             asking: None,
             close_anchors: RefCell::new(HashMap::new()),
             shown_choice: RefCell::new(ActionFrame::default()),
+            refused_closes: Vec::new(),
+            parked: false,
             opened: None,
             opening_by_pointer: false,
             pointer_open_unresolved: false,
             opened_by_pointer: HashMap::new(),
             _tabs_follow: tabs_follow,
             _carried: carried,
+            _released: released,
         };
         set.follow_tabs(cx);
         set.take_carried(cx);
@@ -1610,15 +1643,25 @@ impl TerminalSet {
         true
     }
 
-    /// Forget which terminal the user was last shown, for a set about to be parked while another session is open
-    /// (`session_pane`). The strip usually returns exactly as it was left, and drawing it would then reuse the old
-    /// record as already on screen. A close shortcut pressed before the returning frame shows would end a shell the
-    /// user has not seen again (R-M0DN7, R-TS3VJ). Forgotten, the record counts only once that frame is on screen.
+    /// The session pane is about to hold the set out of view while another session is open (`session_pane`). Until
+    /// [`Self::unpark`], nobody sees what the set would draw, so a refused close becomes a window notice at once,
+    /// those just refused included ([`Self::remember_refused_close`]).
     ///
-    /// Only for a set that leaves the screen: a set still drawn keeps its record, which is how
-    /// [`Self::close_shown`] tells a tab that has just gone from a main terminal the user was looking at.
-    pub(crate) fn forget_shown_choice(&self) {
+    /// It also forgets which terminal the user was last shown. The strip usually returns exactly as it was left, and
+    /// drawing it would then reuse the old record as already on screen. A close shortcut pressed before the returning
+    /// frame shows would end a shell the user has not seen again (R-M0DN7, R-TS3VJ). Forgotten, the record counts only
+    /// once that frame is on screen. Only a set that leaves the screen may forget it: a set still drawn keeps its
+    /// record, which is how [`Self::close_shown`] tells a tab that has just gone from a main terminal the user was
+    /// looking at.
+    pub(crate) fn park(&mut self, cx: &mut Context<Self>) {
+        self.parked = true;
         self.shown_choice.borrow_mut().clear();
+        self.post_refused_closes(|_| true, cx);
+    }
+
+    /// The session pane shows the set again: undoes [`Self::park`]'s hold.
+    pub(crate) fn unpark(&mut self) {
+        self.parked = false;
     }
 
     /// Return the nearest earlier tab in the old strip that still appears in the roster and has no confirmed close.
@@ -1667,16 +1710,17 @@ impl TerminalSet {
             .unwrap_or(self.opening_by_pointer || self.pointer_open_unresolved)
     }
 
+    /// The ids of the shell tabs the pushed row lists, in order; `None` while the store has no row for the session.
+    fn listed_tabs(&self, cx: &App) -> Option<Vec<String>> {
+        let store = session::current_store(cx)?;
+        let row = store.read(cx).collections().get::<SessionRow>(&self.key)?;
+        Some(row.info.tabs.iter().map(|tab| tab.id.clone()).collect())
+    }
+
     /// Bring the tabs in line with the pushed row: keep the terminals of tabs still listed, make terminals for new
     /// ones, and choose a predecessor from the old order when the selected tab disappears.
     fn follow_tabs(&mut self, cx: &mut Context<Self>) {
-        let listed: Option<Vec<String>> = session::current_store(cx).and_then(|store| {
-            store
-                .read(cx)
-                .collections()
-                .get::<SessionRow>(&self.key)
-                .map(|row| row.info.tabs.iter().map(|tab| tab.id.clone()).collect())
-        });
+        let listed = self.listed_tabs(cx);
         // An omitted row tells us nothing about its terminals. A real row, including one listing no tabs, settles
         // the roster and any remembered choice. The pane itself closes if the listing proves the session gone.
         let Some(listed) = listed else {
@@ -1702,6 +1746,7 @@ impl TerminalSet {
         let listed_ids: HashSet<&str> = listed.iter().map(String::as_str).collect();
         self.confirmed_closed
             .retain(|id| listed_ids.contains(id.as_str()));
+        self.post_refused_closes(|tab| !listed_ids.contains(tab), cx);
         if let Some(chosen) = &self.chosen
             && !listed_ids.contains(chosen.as_str())
         {
@@ -2971,7 +3016,8 @@ impl TerminalSet {
     /// Close shell tab `id` (its × and, unless skipped, its question), under the tab's own key, so siblings close side by
     /// side. Its terminal goes when the pushed row stops listing it. A successful close remembers the fallback
     /// immediately so that terminal receives carried notices and another close can use the surviving strip.
-    /// A refusal shows under the strip until the tab's next close.
+    /// A refusal shows under the strip until the tab's next close, and in a window notice when the strip cannot show it
+    /// ([`Self::remember_refused_close`]).
     fn close_tab(&mut self, id: &str, cx: &mut Context<Self>) {
         let (Some(operations), Ok(path)) = (
             session::current_operations(cx),
@@ -2988,13 +3034,15 @@ impl TerminalSet {
         );
         let set = cx.weak_entity();
         let closed = id.to_owned();
+        // Taken now, since the row can be gone once the host answers.
+        let title = session::title(&self.key, cx);
         let started = operations.update(cx, |operations, cx| {
             operations.start(
                 &OpKey::tab(&self.key, id),
                 command,
                 cx,
-                move |settled, cx| {
-                    if matches!(settled.outcome, Outcome::Done(_)) {
+                move |settled, cx| match &settled.outcome {
+                    Outcome::Done(_) => {
                         let _ = set.update(cx, |set, cx| {
                             if set.tabs.iter().any(|tab| tab.id == closed) {
                                 set.confirmed_closed.insert(closed.clone());
@@ -3007,11 +3055,79 @@ impl TerminalSet {
                             }
                         });
                     }
+                    // Not found: the supervisor no longer lists the tab or its session, or the helm no longer knows the
+                    // session or its host. Either way the close was refused before it began, so it left no cleanup
+                    // unconfirmed, and once the strip has dropped the tab too there is nothing to tell the user.
+                    // (After a host is removed the tab may still run there, as everything on a forgotten host does,
+                    // R-NJ35R.) This holds for a tab's Close only, not for a 404 to any other request (R-R73TB).
+                    Outcome::Refused(refusal) if refusal.status == 404 => {}
+                    Outcome::Refused(refusal) => {
+                        let notice = Notice::TabCloseRefused(Rc::new(RefusedTabClose::new(
+                            title,
+                            refusal.words.clone(),
+                        )));
+                        // A set that is gone shows nothing any more.
+                        let shown = set
+                            .update(cx, |set, cx| {
+                                set.remember_refused_close(&closed, &notice, cx)
+                            })
+                            .unwrap_or(false);
+                        if !shown {
+                            notices::post(notice, cx);
+                        }
+                    }
+                    // Not an answer the route gives.
+                    Outcome::Accepted(_) => {}
                 },
             )
         });
-        if let Err(not_started) = started {
-            tracing::debug!(?not_started, "a tab's close sent nothing");
+        match started {
+            // The user is trying again, so the last refusal has done its job. Its line goes too.
+            Ok(()) => self.refused_closes.retain(|refused| refused.tab != id),
+            Err(not_started) => tracing::debug!(?not_started, "a tab's close sent nothing"),
+        }
+    }
+
+    /// Tab `id`'s close was refused. Returns whether the strip shows the reason, on that tab's line; if not, because
+    /// the tab has gone or the set is parked, the caller posts `notice` now. A tab still listed may be about to go,
+    /// since the helm answers before it refreshes the list, so its notice is kept for [`REFUSED_CLOSE_KEPT`] and posted
+    /// if the tab or the set leaves the window by then ([`Self::post_refused_closes`]).
+    fn remember_refused_close(
+        &mut self,
+        id: &str,
+        notice: &Notice,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        // With no row for the session, as when its host's cap cuts an old one (R-CTQCG), the strip keeps its tabs.
+        let listed = match self.listed_tabs(cx) {
+            Some(listed) => listed.iter().any(|tab| tab == id),
+            None => self.tabs.iter().any(|tab| tab.id == id),
+        };
+        if self.parked || !listed {
+            return false;
+        }
+        let set = cx.weak_entity();
+        let tab = id.to_owned();
+        let forget = ticker::after(REFUSED_CLOSE_KEPT, cx, move |cx| {
+            let _ = set.update(cx, |set, _| {
+                set.refused_closes.retain(|refused| refused.tab != tab);
+            });
+        });
+        self.refused_closes.push(RefusedClose {
+            tab: id.to_owned(),
+            notice: notice.clone(),
+            _forget: forget,
+        });
+        true
+    }
+
+    /// Post the notices of the remembered refusals whose tab `gone` says has left the window.
+    fn post_refused_closes(&mut self, gone: impl Fn(&str) -> bool, cx: &mut App) {
+        for refused in self
+            .refused_closes
+            .extract_if(.., |refused| gone(&refused.tab))
+        {
+            notices::post(refused.notice, cx);
         }
     }
 }
