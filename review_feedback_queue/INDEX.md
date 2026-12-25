@@ -1397,9 +1397,9 @@ consequences.
   session whose agent host is refused for good now lists as Unknown even after a recorded exit, but `R-CZ0W6` and
   `R-4MQ7F` still promise the known status is kept.
 
-- [`trailing-linux-remote-loopback-link-unwarned.md`](trailing-linux-remote-loopback-link-unwarned.md) —
-  `Tunnels::destination` opens every loopback link directly off a Mac (`terminal/tunnels.rs:569`), also for remote
-  sessions, and the new test's stated reason for that is untrue on Linux.
+- [`trailing-linux-remote-loopback-link-unwarned.md`](trailing-linux-remote-loopback-link-unwarned.md) — In the Linux
+  app, the approval card for a remote agent's localhost link says that the link points to the user's own machine, and
+  Allow opens whatever runs there.
 
 - [`trailing-launcher-search-farhelm-picks-antigravity.md`](trailing-launcher-search-farhelm-picks-antigravity.md) —
   Since the rename to "Antigravity (Farhelm)", launcher searches such as `helm` or `farhelm` preselect that agent ahead
