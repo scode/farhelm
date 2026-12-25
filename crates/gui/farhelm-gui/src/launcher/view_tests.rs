@@ -1448,7 +1448,7 @@ fn enter_on_a_harness_chip_chooses_it_and_presses_launch(cx: &mut TestAppContext
 }
 
 /// A saved registration whose ID and display name differ for launcher picker and Recent tests.
-pub(super) fn acme_agent() -> farhelm_proto::custom_agents::CustomAgent {
+pub(crate) fn acme_agent() -> farhelm_proto::custom_agents::CustomAgent {
     farhelm_proto::custom_agents::CustomAgent {
         id: "acme-code".into(),
         display_name: "Acme Code".into(),
@@ -2555,13 +2555,13 @@ fn escape_closes_the_model_list_first(cx: &mut TestAppContext) {
     );
 }
 
-/// Tab out of the field closes its list and puts the chosen model back in the field (the old combobox closed on blur,
-/// and a list left open would float over the next control).
+/// Tab out of the field closes its list, which would otherwise float over the next control, and with nothing typed
+/// puts the chosen model back in the field, even with a row highlighted (`typed_model_tests` has what happens to typed
+/// text).
 #[gpui::test]
 fn leaving_the_model_field_closes_its_list(cx: &mut TestAppContext) {
     let (_helm, cx) = model_field_open(cx, Some(1));
-    keys(cx, "g p t");
-    keys(cx, "tab");
+    keys(cx, "down down tab");
     assert!(
         !read(cx, |launcher, window, cx| launcher
             .model_input
@@ -2571,13 +2571,14 @@ fn leaving_the_model_field_closes_its_list(cx: &mut TestAppContext) {
     );
     assert!(!has_node(cx, "launcher-model-list"), "the list closed");
     assert_eq!(model_text(cx), "Harness default");
+    assert_eq!(draft(cx).agent.model, None, "browsing chose nothing");
 }
 
 // ---- Stored values shown escaped ----------------------------------------------------------------------------------
 
 /// Click the control itself after scrolling it clear of the pinned footer. Field rows also cover their labels and
 /// notes, so their center is no longer a reliable target for focusing the input.
-pub(super) fn click_in_body(cx: &mut VisualTestContext, selector: &'static str) {
+pub(crate) fn click_in_body(cx: &mut VisualTestContext, selector: &'static str) {
     let bounds = |cx: &mut VisualTestContext| {
         test_support::frame(cx)
             .into_iter()
@@ -3524,9 +3525,9 @@ fn a_custom_id_with_no_agent_says_to_choose_one(cx: &mut TestAppContext) {
 }
 
 /// The error under the model field lasts until it is dealt with: a completed pick or Escape clears it, but leaving the
-/// field keeps it, so the user can go and choose the agent it names (the old combobox's rule). Specified: a typed
-/// Claude model under Codex shows the error; Tab away keeps it; back in the field, Escape clears it; shown again, a
-/// pick of the default row clears it.
+/// field and coming back keeps it with the text it explains, so the user can go and choose the agent it names or
+/// correct the text (R-BFTM7). Specified: a typed Claude model under Codex shows the error; Tab away and a click back
+/// keep both; Escape clears them; shown again, a pick of the default row clears it.
 #[gpui::test]
 fn the_model_error_lasts_until_a_pick_or_escape(cx: &mut TestAppContext) {
     let (_helm, cx) = model_field_open(cx, Some(1));
@@ -3542,17 +3543,13 @@ fn the_model_error_lasts_until_a_pick_or_escape(cx: &mut TestAppContext) {
     );
     click_in_body(cx, "launcher-model");
     assert!(
-        !has_node(cx, "launcher-model-error"),
-        "focusing the field again starts over"
-    );
-    keys(cx, "s o n n e t enter");
-    assert!(
         has_node(cx, "launcher-model-error"),
-        "the premise: the error shows again"
+        "coming back keeps it too"
     );
+    assert_eq!(model_text(cx), "sonnet", "with the text it is about");
     keys(cx, "escape");
     assert!(!has_node(cx, "launcher-model-error"), "Escape clears it");
-    // The field shows the chosen model again, and typing would add to it, so it is focused afresh, which empties it.
+    // Focused afresh, the field empties itself for typing.
     keys(cx, "tab");
     click_in_body(cx, "launcher-model");
     assert_eq!(

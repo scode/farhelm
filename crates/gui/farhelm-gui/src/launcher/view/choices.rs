@@ -32,6 +32,7 @@ use gpui::{
 };
 
 use super::changed::Changed;
+use super::model_field::RetryAfter;
 use super::{Launcher, row};
 use crate::components::{
     Button, CustomFlags, HoverHelp, RadioGroup, RadioOption, Role, Select, SelectOption,
@@ -129,6 +130,7 @@ impl Launcher {
             .draft
             .choose_harness(harness, self.catalog.as_deref(), wrapper.as_deref());
         self.chose(edit, window, cx);
+        self.retry_typed_model(RetryAfter::UserAction, window, cx);
         self.check_hook_question(window, cx);
     }
 
@@ -162,9 +164,16 @@ impl Launcher {
             return;
         };
         let wrapper = self.remembered_wrapper(LaunchHarness::Custom, Some(id), cx);
+        // The catalog's model field goes away with this choice, so text waiting there moves on to the agent's own.
+        let typed = self.typed_model_for_custom_agent(cx);
         let edit =
             self.draft
                 .choose_custom_agent(&agent, self.catalog.as_deref(), wrapper.as_deref());
+        if let Some(typed) = typed
+            && self.draft.agent.custom_agent.as_deref() == Some(id)
+        {
+            self.draft.choose_custom_model(&typed, None);
+        }
         self.chose(edit, window, cx);
     }
 

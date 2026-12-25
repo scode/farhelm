@@ -95,6 +95,7 @@ use crate::templates::save_panel::SavePanel;
 use crate::theme::{self, metrics};
 use crate::{session, ticker};
 use changed::Changed;
+use model_field::RetryAfter;
 
 mod browse;
 mod changed;
@@ -193,7 +194,7 @@ pub(in crate::launcher) fn open_noted(
         launcher
     });
     let layer = show(&launcher, mark, window, cx)?;
-    read_catalog(launcher.downgrade(), cx);
+    read_catalog(launcher.downgrade(), window.window_handle(), cx);
     placement::check_container_hosts(cx);
     placement::read_account(launcher.downgrade(), cx);
     Some(layer)
@@ -380,7 +381,7 @@ pub fn prepare_unseen(
         launcher
     });
     launch::preparing(launcher.clone(), cx);
-    if !read_catalog(launcher.downgrade(), cx) {
+    if !read_catalog(launcher.downgrade(), handle, cx) {
         launch::abandon_prepared(&launcher, cx);
     }
     placement::check_container_hosts(cx);
@@ -508,11 +509,14 @@ fn prepared(
 /// family word needs the catalog to pick a concrete ID. The failure gives its reason and a Retry so the user
 /// can load the catalog again without losing the draft.
 ///
-/// Once it answers, either way, the template batches that waited for it are applied in the order they arrived, and
-/// then the launcher's [`Launcher::after_reads`] runs (a quick launch's preparation), if the account has answered too
-/// ([`after_reads`]). The callback holds the launcher weakly, as `operations::send` asks. Returns whether the read was
-/// sent; it is not without a UI session, or if the constant path ever failed to build.
-fn read_catalog(launcher: WeakEntity<Launcher>, cx: &mut App) -> bool {
+/// Once it answers, either way, model text left waiting for it in the launcher's `window` is tried again, then the
+/// template batches that waited are applied in the order they arrived, and then the launcher's
+/// [`Launcher::after_reads`] runs (a quick launch's preparation), if the account has answered too ([`after_reads`]).
+/// The text goes first, as if it had been left there before the templates were picked. For text typed after the pick
+/// that is the wrong way round, a known gap: a template that names a model then replaces it. The callback holds
+/// the launcher weakly, as `operations::send` asks. Returns whether the read was sent; it is not without a UI
+/// session, or if the constant path ever failed to build.
+fn read_catalog(launcher: WeakEntity<Launcher>, window: AnyWindowHandle, cx: &mut App) -> bool {
     read_model_catalog(cx, move |answer, cx| {
         let waited = launcher
             .update(cx, |launcher, cx| {
@@ -526,10 +530,15 @@ fn read_catalog(launcher: WeakEntity<Launcher>, cx: &mut App) -> bool {
                 std::mem::take(&mut launcher.waiting_batches)
             })
             .unwrap_or_default();
+        let _ = cx.update_window(window, |_, window, cx| {
+            let _ = launcher.update(cx, |launcher, cx| {
+                launcher.retry_typed_model(RetryAfter::CatalogAnswer, window, cx)
+            });
+        });
         for (window, batch, chosen) in waited {
             let _ = cx.update_window(window, |_, window, cx| {
                 let _ = launcher.update(cx, |launcher, cx| {
-                    launcher.apply_now(batch, chosen, window, cx)
+                    launcher.apply_now(batch, chosen, RetryAfter::CatalogAnswer, window, cx)
                 });
             });
         }
@@ -583,6 +592,9 @@ pub(crate) struct BatchApplied {
     pub(crate) escalation: Option<super::draft::Escalation>,
     /// Whether the batch set the folder, even to the text it already held: the folder list then stops filtering by it.
     pub(crate) folder_set: bool,
+    /// Whether the batch chose the model, a harness default included, which replaces text the user left in the model
+    /// field (`view::model_field`).
+    pub(crate) model_set: bool,
 }
 
 /// What the shown source warning permits each mode to stop. A create has no source.
@@ -917,7 +929,7 @@ impl Launcher {
                 TextInputEvent::Submitted { held: false } => launcher.model_enter(window, cx),
                 // A held Enter applies nothing: the old launcher's model field ignored an auto-repeated Enter, so a key
                 // held down from an earlier control cannot pick a row or a typed id on its own.
-                TextInputEvent::Submitted { held: true } => {}
+                TextInputEvent::Submitted { held: true } => launcher.keep_chosen_model(window, cx),
             },
         );
         // GPUI runs focus listeners inside the frame's focus phase, where a redraw request is dropped (`focus.rs` works
@@ -1167,10 +1179,14 @@ impl Launcher {
     /// from (a batch that waited for the catalog reads it then, not at the press), and returns what the launcher says
     /// afterwards ([`BatchApplied`]), or the refusal to show instead, having changed nothing.
     ///
+    /// Model text typed before the press is applied first, whatever becomes of the batch: it is the older choice, and
+    /// the focus the batch leaves alone may still be in the model field, which nothing else would then resolve
+    /// (R-BFTM7).
+    ///
     /// An applied batch is an edit like any other: the text fields are put back in step with the draft, and the
     /// launcher says what the batch returned (its note, if any), not what it said before. A refused one changes nothing
-    /// but what it says. Focus stays where it is, so a press never moves the user out of the field they are in; when
-    /// the edits remove the control that held focus, focus goes to the search box rather than to the focus
+    /// of its own but what it says. Focus stays where it is, so a press never moves the user out of the field they are
+    /// in; when the edits remove the control that held focus, focus goes to the search box rather than to the focus
     /// coordinator's closest remaining control (R-ESBSE, R-VYHXV; the coordinator decides that in the frame that draws
     /// the edits, `focus::recover_in_layer_to`). Nothing happens while the open YOLO question's host write is out or
     /// Save as template is open. The panel saves the draft it captured when opened. A write whose question an edit
@@ -1190,20 +1206,23 @@ impl Launcher {
         // Taken as the user acts, before any wait: a key or click while the batch waits for the catalog is the user
         // moving on, which a mark taken when the batch finally applies would not see.
         let chosen = Mark::take(cx);
+        self.settle_typed_model(window, cx);
         if self.catalog.is_none() && self.catalog_error.is_none() {
             self.waiting_batches
                 .push((window.window_handle(), Box::new(edit), chosen));
             return;
         }
-        self.apply_now(Box::new(edit), chosen, window, cx);
+        self.apply_now(Box::new(edit), chosen, RetryAfter::UserAction, window, cx);
     }
 
     /// [`Launcher::apply_batch`] with the catalog answered. `chosen` is the mark taken when the user pressed for the
-    /// batch, which decides whether its focus preference still holds (R-VYHXV).
+    /// batch, which decides whether its focus preference still holds (R-VYHXV). `now` is what applies it, the press or
+    /// the catalog's answer to one that waited, for model text that its agent type may let through.
     fn apply_now(
         &mut self,
         edit: Batch,
         chosen: Mark,
+        now: RetryAfter,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1220,6 +1239,8 @@ impl Launcher {
             .then(|| self.request(false, source, cx))
             .flatten();
         let folder_before = self.draft.folder.clone();
+        let agent_before = (self.draft.tab, self.draft.agent.harness);
+        let typed = self.typed_model_for_custom_agent(cx);
         match edit(&mut self.draft, self.catalog.as_deref(), cx) {
             Ok(BatchApplied {
                 notice,
@@ -1228,6 +1249,7 @@ impl Launcher {
                 switched_agent,
                 escalation,
                 folder_set,
+                model_set,
             }) => {
                 // Go by the mode, not by what `source` permits. Permission to stop comes and goes with the
                 // agent's status, and an uncounted batch would leave an older button free to send these edits.
@@ -1252,7 +1274,20 @@ impl Launcher {
                     self.drop_folder_highlight();
                     self.folder_picked();
                 }
+                if model_set {
+                    self.drop_typed_model(window, cx);
+                } else if let Some(typed) = typed
+                    && self.draft.agent.custom_agent.is_some()
+                {
+                    // Choosing the same custom agent by hand gives it the text too (`choose_custom_agent`). Without
+                    // this the resync below would drop the text with the field it is in.
+                    self.draft.choose_custom_model(&typed, None);
+                }
                 self.sync_fields(window, cx);
+                // A new agent type, or the Agent tab coming back, can let through model text that could not be applied.
+                if (self.draft.tab, self.draft.agent.harness) != agent_before {
+                    self.retry_typed_model(now, window, cx);
+                }
                 let unchanged = asked.is_some() && asked == self.request(false, source, cx);
                 let kept = if unchanged { self.yolo.take() } else { None };
                 self.changed(cx);
@@ -1300,7 +1335,11 @@ impl Launcher {
     /// batch, which can set the name, the command and its resume command too). A field already showing the draft's
     /// value is left alone, so its caret and selection stay where they were. Edits also resync fields whose spelling
     /// can change, for example when a paste introduces an invisible character or completes its spelling.
-    fn sync_fields(&self, window: &mut Window, cx: &mut Context<Self>) {
+    ///
+    /// Model text that is not applied yet is the user's, not the draft's, so it stays unless the draft's agent type no
+    /// longer has that field.
+    fn sync_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.drop_hidden_model(window, cx);
         self.prompt
             .set_placeholder(prompt_placeholder(self.draft.agent.harness), window, cx);
         let present = |which: Input| which.present(&self.draft, &self.opened);
@@ -1342,11 +1381,8 @@ impl Launcher {
             }
         }
         // The model field shows the chosen model only while its list is closed; open, it holds what is being typed.
-        if !self.model_list_open(window, cx) {
-            let shown = model_field::model_display(&self.draft);
-            if self.model_input.text(cx).as_ref() != shown {
-                self.model_input.set_text(shown, window, cx);
-            }
+        if !self.model_list_open(window, cx) && !self.keeps_typed_model() {
+            self.show_chosen_model(window, cx);
         }
     }
 
@@ -1390,9 +1426,10 @@ impl Launcher {
     /// still pending comes next for the same reason. Only a form opened from its notice can meet that one, since
     /// nothing else opens the launcher meanwhile.
     ///
-    /// Restart with also refuses while the model field holds a model not yet applied (typed into its open list, or
-    /// said under it as not applicable), after the host's own reasons and before the draft's others, as the old
-    /// launcher did: restarting then would quietly keep the session's old model while the field shows another.
+    /// Every mode also refuses while the model field holds a model not yet applied, after the place's own reasons and
+    /// before the draft's others: launching then would quietly use the old model while the field shows another
+    /// (R-BFTM7). A checkout's wait for its folder is one of the others, so a launch can't start waiting for that
+    /// without the typed model.
     fn refusal(&self, cx: &App) -> Option<Refusal> {
         if crate::hosts::host_change_in_flight(cx) {
             return Some(launch::HOST_CHANGE_IN_FLIGHT.into());
@@ -1415,12 +1452,6 @@ impl Launcher {
                 .host_refusal(&hosts)
                 .or_else(|| Some(Refusal::from(reason).fixed_at(registration.restart_fix(id))));
         }
-        if matches!(self.draft.mode, Mode::RestartWith(_)) && self.model_pending(cx) {
-            return self
-                .draft
-                .host_refusal(&hosts)
-                .or_else(|| Some("Choose a model before restarting".into()));
-        }
         let recipes = Recipes::for_draft(&self.draft, self.store.read(cx).collections());
         let target = Target {
             hosts: &hosts,
@@ -1429,6 +1460,19 @@ impl Launcher {
             recipes: &recipes,
             account: &self.account,
         };
+        if self.model_pending() {
+            let restart = matches!(self.draft.mode, Mode::RestartWith(_));
+            let reason = match (self.model_waits_for_catalog(cx), restart) {
+                (true, true) => "Wait for the model list to load before restarting",
+                (true, false) => "Wait for the model list to load before launching",
+                (false, true) => "Choose a model before restarting",
+                (false, false) => "Choose a model before launching",
+            };
+            return self
+                .draft
+                .place_refusal(target)
+                .or_else(|| Some(reason.into()));
+        }
         // A `gh:` query not yet answered by a pick (`checkout`), after the place's own reasons.
         if self.search_holds_repository_query(cx) {
             return self
@@ -1797,15 +1841,18 @@ impl Launcher {
         // The old Reset also emptied the search box and closed its results.
         self.search.set_text("", window, cx);
         self.close_search(window, cx);
+        self.drop_typed_model(window, cx);
         self.sync_fields(window, cx);
         self.changed(cx);
     }
 
     /// Retry: read the catalog again, its failure cleared first so the line goes while the read is out and comes back
     /// only if it fails again.
-    fn retry_catalog(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    fn retry_catalog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.catalog_error = None;
-        read_catalog(cx.weak_entity(), cx);
+        // A family word the failed read left unresolved goes back to waiting.
+        self.retry_typed_model(RetryAfter::UserAction, window, cx);
+        read_catalog(cx.weak_entity(), window.window_handle(), cx);
         cx.notify();
     }
 

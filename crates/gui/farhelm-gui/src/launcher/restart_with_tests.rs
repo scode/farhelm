@@ -1765,6 +1765,26 @@ fn a_held_enter_in_the_model_field_does_nothing(cx: &mut TestAppContext) {
     );
 }
 
+/// Restarting on the session's old model while the field showed another would stop the agent for nothing, so a model
+/// typed in Restart with is applied by leaving the field, and until then no press restarts (R-BFTM7). A press sends
+/// only what its frame showed (R-MSEN9), so the click that itself leaves the field may be refused, but never sends the
+/// old model. Specified, for a, stored on gpt-5: `other` typed and Tab pressed chooses it, and Restart sends `other`.
+#[gpui::test]
+fn leaving_the_model_field_restarts_with_the_typed_model(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(restart_with(cx, "a"));
+    restarts(&mut helm, cx);
+    click_in_body(cx, "launcher-model");
+    cx.simulate_input("other");
+    settle(cx);
+    keys(cx, "tab");
+    assert_eq!(draft(cx).agent.model.as_deref(), Some("other"));
+    let body = pressed(&mut helm, cx)
+        .body
+        .expect("a restart carries a body");
+    assert_eq!(body["with"]["model"], json!("other"), "{body}");
+}
+
 /// Restart with of a directly integrated agent's session holds the harness rather than offering chips, and the held
 /// harness is marked as prominently as a chip would be (R-X7A0R: Restart with badges "its held agent"): it carries the
 /// amber Experimental badge and is named with it, and the amber callout sits right under it, before the model field.

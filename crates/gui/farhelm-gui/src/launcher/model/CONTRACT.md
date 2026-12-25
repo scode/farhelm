@@ -15,6 +15,11 @@ tag = "move"
 reason = "model field tests; belongs with launcher/model"
 
 [[owns]]
+path = "crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs"
+tag = "move"
+reason = "typed model text tests; belongs with launcher/model"
+
+[[owns]]
 path = "crates/gui/farhelm-gui/src/launcher/view/model_field.rs"
 tag = "move"
 reason = "model field view; belongs with launcher/model"

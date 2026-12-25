@@ -1377,7 +1377,7 @@ fn a_quick_launch_from_the_page_leaves_the_hosts_panel(cx: &mut TestAppContext) 
 // ---- The open launcher ----
 
 /// R-Y78T9: "With only the launcher open, the chord applies the template to its draft and leaves Launch to the user;
-/// presses apply in order", and "A refusal changes nothing from that press and does not discard a later press."
+/// presses apply in order", and "A refusal applies nothing from that press's templates and does not discard a later press".
 /// Launching from an open launcher would discard what the user was preparing. Specified: with New open, the chord with
 /// `partial` marked puts its folder in the draft and sends nothing; with ⚡ moved to `nowhere`, the next press shows its
 /// refusal and leaves the folder; with ⚡ on `go`, the next applies the command (the Command tab showing `true`), takes
@@ -1408,6 +1408,92 @@ fn presses_apply_to_the_open_launcher_in_order(cx: &mut TestAppContext) {
     assert!(text(cx).contains("true"), "go's command applied");
     assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
     assert!(any_open(cx), "Launch is left to the user");
+}
+
+/// Text typed in the model field is an older choice than the template picked after it, whatever becomes of the
+/// template, so the press settles it first; the press leaves focus alone (R-ESBSE), so nothing else would (R-Y78T9).
+/// Specified, with New open on Codex and `my-model` typed in the focused model field: with `nowhere` marked the chord
+/// chooses `my-model`, shows the template's refusal and leaves focus in the field; with `model-only` marked instead,
+/// the template's own `gpt-x` is what stays chosen.
+#[gpui::test]
+fn a_template_press_first_settles_a_typed_model(cx: &mut TestAppContext) {
+    for (template, chosen) in [("nowhere", "my-model"), ("model-only", "gpt-x")] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = window(&mut app, Some(template));
+        open_new(&mut helm, cx);
+        test_support::click(cx, "launcher-harness-Codex");
+        launcher::view_tests::click_in_body(cx, "launcher-model");
+        cx.simulate_input("my-model");
+        settle(cx);
+        chord(cx);
+        assert_eq!(
+            launcher::view_tests::draft(cx).agent.model.as_deref(),
+            Some(chosen),
+            "{template}"
+        );
+        assert_eq!(
+            note(cx).is_some_and(|shown| shown.contains("nowhere")),
+            template == "nowhere",
+            "only nowhere is refused: {:?}",
+            note(cx)
+        );
+        assert!(
+            launcher::view_tests::focused(cx, launcher::view_tests::Field::Model),
+            "{template}: focus stays in the field"
+        );
+        assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
+    }
+}
+
+/// Applying a template is the same as making its edits by hand (R-VBXRE), and choosing a custom agent by hand gives it
+/// the model text that had no agent to go to (R-BFTM7). Specified, in New with `my-model` typed, refused for want of an
+/// agent type: a template that only names a registered custom agent gives that agent `my-model`; one that also names a
+/// model brings its own.
+#[gpui::test]
+fn a_templates_custom_agent_takes_a_typed_model(cx: &mut TestAppContext) {
+    let acme = launcher::view_tests::acme_agent();
+    for (model, chosen) in [(None, "my-model"), (Some("own-model"), "own-model")] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = window(&mut app, Some("acme"));
+        push(
+            &mut helm,
+            cx,
+            CollectionState {
+                collection: Collection::CustomAgents,
+                meta: meta(&[&acme.id]),
+                entries: vec![KeyedEntry {
+                    key: acme.id.clone(),
+                    value: json!(acme),
+                }],
+            },
+        );
+        push(
+            &mut helm,
+            cx,
+            templates_with(template(
+                "acme",
+                TemplateFields {
+                    agent: Some(LaunchHarness::Custom),
+                    custom_agent: Some(Some(acme.id.clone())),
+                    model: model.map(|model| Some(model.into())),
+                    ..TemplateFields::default()
+                },
+            )),
+        );
+        open_new(&mut helm, cx);
+        launcher::view_tests::click_in_body(cx, "launcher-model");
+        cx.simulate_input("my-model");
+        keys(cx, "tab");
+        assert!(
+            label(cx, "launcher-model-error").is_some(),
+            "the premise: the text was refused"
+        );
+        chord(cx);
+        assert_eq!(note(cx), None, "the premise: the template applied");
+        let agent = launcher::view_tests::draft(cx).agent;
+        assert_eq!(agent.custom_agent.as_deref(), Some(acme.id.as_str()));
+        assert_eq!(agent.model.as_deref(), Some(chosen));
+    }
 }
 
 /// The template rules need the catalog, so a press that lands while the open launcher's catalog read is out must wait

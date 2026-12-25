@@ -17,8 +17,9 @@ Rules for changing the launcher's model field and dropdown.
   keeps headings out of the keyboard's option indices.
 - R-0S9JG: The model list's arrow highlight stays on the row the user moved to, by what the row stands for, while the
   rows change under it (the catalog answering, say); a row that has left the list leaves nothing highlighted, never the
-  row that took its place, and an Enter before the user moves or types again applies nothing and says the choice is gone
-  (R-QH32R, R-WHFSN).
+  row that took its place, and until the user moves or types again, the next Enter, or leaving the field after typing,
+  applies nothing and says the choice is gone (R-QH32R, R-WHFSN), and an Enter after that message applies the typed
+  text.
 
 ## Rules
 
@@ -70,8 +71,10 @@ test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::the_model_list_heading_k
 The model field's counterpart of R-DTNEW, and an application of R-ZQ9X6 to a list whose rows never take focus. Enter
 while the row the user moved to has left the list is refused as stale (R-QH32R): it drops the highlight, applies neither
 another row nor the typed text, and shows R-WHFSN's fixed message under the field, so a second Enter is needed to apply
-what was typed.
+what was typed. Leaving the field with such a highlight and typed text is refused the same way (R-BFTM7). The message
+has then been shown, so the next Enter in the field applies what was typed.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::a_filter_whose_row_left_the_list_is_never_launched,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::show_all_keeps_its_highlight_when_the_catalog_answers,
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::enter_on_a_highlighted_model_that_left_the_list_says_so

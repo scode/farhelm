@@ -618,6 +618,7 @@ impl Launcher {
                 if from_command {
                     edit.escalation = None;
                 }
+                self.drop_typed_model(window, cx);
                 self.chose(edit, window, cx);
                 if picked_agent && self.draft.agent.harness == Some(harness) {
                     self.check_hook_question(window, cx);
@@ -642,6 +643,7 @@ impl Launcher {
                 if from_command {
                     edit.escalation = None;
                 }
+                self.drop_typed_model(window, cx);
                 self.chose(edit, window, cx);
                 if picked_agent && self.draft.agent.harness == Some(harness) {
                     self.check_hook_question(window, cx);
