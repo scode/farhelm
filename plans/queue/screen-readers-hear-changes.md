@@ -681,70 +681,96 @@ changes its meaning.
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-25 (claim b51e1e).
+### 2026-12-25: answer to a blocked question
 
-### What is done
+The question, as the executor put it:
 
-This plan lets someone who uses Farhelm with a screen reader hear warnings, failures and progress as they appear, and
-read what a question will do before answering it. It fixes twelve review findings from the triage of 2026-12-24. All
-twelve are built, tested and reviewed, in eleven draft pull requests
-([#6660](https://github.com/scode/farhelm/pull/6660/changes) to
-[#6670](https://github.com/scode/farhelm/pull/6670/changes)).
+> Blocked on 2026-12-25 (claim b51e1e).
+>
+> ### What is done
+>
+> This plan lets someone who uses Farhelm with a screen reader hear warnings, failures and progress as they appear, and
+> read what a question will do before answering it. It fixes twelve review findings from the triage of 2026-12-24. All
+> twelve are built, tested and reviewed, in eleven draft pull requests
+> ([#6660](https://github.com/scode/farhelm/pull/6660/changes) to
+> [#6670](https://github.com/scode/farhelm/pull/6670/changes)).
+>
+> Nobody has tried any of this with a real screen reader. The tests check what Farhelm hands to the operating system for
+> one. That holds for the whole plan, and the changelog says so.
+>
+> Ten of the twelve are finished. The other two are complete and pass their tests, but each is larger than the limit its
+> triage gave it: if a fix goes over about 100 lines, counting code, tests and docs, it comes back to you. The first
+> adds 153 lines and removes 57, the second adds 145 and removes 75. Only the net growth (96 and 70) would be within the
+> limit, and no earlier plan counted that way. You don't need to settle how to count. I only need an answer for each
+> fix.
+>
+> ### Question: may these two fixes be larger than their limit?
+>
+> **1. Warnings and failures that nobody hears** ([#6663](https://github.com/scode/farhelm/pull/6663/changes)). When
+> switching agents made permissions riskier, when starting a session was refused or took long, or when a file could not
+> be attached, Farhelm showed a message but a screen reader was told nothing. The warning about riskier permissions
+> disappears by itself after a few seconds, so it could be missed entirely. Now each of these is marked to be spoken
+> when it appears. A file refused beside the prompt in the Farhelm interface is still only shown; the plan left that out
+> on purpose.
+>
+> - **Size.** Of the 153 added lines, 43 are code, 70 are tests, and 40 are the written product rules and the record of
+>   why they changed.
+> - **Why it is larger.** The estimate was "about 100 lines", so it had no room. Four separate places show these
+>   messages. Each needed its change and a test that it is marked to be spoken. For two of them, the slow start and the
+>   attachments, the written rules also had to say what is spoken and what is not (the running seconds, for example).
+>
+> **2. Questions that a screen reader can only partly read**
+> ([#6665](https://github.com/scode/farhelm/pull/6665/changes)). Farhelm's warnings about what a delete or a stop
+> destroys could already be read; an earlier change fixed that. A screen reader still could not find the line under the
+> title of many questions, or the reason when an answer failed. The same went for the steps shown before Farhelm sets up
+> a host or uninstalls itself from one (the uninstall steps say what is removed), the address of a host you are about to
+> remove or forget, and the status of each session when you act on several. Now all of it can be found.
+>
+> - **Size.** Of the 145 added lines, 65 are code, 72 are tests, and 8 are written product rules.
+> - **Why it is larger.** Triage estimated about 90 lines. The plan included the host setup steps and the list of
+>   sessions, because the finding names them too, and kept the estimate at 90, which was too low. Those two parts are
+>   about 50 of the added lines. I also added the host's address, which was hidden in the same way (about 20 lines with
+>   its tests).
+>
+> Farhelm's rules already required this behavior, though for the line under a title that is a matter of reading. So both
+> findings were recorded in triage without asking you.
+>
+> The options, for each of the two:
+>
+> 1. **Accept it at this size** (recommended for both). It is built, its tests pass, and the reviews found no bug in it.
+>    About half of the added lines are tests. Nothing about the rest of the plan changes, and the next agent only has to
+>    finish the report and hand the plan over for landing.
+> 2. **Drop it.** The next agent takes this fix out and puts its finding back in the review queue to be triaged again,
+>    or discards it if you say so. The messages stay silent, or the questions stay partly unreadable. The next fix in
+>    the plan, which has the reason for a failed answer spoken, builds on the second one, so taking that one out means
+>    some rework.
+> 3. **Cut it down.** This would get both to about the limit or below. For the first, leaving out the progress of a slow
+>    start gives about 95 added lines, and leaving out failed attachments as well gives about 45. For the second,
+>    leaving out the host setup steps, the host's address and the list of sessions gives about 75. I don't recommend it:
+>    the parts left out are built and tested, they would stay silent or unreadable, and they would need another fix
+>    later.
+>
+> On 2026-12-25 the landing monitor accepted another fix with the same limit, for the microphone name in dictation, at
+> about 175 changed lines.
 
-Nobody has tried any of this with a real screen reader. The tests check what Farhelm hands to the operating system for
-one. That holds for the whole plan, and the changelog says so.
+The maintainer's answer:
 
-Ten of the twelve are finished. The other two are complete and pass their tests, but each is larger than the limit its
-triage gave it: if a fix goes over about 100 lines, counting code, tests and docs, it comes back to you. The first adds
-153 lines and removes 57, the second adds 145 and removes 75. Only the net growth (96 and 70) would be within the limit,
-and no earlier plan counted that way. You don't need to settle how to count. I only need an answer for each fix.
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". If the maintainer later decides differently, that is a follow-up, not a reason to stop this plan.
 
-### Question: may these two fixes be larger than their limit?
+**The answer is the first option for both fixes: accept each at the size it has.**
 
-**1. Warnings and failures that nobody hears** ([#6663](https://github.com/scode/farhelm/pull/6663/changes)). When
-switching agents made permissions riskier, when starting a session was refused or took long, or when a file could not be
-attached, Farhelm showed a message but a screen reader was told nothing. The warning about riskier permissions
-disappears by itself after a few seconds, so it could be missed entirely. Now each of these is marked to be spoken when
-it appears. A file refused beside the prompt in the Farhelm interface is still only shown; the plan left that out on
-purpose.
+- **Warnings and failures that nobody hears** (#6663) stays as built, at 153 added lines. That includes speaking the
+  progress of a slow start and a failed attachment.
+- **Questions that a screen reader can only partly read** (#6665) stays as built, at 145 added lines. That includes the
+  steps shown before a host is set up or Farhelm is uninstalled from it, the host's address, and the status of each
+  session when you act on several.
 
-- **Size.** Of the 153 added lines, 43 are code, 70 are tests, and 40 are the written product rules and the record of
-  why they changed.
-- **Why it is larger.** The estimate was "about 100 lines", so it had no room. Four separate places show these messages.
-  Each needed its change and a test that it is marked to be spoken. For two of them, the slow start and the attachments,
-  the written rules also had to say what is spoken and what is not (the running seconds, for example).
+The limit was there to catch a fix that grows into a different change. Neither did. About half of the added lines are
+tests, the rest does what the findings describe, and leaving parts out would keep messages silent that are easy to miss.
 
-**2. Questions that a screen reader can only partly read**
-([#6665](https://github.com/scode/farhelm/pull/6665/changes)). Farhelm's warnings about what a delete or a stop destroys
-could already be read; an earlier change fixed that. A screen reader still could not find the line under the title of
-many questions, or the reason when an answer failed. The same went for the steps shown before Farhelm sets up a host or
-uninstalls itself from one (the uninstall steps say what is removed), the address of a host you are about to remove or
-forget, and the status of each session when you act on several. Now all of it can be found.
-
-- **Size.** Of the 145 added lines, 65 are code, 72 are tests, and 8 are written product rules.
-- **Why it is larger.** Triage estimated about 90 lines. The plan included the host setup steps and the list of
-  sessions, because the finding names them too, and kept the estimate at 90, which was too low. Those two parts are
-  about 50 of the added lines. I also added the host's address, which was hidden in the same way (about 20 lines with
-  its tests).
-
-Farhelm's rules already required this behavior, though for the line under a title that is a matter of reading. So both
-findings were recorded in triage without asking you.
-
-The options, for each of the two:
-
-1. **Accept it at this size** (recommended for both). It is built, its tests pass, and the reviews found no bug in it.
-   About half of the added lines are tests. Nothing about the rest of the plan changes, and the next agent only has to
-   finish the report and hand the plan over for landing.
-2. **Drop it.** The next agent takes this fix out and puts its finding back in the review queue to be triaged again, or
-   discards it if you say so. The messages stay silent, or the questions stay partly unreadable. The next fix in the
-   plan, which has the reason for a failed answer spoken, builds on the second one, so taking that one out means some
-   rework.
-3. **Cut it down.** This would get both to about the limit or below. For the first, leaving out the progress of a slow
-   start gives about 95 added lines, and leaving out failed attachments as well gives about 45. For the second, leaving
-   out the host setup steps, the host's address and the list of sessions gives about 75. I don't recommend it: the parts
-   left out are built and tested, they would stay silent or unreadable, and they would need another fix later.
-
-On 2026-12-25 the landing monitor accepted another fix with the same limit, for the microphone name in dictation, at
-about 175 changed lines.
+This covers the two fixes at about their present size. Small corrections while you finish the plan are fine. If either
+fix has to grow by much more, block again. In the report, say how large each fix is and that the landing monitor
+accepted it for the maintainer.
