@@ -7106,21 +7106,31 @@ impl SessionStore {
     /// same conversion: a row about to be blanket-converted to
     /// `Interrupted` may instead have a launch sentinel on disk proving
     /// its agent never started at all, and "never started" outranks "lost
-    /// to a reboot" (`Transition::apply`'s docs on `SentinelError`) even
-    /// though that transition's OWN policy cannot reach far enough to say
-    /// so — by the time a normal `Transition` runs, `Interrupted` is
-    /// already terminal and refuses every further reclassification. The
-    /// override has to land INSIDE this same transaction, before the
-    /// blanket `UPDATE`, so the two can never race: this method applies
-    /// each override first (flipping that row straight to `error`), and
-    /// the blanket `UPDATE`'s `WHERE outcome_state IN (...)` then simply
-    /// no longer matches it — no `NOT IN` clause needed, because the row
-    /// already left the states that clause selects. A crash between the
-    /// overrides and the blanket update rolls the whole transaction back
-    /// with the rest of `record_boot`'s atomicity guarantee, so the next
-    /// startup simply redoes both steps together. Empty for every caller
-    /// that is not converting a reboot (`interrupt_live == false`) or has
-    /// no sentinel-bearing rows to override.
+    /// to a reboot" (`Transition::apply`'s docs on `SentinelError`).
+    ///
+    /// A later [`Transition::SentinelError`] would correct an `Interrupted`
+    /// row too, so this is not the only chance to get it right. What the
+    /// override buys is that `Error` is written together with the new boot
+    /// id, so nobody sees the wrong status in between:
+    ///
+    /// - A crash right after this transaction cannot leave the row stored as
+    ///   `Interrupted` until a later startup or background pass reads the
+    ///   sentinel.
+    /// - A directly integrated agent never lists as `Interrupted` between
+    ///   the reload and the background pass that finds its host gone and
+    ///   reads the sentinel. The reload itself rereads the sentinels of
+    ///   terminal agents only.
+    ///
+    /// This method applies each override first (flipping that row straight
+    /// to `error`), and the blanket `UPDATE`'s
+    /// `WHERE outcome_state IN (...)` then simply no longer matches it — no
+    /// `NOT IN` clause needed, because the row already left the states that
+    /// clause selects. A crash between the overrides and the blanket update
+    /// rolls the whole transaction back with the rest of `record_boot`'s
+    /// atomicity guarantee, so the next startup simply redoes both steps
+    /// together. Empty for every caller that is not converting a reboot
+    /// (`interrupt_live == false`) or has no sentinel-bearing rows to
+    /// override.
     pub async fn record_boot(
         &self,
         boot_id: &str,
@@ -12820,10 +12830,10 @@ mod tests {
     /// `Interrupted` by THIS SAME call must land on `Error` instead when a
     /// sentinel override names it, and every OTHER live row still becomes
     /// `Interrupted` normally. Without `record_boot` applying overrides
-    /// before its blanket `UPDATE` (see that method's own docs), this row
-    /// would already be `Interrupted` — and therefore terminal and immune
-    /// to any further reclassification — by the time a normal
-    /// `SentinelError` transition could ever reach it.
+    /// before its blanket `UPDATE`, this row would be stored as
+    /// `Interrupted` until something read the sentinel again and corrected
+    /// it with a `SentinelError` transition (that method's docs say when
+    /// that would be).
     #[farhelm_testtrace::test]
     async fn record_boot_prefers_a_sentinel_override_over_interrupting_that_row() {
         let (_dir, store) = fresh_store().await;

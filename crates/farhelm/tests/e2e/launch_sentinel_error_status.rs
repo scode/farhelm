@@ -2,6 +2,7 @@
 //! durability across restarts and simulated reboots.
 
 use crate::harness::*;
+use crate::host_terminals::stored_outcome;
 
 /// Keep an exec-failure fixture below the shim's direct-exec boundary.
 ///
@@ -85,8 +86,8 @@ async fn create_refuses_a_directory_it_cannot_enter() {
 /// This fixture does not run the timer, so the explicit pass represents
 /// the ordinary background observation before a supervisor restarts.
 /// [`a_reboot_never_interrupts_a_row_a_sentinel_already_claims_as_error`]
-/// below covers the harder case — a reboot landing before any list ever
-/// consumed the sentinel, with the row still `Running` in the store.
+/// below covers the harder case — a reboot landing before anything has read
+/// the sentinel, with the row still `Running` in the store.
 #[farhelm_testtrace::test]
 async fn unexecutable_invocation_lists_as_error_and_outranks_a_reboot() {
     let h = harness_believing_boot("boot-a").await;
@@ -167,17 +168,19 @@ async fn unexecutable_invocation_lists_as_error_and_outranks_a_reboot() {
     );
 }
 
-/// PLAN_M3.md item 3's hardest precedence case, and the reason
-/// `SessionStore::record_boot` takes a `sentinel_overrides` map instead of
-/// leaving this to an ordinary `Transition`: a launch sentinel that
-/// exists while its row is STILL `Running` in the store — because nothing
-/// ever listed this session before the reboot to let the sentinel
-/// classify it first — must still win the race against the blanket
-/// interrupt conversion that same reboot triggers. Get the ordering wrong
-/// (convert to `Interrupted` first, check sentinels after) and this row
-/// is already terminal and immune to reclassification by the time
-/// anything looks for its sentinel — exactly the bug this test exists to
-/// catch.
+/// Spec: a launch that never started its agent, and whose row still says
+/// `Running` when the host reboots because nothing had read its launch
+/// sentinel yet, lists as error afterwards and not as interrupted (R-158VX).
+///
+/// Why: "interrupted" means that the supervisor lost track of a session last
+/// known running (R-RATX7). Here it knows better: the sentinel shows that the
+/// agent never started.
+///
+/// This checks the final status only. It would also pass if the reload first
+/// converted the row to `Interrupted` and looked for the sentinel after that,
+/// because the same reload reads the sentinel of an interrupted row again and
+/// corrects it. What the order of the two steps protects is in
+/// `SessionStore::record_boot`'s docs.
 #[farhelm_testtrace::test]
 async fn a_reboot_never_interrupts_a_row_a_sentinel_already_claims_as_error() {
     let h = harness_believing_boot("boot-a").await;
@@ -197,11 +200,14 @@ async fn a_reboot_never_interrupts_a_row_a_sentinel_already_claims_as_error() {
         .await
         .expect("create a session whose invocation cannot exec");
 
-    // Deliberately no `list_sessions` call here at all: this row must
-    // still be `Running` in the store (`ConfirmRunning` committed at
-    // create time, nothing has observed the exec failure since) when the
-    // reboot below lands.
     wait_for_dead_agent(&h.sup, h.state.path(), &session.id).await;
+    // Deliberately no `reconcile_for_test` here: a background pass is what
+    // records the failed launch, and this harness runs none by itself.
+    assert_eq!(
+        stored_outcome(&h, &session.id).await,
+        LastOutcome::Running,
+        "premise: nothing has recorded the failed launch when the reboot lands"
+    );
 
     end_all_terminals(h.state.path()).await;
     let h = h

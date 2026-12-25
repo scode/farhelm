@@ -3817,25 +3817,6 @@
   require the session to list as live. About 20 lines, tests included.
 - Execution: planned in `plans/queue/tests-supervisor-sessions.md`
 
-## reboot-retry-identity-unchecked.md
-
-- Outcome: `fix code`
-- Assessment: If the machine reboots while a session is being created, retrying brings up the same session already in
-  the list, with any name the user gave it. That works today. If the retry made a new session instead, the test that
-  promises this would still pass. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  a_reboot_does_not_turn_a_never_launched_intent_into_a_created_one (create_idempotency.rs:868-945) documents 'under the
-  same identity' but reads the stranded id only for its status, then checks a live agent and a single row. The takeover
-  keeps id, title and creation time (store.rs, restart_pending_launch). The crash case without a reboot does compare the
-  ids (703-719). Not verified: That no other test retries after a reboot rests on the finding's search by name. Bucket:
-  `other`. other is right, at the low end.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Keep the stranded session's id and require that the retry returns the same one. About 8 lines,
-  tests included.
-- Execution: planned in `plans/queue/tests-restart-and-launch.md`
-
 ## ambient-tab-marker-test-inert.md
 
 - Outcome: `fix code`
@@ -3925,27 +3906,6 @@
   lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/tests-end-to-end.md`
 
-## restart-annotation-test-never-records-exit.md
-
-- Outcome: `fix code`
-- Assessment: You stop a session, restart it, and the new run ends by itself. Farhelm must not say that you stopped it,
-  and it does not. The test's last step never runs the code that records how the new run ended, so it could not catch
-  that mistake. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  stop_then_restart_then_natural_exit_carries_no_stale_annotation
-  (crates/farhelm/tests/e2e/restart_under_concurrency.rs:490-554) polls the list after the second run ends and never
-  records the exit. In-process tests run no background observer (reconcile_for_test's docs,
-  crates/farhelm-supervisor/src/service/core.rs:17615-17631), and a dead terminal whose stored outcome is not an exit
-  always lists without a note (service/status.rs, the `_ => (None, None)` arm). The store tests cover the generation
-  check and the clearing. Bucket: `other`. `other` is right: only a test is affected and the shipped code reads correct.
-  Low end.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Record the exit with the existing test helper once the second run has ended, then check both the
-  list and the stored outcome. About 15 lines, tests included.
-- Execution: planned in `plans/queue/tests-restart-and-launch.md`
-
 ## vanished-directory-restart-liveness-untested.md
 
 - Outcome: `fix code`
@@ -3968,31 +3928,6 @@
   expect the refusal, and require the same process and generation. Delete the session at the end. About 80 lines, tests
   included.
 - Execution: planned in `plans/queue/tests-supervisor-sessions.md`
-
-## reboot-launch-error-test-outdated.md
-
-- Outcome: `fix code`
-- Assessment: An agent never starts, and then the machine reboots. Farhelm must show the launch error and not
-  "interrupted", and it does. The test and two code comments say a wrong order of steps would hide the error for good,
-  which is no longer true, so a future change could be based on a false explanation. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. The docstring at
-  crates/farhelm/tests/e2e/launch_sentinel_error_status.rs:170-180 says an Interrupted row is "immune to
-  reclassification". The reload loop (crates/farhelm-supervisor/src/service/core.rs:7612-7655) reads the launch-failure
-  file again for every outcome that sentinel_could_still_apply accepts, which includes Interrupted
-  (service/launch_artifacts.rs:293-302), and the store test
-  a_sentinel_reclassifies_a_row_already_recorded_as_inferred_exited_or_interrupted (store.rs:12653) shows that the store
-  accepts it. The same outdated claim stands at core.rs:7291-7299 and in record_boot's docs (store.rs:6970-6980). The
-  finding's line numbers in core.rs moved by about 130. Not verified: That the test still passes with an empty override
-  map was reasoned from source, not run. Bucket: `other`. `other` is right: only a test is affected and the shipped code
-  reads correct.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Correct the test's docstring and the two comments to say what the order does buy (one atomic
-  write, so no crash can leave the row Interrupted until the next startup). Checking the order itself with the existing
-  fault point would be a separate, larger test. About 30 lines, tests included.
-- Execution: planned in `plans/queue/tests-restart-and-launch.md`
 
 ## cosmic-paste-skips-files-with-brackets.md
 
