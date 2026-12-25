@@ -3757,17 +3757,16 @@ fn deleted(helm: &mut FakeHelm) -> Vec<String> {
         .collect()
 }
 
-/// A user who opened one tab's close question and then presses another tab's × has changed their mind about which
-/// shell to kill. The second press must leave one question, about the second tab, with its confirming answer focused,
-/// so that Enter closes the tab the user last pointed at and nothing else (old `terminal-tabs.spec.ts`, "retargeting an
-/// open tab-close question focuses the new answer"). A first question left behind, or Enter still bound to it, would
-/// kill the shell the user moved away from. "Retargeting" here is close-then-open: the second × is a press outside the
-/// open question, which closes it unanswered on the mouse-down, so by the ×'s click no question is open, and a guard
-/// inside `ask_to_close` against an open question never runs. Specified: with t1 and t2, Terminal 1's × opens one
-/// question named "Close
-/// Terminal 1?", hung under that ×, with focus on its confirm; Terminal 2's × then leaves one question, named "Close
-/// Terminal 2?" and hung under Terminal 2's ×, with focus on its confirm and nothing sent; Enter sends exactly one
-/// DELETE, for t2.
+/// A user who opened one tab's close question and then presses another tab's × has changed their mind about which shell
+/// to kill. The second press must leave one question, about the second tab, with its confirming answer focused, so that
+/// Enter closes the tab the user last pointed at and nothing else (old `terminal-tabs.spec.ts`, "retargeting an open
+/// tab-close question focuses the new answer"). A first question left behind, or Enter still bound to it, would kill
+/// the shell the user moved away from. "Retargeting" here is close-then-open: the second × is a press outside the open
+/// question, which closes it unanswered on the mouse-down, so by the ×'s click no question is open, and
+/// `ask_to_close`'s guard against an open question, which is for the same tab's ×, does not apply. Specified: with t1
+/// and t2, Terminal 1's × opens one question named "Close Terminal 1?", hung under that ×, with focus on its confirm;
+/// Terminal 2's × then leaves one question, named "Close Terminal 2?" and hung under Terminal 2's ×, with focus on its
+/// confirm and nothing sent; Enter sends exactly one DELETE, for t2.
 #[gpui::test]
 fn a_second_tabs_close_takes_over_the_question_and_enter_closes_that_tab(cx: &mut TestAppContext) {
     let mut window = open(cx, snapshot(&["t1", "t2"]));
@@ -3816,6 +3815,71 @@ fn a_second_tabs_close_takes_over_the_question_and_enter_closes_that_tab(cx: &mu
 
     keys(window.cx, "enter");
     assert_eq!(deleted(&mut window.helm), ["t2"]);
+}
+
+/// A double-click on a ×, or a second press while the question it opened waits for an answer, must not stack a second
+/// copy of the question over the first: the user would answer one and find the same question still there. The press
+/// also must not close the question, or a double-click would show nothing at all, nor take the keyboard out of it, where
+/// a click focuses buttons, or Enter would press the × again and do nothing (R-KR9GC). Specified: with t1 and t2, a
+/// click on Terminal 1's × opens "Close Terminal 1?"; the second click of that double-click, and then a separate click
+/// on the same ×, each leave exactly that one question with its confirming answer focused; one Cancel leaves none, with
+/// nothing sent; and the × then asks again.
+#[gpui::test]
+fn a_second_press_on_a_tabs_close_leaves_its_one_question_open(cx: &mut TestAppContext) {
+    let mut window = open(cx, snapshot(&["t1", "t2"]));
+    tab_requests(&mut window.helm);
+    let one = (Some("Close Terminal 1?".to_owned()), 1);
+    let confirm = Some("prompt-confirm".to_owned());
+    click(window.cx, "session-terminal-close-t1");
+    assert_eq!(window.questions(), one, "the premise: the question is open");
+    assert_eq!(test_support::focused_id(window.cx), confirm, "the premise");
+
+    let at = test_support::center(window.cx, "session-terminal-close-t1");
+    test_support::click_again(window.cx, at);
+    assert_eq!(window.questions(), one, "after a double-click");
+    assert_eq!(test_support::focused_id(window.cx), confirm);
+    click(window.cx, "session-terminal-close-t1");
+    assert_eq!(window.questions(), one, "after a separate click");
+    assert_eq!(test_support::focused_id(window.cx), confirm);
+
+    click(window.cx, "prompt-cancel");
+    assert_eq!(window.questions(), (None, 0), "one Cancel closes it");
+    assert_eq!(deleted(&mut window.helm), [] as [String; 0]);
+    click(window.cx, "session-terminal-close-t1");
+    assert_eq!(window.questions(), one, "an answered question asks again");
+}
+
+/// A question asked from the all-tabs list hangs from the list's button, so opening the list again leaves it open
+/// under the list, and a × there would put a second question on top: the user answers one and finds another, about a
+/// tab they had moved on from. Specified, with twenty tabs and each × pressed in the reopened list: Terminal 3's asks;
+/// Terminal 5's replaces that question with its own; pressed again it leaves that one question; one Cancel leaves none.
+#[gpui::test]
+fn the_all_tabs_list_leaves_one_close_question_open(cx: &mut TestAppContext) {
+    use super::{ALL_TABS_ID, ALL_TABS_MENU_ID};
+    let ids = tab_ids(20);
+    let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let mut window = open(cx, snapshot(&refs));
+    tab_requests(&mut window.helm);
+    for (close, question) in [
+        ("session-terminal-all-tabs-close-t3", "Close Terminal 3?"),
+        ("session-terminal-all-tabs-close-t5", "Close Terminal 5?"),
+        ("session-terminal-all-tabs-close-t5", "Close Terminal 5?"),
+    ] {
+        click(window.cx, ALL_TABS_ID);
+        assert!(
+            test_support::drawn(window.cx, ALL_TABS_MENU_ID),
+            "the premise: the list opens"
+        );
+        click(window.cx, close);
+        assert_eq!(
+            window.questions(),
+            (Some(question.to_owned()), 1),
+            "{close}"
+        );
+    }
+    click(window.cx, "prompt-cancel");
+    assert_eq!(window.questions(), (None, 0), "one Cancel closes it");
+    assert_eq!(deleted(&mut window.helm), [] as [String; 0]);
 }
 
 /// The close question acts on the tab it was opened for, by its id, not on whatever tab now sits at the place its name

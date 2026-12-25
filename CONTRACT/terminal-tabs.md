@@ -47,7 +47,8 @@ terminal-core part; process cleanup in general is the process-cleanup part.
 
 - R-Z8SP5: A shell tab's close button sits at its left in the mark slot and shows on hover (except while disarmed after
   opening by pointer click on New terminal), focus, an open confirmation or a close in flight, without moving anything.
-  A double-click on it closes at most the tab it began on.
+  A double-click on it closes at most the tab it began on. A press on it while its question hangs from it does nothing,
+  and a session's tabs have at most one close question open.
 - R-YQNFR: The main terminal's tab has no mark or close button and stays at the strip's left end however far the shell
   tabs scroll, except in R-E6XQE's narrow strip.
 - R-VH1YW: New terminal sits after the rightmost tab while the tabs fit and stays at the strip's right end while shell
@@ -253,6 +254,11 @@ same way; a keyboard open's own reply arms its tab. When a tab closes, the next 
 pointer. With session confirmations skipped, the second and later clicks of a double-click therefore close nothing.
 Separate clicks close tab after tab. With confirmations on, the question has its own guard (R-45WFZ).
 
+A second press on the button while its question hangs from it leaves the question open, with the keyboard still in it.
+It does not close the question as a menu's own button would, since a double-click would then seem to do nothing. The
+same tab's close button in the all-tabs list (R-HGHZ2) likewise leaves a question asked from that list open. Another
+tab's close button, in the strip or the list, replaces the open question with its own.
+
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_agent_terminals_tab_has_no_close_control,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_tabs_close_shows_while_the_pointer_is_over_its_tab,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::keyboard_focus_on_a_tab_or_its_close_shows_the_close,
@@ -272,6 +278,8 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::covering_a_new_tab_with_a
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_new_tabs_disarmed_close_still_takes_tab_and_enter,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_close_chord_works_before_the_pointer_leaves_a_new_tab,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_double_click_on_a_close_button_closes_one_tab,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_second_press_on_a_tabs_close_leaves_its_one_question_open,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_all_tabs_list_leaves_one_close_question_open,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::tab_reaches_each_tab_then_its_close_then_new_terminal, review
 
 ### R-YQNFR: The main tab stays at the left
