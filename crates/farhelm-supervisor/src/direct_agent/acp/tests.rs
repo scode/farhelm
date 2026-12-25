@@ -7284,7 +7284,7 @@ fn a_restored_conversation_past_the_bound_takes_no_work_and_names_each_held_prom
         .expect("an old session stays readable");
     let sent_before = agent.sent.len();
     let mut out = Effects::default();
-    agent.driver.on_restored(&mut out);
+    agent.driver.on_restored(false, &mut out);
     assert!(out.outbound.is_empty());
     agent.take(out);
     let dropped: Vec<String> = warnings(&agent)
@@ -7312,7 +7312,7 @@ fn a_restored_conversation_past_the_bound_takes_no_work_and_names_each_held_prom
     )
     .expect("restores");
     let mut again = Effects::default();
-    agent.driver.on_restored(&mut again);
+    agent.driver.on_restored(false, &mut again);
     assert!(
         again.is_empty(),
         "a second restore has nothing left to settle"
@@ -7392,7 +7392,7 @@ fn a_restored_conversation_past_the_bound_refuses_a_cancel_and_takes_a_permissio
     agent.driver = AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one())
         .expect("an old session stays readable");
     let mut out = Effects::default();
-    agent.driver.on_restored(&mut out);
+    agent.driver.on_restored(false, &mut out);
     agent.take(out);
     assert!(
         agent.driver.view().turn.is_some(),
@@ -10802,7 +10802,7 @@ fn a_clear_cut_short_discards_its_pending_fallback() {
 /// must say that lost output is why, which no other refusal does, so a test
 /// cannot pass on one of those.
 fn unseen_call_can_be_asked_about(agent: &mut Agent, id: &str) -> bool {
-    unseen_call_held_or_refused(agent, id, "after some of its output was lost")
+    unseen_call_held_or_refused(agent, id, "after some of its output may have been lost")
 }
 
 /// [`unseen_call_can_be_asked_about`] for a loss of another kind: `cause` is
@@ -10936,8 +10936,8 @@ fn after_a_gap_only_a_call_started_since_can_be_asked_about() {
         assert_eq!(
             &warnings[warned..],
             [
-                "the agent asked for permission after some of its output was lost, and Farhelm \
-                 cannot tell exactly what the request would allow; the request was cancelled"
+                "the agent asked for permission after some of its output may have been lost, so \
+                 Farhelm cannot tell exactly what the request would allow; the request was cancelled"
             ],
             "{id}"
         );
@@ -11209,7 +11209,7 @@ fn the_lost_output_guard_survives_a_restore() {
     )
     .expect("restores");
     let mut out = Effects::default();
-    agent.driver.on_restored(&mut out);
+    agent.driver.on_restored(false, &mut out);
     assert!(out.is_empty(), "nothing left to settle");
     assert!(agent.driver.view().turn.is_some_and(|turn| turn.uncertain));
     assert!(!unseen_call_can_be_asked_about(&mut agent, "unseen"));
@@ -11240,8 +11240,8 @@ fn each_kind_of_loss_is_named_in_the_warning() {
     for (loss, cause) in [
         (
             "gap",
-            "after some of its output was lost, and Farhelm cannot tell exactly what the request \
-             would allow",
+            "after some of its output may have been lost, so Farhelm cannot tell exactly what the \
+             request would allow",
         ),
         (
             "dropped_notification",

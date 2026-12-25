@@ -160,8 +160,8 @@ use super::driver::{
     SessionEnd, StepBound, held_prompt_label, is_false,
 };
 use super::transcript::{
-    MAX_KEPT_LIST, clamp_label, clamp_text, fit_body, fit_locations, fits_stream_id, tool_wire_id,
-    wire_id, wire_path,
+    MAX_KEPT_LIST, OUTPUT_LOST_TEXT, clamp_label, clamp_text, fit_body, fit_locations,
+    fits_stream_id, tool_wire_id, wire_id, wire_path,
 };
 use crate::store::DirectConfigOverrides;
 
@@ -568,7 +568,9 @@ pub(crate) struct AcpState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum ToolStateLoss {
-    /// Output was lost ([`DirectAgentDriver::on_gap`]).
+    /// Output was lost ([`DirectAgentDriver::on_gap`]), or may have been in a
+    /// session saved by an older build
+    /// ([`DirectAgentDriver::on_restored`]).
     Gap,
     /// A message Farhelm had to ignore may have reported a tool call. It was
     /// a notification dropped for its length
@@ -592,8 +594,8 @@ impl ToolStateLoss {
     fn refusal(self) -> &'static str {
         match self {
             Self::Gap => {
-                "after some of its output was lost, and Farhelm cannot tell exactly what the \
-                 request would allow"
+                "after some of its output may have been lost, so Farhelm cannot tell exactly what \
+                 the request would allow"
             }
             // Must be true of every message this cause covers. Which one it
             // was is not saved, and a notice usually said so when the
@@ -900,8 +902,9 @@ struct PermissionWait {
     /// refusal (R-2G0T3, [`approves`], [`permission_request`]), and the
     /// restore from format 1 or 2 says why ([`AcpDriver::explain_unkept`]).
     /// No released build wrote the format 3 kind, so it gets no warning.
-    /// Dropped, with a warning, for a request waiting in an uncertain turn
-    /// of a format 3 to 6 checkpoint ([`DirectAgentDriver::on_restored`]).
+    /// Dropped, with a warning, for a request from a format 3 to 6
+    /// checkpoint whose run lost output, or may have
+    /// ([`DirectAgentDriver::on_restored`]).
     ///
     /// Read as unknown when absent; an older format's request never holds
     /// it ([`state_fits_format`]).
@@ -4853,11 +4856,11 @@ impl AcpDriver {
         }
     }
 
-    /// Output was lost, so nothing known about the agent's tool calls holds
-    /// any more: a running one may have changed what it does, or ended and
-    /// given its ID to another, and others may have started. Drop the
-    /// running ones with their kept actions, and refuse requests about calls
-    /// the agent does not start from here on
+    /// Output was lost, or may have been, so nothing known about the agent's
+    /// tool calls can be relied on any more: a running one may have changed
+    /// what it does, or ended and given its ID to another, and others may
+    /// have started. Drop the running ones with their kept actions, and
+    /// refuse requests about calls the agent does not start from here on
     /// ([`AcpState::tool_state_lost`], R-2G0T3).
     ///
     /// Keeping such a call running without its action would refuse requests
@@ -5476,11 +5479,7 @@ impl DirectAgentDriver for AcpDriver {
             // A dropped possible answer follows this same path without
             // an OutputGap row. Viewers need the signal either way.
             out.event(DirectAgentOutput::TurnUncertain { turn: turn.turn });
-            out.notice(
-                NoticeKind::OutputLost,
-                "some of the agent's output was lost; if the turn seems stuck, cancel it"
-                    .to_string(),
-            );
+            out.notice(NoticeKind::OutputLost, OUTPUT_LOST_TEXT.to_string());
         }
         // With the requests withdrawn, prompts they held go now to an agent
         // that takes them mid-turn.
@@ -5592,17 +5591,21 @@ impl DirectAgentDriver for AcpDriver {
     /// older format ([`AcpDriver::explain_unkept`]): the state written
     /// after it has no `open_tools`, which distinguishes those old states.
     ///
-    /// An open turn that lost output before format 7 recorded what else that
-    /// cost is treated as losing it now (R-AE47K). The older state cannot
-    /// say which of its calls started after the loss, so all are dropped,
-    /// and a request waiting there may show an action from before it. A
-    /// restore can only tell viewers, not answer the agent, so such a
-    /// request stays, without its action and open to refusal only, with a
-    /// warning saying why. The next checkpoint has the loss recorded, which
-    /// keeps a later restore from saying so again. No format check is
-    /// needed: a format 7 state whose open turn is uncertain always has it
-    /// recorded, since the answer that clears the one ends the other.
-    fn on_restored(&mut self, out: &mut Effects) {
+    /// A run that lost output before format 7 recorded what else that cost,
+    /// or that may have (`unrecorded_loss`, an open turn marked uncertain),
+    /// is treated as losing it now (R-AE47K). The older state cannot say
+    /// which of its calls started after the loss, so all are dropped, and a
+    /// request waiting there may show an action from before it. A restore
+    /// can only tell viewers, not answer the agent, so such a request
+    /// stays, without its action and open to refusal only, with a warning
+    /// saying why. The turn is not marked uncertain here and setting
+    /// changes stay: the older build did both at the loss itself, where
+    /// there was one. The next checkpoint has the loss recorded, which
+    /// keeps a later restore from saying so again. The uncertain mark needs
+    /// no format check: a format 7 state whose open turn is uncertain
+    /// always has the loss recorded, since the answer that clears the one
+    /// ends the other.
+    fn on_restored(&mut self, unrecorded_loss: bool, out: &mut Effects) {
         if self.state.phase == Phase::Ready && !self.conversation_fits() {
             self.drop_queued(&self.unsendable_conversation(), out);
         }
@@ -5620,7 +5623,7 @@ impl DirectAgentDriver for AcpDriver {
             }
         }
         if self.state.tool_state_lost.is_none()
-            && self.state.turn.as_ref().is_some_and(|turn| turn.uncertain)
+            && (unrecorded_loss || self.state.turn.as_ref().is_some_and(|turn| turn.uncertain))
         {
             self.lose_tool_state(out);
             for wait in &mut self.state.permissions {
@@ -5952,12 +5955,13 @@ const DETAILS_NOT_SAVED: &str = "an earlier version of Farhelm saved a waiting p
                                  without the details of what it asks to do, so Farhelm cannot show \
                                  them";
 
-/// Why a request in an uncertain turn from a format 3 to 6 checkpoint has
+/// Why a request from a format 3 to 6 checkpoint whose run lost output has
 /// its action dropped ([`refusal_only_notice`]): the action may be one the
-/// lost output replaced.
-const DETAILS_OUTDATED: &str = "some of the agent's output was lost before Farhelm was updated, so \
-                                Farhelm can no longer show reliable details for a waiting \
-                                permission request";
+/// lost output replaced. "May", since a long conversation that dropped its
+/// oldest events cannot say whether anything was lost.
+const DETAILS_OUTDATED: &str = "some of the agent's output may have been lost before Farhelm was \
+                                updated, so Farhelm cannot show reliable details for a \
+                                waiting permission request";
 
 /// What a restore tells viewers about `wait`, a pending request it leaves
 /// without its action ([`PermissionWait::details`],

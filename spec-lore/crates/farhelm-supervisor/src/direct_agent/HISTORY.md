@@ -474,3 +474,12 @@ cited rule; nothing here is a current rule.
   (up to a minute when it was paused). A retraction from such a view stays the silent no-op it was. Source: triage
   outcome `stale-allow-approves-reused-request-id.md` ("Ignore stray input everywhere"), plan
   `chat-answers-match-the-screen`.
+- 2026-12-24 (R-AE47K, R-2G0T3): the maintainer decided that a session adopted from a format before 7 counts as having
+  lost output when its current run did, whether or not a turn is still marked uncertain, and also when dropped history
+  leaves it unknown. The rule used to accept the first as a gap because those formats "record no other loss", but the
+  saved transcript does show it. Long sessions that lost nothing pay for this too, once each: until the agent's next
+  answer, requests about calls it has not reported starting since are declined. It was the plan's own choice that a loss
+  counts even when a later turn finished, since the saved turns do not show whether the agent really answered. Builds
+  before format 5 saved the lost-output warning as a plain one, which has to be told by its text. Source: triage outcome
+  `trailing-old-checkpoint-output-gap-ignored.md` ("Accept six, fix the outdated approval"), plan
+  `chat-answers-match-the-screen`.

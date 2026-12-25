@@ -924,6 +924,43 @@ fn is_restart_separator(event: &DirectAgentOutput) -> bool {
     )
 }
 
+/// The warning a turn gets when some of the agent's output was lost under
+/// it. [`current_run_may_have_lost_output`] looks for these words in old
+/// checkpoints, so a change to them would hide those losses.
+pub(crate) const OUTPUT_LOST_TEXT: &str =
+    "some of the agent's output was lost; if the turn seems stuck, cancel it";
+
+/// Whether the run `events` end with lost output, or may have, as far as a
+/// checkpoint from before format 7 can say, since only later formats record
+/// what a loss cost (R-AE47K). `earlier_omitted` is the checkpoint's own.
+///
+/// The run is what follows the last Restart separator. A lost stretch of
+/// output left an `OutputGap` in it. A single message too long to read,
+/// which may have been an answer, left only [`OUTPUT_LOST_TEXT`], and
+/// builds before [`NoticeKind::OutputLost`] saved that as a plain warning.
+/// Neither says how the loss ended: a turn that finished since may have
+/// been ended here, by the user's next prompt, rather than by the agent.
+///
+/// Without a separator, dropped events may have been this run's own, with
+/// a sign of a loss among them, so they count as one.
+pub(crate) fn current_run_may_have_lost_output(
+    events: &[DirectAgentOutput],
+    earlier_omitted: bool,
+) -> bool {
+    let separator = events.iter().rposition(is_restart_separator);
+    let run = &events[separator.map_or(0, |at| at + 1)..];
+    (separator.is_none() && earlier_omitted)
+        || run.iter().any(|event| match event {
+            DirectAgentOutput::OutputGap { .. } => true,
+            DirectAgentOutput::Notice { kind, text } => match kind {
+                NoticeKind::OutputLost => true,
+                NoticeKind::Warning => text == OUTPUT_LOST_TEXT,
+                _ => false,
+            },
+            _ => false,
+        })
+}
+
 /// A checkout-preparation notice: startup output of the run (R-8SQ2T).
 fn is_checkout_notice(event: &DirectAgentOutput) -> bool {
     matches!(

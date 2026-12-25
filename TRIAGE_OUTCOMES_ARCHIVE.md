@@ -65993,3 +65993,20 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `slsrlvxn`, bookmark
   `plan/chat-answers-match-the-screen/05-answer-inside-window`,
   [#6172](https://github.com/scode/farhelm/pull/6172/changes).
+
+## trailing-old-checkpoint-output-gap-ignored.md
+
+- Outcome: `fix spec+code`
+- Assessment: A chat session ran under an older Farhelm and lost a lot of output. After updating, one permission request
+  could show outdated details. Confirmed. Once per surviving old session at most. The rule already accepts it, but gives
+  a wrong reason. You told the council on 2026-12-23 that rarity doesn't excuse this kind of gap when the fix is simple.
+  Checked on main (`c755f4a1f`) by source inspection, not reproduced. Bucket: `high` fits what is shown.
+- Decision: One question settled 7 findings: "Are these seven acceptable as they are, and should Farhelm's rules say
+  so?" The maintainer chose "Accept six, fix the outdated approval" on 2026-12-24: Six stay as they are, with the reason
+  written into the rules. For the last one (an outdated approval after an update), Farhelm withholds Allow when an older
+  chat session lost output. About 30 lines of rules and 40–80 of code. Rules to change: R-AE47K.
+- Completion criteria: Treat such sessions as having lost details; about 40–80 lines. Covered by a test. The rule states
+  the behavior.
+- Execution: Fixed as decided. Change `sslwqwut`, bookmark
+  `plan/chat-answers-match-the-screen/06-old-session-lost-output`,
+  [#6173](https://github.com/scode/farhelm/pull/6173/changes).
