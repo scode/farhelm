@@ -76,7 +76,8 @@ create is unwound, and how the next start converges after a crash are in this mo
 **The child's environment**
 
 - R-C1KZ2: Beyond R-D454N, the host child's environment is the supervisor's, then the launch environment, then the four
-  terminal variables over both, the same for agent and tab hosts.
+  terminal variables over both, the same for agent and tab hosts. On a Mac, `LANG=en_US.UTF-8` is added when none of
+  `LC_ALL`, `LC_CTYPE` and `LANG` is set.
 - R-XB5PP: The child also gets `SHELL` (the user's login shell, even under a test seam), `PWD`, and `PATH=/usr/bin:/bin`
   when nothing else gave one.
 - R-0QARV: Beyond R-D454N, systemd's `LISTEN_*` variables never reach the child either, and no tmux server is asked
@@ -207,11 +208,17 @@ both: `TERM=xterm-256color` (the terminal type the emulator implements), `COLORT
 and `TERM_PROGRAM_VERSION` set to the launch build's version. The launch environment cannot override the four terminal
 variables.
 
-Why: a supervisor started from some other terminal then passes none of that terminal's claims on.
+The Mac's language default counts an empty variable as not set. It is in place before the user's startup files run, so
+what they set wins.
+
+Why: a supervisor started from some other terminal then passes none of that terminal's claims on. On a Mac neither a
+launchd job nor an app opened from the Dock is given a language, and programs without one garble text that is not ASCII.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/host_launch.rs::the_child_gets_the_supervisors_environment_in_farhelms_terminal,
 test:crates/farhelm-supervisor/src/service/core/host_launch.rs::the_launch_environment_applies_under_the_terminals_variables,
+test:crates/farhelm-supervisor/src/service/core/host_launch.rs::a_mac_child_without_a_language_gets_a_utf8_one,
+test:crates/farhelm-supervisor/src/service/core/host_launch.rs::a_linux_child_gets_no_language_from_farhelm,
 test:crates/farhelm/tests/e2e/host_creates.rs::the_login_shell_starts_in_farhelms_terminal_with_no_tmux
 
 ### R-XB5PP: SHELL, PWD and a default PATH

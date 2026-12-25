@@ -633,7 +633,8 @@ This holds even though the supervisor starts at boot. The test settles disputes 
 
 Deliberate exceptions: Farhelm's own directory on PATH (R-HV33S), the credentials chosen for the host in Farhelm
 (R-MQEMM, R-865TB) with the Git settings that go with a GitHub token (R-AJ5AV), and, on a Mac, the raised open-file
-limit (R-HS9EM).
+limit (R-HS9EM) and a UTF-8 language when nothing has set one, which the user's startup files can still change
+(R-C1KZ2).
 
 enforced_by: review
 
