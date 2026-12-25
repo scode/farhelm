@@ -212,7 +212,7 @@ impl EnvironmentProvider for FakeApi {
                 }
                 Ok(environment_status(sandbox, info.status, info.error_details))
             }
-            Err(TensorlakeError::NotFound { .. }) => Ok(missing(sandbox)),
+            Err(TensorlakeError::NotFound { .. }) => Ok(super::not_found(sandbox)),
             Err(error) => Err(unanswered(error.to_string())),
         }
     }
@@ -456,13 +456,14 @@ async fn row(store: &HelmStore, host: crate::store::HostId) -> HostRow {
         .expect("the host row exists")
 }
 
-/// Only standalone setup should suggest Resume. Setup adds the retry
-/// instruction itself, and a failed session launch may already have
-/// deleted the sandbox by the time the user sees the error.
+/// Setup that finds the sandbox suspended says to resume it, also on a sandbox
+/// that a failed session launch left behind, because it keeps the sandbox. A
+/// session launch doesn't: it may already have deleted the sandbox by the time
+/// the user sees the error. Setup adds the instruction to run it again itself.
 #[farhelm_testtrace::test(start_paused = true)]
-async fn suspending_during_creation_only_suggests_resume_for_a_retained_host() {
-    // Both sandboxes have a recorded ID and answer the first status check.
-    // Neither needs preparation or a progress update.
+async fn a_suspension_during_creation_suggests_resume_only_where_the_sandbox_is_kept() {
+    // Every sandbox has a recorded ID and answers the first status check.
+    // None needs preparation or a progress update.
     struct NoProgress;
     #[async_trait::async_trait]
     impl crate::environment::PreparationProgress for NoProgress {
@@ -475,28 +476,43 @@ async fn suspending_during_creation_only_suggests_resume_for_a_retained_host() {
     }
 
     let name = "farhelm-sess-k7q2-owned-abcd";
-    for (session_owned, expected) in [
-        (true, "The sandbox was suspending during launch"),
+    for (status, setup, launch) in [
         (
-            false,
+            SandboxStatus::Suspending,
             "The sandbox is suspending. Wait for it to finish, then resume it",
+            "The sandbox was suspending during launch",
+        ),
+        (
+            SandboxStatus::Suspended,
+            "The sandbox is suspended. Resume it first",
+            "The sandbox was suspended during launch",
         ),
     ] {
-        let api = FakeApi::default().with_sandbox("sbx-1", name, SandboxStatus::Suspending);
-        let (_dir, store, tensorlake) = service(&api).await;
-        let host = if session_owned {
-            register_owned_sandbox(&store).await
-        } else {
-            plant(&store, "dev", name, "rust", Some("sbx-1")).await
-        };
-        let stored = row(&store, host).await;
-        assert_eq!(stored.is_session_owned(), session_owned);
-        let binding = stored.environment_binding().unwrap();
-        let error = tensorlake
-            .create_recorded(&binding, None, None, None, &NoProgress, None)
-            .await
-            .unwrap_err();
-        assert_eq!(error.to_string(), expected);
+        for session_owned in [false, true] {
+            let api = FakeApi::default().with_sandbox("sbx-1", name, status);
+            let (_dir, store, tensorlake) = service(&api).await;
+            let host = if session_owned {
+                register_owned_sandbox(&store).await
+            } else {
+                plant(&store, "dev", name, "rust", Some("sbx-1")).await
+            };
+            let stored = row(&store, host).await;
+            assert_eq!(stored.is_session_owned(), session_owned);
+            let binding = stored.environment_binding().unwrap();
+            let error = tensorlake
+                .create_recorded(&binding, None, None, None, &NoProgress, None)
+                .await
+                .unwrap_err();
+            assert_eq!(error.to_string(), setup, "session_owned: {session_owned}");
+            if session_owned {
+                let error = tensorlake
+                    .create(&binding, None, &NoProgress)
+                    .await
+                    .err()
+                    .expect("a suspended sandbox ends the launch");
+                assert_eq!(error.to_string(), launch);
+            }
+        }
     }
 }
 
@@ -1032,7 +1048,7 @@ async fn termination_deadline_cuts_off_a_late_status_poll() {
 /// answer" (which dials anyway).
 ///
 /// Spec: a sandbox Tensorlake has answers its status (and a failed resume's
-/// diagnosis); one it does not have is `Missing`; an API failure and a
+/// diagnosis); one it does not have is `NotFound`; an API failure and a
 /// missing key are `Unavailable` with a reason, never a guess.
 #[farhelm_testtrace::test]
 async fn the_status_check_tells_answers_from_unavailability() {
@@ -1065,7 +1081,7 @@ async fn the_status_check_tells_answers_from_unavailability() {
     );
     assert_eq!(
         tensorlake.check_sandbox("farhelm-host-gone").await,
-        Ok(missing("farhelm-host-gone"))
+        Ok(super::not_found("farhelm-host-gone"))
     );
     store
         .save_tensorlake_config(SaveSettings {
@@ -2134,8 +2150,9 @@ async fn lifecycle_host_with_body(
 
 const UNCONFIRMED_SANDBOX: &str = "farhelm-host-fixture";
 
-/// Register the row that setup leaves before admitting a sandbox. Without install coordinates the actor never
-/// probes Tensorlake, so the API's call log can attribute every request to the explicit lifecycle action.
+/// Register the row that setup leaves before admitting a sandbox. The actor checks such a row's status when a create is
+/// outstanding (R-W601X), so its checks go to a fake of their own: the log of `api` then holds only the requests of the
+/// explicit lifecycle action.
 async fn unconfirmed_sandbox_helm(
     api: &FakeApi,
     pending_create_at: Option<i64>,
@@ -2143,6 +2160,7 @@ async fn unconfirmed_sandbox_helm(
     let harness = crate::rest_harness::FleetBuilder::new()
         .await
         .tensorlake_api(Arc::new(api.clone()))
+        .sandboxes(Arc::new(FakeApi::default()))
         .start()
         .await;
     harness

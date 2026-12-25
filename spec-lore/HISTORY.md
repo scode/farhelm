@@ -9,6 +9,11 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-24 (R-QC2AG, R-W601X, R-EGQGR, R-6J06Y): the maintainer decided that a sandbox suspended before its setup
+  finished shows as Suspended and offers Resume, and that the user then runs setup again. Charges start only on Resume,
+  and a launch on such a sandbox stays refused. Farhelm may use the saved Tensorlake API key to check its status while
+  it is listed. The maintainer accepted that a sandbox suspended later in the same app run, after a setup that failed
+  for another reason, is not noticed by itself.
 - 2026-12-24 (R-VB8K5): the maintainer decided that Save as template starts with Permissions checked for the Clone of an
   agent session, because that session's level counts as the user's choice. The alternative was to check it only after a
   change in the form. A launch that recorded no level chooses none. Source: planning question `clone-permissions-ticked`

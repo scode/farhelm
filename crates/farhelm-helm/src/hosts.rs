@@ -63,7 +63,8 @@ fn running_state(
             Some(
                 EnvironmentStatus::Suspended { .. }
                 | EnvironmentStatus::Stopped
-                | EnvironmentStatus::Missing(_),
+                | EnvironmentStatus::Missing(_)
+                | EnvironmentStatus::NotFound(_),
             ) => NotRunning,
             Some(
                 EnvironmentStatus::Changing(_)
@@ -311,9 +312,9 @@ pub(crate) async fn host_views(state: &AppState) -> anyhow::Result<Vec<HostView>
                 environment: registry.and_then(|row| {
                     let handle = row.environment_binding()?.handle;
                     // Older installations can lack both create records (R-SQ526).
-                    // The actor requires both paths before it checks status, so
-                    // even an unanswered check leaves evidence of setup. These
-                    // paths confer no authority to delete a resource.
+                    // Both paths are recorded only once a machine ran, so they
+                    // are evidence of one even when a status check goes
+                    // unanswered. They confer no authority to delete it.
                     // `setup_unfinished` below has to match the condition on
                     // which the actor refuses to dial and provisioning refuses
                     // Update, or Hosts would offer what the helm then refuses.

@@ -177,6 +177,8 @@ impl FakeModel {
             status: match sandbox.status.as_str() {
                 "running" => SandboxStatus::Running,
                 "suspended" => SandboxStatus::Suspended,
+                // Only a test that edits the saved model gets here.
+                "suspending" => SandboxStatus::Suspending,
                 _ => SandboxStatus::Terminated,
             },
             created_at: None,

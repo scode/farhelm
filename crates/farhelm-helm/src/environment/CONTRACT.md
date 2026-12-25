@@ -81,14 +81,14 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
 - R-JXS9S: The provider trait is the status source for every environment.
 - R-98BXK: A status lookup reports a successful status separately from an unanswered lookup, so a successful unknown
   state is never mistaken for an API failure.
-- R-K6QAM: Environment status distinguishes Running, Changing, Suspending, Suspended, Stopped, Missing and an unknown
-  provider state (Tensorlake mapping in detail).
+- R-K6QAM: Environment status distinguishes Running, Changing, Suspending, Suspended, Stopped, Missing, not found and an
+  unknown provider state (provider mapping in detail).
 - R-JKZVP: `EnvironmentHostView.running_state` reports Running, Uncertain or NotRunning from the binding, actor state
   and latest provider observation. A blocked dial alone never proves an environment stopped.
   `ProviderKind::running_cost` decides whether running it incurs charges.
 - R-BJG4Y: An unknown vendor state is not usable and is never dialed.
-- R-3RFY3: An unanswered status lookup dials anyway for Tensorlake, showing the API error only if that dial fails, and
-  retries later for Podman.
+- R-3RFY3: An unanswered status lookup dials anyway for Tensorlake once setup has recorded the install locations
+  (R-W601X), showing the API error only if that dial fails, and retries later for Podman.
 - R-HMJBJ: Destruction returns provider-confirmed cleanup evidence before the store forgets a resource row; a missing
   resource counts as destroyed.
 - R-VD530: A rootless Podman environment runs its supervisor inside the container, and its sessions and terminals use
@@ -347,7 +347,9 @@ enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::the_status_
 
 Changing and the unknown state each carry a reason. Suspending means the provider reports a suspension in progress.
 Suspended carries any resume failure. Tensorlake's Suspended and resume-failed both read as Suspended, while Suspending
-stays Suspending. Missing includes a terminated sandbox and carries the deletion remedy.
+stays Suspending. Missing and not found both carry the deletion remedy. Tensorlake answers Missing for a terminated
+sandbox, and not found when it has no such sandbox, which settles nothing while a create is outstanding (R-689P5).
+Podman answers Missing for a recorded container that is gone.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::tensorlake_status_translation_preserves_every_state,
@@ -367,12 +369,12 @@ For a disconnected host with evidence of a resource, use the actor's latest obse
 
 - Lifecycle transitions (including provider-reported Suspending) and deletion are `Uncertain` even if the last answer
   before the operation was Running.
-- Confirmed Suspended (including a failed resume), Stopped and Missing are `NotRunning`. This includes a terminated
-  sandbox. Its host still needs Delete (R-BPR6W).
+- Confirmed Suspended (including a failed resume), Stopped, Missing and, unless a create is still outstanding, not found
+  are `NotRunning`. This includes a terminated sandbox. Its host still needs Delete (R-BPR6W).
 - If the latest check answered Running, the environment is `Running` even if the dial or handshake failed.
-- Every unresolved case is `Uncertain`. This includes unfinished setup, a pending create without confirmation, unknown
-  status and an unanswered status check. An unanswered check supersedes an earlier Running answer even if the connection
-  failure looks the same.
+- Every unresolved case is `Uncertain`. This includes unfinished setup without a status answer, a pending create without
+  confirmation, unknown status and an unanswered status check. An unanswered check supersedes an earlier Running answer
+  even if the connection failure looks the same.
 
 Changes in this evidence that change the projection wake the fleet feed (R-3FF5Q). The same view's optional `size` comes
 from the binding (Tensorlake's recorded resources, absent for Podman). Editing the recipe cannot change it (R-W34RE).
@@ -393,11 +395,15 @@ enforced_by: test:crates/farhelm-helm/src/manager.rs::the_environment_gate_decid
 ### R-3RFY3: An unanswered status lookup
 
 Beyond R-MB905 (when Tensorlake cannot answer at all, Farhelm dials anyway): the choice is a consumed exhaustive
-provider-kind method, `ProviderKind::when_status_unanswered` (`DialAnyway` for Tensorlake, `RetryLater` for Podman).
+provider-kind method, `ProviderKind::when_status_unanswered` (`DialAnyway` for Tensorlake, `RetryLater` for Podman). An
+environment without recorded install locations is never dialed (for a sandbox, R-W601X). A sandbox may still be asked
+for its status then (R-W601X), but a container is neither checked nor started.
 
 Why: it keeps Tensorlake's outage behavior without treating a successful unknown state as an API failure.
 
-enforced_by: test:crates/farhelm-helm/src/manager.rs::an_unanswered_status_check_dials_anyway, review
+enforced_by: test:crates/farhelm-helm/src/manager.rs::an_unanswered_status_check_dials_anyway,
+test:crates/farhelm-helm/src/manager.rs::an_unfinished_sandbox_is_asked_about_only_with_a_record_of_it,
+test:crates/farhelm-helm/src/manager.rs::an_unfinished_container_is_neither_checked_nor_started, review
 
 ### R-HMJBJ: Destruction evidence
 

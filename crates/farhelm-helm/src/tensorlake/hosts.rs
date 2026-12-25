@@ -115,10 +115,49 @@ pub(crate) fn environment_status(
 
 /// Definitive absence carries the existing host-removal remedy.
 pub(crate) fn missing(sandbox: &str) -> EnvironmentStatus {
-    EnvironmentStatus::Missing(format!(
-        "Tensorlake has no running sandbox {sandbox}; it was deleted outside Farhelm. Delete \
-         this host to remove it from the list"
-    ))
+    EnvironmentStatus::Missing(removal_remedy(sandbox))
+}
+
+/// Tensorlake has no record of the sandbox. This is kept apart from
+/// [`missing`] because only the caller knows whether a create is outstanding.
+pub(crate) fn not_found(sandbox: &str) -> EnvironmentStatus {
+    EnvironmentStatus::NotFound(removal_remedy(sandbox))
+}
+
+/// What to do with a host whose sandbox is gone, however that was learned.
+fn removal_remedy(sandbox: &str) -> String {
+    format!(
+        "Tensorlake no longer has sandbox {sandbox} (it was terminated or deleted outside \
+         Farhelm). Delete this host to remove it from the list."
+    )
+}
+
+/// Setup found the sandbox suspended or on its way there.
+///
+/// A type of its own because the failure path acts on it: it lets status
+/// checks go on, so that Hosts can show the suspension and offer Resume, where
+/// any other failed first setup keeps the connection held (R-W601X).
+///
+/// The texts are for setup, which keeps the sandbox for Resume and appends its
+/// own instruction to run setup again. That includes a rerun on a sandbox that
+/// a failed session launch left behind. A launch says [`Self::during_launch`].
+#[derive(Clone, Copy, Debug, thiserror::Error)]
+pub(crate) enum SandboxSuspended {
+    #[error("The sandbox is suspended. Resume it first")]
+    Suspended,
+    #[error("The sandbox is suspending. Wait for it to finish, then resume it")]
+    Suspending,
+}
+
+impl SandboxSuspended {
+    /// What a session launch says instead. It tries to delete the sandbox
+    /// before the user sees the error, so it must not suggest Resume.
+    fn during_launch(self) -> &'static str {
+        match self {
+            Self::Suspended => "The sandbox was suspended during launch",
+            Self::Suspending => "The sandbox was suspending during launch",
+        }
+    }
 }
 
 /// Keep vendor context in the provider so the actor can append it unchanged.
@@ -337,7 +376,13 @@ impl EnvironmentProvider for Tensorlake {
                 progress,
                 self.0.delivery.backend(),
             )
-            .await?;
+            .await
+            // Only session launches create through this trait. Setup calls
+            // `create_recorded` itself and keeps the advice to resume.
+            .map_err(|error| match error.downcast_ref::<SandboxSuspended>() {
+                Some(suspended) => anyhow::anyhow!(suspended.during_launch()),
+                None => error,
+            })?;
         Ok(crate::environment::CreatedEnvironment { created })
     }
 
@@ -553,12 +598,8 @@ impl Tensorlake {
                 match info.status {
                     SandboxStatus::Running => return Ok::<_, anyhow::Error>(()),
                     SandboxStatus::Terminated => anyhow::bail!("Tensorlake terminated this sandbox: {}. Delete this host and add a new one", info.termination_reason.or(info.error_details).unwrap_or_else(|| "no reason given".into())),
-                    SandboxStatus::Suspended | SandboxStatus::ResumeFailed => anyhow::bail!("the sandbox is suspended; resume it and run setup again"),
-                    // A failed launch tries to delete the sandbox before showing
-                    // this error. Only standalone setup keeps it for Resume and
-                    // appends its own instruction to run setup again.
-                    SandboxStatus::Suspending if row.is_session_owned() => anyhow::bail!("The sandbox was suspending during launch"),
-                    SandboxStatus::Suspending => anyhow::bail!("The sandbox is suspending. Wait for it to finish, then resume it"),
+                    SandboxStatus::Suspended | SandboxStatus::ResumeFailed => return Err(SandboxSuspended::Suspended.into()),
+                    SandboxStatus::Suspending => return Err(SandboxSuspended::Suspending.into()),
                     SandboxStatus::Pending | SandboxStatus::Snapshotting | SandboxStatus::Unknown => {}
                 }
                 if let Some(reason) = info.pending_reason { progress.step(super::shell::shown(&reason)).await; }
@@ -597,7 +638,7 @@ impl Tensorlake {
             .await
         {
             Ok(Ok(info)) => Ok(environment_status(sandbox, info.status, info.error_details)),
-            Ok(Err(TensorlakeError::NotFound { .. })) => Ok(missing(sandbox)),
+            Ok(Err(TensorlakeError::NotFound { .. })) => Ok(not_found(sandbox)),
             Ok(Err(error)) => Err(unanswered(error.to_string())),
             Err(_) => Err(unanswered(format!(
                 "Tensorlake did not answer within {} seconds",

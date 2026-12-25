@@ -3671,7 +3671,7 @@ async fn rerun_does_not_build_while_a_sandbox_is_unsettled_or_recorded_gone() {
         assert_eq!(view.steps[0].status, StepStatus::Skipped);
         let skip = view.steps[0].message.as_deref().unwrap();
         if recorded {
-            assert!(skip.contains("recorded sandbox"), "{skip}");
+            assert!(skip.contains("sandbox was already created"), "{skip}");
             assert!(!skip.contains("already exists"), "{skip}");
         } else {
             assert!(skip.contains("may still be starting"), "{skip}");
@@ -3838,6 +3838,67 @@ async fn an_unfinished_setup_stays_marked_across_a_restart() {
             "{failing}, after the restart"
         );
     }
+}
+
+/// Every other failed first setup keeps the host's connection held, and a held
+/// connection asks for no status either. If a rerun that found the sandbox
+/// suspending kept it too, Hosts would go on offering setup, which fails the
+/// same way each time, and no Resume until Farhelm restarts (R-W601X).
+///
+/// Specified: a first setup fails for another reason, and the sandbox starts
+/// suspending unnoticed. A rerun then fails and the host shows Suspending, then
+/// Suspended, then, once the sandbox runs, that setup has to be run again. That
+/// rerun completes. Until then the host stays marked as unfinished and is never
+/// connected.
+#[farhelm_testtrace::test]
+async fn a_rerun_that_finds_the_sandbox_suspending_lets_hosts_follow_it() {
+    let mut f = fixture(false).await;
+    f.bind_session_launch().await;
+    let host = f.legacy_host().await;
+    // Replaced whole, because the host's status checks read the file meanwhile.
+    let becomes = |status: &str| {
+        let mut model = f.model();
+        model.sandboxes.last_mut().unwrap().status = status.into();
+        let state = f.root.path().join("api/state.json");
+        let next = state.with_extension("next");
+        std::fs::write(&next, serde_json::to_vec(&model).unwrap()).unwrap();
+        std::fs::rename(next, state).unwrap();
+    };
+    let manager = &f.harness.manager;
+    let shows = async |expected: fn(&HostState) -> bool| {
+        manager.retry_now(host).await.unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(15),
+            manager.wait_for_state(host, expected),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("still {:?}", manager.state(host)))
+        .unwrap()
+    };
+    // The failure keeps the connection held. Otherwise the host would notice the
+    // suspension by itself, and the rerun would be refused before it starts.
+    f.backend_config(serde_json::json!({"default": {"fail_action": "check-supervisor-state"}}));
+    f.rerun(host).await;
+    assert_eq!(f.finish(host).await.status, RunStatus::Failed);
+    f.backend_config(serde_json::json!({}));
+    becomes("suspending");
+    f.rerun(host).await;
+    assert_eq!(f.finish(host).await.status, RunStatus::Failed);
+    shows(|state| matches!(state, HostState::EnvironmentChanging { .. })).await;
+    becomes("suspended");
+    shows(|state| matches!(state, HostState::Suspended { .. })).await;
+    becomes("running");
+    let state = shows(|state| matches!(state, HostState::Unreachable { .. })).await;
+    assert!(
+        matches!(&state, HostState::Unreachable { last_error, .. } if last_error.contains("Run setup again")),
+        "{state:?}"
+    );
+
+    assert!(listed_as_unfinished(&f, host).await);
+    assert_eq!(f.harness.fleet.dials(host), 0);
+    f.rerun(host).await;
+    assert_eq!(f.finish(host).await.status, RunStatus::Completed);
+    assert!(!listed_as_unfinished(&f, host).await);
 }
 
 /// Failure after create must preserve the row and sandbox id, so Delete

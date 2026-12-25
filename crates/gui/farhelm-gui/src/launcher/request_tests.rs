@@ -167,6 +167,39 @@ fn a_resumable_environment_allows_the_press_before_it_can_create() {
     );
 }
 
+/// R-6J06Y: a suspended sandbox whose setup never finished can be resumed in Hosts, but not by a launch. The Resume would
+/// start charges, and the connection the launch then waits for could not come before setup is run again.
+///
+/// Specified: such a host is refused in the words for a host that isn't connected. With a repository chosen, the
+/// draft can still wake it as far as Folder is concerned, which then says that the host was never verified.
+#[test]
+fn an_unfinished_sandbox_is_not_woken_by_a_launch() {
+    let mut view = crate::hosts::tests::made_from(2, "gpubox", "rust-dev", false);
+    view.state = HostStateView::Suspended {
+        observed_at: 1,
+        suspended_by_farhelm_at: None,
+        suspend_cause: farhelm_proto::SuspendCause::Unknown,
+        resume_failed: None,
+    };
+    view.identity = None;
+    let mut draft = draft();
+    draft.host = Some(2);
+    draft.choose_harness(LaunchHarness::Codex, None, None);
+    draft.choose_permissions(Some(LaunchPermission::Guarded));
+    assert_eq!(
+        draft.host_refusal(std::slice::from_ref(&view)),
+        None,
+        "the premise: the same sandbox is woken once its setup finished"
+    );
+    view.environment.as_mut().unwrap().setup_unfinished = true;
+    let hosts = [view];
+    assert_eq!(
+        draft.refusal(target(&hosts, None), None).as_deref(),
+        Some("Choose a connected host before launching")
+    );
+    assert!(draft.can_wake(&hosts[0]));
+}
+
 /// A folder that is still New's default for an installation the host row no longer names waits, as a pending default
 /// does, even before the launcher decides it again while drawing; a folder the user took from that installation's
 /// history is refused instead. Why: in the frame between the registry's push and the next draw, a press must not send

@@ -74,7 +74,9 @@ pub(crate) mod activity;
 
 use crate::client::{SessionListing, SupervisorClient, SupervisorError, SupervisorTransportError};
 use crate::diagnostic::CommandFailure;
-use crate::environment::{ConnectedResources, EnvironmentStatus, Providers, StatusUnanswered};
+use crate::environment::{
+    ConnectedResources, EnvironmentBinding, EnvironmentStatus, Providers, StatusUnanswered,
+};
 use crate::session_cache::{creation_order, eviction_victim, merge_cached_session};
 use crate::store::{
     DialedAs, FirstContactOutcome, HelmStore, HostId, HostKind, HostRow, HostStoreError, SessionKey,
@@ -4443,6 +4445,7 @@ fn environment_gate(
         Ok(
             EnvironmentStatus::Changing(reason)
             | EnvironmentStatus::Missing(reason)
+            | EnvironmentStatus::NotFound(reason)
             | EnvironmentStatus::Unknown(reason),
         ) => EnvironmentGate::Refuse(reason),
         Err(StatusUnanswered(reason, _)) => match when_unanswered {
@@ -4451,6 +4454,34 @@ fn environment_gate(
             },
             WhenStatusUnanswered::RetryLater => EnvironmentGate::Refuse(reason),
         },
+    }
+}
+
+/// The attempt's end on an environment whose setup has not recorded where
+/// Farhelm is installed: no dial, and the remedy is to run setup again.
+fn setup_refusal(binding: &EnvironmentBinding) -> AttemptOutcome {
+    let refusal = binding.handle.initial_setup_refusal();
+    AttemptOutcome::Failed {
+        diagnostic: Some(CommandFailure::reason("Preparing the host", false, refusal).into_view()),
+        cause: UnreachableCause::TransportFailure,
+        error: refusal.into(),
+    }
+}
+
+/// The attempt's end when the provider's answer rules out a dial. The answer
+/// doesn't say whether the provider ran SSH to get it. Only a failed `command`
+/// can supply that evidence.
+fn status_refusal(error: String, command: Option<CommandFailure>) -> AttemptOutcome {
+    AttemptOutcome::Failed {
+        cause: UnreachableCause::TransportFailure,
+        diagnostic: Some(command.map_or_else(
+            || ConnectionFailure {
+                sign_in: None,
+                detail: format!("Checking host status · {}", peer_text(&error)),
+            },
+            CommandFailure::into_view,
+        )),
+        error,
     }
 }
 
@@ -5911,19 +5942,16 @@ impl HostActor {
         // initial setup's copied-state check may authorize this row's first
         // dial, by durably recording both install coordinates. The explicit
         // provisioning hold alone cannot survive a manager restart.
-        if row.remote_farhelm.is_none() || row.remote_state_dir.is_none() {
-            return AttemptOutcome::Failed {
-                diagnostic: Some(
-                    CommandFailure::reason(
-                        "Preparing the host",
-                        false,
-                        binding.handle.initial_setup_refusal(),
-                    )
-                    .into_view(),
-                ),
-                cause: UnreachableCause::TransportFailure,
-                error: binding.handle.initial_setup_refusal().into(),
-            };
+        //
+        // The status may be asked before that, so that a sandbox suspended in
+        // the meantime offers Resume. Without a record of our own create, the
+        // name could belong to somebody else's sandbox, so nothing is asked.
+        let installed = row.remote_farhelm.is_some() && row.remote_state_dir.is_some();
+        if !installed
+            && !(binding.provider().checks_status_before_installation()
+                && binding.handle.has_created_or_pending_resource())
+        {
+            return setup_refusal(&binding);
         }
         progress.checking_status = true;
         let observed = match self.providers.get(binding.provider()) {
@@ -5937,6 +5965,9 @@ impl HostActor {
             Err(reason) => Err(reason),
         };
         progress.checking_status = false;
+        if !installed {
+            return self.unfinished_outcome(progress.incarnation, &binding, observed);
+        }
         self.record_environment_status(progress.incarnation, observed.as_ref().ok());
         let command = observed
             .as_ref()
@@ -5994,20 +6025,50 @@ impl HostActor {
                 resume_failed: resume_failed.map(|details| peer_text(&details)),
             },
             EnvironmentGate::Stopped => AttemptOutcome::Stopped,
-            EnvironmentGate::Refuse(error) => AttemptOutcome::Failed {
-                cause: UnreachableCause::TransportFailure,
-                // Missing, Changing and Unknown are answers. A status
-                // answer doesn't say whether the provider ran SSH to get
-                // it. Only the failed command can supply that evidence.
-                diagnostic: Some(command.map_or_else(
-                    || ConnectionFailure {
-                        sign_in: None,
-                        detail: format!("Checking host status · {}", peer_text(&error)),
-                    },
-                    CommandFailure::into_view,
-                )),
-                error,
+            EnvironmentGate::Refuse(error) => status_refusal(error, command),
+        }
+    }
+
+    /// What a status answer means before setup recorded where Farhelm is
+    /// installed. No answer leads to a dial, because the copied-state check has
+    /// not passed (R-W601X). Two things are worth showing: a suspension, so that
+    /// Hosts offers Resume, and a saved machine that is gone, which setup cannot
+    /// continue on. Everything else ends in the advice to run setup again.
+    fn unfinished_outcome(
+        &self,
+        incarnation: u64,
+        binding: &EnvironmentBinding,
+        observed: Result<EnvironmentStatus, StatusUnanswered>,
+    ) -> AttemptOutcome {
+        let saved = binding.handle.has_saved_resource();
+        // Not finding an outstanding create doesn't settle what became of it
+        // (R-689P5). Recording no answer keeps the host counted as possibly
+        // billing, and still retires an older one.
+        let settled = saved || !matches!(observed, Ok(EnvironmentStatus::NotFound(_)));
+        self.record_environment_status(incarnation, observed.as_ref().ok().filter(|_| settled));
+        match observed {
+            Ok(EnvironmentStatus::Suspending) => AttemptOutcome::Suspending,
+            Ok(EnvironmentStatus::Suspended { resume_failed }) => AttemptOutcome::Suspended {
+                resume_failed: resume_failed.map(|details| peer_text(&details)),
             },
+            Ok(EnvironmentStatus::Missing(reason) | EnvironmentStatus::NotFound(reason))
+                if saved =>
+            {
+                status_refusal(reason, None)
+            }
+            Ok(EnvironmentStatus::Running) => {
+                // An older suspension's time and cause end here too.
+                self.record_running();
+                setup_refusal(binding)
+            }
+            Ok(
+                EnvironmentStatus::Stopped
+                | EnvironmentStatus::Changing(_)
+                | EnvironmentStatus::Missing(_)
+                | EnvironmentStatus::NotFound(_)
+                | EnvironmentStatus::Unknown(_),
+            )
+            | Err(_) => setup_refusal(binding),
         }
     }
 
@@ -17655,6 +17716,27 @@ mod tests {
         sandboxes: Arc<ScriptedEnvironments>,
         script: Script,
     ) -> (Fixture, HostId) {
+        // These status-gate fixtures represent hosts whose initial setup
+        // already admitted their supervisor. An unadmitted one has a separate
+        // durable dial gate.
+        sandbox_fixture_with(sandboxes, script, Some("sbx-1"), async |store, host| {
+            store
+                .admit_tensorlake_install(host, "/fixture/farhelm", "/fixture/state")
+                .await
+                .expect("record admitted install coordinates");
+        })
+        .await
+    }
+
+    /// [`sandbox_fixture`] with a stored row of the test's choosing: the
+    /// recorded sandbox ID, and whatever `prepare` writes before the actor
+    /// first reads the row.
+    async fn sandbox_fixture_with(
+        sandboxes: Arc<ScriptedEnvironments>,
+        script: Script,
+        sandbox_id: Option<&str>,
+        prepare: impl AsyncFnOnce(&HelmStore, HostId),
+    ) -> (Fixture, HostId) {
         let dir = tempfile::tempdir().expect("tempdir");
         let store = HelmStore::open(&dir.path().join("helm.db"))
             .await
@@ -17672,17 +17754,11 @@ mod tests {
             "gpu dev",
             "farhelm-host-k7q2-gpu-dev-m3x9",
             "gpu-dev",
-            Some("sbx-1"),
+            sandbox_id,
         )
         .await;
         transport.set_script(host, script);
-        // These status-gate fixtures represent hosts whose initial setup
-        // already admitted their supervisor; unadmitted images have a
-        // separate durable dial gate before any API status check.
-        store
-            .admit_tensorlake_install(host, "/fixture/farhelm", "/fixture/state")
-            .await
-            .expect("record admitted install coordinates");
+        prepare(&store, host).await;
         let manager = ConnectionManager::unstarted_with(
             store.clone(),
             Arc::clone(&transport) as Arc<dyn HostTransport>,
@@ -17738,11 +17814,13 @@ mod tests {
             for status in [
                 EnvironmentStatus::Changing("still starting".into()),
                 EnvironmentStatus::Missing("delete this host".into()),
+                EnvironmentStatus::NotFound("delete this host too".into()),
                 EnvironmentStatus::Unknown("unknown answer".into()),
             ] {
                 let expected = match &status {
                     EnvironmentStatus::Changing(reason)
                     | EnvironmentStatus::Missing(reason)
+                    | EnvironmentStatus::NotFound(reason)
                     | EnvironmentStatus::Unknown(reason) => reason.clone(),
                     other => panic!("fixture contains a dialable status: {other:?}"),
                 };
@@ -17803,8 +17881,11 @@ mod tests {
 
     /// Start with the place disconnected so the test controls when the first
     /// automatic start becomes possible. Both actors use real registry rows.
+    /// `installed` says whether setup recorded where Farhelm is in the
+    /// container.
     async fn stopped_container_fixture(
         source: Arc<ScriptedEnvironments>,
+        installed: bool,
     ) -> (Fixture, HostId, HostId) {
         let directory = tempfile::tempdir().unwrap();
         let store = HelmStore::open(&directory.path().join("helm.db"))
@@ -17836,16 +17917,18 @@ mod tests {
             .into_iter()
             .find(|row| row.id == host)
             .unwrap();
-        assert!(
-            store
-                .admit_podman_install(
-                    crate::store::PodmanInstallGuard::of(&row).unwrap(),
-                    "/fixture/farhelm",
-                    "/fixture/state"
-                )
-                .await
-                .unwrap()
-        );
+        if installed {
+            assert!(
+                store
+                    .admit_podman_install(
+                        crate::store::PodmanInstallGuard::of(&row).unwrap(),
+                        "/fixture/farhelm",
+                        "/fixture/state"
+                    )
+                    .await
+                    .unwrap()
+            );
+        }
         let transport = ScriptedTransport::new();
         for target in [local_id(&store).await, place, host] {
             transport.set_script(
@@ -17877,6 +17960,34 @@ mod tests {
         )
     }
 
+    /// Why: a stopped container is started by itself once its place connects,
+    /// which has to stay limited to containers that were set up. Checking an
+    /// unfinished one, as for a sandbox, would start it at every startup
+    /// although nothing in it can connect (R-S1AE1).
+    ///
+    /// Spec: with the place connected, a container without install locations is
+    /// neither checked, started nor dialed, and its host is Unreachable.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn an_unfinished_container_is_neither_checked_nor_started() {
+        let source = ScriptedEnvironments::new(Ok(EnvironmentStatus::Stopped));
+        let (fixture, place, host) = stopped_container_fixture(source.clone(), false).await;
+        let manager = &fixture.manager;
+        fixture
+            .transport
+            .edit(place, |script| script.reachable = true);
+        assert!(manager.retry_now(place).await.unwrap());
+        manager
+            .wait_for_state(place, HostState::is_connected)
+            .await
+            .unwrap();
+        assert!(manager.retry_now(host).await.unwrap());
+        let refusal = unreachable_error(manager, host).await;
+        assert!(refusal.contains("hasn't finished"), "{refusal}");
+        assert!(source.checks().is_empty());
+        assert_eq!(*source.starts.borrow(), 0);
+        assert!(fixture.transport.attempts(host).is_empty());
+    }
+
     /// A stopped container cannot start until its ordinary place actor is
     /// actually connected. Registry presence and repeated provider observations
     /// cannot stand in for that connection. Once the place connects, the same
@@ -17886,7 +17997,7 @@ mod tests {
     #[farhelm_testtrace::test(start_paused = true)]
     async fn stopped_container_waits_for_its_place_connection_before_starting() {
         let source = ScriptedEnvironments::new(Ok(EnvironmentStatus::Stopped));
-        let (fixture, place, host) = stopped_container_fixture(source.clone()).await;
+        let (fixture, place, host) = stopped_container_fixture(source.clone(), true).await;
         let manager = fixture.manager;
         manager
             .wait_for_state(place, |state| {
@@ -17963,7 +18074,7 @@ mod tests {
     #[farhelm_testtrace::test(start_paused = true)]
     async fn stopped_autostart_is_owned_once_and_retains_failure_across_unanswered_reads() {
         let source = ScriptedEnvironments::new(Ok(EnvironmentStatus::Stopped));
-        let (fixture, place, host) = stopped_container_fixture(source.clone()).await;
+        let (fixture, place, host) = stopped_container_fixture(source.clone(), true).await;
         fixture.transport.set_script(place, Script::default());
         fixture.manager.retry_now(place).await.unwrap();
         fixture
@@ -18393,6 +18504,195 @@ mod tests {
         assert_eq!(fixture.transport.releases(host), 1);
     }
 
+    /// The error of a host that is Unreachable, for the refusals below.
+    async fn unreachable_error(manager: &ConnectionManager, host: HostId) -> String {
+        let state = manager
+            .wait_for_state(host, |state| matches!(state, HostState::Unreachable { .. }))
+            .await
+            .expect("actor is running");
+        let HostState::Unreachable { last_error, .. } = state else {
+            unreachable!()
+        };
+        last_error
+    }
+
+    /// Why: a sandbox suspended before its setup finished used to say only
+    /// "run setup again", and that rerun then failed because of the
+    /// suspension. Its host has to show Suspended, which is what offers Resume.
+    /// Its supervisor may still be a copy from the image, so nothing may dial
+    /// it, whatever Tensorlake answers (R-W601X).
+    ///
+    /// Spec: for a host with a saved sandbox and no install locations, as a
+    /// restarted helm finds it, Suspending and then Suspended show as on any
+    /// sandbox. Once it runs, the host says to run setup again. The suspension
+    /// the user asked for ends there: a later one shows neither its time nor
+    /// its cause. No step dials.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn an_unfinished_sandbox_shows_its_suspension_and_is_never_dialed() {
+        use crate::tensorlake::api::SandboxStatus;
+        let asked_for = crate::store::EnvironmentSuspension {
+            at: 10,
+            cause: farhelm_proto::SuspendCause::User,
+        };
+        let sandboxes = ScriptedEnvironments::new(sandbox_status(SandboxStatus::Suspending));
+        let (fixture, host) = sandbox_fixture_with(
+            Arc::clone(&sandboxes),
+            Script::default(),
+            Some("sbx-1"),
+            async |store, host| {
+                store
+                    .set_environment_suspension(host, Some(asked_for))
+                    .await
+                    .unwrap();
+            },
+        )
+        .await;
+        let manager = &fixture.manager;
+        manager
+            .wait_for_state(host, |state| {
+                matches!(state, HostState::EnvironmentChanging { .. })
+            })
+            .await
+            .unwrap();
+        sandboxes.answer(sandbox_status(SandboxStatus::Suspended));
+        let first = manager
+            .wait_for_state(host, |state| matches!(state, HostState::Suspended { .. }))
+            .await
+            .unwrap();
+        assert!(
+            matches!(first, HostState::Suspended { suspension: Some(shown), .. } if shown == asked_for),
+            "the premise: the user's own suspension is shown: {first:?}"
+        );
+
+        sandboxes.answer(sandbox_status(SandboxStatus::Running));
+        assert!(manager.retry_now(host).await.unwrap());
+        let refusal = unreachable_error(manager, host).await;
+        assert!(refusal.contains("Run setup again"), "{refusal}");
+        assert_eq!(
+            status_receiver(manager, host).borrow().environment_status,
+            Some(EnvironmentStatus::Running)
+        );
+
+        sandboxes.answer(sandbox_status(SandboxStatus::Suspended));
+        assert!(manager.retry_now(host).await.unwrap());
+        let later = manager
+            .wait_for_state(host, |state| matches!(state, HostState::Suspended { .. }))
+            .await
+            .unwrap();
+        assert!(
+            matches!(
+                later,
+                HostState::Suspended {
+                    suspension: None,
+                    ..
+                }
+            ),
+            "seen running in between: {later:?}"
+        );
+        assert!(fixture.transport.attempts(host).is_empty(), "never dialed");
+    }
+
+    /// Why: what the helm may ask, and what an answer proves, depends on what
+    /// it recorded about the sandbox. Without any record, the sandbox's name
+    /// could belong to somebody else's (R-37D2V). A create that is not found
+    /// may still appear and bill (R-689P5). A saved sandbox that is gone cannot
+    /// be set up any more, so advice to run setup again would lead nowhere
+    /// (R-BPR6W).
+    ///
+    /// Spec: with no install locations, a host with no recorded create is not
+    /// checked at all. An outstanding create that is not found, and no answer,
+    /// leave no observation, not even the Running seen before. All three say to
+    /// run setup again. A saved sandbox that is gone says to delete the host. A
+    /// Running or a failed status never leads to a dial.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn an_unfinished_sandbox_is_asked_about_only_with_a_record_of_it() {
+        let not_found = || {
+            Ok(crate::tensorlake::hosts::not_found(
+                "farhelm-host-k7q2-gpu-dev-m3x9",
+            ))
+        };
+        let unanswered = || Err(StatusUnanswered("could not ask".into(), None));
+        for (case, saved, pending, last, advice, observed) in [
+            (
+                "no create",
+                None,
+                false,
+                not_found(),
+                "Run setup again",
+                None,
+            ),
+            (
+                "an outstanding create",
+                None,
+                true,
+                not_found(),
+                "Run setup again",
+                None,
+            ),
+            (
+                "no answer",
+                Some("sbx-1"),
+                false,
+                unanswered(),
+                "Run setup again",
+                None,
+            ),
+            (
+                "a saved sandbox",
+                Some("sbx-1"),
+                false,
+                not_found(),
+                "Delete this host",
+                not_found().ok(),
+            ),
+        ] {
+            let sandboxes = ScriptedEnvironments::new(Ok(EnvironmentStatus::Running));
+            let (fixture, host) = sandbox_fixture_with(
+                Arc::clone(&sandboxes),
+                Script::default(),
+                saved,
+                async |store, host| {
+                    if pending {
+                        assert!(
+                            store
+                                .set_tensorlake_pending_create(host, Some(1))
+                                .await
+                                .unwrap()
+                        );
+                    }
+                },
+            )
+            .await;
+            let manager = &fixture.manager;
+            let refusal = unreachable_error(manager, host).await;
+            assert!(refusal.contains("Run setup again"), "{case}: {refusal}");
+            let recorded = saved.is_some() || pending;
+            assert_eq!(
+                status_receiver(manager, host).borrow().environment_status,
+                recorded.then_some(EnvironmentStatus::Running),
+                "{case}"
+            );
+
+            let checks = sandboxes.checks().len();
+            assert_eq!(checks > 0, recorded, "{case}");
+            sandboxes.answer(last);
+            assert!(manager.retry_now(host).await.unwrap());
+            if recorded {
+                // The second check starts only once the first one's result
+                // has been published.
+                sandboxes.wait_for_checks(checks + 2).await;
+            }
+            let refusal = unreachable_error(manager, host).await;
+            assert!(refusal.contains(advice), "{case}: {refusal}");
+            assert_eq!(
+                status_receiver(manager, host).borrow().environment_status,
+                observed,
+                "{case}"
+            );
+            assert!(fixture.transport.attempts(host).is_empty(), "{case}");
+        }
+    }
+
     /// Why: a connected Tensorlake host must cost no API traffic, and a
     /// running sandbox must connect exactly as any ssh host does.
     ///
@@ -18632,7 +18932,7 @@ mod tests {
     /// about the transport the provider used to obtain it.
     #[farhelm_testtrace::test(start_paused = true)]
     async fn a_deleted_sandbox_is_unreachable_with_the_remedy() {
-        let sandboxes = ScriptedEnvironments::new(Ok(crate::tensorlake::hosts::missing(
+        let sandboxes = ScriptedEnvironments::new(Ok(crate::tensorlake::hosts::not_found(
             "farhelm-host-k7q2-x-m3x9",
         )));
         let (fixture, host) = sandbox_fixture(Arc::clone(&sandboxes), Script::default()).await;
@@ -18649,7 +18949,7 @@ mod tests {
         let status = published.borrow();
         assert!(matches!(
             status.environment_status,
-            Some(EnvironmentStatus::Missing(_))
+            Some(EnvironmentStatus::NotFound(_))
         ));
         let detail = &status.connection_failure.as_ref().unwrap().detail;
         assert!(detail.contains("Checking host status"));
