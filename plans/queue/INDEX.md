@@ -23,7 +23,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `approval-cards-tell-everything.md` — Make approval cards name the checkout, the fresh start and any refusal, and keep the keyboard on a request you open. (after `approvals-show-hidden-text.md`, `card-presses-hit-their-target.md`)
 - [pending] `bulk-actions-cover-what-you-see.md` — Make actions on several sessions cover every session you confirmed, and say so when one is skipped or refused. (after `always-ask-before-hidden-loss.md`)
 - [in-flight ecb1e1] `deletes-finish-or-say-why.md` — Let a confirmed Delete finish past hung tabs and sandbox launches, and report late failures and everything left behind.
-- [pending] `sandbox-setup-recovers.md` — Let an interrupted Tensorlake sandbox setup be run again after a restart, with messages and questions that are true.
+- [in-flight 9625bd] `sandbox-setup-recovers.md` — Let an interrupted Tensorlake sandbox setup be run again after a restart, with messages and questions that are true.
 - [pending] `replaced-key-keeps-sandboxes.md` — Keep track of every cloud sandbox through API key changes and failed checks, and correct advice that can't work. (after `deletes-spare-what-you-use.md`, `sandbox-setup-recovers.md`)
 - [pending] `containers-leave-nothing-behind.md` — Let users forget a container host that is gone or give it a new address, and fix wrong or missing container and image messages.
 - [pending] `host-updates-land-safely.md` — Keep host updates from downgrading a stopped host, undoing a failed uninstall or reporting a success that didn't happen.
