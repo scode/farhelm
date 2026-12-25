@@ -268,6 +268,9 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   maintainer decided on 2026-12-24 that a message is tied to what it is about and goes away with it; source: triage of
   `between-turns-call-runs-after-agent-end` and `tool-between-turns-stays-running-after-exit`, plan
   direct-approvals-show-the-action.
+- 2026-12-24 (R-NKEZ1): a container place carries a typed fact for a recipe changed since its image was built, so the
+  app can warn as it does for a snapshot. The maintainer's decision is in the root history (R-1Q83D); source: triage
+  outcome `container-recipe-ready-after-edit.md`.
 
 retired: R-8R7K7
 

@@ -596,6 +596,71 @@ fn account_actions_follow_the_pushed_place(cx: &mut TestAppContext) {
     assert_eq!(sent(&mut helm), []);
 }
 
+/// A recipe edited after a host's image was built stays ready there, because
+/// launches keep using that image, so the line has to say that the edit is not
+/// in it. Specified: the line adds "Changed since this image was built; rebuild
+/// to apply" after a ready image's date, an old image's text and a failed
+/// rebuild's. At an unavailable host and while a rebuild runs, where Rebuild is
+/// disabled, it states the change without the advice. An unchanged recipe's
+/// line says nothing about it, which the other line tests cover.
+#[gpui::test]
+fn a_host_line_says_when_the_recipe_changed_since_its_image_was_built(cx: &mut TestAppContext) {
+    const LINE: &str = "recipe-rust-dev-place-7";
+    let changed = |mut fields: Value| {
+        fields["details"] = json!({ "provider": "podman", "changed_since_built": true });
+        place("rust-dev", Some(7), fields)
+    };
+    let (mut helm, cx) = show_recipes_with_places(
+        cx,
+        vec![entry("rust-dev", idle(), Value::Null)],
+        vec![changed(json!({ "ready": true }))],
+    );
+    assert_eq!(
+        label_of(cx, LINE).as_deref(),
+        Some("build-box · Ready · Changed since this image was built; rebuild to apply")
+    );
+    cx.update(|_, cx| local_time::pin(0, cx));
+    for (fields, line, rebuild) in [
+        (
+            json!({ "ready": true, "prepared_at": 1_700_000_000 }),
+            "build-box · Ready · Prepared 2023-11-14 22:13:20 · Changed since this image was \
+             built; rebuild to apply",
+            true,
+        ),
+        (
+            json!({ "reason": "Preparation is more than 24 hours old. It runs again at next launch" }),
+            "build-box · Preparation is more than 24 hours old. It runs again at next launch · \
+             Changed since this image was built; rebuild to apply",
+            true,
+        ),
+        (
+            json!({
+                "ready": true,
+                "reason": "Rebuild failed: no such package. New sessions use the previous image."
+            }),
+            "build-box · Rebuild failed: no such package. New sessions use the previous image. · \
+             Changed since this image was built; rebuild to apply",
+            true,
+        ),
+        (
+            json!({ "ready": true, "unavailable_reason": "Podman is not installed" }),
+            "build-box · Podman is not installed · Changed since this image was built",
+            false,
+        ),
+        (
+            json!({ "ready": true, "building": true, "step": "installing packages" }),
+            "build-box · Preparing… · installing packages · Changed since this image was built",
+            false,
+        ),
+    ] {
+        push_places(&mut helm, vec![changed(fields)]);
+        settle(cx);
+        assert_eq!(label_of(cx, LINE).as_deref(), Some(line));
+        assert_eq!(available(cx, "recipe-rebuild-rust-dev-7"), Some(rebuild));
+    }
+    assert_eq!(sent(&mut helm), []);
+}
+
 /// A previous build failure stays on the line, and the place's current
 /// refusal stands beside it: a user who reads only the failure would try to
 /// fix the build, although nothing can run on that host. The refusal also

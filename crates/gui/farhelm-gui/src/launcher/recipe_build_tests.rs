@@ -40,7 +40,7 @@ pub(crate) fn unbuilt_place(name: &str, build: BuildView) -> KeyedEntry {
             details.snapshot = None;
             details.build = build;
         }
-        RecipePlaceDetails::Podman => panic!("the fixture is the account's row"),
+        RecipePlaceDetails::Podman { .. } => panic!("the fixture is the account's row"),
     }
     entry.value = serde_json::to_value(place).unwrap();
     entry

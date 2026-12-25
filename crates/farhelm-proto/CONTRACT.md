@@ -224,7 +224,8 @@ supervisor use the protocol; they live here because both ends must agree on them
 - R-FDPRD: `RecipeBase` is tagged by `kind`: `tensorlake_ubuntu`, `image` (with `image`), `snapshot` (with
   `snapshot_id`), plus a container-image reference with login user.
 - R-NKEZ1: Save and view payloads carry `base` separately from `packages`; the snapshot view records the base and
-  packages actually built so staleness compares both.
+  packages actually built so staleness compares both. A container place carries a typed fact that its image's base or
+  packages differ from the recipe's, set only while the recipe's base can run in containers.
 - R-XD598: A recorded built snapshot without a `base` reads as Tensorlake Ubuntu.
 - R-VF8M8: The recipe API refuses the old `source` payload shape.
 - R-T1DS6: Recipe request decoding rejects the old `claude.token` / `codex.token` fields and the removed
@@ -789,9 +790,12 @@ test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::container_base_valida
 ### R-NKEZ1: Base and packages in payloads
 
 Beyond R-1Q83D (the row warns when the base or packages changed since the build): staleness is the row's "definition
-differs" warning.
+differs" warning. The container fact compares the recipe with what the host's image recorded when it was built; package
+order alone is no difference.
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-helm/src/environment/podman/tests.rs::a_place_says_when_its_recipe_changed_since_the_image_was_built,
+review
 
 ### R-XD598: Snapshots built before bases
 

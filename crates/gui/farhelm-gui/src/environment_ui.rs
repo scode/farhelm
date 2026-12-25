@@ -635,12 +635,36 @@ impl ProviderUi {
             farhelm_proto::RecipePlaceDetails::Tensorlake(details) => {
                 RecipePlaceUi::Snapshots(details)
             }
-            farhelm_proto::RecipePlaceDetails::Podman => RecipePlaceUi::Image(RecipePlaceWords {
-                building: "Preparing…",
-                ready: "Ready",
-                not_built: "Not built; builds on first launch",
-                cleanup_pending: "Previous image cleanup is unfinished",
-                rebuild_help: "Rebuild this recipe on this host. Existing containers keep their files.",
+            farhelm_proto::RecipePlaceDetails::Podman { .. } => {
+                RecipePlaceUi::Image(RecipePlaceWords {
+                    building: "Preparing…",
+                    ready: "Ready",
+                    not_built: "Not built; builds on first launch",
+                    cleanup_pending: "Previous image cleanup is unfinished",
+                    rebuild_help: "Rebuild this recipe on this host. Existing containers keep their files.",
+                })
+            }
+        }
+    }
+
+    /// What a host's line and the launcher say when the recipe was edited after the host's image was built, or `None`
+    /// when it was not. Launches keep using that image, so without this an edit looks applied when it is not.
+    ///
+    /// `can_rebuild` is whether the user could press Rebuild now. Where the place is unavailable or already working on
+    /// the recipe, the words state the fact and leave out the advice. A snapshot's own lines name the base and the
+    /// packages separately, so the account has nothing to say here.
+    pub(crate) fn recipe_change(
+        details: &farhelm_proto::RecipePlaceDetails,
+        can_rebuild: bool,
+    ) -> Option<&'static str> {
+        match details {
+            farhelm_proto::RecipePlaceDetails::Tensorlake(_) => None,
+            farhelm_proto::RecipePlaceDetails::Podman {
+                changed_since_built,
+            } => changed_since_built.then_some(if can_rebuild {
+                "Changed since this image was built; rebuild to apply"
+            } else {
+                "Changed since this image was built"
             }),
         }
     }

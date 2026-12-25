@@ -68669,3 +68669,27 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   lines, tests included.
 - Execution: Fixed as decided. Change `kuvpwxtq`, bookmark `plan/containers-leave-nothing-behind/04-unavailable-place-says-why`,
   [#6237](https://github.com/scode/farhelm/pull/6237/changes).
+
+## container-recipe-ready-after-edit.md
+
+- Outcome: `fix spec+code`
+- Assessment: You change a container recipe's base image or packages and save. Farhelm still says the recipe is ready on
+  that host, and new containers keep starting from the old image without the new packages until you rebuild. Sandbox
+  recipes warn about exactly this; container recipes do not. Confirmed. Checked on main (`230cbcdb1`) by reading the
+  code, not reproduced. crates/farhelm-helm/src/environment/build.rs, place_view's Podman arm (about :552-625), derives
+  staleness only from prepared_stale_reason (age, version, source image) and never compares base or packages. The image
+  does record both (environment/podman/build.rs:314-321), and fresh_image (:735-767) reuses the old pair. The app then
+  shows ready in crates/gui/farhelm-gui/src/settings/recipes/places.rs:310-350 and 'Ready on <host>' in
+  launcher/view/placement.rs:254-294. The Tensorlake warning is in settings/recipes.rs:351 and :362. Partial mitigation:
+  the editor help (environment_ui.rs:1798) says base and package changes take effect on the next build. Not verified:
+  Read in source; not seen in a running app. Bucket: `other`. More serious than `other`: arguable `high`, since it
+  follows an ordinary edit and nothing at launch shows it.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix spec+code`. Rules to change: R-1Q83D, R-NKEZ1.
+- Completion criteria: Compare each host image's recorded base and packages with the recipe, send that as a typed fact,
+  and show 'changed since this image was built; rebuild to apply' on the host line and in the launcher. Alternative:
+  state in the spec that containers give no warning. About 110 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `sqvyrpkk`, bookmark `plan/containers-leave-nothing-behind/05-changed-since-built`,
+  [#6238](https://github.com/scode/farhelm/pull/6238/changes).

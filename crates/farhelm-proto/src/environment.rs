@@ -415,12 +415,23 @@ pub struct TensorlakeRecipeDetails {
 }
 
 /// The account has two separate jobs. Podman's one job and image ages fit
-/// the shared fields, so a host row needs no snapshot payload.
+/// the shared fields, so a host row needs no snapshot payload, only what those
+/// fields cannot say.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "provider", rename_all = "snake_case")]
 pub enum RecipePlaceDetails {
     Tensorlake(Box<TensorlakeRecipeDetails>),
-    Podman,
+    Podman {
+        /// The recipe's base or packages differ from what this host's image
+        /// was built with, and a rebuild there would apply them. The image
+        /// stays usable: new containers keep starting from it.
+        ///
+        /// False without an image, and while the recipe's base cannot run in
+        /// containers, since no rebuild could apply the change then. The order
+        /// of the packages is no difference.
+        #[serde(default)]
+        changed_since_built: bool,
+    },
 }
 
 /// Readiness projected from recorded per-place state and the shared build registry.
