@@ -9,7 +9,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `host-commands-do-not-wait.md` — Keep one slow host, browser, upload or oversized request from holding up or breaking other actions.
 - [in-flight 801cf8] `launcher-lists-stay-steady.md` — Keep clicks, Enter and highlights in the launcher's side column and the switcher on the row you chose, and explain refused rows. (after `launch-answers-tell-the-truth.md`)
 - [complete] `tools-spec-lookup.md` — Make the tool that lists the rules for a change stop missing or hiding some of them, with no change to the app.
-- [complete] `tests-protocol-and-hosts.md` — Make the tests of typing, long agent messages, stopping agents and connection messages catch the mistakes they claim to.
+- [landing c6848d] `tests-protocol-and-hosts.md` — Make the tests of typing, long agent messages, stopping agents and connection messages catch the mistakes they claim to.
 - [complete] `tests-end-to-end.md` — Make whole-system tests of uploads, tabs, take-overs, Stop and Delete catch the mistakes they are named after.
 - [complete] `tests-supervisor-store.md` — Repair 15 tests so that mistakes in saved session data or in what Restart brings back are caught before a release.
 - [complete] `tests-supervisor-sessions.md` — Make thirteen tests of creating, restarting, stopping and deleting sessions fail when that behavior breaks.
