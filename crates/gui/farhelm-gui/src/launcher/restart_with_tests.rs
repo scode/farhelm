@@ -183,10 +183,15 @@ fn pressed(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> FakeCommand {
 
 /// Make the helm list `a` idle, as a push while the launcher stays open.
 fn a_idles(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
-    let idle = session("a").host(9).status(json!({"state": "idle"}));
+    a_becomes(helm, cx, "idle");
+}
+
+/// Make the helm list `a` in the status `state`, as a push.
+fn a_becomes(helm: &mut FakeHelm, cx: &mut VisualTestContext, state: &str) {
+    let changed = session("a").host(9).status(json!({"state": state}));
     helm.push(change(
         listing_meta(&["a", "b", "c", "d"], 5, false),
-        &[idle],
+        &[changed],
         &[],
     ));
     settle(cx);
@@ -1054,6 +1059,55 @@ fn restart_with_settles_as_plain_restart_does(cx: &mut TestAppContext) {
     let line = cx.update(|_, cx| outcome::current_line("a", cx));
     let line = line.expect("the session's row has a line");
     assert_eq!(line.work, Work::Restart);
+}
+
+/// R-BQP53: Restart with brings an interrupted session back as plain Restart does, so the card saying that its agent was
+/// ended goes on the reply too. Before, it stayed until the next listing, and its Restart could be pressed again on a
+/// session that was already running. Specified: the reply takes the card down while the list still says interrupted.
+#[gpui::test]
+fn restart_with_takes_the_recovery_card_down_on_its_reply(cx: &mut TestAppContext) {
+    assert!(!card_after_restart_with(cx, json!({})));
+}
+
+/// See [`restart_with_takes_the_recovery_card_down_on_its_reply`]: without a terminal there is still something to
+/// recover from, so a reply that reports none keeps the card.
+#[gpui::test]
+fn restart_with_keeps_the_recovery_card_while_the_terminal_is_missing(cx: &mut TestAppContext) {
+    assert!(card_after_restart_with(
+        cx,
+        json!({"terminal_missing": true})
+    ));
+}
+
+/// Restart with the open, interrupted `a`, answer it with `reply`, and return whether the recovery card still shows
+/// while the list says interrupted.
+fn card_after_restart_with(cx: &mut TestAppContext, reply: Value) -> bool {
+    const CARD: &str = "session-interrupted-card";
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    a_becomes(&mut helm, cx, "interrupted");
+    assert!(has_node(cx, CARD), "the premise: the card shows");
+    assert!(restart_with(cx, "a"));
+    edit_effort(cx);
+    let restart = pressed(&mut helm, cx);
+    helm.reply(restart.id, 200, Some(reply));
+    settle(cx);
+    cx.update(|_, cx| {
+        assert!(
+            !crate::session_list::restart::in_flight("a", cx),
+            "the reply was handled"
+        );
+        let store = crate::session::current_store(cx).unwrap();
+        let a = store
+            .read(cx)
+            .collections()
+            .get::<farhelm_proto::ui_channel::SessionRow>("a");
+        assert_eq!(
+            a.unwrap().info.status,
+            farhelm_proto::SessionStatus::Interrupted,
+            "the premise: the list has not caught up"
+        );
+    });
+    has_node(cx, CARD)
 }
 
 /// R-F8ZQN: the YOLO question offers "Start guarded session instead" for Restart with "only when the resulting draft

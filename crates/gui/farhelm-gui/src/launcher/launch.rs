@@ -812,9 +812,10 @@ const EARLIER_SETUP_UNCONFIRMED: &str =
 /// A Replace with's success is plain Replace's ([`replace::settle`]): the source's delete notice goes to the session
 /// list's Delete notice band, and the replacement opens only while its source is still the open session (R-T99SW:
 /// Replace and Replace with "open the replacement only while their source remains selected"); no "Started" report. A
-/// Restart with's success does nothing more ("Restart with never navigates"): the pushed list shows the session running
-/// again. Their refusals come back in the launcher as a create's do, and the operation store keeps the same words on
-/// the source's row.
+/// Restart with's success opens nothing ("Restart with never navigates"). It takes the source's recovery card down on
+/// the reply as a plain Restart does (R-BQP53), and the pushed list then shows the session running again. Their
+/// refusals come back in the launcher as a create's do, and the operation store keeps the same words on the source's
+/// row.
 ///
 /// An environment create's 202 is not its outcome: the launcher goes on waiting for the run it names
 /// ([`wait_for_run`]), and comes back here with the session the run made once it completes ([`completed`]), so its
@@ -864,7 +865,9 @@ fn settle(
                     };
                     replace::settle(&source, &settled, cx);
                 }
-                Some(_) => {}
+                Some(source) => {
+                    crate::session_pane::card::restart_finished(&source, body.as_ref(), cx)
+                }
                 None => opened(body.clone(), unseen, user_moved_on, window, cx),
             }
         }

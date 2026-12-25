@@ -2625,10 +2625,6 @@ consequences.
   bounds the wait for the recorder to close the microphone (`voice/controller.rs:677`); if macOS blocks there, the
   prompt never arrives and nothing says so (the hang itself is unverified).
 
-- [`restart-with-keeps-recovery-card.md`](restart-with-keeps-recovery-card.md) — The launcher's Restart with…
-  (`launcher/launch.rs:830`) never calls `restart_finished`, so the recovery card stays up after a successful restart
-  until the host's next listing; a plain Restart clears it at once.
-
 - [`unavailable-card-claims-session-running.md`](unavailable-card-claims-session-running.md) — The unreachable-host card
   (`session_pane/unavailable.rs:296`) says "The session is still running there" for ended or interrupted sessions,
   deleted or missing sandboxes and standalone hosts being deleted.
