@@ -187,10 +187,6 @@ consequences.
   `supervisor.db` is restored, Restart on a session shown as ended stops its still-working agent without asking
   (`service/core.rs:13644`), although `R-9BG71` requires consent for a working agent.
 
-- [`stale-allow-approves-reused-request-id.md`](stale-allow-approves-reused-request-id.md) — `DirectAgentHandle::input`
-  (`direct_agent/runtime.rs:3218`) takes input from a view attached before a re-adoption, and permission IDs can repeat
-  after an output gap (`direct_agent/acp.rs:4003`), so a late Allow can approve an unseen action.
-
 - [`restart-unwritten-prompt-unnamed.md`](restart-unwritten-prompt-unnamed.md) — `Core::carried_run`
   (`direct_agent/runtime.rs:2321`) reports only queued prompts, not ones released but not yet written, so Restart shows
   such a prompt as sent although the agent never got it, and gives no warning.

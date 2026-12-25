@@ -1209,6 +1209,7 @@ fn a_transcript_replay_ends_the_viewers_attached_before_it() {
     let mut state = SharedState {
         core: Some(core),
         viewers,
+        install: CoreInstall::default(),
         closed: false,
         checkpoint_stored: false,
         host: None,
@@ -3393,6 +3394,7 @@ fn shared_with_history() -> SharedState {
     let mut state = SharedState {
         core: Some(idle_with_history()),
         viewers,
+        install: CoreInstall::default(),
         closed: false,
         checkpoint_stored: false,
         host: None,
@@ -3884,7 +3886,7 @@ fn an_attach_waits_for_a_retraction_to_be_saved() {
     );
 
     with_core(&handle, |core| core.recorded_through(core.input_mark()));
-    let (snapshot, _) = handle.attach().expect("saved");
+    let (snapshot, _, _) = handle.attach().expect("saved");
     let DirectAgentOutput::Snapshot(snapshot) = snapshot else {
         panic!("expected a snapshot");
     };
@@ -5304,7 +5306,7 @@ fn an_attach_waits_for_the_cleared_conversation_to_be_saved() {
     );
 
     with_core(&handle, |core| core.recorded_through(core.input_mark()));
-    let (snapshot, _) = handle.attach().expect("saved");
+    let (snapshot, _, _) = handle.attach().expect("saved");
     assert!(said(&transcript_of(&snapshot)).is_empty());
 }
 
@@ -6719,7 +6721,7 @@ fn the_phase_reaches_viewers_through_snapshots_and_live_changes_alone() {
         .lock()
         .expect("direct agent state lock")
         .core = Some(core);
-    let (snapshot, mut early) = handle.attach().expect("attaches");
+    let (snapshot, mut early, _) = handle.attach().expect("attaches");
     assert_eq!(phase_of(&snapshot), DirectAgentPhase::Starting);
 
     with_core(&handle, |core| {
@@ -6730,7 +6732,7 @@ fn the_phase_reaches_viewers_through_snapshots_and_live_changes_alone() {
             2,
         );
     });
-    let (snapshot, mut handshaken) = handle.attach().expect("attaches");
+    let (snapshot, mut handshaken, _) = handle.attach().expect("attaches");
     assert_eq!(phase_of(&snapshot), DirectAgentPhase::Starting);
     assert_eq!(phase_changes(&drain(&mut early)), []);
 
@@ -6741,7 +6743,7 @@ fn the_phase_reaches_viewers_through_snapshots_and_live_changes_alone() {
             3,
         );
     });
-    let (snapshot, mut late) = handle.attach().expect("attaches");
+    let (snapshot, mut late, _) = handle.attach().expect("attaches");
     assert_eq!(phase_of(&snapshot), DirectAgentPhase::Ready);
     for viewer in [&mut early, &mut handshaken] {
         let events = drain(viewer);
@@ -7748,7 +7750,7 @@ async fn a_fresh_run_starts_its_protocol_and_serves_viewers() {
         session(status) == SessionStatus::Idle
     })
     .await;
-    let (snapshot, mut live) = handle.attach().expect("attach");
+    let (snapshot, mut live, _) = handle.attach().expect("attach");
     let transcript = transcript_of(&snapshot);
     assert!(transcript.contains(&DirectAgentOutput::UserPrompt {
         text: "hello".to_string(),
@@ -7803,7 +7805,7 @@ async fn a_pending_permission_survives_readoption() {
         status.link == Link::Connected && session(status) == SessionStatus::Waiting
     })
     .await;
-    let (snapshot, mut live) = second.attach().expect("attach");
+    let (snapshot, mut live, _) = second.attach().expect("attach");
     let DirectAgentOutput::Snapshot(state) = snapshot else {
         panic!("a snapshot");
     };
@@ -7822,6 +7824,109 @@ async fn a_pending_permission_survives_readoption() {
     .await;
     assert_eq!(said(&events), "chose yes");
     second.close();
+    drop(host.dir);
+}
+
+/// Why: when the runtime loses its host and adopts it again, it rebuilds its
+/// state from the stored checkpoint, and a request there can have the number
+/// of another one that an earlier viewer still shows. That viewer's
+/// attachment ends at the swap, but a slow or paused one can still send, and
+/// its late Allow used to approve whatever had the number by then (R-HCKBW).
+/// Its other input is no better founded, while a prompt from another agent
+/// was never about a screen and must still arrive (R-D4659).
+///
+/// Specified: with a permission request pending, another client takes the
+/// host over and the runtime adopts it again, with the request pending under
+/// the same number. Over the earlier attachment's core, an Allow for it, a
+/// prompt and a cancel are each refused as sent before the reconnect, and
+/// the request is still pending. Another agent's prompt joins the queue, and
+/// a take-back of it over the earlier core is accepted and does nothing. An
+/// Allow over the new core reaches the agent, and the queued prompt follows.
+#[tokio::test(flavor = "multi_thread")]
+async fn input_from_before_a_readoption_is_refused_and_changes_nothing() {
+    let host = host(SH_AGENT, launch(Some("please ask"))).await;
+    let handle = DirectAgentHandle::start(host.config.clone());
+    let waiting = |status: &DirectStatus| {
+        status.link == Link::Connected && session(status) == SessionStatus::Waiting
+    };
+    until(&handle, "the permission request", waiting).await;
+    let state = |snapshot| match snapshot {
+        DirectAgentOutput::Snapshot(state) => state,
+        other => panic!("not a snapshot: {other:?}"),
+    };
+    let (snapshot, mut before, earlier) = handle.attach().expect("attach");
+    let shown = state(snapshot).pending_permissions[0].clone();
+    let takeover = AgentConnection::connect_with(&host.config.socket, ClientDeadlines::default())
+        .await
+        .expect("take the host over");
+    drop(takeover);
+    until_readopted(&mut before).await;
+    until(&handle, "re-adoption", waiting).await;
+
+    let (snapshot, _, now) = handle.attach().expect("attach again");
+    assert_ne!(now, earlier, "the premise: another core");
+    let pending = state(snapshot).pending_permissions;
+    assert_eq!(
+        pending
+            .iter()
+            .map(|request| &request.request_id)
+            .collect::<Vec<_>>(),
+        [&shown.request_id],
+        "the premise: a request waits under the number the earlier viewer has"
+    );
+    let allow = || DirectAgentInput::RespondPermission {
+        request_id: shown.request_id.clone(),
+        option_id: shown.options[0].id.clone(),
+    };
+    let prompt = |text: &str| DirectAgentInput::SendPrompt {
+        text: text.to_string(),
+        attachments: Vec::new(),
+        recordings: Vec::new(),
+        prompt_id: format!("prompt-{text}"),
+    };
+    for input in [allow(), prompt("stale"), DirectAgentInput::CancelTurn] {
+        let refusal = handle
+            .viewer_input(earlier, input.clone())
+            .expect_err("input over the earlier core is refused");
+        assert!(
+            refusal.contains("reconnected to the agent before your view"),
+            "{input:?}: {refusal}"
+        );
+    }
+
+    handle
+        .input(prompt("delivered"))
+        .expect("another agent's prompt has no attachment to judge");
+    let queued = state(handle.attach().expect("attach").0).queued_prompts;
+    assert_eq!(queued.len(), 1, "only the delivered prompt: {queued:?}");
+    handle
+        .viewer_input(
+            earlier,
+            DirectAgentInput::RetractQueued { id: queued[0].id },
+        )
+        .expect("a take-back is never refused");
+
+    let (snapshot, mut live, now) = handle.attach().expect("attach");
+    let unchanged = state(snapshot);
+    assert_eq!(unchanged.pending_permissions, pending);
+    assert_eq!(unchanged.queued_prompts, queued);
+    handle.viewer_input(now, allow()).expect("the answer");
+    let mut events = events_until(&mut live, |event| {
+        matches!(event, DirectAgentOutput::TurnFinished { .. })
+    })
+    .await;
+    if !said(&events).contains("echo") {
+        events.extend(
+            events_until(&mut live, |event| {
+                matches!(event, DirectAgentOutput::TurnFinished { .. })
+            })
+            .await,
+        );
+    }
+    let said = said(&events);
+    assert!(said.starts_with("chose yes"), "{said}");
+    assert!(said.contains("echo"), "the delivered prompt ran: {said}");
+    handle.close();
     drop(host.dir);
 }
 
@@ -7919,7 +8024,7 @@ async fn a_permission_request_journaled_before_adoption_holds_from_the_first_con
         "{refused}; status: {:?}",
         handle.status()
     );
-    let (snapshot, _live) = handle.attach().expect("attach");
+    let (snapshot, _live, _) = handle.attach().expect("attach");
     let DirectAgentOutput::Snapshot(state) = snapshot else {
         panic!("a snapshot");
     };
@@ -7988,7 +8093,7 @@ async fn an_agent_that_exited_with_no_output_is_not_sent_the_handshake() {
             && status.core.as_ref().is_some_and(|core| core.exit.is_some())
     })
     .await;
-    let (snapshot, _live) = handle.attach().expect("an ended run stays viewable");
+    let (snapshot, _live, _) = handle.attach().expect("an ended run stays viewable");
     let undelivered: Vec<String> = warnings(&transcript_of(&snapshot))
         .into_iter()
         .filter(|notice| notice.contains("not delivered"))
@@ -8094,7 +8199,7 @@ async fn a_flooding_agent_is_read_again_once_it_reads_its_input() {
         status.link == Link::Connected && session(status) == SessionStatus::Idle
     })
     .await;
-    let (_, mut live) = handle.attach().expect("attach");
+    let (_, mut live, _) = handle.attach().expect("attach");
     until_core(&handle, "the agent's output to be deferred", Core::deferred).await;
 
     // The checkpoint the runtime would store now, near the record's peak,
@@ -8319,7 +8424,7 @@ async fn adopts_golden_initial(blob: Vec<u8>) {
         session(status) == SessionStatus::Idle
     })
     .await;
-    let (snapshot, _) = handle.attach().expect("attach");
+    let (snapshot, _, _) = handle.attach().expect("attach");
     let transcript = transcript_of(&snapshot);
     assert!(transcript.contains(&DirectAgentOutput::UserPrompt {
         text: "fix the build".to_string(),
@@ -8371,7 +8476,7 @@ done"#,
         detail.starts_with("Could not continue conversation conv-1:"),
         "{detail}"
     );
-    let (snapshot, _) = handle.attach().expect("attach");
+    let (snapshot, _, _) = handle.attach().expect("attach");
     let transcript = transcript_of(&snapshot);
     assert!(
         transcript.contains(&DirectAgentOutput::UserPrompt {
@@ -8413,7 +8518,7 @@ async fn adopts_golden_mid_turn(format: u16, name: &str) {
         session(status) == SessionStatus::Waiting
     })
     .await;
-    let (snapshot, _) = handle.attach().expect("attach");
+    let (snapshot, _, _) = handle.attach().expect("attach");
     assert!(said(&transcript_of(&snapshot)).contains("I'll edit lib.rs."));
     let DirectAgentOutput::Snapshot(state) = &snapshot else {
         panic!("a snapshot")
@@ -8502,7 +8607,7 @@ done"#,
         detail.starts_with("Restart could not continue conversation conv-1:"),
         "{detail}"
     );
-    let (snapshot, _) = handle.attach().expect("attach");
+    let (snapshot, _, _) = handle.attach().expect("attach");
     assert!(
         transcript_of(&snapshot).contains(&DirectAgentOutput::UserPrompt {
             text: "earlier prompt".to_string(),
@@ -8585,7 +8690,7 @@ async fn adopts_golden_launches_and_clears(format: u16) {
         },
     )
     .await;
-    let (snapshot, mut live) = handle.attach().expect("attach");
+    let (snapshot, mut live, _) = handle.attach().expect("attach");
     let transcript = transcript_of(&snapshot);
     assert!(!transcript.iter().any(old_reply), "{transcript:?}");
     // `s1` shows once the checkpoint naming it is saved (R-BWGME), while
@@ -8605,7 +8710,7 @@ async fn adopts_golden_launches_and_clears(format: u16) {
         status.link == Link::Connected && session(status) == SessionStatus::Idle
     })
     .await;
-    let (snapshot, mut live) = handle.attach().expect("attach");
+    let (snapshot, mut live, _) = handle.attach().expect("attach");
     let mut transcript = transcript_of(&snapshot);
     let finished =
         |event: &DirectAgentOutput| matches!(event, DirectAgentOutput::TurnFinished { .. });
@@ -8745,7 +8850,7 @@ done"#,
     })
     .await;
     assert_eq!(session(&handle.status()), SessionStatus::Waiting);
-    let (snapshot, _) = handle.attach().expect("attach");
+    let (snapshot, _, _) = handle.attach().expect("attach");
     assert!(transcript_of(&snapshot).iter().any(|event| matches!(event,
         DirectAgentOutput::Notice { kind: NoticeKind::Warning, text }
             if text.contains("after some of its output was lost"))));
@@ -8782,7 +8887,7 @@ async fn format_eight_golden_checkpoints_are_adopted() {
         status.link == Link::Connected && session(status) == SessionStatus::Waiting
     })
     .await;
-    let (snapshot, _) = handle.attach().expect("attach");
+    let (snapshot, _, _) = handle.attach().expect("attach");
     let DirectAgentOutput::Snapshot(state) = snapshot else {
         panic!("a snapshot")
     };
@@ -9101,7 +9206,7 @@ async fn a_readoption_ends_its_viewers() {
         session(status) == SessionStatus::Idle
     })
     .await;
-    let (_, mut live) = handle.attach().expect("attach");
+    let (_, mut live, _) = handle.attach().expect("attach");
     let takeover = AgentConnection::connect_with(&host.config.socket, ClientDeadlines::default())
         .await
         .expect("take the host over");
@@ -9146,7 +9251,7 @@ async fn a_host_that_becomes_unusable_ends_its_viewers() {
         session(status) == SessionStatus::Idle
     })
     .await;
-    let (_, mut live) = handle.attach().expect("attach");
+    let (_, mut live, _) = handle.attach().expect("attach");
     let (mut takeover, info) =
         AgentConnection::connect_with(&host.config.socket, ClientDeadlines::default())
             .await
@@ -9219,7 +9324,7 @@ async fn a_host_that_goes_away_ends_its_viewers_and_drops_the_run() {
         session(status) == SessionStatus::Idle
     })
     .await;
-    let (snapshot, mut live) = handle.attach().expect("attach");
+    let (snapshot, mut live, _) = handle.attach().expect("attach");
     let shown = transcript_of(&snapshot);
     assert!(
         !shown.is_empty(),
@@ -9276,7 +9381,7 @@ async fn closing_the_runtime_ends_its_viewers() {
         session(status) == SessionStatus::Idle
     })
     .await;
-    let (_, mut live) = handle.attach().expect("attach");
+    let (_, mut live, _) = handle.attach().expect("attach");
     handle.close();
     let ended = tokio::time::timeout(WAIT, live.recv()).await.expect("ends");
     assert!(matches!(ended, Err(broadcast::error::RecvError::Closed)));
@@ -9375,7 +9480,7 @@ async fn the_yolo_latch_survives_a_lost_connection_and_a_supervisor_restart_clea
         })
         .expect("prompt");
     assert!(handle.delivered(WAIT).await);
-    let (_, mut live) = handle.attach().expect("attach");
+    let (_, mut live, _) = handle.attach().expect("attach");
 
     let saved = take_over_and_read_stored_driver(&host.config.socket).await;
     assert_eq!(saved["yolo"], serde_json::json!(true), "the premise");
@@ -9406,7 +9511,7 @@ async fn the_yolo_latch_survives_a_lost_connection_and_a_supervisor_restart_clea
 
     // Before the restarted runtime's first checkpoint, which its interval
     // puts an hour away.
-    let (_, mut live) = restarted.attach().expect("attach");
+    let (_, mut live, _) = restarted.attach().expect("attach");
     let saved = take_over_and_read_stored_driver(&host.config.socket).await;
     assert_eq!(
         saved["yolo"],

@@ -1055,9 +1055,28 @@ fn format_seven_blobs_match_the_golden_fixtures() {
     check_adopted(FORMAT_V7, &names);
 }
 
+/// Give `golden`, format 8's `after-gap` fixture, the permission number
+/// that a build stepping it at lost output writes (R-2G0T3). The fixture is
+/// from a build that didn't: its request is number 0, and the next one
+/// would be 1. The format is the same, since the count was always free to
+/// be any number, and a fixture is never rewritten (R-AE47K). So the
+/// comparison expects the step here, and only here: any other difference
+/// still fails it.
+fn step_permission_number_at_the_gap(golden: &mut serde_json::Value) {
+    const STEP: u64 = 1 << 32;
+    let driver = &mut golden["driver"];
+    assert_eq!(driver["permissions"][0]["request_id"], "p0");
+    assert_eq!(driver["next_permission"], 1);
+    driver["permissions"][0]["request_id"] = json!(format!("p{STEP}"));
+    driver["next_permission"] = json!(STEP + 1);
+}
+
 /// A running host can return these bytes after any upgrade. Pin the
 /// format's own fields as written and check what each blob shows on
 /// adoption. Stream fields may change encoding independently (R-FTVTY).
+///
+/// One value differs from the golden on purpose, a number in `after-gap`
+/// ([`step_permission_number_at_the_gap`]).
 #[test]
 fn format_eight_blobs_match_the_golden_fixtures() {
     let written = v8_fixtures();
@@ -1065,7 +1084,10 @@ fn format_eight_blobs_match_the_golden_fixtures() {
     let goldens = check_adopted(FORMAT_V8, &names);
     for ((name, blob), (_, golden)) in written.into_iter().zip(goldens) {
         let (written_header, written_body) = frozen_part(&blob);
-        let (_, golden_body) = frozen_part(&golden);
+        let (_, mut golden_body) = frozen_part(&golden);
+        if name == "after-gap" {
+            step_permission_number_at_the_gap(&mut golden_body);
+        }
         assert_eq!(
             written_header,
             header(FORMAT_V8),

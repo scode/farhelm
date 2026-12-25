@@ -229,8 +229,10 @@ pub(crate) const MAX_QUEUED_PROMPT_BYTES: usize = DIRECT_AGENT_MAX_QUEUED_PROMPT
 /// Formats 1 and 2 held their running list to the same bound.
 const MAX_OPEN_TOOLS: usize = 256;
 
-/// How far a gap in the agent's output moves the run's tool call count
-/// ([`AcpState::next_call`]) before the next call is minted.
+/// How far a gap in the agent's output moves the counts that tool calls,
+/// forms and permission requests are numbered from
+/// ([`AcpState::next_call`], `next_question`, `next_permission`) before the
+/// next one is numbered.
 ///
 /// The checkpoint can trail what viewers were shown, so a supervisor that
 /// stops in that window leaves calls viewers saw, under IDs it minted,
@@ -242,6 +244,14 @@ const MAX_OPEN_TOOLS: usize = 256;
 /// 2^32 tool calls, so skipping that many puts every later call past any
 /// number the lost output used. The skip is fixed, so every adoption from
 /// the same checkpoint through the same gap mints the same IDs.
+///
+/// A permission request or a form in the lost output has the same problem
+/// with worse consequences, since an answer names it by its number: the
+/// user's Allow for the lost request would approve the next one. The skip
+/// keeps the numbers apart. The cases below stay open for these too, but no
+/// old answer gets through in them: an attachment ends with the supervisor
+/// it was made on, and within one supervisor the runtime refuses input made
+/// over a state it has since rebuilt (`runtime::CoreInstall`, R-HCKBW).
 ///
 /// Because the count, not the output, decides an ID, some cases stay open,
 /// accepted in R-5B6V2. All of them need output the journal dropped and a
@@ -266,8 +276,9 @@ pub(crate) const MAX_NEXT_CALL: u64 = u64::MAX / 2;
 
 /// The highest request, turn, permission or form count a checkpoint may hold
 /// ([`AcpState::next_id`], `next_turn`, `next_permission`,
-/// `next_question`). Each grows by one per message, and the form count also
-/// by [`GAP_CALL_STRIDE`] per gap in the output, so no writer comes near it.
+/// `next_question`). Each grows by one per message, and the permission and
+/// form counts also by [`GAP_CALL_STRIDE`] per gap in the output, so no
+/// writer comes near it.
 /// A higher one is corrupt or forged (R-HADPJ); below it, the increments can
 /// never overflow.
 const MAX_NEXT_COUNT: u64 = u64::MAX / 2;
@@ -5379,10 +5390,12 @@ impl DirectAgentDriver for AcpDriver {
         }
         // Before the phase match: a gap during a clear returns early
         // below, but the run goes on minting after it ([`GAP_CALL_STRIDE`]).
-        // A form shown in the lost output took a number no saved state knows
-        // of either, and an answer or a draft may still name it.
+        // A form or a permission request shown in the lost output took a
+        // number no saved state knows of either, and an answer or a draft may
+        // still name it.
         self.state.next_call = self.state.next_call.saturating_add(GAP_CALL_STRIDE);
         self.state.next_question = self.state.next_question.saturating_add(GAP_CALL_STRIDE);
+        self.state.next_permission = self.state.next_permission.saturating_add(GAP_CALL_STRIDE);
         match self.state.phase {
             Phase::Ready => {}
             Phase::Failed { .. } => return,

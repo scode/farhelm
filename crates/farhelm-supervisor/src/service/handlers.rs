@@ -1759,6 +1759,7 @@ enum AttachTarget {
         // handle; the target lives for one attach.
         snapshot: Box<farhelm_proto::direct_agent::DirectAgentOutput>,
         events: tokio::sync::broadcast::Receiver<crate::direct_agent::DirectEventBatch>,
+        core: crate::direct_agent::CoreInstall,
     },
 }
 
@@ -1913,10 +1914,11 @@ async fn handle_attach(
             return;
         };
         match handle.attach() {
-            Ok((snapshot, events)) => AttachTarget::Direct {
+            Ok((snapshot, events, core)) => AttachTarget::Direct {
                 handle,
                 snapshot: Box::new(snapshot),
                 events,
+                core,
             },
             // The host can go between the check above and the attach;
             // a gone host is refused as not found, with the way out, like
@@ -2204,8 +2206,9 @@ async fn handle_attach(
             handle,
             snapshot,
             events,
+            core,
         } => {
-            let (input, refusals) = super::direct_stream::DirectInput::new(handle);
+            let (input, refusals) = super::direct_stream::DirectInput::new(handle, core);
             let sender = super::direct_stream::DirectSender {
                 sup: Arc::clone(sup),
                 key: key.clone(),

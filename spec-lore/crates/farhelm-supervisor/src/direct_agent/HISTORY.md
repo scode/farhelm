@@ -468,3 +468,9 @@ cited rule; nothing here is a current rule.
   spells out variation selectors and a few other characters too (R-07RYQ), and a default that holds one still reaches
   the user, spelled out above its text box; source: triage outcome `invisible-characters-unescaped-in-approvals.md`,
   planned in `approvals-show-hidden-text`.
+- 2026-12-24 (R-HCKBW, R-2G0T3): the maintainer decided that input sent from a view older than the runtime's last
+  rebuild is refused, and that permission numbers are not reused after lost output. A late Allow for a request in the
+  lost output could approve the next request, which had got its number, for as long as the old view's attachment lasted
+  (up to a minute when it was paused). A retraction from such a view stays the silent no-op it was. Source: triage
+  outcome `stale-allow-approves-reused-request-id.md` ("Ignore stray input everywhere"), plan
+  `chat-answers-match-the-screen`.

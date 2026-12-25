@@ -3258,7 +3258,7 @@ async fn switch_before_restart(sup: &Supervisor, id: &str, runtime: &DirectAgent
 #[cfg(target_os = "linux")]
 async fn select_pro(runtime: &DirectAgentHandle) {
     let before = runtime.settled_config_overrides();
-    let (_, mut events) = runtime.attach().unwrap();
+    let (_, mut events, _) = runtime.attach().unwrap();
     runtime
         .input(DirectAgentInput::SetConfigOption {
             option_id: "model".into(),

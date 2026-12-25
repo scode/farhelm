@@ -3918,6 +3918,54 @@ fn a_call_after_a_gap_never_takes_a_lost_calls_id() {
     assert_eq!(agent.driver.save()["next_question"], json!(GAP_CALL_STRIDE));
 }
 
+/// Why: an answer names a permission request by its number alone. A request
+/// shown in output the journal then dropped is one no saved state counts, so
+/// the next request used to get its number, and the user's late Allow for the
+/// lost one could approve an action they never saw (R-2G0T3).
+///
+/// Specified: from one saved state, the agent's request in the output later
+/// lost gets the run's first number. A driver restored from that state that
+/// meets a gap first gives its next request, about a call started after the
+/// gap, the number [`GAP_CALL_STRIDE`] past the saved count. So does a second
+/// such restore. Another gap withdraws that request, and the one after it
+/// takes neither number.
+#[test]
+fn a_permission_request_after_a_gap_never_takes_a_lost_ones_number() {
+    let mut agent = Agent::new(plan());
+    agent.open(json!({}), json!({}));
+    agent.input(prompt("build it")).expect("prompt");
+    let saved = agent.driver.save();
+    // A call of its own each time: after a gap only one that started since
+    // can be asked about.
+    let asked = |agent: &mut Agent, id: &str| {
+        agent.update(json!({ "sessionUpdate": "tool_call", "toolCallId": id,
+                             "title": "cargo build", "kind": "execute",
+                             "status": "in_progress" }));
+        agent.line(ask(id, json!({ "toolCallId": id })));
+        let pending = agent.driver.view().pending_permissions;
+        assert_eq!(pending.len(), 1, "premise: {id} alone waits: {pending:?}");
+        pending[0].request_id.clone()
+    };
+    assert_eq!(asked(&mut agent, "lost"), "p0", "premise: the first number");
+
+    for _ in 0..2 {
+        agent.driver =
+            AcpDriver::restore(&ADAPTER, saved.clone(), QueuedPromptIds::starting_at_one())
+                .expect("restores");
+        agent.gap();
+        assert_eq!(asked(&mut agent, "next"), format!("p{GAP_CALL_STRIDE}"));
+    }
+    agent.gap();
+    assert!(
+        agent.driver.view().pending_permissions.is_empty(),
+        "premise: a gap withdraws the request waiting at it"
+    );
+    assert_eq!(
+        asked(&mut agent, "last"),
+        format!("p{}", 2 * GAP_CALL_STRIDE + 1)
+    );
+}
+
 /// Why: a running agent host outlives the supervisor that wrote its
 /// checkpoint (R-AE47K). A format 1 or 2 state lists its running calls by
 /// the stream IDs their drawers already have; once adopted, the agent's
