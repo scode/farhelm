@@ -1129,6 +1129,41 @@ async fn recipe_session_fresh_checkpoint_refuses_missing_or_unreadable_key_befor
     }
 }
 
+/// The sandbox step counts a single CPU as "1 CPU", whether it creates the
+/// sandbox or uses the one setup made earlier. Why: one CPU is an allowed
+/// size, and people read this step before they agree to the setup.
+#[test]
+fn the_sandbox_step_names_one_cpu_in_the_singular() {
+    for (cpus, recorded, expected) in [
+        (
+            1,
+            false,
+            "Create sandbox box with 1 CPU, 4 GB memory and 20 GB disk",
+        ),
+        (
+            1,
+            true,
+            "Use existing sandbox box with 1 CPU, 4 GB memory and 20 GB disk",
+        ),
+        (
+            2,
+            true,
+            "Use existing sandbox box with 2 CPUs, 4 GB memory and 20 GB disk",
+        ),
+    ] {
+        let mut save = crate::environment::recipes::tests_support::save();
+        save.size.as_mut().unwrap().cpus = cpus;
+        let recipe = StoredRecipe::saved(save).unwrap();
+        let plan = steps("box", "dev", &recipe, true, recorded, recorded).unwrap();
+        let step = plan
+            .steps
+            .iter()
+            .find(|step| step.id == "create-sandbox")
+            .unwrap();
+        assert_eq!(step.name, expected);
+    }
+}
+
 /// A sandbox launch's progress says R-XVXMX's sandbox words: **Creating a
 /// <recipe> sandbox…** and **Starting Farhelm in the sandbox…**, under the
 /// step ids every provider shares. Why: the launcher's pill shows these names
@@ -2997,11 +3032,36 @@ async fn prepared_create_recovers_its_exact_install_facts_after_restart() {
             "saved facts remain unadmitted across restart"
         );
         let ProbeResponse::TensorlakeProvisionable {
-            probe_id, steps, ..
+            probe_id,
+            steps,
+            confirmation,
+            ..
         } = f.probe(ProbeDestination::TensorlakeHost { host }).await
         else {
             panic!("prepared recovery offer")
         };
+        // The steps and the sentence about snapshots are read together, so
+        // they must agree on whether anything new can be made (R-GD1VE).
+        let promised = |id: &str| {
+            let step = steps.steps.iter().find(|step| step.id == id).unwrap();
+            assert!(confirmation.contains(&step.name), "{confirmation}");
+            step.name.clone()
+        };
+        let (snapshot, create) = (promised("build-snapshot"), promised("create-sandbox"));
+        let builds_nothing = confirmation.contains("Setup will not build or prepare a snapshot.");
+        assert_eq!(builds_nothing, recorded_id, "{confirmation}");
+        if recorded_id {
+            assert_eq!(
+                snapshot,
+                "Skip snapshot build (this host's sandbox was already created)"
+            );
+            assert!(create.starts_with("Use existing sandbox"), "{create}");
+            assert!(!create.contains("snapshot"), "{create}");
+        } else {
+            assert!(snapshot.contains("only if"), "{snapshot}");
+            assert!(create.starts_with("Find or create sandbox"), "{create}");
+            assert!(create.ends_with("from the prepared snapshot"), "{create}");
+        }
         assert!(
             !steps.steps.iter().any(|step| step.id == "prepare-snapshot"),
             "recovering the chosen clone must not promise renewal of the now-stale recipe cache"
@@ -3495,13 +3555,13 @@ async fn rerun_of_an_existing_sandbox_skips_building_even_without_a_recipe_snaps
         } else {
             assert_eq!(
                 steps.steps[0].name,
-                "Use the host's recorded sandbox (no snapshot build)"
+                "Skip snapshot build (this host's sandbox was already created)"
             );
             assert!(
                 !confirmation.contains("Build the snapshot"),
                 "{confirmation}"
             );
-            assert!(steps.steps[1].name.starts_with("Use the recorded sandbox"));
+            assert!(steps.steps[1].name.starts_with("Use existing sandbox"));
         }
         f.service.start_add(answered(probe_id)).await.unwrap();
         let view = f.finish(host).await;
@@ -3796,7 +3856,9 @@ async fn failed_prepare_keeps_ownership_and_rerun_continues_without_recreate() {
 
 /// Copied supervisor state is a refusal with its own explanation, before
 /// installation paths are adopted. It must stay retryable without creating
-/// a second sandbox or silently accepting the copied identity.
+/// a second sandbox or silently accepting the copied identity. The host itself
+/// must stop claiming that setup is under way as soon as the failure shows,
+/// and nothing may dial it.
 #[farhelm_testtrace::test]
 async fn copied_supervisor_state_refuses_before_installation() {
     let f = fixture(false).await;
@@ -3806,6 +3868,15 @@ async fn copied_supervisor_state_refuses_before_installation() {
     let failed = f.finish(accepted.host_id).await;
     assert_eq!(failed.status, RunStatus::Failed);
     assert!(failed.message.unwrap().contains("supervisor state"));
+    // Read once, without waiting: the text must be right by the time the
+    // failure can be seen, not only after something releases the hold.
+    let shown = f.harness.manager.state(host);
+    assert!(
+        matches!(&shown, Some(HostState::Unreachable { last_error, .. })
+            if last_error.contains("Run setup again") && !last_error.contains("is setting up")),
+        "{shown:?}"
+    );
+    assert_eq!(f.harness.fleet.dials(host), 0, "nothing dialed the sandbox");
     let row = f
         .harness
         .store
@@ -3833,14 +3904,18 @@ async fn copied_supervisor_state_refuses_before_installation() {
         })
         .await
         .unwrap_err();
-    assert!(refused.to_string().contains("initial Tensorlake setup"));
+    assert!(
+        refused
+            .to_string()
+            .contains("Setup for this Tensorlake sandbox hasn't finished")
+    );
     assert!(
         f.service
             .plan_update(row.id)
             .await
             .unwrap_err()
             .to_string()
-            .contains("initial Tensorlake setup")
+            .contains("Setup for this Tensorlake sandbox hasn't finished")
     );
     f.harness.fleet.edit(row.id, |script| {
         script.reachable = true;
@@ -3849,7 +3924,7 @@ async fn copied_supervisor_state_refuses_before_installation() {
     // Deliberately drop the in-memory hold, as a restart would. The durable
     // coordinates gate must still refuse before any transport/hello runs.
     f.harness.manager.release_hold(row.id, true);
-    f.harness.await_state(row.id, |state| matches!(state, HostState::Unreachable { last_error, .. } if last_error.contains("supervisor state check"))).await;
+    f.harness.await_state(row.id, |state| matches!(state, HostState::Unreachable { last_error, .. } if last_error.contains("hasn't finished"))).await;
     assert_eq!(f.harness.fleet.dials(row.id), 0);
     let Fixture {
         harness,
@@ -3860,7 +3935,7 @@ async fn copied_supervisor_state_refuses_before_installation() {
     drop(service);
     drop(tensorlake);
     let harness = harness.restart_with(|_| {}).await;
-    harness.await_state(row.id, |state| matches!(state, HostState::Unreachable { last_error, .. } if last_error.contains("supervisor state check"))).await;
+    harness.await_state(row.id, |state| matches!(state, HostState::Unreachable { last_error, .. } if last_error.contains("hasn't finished"))).await;
     assert_eq!(
         harness.fleet.dials(row.id),
         0,

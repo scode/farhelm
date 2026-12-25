@@ -365,9 +365,9 @@ impl ProviderHandle {
     pub(crate) fn initial_setup_refusal(&self) -> &'static str {
         match self {
             Self::Tensorlake(_) => {
-                "initial Tensorlake setup has not passed the supervisor state check; run setup again to continue"
+                "Setup for this Tensorlake sandbox hasn't finished. Run setup again to continue."
             }
-            Self::Podman(_) => "initial container setup has not passed the supervisor state check",
+            Self::Podman(_) => "Setup for this container hasn't finished.",
         }
     }
 }

@@ -326,6 +326,9 @@ pub(crate) struct BackendFailure {
     /// detail as the host's words.
     own_detail: bool,
     incomplete_stderr: bool,
+    /// The command was ended at its deadline. A retry loop has to tell this
+    /// from every other failure, and the wording of `context` is free to change.
+    timed_out: bool,
     safe_refusal: Option<crate::transport::SessionLimitRefusal>,
 }
 
@@ -389,6 +392,7 @@ impl BackendFailure {
             stderr: stderr.into(),
             own_detail: false,
             incomplete_stderr: false,
+            timed_out: false,
             safe_refusal: None,
         }
     }
@@ -405,6 +409,33 @@ impl BackendFailure {
         Self {
             own_detail: true,
             ..Self::new(context, detail)
+        }
+    }
+
+    /// A command that was still running at its deadline and was ended there.
+    fn timed_out(context: &str) -> Self {
+        Self {
+            timed_out: true,
+            ..Self::new(format!("{context} timed out"), "")
+        }
+    }
+
+    /// Whether the command got no answer in time, as opposed to failing.
+    pub(super) fn is_timeout(&self) -> bool {
+        self.timed_out
+    }
+
+    /// Lead with what the caller could not do, keeping this failure's own text
+    /// as the detail. That text is Farhelm's, so it stays out of the half that
+    /// is shown as the host's stderr. The session-limit refusal stays as it
+    /// is: it already names its cause and the remedy.
+    pub(super) fn explained_as(self, context: &str) -> Self {
+        if self.safe_refusal.is_some() {
+            return self;
+        }
+        Self {
+            context: format!("{context}: {}", self.context),
+            ..self
         }
     }
 
@@ -437,6 +468,7 @@ impl BackendFailure {
             stderr,
             own_detail: false,
             incomplete_stderr: false,
+            timed_out: false,
             safe_refusal: Some(reason),
         }
     }
@@ -1250,7 +1282,7 @@ impl SystemBackend {
 
     /// Run one bounded shell script locally or through a route, retaining output
     /// for structured parsing and escaped diagnostics.
-    async fn run_shell(
+    pub(super) async fn run_shell(
         &self,
         target: &ProvisioningTarget,
         script: &str,
@@ -2065,7 +2097,7 @@ impl CommandResult {
     /// This unsuccessful result as the failure of `context`, quoting what the
     /// host printed when it printed anything. How the command ended is this
     /// helm's own finding, so it goes beside the context, outside the quote.
-    fn into_failure(self, context: &str) -> BackendFailure {
+    pub(super) fn into_failure(self, context: &str) -> BackendFailure {
         BackendFailure::new(
             format!("{context} ({})", self.failure_status()),
             self.stderr,
@@ -2527,7 +2559,7 @@ async fn capture_child_with_status(
         _ = tokio::time::sleep_until(deadline) => {
             terminate_child(&mut child).await;
             let _ = join_orphaned_readers([stdout_task, stderr_task]).await;
-            return Err(BackendFailure::new(format!("{context} timed out"), ""));
+            return Err(BackendFailure::timed_out(context));
         }
     };
     finish_child_output(status, stdout_task, stderr_task, &mut signal_rx, context).await

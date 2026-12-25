@@ -15,6 +15,29 @@ const PREPARE: &str = r#"
 sudo -n systemctl unmask systemd-logind && sudo -n systemctl daemon-reload && sudo -n systemctl start systemd-logind && sudo -n loginctl enable-linger "$(id -un)" || exit 4
 "#;
 
+/// How long setup waits for a sandbox to accept SSH after the API calls it
+/// Running, and how long one attempt may go without an answer within that.
+const SSH_READY_WAIT: Duration = Duration::from_secs(60);
+const SSH_READY_ATTEMPT: Duration = Duration::from_secs(15);
+const SSH_READY_PAUSE: Duration = Duration::from_secs(1);
+
+/// The copied-state script's own answer for "supervisor state exists".
+const STATE_EXISTS: i32 = 75;
+
+const COPIED_STATE: &str = "This image or snapshot already contains Farhelm supervisor state. Use an image without a Farhelm installation; copying a host's supervisor identity would duplicate that host";
+const STATE_UNCHECKED: &str =
+    "Could not check whether this image or snapshot already has Farhelm supervisor state";
+
+/// Look for a supervisor database at the planned state directory. A dangling
+/// link counts as one: installing over it could write through to wherever the
+/// image points it.
+fn copied_state_script(state: &Path) -> Result<String, BackendFailure> {
+    let path = shell_path(&state.join("supervisor.db"))?;
+    Ok(format!(
+        "if [ -e {path} ] || [ -L {path} ]; then exit {STATE_EXISTS}; fi"
+    ))
+}
+
 /// Keep ordinary preparation's startup changes and readiness contract together.
 /// Clone admission can reuse the waiter while preserving proof of boot setup.
 fn preparation_script() -> String {
@@ -53,39 +76,77 @@ impl SystemBackend {
     }
 
     /// Retry only ssh transport failures while the sandbox gateway catches up
-    /// with the API's Running state. A rejected key needs registration, not time.
+    /// with the API's Running state. An attempt that gets no answer is one of
+    /// them: a gateway that is not ready can hang as well as refuse (R-40V4W).
+    /// A rejected key needs registration, not time.
     pub(super) async fn wait_sandbox_ssh(
         &self,
         target: &ProvisioningTarget,
     ) -> Result<(), BackendFailure> {
+        self.wait_sandbox_ssh_within(target, SSH_READY_WAIT, SSH_READY_ATTEMPT)
+            .await
+    }
+
+    /// [`Self::wait_sandbox_ssh`] with its two bounds as arguments, because its
+    /// attempts are real child processes that paused test time cannot drive.
+    ///
+    /// The bounds go to the capture rather than to a timeout around it: only
+    /// the capture ends the process group of the attempt it gives up on. Ending
+    /// one that hung on a shared connection can take up to
+    /// `CAPTURE_PIPE_GRACE` more, so the wait can overrun by that much.
+    async fn wait_sandbox_ssh_within(
+        &self,
+        target: &ProvisioningTarget,
+        wait: Duration,
+        attempt: Duration,
+    ) -> Result<(), BackendFailure> {
+        const CONTEXT: &str = "Could not reach the Tensorlake sandbox";
         require_remote(target, "reaching a Tensorlake sandbox")?;
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+        let deadline = tokio::time::Instant::now() + wait;
+        let remaining = || deadline.saturating_duration_since(tokio::time::Instant::now());
+        // What ssh itself last said. The last attempt is cut short by the
+        // deadline, so its timeout must not replace a real diagnosis, and
+        // neither must an attempt that failed without a word.
+        let mut ssh_error = None;
         loop {
-            let output = self
-                .run_shell(target, "true", Duration::from_secs(15))
-                .await?;
-            match crate::tensorlake::ssh::classify(output.code, &output.stderr) {
-                crate::tensorlake::ssh::SshOutcome::Exited(0) => break,
-                crate::tensorlake::ssh::SshOutcome::AuthRefused => {
-                    return Err(BackendFailure::new(
-                        crate::tensorlake::ssh::AUTH_REFUSED_MESSAGE,
-                        "",
-                    ));
+            let last = match self
+                .run_shell(target, "true", attempt.min(remaining()))
+                .await
+            {
+                Ok(output) => match crate::tensorlake::ssh::classify(output.code, &output.stderr) {
+                    crate::tensorlake::ssh::SshOutcome::Exited(0) => return Ok(()),
+                    crate::tensorlake::ssh::SshOutcome::AuthRefused => {
+                        return Err(BackendFailure::new(
+                            crate::tensorlake::ssh::AUTH_REFUSED_MESSAGE,
+                            "",
+                        ));
+                    }
+                    crate::tensorlake::ssh::SshOutcome::Unreachable => {
+                        if !output.stderr.trim().is_empty() {
+                            ssh_error = Some(BackendFailure::new(CONTEXT, output.stderr.clone()));
+                        }
+                        output.into_failure(CONTEXT)
+                    }
+                    // SSH got through and the command failed, so this must not
+                    // say that the sandbox was out of reach.
+                    _ => {
+                        return Err(BackendFailure::new(
+                            "reaching the Tensorlake sandbox",
+                            output.stderr,
+                        ));
+                    }
+                },
+                Err(failure) if failure.is_timeout() => {
+                    BackendFailure::new(format!("{CONTEXT}: SSH timed out"), "")
                 }
-                crate::tensorlake::ssh::SshOutcome::Unreachable
-                    if tokio::time::Instant::now() < deadline =>
-                {
-                    tokio::time::sleep(Duration::from_secs(1)).await
-                }
-                _ => {
-                    return Err(BackendFailure::new(
-                        "reaching the Tensorlake sandbox",
-                        output.stderr,
-                    ));
-                }
+                Err(failure) => return Err(failure),
+            };
+            // No attempt starts with nothing left to run in.
+            if remaining() <= SSH_READY_PAUSE {
+                return Err(ssh_error.unwrap_or(last));
             }
+            tokio::time::sleep(SSH_READY_PAUSE).await;
         }
-        Ok(())
     }
 
     /// Ordinary installation needs logind and linger after transport is ready.
@@ -193,14 +254,39 @@ impl SystemBackend {
     /// A reused Farhelm state directory may carry another host's identity.
     /// Refuse any existing database before the first install; reruns bypass
     /// this check only after this row records its own installation paths.
+    ///
+    /// Every failure stops setup, but only a check that found the state may
+    /// say so. Blaming the image for a dropped connection would send the user
+    /// looking for a fault in an image that has none.
     pub(super) async fn check_copied_state(
         &self,
         target: &ProvisioningTarget,
         state: &Path,
     ) -> Result<(), BackendFailure> {
-        let path = shell_path(&state.join("supervisor.db"))?;
-        self.require_shell(target, &format!("[ ! -e {path} ] && [ ! -L {path} ]"), "This image or snapshot already contains Farhelm supervisor state. Use an image without a Farhelm installation; copying a host's supervisor identity would duplicate that host").await?;
-        Ok(())
+        self.check_copied_state_within(target, state, COMMAND_TIMEOUT)
+            .await
+    }
+
+    /// [`Self::check_copied_state`] with its bound as an argument, so a test
+    /// can see a check that gets no answer without waiting for the real one.
+    async fn check_copied_state_within(
+        &self,
+        target: &ProvisioningTarget,
+        state: &Path,
+        timeout: Duration,
+    ) -> Result<(), BackendFailure> {
+        let output = self
+            .run_shell(target, &copied_state_script(state)?, timeout)
+            .await
+            .map_err(|failure| failure.explained_as(STATE_UNCHECKED))?;
+        match output.code {
+            Some(0) => Ok(()),
+            // This status can be translated because it is the script's own:
+            // `run_shell` reads it from the record the script's wrapper writes,
+            // never from ssh's exit, and nothing else in the script exits so.
+            Some(STATE_EXISTS) => Err(BackendFailure::new(COPIED_STATE, "")),
+            _ => Err(output.into_failure(STATE_UNCHECKED)),
+        }
     }
 }
 
@@ -579,6 +665,176 @@ stat() {
             scripts.0.lock().unwrap().is_empty(),
             "both transport attempts ran"
         );
+    }
+
+    /// A backend whose commands run `scripts` in order, over connections that
+    /// are not shared. Killing a timed-out client then ends its command too, so
+    /// these tests don't spend the pipe grace that a shared connection's
+    /// surviving remote command would cost them.
+    fn unshared_backend(
+        root: &tempfile::TempDir,
+        scripts: Vec<&'static str>,
+    ) -> (SystemBackend, Arc<Scripts>) {
+        // A control socket path this long cannot be bound.
+        let state = root.path().join("s".repeat(120));
+        std::fs::create_dir(&state).unwrap();
+        let scripts = Arc::new(Scripts(Mutex::new(scripts.into())));
+        let mut backend = SystemBackend::new(state);
+        backend.launcher = scripts.clone();
+        (backend, scripts)
+    }
+
+    fn sandbox_target() -> ProvisioningTarget {
+        ProvisioningTarget::remote(crate::tensorlake::ssh::route(
+            "sandbox@sandbox.sandbox.tensorlake.ai",
+        ))
+    }
+
+    /// A gateway that is not ready can accept a connection and say nothing.
+    /// That attempt is retried like a refused one, or a single hang would fail
+    /// a setup whose sandbox was about to answer.
+    #[farhelm_testtrace::test]
+    async fn an_ssh_attempt_without_an_answer_is_retried() {
+        let root = tempfile::tempdir().unwrap();
+        let (backend, scripts) = unshared_backend(&root, vec!["exec sleep 600", "exit 0"]);
+        backend
+            .wait_sandbox_ssh_within(
+                &sandbox_target(),
+                Duration::from_secs(60),
+                // The healthy second attempt has to fit in this too, also on a
+                // loaded machine.
+                Duration::from_secs(5),
+            )
+            .await
+            .unwrap();
+        assert!(scripts.0.lock().unwrap().is_empty(), "both attempts ran");
+    }
+
+    /// The wait ends at its deadline even when a single attempt could run for
+    /// longer, and says that the sandbox was not reached. A real SSH error seen
+    /// on the way stays the reason, because the deadline cuts the last attempt
+    /// short and its timeout says nothing about the sandbox. Without one, the
+    /// reason is that last attempt's timeout, which is not passed off as the
+    /// host's own words, or its exit status.
+    #[farhelm_testtrace::test]
+    async fn an_ssh_wait_without_answers_ends_at_its_deadline() {
+        for (scripts, wait, expected, unexpected) in [
+            (
+                vec!["exec sleep 600"],
+                Duration::from_millis(300),
+                ": SSH timed out",
+                "host stderr",
+            ),
+            // The pause alone uses up this wait, so there is one attempt.
+            (
+                vec!["exit 255"],
+                Duration::from_secs(1),
+                "exit status 255",
+                "timed out",
+            ),
+            (
+                vec![
+                    "printf 'Connection refused' >&2; exit 255",
+                    "exec sleep 600",
+                ],
+                Duration::from_secs(4),
+                "Connection refused",
+                "timed out",
+            ),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let (backend, scripts) = unshared_backend(&root, scripts);
+            let failure = tokio::time::timeout(
+                Duration::from_secs(60),
+                backend.wait_sandbox_ssh_within(&sandbox_target(), wait, Duration::from_secs(300)),
+            )
+            .await
+            .expect("the deadline caps the attempt")
+            .unwrap_err()
+            .rendered();
+            assert!(
+                scripts.0.lock().unwrap().is_empty(),
+                "every attempt ran: {failure}"
+            );
+            assert!(
+                failure.starts_with("Could not reach the Tensorlake sandbox"),
+                "{failure}"
+            );
+            assert!(failure.contains(expected), "{failure}");
+            assert!(!failure.contains(unexpected), "{failure}");
+        }
+    }
+
+    /// Only a check that found supervisor state may blame the image. A dropped
+    /// connection or a check that never answers says nothing about the image,
+    /// so it is reported as a check that could not be completed. All of them
+    /// still stop setup.
+    #[farhelm_testtrace::test]
+    async fn only_found_supervisor_state_is_reported_as_copied() {
+        for (script, headline, detail) in [
+            ("exit 0", None, ""),
+            ("exit 75", Some(COPIED_STATE), ""),
+            (
+                "printf 'Connection closed' >&2; exit 255",
+                Some(STATE_UNCHECKED),
+                "(exit status 255): host stderr \"Connection closed\"",
+            ),
+            ("exit 2", Some(STATE_UNCHECKED), "(exit status 2)"),
+            ("exec sleep 600", Some(STATE_UNCHECKED), "timed out"),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let (backend, scripts) = unshared_backend(&root, vec![script]);
+            // Long enough that a loaded machine can't time out the others.
+            let timeout = if detail == "timed out" {
+                Duration::from_millis(300)
+            } else {
+                Duration::from_secs(60)
+            };
+            let result = backend
+                .check_copied_state_within(&sandbox_target(), Path::new("/state"), timeout)
+                .await;
+            assert!(scripts.0.lock().unwrap().is_empty(), "{script}: it ran");
+            match headline {
+                None => result.unwrap(),
+                Some(headline) => {
+                    let shown = result.unwrap_err().rendered();
+                    assert!(shown.starts_with(headline), "{script}: {shown}");
+                    assert!(shown.contains(detail), "{script}: {shown}");
+                    if detail == "timed out" {
+                        assert!(
+                            !shown.contains("host stderr"),
+                            "the host said nothing: {shown}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// The script itself must separate state from no state: a database, and a
+    /// link to nowhere that an install could write through, are both state.
+    #[test]
+    fn the_copied_state_script_finds_files_and_dangling_links() {
+        let root = tempfile::tempdir().unwrap();
+        let status = |state: &Path| {
+            std::process::Command::new("sh")
+                .arg("-c")
+                .arg(copied_state_script(state).unwrap())
+                .status()
+                .unwrap()
+                .code()
+        };
+        let state = root.path().join("state with spaces");
+        assert_eq!(status(&state), Some(0), "no state directory");
+        std::fs::create_dir(&state).unwrap();
+        assert_eq!(status(&state), Some(0), "an empty state directory");
+        let database = state.join("supervisor.db");
+        std::fs::write(&database, "copied identity").unwrap();
+        assert_eq!(status(&state), Some(STATE_EXISTS), "a database");
+        std::fs::remove_file(&database).unwrap();
+        std::os::unix::fs::symlink(root.path().join("missing"), &database).unwrap();
+        assert!(!database.exists() && database.is_symlink());
+        assert_eq!(status(&state), Some(STATE_EXISTS), "a dangling link");
     }
 
     /// Every remote script inherits the runtime fallback, while the script
