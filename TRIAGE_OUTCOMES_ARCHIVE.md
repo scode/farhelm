@@ -71089,3 +71089,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `wulktkrutmsx`, bookmark
   `plan/checkout-spares-never-block/06-refused-repeat`,
   [#6331](https://github.com/scode/farhelm/pull/6331/changes).
+
+## spare-help-overstates-discard.md
+
+- Outcome: `fix code`
+- Assessment: You turn off ready checkouts to get disk space back. The help says any cached clone goes the next time you
+  create a checkout on that host. In fact only the clone of the repository you check out goes; the others stay until you
+  check them out or 30 days pass. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  settings/checkouts.rs:49-55 (SPARE_HELP) says 'any cached clone is discarded the next time you create a checkout on
+  that host, or after 30 days unused'. The cleanup reads only one repository's record
+  (farhelm-supervisor/src/spare_checkouts.rs, discard_except and sweep_locations). R-9D6XX agrees with the supervisor.
+  Not verified: The caller in spare_builder.rs was taken from the finding. Bucket: `other`. 'other' is right: nothing is
+  lost.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: Reword to: each repository's cached clone is discarded after you next check it out on that host,
+  or after 30 days unused. About 10 lines, tests included.
+- Execution: Fixed as decided. Change `knopvyvqpoyx`, bookmark
+  `plan/checkout-spares-never-block/07-ready-checkout-help`,
+  [#6332](https://github.com/scode/farhelm/pull/6332/changes).

@@ -2685,10 +2685,6 @@ consequences.
   that named open tabs is sent without a tab guard (`session_list/delete.rs:376`), so a tab that finishes opening behind
   the question is closed unnamed (`R-7KJS4` calls it an accepted gap without a reason).
 
-- [`spare-help-overstates-discard.md`](spare-help-overstates-discard.md) — The ready-checkout switch's help
-  (`settings/checkouts.rs:50`) says any cached clone goes with the next checkout on a host, but only that repository's
-  clone does (`R-9D6XX`).
-
 - [`switch-save-test-covers-six-of-eighteen.md`](switch-save-test-covers-six-of-eighteen.md) — Test gap:
   `each_switch_saves_its_own_preference_field_under_the_preferences_key` (`settings/tests.rs:2165`) covers 6 of 18
   switches; the Muse and Antigravity hint writes are checked nowhere.
@@ -3137,9 +3133,9 @@ consequences.
   settings can't refuse a keyed retry (true only for managed checkouts; see `R-WS66A`) and that a replacement's identity
   names its source, which no code does.
 
-- [`global-post-clone-clear-says-this-host.md`](global-post-clone-clear-says-this-host.md) — `farhelm helm
-  checkout-config` names its settings differently from the app and does not say that checkouts are refused while no
-  folder is set.
+- [`global-post-clone-clear-says-this-host.md`](global-post-clone-clear-says-this-host.md) —
+  `farhelm helm checkout-config` names its settings differently from the app and does not say that checkouts are refused
+  while no folder is set.
 
 - [`custom-permission-clears-default-untested.md`](custom-permission-clears-default-untested.md) — Test gap:
   `only_an_explicit_selection_shapes_history_and_remembered_defaults` (`store.rs:13788`) checks that Custom clears the
@@ -3538,8 +3534,8 @@ consequences.
   changes" and quick-launch lines (`templates/editor.rs:1194`, 1226) are plain text without a role or name, so a screen
   reader finds neither (`R-R6TZG`).
 
-- [`failed-preparation-skips-cache-cleanup.md`](failed-preparation-skips-cache-cleanup.md) — `attempt`
-  (`service/spare_builder.rs:347`) returns `prepare`'s error before the helper that consolidates the repository cache,
+- [`failed-preparation-skips-cache-cleanup.md`](failed-preparation-skips-cache-cleanup.md) — `clean_up_and_prepare`
+  (`service/spare_builder.rs:443`) returns `prepare`'s error before the helper that consolidates the repository cache,
   so where preparing always fails (Linux without `openat2`) the cache keeps growing (`R-3FFNQ`).
 
 - [`goose-conversations-call-uninstalled-farhelm.md`](goose-conversations-call-uninstalled-farhelm.md) — Goose saves

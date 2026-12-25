@@ -3,8 +3,8 @@
 //!
 //! `CONTRACT/checkouts.md` (R-QRFJF, the Checkouts section). Ported from the old Settings dialog's Checkouts section
 //! and its `CheckoutSpareSettings` (`checkout_spare.rs`) at reference commit `24bc0580`, with its words, its folder
-//! note and its documentation link. The two fields are views of their own ([`super::checkout_field`]); this module
-//! holds the section's words and the switch.
+//! note and its documentation link, except that the switch's help now says when each cached clone goes. The two fields
+//! are views of their own ([`super::checkout_field`]); this module holds the section's words and the switch.
 //!
 //! The switch is helm configuration behind `/api/checkout-spare`, which the helm does not push, so it is a
 //! [`Configured`] switch like Agent trust's, sharing their state, read, save, press guard and failure line
@@ -44,15 +44,14 @@ pub(super) const SPARE_DOCS_ID: &str = "settings-checkout-spare-docs";
 /// The page the old help linked to for how a prepared checkout differs from a fresh clone.
 const SPARE_DOCS: &str = "https://farhelm.io/docs/using/start-a-session/#prepared-checkouts";
 
-/// The switch's help, the old wording (R-A4C2C: it "explains one extra checkout's disk space per repository and host,
-/// promptless login-shell preparation, earlier file times and Git hooks/filters, and discard on the next create or
-/// after 30 days unused; it links the full earlier-clone caveats").
+/// The switch's help: what keeping a checkout ready costs, how it differs from a fresh clone, and which cached clone
+/// goes when once the switch is off (R-A4C2C lists what it has to say).
 pub(super) const SPARE_HELP: &str = "On by default. Keeps one cached clone per repository and host (using extra disk \
                           space), fetched in the background through your login shell without prompting for \
                           credentials. The next checkout updates that clone instead of cloning from scratch, so \
                           unchanged files keep older modification times and Git hooks and filters run ahead of time. \
-                          Turning this off only affects future checkouts; any cached clone is discarded the next time \
-                          you create a checkout on that host, or after 30 days unused.";
+                          Turning this off only affects future checkouts. Each repository's cached clone is discarded \
+                          after the next checkout of that repository on the same host, or after 30 days unused.";
 
 fn spare_path() -> Result<ApiPath, PathError> {
     ApiPath::api(&["checkout-spare"])

@@ -24,7 +24,8 @@ Confidence: confirmed from source. How common such trees are was not measured.
 Suggested bucket: `other`. The depth is uncommon, though the dead end is complete.
 
 Possible cover: `R-93NKP` specifies the limit and gives the number of open files as its reason. It does not accept a
-Retry that cannot work. `undeletable-spare-blocks-preparation.md` is about ready checkouts.
+Retry that cannot work. The plan `checkout-spares-never-block` settled the same limit for ready checkouts: such a copy
+stays, but no longer blocks the next one (R-RAE6N).
 
 This came from the whole-product user-experience review, by reading source. Nothing was run. The defect is still there
 on main at f3cacd97a.

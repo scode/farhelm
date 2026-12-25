@@ -5333,35 +5333,39 @@ fn a_refused_switch_save_keeps_a_waiting_close_open_on_its_page(cx: &mut TestApp
 /// the line below the fold and Escape looks ignored. Specified: in a window 560 pixels tall, where Checkouts shown from
 /// its top ends above the spare switch, the switch turned on from the keyboard, Sessions shown and Escape pressed; the
 /// helm's refusal shows Checkouts with the spare switch's failure line wholly inside the body's visible part.
-#[gpui::test]
-fn a_refused_switch_below_the_fold_is_scrolled_into_view_when_it_stops_a_close(
-    cx: &mut TestAppContext,
-) {
-    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
-    cx.simulate_resize(size(px(720.), px(560.)));
-    settle(cx);
-    show_checkouts(&mut helm, cx, Value::Null, Value::Null, false);
-    assert!(
-        bounds(cx, super::checkouts::SPARE_ID).top() > bounds(cx, DIALOG_BODY).bottom(),
-        "the premise: from its top, the page ends above the switch"
-    );
-    reach(cx, super::checkouts::SPARE_ID);
-    keys(cx, "space");
-    let (save, body) = one_put(&mut helm, "/api/checkout-spare");
-    assert_eq!(body, json!({ "enabled": true }), "the premise");
-    click_section(cx, Section::Sessions);
-    keys(cx, "escape");
-    assert!(any_open(cx), "the premise: Escape waits for the save");
-    helm.reply(save, 503, Some(json!("fixture spare save refused")));
-    settle(cx);
-    assert!(any_open(cx), "the refusal keeps Settings open");
-    assert_eq!(heading(cx).as_deref(), Some("Checkouts"));
-    assert!(
-        shows_whole(cx, super::checkouts::SPARE_ERROR_ID, DIALOG_BODY),
-        "the failure line {:?} is inside the body's visible part {:?}",
-        bounds(cx, super::checkouts::SPARE_ERROR_ID),
-        bounds(cx, DIALOG_BODY)
-    );
+///
+/// The switch, its help and the failure line together fill most of the page at this height, the smallest the window
+/// allows. Whether they fit depends on how the help wraps, so the test uses the real text system (R-VE9DD); the
+/// simulated one's wider letters give the help more lines than any user gets.
+#[test]
+fn a_refused_switch_below_the_fold_is_scrolled_into_view_when_it_stops_a_close() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+        cx.simulate_resize(size(px(720.), px(560.)));
+        settle(cx);
+        show_checkouts(&mut helm, cx, Value::Null, Value::Null, false);
+        assert!(
+            bounds(cx, super::checkouts::SPARE_ID).top() > bounds(cx, DIALOG_BODY).bottom(),
+            "the premise: from its top, the page ends above the switch"
+        );
+        reach(cx, super::checkouts::SPARE_ID);
+        keys(cx, "space");
+        let (save, body) = one_put(&mut helm, "/api/checkout-spare");
+        assert_eq!(body, json!({ "enabled": true }), "the premise");
+        click_section(cx, Section::Sessions);
+        keys(cx, "escape");
+        assert!(any_open(cx), "the premise: Escape waits for the save");
+        helm.reply(save, 503, Some(json!("fixture spare save refused")));
+        settle(cx);
+        assert!(any_open(cx), "the refusal keeps Settings open");
+        assert_eq!(heading(cx).as_deref(), Some("Checkouts"));
+        assert!(
+            shows_whole(cx, super::checkouts::SPARE_ERROR_ID, DIALOG_BODY),
+            "the failure line {:?} is inside the body's visible part {:?}",
+            bounds(cx, super::checkouts::SPARE_ERROR_ID),
+            bounds(cx, DIALOG_BODY)
+        );
+    });
 }
 
 /// R-NR1D5 and R-FCTN5: the refusal brought into view is the one that stopped the close. Notifications keeps a failed
