@@ -66312,3 +66312,20 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   test keeps only its quarantine case, renamed to say so, and a new test proves that the other folder stays. Change
   `oqwvmynz`, bookmark `plan/restored-backup-keeps-newer-work/01-keep-attachments`,
   [#6181](https://github.com/scode/farhelm/pull/6181/changes).
+
+## restart-stops-hidden-working-agent-unasked.md
+
+- Outcome: `fix spec+code`
+- Assessment: After restoring an older database a session looks ended although its agent still works. Restart stops that
+  agent without asking. Confirmed. Rare. The conversation survives; the current work doesn't. Checked on main
+  (`c755f4a1f`) by source inspection, not reproduced. Bucket: `high` is arguable.
+- Decision: One question settled 17 findings: "Should Farhelm close the rare gaps that leave a secret or permission in
+  place, or destroy files and work?" The maintainer chose "Close them all" on 2026-12-24: Each gets its smallest fix.
+  Two credential gaps share one change, and so do the two checkout folder ones. About 14 changes, roughly 1,400 lines.
+  Rules to change: the rules on reloading sessions at startup, next to R-9BG71.
+- Completion criteria: Recognize the newer running agent at startup; about 150–300 lines. It also fixes a queued item
+  outside this bucket. Covered by a test. The rule states the behavior.
+- Execution: Fixed as decided. The same change fixes `restored-db-hides-newer-run-and-fails-restart.md`, which triage
+  had already removed from the queue as covered by this plan. Change `ztwoonvz`, bookmark
+  `plan/restored-backup-keeps-newer-work/02-find-newer-agent`,
+  [#6182](https://github.com/scode/farhelm/pull/6182/changes).

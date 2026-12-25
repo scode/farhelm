@@ -10294,6 +10294,7 @@ mod tests {
                 run: RunCells {
                     failed_before_host: false,
                     leftover_child: None,
+                    later_launch_unread: false,
                     launch_boot_ended: false,
                     launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                     launch_cleanup_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -10491,6 +10492,7 @@ mod tests {
             run: RunCells {
                 failed_before_host: false,
                 leftover_child: None,
+                later_launch_unread: false,
                 launch_boot_ended: false,
                 launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 launch_cleanup_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),

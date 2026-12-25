@@ -500,12 +500,13 @@ Why: R-8Y3CF promises the scrollback only while the terminal still exists, and k
 need a second encode path for a rare case.
 
 A directly integrated agent's Restart carries a transcript from a runtime that has adopted its host, or, when its launch
-was never confirmed and no runtime of the running supervisor ever caught up with that launch's host, from the newest
-recorded host still running, which it reads before ending it (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`,
-R-BQ832). With neither, the new agent host starts with no carried transcript and no separator, only a warning for each
-prompt a runtime here still held when the host went (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-ACCKR).
-Prompts held only by a host that is gone and that this supervisor never adopted (after a reboot, say) go with that host,
-unnamed.
+was never confirmed (or its session stands for a later launch the start could not read,
+`crates/farhelm-supervisor/src/service/core/host_handover/CONTRACT.md`, R-6EKEX) and no runtime of the running
+supervisor ever caught up with that launch's host, from the newest recorded host still running, which it reads before
+ending it (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832). With neither, the new agent host starts
+with no carried transcript and no separator, only a warning for each prompt a runtime here still held when the host went
+(`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-ACCKR). Prompts held only by a host that is gone and that
+this supervisor never adopted (after a reboot, say) go with that host, unnamed.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_conversation_survives_restarts_that_fail,

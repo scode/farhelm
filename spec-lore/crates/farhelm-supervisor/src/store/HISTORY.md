@@ -90,6 +90,13 @@ retired: R-BB46B
   reboot. Schema 43 added `sessions.direct_config_overrides` because the agent host and its checkpoint are gone after a
   reboot and copies of the launch must still get the original settings. The upgrade left existing rows at SQL `NULL`.
   Source is the `acp-restart-model-effort` plan, Q1–Q4.
+- 2026-12-24 (R-ZRWZT, R-N0C8H): a reload can now move a row to a later launch, found after an older database was
+  restored. The move clears a direct agent's saved model and effort, which the maintainer's choice of 2026-12-19 above
+  keeps for a plain Restart, because the later launch's host may run with a pair the row never saw. A Restart that makes
+  the same move, past a launch the start could not read (R-6EKEX), keeps the pair, since that launch's agent has already
+  been stopped. It also clears the mark that a launch left no host. Both follow from the maintainer's decision that a
+  start recognizes a newer running agent; source: triage outcome `restart-stops-hidden-working-agent-unasked.md`
+  ("Recognize the newer running agent at startup"), plan `restored-backup-keeps-newer-work`.
 
 ## Launches known to have left no host (schema 44)
 

@@ -40,6 +40,9 @@ container and sandbox specifics are in the environments parts.
   loading at screen login is unverified (known gap).
 - R-WYK2G: After a host reboot the supervisor starts automatically on Linux hosts with system integration; the desktop's
   local supervisor returns when the app or binary next starts.
+- R-6BT3F: After an older supervisor database is restored, a session whose agent still runs from a later Restart shows
+  that agent and its real status, so Restart asks as usual. If something from a later Restart may still run but cannot
+  be read, the session shows as unknown, not as ended.
 
 **After a reboot**
 
@@ -239,6 +242,25 @@ app's local supervisor returns when the app or binary is next started. A remote 
 stated in its setup plan.
 
 enforced_by: review
+
+### R-6BT3F: An agent restarted after the restored backup
+
+The session keeps the backup's launch settings, so the settings and permission mark shown may not be those of the
+running agent (R-B7Q33). It keeps the backup's conversation until the running agent reports a newer one, so a Restart
+before that may resume the older conversation. An OMP agent's reports are refused until its next Restart, with a
+notification, because the backup lacks the launch facts they are checked against (R-KZNCQ, R-KX083), and a launch found
+this way gets no silent-hook warning (R-AX2Y8). A direct agent's model and effort come from the running agent; if it has
+none saved, the backup's launch settings apply (R-ZRWZT). The newer values were lost with the newer database (R-K25S1).
+
+If the later agent's host is gone, the session is judged from the backup's record as at any start: one recorded as ended
+stays so (R-CZ0W6), and one recorded as running shows as exited or, after a reboot, as interrupted (R-RATX7). Sessions
+the backup does not list stay unlisted (R-QGMNC).
+
+enforced_by: test:crates/farhelm/tests/e2e/host_relaunches.rs::an_agent_restarted_after_the_restored_backup_is_found,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reload_finds_a_direct_agent_restarted_after_the_backup,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_unreadable_later_terminal_launch_is_unknown_whatever_the_backup_says,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unreadable_later_direct_launch_is_unknown_whatever_the_backup_says,
+test:crates/farhelm-supervisor/src/service/core.rs::omp_reports_from_a_launch_found_after_a_restore_are_refused_and_notify
 
 ### R-RATX7: Interrupted is a lost-track state
 

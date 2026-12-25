@@ -926,7 +926,7 @@ pub enum SessionStatus {
     /// never-render rule, not a latency bound, is the contract.
     ///
     /// The authoritative `Unknown` gets no badge of its own either, for as
-    /// long as the supervisor refuses the host. Only a question that depends
+    /// long as the supervisor cannot use the host. Only a question that depends
     /// on it, such as Delete's, says that the status is unknown.
     #[default]
     Unknown,
@@ -1408,15 +1408,18 @@ pub struct SessionInfo {
     #[serde(default)]
     pub status: SessionStatus,
     /// Whether an `Unknown` [`Self::status`] is a finding rather than a gap
-    /// (R-8F034). `true` only on a listed `Unknown` whose directly
-    /// integrated agent's host the supervisor has refused for good: it will
-    /// never learn more about that agent, which may still be running, so
-    /// this `Unknown` replaces whatever status the helm had cached. Every
-    /// other `Unknown` is provisional, and the helm keeps the last status it
-    /// knew until a definite one arrives (`farhelm-helm`'s
-    /// `session_cache::merged_status`). Without the distinction a cached
-    /// `Exited` stayed on screen for good, and its Delete and Replace asked
-    /// for an ended agent the supervisor could not vouch for.
+    /// (R-8F034). `true` only on a listed `Unknown` that no later refresh
+    /// betters until the supervisor looks at the agent's host again, for one
+    /// of two reasons: the supervisor refused the directly integrated agent's
+    /// host for good, or the session's record (an older one, restored) may
+    /// predate a Restart whose host the supervisor cannot read (R-6EKEX).
+    /// Either agent may still be running, so this `Unknown` replaces whatever
+    /// status the helm had cached. Every other `Unknown` is provisional, and
+    /// the helm keeps the last status it knew until a definite one arrives
+    /// (`farhelm-helm`'s `session_cache::merged_status`). Without the
+    /// distinction a cached `Exited` stayed on screen for good, and its
+    /// Delete and Replace asked for an ended agent the supervisor could not
+    /// vouch for.
     ///
     /// Read it through [`Self::has_provisional_unknown_status`]. It says
     /// nothing on any other status, where it is always `false`. Cached rows

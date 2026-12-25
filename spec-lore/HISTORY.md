@@ -34,6 +34,15 @@ where a later entry describes one of those decisions at more length, it repeats 
   newer checkouts along. The refusal is the whole fix: checkouts that already sit in such a folder get no further
   protection. Source: triage outcomes `trash-delete-destroys-nested-archives.md` and
   `spare-cleanup-destroys-nested-checkouts.md` ("Close them all"), plan `deletes-spare-what-you-use`.
+- 2026-12-24 (R-6BT3F, R-75ND8, R-3XDE5, R-Q6EV7): the maintainer decided that a supervisor start recognizes an agent
+  restarted after the restored backup, and that the rule states the behavior. Such an agent used to run unseen while its
+  session was judged from the backup's record, so Restart stopped it without asking (R-9BG71) and could then fail on the
+  launch record it had left. On the planning page the same day the maintainer accepted that the session may show the
+  backup's permission mark until its next Restart (R-B7Q33). As before, the session also keeps the backup's conversation
+  until the running agent reports a newer one, so R-75ND8 and R-3XDE5 now name R-6BT3F among the accepted tracking gaps,
+  and R-Q6EV7 names its OMP agents, whose reports are refused (R-4DGJ9). Source: triage outcome
+  `restart-stops-hidden-working-agent-unasked.md` ("Recognize the newer running agent at startup"), plan
+  `restored-backup-keeps-newer-work`.
 - 2026-12-24 (R-FGZ0Q): the maintainer decided that a supervisor start keeps the attachment folder of a session its
   database does not list, and logs it. The start-up cleanup used to delete such a folder as a leftover of a deleted
   session, which cost the attachments of every newer session once an older `supervisor.db` was restored. The rule had

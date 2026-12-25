@@ -9,6 +9,12 @@ removing a cited rule; nothing here is a current rule.
   retry included, so a session whose host had hung could no longer be deleted that way once a reconnect had failed. Only
   a startup placeholder, which never adopted a process, is settled now; a handle that kept its adopted process is ended
   through that process (R-NNGTQ, R-9BG71); source: plan `readoption-placeholder-adopted-process`.
+- 2026-12-24 (R-6EKEX, R-PJ6RK): the maintainer decided that a start recognizes a newer running agent. A reload used to
+  match a row only to its own launch, or to what its own socket and record named, so after an older `supervisor.db` was
+  restored it overlooked the host of a later Restart, and a later host it could not read left the backup's record
+  speaking for the session. A row is now moved to the later launch first, and an unreadable one lists the session as
+  unknown whatever the row records; source: triage outcome `restart-stops-hidden-working-agent-unasked.md` ("Recognize
+  the newer running agent at startup"), plan `restored-backup-keeps-newer-work`.
 
 ## The startup reclaim
 

@@ -68,7 +68,8 @@ CONTRACT.
 
 - R-HQJ57: Terminal-host startups converge from both generations' launch records (taking newest earlier only if current
   has none, skipping only gone hosts); unconfirmed direct-agent reload/retry recovers only a verified current-launch
-  match (R-1PMHJ; detail).
+  match (R-1PMHJ; detail). Reload first moves a direct agent's row to its newest later launch that is not gone, if that
+  launch's recorded host is verified by its tag.
 - R-H2XE3: After a crash once the new host started, reload finds the new host by its tag and confirms it, and the old
   host is superseded.
 - R-SC37A: Every reload, after committing, ends each unclaimed live agent terminal host whose host row has a confirmed
@@ -331,10 +332,16 @@ Before the replacement had a launch record (the generation was claimed, or a fai
 the previous record was restored), the row's own generation has no host, no `terminal_address` and no record. Then, and
 only then, the host of the newest earlier generation that has an agent launch record is taken as the row's terminal,
 when the scan read it at the record's socket. A record whose host the scan found gone is passed over for the next older
-one (a dead host has nothing to keep or supersede). Any other record whose host was not read there, or a launch
-directory that cannot be listed in full, leaves the row with no terminal, and the next start tries again, so an older
-host with older history is never taken while the newer one is merely unreadable. The taken host's socket is recorded in
-`terminal_address` (the row lists the previous run's exit), so the next Restart seeds from it and ends it.
+one (a dead host has nothing to keep or supersede). Any other record whose host was not read there leaves the row with
+no terminal, and the next start tries again, so an older host with older history is never taken while the newer one is
+merely unreadable. A launch directory that cannot be listed in full leaves every session's later launches unknown, which
+R-6EKEX covers. The taken host's socket is recorded in `terminal_address` (the row lists the previous run's exit), so
+the next Restart seeds from it and ends it.
+
+Only a restored older database leaves a row with later launches (a terminal agent's: R-PJ6RK). For an `agent_host` row,
+reload reads their records newest first. A gone host is passed over; a host whose tag names its launch moves the row to
+that launch, which then awaits confirmation as below; one that cannot be settled ends the search, starts no runtime for
+the row and records nothing (R-6EKEX). A retry never does this, and adopts nothing for such a row.
 
 An `agent_host` row gets no earlier-generation fallback. For a launching `agent_host` row without an address, reload and
 a keyed retry use the current launch's record to recover and confirm a host whose tag matches the session and launch
@@ -358,6 +365,10 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reload
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retried_create_adopts_an_unconfirmed_launch_once_its_socket_folder_passes,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retried_create_adopts_an_unconfirmed_launch_its_scope_already_settled,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_recovered_launch_whose_confirmation_fails_is_confirmed_at_the_next_start,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reload_finds_a_direct_agent_restarted_after_the_backup,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::the_newest_later_direct_launch_that_is_not_gone_decides,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_later_direct_launch_that_cannot_be_recorded_is_found_at_the_next_start,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retried_create_leaves_a_restarted_sessions_older_host_alone,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retried_create_adopts_its_launch_when_the_confirmation_cannot_be_written,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reload_leaves_an_unconfirmed_launch_whose_first_stage_still_runs,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_retried_create_never_waits_for_the_sessions_lifecycle_claim

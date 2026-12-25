@@ -34,8 +34,11 @@ contract; how Restart replaces a host is `crates/farhelm-supervisor/src/service/
   database; an unreadable database refuses before any host is contacted.
 - R-5ZC3K: The reload scan takes over the hosts it reaches, so a supervisor without its state directory's claim scans
   nothing.
-- R-PJ6RK: Reload matches each host row to a host by tag, else by the socket the row names (its `terminal_address`, or
-  its own generation's launch record, never an earlier one's).
+- R-PJ6RK: Reload first looks at a row's later launches, newest first and passing over gone hosts (only a restored older
+  database leaves any): a live host with that launch's tag that it can adopt moves the row to it; one that cannot be
+  read or adopted ends the search, and the row is neither moved nor matched to an older host (R-6EKEX). Every other host
+  row is then matched to a host by tag, else by the socket the row names (its `terminal_address`, or its own
+  generation's launch record, never an earlier one's).
 - R-X4F82: A host at the row's `terminal_address` tagged for the same session's agent at an earlier generation is the
   row's own.
 - R-PQ01D: A host found at reload is adopted as recovered (snapshot restored, tail replayed under the replay policy); an
@@ -184,7 +187,21 @@ review
 Reload scans the socket directory (discovery). The tag names the session and launch generation. The launch record is
 used for a launch never confirmed.
 
-enforced_by: test:crates/farhelm/tests/e2e/host_restarts.rs::an_unconfirmed_host_launch_is_found_by_its_tag, review
+A row moved to a later launch is left as a Restart leaves it before its confirmation, so the reload confirms it like any
+unconfirmed launch. Its terminal host is adopted before the row is moved, because a moved row hides from later starts
+that the launch was a later one. If the newest later launch that is not gone cannot be read or adopted, the row is not
+moved, and no older host is taken for it, even when an older later launch or the row's own launch is live (R-6EKEX). The
+same goes for a move that cannot be stored. Re-adoption does not move a row, so such a host is adopted only by the next
+supervisor start, even if it becomes readable earlier (accepted, R-XJFA6). A later launch that ran the other kind of
+agent leaves the row as it is.
+
+enforced_by: test:crates/farhelm/tests/e2e/host_restarts.rs::an_unconfirmed_host_launch_is_found_by_its_tag,
+test:crates/farhelm/tests/e2e/host_relaunches.rs::an_agent_restarted_after_the_restored_backup_is_found,
+test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restored_backups_own_live_host_gives_way_to_the_newer_one,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::the_newest_later_terminal_launch_that_is_not_gone_decides,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_later_terminal_launch_that_cannot_be_recorded_is_found_at_the_next_start,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_later_launch_of_the_other_kind_leaves_a_terminal_session_as_it_is,
+review
 
 ### R-X4F82: An earlier generation at the row's address
 

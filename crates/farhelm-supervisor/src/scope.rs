@@ -601,9 +601,10 @@ impl ScopeManager {
         }
     }
 
-    /// Whether this is the manager [`Self::disabled`] builds, for a test of
-    /// which one a constructor picked.
-    #[cfg(test)]
+    /// Whether this is the manager [`Self::disabled`] builds: a platform
+    /// where no launch ever has a scope. Asks nothing of any manager, so
+    /// unlike [`Self::require`] it does not say whether a scope could be made
+    /// now.
     pub(crate) fn is_disabled(&self) -> bool {
         matches!(self.mode, Mode::Disabled)
     }

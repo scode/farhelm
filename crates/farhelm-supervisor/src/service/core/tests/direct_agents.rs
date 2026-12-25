@@ -6390,6 +6390,22 @@ fn write_agent_launch_record(
     generation: i64,
     socket: &Path,
 ) -> PathBuf {
+    let ended = crate::hosts::HostProcess {
+        pid: std::process::id(),
+        start: 0,
+    };
+    write_agent_launch_record_from(state, id, generation, socket, ended)
+}
+
+/// [`write_agent_launch_record`] with `starter` as the launch's first stage.
+#[cfg(target_os = "linux")]
+fn write_agent_launch_record_from(
+    state: &StateDir,
+    id: &str,
+    generation: i64,
+    socket: &Path,
+    starter: crate::hosts::HostProcess,
+) -> PathBuf {
     use crate::service::core::direct_agents::AgentLaunchRecord;
     let artifacts = LaunchArtifacts::for_launch(state.path(), id, generation);
     std::fs::create_dir_all(artifacts.host().parent().unwrap()).unwrap();
@@ -6398,10 +6414,7 @@ fn write_agent_launch_record(
         artifacts.host(),
         AgentLaunchRecord {
             socket: crate::hosts::HostName::parse(name).unwrap(),
-            starter: crate::hosts::HostProcess {
-                pid: std::process::id(),
-                start: 0,
-            },
+            starter,
         }
         .encode(),
     )
@@ -7139,10 +7152,8 @@ async fn a_recovered_launch_whose_confirmation_fails_is_confirmed_at_the_next_st
 /// panicking before its own cleanup leaves no stand-in process behind
 /// (`std::process::Child` does neither on drop). Killing one already ended
 /// and reaped is harmless; the errors are ignored for that reason.
-#[cfg(target_os = "linux")]
-struct KillOnDrop(std::process::Child);
+pub(super) struct KillOnDrop(std::process::Child);
 
-#[cfg(target_os = "linux")]
 impl Drop for KillOnDrop {
     fn drop(&mut self) {
         let _ = self.0.kill();
@@ -10959,4 +10970,628 @@ async fn an_unsaved_undo_does_not_hold_the_old_agents_limits_against_the_new_lau
         .await
         .expect("the new launch restarts");
     shown_after_restart(&stored.sup, &stored.id).await;
+}
+
+// ---- Rows an older database left behind ------------------------------------------
+
+/// A launch's first stage that still runs, and its identity for the launch
+/// record. While it runs nothing can tell whether the launch's host will come
+/// up, which is how these tests make a later launch unreadable.
+pub(super) fn running_first_stage() -> (KillOnDrop, crate::hosts::HostProcess) {
+    let child = KillOnDrop(
+        std::process::Command::new("sleep")
+            .arg("600")
+            .spawn()
+            .expect("start a stand-in first stage"),
+    );
+    let identity =
+        crate::hosts::HostProcess::current(child.0.id()).expect("the first stage's identity");
+    (child, identity)
+}
+
+/// An agent socket path in `state` that nothing serves, in a socket folder
+/// that passes its check.
+#[cfg(target_os = "linux")]
+fn unserved_agent_socket(state: &StateDir) -> PathBuf {
+    crate::hosts::ensure_agents_dir(state.path()).expect("the agent socket folder");
+    crate::hosts::HostName::random()
+        .unwrap()
+        .socket_in(&crate::hosts::agents_dir(state.path()))
+}
+
+/// [`direct_row`] at launch 0 as a confirmed launch at `socket`, recorded with
+/// no scope: these tests' supervisors have no scope manager, and a refusal must
+/// be about the agent rather than about a scope they cannot check.
+#[cfg(target_os = "linux")]
+fn confirmed_direct_row(id: &str, socket: &Path) -> crate::store::StoredSession {
+    let mut row = direct_row(id, 0);
+    row.terminal_address = socket.file_name().unwrap().to_str().unwrap().to_string();
+    row.outcome = LastOutcome::Running;
+    row.launch_scoped = false;
+    row
+}
+
+/// A chat agent restarted after its database's backup was taken is found and
+/// adopted by the next start, whatever the backup says of the session, and
+/// nothing is sent to it again.
+///
+/// Why: the backup names the launch before that Restart, so the session listed
+/// as ended, or as having no reachable agent, while the agent worked on, and
+/// Restart stopped it without asking (R-9BG71). Agent hosts are never scanned
+/// for (R-1PMHJ), so the launch record is all there is to find it by. The
+/// agent answered its first prompt once, and a second copy would be a turn the
+/// user never asked for (R-650Q4).
+///
+/// Specified: launch 1's host, whose first runtime delivered the prompt
+/// `hello` and saw it answered, and launch 1's record, under a row still at
+/// launch 0, in each state of [`backup_rows`]. The next supervisor's runtime
+/// for the session drives launch 1's host and holds the first one's
+/// transcript, with one prompt; the row is at launch 1, running at that host's
+/// address, and names the recorded launch and conversation still.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_reload_finds_a_direct_agent_restarted_after_the_backup() {
+    use super::host_terminals::{backup_rows, store_row};
+    use crate::direct_agent::runtime::Link;
+    use crate::direct_agent::runtime::tests::agent_host_in;
+    use crate::service::core::direct_agents::start_reloaded_runtime;
+
+    let id = uuid::Uuid::new_v4().to_string();
+    for (what, mut row) in backup_rows(&confirmed_direct_row(&id, Path::new("/hosts/ABCDEFGH"))) {
+        let state = StateDir::new();
+        row.captured_conversation = Some("s1".into());
+        let socket = agent_host_in(state.path(), &id, 1, SH_AGENT, launch(Some("hello"))).await;
+        let first = start_reloaded_runtime(&id, 1, AgentKind::AntigravityAcp, &socket);
+        until_caught_up(&first, "the first prompt's answer").await;
+        let answered = first.carried_run().transcript;
+        assert_eq!(prompts_in(&answered), 1, "premise: {answered:?}");
+        first.close();
+        until(&first, "the first runtime to let go", |status| {
+            matches!(status.link, Link::Closed { .. })
+        })
+        .await;
+        write_agent_launch_record(&state, &id, 1, &socket);
+        let before = store_row(&state, row).await;
+
+        let sup = restarted_supervisor(&state).await;
+        let runtime = published_runtime(&sup, &id).await;
+        assert_eq!(
+            runtime.socket().file_name(),
+            socket.file_name(),
+            "{what}: the later launch's host"
+        );
+        until_caught_up(&runtime, "the adopted run").await;
+        let transcript = runtime.carried_run().transcript;
+        assert_eq!(prompts_in(&transcript), 1, "{what}: {transcript:?}");
+        assert_eq!(said(&transcript), said(&answered), "{what}");
+        assert_confirmed_at(&sup, &id, &socket).await;
+        let row = sup.store.session(&id).await.unwrap().unwrap();
+        assert_eq!(row.generation, 1, "{what}");
+        assert_eq!(row.launch, before.launch, "{what}");
+        assert_eq!(
+            row.captured_conversation, before.captured_conversation,
+            "{what}"
+        );
+
+        runtime.close();
+        sup.end_agent_host(&socket, &id)
+            .await
+            .expect("end the host");
+    }
+}
+
+/// A chat session whose newer launch cannot be read lists as unknown whatever
+/// the backup says of it, and the older launch's host is not adopted for it.
+///
+/// Why: as for a terminal session
+/// (`an_unreadable_later_terminal_launch_is_unknown_whatever_the_backup_says`),
+/// with one more way to go wrong. A chat session has no terminal handle to
+/// stand for the newer host, so an entry with no runtime is all there is, and
+/// a backup that has the session as ended would otherwise read as proof that
+/// its agent is gone (R-6EKEX, R-JGQCF).
+///
+/// Specified: a row at launch 0 in each state of [`backup_rows`], with a
+/// running host of launch 0 at its address, and launch 1's record naming a
+/// first stage that still runs. The supervisor serves; the session has no
+/// runtime, `assert_shows_unread_launch` holds, and launch 0's host still
+/// answers.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn an_unreadable_later_direct_launch_is_unknown_whatever_the_backup_says() {
+    use super::host_terminals::{assert_shows_unread_launch, backup_rows, store_row};
+    use crate::direct_agent::runtime::tests::{agent_host_answers, agent_host_in};
+
+    let (_first_stage, starter) = running_first_stage();
+    let id = uuid::Uuid::new_v4().to_string();
+    for (what, mut row) in backup_rows(&confirmed_direct_row(&id, Path::new("/hosts/ABCDEFGH"))) {
+        let state = StateDir::new();
+        let older = agent_host_in(state.path(), &id, 0, SH_AGENT, launch(None)).await;
+        if !row.terminal_address.is_empty() {
+            row.terminal_address = older.file_name().unwrap().to_str().unwrap().to_string();
+        }
+        write_agent_launch_record(&state, &id, 0, &older);
+        write_agent_launch_record_from(&state, &id, 1, &unserved_agent_socket(&state), starter);
+        let stored = store_row(&state, row).await;
+
+        let sup = restarted_supervisor(&state).await;
+        let served = serve_until_answering(&sup).await;
+        assert!(
+            sup.sessions.lock().await[&id].direct.is_none(),
+            "{what}: no runtime drives an older launch's host in its place"
+        );
+        assert_shows_unread_launch(&sup, &stored, what).await;
+        assert!(agent_host_answers(&older).await, "{what}");
+        served.abort();
+        sup.end_agent_host(&older, &id).await.expect("end the host");
+    }
+}
+
+/// Of the launches later than the row's, the newest one that is not gone
+/// decides what a chat session is, and a record of the other kind decides
+/// nothing.
+///
+/// Why: as for a terminal session
+/// (`the_newest_later_terminal_launch_that_is_not_gone_decides`): a gone host
+/// must not hide an older one that still runs, one that may run must not be
+/// passed over for it, and when none is left the backup's record is judged as
+/// at any start. A terminal agent's record under a chat session's name is no
+/// launch the row can be moved to.
+///
+/// Specified: a row at launch 0, running at a live host's address, and a
+/// running host of launch 1 with its record, except in the last two cases.
+/// With launch 2's record naming a socket nothing serves, the session's
+/// runtime drives launch 1's host and the row is at launch 1. With launch 2's
+/// first stage still running, the session has no runtime, the row is as it
+/// was and launch 1's host still answers. With launch 1's and launch 2's
+/// records both naming sockets nothing serves, or launch 1's record in the
+/// terminal format, the runtime drives launch 0's host and the row is as it
+/// was.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn the_newest_later_direct_launch_that_is_not_gone_decides() {
+    use super::host_terminals::store_row;
+    use crate::direct_agent::runtime::tests::{agent_host_answers, agent_host_in};
+    use crate::service::core::host_launch::LaunchHostRecord;
+
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Later {
+        NewestGone,
+        NewestStarting,
+        AllGone,
+        OtherKind,
+    }
+    let (_first_stage, starter) = running_first_stage();
+    for later in [
+        Later::NewestGone,
+        Later::NewestStarting,
+        Later::AllGone,
+        Later::OtherKind,
+    ] {
+        let state = StateDir::new();
+        let id = uuid::Uuid::new_v4().to_string();
+        let own = agent_host_in(state.path(), &id, 0, SH_AGENT, launch(None)).await;
+        let first = agent_host_in(state.path(), &id, 1, SH_AGENT, launch(None)).await;
+        write_agent_launch_record(&state, &id, 0, &own);
+        match later {
+            Later::NewestGone => {
+                write_agent_launch_record(&state, &id, 1, &first);
+                write_agent_launch_record(&state, &id, 2, &unserved_agent_socket(&state));
+            }
+            Later::NewestStarting => {
+                write_agent_launch_record(&state, &id, 1, &first);
+                write_agent_launch_record_from(
+                    &state,
+                    &id,
+                    2,
+                    &unserved_agent_socket(&state),
+                    starter,
+                );
+            }
+            Later::AllGone => {
+                for generation in [1, 2] {
+                    write_agent_launch_record(
+                        &state,
+                        &id,
+                        generation,
+                        &unserved_agent_socket(&state),
+                    );
+                }
+            }
+            Later::OtherKind => {
+                let record = LaunchHostRecord {
+                    socket: crate::hosts::HostName::random().unwrap(),
+                    starter: crate::hosts::HostProcess {
+                        pid: std::process::id(),
+                        start: 0,
+                    },
+                };
+                let artifacts = LaunchArtifacts::for_launch(state.path(), &id, 1);
+                std::fs::write(artifacts.host(), record.encode()).unwrap();
+            }
+        }
+        let before = store_row(&state, confirmed_direct_row(&id, &own)).await;
+
+        let sup = restarted_supervisor(&state).await;
+        let driven = sup.sessions.lock().await[&id].direct.clone();
+        let row = sup.store.session(&id).await.unwrap().unwrap();
+        match later {
+            Later::NewestGone => {
+                let runtime = driven.as_ref().expect("a runtime");
+                assert_eq!(runtime.socket().file_name(), first.file_name());
+                assert_eq!(row.generation, 1);
+                assert_confirmed_at(&sup, &id, &first).await;
+            }
+            Later::NewestStarting => {
+                assert!(driven.is_none());
+                assert_eq!(row, before);
+            }
+            Later::AllGone | Later::OtherKind => {
+                let runtime = driven.as_ref().expect("a runtime");
+                assert_eq!(runtime.socket().file_name(), own.file_name(), "{later:?}");
+                assert_eq!(row, before, "{later:?}");
+            }
+        }
+        if let Some(runtime) = driven {
+            until_caught_up(&runtime, "the adopted host").await;
+            runtime.close();
+        }
+        for socket in [&own, &first] {
+            assert!(agent_host_answers(socket).await, "{later:?}: left running");
+            sup.end_agent_host(socket, &id).await.expect("end the host");
+        }
+    }
+}
+
+/// A later chat launch that runs but cannot be recorded is shown as one that
+/// cannot be read, and the next start moves the row to it.
+///
+/// Why: as for a terminal session
+/// (`a_later_terminal_launch_that_cannot_be_recorded_is_found_at_the_next_start`).
+///
+/// Specified: a row at launch 0 recorded as exited, launch 1's host running
+/// with its record, and a database that refuses to change a row's launch
+/// generation. The supervisor serves, the session has no runtime and
+/// `assert_shows_unread_launch` holds. With the refusal lifted, a reload's
+/// runtime drives launch 1's host, and the row is at launch 1.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_later_direct_launch_that_cannot_be_recorded_is_found_at_the_next_start() {
+    use super::host_terminals::{assert_shows_unread_launch, store_row};
+    use crate::direct_agent::runtime::tests::agent_host_in;
+
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let socket = agent_host_in(state.path(), &id, 1, SH_AGENT, launch(None)).await;
+    write_agent_launch_record(&state, &id, 1, &socket);
+    let mut row = confirmed_direct_row(&id, Path::new("/hosts/ABCDEFGH"));
+    row.outcome = LastOutcome::Exited {
+        exit_code: Some(0),
+        annotation: None,
+    };
+    let stored = store_row(&state, row).await;
+    let db = || rusqlite::Connection::open(state.path().join("supervisor.db")).unwrap();
+    db().execute_batch(
+        "CREATE TRIGGER refuse_generation BEFORE UPDATE OF generation ON sessions \
+         BEGIN SELECT RAISE(ABORT, 'refused generation'); END;",
+    )
+    .unwrap();
+
+    let sup = restarted_supervisor(&state).await;
+    let served = serve_until_answering(&sup).await;
+    assert!(sup.sessions.lock().await[&id].direct.is_none());
+    assert_shows_unread_launch(&sup, &stored, "a refused write").await;
+    served.abort();
+
+    db().execute_batch("DROP TRIGGER refuse_generation")
+        .unwrap();
+    let (sessions, _) = Supervisor::reload_sessions(state.path(), &sup.store, &sup.seams, true)
+        .await
+        .expect("reload");
+    let runtime = sessions[&id].direct.clone().expect("a runtime");
+    assert_eq!(runtime.socket().file_name(), socket.file_name());
+    until_caught_up(&runtime, "the later launch").await;
+    assert_confirmed_at(&sup, &id, &socket).await;
+    assert_eq!(sup.store.session(&id).await.unwrap().unwrap().generation, 1);
+    runtime.close();
+    sup.end_agent_host(&socket, &id)
+        .await
+        .expect("end the host");
+}
+
+/// A chat agent the start could not read, after an older database was put back,
+/// keeps its history when a later Restart can read it, even after a refused
+/// attempt.
+///
+/// Why: the stored row still describes the launch before it, confirmed, which
+/// once made Restart start with an empty history and end the only host that
+/// held the conversation (R-BQ832, R-6EKEX). Its launch number is also the one
+/// a new launch would take next, while its record has to stay until the new
+/// agent runs.
+///
+/// Specified: a row at launch 0 with an address, and launch 1's host holding a
+/// checkpoint with one prompt sent and one waiting, whose record names a first
+/// stage that still runs and a socket nothing serves when the supervisor
+/// starts. Once the record names the host, a Restart whose database write is
+/// refused fails, and leaves that host running and the session still standing
+/// for a later launch. The next one works: it shows the sent prompt and the
+/// agent's last words above the separator, names the waiting prompt as not
+/// delivered, runs as launch 2 with the saved model and effort, and ends launch
+/// 1's host.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_restart_carries_a_later_launch_that_was_unread_at_the_start() {
+    use crate::direct_agent::runtime::tests::{
+        agent_host_answers, agent_host_ended, agent_host_in, last_words_agent, run_checkpoint,
+        until_agent_host_has_output,
+    };
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let socket = agent_host_in(
+        state.path(),
+        &id,
+        1,
+        &last_words_agent("last words"),
+        run_checkpoint("sent", "waiting"),
+    )
+    .await;
+    until_agent_host_has_output(&socket).await;
+    let (_first_stage, starter) = running_first_stage();
+    write_agent_launch_record_from(&state, &id, 1, &unserved_agent_socket(&state), starter);
+    let mut row = confirmed_direct_row(&id, Path::new("/hosts/ABCDEFGH"));
+    row.captured_conversation = Some("s1".to_string());
+    let choices = crate::store::DirectConfigOverrides {
+        model: Some("chosen model".to_string()),
+        effort: Some("high".to_string()),
+        accepted_at: 0,
+    };
+    plant_row(&state, row, None).await;
+    let db = || rusqlite::Connection::open(state.path().join("supervisor.db")).unwrap();
+    db().execute(
+        "UPDATE sessions SET direct_config_overrides = ?2 WHERE id = ?1",
+        rusqlite::params![id, serde_json::to_string(&choices).unwrap()],
+    )
+    .unwrap();
+
+    let programs = RestartPrograms::running(&state, &resuming_agent());
+    let (sup, _) = restarting_supervisor(&state, programs, FaultHooks::default()).await;
+    let unread = || async { sup.sessions.lock().await[&id].run.later_launch_unread };
+    assert!(unread().await, "premise: the start could not read launch 1");
+
+    let record = write_agent_launch_record(&state, &id, 1, &socket);
+    db().execute_batch(
+        "CREATE TRIGGER refuse_generation BEFORE UPDATE OF generation ON sessions \
+         BEGIN SELECT RAISE(ABORT, 'refused generation'); END;",
+    )
+    .unwrap();
+    sup.restart_session(&id, true, None, None)
+        .await
+        .expect_err("the launch cannot be recorded");
+    assert!(unread().await, "the session still stands for launch 1");
+    assert!(agent_host_answers(&socket).await, "its host is left");
+    assert!(record.exists(), "and so is its record");
+
+    db().execute_batch("DROP TRIGGER refuse_generation")
+        .unwrap();
+    sup.restart_session(&id, true, None, None)
+        .await
+        .expect("the restart works");
+    let restarted = sup.store.session(&id).await.unwrap().unwrap();
+    assert_eq!(restarted.generation, 2);
+    let kept: String = db()
+        .query_row(
+            "SELECT direct_config_overrides FROM sessions WHERE id = ?1",
+            [&id],
+            |row| row.get(0),
+        )
+        .expect("the saved model and effort are still there");
+    assert_eq!(
+        serde_json::from_str::<crate::store::DirectConfigOverrides>(&kept).unwrap(),
+        choices
+    );
+    let transcript = shown_after_restart(&sup, &id).await;
+    let above = above_the_separator(&transcript);
+    assert_eq!(prompts_in(above), 1, "{transcript:?}");
+    assert_eq!(said(above), "last words", "{transcript:?}");
+    // The refused Restart had already stopped the agent, so the carried part
+    // names the waiting prompt too, as any run whose agent ended does.
+    let named = undelivered(&transcript[above.len()..]);
+    assert!(
+        named.len() == 1 && named[0].contains("waiting"),
+        "{transcript:?}"
+    );
+    assert!(agent_host_ended(&socket).await, "launch 1's host ended");
+    assert!(!record.exists(), "and its record went");
+}
+
+/// A Restart whose new agent failed to start keeps the history of a session
+/// the start could not judge, for the next Restart.
+///
+/// Why: such a session has no runtime, even when the newest host that still
+/// runs is the stored row's own launch. Undoing the failed Restart puts that
+/// launch's confirmed address back. Once taken as confirmed, the next Restart
+/// started with an empty history and ended the only host that held the
+/// conversation (R-BQ832, R-6EKEX).
+///
+/// Specified: a row at launch 0, confirmed, whose host holds a checkpoint with
+/// one prompt sent and one waiting, and a launch 1 whose record names a first
+/// stage that still runs when the supervisor starts. With that record gone, a
+/// Restart whose agent host cannot start fails, puts the row's address back
+/// under generation 1, and leaves launch 0's host running and the session
+/// still marked. The next Restart shows the sent prompt and the agent's last
+/// words above the separator, names the waiting prompt as not delivered, and
+/// ends launch 0's host.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_failed_restart_keeps_the_history_of_a_session_the_start_could_not_judge() {
+    use crate::direct_agent::runtime::tests::{
+        agent_host_answers, agent_host_ended, agent_host_in, last_words_agent, run_checkpoint,
+        until_agent_host_has_output,
+    };
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let socket = agent_host_in(
+        state.path(),
+        &id,
+        0,
+        &last_words_agent("last words"),
+        run_checkpoint("sent", "waiting"),
+    )
+    .await;
+    until_agent_host_has_output(&socket).await;
+    write_agent_launch_record(&state, &id, 0, &socket);
+    let (_first_stage, starter) = running_first_stage();
+    let later =
+        write_agent_launch_record_from(&state, &id, 1, &unserved_agent_socket(&state), starter);
+    let mut row = confirmed_direct_row(&id, &socket);
+    row.captured_conversation = Some("s1".to_string());
+    let address = row.terminal_address.clone();
+    plant_row(&state, row, None).await;
+
+    let broken = state.path().join("broken");
+    std::fs::write(&broken, "").unwrap();
+    let programs = breakable_programs(&state, &broken);
+    let (sup, _) = restarting_supervisor(&state, programs, FaultHooks::default()).await;
+    let unread = || async { sup.sessions.lock().await[&id].run.later_launch_unread };
+    assert!(unread().await, "premise: the start could not judge it");
+
+    std::fs::remove_file(&later).unwrap();
+    sup.restart_session(&id, true, None, None)
+        .await
+        .expect_err("the new agent host cannot start");
+    let undone = sup.store.session(&id).await.unwrap().unwrap();
+    assert_eq!(
+        (undone.generation, undone.terminal_address),
+        (1, address),
+        "premise: the failure was definitive and undone"
+    );
+    assert!(unread().await, "the session is still marked");
+    assert!(agent_host_answers(&socket).await, "launch 0's host is left");
+
+    std::fs::remove_file(&broken).unwrap();
+    sup.restart_session(&id, true, None, None)
+        .await
+        .expect("the restart works");
+    let transcript = shown_after_restart(&sup, &id).await;
+    let above = above_the_separator(&transcript);
+    assert_eq!(prompts_in(above), 1, "{transcript:?}");
+    assert_eq!(said(above), "last words", "{transcript:?}");
+    // The failed Restart had already stopped the agent, so the carried part
+    // names the waiting prompt too, as any run whose agent ended does.
+    let named = undelivered(&transcript[above.len()..]);
+    assert!(
+        named.len() == 1 && named[0].contains("waiting"),
+        "{transcript:?}"
+    );
+    assert!(agent_host_ended(&socket).await, "launch 0's host ended");
+}
+
+/// A retried create never takes an older launch's host for a chat session
+/// whose newer launch cannot be read, nor starts its first launch again.
+///
+/// Why: a backup taken while a create was still being confirmed has the
+/// session as a launch to recover, and the app can send that create again. The
+/// session was restarted since, which only a created session can be, so the
+/// create is settled. Adopting launch 0's host would show the user the run
+/// they replaced while the newer one may still work, and launching again would
+/// repeat the first prompt (R-1PMHJ, R-JBGB5).
+///
+/// Specified: a row launching at launch 0 with no address, under a pending
+/// reservation, launch 0's host running with its record, and launch 1's record
+/// naming a first stage that still runs. After the start the reservation is
+/// settled as created. A retry with its key answers with the session, which
+/// still has no runtime; the row is as it was, and launch 0's host still
+/// answers.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_retried_create_leaves_a_restarted_sessions_older_host_alone() {
+    use crate::direct_agent::runtime::tests::{agent_host_answers, agent_host_in};
+
+    let (_first_stage, starter) = running_first_stage();
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let claim = create_claim("restarted-since-the-backup");
+    let older = agent_host_in(state.path(), &id, 0, SH_AGENT, launch(None)).await;
+    write_agent_launch_record(&state, &id, 0, &older);
+    write_agent_launch_record_from(&state, &id, 1, &unserved_agent_socket(&state), starter);
+    plant_row(&state, direct_row(&id, 0), Some(claim.clone())).await;
+
+    let sup = restarted_supervisor(&state).await;
+    assert_eq!(
+        reservation_outcome(&sup, &claim).await,
+        crate::store::ReservationOutcome::Created
+    );
+    let answer = retry_create(&sup, &claim).await.expect("the session");
+    assert_eq!(answer.id, id);
+    assert_unadopted(&sup, &id).await;
+    assert_eq!(sup.store.session(&id).await.unwrap().unwrap().generation, 0);
+    assert!(agent_host_answers(&older).await);
+    sup.end_agent_host(&older, &id).await.expect("end the host");
+}
+
+/// Deleting a session moved to a later launch ends the processes it left even
+/// though none of them ran in the scope the row now names.
+///
+/// Why: nothing left beside the database says whether the later launch had a
+/// scope, so the row records one, as every launch of this build has on Linux.
+/// An earlier release may have started it without one (R-CEY1Z), and what it
+/// left can then only be found by its marker. A scope that is not seen alive
+/// must therefore keep the whole process sweep (R-V41AF).
+///
+/// Specified: a row at launch 0 recorded as exited and unscoped, launch 1's
+/// host running with its record, a scope manager that knows of no such scope,
+/// and a process that carries the session's marker outside any scope. The
+/// start moves the row to launch 1, recorded as scoped. An unconditional
+/// Delete removes the session, and the marked process has ended.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_moved_sessions_unscoped_processes_are_swept() {
+    use super::host_terminals::{control_reply_within, store_row};
+    use crate::direct_agent::runtime::tests::agent_host_in;
+
+    let state = StateDir::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let socket = agent_host_in(state.path(), &id, 1, SH_AGENT, launch(None)).await;
+    write_agent_launch_record(&state, &id, 1, &socket);
+    let mut row = confirmed_direct_row(&id, Path::new("/hosts/ABCDEFGH"));
+    row.outcome = LastOutcome::Exited {
+        exit_code: Some(0),
+        annotation: None,
+    };
+    store_row(&state, row).await;
+    let mut marked = KillOnDrop(crate::procs::sleeper::spawn(&[(
+        crate::launch::SESSION_ID_ENV_VAR,
+        id.as_str(),
+    )]));
+    let no_such_scope = crate::scope::ScopeManager::fake_vanishing(0, Arc::new(|_| {}));
+
+    let sup = restarted_supervisor_with(&state, no_such_scope).await;
+    let runtime = published_runtime(&sup, &id).await;
+    until_caught_up(&runtime, "the later launch").await;
+    let row = sup.store.session(&id).await.unwrap().unwrap();
+    assert_eq!((row.generation, row.launch_scoped), (1, true));
+    assert!(
+        marked.0.try_wait().expect("look at the process").is_none(),
+        "premise: the marked process runs"
+    );
+
+    let reply = control_reply_within(
+        &sup,
+        ControlMsg::DeleteSession {
+            req_id: 1,
+            session_id: id.clone(),
+            guard: farhelm_proto::DeleteGuard::Unconditional,
+            refuse_if_agent_request_in_flight: false,
+            bulk_replace: false,
+        },
+        Duration::from_secs(60),
+    )
+    .await;
+    assert!(
+        matches!(reply, ControlMsg::SessionDeleted { .. }),
+        "{reply:?}"
+    );
+    assert!(
+        marked.0.try_wait().expect("look at the process").is_some(),
+        "the sweep ended the marked process"
+    );
 }

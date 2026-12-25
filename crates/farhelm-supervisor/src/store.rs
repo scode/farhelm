@@ -3736,6 +3736,47 @@ fn read_reservation(conn: &Connection, intent_key: &str) -> anyhow::Result<Optio
     }))
 }
 
+/// Point session `id`'s row at launch `to`, if it is still at `from`: launching, with no confirmed address, and with
+/// every column that describes one launch cleared (R-N0C8H, R-CMP9H). Returns how many rows changed.
+///
+/// Shared by the two ways a row takes a later generation, a Restart opening one
+/// ([`SessionStore::begin_relaunch_named`]) and a reload finding one that already runs, or a Restart moving past one
+/// the start could not read ([`SessionStore::adopt_later_launch`], R-6EKEX), so a new launch-scoped column cannot be cleared by one and missed by the
+/// other. The report pin (`codex_report_pin`, shared by every pinned kind), OMP's launch provenance and the hook flag
+/// describe the launch, not the conversation it resumes, so a launch must never inherit them. What each caller keeps
+/// or clears beside these (conversation, launch settings, a direct agent's choices) is its own.
+///
+/// `kind`, when given, is the kind of host the launch runs in; `None` keeps the row's.
+fn open_launch_generation(
+    tx: &rusqlite::Transaction<'_>,
+    id: &str,
+    from: i64,
+    to: i64,
+    scoped: bool,
+    kind: Option<&'static str>,
+) -> rusqlite::Result<usize> {
+    let (state, exit_code, annotation, error_detail) = LastOutcome::Launching.columns();
+    tx.execute(
+        "UPDATE sessions SET outcome_state = ?3, exit_code = ?4, annotation = ?5, error_detail = ?6, \
+         terminal_address = '', generation = ?7, launch_scoped = ?8, \
+         omp_reporter_asset = NULL, omp_launch_program = NULL, launch_hooked = 0, launch_boot_ended = 0, \
+         persistent_hook_setup = NULL, handoff_marker_expected = 1, codex_report_pin = NULL, \
+         terminal_kind = COALESCE(?9, terminal_kind), failed_before_host = 0 \
+         WHERE id = ?1 AND generation = ?2",
+        rusqlite::params![
+            id,
+            from,
+            state,
+            exit_code,
+            annotation,
+            error_detail,
+            to,
+            i64::from(scoped),
+            kind,
+        ],
+    )
+}
+
 /// Decode one durable row while the caller owns the connection lock.
 ///
 /// Keeping decoding shared preserves the same corruption refusal for ordinary
@@ -5268,35 +5309,18 @@ impl SessionStore {
                             None
                         },
                     };
+                    let opened_from = generation;
                     let generation = generation + 1;
-                    let (state, exit_code, annotation, error_detail) =
-                        LastOutcome::Launching.columns();
                     // Relaunches that resume keep capture. A fresh Claude
                     // start, or a named start without reports, withdraws it
                     // below, in this same transaction.
-                    // The report pin (`codex_report_pin`, shared by every
-                    // pinned kind) and OMP launch-provenance columns clear —
-                    // they describe the launch, not the conversation, so a
-                    // resume must not inherit them. Its hook flag clears for
-                    // the same reason: the new spawn decides injection afresh.
-                    tx.execute(
-                        "UPDATE sessions SET outcome_state = ?2, exit_code = ?3, annotation = ?4, \
-                 error_detail = ?5, terminal_address = '', generation = ?6, launch_scoped = ?7, \
-                 omp_reporter_asset = NULL, omp_launch_program = NULL, launch_hooked = 0, launch_boot_ended = 0, \
-                 persistent_hook_setup = NULL, handoff_marker_expected = 1, \
-                 codex_report_pin = NULL, terminal_kind = COALESCE(?8, terminal_kind), \
-                 failed_before_host = 0 \
-                 WHERE id = ?1",
-                        rusqlite::params![
-                            id,
-                            state,
-                            exit_code,
-                            annotation,
-                            error_detail,
-                            generation,
-                            i64::from(scope_available),
-                            kind,
-                        ],
+                    open_launch_generation(
+                        &tx,
+                        &id,
+                        opened_from,
+                        generation,
+                        scope_available,
+                        kind,
                     )
                     .context("opening a new launch generation for a restart")?;
                     if clear_capture {
@@ -5332,6 +5356,64 @@ impl SessionStore {
                         direct_config_overrides,
                         scoped: scope_available,
                     }))
+                },
+            )
+            .await
+    }
+
+    /// Move session `id` from launch `from` to its later launch `to`, which a reload found still running or a Restart
+    /// is about to replace because the start could not read it (R-6EKEX), and return the row as it then is; `None`, changing nothing, when the row is gone or no longer at `from`.
+    ///
+    /// Only a database that went backwards has such a launch: an older `supervisor.db` put back from a backup
+    /// describes the session as it was before a Restart whose agent still runs (R-PJ6RK, R-HQJ57). The row is
+    /// left as [`Self::begin_relaunch_named`] leaves one between opening a generation and confirming it, so
+    /// the reload's ordinary recovery of an unconfirmed launch does the rest. `scoped` is what to record as
+    /// [`StoredSession::launch_scoped`], since the host carries no record of it.
+    ///
+    /// The launch settings and the conversation stay the backup's. The later launch's own were in the database
+    /// that was replaced, and the running agent reports its conversation again by itself.
+    ///
+    /// A direct agent's saved model and effort clear to SQL `NULL` instead (R-ZRWZT). The later launch may run
+    /// with a pair this row never saw, and one it carried over from its Restart reports position zero
+    /// ([`DirectConfigOverrides::accepted_at`]), which would never replace a stored pair. `keep_choices` leaves the
+    /// pair alone, for a Restart: the agent of the launch it replaces has already been stopped, so no newer pair is
+    /// expected from it, and the new launch keeps the saved choices as any plain Restart does.
+    pub async fn adopt_later_launch(
+        &self,
+        id: &str,
+        from: i64,
+        to: i64,
+        scoped: bool,
+        keep_choices: bool,
+    ) -> anyhow::Result<Option<StoredSession>> {
+        let id = id.to_string();
+        self.conn
+            .call(
+                "later launch task panicked",
+                move |conn: &mut Connection| -> anyhow::Result<Option<StoredSession>> {
+                    let tx = conn
+                        .transaction()
+                        .context("beginning the later launch transaction")?;
+                    if open_launch_generation(&tx, &id, from, to, scoped, None)
+                        .context("moving a session to a later launch")?
+                        == 0
+                    {
+                        return Ok(None);
+                    }
+                    if !keep_choices {
+                        tx.execute(
+                            "UPDATE sessions SET direct_config_overrides = NULL WHERE id = ?1",
+                            [&id],
+                        )
+                        .context(
+                            "clearing the saved model and effort of a session's earlier launch",
+                        )?;
+                    }
+                    // Read before the commit, so a row this cannot read back
+                    // is not moved either.
+                    let moved = read_session(&tx, &id)?;
+                    tx.commit().context("committing a session's later launch")?;
+                    Ok(moved)
                 },
             )
             .await
@@ -8064,6 +8146,113 @@ mod tests {
         );
         assert!(save(fresh.generation, "a", 1).await);
         assert_eq!(restart().await.direct_config_overrides.unwrap(), carried);
+    }
+
+    /// Why: an older database put back from a backup has a session at the
+    /// launch before its last Restart. The reload moves it to the one that
+    /// runs, and what the row recorded about the earlier launch must not
+    /// describe that one: a report admitted on the old launch's proof, or an
+    /// agent called gone on the old launch's mark, would act on the wrong run
+    /// (R-N0C8H). Only the row that was read may be moved, since another
+    /// writer's launch is newer evidence. The saved model and effort go too:
+    /// the running agent reports the pair it was started with at position
+    /// zero, which could never replace a stored one (R-ZRWZT).
+    ///
+    /// Specified: a row at launch 0 with every mark of its launch set and a
+    /// saved pair at position 5. Moving it from launch 1 changes nothing and
+    /// says so. Moving it from launch 0 to launch 2 returns the stored row:
+    /// launching with no address, at launch 2, recorded as scoped, with the
+    /// launch's marks cleared and everything else as it was, the conversation
+    /// and launch settings included. A pair reported at position zero is then
+    /// saved, and the next Restart carries it.
+    #[farhelm_testtrace::test]
+    async fn a_row_moves_to_a_later_launch_only_from_the_one_that_was_read() {
+        let (_dir, store) = fresh_store().await;
+        let id = "restored";
+        store
+            .insert_session(
+                StoredSession {
+                    outcome: LastOutcome::Error {
+                        detail: "the launch failed".into(),
+                    },
+                    terminal_address: "ABCDEFGH".into(),
+                    captured_conversation: Some("pi:c-1".into()),
+                    omp_reporter_asset: Some("reporter".into()),
+                    omp_launch_program: Some("omp".into()),
+                    launch_hooked: true,
+                    launch_boot_ended: true,
+                    failed_before_host: true,
+                    ..direct_launching_row(id)
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        let before = store.session(id).await.unwrap().unwrap();
+        assert!(
+            before.launch_hooked && before.launch_boot_ended && before.failed_before_host,
+            "premise: the row keeps its launch's marks: {before:?}"
+        );
+        let pair = |model: &str, accepted_at| DirectConfigOverrides {
+            model: Some(model.into()),
+            effort: None,
+            accepted_at,
+        };
+        assert!(
+            store
+                .record_direct_config_overrides(id, 0, &pair("old", 5))
+                .await
+                .unwrap()
+        );
+
+        let stale = store
+            .adopt_later_launch(id, 1, 2, true, false)
+            .await
+            .unwrap();
+        assert_eq!(stale, None, "the row was not at launch 1");
+        assert_eq!(store.session(id).await.unwrap().as_ref(), Some(&before));
+
+        let moved = store
+            .adopt_later_launch(id, 0, 2, true, false)
+            .await
+            .unwrap();
+        assert_eq!(
+            moved,
+            Some(StoredSession {
+                outcome: LastOutcome::Launching,
+                terminal_address: String::new(),
+                generation: 2,
+                launch_scoped: true,
+                omp_reporter_asset: None,
+                omp_launch_program: None,
+                launch_hooked: false,
+                launch_boot_ended: false,
+                failed_before_host: false,
+                handoff_marker_expected: true,
+                persistent_hook_setup: Default::default(),
+                ..before
+            })
+        );
+        assert_eq!(store.session(id).await.unwrap(), moved);
+
+        assert!(
+            store
+                .record_direct_config_overrides(id, 2, &pair("running", 0))
+                .await
+                .unwrap(),
+            "the running agent's pair, at position zero, is saved"
+        );
+        let basis = OfferBasis {
+            captured_conversation: moved.unwrap().captured_conversation,
+            capture_ownership_version: 0,
+        };
+        let restarted = claimed(
+            store
+                .begin_relaunch_named(id, basis, false, false, None, None)
+                .await
+                .unwrap(),
+        );
+        assert_eq!(restarted.direct_config_overrides, Some(pair("running", 0)));
     }
 
     /// Restart with's launch is stored with the generation that will run it,
