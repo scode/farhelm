@@ -4263,24 +4263,6 @@
   question holds the keyboard. No code change.
 - Execution: planned in `plans/queue/rules-sessions-and-launching.md`
 
-## switch-save-test-covers-six-of-eighteen.md
-
-- Outcome: `fix code`
-- Assessment: A future change could make one Settings switch save a different setting, and no test would notice. You
-  would turn one thing on and find another changed. Every switch saves the right setting today. Confirmed. Checked on
-  main (`230cbcdb1`) by reading the code, not reproduced. The table at settings/tests.rs:2165 has 6 entries; Choice::ALL
-  has 18 (settings/choices.rs:196-215). The mapping in choices.rs:243-292 is right for all 18. Correction: some of the
-  other 12 are tested elsewhere (Codex about tests.rs:4047, Grok about 3839). Muse, Antigravity trust and the
-  Antigravity hook have no save test. The read test (about tests.rs:2413-2440) sets all six dismissals together, so it
-  would not notice two of them swapped. Bucket: `other`. `other` fits: a test gap over code that is right today.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Make the save test's table cover every choice, and set one dismissal at a time in the read test.
-  A smaller shape adds only the three switches with no save test. About 35 lines, tests included.
-- Execution: planned in `plans/queue/tests-gui-hosts-and-settings.md`
-
 ## unsaved-setting-rules-disagree.md
 
 - Outcome: `fix spec`
@@ -4428,24 +4410,6 @@
   For this finding that means `fix code`.
 - Completion criteria: Clear the saved mark in each form's Discard. About 45 lines, tests included.
 - Execution: planned in `plans/queue/settings-pages-keep-edits.md`
-
-## ntfy-lock-tests-click-hidden-switch.md
-
-- Outcome: `fix code`
-- Assessment: Two tests check that the phone-notification form cannot change while it is saving or sending a test. If
-  their click lands off screen, they would pass even if the form could be edited, and a later mistake there could go
-  unnoticed. Partly correct. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  nothing_edits_the_form_while_its_save_is_in_flight (settings/tests.rs:6291) and
-  send_test_sends_nothing_of_the_form_and_reports_how_it_went (6534, click about 6579) click the switch without first
-  scrolling it into view. The helper into_view (5672) warns about exactly this, and other clicks in the file use it. Not
-  verified: Whether the switch really is outside the visible page at those clicks; only running the tests can show that.
-  Bucket: `other`. `other` fits: test only.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Scroll the switch into view before both clicks. About 4 lines, tests included.
-- Execution: planned in `plans/queue/tests-gui-hosts-and-settings.md`
 
 ## credential-delete-says-saving.md
 
@@ -4640,24 +4604,6 @@
   about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog
   fragment), execution blocks and brings the item back to the maintainer.
 - Execution: planned in `plans/queue/settings-pages-keep-edits.md`
-
-## unreadable-ssh-key-test-missing-case.md
-
-- Outcome: `fix code`
-- Assessment: If Farhelm can't read the SSH key that sandboxes need, the recipe page should refuse to build and say why.
-  A test claims to check that but checks only a missing key, so a mistake in this case on that page could go unnoticed.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. settings/recipe_tests.rs, about
-  :1123-1145: the docstring says 'an unreadable key does the same with its reason', but only the not-created case is set
-  up. The launcher's test recipe_build_tests.rs:540, an_unreadable_keys_reason_is_drawn_as_host_text, covers the shared
-  check both screens use, so only this page's drawing of it is untested. Bucket: `other`. other is right: the shared
-  check is tested elsewhere.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Add the second case to the test, or drop the claim from its docstring. About 20 lines, tests
-  included.
-- Execution: planned in `plans/queue/tests-gui-hosts-and-settings.md`
 
 ## held-shortcut-tests-bind-own-chords.md
 

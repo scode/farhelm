@@ -2012,10 +2012,6 @@ consequences.
   that named open tabs is sent without a tab guard (`session_list/delete.rs:376`), so a tab that finishes opening behind
   the question is closed unnamed (`R-7KJS4` calls it an accepted gap without a reason).
 
-- [`switch-save-test-covers-six-of-eighteen.md`](switch-save-test-covers-six-of-eighteen.md) — Test gap:
-  `each_switch_saves_its_own_preference_field_under_the_preferences_key` (`settings/tests.rs:2165`) covers 6 of 18
-  switches; the Muse and Antigravity hint writes are checked nowhere.
-
 - [`unsaved-setting-rules-disagree.md`](unsaved-setting-rules-disagree.md) — Spec text: `R-51HMW`, `R-H800G` and
   `R-898GY` forbid showing an unsaved setting, which Settings' switches do on purpose, while `R-MX3GK`, `R-P8E54` and
   `R-GP73S` assume an app-wide unsaved copy.
@@ -2046,10 +2042,6 @@ consequences.
 
 - [`discard-revives-saved-line.md`](discard-revives-saved-line.md) — Discard on the ntfy form (`settings/ntfy.rs:867`),
   file types and both checkout fields brings back the earlier "… saved" line, as if the discarded change had been saved.
-
-- [`ntfy-lock-tests-click-hidden-switch.md`](ntfy-lock-tests-click-hidden-switch.md) — Test gap: two tests that the ntfy
-  switch is locked during a save or Send test (`settings/tests.rs:6301`, `:6579`) click it without scrolling it into
-  view, so they probably cannot fail.
 
 - [`credential-delete-says-saving.md`](credential-delete-says-saving.md) — The credential editor's footer
   (`settings/credentials/editor.rs:411`) says "Saving…" while a Delete is running.
@@ -2093,10 +2085,6 @@ consequences.
 - [`key-form-keeps-outcome-of-replaced-key.md`](key-form-keeps-outcome-of-replaced-key.md) — `outcome()`
   (`settings/tensorlake_key.rs:371`) is not tied to the key it was about, so one key form keeps saying "The key works"
   after the other form replaced or cleared the key.
-
-- [`unreadable-ssh-key-test-missing-case.md`](unreadable-ssh-key-test-missing-case.md) — Test gap:
-  `without_a_readable_ssh_key_build_is_unavailable_and_says_why` (`settings/recipe_tests.rs:1127`) claims to cover an
-  unreadable key but checks only a missing one (`R-VBYPY`).
 
 - [`held-shortcut-tests-bind-own-chords.md`](held-shortcut-tests-bind-own-chords.md) — Test gap: `session_shortcuts`
   (`actions_tests.rs:337`) binds Delete, Rename and the switcher itself, so the tests cited by `R-SSWX3` and `R-17VXP`

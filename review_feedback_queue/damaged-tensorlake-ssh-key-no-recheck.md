@@ -23,6 +23,6 @@ Confidence: confirmed from source.
 Suggested bucket: `other`. It is rare, and reopening Settings recovers.
 
 Possible cover: R-31RCP and R-6NSQC say that a damaged key is reported and never replaced. They do not address checking
-again. `unreadable-ssh-key-test-missing-case.md` is a test gap.
+again.
 
 This came from the whole-product user-experience review. It rests on reading the source; nothing was built or run.
