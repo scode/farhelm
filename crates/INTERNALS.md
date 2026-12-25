@@ -57,8 +57,6 @@ The crate map, one line each (`scripts/spec-for --map` prints the full module tr
 
 - R-B7SE2: `farhelm-teststate` ends the terminal and agent hosts of owned run directories with version 1's lifecycle
   frames as fixed bytes, and keeps a directory it cannot confirm (refusal window and which suites use it in detail).
-- R-1W173: In agent-relay tests everything on either side of one link is the real product; the only stand-in is the fake
-  agent, which decides that a conversation started.
 - R-TPVZ8: Rust integration tests exercise the supervisor with real terminal hosts and the framing protocol with golden
   cases; farhelm-proto keeps wire compatibility testable.
 
@@ -203,13 +201,6 @@ test:crates/farhelm-teststate/src/hosts.rs::a_process_serving_through_the_resolv
 test:crates/farhelm-teststate/src/hosts.rs::the_walk_finds_sockets_in_hosts_directories_within_its_depth,
 test:crates/farhelm-teststate/src/hosts.rs::the_shutdown_request_is_the_hosts_lifecycle_frames,
 test:crates/farhelm/tests/agent_host_entry.rs::the_test_state_sweep_ends_agent_hosts, review
-
-### R-1W173: One stand-in in relay tests
-
-The fake agent's `agent-relay` script stands in for a vendor agent: deciding that a conversation started is the part CI
-cannot have.
-
-enforced_by: review
 
 ### R-TPVZ8: Integration tests use real terminal hosts and framing golden cases
 

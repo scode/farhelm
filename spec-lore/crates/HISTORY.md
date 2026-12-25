@@ -71,6 +71,13 @@ or removing a cited rule; nothing here is a current rule.
   off in CI and enabled with FARHELM_REAL_AGENT=1. It was the Playwright e2e/tests/spawn.spec.ts, deleted with the
   browser interface (commit 6ef88c9a4); real-agent coverage is now the opt-in drift suite
   (`docs/harness-drift-tests.md`); source: I0809.6
+- 2026-12-25 (R-1W173): the rule described relay tests driven by the fake agent's `agent-relay` script. The browser
+  specs that ran the script went with the browser interface, and nothing has run it since. The script and the rule were
+  removed. The alternative, one Rust end-to-end test that drives the script, was more work, and the separate steps have
+  tests of their own. Source: triage outcome `agent-relay-fixture-unused.md`, under the maintainer's 2026-12-24 answer
+  to correct every rule that is wrong.
+
+retired: R-1W173
 
 ## Decisions
 

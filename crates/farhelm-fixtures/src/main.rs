@@ -82,15 +82,6 @@ enum Cmd {
         /// their `FAKE-AGENT ARGV:` marker, which is where a test asserts on injection
         /// without the fixture understanding the injected flags.
         ///
-        /// The `agent-relay` script is the one that reads the injected tail
-        /// rather than merely tolerating it — but it reads
-        /// `std::env::args()` directly rather than this field, on purpose:
-        /// what it is standing in for is a VENDOR parsing the argv the
-        /// supervisor built, so it should see exactly that rather than a
-        /// re-parse of it. What this field still does for it is the same
-        /// thing it does for every other script — keep clap from rejecting
-        /// the whole command line before `run` is ever reached.
-        ///
         /// The conversation-capture and restart integration fixtures
         /// (`conversation_identity_capture.rs`, `restart_with_resume.rs`)
         /// ARE this binary, symlinked as `claude` or `codex` and invoked as
