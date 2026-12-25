@@ -60,3 +60,39 @@ paragraphs. Classes are `readiness`, `replay-live`, `fixture-premise`, `peer-lif
 `budget`, `ambiguous-observable`, `pointer-focus`, `substrate`, `product`, `deterministic-regression`, or `unknown`.
 Confidence is `established`, `hypothesis`, or `unknown`; `Cause:` is the last line. These fields apply only to new
 entries. Missing historical fields are missing evidence, not an implicit cause classification.
+
+## 2026-12-25 — `scoped_podman::failed_podman_stop_warns_on_restart_and_in_the_delete_reply` in `crates/farhelm/tests/e2e/scoped_podman.rs`
+
+This test skipped itself, which a run counts as a pass, on machines whose systemd user manager works. It took 15 seconds
+instead of about one. Its three neighbors in the module skip themselves the same way at times. The cause is a race in
+Farhelm's own check for a usable systemd (`probe_once` in `crates/farhelm-supervisor/src/scope.rs`), so it can also
+reach a user: from the code, a session's first start could be refused after 15 seconds because systemd "didn't answer in
+time", and work on the next try. Nobody has reported that. The check starts a throwaway scope, waits until
+`systemctl show` no longer calls it `not-found`, and kills it. A scope is listed before systemd has moved the process
+into it. A kill in that gap succeeds and reaches nothing, the process then runs on, and the check waits for a scope that
+doesn't go away until its 15 seconds are over.
+
+```text
+SKIPPED failed_podman_stop_warns_on_restart_and_in_the_delete_reply: this host has no usable systemd user manager, so nothing here covers running a session in a systemd scope (PLAN_M3.md item 10), which is the only way Farhelm runs one on Linux; the rest of this suite runs with scopes turned off
+```
+
+- Linux x86-64, a rented machine: skipped once in the end-to-end suite without `podman_environments` (run
+  `c51aedd7-e5c6-4f95-8223-04b40e2a9f52`) and once with only its module selected (run
+  `2e1ff54c-1903-4c0d-9e6e-90a0293195bb`). Four nextest slots, zero retries, clean trees of the landing round's stack
+  (d1b61f48 and f6110a3f), which changes neither the check nor the test.
+- Linux arm64, another machine, systemd 255, at c269710b: alone, it ran 5 of 5 times (the first is run
+  `43a40099-45f1-4309-b2b8-ac263a2440d2`). With its module, whose four tests start together, it skipped in 3 of 5 runs
+  (`8ffb2818-a710-4e0d-bb96-bb5417783801`, `05f451b9-768c-4951-bd8f-41d891d224e4` and
+  `48996004-fe93-459b-95b4-ab539acf4ad0`), beside one to three neighbors. Three probe scopes were still active
+  afterwards, each running the probe's `sleep 30`.
+- A script on that second machine did the check's steps, four at a time and with no pause between looks. The scope
+  survived 82 of 100 kills sent once it was listed; all 100 were sent while its `ActiveState` was `inactive`. It
+  survived none of 100 sent once `ActiveState` was `active`. The real check looks every 50 ms, so it hits the gap less
+  often.
+- Waiting for `ActiveState=active` before the kill should therefore fix it. That is not tried in Farhelm yet.
+- The retained runs are private to the machines that made them. Load during the runs is unavailable.
+- Disposition: open. Read the output of `scoped_podman` runs for `SKIPPED` until it is fixed.
+
+Class: product
+
+Cause: established

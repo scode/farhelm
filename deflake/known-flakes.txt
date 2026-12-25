@@ -8,3 +8,4 @@
 # remove this line in the same PR. See deflake/SPEC.md.
 #
 # Seeded on 2026-09-12 from the TODO.md Deflake bucket as it stood then.
+nextest farhelm::e2e scoped_podman::failed_podman_stop_warns_on_restart_and_in_the_delete_reply  # systemd-check-kills-scope-too-early

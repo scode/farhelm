@@ -361,6 +361,16 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Deflake
 
+- **Farhelm's check for systemd can kill its throwaway scope too early and decide that systemd isn't answering.** The
+  check in `crates/farhelm-supervisor/src/scope.rs` (`probe_once`) kills the scope as soon as systemd lists it, which
+  can be before the process is in it. The kill then reaches nothing and the check gives up after 15 seconds. Tests that
+  need systemd skip themselves without failing, as
+  `scoped_podman::failed_podman_stop_warns_on_restart_and_in_the_delete_reply` in
+  `crates/farhelm/tests/e2e/scoped_podman.rs` and its neighbors did on two machines. A user's first session could be
+  refused the same way, and work on the next try. Waiting until the scope is active before the kill looks like the fix:
+  in a script with the same steps, 82 of 100 scopes survived the early kill and none of 100 the later one. Evidence and
+  run ids are in `FLAKES.md`, 2026-12-25.
+
 ### Difficult deflake
 
 ## Broken tests
