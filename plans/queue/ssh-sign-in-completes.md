@@ -822,63 +822,163 @@ History lines in `spec-lore/HISTORY.md`, dated 2026-12-24, each naming its outco
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-25 (claim e5be36).
+### 2026-12-25: answer to a blocked question
 
-### What is done
+The question, as the executor put it:
 
-This plan is about signing in to remote hosts over SSH. Ten review findings described cases where a sign-in, or the work
-right after it, failed without need, acted on the wrong machine or gave an unhelpful reason. For example, Farhelm hid
-the link Tailscale sends when it wants you to confirm a connection in the browser, so the sign-in timed out. And setup
-or Update of a Tailscale host could end up working on two machines when the host's name moved. On 2026-12-24 you decided
-to fix these, to show the Tailscale link and say that the host sent it, and you approved the new rule texts.
+> Blocked on 2026-12-25 (claim e5be36).
+>
+> ### What is done
+>
+> This plan is about signing in to remote hosts over SSH. Ten review findings described cases where a sign-in, or the
+> work right after it, failed without need, acted on the wrong machine or gave an unhelpful reason. For example, Farhelm
+> hid the link Tailscale sends when it wants you to confirm a connection in the browser, so the sign-in timed out. And
+> setup or Update of a Tailscale host could end up working on two machines when the host's name moved. On 2026-12-24 you
+> decided to fix these, to show the Tailscale link and say that the host sent it, and you approved the new rule texts.
+>
+> All of it is built, in eight draft pull requests: [#6334](https://github.com/scode/farhelm/pull/6334/changes),
+> [#6335](https://github.com/scode/farhelm/pull/6335/changes),
+> [#6345](https://github.com/scode/farhelm/pull/6345/changes),
+> [#6346](https://github.com/scode/farhelm/pull/6346/changes),
+> [#6347](https://github.com/scode/farhelm/pull/6347/changes),
+> [#6348](https://github.com/scode/farhelm/pull/6348/changes),
+> [#6349](https://github.com/scode/farhelm/pull/6349/changes) and
+> [#6350](https://github.com/scode/farhelm/pull/6350/changes). The tests pass, and the code reviews and the
+> spec-compliance review are finished. The delivery report is written.
+>
+> ### What is missing
+>
+> Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
+> reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed
+> out on the machine this plan ran on, and signing in needs your account. So nobody has done that review for these
+> texts:
+>
+> - The sign-in dialog when Tailscale wants a browser check: "The host sent a Tailscale link and is waiting. Approve it
+>   only if Tailscale asks about this SSH connection." Below it are the link, **Cancel** and a new button **Open link**
+>   with the hover help "Open this link in your browser".
+> - When a sign-in gave up waiting behind another one: "Another SSH sign-in to this computer has not finished. If it is
+>   asking you something, answer or cancel that first, then try again."
+> - When the way Tailscale reaches a host changed after its plan was shown and before the work started: "How Tailscale
+>   reaches this host changed after the plan was made: its address, its SSH keys or the network path. It may be another
+>   machine." followed by "Run setup again." or "Choose Update again."
+> - When setup or Update worked on one machine and the connection for sessions reached another: "The sessions connection
+>   doesn't match the Tailscale address, SSH keys and network path checked for this run, so it may have reached another
+>   machine. Check the host's destination, then reconnect it."
+> - The messages about a host with another Farhelm version, and about the host a container runs on, now name the host by
+>   its alias. Their sentences are unchanged.
+> - When Farhelm's own data folder has a character in its path that SSH can't handle, the error says "older OpenSSH
+>   versions cannot use safely" instead of "supported OpenSSH versions cannot use safely".
+>
+> ### The question
+>
+> How should the wording review be settled?
+>
+> 1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer.** The review
+>    covers the whole stack, commits `744d216cf..afa9c1883`. Its prompt is ready in this plan's record
+>    (`plan/ssh-sign-in-completes`, among the notes). Earlier plans that stopped for the same reason were settled this
+>    way, on the machine of the agent that lands the plans. The next agent to take this plan applies the findings and
+>    delivers. This needs nothing from you as long as that machine is still signed in. Otherwise it costs you one
+>    sign-in to Antigravity, on that machine or on the one this plan ran on.
+> 2. **Accept the wording as it is above, as an exception to that rule for this plan only.** The next agent delivers
+>    without the review, and the report says so. The risk is small: the texts can be reworded later. The one that
+>    matters most is the browser check, because it is what keeps you from approving a link meant for something else. You
+>    approved what it has to say on 2026-12-24, but not this exact sentence.
+>
+> Recommendation: the first. If no machine is signed in and that can't change for a while, the second is reasonable,
+> because these fixes let sign-ins succeed that fail today, and shouldn't wait long for wording.
 
-All of it is built, in eight draft pull requests: [#6334](https://github.com/scode/farhelm/pull/6334/changes),
-[#6335](https://github.com/scode/farhelm/pull/6335/changes),
-[#6345](https://github.com/scode/farhelm/pull/6345/changes),
-[#6346](https://github.com/scode/farhelm/pull/6346/changes),
-[#6347](https://github.com/scode/farhelm/pull/6347/changes),
-[#6348](https://github.com/scode/farhelm/pull/6348/changes), [#6349](https://github.com/scode/farhelm/pull/6349/changes)
-and [#6350](https://github.com/scode/farhelm/pull/6350/changes). The tests pass, and the code reviews and the
-spec-compliance review are finished. The delivery report is written.
+The maintainer's answer:
 
-### What is missing
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". If the maintainer later decides differently, that is a follow-up, not a reason to stop this plan.
 
-Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
-reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed out
-on the machine this plan ran on, and signing in needs your account. So nobody has done that review for these texts:
+**The answer is the first option. The wording review is done, so nobody has to sign in for this plan, and nothing is
+waived.** The landing monitor's machine is signed in to Antigravity. The monitor ran the review there as
+`.agents/user-facing-text-review.md` requires: on `gemini-4-neon` at `high` effort, over the whole stack as pushed
+(`744d216cf..afa9c1883`, #6334, #6335 and #6345 to #6350). Its findings follow in full. Treat them like the findings of
+a review you ran yourself: take what is right, keep the meaning, and say in the report which ones you took and who ran
+the review.
 
-- The sign-in dialog when Tailscale wants a browser check: "The host sent a Tailscale link and is waiting. Approve it
-  only if Tailscale asks about this SSH connection." Below it are the link, **Cancel** and a new button **Open link**
-  with the hover help "Open this link in your browser".
-- When a sign-in gave up waiting behind another one: "Another SSH sign-in to this computer has not finished. If it is
-  asking you something, answer or cancel that first, then try again."
-- When the way Tailscale reaches a host changed after its plan was shown and before the work started: "How Tailscale
-  reaches this host changed after the plan was made: its address, its SSH keys or the network path. It may be another
-  machine." followed by "Run setup again." or "Choose Update again."
-- When setup or Update worked on one machine and the connection for sessions reached another: "The sessions connection
-  doesn't match the Tailscale address, SSH keys and network path checked for this run, so it may have reached another
-  machine. Check the host's destination, then reconnect it."
-- The messages about a host with another Farhelm version, and about the host a container runs on, now name the host by
-  its alias. Their sentences are unchanged.
-- When Farhelm's own data folder has a character in its path that SSH can't handle, the error says "older OpenSSH
-  versions cannot use safely" instead of "supported OpenSSH versions cannot use safely".
+- Don't run the review again, unless you change user-visible wording beyond these findings. If you have to and
+  Antigravity is signed out where you are, block again and name the changed sentences.
+- The first finding says "this host". Sign-ins wait for each other when they share an SSH connection, so the sign-in in
+  the way can belong to another entry for the same machine. Take the plainer words, but don't say that the other sign-in
+  is this entry's. The sentence must not say that a prompt is open, because the other sign-in can be finishing after its
+  answer.
+- The second, third and fourth findings name controls. Before you take a name, check in the app's code that the control
+  is there in the state in which the message shows: **Re-run** after a setup that failed, **Update** after an update
+  that failed, and **Retry** on a host that may be connected. If it is not there, name one that is. For the fourth, what
+  the user has to do is to correct the destination and connect again.
+- Uninstall has a sentence of its own for a changed Tailscale peer. The user does see a plan there, so its words can
+  stay.
+- The fifth finding changes a line that this plan only touches. Take it if every place that shows the line shows it by
+  itself. If one puts it inside another sentence, leave it and say so in the report.
+- Where a rule, a test, a changelog draft or a reference picture quotes a sentence you change, change it too. The rules'
+  meaning stays as it is.
+- Then rerun the tests that quote the messages and deliver.
 
-### The question
+### Findings
 
-How should the wording review be settled?
+1. **Location**: `crates/farhelm-helm/src/ssh_sign_in.rs:29-30` (`Add host` error line; `Hosts` connection, setup,
+   update, and uninstall failure details)
+   - **Before**:
+     `"Another SSH sign-in to this computer has not finished. If it is asking you something, answer or cancel that first, then try again."`
+   - **After**:
+     `"Another SSH sign-in to this host hasn't finished. If a sign-in prompt is open, finish or cancel it first, then try again."`
+   - **Why**: Uses `"this computer"` (which Farhelm uses for the user's local machine) instead of settled `"host"`
+     (`website/EDITORIAL_RULES.md`, "Vocabulary"), personifies the sign-in (`"If it is asking you something"`), and says
+     `"answer"` where the open prompt may be a security-key touch or Tailscale browser check rather than a text
+     question.
 
-1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer.** The review
-   covers the whole stack, commits `744d216cf..afa9c1883`. Its prompt is ready in this plan's record
-   (`plan/ssh-sign-in-completes`, among the notes). Earlier plans that stopped for the same reason were settled this
-   way, on the machine of the agent that lands the plans. The next agent to take this plan applies the findings and
-   delivers. This needs nothing from you as long as that machine is still signed in. Otherwise it costs you one sign-in
-   to Antigravity, on that machine or on the one this plan ran on.
-2. **Accept the wording as it is above, as an exception to that rule for this plan only.** The next agent delivers
-   without the review, and the report says so. The risk is small: the texts can be reworded later. The one that matters
-   most is the browser check, because it is what keeps you from approving a link meant for something else. You approved
-   what it has to say on 2026-12-24, but not this exact sentence.
+2. **Location**: `crates/farhelm-helm/src/provisioning/service.rs:4690-4696` (`Hosts` -> failed `Host setup` run message
+   and progress card)
+   - **Before**:
+     `"How Tailscale reaches this host changed after the plan was made: its address, its SSH keys or the network path. It may be another machine. Run setup again."`
+   - **After**:
+     `"Tailscale's address, SSH keys, or network path for this host changed after Farhelm checked it, so it may be another machine. Choose Re-run to run setup again."`
+   - **Why**: Surface accuracy and clarity — this failure only appears on an already-listed host in Hosts, where the
+     menu item is **Re-run** (not `"Run setup"`), and `"after Farhelm checked it"` stays accurate when
+     `"Set up new hosts without asking"` skips the confirmation dialog while trimming the clunky
+     `"How Tailscale reaches..."` lead-in.
 
-Recommendation: the first. If no machine is signed in and that can't change for a while, the second is reasonable,
-because these fixes let sign-ins succeed that fail today, and shouldn't wait long for wording.
+3. **Location**: `crates/farhelm-helm/src/provisioning/service.rs:4691-4696` (`Hosts` -> failed manual or automatic
+   `Host update` run message and progress card)
+   - **Before**:
+     `"How Tailscale reaches this host changed after the plan was made: its address, its SSH keys or the network path. It may be another machine. Choose Update again."`
+   - **After**:
+     `"Tailscale's address, SSH keys, or network path for this host changed after Farhelm checked it, so it may be another machine. Choose Update to try again."`
+   - **Why**: Surface accuracy — Update never shows a plan to the user (`R-WXT75`), so `"after the plan was made"`
+     exposes an internal two-step flow, and `"Choose Update again"` doesn't fit an automatic update the user never
+     initiated.
+
+4. **Location**: `crates/farhelm-helm/src/provisioning/service.rs:4674-4675` (`Hosts` -> failed `Host setup` /
+   `Host update` run message and progress card)
+   - **Before**:
+     `"The sessions connection doesn't match the Tailscale address, SSH keys and network path checked for this run, so it may have reached another machine. Check the host's destination, then reconnect it."`
+   - **After**:
+     `"The connection for sessions doesn't match the Tailscale address, SSH keys, and network path checked for this run, so it may have reached another machine. Check this host's destination in Host settings, then choose Retry to reconnect."`
+   - **Why**: Unfollowable advice and spec jargon — there is no `"Reconnect"` control on a host in Hosts (and the host
+     can be sitting at green `Connected`), so the user needs to be pointed to **Host settings** and **Retry** (matching
+     sibling remedies), and `"sessions connection"` is spec jargon (`"For sessions"` is the UI wording).
+
+5. **Location**: `crates/farhelm-helm/src/provisioning/service.rs:2467-2474` (`Add host` error line; `Hosts` refusal
+   dialog and failed run message)
+   - **Before**: `"preparing Tailscale {action} access"` (with `action` as `"setup"`, `"Update"`, or `"uninstall"`,
+     rendered standalone as `"preparing Tailscale {action} access: {error}"`)
+   - **After**: `"Couldn't prepare Tailscale access for {action}"` (with `action` as `"setup"`, `"update"`, or
+     `"uninstall"`)
+   - **Why**: Composed-string hygiene — every caller surfaces this error standalone, producing a lowercase standalone
+     sentence with inconsistent mid-sentence capitalization (`"Update"` vs `"setup"` and `"uninstall"`).
+
+6. **Location**: `crates/farhelm-helm/src/ssh.rs:497-498` (`Hosts` connection / setup / Tensorlake builder failure
+   detail)
+   - **Before**:
+     `"path {raw} contains {character:?}, which older OpenSSH versions cannot use safely in their {keyword} option; move Farhelm's state directory (--state-dir) to a path without it"`
+   - **After**:
+     `"path {raw} contains {character:?}, which Farhelm can't pass safely to ssh's {keyword} option. Move Farhelm's state folder (--state-dir) to a path without it."`
+   - **Why**: Blaming `"older OpenSSH versions"` repeats an internal historical rationale (`website/EDITORIAL_RULES.md`,
+     "Rules from feedback") and misleads users on modern OpenSSH because Farhelm refuses these characters
+     unconditionally; also replaces `"directory"` with settled `"folder"` and splits the semicolon-chained sentence
+     (`R-M3X3G` does not quote this wording verbatim).
