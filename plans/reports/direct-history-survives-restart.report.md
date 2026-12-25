@@ -162,3 +162,125 @@ Skipped:
   repeating the review. The review also noted one conflict between the code and a rule that is older than this plan: the
   failed Restart in the follow-ups above. I left it for you to decide. The code of this plan needed no change.
 - **The review of on-screen wording was skipped,** because no wording a user sees was added or changed.
+
+### Landing
+
+#### What else landed
+
+Four plans landed together in this round. `keep-dictated-speech` (#6180, #6187, #6217 and #6244) came before this one,
+and `sandbox-setup-recovers` (#6190, #6194, #6207, #6218, #6233 and #6245) and `config-transfer-is-safe` (#6260 to
+#6267) come after it. I found no conflict between them and this plan. It meets the first in one place: a hidden view
+that goes away with its session gives up its dictated recordings, which are kept.
+
+Main had also gained work since this plan was built, and I read it against this plan. None of it conflicts:
+
+- **Restart and conversations** (#6185, #6188, #6202, #6204, #6220, #6221 and #6231). They change Restart for agents in
+  a terminal. Restart for agents in the Farhelm interface is untouched. The new notification about a dropped
+  conversation doesn't cover these agents.
+- **Questions before something hidden is lost** (#6253 to #6257). They changed the same part of the app that hides and
+  shows session views. Both changes are kept, and for a session that is over, its hidden view goes away as this plan
+  wants.
+- **Deletes that wait for a sandbox, and their notices** (#6214 to #6216), **folders and templates in the launcher**
+  (#6222 to #6229) and **host updates** (#6196 to #6201, #6203, #6205 and #6206). They work on other parts of Farhelm.
+
+The rest was bookkeeping of plans.
+
+#### The landing's review
+
+Three reviewers shared the written rules between them, checked this plan against them, and read its code and tests for
+bugs. They worked by reading. The plan follows the rules, and the reviewers found nothing that has to be fixed in
+Farhelm before this lands. The only decision for you is the executor's question under "Leftovers". One of them found a
+narrow case that this plan made worse. It is the first leftover below.
+
+They also found three open review findings that this plan had made partly wrong. For example, one said that every
+session on a slow connection is given up after five seconds. I corrected them in #6277. The landing changed nothing
+about what Farhelm does here.
+
+#### What changed in the report
+
+- The spec check no longer reports errors. The rule it missed has landed.
+- The report's test results are from before the rebase onto a newer main. The results below are from after it.
+
+#### Leftovers
+
+The executor's four follow-ups still stand, with the reasons given in the report. The third is a question for you: on a
+Mac, should a failed Restart say that it could not confirm the cleanup, when the process that held the new agent died
+early? The landing's reviewer agrees that one rule asks for that and that another may excuse it.
+
+From the landing's reviewers. I left all of these alone:
+
+- **After a failed start, an agent can be left running where Farhelm used to end it.** This is new with this plan. It
+  takes two failures at once: the start fails, and the process that holds the agent answers Farhelm once and then stops
+  answering without ending. Farhelm then keeps the session with an error that says so, and Delete can still end the
+  agent. I left it because it is rare and nothing is hidden from you. The fix is small, but it changes which process
+  Farhelm may signal, and that deserves its own review and test. I would do it as a follow-up.
+- **Warnings given while a conversation reloads are lost if that reload fails, or if the agent ends during it.** The
+  conversation itself is kept. It was so before this plan, which covers only a Restart during the reload.
+- **One new test can fail on a very busy machine.** It checks that a long conversation still arrives over a slow
+  connection, and it depends on real time. I left it because it passed in this landing, and a pause of more than half a
+  second is needed to upset it.
+
+#### Checks
+
+Checks run now, on the four plans of this round together. What lands is the content of commit 62f855b9. Merging gives
+the commits new ids. The first full set of checks ran on commit e790cfec, all four plans rebased onto the newest main.
+After it, the landing made the small fixes that the notes of these plans describe: in dictation, in the question about
+unsaved changes in Settings, and in one sentence about setting up a Tensorlake host. So I ran the lints and all unit
+tests again, on commit cf4531dd. After that only text changed: a few open review findings, the text of two rules, and
+one changelog sentence. No code or test did. The end-to-end tests and the reference pictures from before the fixes still
+count, because the fixes don't touch what they cover.
+
+On the test worker (Linux on arm64):
+
+- On cf4531dd, with the fixes: `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- On cf4531dd: the desktop app's unit tests, `cargo nextest run --locked -p farhelm-gui --lib`; 5539 passed, and the 19
+  others are ignored by design (run 57af9f84-6dd3-4cd1-9d66-0afa17094e96).
+- On cf4531dd: the unit tests of the helm, the supervisor (the part of Farhelm on each host), the `farhelm` command and
+  the code they share,
+  `cargo nextest run --locked -p farhelm-proto -p farhelm-common -p farhelm-helm -p farhelm-supervisor -p farhelm -p farhelm-helm-client -p farhelm-desktop --lib --bins`;
+  5788 passed, and the 15 others are ignored by design (run 5b59a46a-3168-41df-a7f1-7b9ac0ac73e0).
+- On 62f855b9: the two suites that drive the real app, `scripts/test-worker/test-worker.sh gui smoke lifecycle`. 48 of
+  49 steps of the first passed, and the step that pastes is always skipped on Linux (run
+  8f4b40ea-437d-465a-89eb-10b99c0b37de). The second, which starts, updates and ends the app, passed (run
+  c3be2231-8fd7-4900-9257-1b06a790eaea).
+- On e790cfec, before the fixes: the same lints passed, and so did the second set of unit tests (5788 passed, run
+  5d270db5-1326-4168-87b1-e789954b0844). Of the desktop app's tests, 5537 passed and 1 failed (run
+  31b52653-a0d6-4d62-8399-6b41abae101c). The failure was the new test of `config-transfer-is-safe` that still used an
+  old name for a Delete button. Two of the landing's reviewers had predicted it. It is fixed and passes now.
+- I stopped one earlier run, because the merge of `sandbox-setup-recovers` with main did not compile yet.
+
+On a rented cloud machine (Linux on x86_64):
+
+- On e790cfec: all end-to-end tests except the one that builds a real container image,
+  `cargo nextest run --locked -p farhelm --test e2e -E 'not test(/^podman_environments::/)'`; 657 passed, and the 114
+  others are ignored by design or left out by that selection (run 4f88ae94-3f83-4405-bb92-2294b21258ce). One of the 657
+  checked nothing, because it needs zsh and the machine had none.
+- Before that, the same command failed to build, for the reason given above, and ran no tests.
+  `cargo check --locked --workspace --all-targets` passed once the merge was right.
+- On cf4531dd: do the tests notice a missing fix? I ran the three tests that cover the landing's fixes in the app, and
+  the corrected test about the Delete button. All four passed (run e33943a6-6141-4ae7-9433-bf3e322f008f). With the three
+  fixes taken out, the three tests failed, as they should, and the corrected test still passed (run
+  30f4c48d-a46f-45a0-87e8-119f80aefb68).
+
+On the development machine:
+
+- The app's reference pictures, `python3 scripts/check-gui-goldens.py`, before the landing's fixes; nothing differs (run
+  a3af8ab1-d6db-45c1-a6e2-ff666cc3d825). The app's code was the same as on e790cfec. The fixes draw nothing new.
+- These passed on 62f855b9: `python3 -B scripts/spec-for check` (0 errors), `cargo fmt --all --check`,
+  `python3 scripts/check-agents-md.py`, `python3 releasing/check-changelog.py format`,
+  `python3 -B scripts/todo-picker.py check`, and `python -B scripts/check-test-sleeps.py` with the isolated interpreter.
+  `python3 -B scripts/check-gui-lints.py` passed before the fixes.
+- `dprint check` (Markdown formatting) passed on the review findings that the landing changed. In the whole repository,
+  it names only files that fail on main too.
+
+Skipped:
+
+- Anything on a Mac, because none was available. That matters most for `keep-dictated-speech`, whose Mac microphone code
+  has never been compiled, and for quitting during an export in `config-transfer-is-safe`.
+- A real microphone, a real Tensorlake account and real agents. The last two cost money and need their own request. The
+  tests use stand-ins.
+- The end-to-end test that builds a real container image. These plans don't change how images are built.
+- Trying the changes by hand in the running app. The tests draw the real window in a simulation, and the smoke test
+  above drives the real app through its basic steps.
+- On-demand CI. Landing does not require it.
