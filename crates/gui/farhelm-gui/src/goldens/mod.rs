@@ -36,7 +36,8 @@
 //!
 //! The agent approval card has scenes of its own, among them one whose text doesn't fit, and the Add host dialog as an
 //! agent's host add request opens it one more, in both appearances. A dialog's notices made a stop of their own have
-//! one too, focused with the keyboard's ring.
+//! one too, focused with the keyboard's ring, and so has the sidebar's divider. The Custom permission flags block has
+//! one with its words and with the error that replaces them.
 //!
 //! These are test references, not documentation media: they pin what each component draws, so a change to a token, a
 //! padding or a font shows up as a failing test that names the new picture and its reference.
@@ -1247,6 +1248,18 @@ static SCENES: &[Scene] = &[
         size: (260., 64.),
         draw: focus_ring,
         setup: focus_ring_setup,
+    },
+    Scene {
+        name: "divider-focus",
+        size: (60., 152.),
+        draw: divider_focus,
+        setup: focus_ring_setup,
+    },
+    Scene {
+        name: "custom-flags",
+        size: (520., 300.),
+        draw: custom_flags,
+        setup: no_setup,
     },
     Scene {
         name: "segmented-control",

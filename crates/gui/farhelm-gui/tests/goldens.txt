@@ -38,6 +38,8 @@ linux/checkout-trash-dialog--dark.png c641b7b89e991918a06c92ea635c2de1ff7d193a
 linux/checkout-trash-dialog--light.png 32a4456f351fa128a6eb1a76d527d889f519999d
 linux/command-well--dark.png 2d77892223ca8461c128ebbbcbc6c204532cb8c0
 linux/command-well--light.png c974d3f5a449d0cc4a63634f14b537d7c7a5e27d
+linux/custom-flags--dark.png a538f90f60c67eab03cd9aa3f7b2a0d728ae6c11
+linux/custom-flags--light.png 96e95ece09a428a3e6226590ed930baeb52d3f4e
 linux/dialog--dark.png 42eda590f3ede9181ebe44404a9963ccb37f813a
 linux/dialog--light.png 866fb03ed8b7865cba7532c41ae448802b6072f2
 linux/dialog-footer-tooltip--dark.png c76bf57fab0a152ef18aba183a57840841640d95
@@ -236,6 +238,8 @@ linux/direct-agent-work-split--dark.png 53502dbe153a9570802a73eb146c1d667dad11d2
 linux/direct-agent-work-split--light.png 11b318e51adf5591b7b6f22bf0648b75ab4c2416
 linux/direct-agent-work-split-compact--dark.png 072b1ca59579c7d4bf7d3abc48c358c40a357b28
 linux/direct-agent-work-split-compact--light.png 3e0e32abd08dd4ec78d65652b3884691ccdcae90
+linux/divider-focus--dark.png f24e5373661792471066c1a12b7ac3c05fb19115
+linux/divider-focus--light.png f31292ffdae1b30c05a28da0d1f46ab81ed8ff5c
 linux/ended-download-notices--dark.png 5010ba2f4c80e760bc62dd02c8b6d0fad02f2d42
 linux/ended-download-notices--light.png 9186326d8566f79e57b655f953e90150f415a309
 linux/environment-delete-confirmation--dark.png 98bdc09920a36fa928b6775f74a5f2153f15970c

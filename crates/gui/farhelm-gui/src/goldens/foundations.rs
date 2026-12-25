@@ -6,9 +6,9 @@ use std::rc::Rc;
 
 use crate::assets::Icon;
 use crate::components::{
-    BUTTON_JOIN_GAP, Button, Checkbox, CommandWell, DialogFrame, HoverHelp, IconButton, OptionRow,
-    RadioGroup, RadioOption, Role, ScrollBox, Select, SelectOption, SequenceChip, SequencePill,
-    SplitPart, TabOption, TabStrip, TextInput, Tier,
+    BUTTON_JOIN_GAP, Button, Checkbox, CommandWell, CustomFlags, DialogFrame, Divider, HoverHelp,
+    IconButton, OptionRow, RadioGroup, RadioOption, Role, ScrollBox, Select, SelectOption,
+    SequenceChip, SequencePill, SplitPart, TabOption, TabStrip, TextInput, Tier,
 };
 use crate::focus::Mark;
 use crate::host_text::{self, HostSentence, HostText};
@@ -710,6 +710,51 @@ pub(super) fn focus_ring(state: &SceneState, _: &mut Window, _: &mut App) -> Any
 pub(super) fn focus_ring_setup(_: &SceneState, window: &mut Window, cx: &mut App) {
     window.activate_window();
     press_tab(window, cx);
+}
+
+/// The sidebar's divider with the ring it shows after a Tab ([`focus_ring_setup`]). The grip is drawn over the strip
+/// from the same settings, as the main view draws the two, since the ring belongs to the grip. It is as wide as the
+/// sidebar's own, where the ring's two sides almost meet.
+pub(super) fn divider_focus(state: &SceneState, _: &mut Window, _: &mut App) -> AnyElement {
+    let divider = || {
+        Divider::new(
+            "divider",
+            "Sidebar width",
+            HoverHelp::tooltip("Drag to resize"),
+            Role::Splitter,
+            &state.ring,
+            400,
+            300..=500,
+        )
+    };
+    div()
+        .relative()
+        .w(px(5.))
+        .h(px(120.))
+        .child(divider())
+        .child(div().absolute().inset_0().child(divider().grip()))
+        .into_any_element()
+}
+
+/// The Custom permission flags block twice: with the words its flags parse into, one of them holding a space and one a
+/// hidden character, and with the error that replaces the words while a quote is open.
+pub(super) fn custom_flags(_: &SceneState, _: &mut Window, _: &mut App) -> AnyElement {
+    let block = |id: &'static str, typed: &'static str| {
+        CustomFlags::new(
+            id,
+            host_text::element(&HostText::from_host(typed)),
+            typed,
+            "Codex",
+        )
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(16.))
+        .w(px(480.))
+        .child(block("parsed", "--a 'b c' \u{202E}x"))
+        .child(block("open-quote", "--a 'open"))
+        .into_any_element()
 }
 
 /// The scroll box twice, as an agent approval's card draws its commands, in the monospace face: one taller than its
