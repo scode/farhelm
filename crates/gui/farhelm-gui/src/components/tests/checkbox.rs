@@ -112,12 +112,17 @@ fn a_checkbox_toggles_on_a_click_or_space_and_not_on_enter(cx: &mut TestAppConte
 
         disabled.set(true);
         redraw(cx);
+        // Checked after each: a click and a Space that both toggled it would leave it on again.
         click(cx, "resume");
+        assert!(
+            checked.get(),
+            "{look}: unavailable, a click did not toggle it"
+        );
         press(cx, "space", false);
         release(cx, "space");
         assert!(
             checked.get(),
-            "{look}: unavailable, neither a click nor Space toggled it"
+            "{look}: unavailable, Space did not toggle it"
         );
     }
 }

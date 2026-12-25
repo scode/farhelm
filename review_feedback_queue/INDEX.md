@@ -1650,10 +1650,6 @@ consequences.
   Review host… tells the user to close the open Add host dialog and try again, but that dialog is the request's own and
   closing it denies the request (`approvals/region.rs:369`).
 
-- [`disabled-checkbox-test-presses-cancel-out.md`](disabled-checkbox-test-presses-cancel-out.md) — Test gap: the
-  disabled-checkbox test presses twice and checks once, so two wrong toggles cancel out and it passes with `disabled`
-  broken (`components/tests/checkbox.rs:113`).
-
 - [`suspended-card-golden-readiness-check-inert.md`](suspended-card-golden-readiness-check-inert.md) — Test harness:
   `session_pane_unready` waits for an enabled Resume by reading a `disabled` field nothing ever sets, so an early frame
   passes (`goldens/session_pane.rs:308`).
@@ -1737,10 +1733,6 @@ consequences.
 - [`table-pan-wiring-untested.md`](table-pan-wiring-untested.md) — Test gap: no view-level test sends Shift, a touch
   phase or a pointer move to table panning (`direct_agent/view.rs:7677`, `:9244`), so that wiring could break unnoticed
   (`R-PW8TS`).
-
-- [`key-press-helper-self-test-cannot-fail.md`](key-press-helper-self-test-cannot-fail.md) — Test gap:
-  `self_tests::keys_checks` (`test_support.rs:1722`) panics in the check that `show_next_frame` makes before any key is
-  sent, so `keys` could lose its own check unnoticed.
 
 - [`experimental-badge-highlight-not-pictured.md`](experimental-badge-highlight-not-pictured.md) — Test gap: the
   experimental-agent launcher scenes (`goldens/launcher.rs:879`) claim to pin the inverse badge on a marked or
@@ -2073,10 +2065,6 @@ consequences.
 - [`key-form-keeps-outcome-of-replaced-key.md`](key-form-keeps-outcome-of-replaced-key.md) — `outcome()`
   (`settings/tensorlake_key.rs:371`) is not tied to the key it was about, so one key form keeps saying "The key works"
   after the other form replaced or cleared the key.
-
-- [`held-shortcut-tests-bind-own-chords.md`](held-shortcut-tests-bind-own-chords.md) — Test gap: `session_shortcuts`
-  (`actions_tests.rs:337`) binds Delete, Rename and the switcher itself, so the tests cited by `R-SSWX3` and `R-17VXP`
-  pass if the app binds a wrong chord or none.
 
 - [`notices-window-not-keyboard-scrollable.md`](notices-window-not-keyboard-scrollable.md) — The Open-Source Notices
   window (`desktop/licenses.rs:243`) has no tab stop or scroll keys, so a keyboard user sees about 35 of its 16,600

@@ -1678,7 +1678,8 @@ mod self_tests {
     };
 
     use super::{
-        Scene, advance, another_window, click, keys, open, press, redraw, release, settle,
+        Scene, advance, another_window, click, focused_id, keys, open, press, redraw, release,
+        settle,
     };
     use crate::components::{Button, HoverHelp, Role};
     use crate::focus::Mark;
@@ -1769,13 +1770,19 @@ mod self_tests {
         redraw(cx);
     }
 
-    /// [`keys`] checks after the keys are handled.
+    /// [`keys`] checks after the keys are handled: here Enter on the scene's button is what breaks the invariant. A
+    /// window broken beforehand would prove nothing, because [`keys`] first shows the next frame, which checks too.
     #[gpui::test]
     #[should_panic(expected = "invariant broken")]
     fn keys_checks(cx: &mut TestAppContext) {
-        let (cx, anchor) = scene(cx, false);
-        break_unchecked(cx, &anchor);
-        keys(cx, "a");
+        let (cx, _) = scene(cx, false);
+        keys(cx, "tab");
+        assert_eq!(
+            focused_id(cx).as_deref(),
+            Some("opener"),
+            "the premise: Tab reached the button"
+        );
+        keys(cx, "enter");
     }
 
     /// A test can stop after key-down to inspect focus before releasing the

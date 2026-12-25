@@ -73,7 +73,7 @@ reason = "two foundations (layer manager, notice center) with about 70 atomic co
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "84 rule summaries come to 9.0 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+reason = "85 rule summaries come to 9.0 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # Layers and notices
@@ -129,6 +129,7 @@ bell, the host rail's notices panel, status sounds).
 - R-56JNK: A hover-opened submenu starts without focus and gets the keyboard when the pointer or a key enters it.
 - R-PQ8Y1: Hover replaces a submenu only from its parent while the submenu is the top usable layer.
 - R-RC5MA: A key activates a command under pointer-moved focus only once the highlight is on screen.
+- R-D2GV0: After every test step every open popover's anchor was drawn and a never-focus popover holds no focus.
 
 **Display-only slots and the z-order**
 
@@ -512,6 +513,18 @@ enforced_by: test:crates/gui/farhelm-gui/src/layers/beside_tests.rs::submenu_hel
 ### R-RC5MA: Keys act on a shown highlight
 
 enforced_by: review
+
+### R-D2GV0: The overlay invariant
+
+The overlay invariant (`layers::invariant_violation`) is checked after every in-process test step: every open popover's
+anchor was drawn, and a popover that never takes focus does not hold focus. The step harness runs it with the focus
+invariant (`check_invariants` in `crates/gui/farhelm-gui/src/test_support.rs`), and the harness's own self-tests break
+the anchor clause on purpose to prove each step checks.
+
+enforced_by: test:crates/gui/farhelm-gui/src/test_support.rs::redraw_checks,
+test:crates/gui/farhelm-gui/src/test_support.rs::keys_checks,
+test:crates/gui/farhelm-gui/src/test_support.rs::click_checks,
+test:crates/gui/farhelm-gui/src/test_support.rs::advance_checks, review
 
 ### R-00MG6: The sequence pill
 
