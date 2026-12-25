@@ -12,6 +12,8 @@
 //! runs.
 
 use std::cell::RefCell;
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -548,6 +550,20 @@ impl Harness<'_> {
             .find(|node| node.element_id.as_deref() == Some("terminal-grid"))
             .expect("the premise: the grid is drawn")
             .bounds
+    }
+
+    /// Leave the line that says where an upload landed, by losing the link while it runs, and return it. The terminal
+    /// is live again afterwards.
+    fn landed(&mut self) -> &'static str {
+        self.paste(vec![file(real_file().to_str().unwrap())]);
+        let answer = self.upload(UploadSource::File(real_file()), "Cargo.toml");
+        self.drop_link();
+        self.answer(answer, Ok("/state/Cargo.toml".into()));
+        self.attach();
+        let line = "Cargo.toml uploaded to /state/Cargo.toml — the terminal wasn't ready for input, so the path wasn't \
+                    inserted";
+        assert_eq!(self.lines(), [line], "the premise: the path is shown");
+        line
     }
 
     /// Drop the stream's link, so the terminal reconnects and is not live.
@@ -1442,20 +1458,19 @@ fn pasted_files_upload_one_at_a_time_and_a_failure_stops_none(cx: &mut TestAppCo
 /// Every failure must be visible and say whether the file was definitely not attached or that this cannot be told
 /// (R-EDBS2, R-632BV), in the helm's own words where it sent some, drawn escaped and never read as a template.
 /// Specified, one upload each: a refusal before publication (a 4xx) with its message, a server error with no words (its
-/// status, outcome unknown), a lost answer (unknown), a success without a path (the old "no usable path", unknown), a
-/// request that never reached the helm (not attached), and a local file that could not be read (not attached); none
-/// types anything; all the lines stay until the next paste that attaches something, which replaces them. Replaces the
-/// old spec's "an upload that fails surfaces the error and inserts no path", "a dead request and a malformed reply both
-/// fail visibly", "error text carrying replacement tokens renders literally", "an item whose bytes cannot be read is
-/// rejected before anything is uploaded" (here the helm client's read fails, before the body is complete) and "an upload
-/// failure stays on screen" (the part within one terminal).
+/// status, outcome unknown), a lost answer (unknown), a reply without a path, which must not claim a success the same
+/// line then says can't be confirmed (unknown), a request that never reached the helm (not attached), and a local file
+/// that could not be read (not attached); none types anything; all the lines stay while the next paste uploads, and go
+/// once it has. Replaces the old spec's "an upload that fails surfaces the error and inserts no path", "a dead request
+/// and a malformed reply both fail visibly", "error text carrying replacement tokens renders literally", "an item whose
+/// bytes cannot be read is rejected before anything is uploaded" (here the helm client's read fails, before the body is
+/// complete) and "an upload failure stays on screen" (the part within one terminal).
 #[gpui::test]
 fn each_failure_says_whether_the_file_was_attached(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let path = real_file();
     let path_text = path.to_str().unwrap().to_owned();
-    // One paste of the same file six times, since a later paste would replace the earlier lines: the six uploads
-    // run in turn, and each is failed a different way.
+    // One paste of the same file six times: the six uploads run in turn, and each is failed a different way.
     h.paste(vec![ClipboardEntry::ExternalPaths(ExternalPaths(
         vec![path.clone(); 6].into(),
     ))]);
@@ -1486,19 +1501,23 @@ fn each_failure_says_whether_the_file_was_attached(cx: &mut TestAppContext) {
             format!("{failed}no<U+202E>space {{name}} $1 left{not}"),
             format!("{failed}HTTP 500 with no error details{unknown}"),
             format!("{failed}the connection to the helm was lost: connection reset{unknown}"),
-            format!("{failed}Upload succeeded, but the server didn't return a file path{unknown}"),
+            format!("{failed}the helm's reply didn't include a usable file path{unknown}"),
             format!("{failed}the request did not reach the helm: connection refused{not}"),
             format!("{failed}the file could not be read: Permission denied{not}"),
         ]
     );
 
     h.paste(vec![file(&path_text)]);
+    let answer = h.upload(UploadSource::File(path), "Cargo.toml");
+    let lines = h.lines();
     assert_eq!(
-        h.lines(),
-        ["Attaching Cargo.toml…"],
-        "the next paste that attaches replaces them with its own upload"
+        (lines[0].as_str(), lines.len()),
+        ("Attaching Cargo.toml…", 7),
+        "they stay while the next paste uploads: {lines:?}"
     );
-    let _held = h.upload(UploadSource::File(path), "Cargo.toml");
+    h.answer(answer, Ok("/state/attachments/s1/Cargo.toml".into()));
+    assert_eq!(h.sent().len(), 1, "the premise: its path was typed");
+    assert_eq!(h.lines(), Vec::<String>::new());
 }
 
 /// A UI session with no transfers (a connection with no helm client, which only tests make) must still fail an
@@ -1544,6 +1563,121 @@ fn an_upload_that_lands_with_no_live_terminal_shows_its_path(cx: &mut TestAppCon
              path wasn't inserted"
         ]
     );
+}
+
+/// R-039HR: Farhelm refuses a path that isn't valid UTF-8. Uploading it under a repaired name would leave the user
+/// looking on the host for a name that isn't there. Specified: in one drop, a file with such a name and a well-named one
+/// in such a folder are each refused with a line that names the path, its bad bytes replaced, and the file between them
+/// still uploads. The paths needn't exist, since nothing is read before the check.
+#[gpui::test]
+fn a_path_that_is_not_utf8_is_refused_by_name_and_its_neighbor_uploads(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let path = |bytes: &[u8]| PathBuf::from(OsStr::from_bytes(bytes));
+    h.drop_files(
+        MAIN_PANE,
+        vec![
+            path(b"/home/u/caf\xe9.txt"),
+            real_file(),
+            path(b"/home/u/caf\xe9/menu.txt"),
+        ],
+    );
+    let answer = h.upload(UploadSource::File(real_file()), "Cargo.toml");
+    h.answer(answer, Ok("/state/Cargo.toml".into()));
+    assert_eq!(h.sent(), [(typed("/state/Cargo.toml "), true)]);
+    assert!(h.uploads().is_empty(), "nothing else is uploaded");
+    assert_eq!(
+        h.lines(),
+        [
+            "/home/u/caf\u{FFFD}.txt can't be attached because its path isn't valid UTF-8, so it wasn't uploaded",
+            "/home/u/caf\u{FFFD}/menu.txt can't be attached because its path isn't valid UTF-8, so it wasn't uploaded",
+        ]
+    );
+}
+
+/// R-EDBS2: the line that says where a file landed can be the only record of its path, so an offer that uploads nothing
+/// must not take it away. Specified: with such a line showing, a drop refused while the terminal is disconnected leaves
+/// it, also once the terminal is live and the refusal goes; so do a drop of only a file whose name isn't valid UTF-8 and
+/// one of only a folder, each adding its own refusal below, and so does a file whose upload fails, also while it runs.
+/// A second refused drop replaces the first one's refusal, and the same name dropped again replaces its own, so repeats
+/// don't pile up. Two failures of one name in one drop are two files, and each keeps its line.
+#[gpui::test]
+fn an_offer_that_uploads_nothing_keeps_the_earlier_lines(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let landed = h.landed();
+    h.drop_link();
+    for _ in 0..2 {
+        h.drop_files(MAIN_PANE, vec![real_file()]);
+        assert_eq!(h.lines(), [landed, DETACHED_TEXT]);
+    }
+    h.attach();
+    assert_eq!(h.lines(), [landed], "only the refusal goes");
+
+    let bad_name = PathBuf::from(OsStr::from_bytes(b"/home/u/caf\xe9.txt"));
+    h.drop_files(MAIN_PANE, vec![bad_name.clone()]);
+    let not_utf8 = "/home/u/caf\u{FFFD}.txt can't be attached because its path isn't valid UTF-8, so it wasn't uploaded";
+    assert_eq!(h.lines(), [landed, not_utf8]);
+    h.drop_files(MAIN_PANE, vec![PathBuf::from(env!("CARGO_MANIFEST_DIR"))]);
+    let folder = "farhelm-gui is a folder — only files can be attached, so nothing was uploaded";
+    assert_eq!(h.lines(), [landed, not_utf8, folder]);
+    h.drop_files(MAIN_PANE, vec![bad_name]);
+    assert_eq!(h.lines(), [landed, folder, not_utf8]);
+    h.drop_files(MAIN_PANE, vec![PathBuf::from(env!("CARGO_MANIFEST_DIR"))]);
+    assert_eq!(h.lines(), [landed, not_utf8, folder]);
+    assert!(h.uploads().is_empty());
+
+    h.drop_files(MAIN_PANE, vec![real_file()]);
+    let answer = h.upload(UploadSource::File(real_file()), "Cargo.toml");
+    assert_eq!(
+        h.lines(),
+        ["Attaching Cargo.toml…", landed, not_utf8, folder]
+    );
+    h.answer(answer, Err(TransferError::File("Permission denied".into())));
+    let unread = "Attaching Cargo.toml failed: the file could not be read: Permission denied — not uploaded, and no path \
+                  was inserted";
+    assert_eq!(h.lines(), [landed, not_utf8, folder, unread]);
+    h.drop_files(MAIN_PANE, vec![real_file(); 2]);
+    for _ in 0..2 {
+        let answer = h.upload(UploadSource::File(real_file()), "Cargo.toml");
+        h.answer(answer, Err(TransferError::File("Permission denied".into())));
+    }
+    assert_eq!(h.lines(), [landed, not_utf8, folder, unread, unread]);
+}
+
+/// The other half: once an offer uploads something, the lines it found are out of date and go, but not what was said
+/// since, which the user may not have seen. Specified: a folder and then a file are dropped while another upload runs.
+/// The running upload fails and the folder is refused, each adding its line below the one that stood before the drop.
+/// Once the file has uploaded, that earlier line goes and the other two stay.
+#[gpui::test]
+fn an_offer_replaces_the_lines_it_found_once_it_uploads_something(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.paste(vec![file(real_file().to_str().unwrap())]);
+    let running = h.upload(UploadSource::File(real_file()), "Cargo.toml");
+    h.drop_files(
+        MAIN_PANE,
+        vec![PathBuf::from(OsStr::from_bytes(b"/home/u/caf\xe9.txt"))],
+    );
+    let before = "/home/u/caf\u{FFFD}.txt can't be attached because its path isn't valid UTF-8, so it wasn't uploaded";
+    let second = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lib.rs"));
+    h.drop_files(
+        MAIN_PANE,
+        vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")), second.clone()],
+    );
+    assert_eq!(
+        h.lines(),
+        ["Attaching 3 files…", before],
+        "the premise: the drop waits behind the running upload"
+    );
+    h.answer(
+        running,
+        Err(TransferError::NotSent("connection refused".into())),
+    );
+    let answer = h.upload(UploadSource::File(second), "lib.rs");
+    let failed = "Attaching Cargo.toml failed: the request did not reach the helm: connection refused — not uploaded, \
+                  and no path was inserted";
+    let folder = "farhelm-gui is a folder — only files can be attached, so nothing was uploaded";
+    assert_eq!(h.lines(), ["Attaching lib.rs…", before, failed, folder]);
+    h.answer(answer, Ok("/state/attachments/s1/lib.rs".into()));
+    assert_eq!(h.lines(), [failed, folder]);
 }
 
 // ---- Not live ----------------------------------------------------------------------------------------------------------

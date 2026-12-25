@@ -235,6 +235,7 @@ test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::typing_goes_on_du
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::each_failure_says_whether_the_file_was_attached,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::with_no_helm_client_a_paste_fails_visibly,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::an_offer_that_uploads_nothing_keeps_the_earlier_lines,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_failure_and_a_cut_off_upload_outlive_their_terminal,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_new_upload_failure_scrolls_into_view_in_a_full_strip
 
