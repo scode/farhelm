@@ -7323,6 +7323,14 @@ esac
         /// Run small fixture setup/observation commands with only the selected
         /// Git's helper path and private HOME. No ambient repository can leak in.
         fn command(&self, cwd: &Path, args: &[&str]) -> String {
+            let output = self.output(cwd, args);
+            assert!(output.status.success(), "fixture Git {args:?}: {output:?}");
+            String::from_utf8(output.stdout).unwrap()
+        }
+
+        /// The same command without the success check, for a premise that Git
+        /// refuses something.
+        fn output(&self, cwd: &Path, args: &[&str]) -> std::process::Output {
             let mut command = std::process::Command::new(&self.git);
             command
                 .env_clear()
@@ -7336,9 +7344,7 @@ esac
             if let Some(path) = std::env::var_os("GIT_EXEC_PATH") {
                 command.env("GIT_EXEC_PATH", path);
             }
-            let output = command.output().unwrap();
-            assert!(output.status.success(), "fixture Git {args:?}: {output:?}");
-            String::from_utf8(output.stdout).unwrap()
+            command.output().unwrap()
         }
 
         /// The injected prefix changes only a named Git boundary. All ordinary
@@ -7464,8 +7470,8 @@ esac
             "spare fetch must force moved tags and disable automatic cleanup: {calls}"
         );
         assert!(
-            calls.lines().any(|line| line == "-c gc.auto=0 -c maintenance.auto=false merge --ff-only refs/remotes/upstream/trunk"),
-            "spare fast-forward must disable automatic cleanup: {calls}"
+            calls.lines().any(|line| line == "-c gc.auto=0 -c maintenance.auto=false merge --ff-only --no-verify-signatures refs/remotes/upstream/trunk"),
+            "spare fast-forward must skip signature checks and automatic cleanup: {calls}"
         );
         assert!(
             !calls
@@ -7591,6 +7597,58 @@ esac
         );
         assert!(terminal.contains("Farhelm: updating a checkout prepared earlier from GitHub."));
         assert!(!terminal.contains("git version"));
+    }
+
+    /// A user whose Git refuses unsigned merges can still start from a spare
+    /// (R-N5ZT0): the fast-forward completes a clone, which an ordinary clone
+    /// does without any signature check. With the check, every unsigned commit
+    /// pushed since the spare was built would fail the launch after the move,
+    /// when no ordinary clone is possible any more.
+    ///
+    /// The premise is shown in a separate clone: with the same setting, a plain
+    /// fast-forward to the same commit is refused for its missing signature.
+    #[farhelm_testtrace::test]
+    fn spare_take_ignores_the_merge_signature_setting() {
+        let fixture = SpareFixture::new();
+        let config = fixture.home.join(".gitconfig");
+        let mut settings = std::fs::read_to_string(&config).unwrap();
+        settings.push_str("[merge]\n\tverifySignatures = true\n");
+        std::fs::write(&config, settings).unwrap();
+        let plain = fixture.home.join("plain");
+        fixture.command(
+            &fixture.home,
+            &[
+                "clone",
+                "--origin",
+                "upstream",
+                "-q",
+                &fixture.prep.preparation.clone_url,
+                plain.to_str().unwrap(),
+            ],
+        );
+        let old_commit = fixture.command(&plain, &["rev-parse", "HEAD"]);
+        fixture.advance();
+        let new_commit = fixture.command(&fixture.upstream, &["rev-parse", "refs/heads/trunk"]);
+        fixture.command(&plain, &["fetch", "-q", "--force", "upstream"]);
+        let refused = fixture.output(&plain, &["merge", "--ff-only", "upstream/trunk"]);
+        assert!(
+            !refused.status.success()
+                && String::from_utf8_lossy(&refused.stderr).contains("signature"),
+            "premise: Git refuses the unsigned commit: {refused:?}"
+        );
+        assert_eq!(
+            fixture.command(&plain, &["rev-parse", "HEAD"]),
+            old_commit,
+            "premise: the refused merge moved nothing"
+        );
+
+        assert!(fixture.take().unwrap());
+        let cwd = Path::new(&fixture.prep.preparation.cwd);
+        assert_eq!(fixture.command(cwd, &["rev-parse", "HEAD"]), new_commit);
+        assert_eq!(
+            std::fs::read_to_string(cwd.join("changed.txt")).unwrap(),
+            "after\n"
+        );
     }
 
     /// A failed authenticated fetch must not turn into a second clone attempt,

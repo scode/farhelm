@@ -3437,10 +3437,6 @@ consequences.
   (`spare_take.rs:182`) moves a ready checkout into place before `merge --ff-only` can fail on files the user's Git hook
   changed, so the launch errors where a plain clone would work (`R-WM8AM`).
 
-- [`spare-checkout-signature-setting-fails-launch.md`](spare-checkout-signature-setting-fails-launch.md) — The ready
-  checkout's final `merge --ff-only` (`spare_take.rs:182`) obeys the user's `merge.verifySignatures`, so an unsigned
-  newer upstream commit fails the launch after the files moved (Git behavior read, not run).
-
 - [`process-reader-tests-cannot-fail.md`](process-reader-tests-cannot-fail.md) — Test gap: `procs.rs:2362` accepts any
   non-empty argv, `procs.rs:2159` asserts something always true, and Linux's over-budget and unterminated argv refusals
   (`procs.rs:1113`) have no test in that module.

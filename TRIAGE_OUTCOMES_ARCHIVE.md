@@ -70967,3 +70967,27 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `kklyuosskyrs`, bookmark
   `plan/checkout-spares-never-block/01-moved-tags`,
   [#6326](https://github.com/scode/farhelm/pull/6326/changes).
+
+## spare-checkout-signature-setting-fails-launch.md
+
+- Outcome: `fix spec+code`
+- Assessment: You have set Git to accept only merges of signed commits. Starting a session with a checkout that Farhelm
+  kept ready then fails when the newest commit isn't signed, while an ordinary fresh clone works. Partly correct.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-supervisor/src/spare_take.rs runs
+  `merge --ff-only` on the fetched branch, and git_preparation_command (launch.rs:3119) keeps the user's Git
+  configuration. Nothing in the crates handles merge.verifySignatures. R-N5ZT0 gives the exact command. The code path is
+  confirmed; what Git does with the setting comes from its manual only. Not verified: Whether Git applies the setting to
+  a fast-forward, and to one that is already up to date, was not run. Bucket: `other`. `other` is right: a very uncommon
+  setting.
+- Decision: One question settled 29 findings: "Should one slow, failed or oversized thing be kept from breaking or
+  blocking everything around it?" The maintainer chose "Fix all" on 2026-12-24: Farhelm retries a failed check before
+  giving up, does slow work without holding up other actions, and refuses an oversized request instead of dropping the
+  connection. Whatever it does to be faster falls back to the slower way when it fails. For this finding that means
+  `fix spec+code`. Rules to change: R-N5ZT0.
+- Completion criteria: Pass --no-verify-signatures to that merge, since a fresh clone doesn't verify either. Falling
+  back to a normal clone before the move would work too. About 25 lines, tests included. The rule states the behavior.
+  One fallback to an ordinary clone covers all three. (With `spare-checkout-dirty-file-fails-launch.md`,
+  `spare-checkout-moved-tag-fails-launch.md`.)
+- Execution: Fixed as decided. Change `krrnvnzynwzy`, bookmark
+  `plan/checkout-spares-never-block/02-signature-setting`,
+  [#6327](https://github.com/scode/farhelm/pull/6327/changes).

@@ -420,13 +420,17 @@ enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_unchanged_
 
 ### R-N5ZT0: The final fast-forward
 
-Beyond R-N2WX2: the shim runs `git -c gc.auto=0 -c maintenance.auto=false merge --ff-only <full tracking ref>` in the
-final allocated folder. Interrupted or failed preparations stay non-restartable under the existing preparation state
-rule.
+Beyond R-N2WX2: the shim runs
+`git -c gc.auto=0 -c maintenance.auto=false merge --ff-only --no-verify-signatures <full tracking ref>` in the final
+allocated folder. Interrupted or failed preparations stay non-restartable under the existing preparation state rule.
+
+A user's `merge.verifySignatures` setting is therefore not applied to this step. It completes a clone, and an ordinary
+clone doesn't apply that setting either.
 
 Why: so changed-file filters and `post-merge` see the final path.
 
-enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_updates_refs_filters_and_hooks_in_final_folder,
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_ignores_the_merge_signature_setting,
+test:crates/farhelm-supervisor/src/launch.rs::spare_take_updates_refs_filters_and_hooks_in_final_folder,
 test:crates/farhelm-supervisor/src/launch.rs::spare_take_final_merge_failure_retains_checkout_and_refuses_restart
 
 ### R-2N36C: Which launches register an attempt
