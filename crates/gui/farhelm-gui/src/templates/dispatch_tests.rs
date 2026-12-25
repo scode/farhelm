@@ -1235,7 +1235,8 @@ fn the_chord_and_number_keys_do_nothing_under_another_dialog(cx: &mut TestAppCon
 }
 
 /// A sequence launches without taking focus from the terminal. The next Enter reaches that terminal and makes
-/// the pending launch leave it selected when the reply arrives (R-ATB8Q).
+/// the pending launch leave it selected when the reply arrives (R-ATB8Q). The Enter that launched, still held, is not
+/// that next one: its repeats must neither reach the agent the user launched from nor count as moving on (R-22S0V).
 #[gpui::test]
 fn a_sequences_enter_launches_unseen(cx: &mut TestAppContext) {
     let snapshot = vec![
@@ -1253,6 +1254,9 @@ fn a_sequences_enter_launches_unseen(cx: &mut TestAppContext) {
     assert!(unseen(main.cx) && !any_open(main.cx), "launched unseen");
     assert!(test_support::terminal_focused(main.cx));
     assert_eq!(main.program_input(), 0, "the sequence stayed in Farhelm");
+    crate::focus_tests::held(main.cx, "enter");
+    crate::focus_tests::held(main.cx, "enter");
+    assert_eq!(main.program_input(), 0, "nor did the rest of that Enter");
     keys(main.cx, "enter");
     assert_eq!(main.program_input(), 1);
     launcher::launch_tests::created(&mut main.helm, main.cx, create.id, "b");
@@ -1261,6 +1265,30 @@ fn a_sequences_enter_launches_unseen(cx: &mut TestAppContext) {
     assert!(test_support::terminal_focused(main.cx) && !any_open(main.cx));
     let report = label(main.cx, "launch-started-report");
     assert_eq!(report.as_deref(), Some("Started “b”"));
+}
+
+/// Why this matters: the session a sequence launches opens with an offer to name it. The Enter that ended the sequence
+/// may still be down then, and its repeat used to accept the generated name, so the user saw a flash at most and lost
+/// the offer (R-22S0V, R-GSGD4). Two guards stop it now: the sequence's own, and the general one against a key first
+/// pressed elsewhere (R-TJPYT), since the editor takes focus. This pins the outcome; `armed_tests` pins the first alone.
+///
+/// Specified: a sequence's Enter launches `go`, and the created session opens with focus in the naming editor. The
+/// Enter's repeats leave the editor open, and a fresh Enter closes it.
+#[gpui::test]
+fn a_sequences_held_enter_leaves_the_naming_editor_open(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, None);
+    keys(cx, &format!("{SEQUENCE_PREFIX_CHORD} g o enter"));
+    let [create]: [FakeCommand; 1] = creates(&mut helm, cx).try_into().expect("one create");
+    launcher::launch_tests::created(&mut helm, cx, create.id, "b");
+    assert!(
+        test_support::focus_in(cx, "rename-title"),
+        "the premise: the naming editor opened with focus in its field"
+    );
+    crate::focus_tests::held(cx, "enter");
+    crate::focus_tests::held(cx, "enter");
+    assert!(any_open(cx), "the held Enter left the editor open");
+    keys(cx, "enter");
+    assert!(!any_open(cx), "a fresh Enter accepts the name");
 }
 
 /// Outside the launcher, an incomplete sequence opens New "with a prominent banner saying 'This sequence doesn't make a

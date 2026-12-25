@@ -545,6 +545,110 @@ fn modifiers_alone_and_held_repeats_change_nothing(cx: &mut TestAppContext) {
     assert_eq!(main.program_input(), 0, "nothing reached the program");
 }
 
+/// Why this matters: Enter, Escape and a second prefix are taken by the sequence, but the key stays down a moment longer
+/// than the sequence lives. Its repeats used to go to the focused terminal, where Enter submits what the agent's prompt
+/// holds and Escape interrupts its turn (R-22S0V). On a Mac a repeat carries the modifiers held at that moment, so the
+/// prefix let go Cmd first repeats as a plain letter, which would type.
+///
+/// Specified, from the open session's terminal: Enter on an empty sequence, Escape and a second prefix each end the
+/// sequence, and their repeats send the program nothing, also once the prefix's modifiers are up. A fresh press of
+/// Enter or Escape right after reaches the program, and a fresh prefix arms a new sequence.
+#[gpui::test]
+fn a_key_held_after_it_ends_a_sequence_goes_nowhere(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, true);
+    for key in ["enter", "escape"] {
+        main.arm();
+        keys(main.cx, key);
+        assert_ended(&mut main, key);
+        main.held(key);
+        main.held(key);
+        assert_eq!(main.program_input(), 0, "held {key} reached the program");
+        keys(main.cx, key);
+        assert_eq!(main.program_input(), 1, "a fresh {key} counts at once");
+    }
+
+    main.arm();
+    keys(main.cx, SEQUENCE_PREFIX_CHORD);
+    assert_ended(&mut main, "a second prefix");
+    main.held(SEQUENCE_PREFIX_CHORD);
+    assert!(!main.armed(), "the held prefix armed nothing");
+    main.held("x");
+    main.held("x");
+    assert_eq!(main.program_input(), 0, "the held letter typed nothing");
+    main.arm();
+}
+
+/// Why this matters: a sequence can end over New session, and nothing about that moves focus. A held Escape then closed
+/// New and lost what the user had typed, and a held prefix typed its letter into New's focused field once its modifiers
+/// were up (R-22S0V). Enter can open New itself, on a refusal, and what it does there must wait for a new press too.
+///
+/// Specified: Enter on a sequence naming an unknown template opens New, and the Enter's repeats send the helm nothing
+/// and leave New open. With New open and focus in its search field, a second prefix ends a sequence begun there, and its
+/// repeats, with the modifiers down and then up, arm nothing and type nothing, while a fresh press of the letter types.
+/// Escape ends another sequence, and the Escape's repeats leave New open. A fresh Escape closes it.
+#[gpui::test]
+fn a_key_held_after_it_ends_a_sequence_leaves_new_session_alone(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, true);
+    main.arm();
+    keys(main.cx, "z z z enter");
+    assert_ended(&mut main, "an unknown name");
+    assert!(
+        test_support::any_open(main.cx),
+        "the premise: the refusal opened New"
+    );
+    main.helm.commands();
+    main.held("enter");
+    main.held("enter");
+    assert!(main.helm.commands().is_empty(), "held Enter sent nothing");
+    assert!(test_support::any_open(main.cx), "New is still open");
+
+    let before = main.text();
+    main.arm();
+    keys(main.cx, SEQUENCE_PREFIX_CHORD);
+    assert_ended(&mut main, "a second prefix");
+    main.held(SEQUENCE_PREFIX_CHORD);
+    for _ in 0..2 {
+        assert!(
+            !crate::focus_tests::held(main.cx, "x"),
+            "the held letter goes no further, so it types nothing"
+        );
+    }
+    assert!(!main.armed(), "the held prefix armed nothing");
+    keys(main.cx, "x");
+    assert_ne!(main.text(), before, "the premise: New takes typing");
+    // With a query typed, Escape closes only the results below it (R-9TKH5), and the last one here is to close New.
+    keys(main.cx, "backspace");
+    assert_eq!(main.text(), before, "the premise: the field is empty again");
+
+    main.arm();
+    keys(main.cx, "escape");
+    assert_ended(&mut main, "Escape");
+    main.held("escape");
+    main.held("escape");
+    assert!(
+        test_support::any_open(main.cx),
+        "held Escape left New session open"
+    );
+    keys(main.cx, "escape");
+    assert!(!test_support::any_open(main.cx), "a fresh Escape closes it");
+    assert_eq!(main.program_input(), 0, "nothing reached the program");
+}
+
+/// Why this matters: a key that is not the sequence's cancels it and goes on to where the user aimed it (R-APRGK), and
+/// holding it there is as deliberate as the press: held Down keeps walking an agent's menu.
+///
+/// Specified: Down pressed while a sequence is armed ends it and reaches the program, and so does each of its repeats.
+#[gpui::test]
+fn a_cancelling_key_that_passes_on_keeps_its_repeats(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, true);
+    main.arm();
+    keys(main.cx, "down");
+    assert_ended(&mut main, "Down");
+    main.held("down");
+    main.held("down");
+    assert_eq!(main.program_input(), 3, "the press and both repeats");
+}
+
 /// R-APRGK: "a click, switching windows or opening a dialog cancels". A sequence left armed after the user clicked
 /// elsewhere or left the window would take the next keys they type somewhere else. Specified: a press in the window
 /// ends the sequence; so does the window going inactive.

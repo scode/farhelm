@@ -189,10 +189,6 @@ consequences.
   (`settings/credentials/editor.rs:255`) destroys a write-only saved token on one click, next to Cancel and Save, while
   recipe and custom agent Delete ask first (may be intended).
 
-- [`held-sequence-end-key-reaches-agent.md`](held-sequence-end-key-reaches-agent.md) — `armed::on_key`
-  (`templates/armed.rs:329`) ends a sequence without arming the held-key guard, so repeats of the closing Enter or
-  Escape reach the focused agent and can answer its prompt or interrupt it (borderline `highest`/`high`).
-
 - [`container-template-follows-host-to-new-machine.md`](container-template-follows-host-to-new-machine.md) —
   `Place::PodmanHost` holds only the host row's id (`templates/apply.rs:297`), so after adoption of a new identity a
   container template launches on the new machine unasked, recipe credentials included; recent setups follow too
@@ -3043,7 +3039,7 @@ consequences.
 
 - [`held-cut-key-starts-template-sequence.md`](held-cut-key-starts-template-sequence.md) — The launcher fields' prefix
   handlers (`components/text_input.rs:1334`, `:1344`) ignore whether the key is held, so a held Cmd+X cuts and then arms
-  a sequence, and a held cancelling prefix re-arms one (`R-NJ651`).
+  a sequence (`R-NJ651`).
 
 - [`second-base-name-inherits-number.md`](second-base-name-inherits-number.md) — `replay` (`templates/apply.rs:691`)
   changes the base name but keeps the checkout's number (`launcher/draft.rs:192`), so a free `fix` launches as `fix-2`
