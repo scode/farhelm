@@ -53,6 +53,9 @@ struct Model {
     /// How long every `podman ps` takes to answer, on the test's clock: a slow
     /// but healthy container host, which a paused clock lets a test measure.
     slow_listing: Option<Duration>,
+    /// Limit `hold` and `invalid_listing` to the host at this destination, so
+    /// a test can tell the host at fault from one that answers.
+    fault_on: Option<&'static str>,
     commands: Vec<Vec<String>>,
 }
 
@@ -110,11 +113,14 @@ impl PlaceCommands for Commands {
 
     async fn run_bounded(
         &self,
-        _: &BaseRoute,
+        route: &BaseRoute,
         argv: &[String],
         bound: Duration,
         _: Option<&str>,
     ) -> anyhow::Result<CommandResult> {
+        let faulty = self.model.lock().unwrap().fault_on.is_none_or(
+            |at| matches!(route, BaseRoute::Ssh { destination, .. } if destination == at),
+        );
         {
             let mut model = self.model.lock().unwrap();
             if model.move_on_scoped_run && argv.iter().any(|arg| arg == "systemd-run") {
@@ -123,7 +129,7 @@ impl PlaceCommands for Commands {
             }
         }
         simulate_verified_place(argv, self.endpoint_identity(), |argv| {
-            self.engine(argv, bound)
+            self.engine(argv, bound, faulty)
         })
         .await
     }
@@ -140,7 +146,13 @@ impl Commands {
     }
 
     /// Only commands that pass verification reach the modeled engine.
-    async fn engine(&self, argv: &[String], bound: Duration) -> anyhow::Result<CommandResult> {
+    /// `faulty` says whether the scripted host faults apply to this route.
+    async fn engine(
+        &self,
+        argv: &[String],
+        bound: Duration,
+        faulty: bool,
+    ) -> anyhow::Result<CommandResult> {
         assert!(!bound.is_zero(), "every real provider command is bounded");
         let (helper_oracle, lost_run, pending_session) = {
             let mut model = self.model.lock().unwrap();
@@ -204,7 +216,7 @@ impl Commands {
             let model = self.model.lock().unwrap();
             (model.hold, model.slow_listing)
         };
-        if held.is_some() && argv.get(1).map(String::as_str) == held {
+        if faulty && held.is_some() && argv.get(1).map(String::as_str) == held {
             self.release.notified().await;
         }
         if let Some(slow) = slow
@@ -246,7 +258,7 @@ impl Commands {
             ("ps", _) if args.iter().any(|arg| arg.starts_with("label=farhelm.helm=")) => {
                 assert!(args.iter().any(|arg| arg == "--no-trunc"));
                 assert!(args.ends_with(&["--format".into(), "{{.ID}}".into()]));
-                let listed = if model.invalid_listing { "unexpected header" } else if model.exists { ID } else { "" };
+                let listed = if faulty && model.invalid_listing { "unexpected header" } else if model.exists { ID } else { "" };
                 output(0, listed)
             }
             ("ps", _) => output(0, if model.using_image { ID } else { "" }),
@@ -309,6 +321,23 @@ async fn fixture() -> (tempfile::TempDir, Podman, Arc<Commands>, HostId) {
         .await
         .unwrap();
     (directory, provider, commands, place)
+}
+
+/// Register a second container host and check it, so the leftover listing
+/// asks it as well.
+async fn second_place(provider: &Podman) -> HostId {
+    let store = &provider.0.store;
+    let second = store
+        .add_ssh_host("second.example", None, None)
+        .await
+        .unwrap();
+    provider
+        .0
+        .places
+        .runtime(store, second, None)
+        .await
+        .unwrap();
+    second
 }
 
 /// Build the command model without probing, so the caller can observe
@@ -939,16 +968,28 @@ async fn retired_images_wait_for_users_and_never_force_user_storage() {
     assert_eq!(removal.last().unwrap(), ID);
 }
 
-/// Selecting an existing base uses the same compact inspect contract as
-/// retirement. The projected label still identifies a prepared checkpoint.
+/// Farhelm removes its own images once nothing uses them, so a recipe based
+/// on one would later fail to build. Selecting an existing base uses the same
+/// compact inspect contract as retirement: each kind of image Farhelm labels
+/// is refused, and an image whose label is missing, which Podman renders as
+/// an empty value, is an ordinary base.
 #[farhelm_testtrace::test]
 async fn projected_image_inspection_keeps_the_checkpoint_base_refusal() {
     let (_directory, provider, commands, place) = fixture().await;
     commands.model.lock().unwrap().image_exists = true;
+    commands.model.lock().unwrap().image_artifact = Some("");
     provider.pull_base(place.into(), ID).await.unwrap();
-    commands.model.lock().unwrap().image_artifact = Some("prepared");
-    let refusal = provider.pull_base(place.into(), ID).await.unwrap_err();
-    assert!(refusal.to_string().contains("cannot be a recipe base"));
+    for artifact in ["prepared", "software", "managed-base"] {
+        commands.model.lock().unwrap().image_artifact = Some(artifact);
+        let refusal = provider
+            .pull_base(place.into(), ID)
+            .await
+            .expect_err(artifact);
+        assert!(
+            refusal.to_string().contains("cannot be a recipe base"),
+            "{artifact}: {refusal:#}"
+        );
+    }
 }
 
 /// An unreadable ID list cannot establish absence or authorize inspecting a name.
@@ -1404,7 +1445,7 @@ async fn incomplete_session_rows_are_listed_and_refuse_rowless_cleanup() {
             .is_empty()
     );
     let listed = provider
-        .leftovers(std::future::ready(HashSet::new()))
+        .leftovers(std::future::ready(HashSet::new()), &Unanswered::default())
         .await
         .unwrap();
     assert_eq!(listed.len(), 1);
@@ -1462,7 +1503,7 @@ async fn a_second_ssh_route_cannot_list_or_delete_a_recorded_container_as_an_orp
     }
 
     let listed = provider
-        .leftovers(std::future::ready(HashSet::new()))
+        .leftovers(std::future::ready(HashSet::new()), &Unanswered::default())
         .await
         .unwrap();
     // The first route still offers it once, as the host's own (row-backed) leftover, so hiding it from the twin does
@@ -2203,18 +2244,32 @@ async fn body_text(response: axum::response::Response) -> String {
     String::from_utf8(bytes.to_vec()).unwrap()
 }
 
+/// How many `podman ps` commands were sent, one for each host that a leftover
+/// listing asked.
+fn listings_sent(commands: &Commands) -> usize {
+    let model = commands.model.lock().unwrap();
+    let sent = model.commands.iter().filter(|argv| is_podman(argv, "ps"));
+    sent.count()
+}
+
 /// The GUI's channel admits one command at a time and resets the window when
 /// one stays unanswered for 30 seconds, so the leftover listing must give up on
 /// a container host that stopped answering instead of waiting out Podman's
 /// own 30-second command bound. Specified: with the host's `podman ps` held
 /// and the clock paused, the listing answers 504 at `HOST_REPLY_BOUND` (to the
-/// timer's millisecond) with the shared "did not answer" words, and the held
-/// `ps` was really sent, so the reply is the bound's and not an earlier
-/// refusal.
+/// timer's millisecond) naming the held host, and only that one although a
+/// second host was asked and answered, since the user has to know which
+/// machine to look at. The held `ps` was really sent, so the reply is the
+/// bound's and not an earlier refusal.
 #[farhelm_testtrace::test]
 async fn a_leftover_listing_answers_at_the_reply_bound_when_its_host_stalls() {
     let (_directory, provider, commands, _place) = fixture().await;
-    commands.model.lock().unwrap().hold = Some("ps");
+    second_place(&provider).await;
+    {
+        let mut model = commands.model.lock().unwrap();
+        model.hold = Some("ps");
+        model.fault_on = Some("place.example");
+    }
     // Paused, the clock moves only when every task waits on a timer; the
     // store's work on the blocking pool holds it still until it is done.
     tokio::time::pause();
@@ -2226,21 +2281,45 @@ async fn a_leftover_listing_answers_at_the_reply_bound_when_its_host_stalls() {
     .await;
     let waited = started.elapsed();
     crate::rest_harness::assert_answered_at_reply_bound(waited, "the listing");
-    assert!(
-        commands
-            .model
-            .lock()
-            .unwrap()
-            .commands
-            .iter()
-            .any(|argv| is_podman(argv, "ps")),
-        "premise: the listing reached the held host"
+    assert_eq!(
+        listings_sent(&commands),
+        2,
+        "premise: the held host and the answering one were both asked"
     );
     assert_eq!(response.status(), axum::http::StatusCode::GATEWAY_TIMEOUT);
+    assert_eq!(
+        body_text(response).await,
+        "place.example did not answer within 20 seconds"
+    );
+}
+
+/// One failing container host fails the whole leftover listing, so the reply
+/// has to say which one: the user can fix or remove only a host they can
+/// identify. Specified: with two hosts that a listing asks and only the
+/// second's `podman ps` failing, the reply is a 502 that names the second and
+/// not the first.
+#[farhelm_testtrace::test]
+async fn a_failed_leftover_listing_names_the_host_that_failed() {
+    let (_directory, provider, commands, _place) = fixture().await;
+    second_place(&provider).await;
+    let healthy = listing(Some(provider.clone()), std::future::ready(HashSet::new())).await;
+    assert_eq!(healthy.status(), axum::http::StatusCode::OK);
+    assert_eq!(
+        listings_sent(&commands),
+        2,
+        "premise: a listing asks both hosts, and both can answer"
+    );
+    {
+        let mut model = commands.model.lock().unwrap();
+        model.invalid_listing = true;
+        model.fault_on = Some("second.example");
+    }
+    let response = listing(Some(provider), std::future::ready(HashSet::new())).await;
+    assert_eq!(response.status(), axum::http::StatusCode::BAD_GATEWAY);
+    let text = body_text(response).await;
     assert!(
-        body_text(response)
-            .await
-            .contains("did not answer within 20 seconds")
+        text.contains("second.example: ") && !text.contains("place.example"),
+        "{text}"
     );
 }
 
@@ -2317,18 +2396,7 @@ async fn a_leftover_delete_answers_at_the_reply_bound_and_its_removal_finishes_a
 #[farhelm_testtrace::test]
 async fn the_listing_asks_its_container_hosts_concurrently() {
     let (_directory, provider, commands, place) = fixture().await;
-    let second = provider
-        .0
-        .store
-        .add_ssh_host("second.example", None, None)
-        .await
-        .unwrap();
-    provider
-        .0
-        .places
-        .runtime(&provider.0.store, second, None)
-        .await
-        .unwrap();
+    let second = second_place(&provider).await;
     let slow = Duration::from_secs(15);
     {
         let mut model = commands.model.lock().unwrap();

@@ -614,10 +614,6 @@ consequences.
   askpass requests into questions (`ssh_sign_in.rs:794`), so the browser-check link a Tailscale SSH server prints
   appears only in the timeout error, after Farhelm has ended the attempt.
 
-- [`container-start-failure-reason-discarded.md`](container-start-failure-reason-discarded.md) — When `podman run`
-  creates a container but cannot start it, `create` drops Podman's error (`environment/podman.rs:1557`) and says 'the
-  container is created; use Resume', though Farhelm then deletes the container.
-
 - [`stuck-image-tag-blocks-image-cleanup.md`](stuck-image-tag-blocks-image-cleanup.md) — `retire_images_unlocked`
   (`podman/build.rs:1030`) returns at the first tag Podman reports absent, so after one interrupted capture every later
   superseded image of that recipe stays on the host's disk.
@@ -3340,17 +3336,9 @@ consequences.
   `an_import_refuses_a_bundle_other_than_the_confirmed_one` (`store/config_bundle.rs:5659`) uses a valid file, so it
   would also pass if the digest were compared only after unpacking (`R-XQSR9`).
 
-- [`recipe-accepts-farhelm-software-image-base.md`](recipe-accepts-farhelm-software-image-base.md) — `pull_base`
-  (`podman/build.rs:1128`) refuses only `prepared` images as a recipe base, so another recipe's `software` image is
-  accepted and later deleted as superseded, breaking the next rebuild.
-
 - [`container-recipe-ready-after-edit.md`](container-recipe-ready-after-edit.md) — After a recipe's base or packages
   change, `place_view` (`environment/build.rs:552`) still says Ready for container hosts and new sessions run the old
   image; only Tensorlake snapshots get a rebuild warning.
-
-- [`unreachable-host-hides-all-leftover-containers.md`](unreachable-host-hides-all-leftover-containers.md) — One
-  unreachable container host with a container entry makes `leftovers` (`environment/podman.rs:1074`) fail as a whole,
-  without naming the host, so leftovers on healthy hosts cannot be listed or deleted.
 
 - [`container-second-create-test-cannot-fail.md`](container-second-create-test-cannot-fail.md) — Test gap:
   `lost_session_create_records_login_and_refuses_an_automatic_second_run` (`podman/tests.rs:530`) retries with `None`,

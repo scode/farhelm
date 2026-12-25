@@ -1047,10 +1047,14 @@ impl Podman {
     /// the sum of every host's commands, and a large healthy fleet would never
     /// answer in time. The first failure fails the whole listing, because a
     /// partial list would claim that the hosts it could not ask have no
-    /// leftovers ([`listing`]).
+    /// leftovers ([`listing`]). The error names the host it came from.
+    ///
+    /// `unanswered` holds the hosts still being asked, so a caller that gives
+    /// up on this future can say which ones it was waiting for.
     async fn leftovers(
         &self,
         hosts_adding: impl Future<Output = HashSet<HostId>>,
+        unanswered: &Unanswered,
     ) -> anyhow::Result<Vec<farhelm_proto::environment::ContainerLeftoverView>> {
         let rows = self.0.store.list_hosts().await?;
         let recipes = self.0.store.tensorlake_recipe_rows().await?;
@@ -1071,12 +1075,27 @@ impl Podman {
                     .filter_map(|(place, state)| state.needs_cleanup().then_some(*place)),
             );
         }
-        let discovered =
-            futures_util::future::try_join_all(places.into_iter().map(|place| async move {
-                let owned = self.list_owned(Place::PodmanHost(place)).await?;
-                anyhow::Ok((place, owned))
-            }))
-            .await?;
+        // A place without a row still has to be asked, so its command fails
+        // the listing instead of the place going missing from it.
+        let places: BTreeMap<HostId, String> = places
+            .into_iter()
+            .map(|place| {
+                let name = rows.iter().find(|row| row.id == place).map_or_else(
+                    || format!("container host {place}"),
+                    |row| row.display_name(),
+                );
+                (place, name)
+            })
+            .collect();
+        unanswered.asking(places.clone());
+        let discovered = futures_util::future::try_join_all(places.into_iter().map(
+            |(place, name)| async move {
+                let owned = self.list_owned(Place::PodmanHost(place)).await;
+                unanswered.answered(place);
+                anyhow::Ok((place, owned.context(name)?))
+            },
+        ))
+        .await?;
         // Discovery can see containers created while the places answer.
         // Read ownership and launch state afterward so a new helper or a
         // session still launching does not appear as a deletion candidate.
@@ -1122,6 +1141,35 @@ impl Podman {
     }
 }
 
+/// The container hosts a leftover listing is still waiting for, by display
+/// name. The listing is dropped at its reply bound, so what it was waiting
+/// for has to live outside it.
+#[derive(Default)]
+struct Unanswered(std::sync::Mutex<BTreeMap<HostId, String>>);
+
+impl Unanswered {
+    fn asking(&self, hosts: BTreeMap<HostId, String>) {
+        *self.0.lock().unwrap() = hosts;
+    }
+
+    fn answered(&self, host: HostId) {
+        self.0.lock().unwrap().remove(&host);
+    }
+
+    /// The hosts as one phrase, or `None` if the listing was not waiting for
+    /// a host.
+    fn names(&self) -> Option<String> {
+        let hosts = self.0.lock().unwrap();
+        let names: Vec<&str> = hosts.values().map(String::as_str).collect();
+        let (last, first) = names.split_last()?;
+        Some(if first.is_empty() {
+            (*last).to_owned()
+        } else {
+            format!("{} and {last}", first.join(", "))
+        })
+    }
+}
+
 /// `GET /api/container-orphans`: the containers this helm owns on its
 /// container hosts that no session or in-flight Add on this helm holds, for
 /// Settings → Containers.
@@ -1152,11 +1200,11 @@ pub(crate) async fn list_leftovers(
 /// The body of [`list_leftovers`], so tests can supply a Podman service whose
 /// commands stall. The launch-state future is polled after discovery.
 ///
-/// A listing that reaches the bound is dropped and answers 504 with the
-/// shared "the host did not answer" words: a read leaves nothing to finish,
-/// and a partial list would claim that the hosts not yet asked have no
-/// leftovers. Every other failure keeps its 502 and the provider's reason, so
-/// a failed discovery stays an error rather than an empty list.
+/// A listing that reaches the bound is dropped and answers 504 naming the
+/// hosts it was still waiting for: a read leaves nothing to finish, and a
+/// partial list would claim that those hosts have no leftovers. Every other
+/// failure keeps its 502 with the failing host's name and the provider's
+/// reason, so a failed discovery stays an error rather than an empty list.
 async fn listing(
     podman: Option<Podman>,
     hosts_adding: impl Future<Output = HashSet<HostId>>,
@@ -1169,8 +1217,9 @@ async fn listing(
         )
             .into_response();
     };
-    let read = async move {
-        Ok(match podman.leftovers(hosts_adding).await {
+    let unanswered = Unanswered::default();
+    let read = async {
+        Ok(match podman.leftovers(hosts_adding, &unanswered).await {
             Ok(items) => axum::Json(items).into_response(),
             Err(error) => (
                 axum::http::StatusCode::BAD_GATEWAY,
@@ -1181,7 +1230,19 @@ async fn listing(
     };
     match crate::sessions::within_host_read_bound(read).await {
         Ok(response) => response,
-        Err(timed_out) => crate::http_error(timed_out),
+        // The read turns its own failures into a reply, so an error here is
+        // always the bound.
+        Err(timed_out) => match unanswered.names() {
+            Some(hosts) => (
+                axum::http::StatusCode::GATEWAY_TIMEOUT,
+                format!(
+                    "{hosts} did not answer within {} seconds",
+                    crate::sessions::HOST_REPLY_BOUND.as_secs()
+                ),
+            )
+                .into_response(),
+            None => crate::http_error(timed_out),
+        },
     }
 }
 
@@ -1478,6 +1539,10 @@ impl EnvironmentProvider for Podman {
             );
         }
         let mut created = false;
+        // Podman keeps a container it created but could not start. Its reason
+        // is only in the run's reply, and this launch's cleanup removes the
+        // container, so the reason has to reach the failure below.
+        let mut run_error = None;
         let info = if let Some(info) = self.inspect(place, target).await? {
             anyhow::ensure!(
                 current.container_id.is_some() || current.pending_create_at.is_some(),
@@ -1554,7 +1619,10 @@ impl EnvironmentProvider for Podman {
                     created = true;
                     info
                 }
-                (Err(_), Some(info)) => info,
+                (Err(error), Some(info)) => {
+                    run_error = Some(shown_failure(&error.to_string()));
+                    info
+                }
                 (Err(error), None) => {
                     if error.downcast_ref::<CreateRefused>().is_some() {
                         anyhow::ensure!(
@@ -1589,11 +1657,20 @@ impl EnvironmentProvider for Podman {
                 .await?,
             "the canonical container identity could not be recorded"
         );
-        anyhow::ensure!(
-            info.status == "running",
-            "the container is {}; use Resume if it was stopped or paused",
-            info.status
-        );
+        match run_error {
+            Some(reason) if info.status != "running" => {
+                anyhow::bail!("the container is {}, not running: {reason}", info.status)
+            }
+            // Only the reply was lost. The container it describes is up.
+            Some(reason) => {
+                tracing::warn!(host = binding.host, %reason, "the container started although its run failed");
+            }
+            None => anyhow::ensure!(
+                info.status == "running",
+                "the container is {}; use Resume if it was stopped or paused",
+                info.status
+            ),
+        }
         // First Running ends exclusion even though proxy installation follows.
         // Explicitly consume the guard so its lifetime is visible at this boundary.
         if let Some(selected) = selected {

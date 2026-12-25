@@ -788,6 +788,9 @@ async fn normal_launch_removes_a_definitely_refused_absent_container_without_wai
 /// the same launch task. A half-created helper/session must be removed by its
 /// actual provider cleanup, then the fresh row may disappear. A clone whose
 /// user manager is unavailable must fail before proxy access or attachment.
+/// The rollback removes a container that Podman created but could not start, so
+/// that failure has to carry Podman's own reason: advice to Resume the
+/// container could not be followed, and nothing else keeps the reason.
 #[farhelm_testtrace::test]
 async fn normal_launch_rolls_back_prepare_create_proxy_attach_and_session_failures() {
     for &phase in COMMAND_PHASES.iter().chain(
@@ -832,6 +835,14 @@ async fn normal_launch_rolls_back_prepare_create_proxy_attach_and_session_failur
             assert!(f.backend_reached(4, "attach-supervisor"));
         } else if phase != "session-create" {
             assert_eq!(f.commands.failed().as_deref(), Some(phase));
+        }
+        if phase == "session-run" {
+            let shown = error.to_string();
+            assert!(
+                shown.contains("the container is exited") && shown.contains("injected session-run"),
+                "{shown}"
+            );
+            assert!(!shown.contains("Resume"), "{shown}");
         }
         if phase == "session-user-ready" {
             assert!(

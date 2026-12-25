@@ -73,7 +73,7 @@ credentials in the environments-credentials part.
   A place that can still use them says new sessions use the previous image.
 - R-YQE0R: Farhelm may pull a recipe's image when it is missing, and the pinned managed Ubuntu base.
 - R-APDPJ: Unused superseded Farhelm-built images are removed; recipe deletion removes owned images; user-owned bases
-  stay; checkpoint images cannot be a recipe base.
+  stay; an image Farhelm built, or one built from it, cannot be a recipe base.
 - R-XJNJ2: A container inherits proxy variables from its host's systemd user manager at creation, for its user manager
   and every session; later host changes affect only new containers.
 - R-W0PQ8: Recipe images Farhelm builds do not keep the building host's proxy settings (exception for images an earlier
@@ -149,10 +149,11 @@ credentials in the environments-credentials part.
 **Settings → Containers and leftovers**
 
 - R-DNXMR: Settings → Containers shows probe status per host and a refreshable **Containers not on this helm** list with
-  confirmed Delete and retryable failure. When a refresh drops the container whose Delete has focus (or would get it
-  back when a dialog or Delete question closes), focus goes to Refresh.
-- R-TV9YX: The leftovers list asks every container host at once; a listing or Delete waiting over 20 seconds says the
-  host did not answer, while Delete carries on.
+  confirmed Delete and retryable failure; an error reading the list names a container host that failed. When a refresh
+  drops the container whose Delete has focus (or would get it back when a dialog or Delete question closes), focus goes
+  to Refresh.
+- R-TV9YX: The leftovers list asks every container host at once; a listing waiting over 20 seconds names the hosts that
+  did not answer, and a Delete waiting that long says its host did not answer and carries on.
 - R-0Z07M: Deleting a container's own host answers within the same 20-second bound; failures after the reply show by
   whether the container was known sealed (in detail).
 - R-DBW0W: Podman leftover cleanup asks to delete a container only if it carries this helm's `farhelm.helm=<tag>` label
@@ -401,7 +402,8 @@ enforced_by: review
 ### R-APDPJ: Image cleanup and the bases it never touches
 
 Superseded Farhelm-built images are removed once no container uses them. Recipe deletion cleans up the place's owned
-images. A user's base image is never deleted, and a checkpoint image Farhelm manages is refused as a recipe base.
+images. A user's base image is never deleted. Any image carrying Farhelm's artifact label is refused as a recipe base,
+including a user's image that inherited the label.
 
 enforced_by:
 test:crates/farhelm-helm/src/environment/podman/tests.rs::retired_images_wait_for_users_and_never_force_user_storage,
@@ -670,20 +672,22 @@ enforced_by: review
 
 **Settings → Containers** shows cached probe results per host and a refreshable **Containers not on this helm** list
 with confirmed Delete and retryable failure, following the sandbox-leftovers pattern, also for where focus goes when a
-refresh drops a container (R-F17SX). A failed Delete's reason in this list lasts only for the current Settings opening;
-Hosts keeps its own reason and Retry for a known sealed host (R-0Z07M). The sandbox counterpart, in Settings →
-Tensorlake, is in the environments-recipes part.
+refresh drops a container (R-F17SX). When a container host cannot be listed, the error names it; when several cannot, it
+names the first to fail (R-TV9YX covers hosts that do not answer in time). A failed Delete's reason in this list lasts
+only for the current Settings opening; Hosts keeps its own reason and Retry for a known sealed host (R-0Z07M). The
+sandbox counterpart, in Settings → Tensorlake, is in the environments-recipes part.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::containers_lists_the_pushed_container_hosts_reads_the_leftovers_once_and_checks_each_host,
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_leftover_delete_asks_sends_its_place_and_id_and_shows_a_refusal,
-test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::focus_follows_a_container_and_goes_to_refresh_when_it_is_gone
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::focus_follows_a_container_and_goes_to_refresh_when_it_is_gone,
+test:crates/farhelm-helm/src/environment/podman/tests.rs::a_failed_leftover_listing_names_the_host_that_failed
 
 ### R-TV9YX: Listing and deleting leftovers within the bound
 
-The **Containers not on this helm** list asks every container host at once. A listing or Delete that waits on a
-container host for more than 20 seconds says the host did not answer in time. Such a Delete carries on, and the list
-shows whether the container is gone when it is read again.
+The **Containers not on this helm** list asks every container host at once. A listing that waits for more than 20
+seconds names the container hosts that did not answer in time. A Delete that waits that long says the host did not
+answer in time. Such a Delete carries on, and the list shows whether the container is gone when it is read again.
 
 enforced_by:
 test:crates/farhelm-helm/src/environment/podman/tests.rs::the_listing_asks_its_container_hosts_concurrently,

@@ -699,6 +699,14 @@ retired: R-CVE73
   requiring lingering too, one of the finding's proposals, would have refused hosts that work today. The check never
   turns it on by itself because it runs whenever New session opens; source: triage outcome
   `container-host-without-lingering-loses-sessions.md`, "Always show it or say so".
+- 2026-12-24 (R-APDPJ): the maintainer decided that no image Farhelm built can be a recipe base, not only a prepared
+  one: Farhelm may clean the image up later, and the recipe's next build would then fail. An image the user built on top
+  of one inherits the label and is refused with it. The maintainer approved the wording the same day; source: triage
+  outcome `recipe-accepts-farhelm-software-image-base.md`, "Fix all, and let a container host's address change".
+- 2026-12-24 (R-DNXMR, R-TV9YX): the maintainer decided that a leftover containers list that fails names the container
+  host that failed or did not answer. Showing results per host instead was the alternative not taken. The maintainer
+  approved the wording the same day; source: triage outcome `unreachable-host-hides-all-leftover-containers.md`, "Fix
+  all".
 
 ## Cleanup on quit
 
