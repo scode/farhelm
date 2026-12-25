@@ -433,3 +433,80 @@ The next five follow from the settled decision (the button and the warning), all
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-25 (claim c17acf).
+
+### In short
+
+The work is finished and open as two draft pull requests, and every other review is done. One required step is left: the
+review of the new wording in the app. It has to run on Gemini 4 Neon through Antigravity, and Antigravity is signed out
+on the machine this plan runs on. The repository's rules allow no other model for it, so the plan can't be delivered
+until someone signs in or you waive the review.
+
+### What the plan is about
+
+Sessions are supposed to keep running when you close the app. On a Linux host that doesn't let an account keep programs
+running after its last login ends (a setting called lingering), they may stop instead. You decided on 2026-12-24 that
+host setup should say so and give the administrator's command, and that New session and Settings → Containers should
+warn about a container host and offer a button that turns the setting on. Both are built.
+
+### The question
+
+How should the wording get its review? The options:
+
+1. **Sign in to Antigravity on that machine, and send the plan back** (recommended). Start `agy` there without arguments
+   and follow the sign-in. Any executor can pick the plan up again, so Antigravity has to be signed in on whichever
+   machine does; if you run executors on several, check each. That executor runs the review, applies what it finds and
+   delivers. It is one sign-in, and the wording gets the check you require for everything users read. Later plans that
+   change text need it too.
+2. **Judge the wording yourself, from the list below, and waive the review for this plan.** That is quicker if the
+   sentences read well to you. The risk is small: a clumsy sentence that a later change can fix. Name any changes you
+   want in your answer.
+
+### The new wording
+
+`dev` stands for the account's name on the host. If that name has unusual characters, the command shows `<account>`
+instead, for the reader to fill in. The status number varies too.
+
+In the setup question for a Linux host:
+
+- "The supervisor starts at boot if linger succeeds; if lingering is refused, it starts at login, not at boot, and
+  sessions may end when this account's last login ends"
+
+This question doesn't give the administrator's command, because nothing has been refused yet; the command appears if the
+host refuses. The plan left it to the wording review to say whether that is clear enough. If you waive the review, that
+stands unless you ask for the command here too.
+
+In a finished setup or Update that could not turn the setting on (the first sentence can also be "Lingering could not be
+enabled (loginctl exited with status 1)."):
+
+- "Lingering was refused. The supervisor starts at login, not at boot, and sessions may end when this account's last
+  login ends, for example when Farhelm disconnects. To prevent that, an administrator can run: sudo loginctl
+  enable-linger dev"
+
+On a container host, in New session and in Settings → Containers:
+
+- The warning: "Sessions here may end when this account's last login ends, for example when Farhelm disconnects."
+- The button: "Keep sessions running"
+- The button's hover text: "Turn on lingering for this account, so the host keeps its processes running after logout"
+- Beside the button: "Applies to everything this account runs on the host."
+- Under it: "If the host refuses, an administrator can run: sudo loginctl enable-linger dev"
+
+When a press of the button fails, one of these new messages (existing connection and container-check errors can appear
+too):
+
+- "Lingering was refused."
+- "Lingering could not be enabled (loginctl exited with status 1)."
+- "Lingering could not be enabled."
+- "The host did not answer within 20 seconds. Lingering may still be turned on. If it is, this warning goes away."
+
+### Where the work stands
+
+- #6138: host setup says when sessions may end at logout. Code review and spec review done.
+- #6155: container hosts warn, with the button. Code review and spec review done, and the spec review of both together
+  found nothing left to fix.
+
+What remains after the wording review is to apply its changes, update the affected tests and screenshots, and deliver
+the report. A draft of that report is in the plan's record (`plan/warn-sessions-end-at-logout`).
