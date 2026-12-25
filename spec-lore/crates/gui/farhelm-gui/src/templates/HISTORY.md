@@ -67,6 +67,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-24 (R-S2VJ4, R-6TN6J, R-NX9XK): a template name completed with Tab matches only exactly at Enter and is
   refused when it is gone. Until then it was matched again like a typed word, on purpose, so it could start a
   longer-named template; source: triage outcome `completed-name-launches-longer-named-template.md`.
+- 2026-12-24 (R-TZDNA, R-NBMCM, R-B589R): a template waiting for the launcher's catalog is no longer dropped by Launch
+  or by opening Save as template; both are refused with a reason while one waits. Until then the session started on the
+  form as it stood, with nothing said about the lost template. It follows from the maintainer's decision of the same
+  date that the last choice wins (R-4VP47); source: triage outcome `waiting-template-dropped-by-launch.md`, worked out
+  by plan `launch-answers-tell-the-truth`.
 
 ## Retired old-app rules
 

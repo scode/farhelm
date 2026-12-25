@@ -1673,14 +1673,11 @@ fn a_reset_drops_a_preparation(cx: &mut TestAppContext) {
     assert!(cx.update(launcher::entry::open_new), "New opens again");
 }
 
-/// Template batches waiting for the catalog speak of the draft as it was; once Launch has sent that draft, applying
-/// them to the hidden launcher would edit a draft whose create is out, and a refusal would bring it back changed.
-/// Specified: on a complete New draft (a command, `~`) whose catalog read is unanswered, the chord with `partial`
-/// marked waits; Launch sends the create with `~`; when the helm refuses it, the launcher comes back without
-/// `partial`'s folder.
-#[gpui::test]
-fn launch_drops_the_batches_waiting_for_the_catalog(cx: &mut TestAppContext) {
-    let (mut helm, cx) = window(cx, Some("partial"));
+/// What Launch says while a template waits for the model list.
+const WAIT_TO_LAUNCH: &str = "Not launched. Wait for the model list to load before launching";
+
+/// New open on a complete Command draft (`true` in `~`), its catalog read unanswered: Launch would send it as it is.
+fn open_complete_draft(cx: &mut VisualTestContext) {
     let mut draft = launcher::draft::LaunchDraft::new(Some(1), "~".into(), None);
     draft.choose_tab(launcher::draft::Tab::Command);
     draft.edit_command("true".into());
@@ -1691,27 +1688,185 @@ fn launch_drops_the_batches_waiting_for_the_catalog(cx: &mut TestAppContext) {
     })
     .expect("the premise: New opened");
     settle(cx);
+}
+
+/// The commands the window sent since the last call, with the catalog read taken out and left unanswered: its id, for
+/// [`answer_catalog_read`]. The fake answers in order, so nothing sent after the read can be answered before it.
+fn held_catalog_read(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> (u64, Vec<FakeCommand>) {
+    cx.run_until_parked();
+    let (reads, others): (Vec<_>, Vec<_>) = helm
+        .commands()
+        .into_iter()
+        .partition(|command| command.path.ends_with("launch-catalog"));
+    let [read] = &reads[..] else {
+        panic!("the premise: one catalog read is out, not {}", reads.len());
+    };
+    (read.id, others)
+}
+
+/// A launch the user presses for right after picking a template must carry it: the template may be what makes the
+/// session Guarded. Launching without it, silently, was the defect (R-4VP47). Specified, on a complete New draft whose
+/// catalog read is unanswered: with `partial` picked by the chord, Launch sends nothing and says to wait for the model
+/// list; once the read answers, or fails, the template's folder is in the draft, the reason is gone, and Launch sends
+/// one create in that folder.
+#[gpui::test]
+fn launch_waits_for_a_picked_template(cx: &mut TestAppContext) {
+    for answers in [true, false] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = window(&mut app, Some("partial"));
+        open_complete_draft(cx);
+        chord(cx);
+        assert!(
+            !text(cx).contains("/srv/partial"),
+            "the premise: the press waits for the catalog"
+        );
+        test_support::click(cx, "launcher-launch");
+        assert!(any_open(cx), "the launcher stays");
+        assert_eq!(refusal(cx).as_deref(), Some(WAIT_TO_LAUNCH));
+        let (read, sent) = held_catalog_read(&mut helm, cx);
+        assert!(
+            sent.iter().all(|command| command.path != "/api/sessions"),
+            "nothing was launched: {sent:?}"
+        );
+        if answers {
+            helm.reply(read, 200, Some(catalog()));
+        } else {
+            helm.reply(read, 500, None);
+        }
+        for command in sent {
+            helm.reply(command.id, 200, None);
+        }
+        settle(cx);
+        assert!(text(cx).contains("/srv/partial"), "the template applied");
+        assert_eq!(refusal(cx), None, "the reason went with its cause");
+        test_support::click(cx, "launcher-launch");
+        let sent = creates(&mut helm, cx);
+        let [create] = &sent[..] else {
+            panic!("Launch sent one create, not {}", sent.len());
+        };
+        assert_eq!(
+            create.body.clone().unwrap_or_default()["cwd"],
+            json!("/srv/partial")
+        );
+    }
+}
+
+/// A shortcut changes nothing else on screen while its template waits, so the launcher has to redraw for the wait
+/// itself, or it goes on showing an answer that no longer holds. Specified, in New without a command, with the reason
+/// for that on show beside Launch, the catalog read out and the keyboard in use: the quick-launch chord alone changes
+/// the reason to waiting for the model list, with no frame asked for by the test.
+#[gpui::test]
+fn picking_a_template_shows_the_wait_at_once(cx: &mut TestAppContext) {
+    let (_helm, cx) = window(cx, Some("partial"));
+    let mut draft = launcher::draft::LaunchDraft::new(Some(1), "~".into(), None);
+    draft.choose_tab(launcher::draft::Tab::Command);
+    cx.update(|window, cx| {
+        let mark = focus::Mark::take(cx);
+        launcher::view::open(draft, &mark, window, cx)
+    })
+    .expect("the premise: New opened");
+    settle(cx);
+    test_support::click(cx, "launcher-launch");
+    // The first key after a click redraws the window by itself, which would hide the defect.
+    keys(cx, "tab");
+    let before = refusal(cx).expect("the premise: a draft without a command is refused");
+    assert_ne!(before, WAIT_TO_LAUNCH);
+    chord(cx);
+    assert_eq!(
+        test_support::last_label(cx, "launcher-refusal").as_deref(),
+        Some(WAIT_TO_LAUNCH)
+    );
+}
+
+/// The wait ends for a template that turns out not to apply, too, and Launch is the user's again (R-94924). Specified,
+/// on a complete New draft: `nowhere` picked while the catalog read is out holds Launch back; once the read answers,
+/// its own refusal shows and Launch sends the draft as it was.
+#[gpui::test]
+fn a_waiting_template_that_is_refused_frees_launch(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, Some("nowhere"));
+    open_complete_draft(cx);
+    chord(cx);
+    test_support::click(cx, "launcher-launch");
+    assert_eq!(refusal(cx).as_deref(), Some(WAIT_TO_LAUNCH));
+    assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
+    assert!(
+        note(cx).is_some_and(|shown| shown.contains("nowhere")),
+        "{:?}",
+        note(cx)
+    );
+    assert_eq!(refusal(cx), None);
+    test_support::click(cx, "launcher-launch");
+    assert_eq!(creates(&mut helm, cx).len(), 1, "Launch works again");
+}
+
+/// A model typed before the pick is the older choice, and leaving the model field to press Launch must not cost the
+/// user the template. Specified, in New on Codex with the catalog read out: `my-model` typed, `partial` picked, Launch
+/// pressed and refused; the answer leaves `my-model` chosen and the template's folder in the draft.
+#[gpui::test]
+fn a_model_typed_before_a_waiting_pick_keeps_the_template(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, Some("partial"));
+    assert!(
+        cx.update(launcher::entry::open_new),
+        "the premise: New opened"
+    );
+    settle(cx);
+    test_support::click(cx, "launcher-harness-Codex");
+    launcher::view_tests::click_in_body(cx, "launcher-model");
+    cx.simulate_input("my-model");
+    settle(cx);
+    chord(cx);
+    test_support::click(cx, "launcher-launch");
+    assert_eq!(refusal(cx).as_deref(), Some(WAIT_TO_LAUNCH));
+    assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
+    assert_eq!(
+        launcher::view_tests::draft(cx).agent.model.as_deref(),
+        Some("my-model")
+    );
+    assert!(text(cx).contains("/srv/partial"), "the template applied");
+}
+
+/// Launch without, the one-off answer to the Restart setup question, is a press of Launch, so it must not swallow the
+/// reason when the launcher refuses it. Specified, in New with Grok chosen and its setup question open: `partial`
+/// picked while the catalog read is out, Launch without sends no create and shows the reason beside Launch.
+#[gpui::test]
+fn launch_without_says_that_a_template_still_waits(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, Some("partial"));
+    assert!(
+        cx.update(launcher::entry::open_new),
+        "the premise: New opened"
+    );
+    settle(cx);
+    // Only a read that failed leaves the setup question answerable before the catalog is there: the fake helm answers
+    // in order. Retry then puts a new read out.
+    let (read, others) = held_catalog_read(&mut helm, cx);
+    helm.reply(read, 500, None);
+    for command in others {
+        helm.reply(command.id, 200, None);
+    }
+    settle(cx);
+    test_support::click(cx, "launcher-harness-Grok Build 2.x");
+    let setup = helm
+        .commands()
+        .into_iter()
+        .find(|command| command.path == "/api/agent-hook-setup/grok")
+        .expect("the premise: Grok's setup is read");
+    helm.reply(setup.id, 200, Some(json!({"enabled": false})));
+    settle(cx);
+    assert_eq!(
+        label(cx, "prompt-alternative-1").as_deref(),
+        Some("Launch without"),
+        "the premise: the question is open"
+    );
+    launcher::view_tests::click_in_body(cx, "launcher-catalog-retry");
     chord(cx);
     assert!(
         !text(cx).contains("/srv/partial"),
         "the premise: the press waits for the catalog"
     );
-    test_support::click(cx, "launcher-launch");
-    let sent = creates(&mut helm, cx);
-    let [create] = &sent[..] else {
-        panic!("Launch sent one create, not {}", sent.len());
-    };
-    assert_eq!(create.body.clone().unwrap_or_default()["cwd"], json!("~"));
-    helm.reply(create.id, 409, Some(json!("the folder does not exist")));
-    settle(cx);
-    assert!(
-        any_open(cx),
-        "the premise: the refusal brought the launcher back"
-    );
-    assert!(
-        !text(cx).contains("/srv/partial"),
-        "the waiting press was dropped, not applied"
-    );
+    test_support::click(cx, "prompt-alternative-1");
+    assert_eq!(refusal(cx).as_deref(), Some(WAIT_TO_LAUNCH));
+    let (_, sent) = held_catalog_read(&mut helm, cx);
+    assert!(sent.is_empty(), "nothing was launched: {sent:?}");
 }
 
 // ---- Number keys ----
@@ -2611,33 +2766,30 @@ fn panel_open(cx: &mut VisualTestContext) -> bool {
     text(cx).contains("Choose what to include in this template")
 }
 
-/// A press made while the launcher's catalog read is out waits for it; if Save as template's panel opens meanwhile,
-/// the waiting press must not apply when the read answers, or it would edit the draft under the panel after all.
-/// Specified: New opened with its catalog read unanswered, the ⚡ chord on `partial`, then the panel opened; once the
-/// read answers, the draft has no `partial` folder and nothing was sent.
+/// Save as template captures the draft as it opens, so opened beside a waiting template it would save a setup without
+/// it (R-4VP47, R-B589R). Specified, in New with its catalog read unanswered and `partial` picked: Save as template
+/// opens no panel and says to wait for the model list; once the read answers the template is in the draft, the line is
+/// gone, and the panel opens. A template that is then refused takes the line away too.
 #[gpui::test]
-fn a_press_waiting_for_the_catalog_is_dropped_when_save_as_template_opens(cx: &mut TestAppContext) {
-    let (mut helm, cx) = window(cx, Some("partial"));
-    assert!(
-        cx.update(launcher::entry::open_new),
-        "the premise: New opened"
-    );
-    settle(cx);
-    chord(cx);
-    assert!(
-        !text(cx).contains("/srv/partial"),
-        "the premise: the press waits for the catalog"
-    );
-    test_support::click(cx, "launcher-save-template");
-    assert!(panel_open(cx), "the premise: the panel is open");
-    assert!(
-        creates(&mut helm, cx).is_empty(),
-        "answering the catalog read sent nothing"
-    );
-    assert!(
-        !text(cx).contains("/srv/partial"),
-        "and the waiting press did not apply"
-    );
+fn save_as_template_waits_for_a_picked_template(cx: &mut TestAppContext) {
+    const WAIT_TO_SAVE: &str = "Wait for the model list to load before saving a template";
+    for (template, applied) in [("partial", true), ("nowhere", false)] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = window(&mut app, Some(template));
+        open_complete_draft(cx);
+        chord(cx);
+        test_support::click(cx, "launcher-save-template");
+        assert!(!panel_open(cx), "{template}: no panel over a waiting press");
+        assert!(text(cx).contains(WAIT_TO_SAVE), "{template}: it says why");
+        assert!(creates(&mut helm, cx).is_empty(), "nothing was sent");
+        assert_eq!(text(cx).contains("/srv/partial"), applied, "{template}");
+        assert!(
+            !text(cx).contains(WAIT_TO_SAVE),
+            "{template}: the wait is over"
+        );
+        test_support::click(cx, "launcher-save-template");
+        assert!(panel_open(cx), "{template}: the panel opens now");
+    }
 }
 
 // ---- Bindings that cannot be read ------------------------------------------------------------------------------------

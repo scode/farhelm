@@ -48,6 +48,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   and a launch on such a sandbox stays refused. Farhelm may use the saved Tensorlake API key to check its status while
   it is listed. The maintainer accepted that a sandbox suspended later in the same app run, after a setup that failed
   for another reason, is not noticed by itself.
+- 2026-12-24 (R-4VP47, R-5Q8F9): the maintainer decided that what the user chose last always wins, so a template picked
+  before the model list is read is no longer dropped by Launch or Save as template. For R-5Q8F9 this replaces part of
+  the wording approved on 2026-12-13, whose accepted gap let Launch start the plain prefill and drop the pick. Refusing
+  the launch, rather than holding it and sending it later, was the plan's choice between the two the outcome allows.
+  Source: triage outcome `waiting-template-dropped-by-launch.md`, plan `launch-answers-tell-the-truth`.
 - 2026-12-24 (R-BFTM7, R-Y78T9, R-QR5S8, R-0S9JG): the maintainer decided that what the user typed or chose last always
   wins, so a model typed in the launcher is used when they leave the field or press Launch. Before, only Enter applied
   it, and leaving the field put the older model back without a word. Applying the text, rather than only refusing the

@@ -490,10 +490,6 @@ consequences.
   notice's Dismiss (main_view.rs) withdraws only the banner; a failed New form stays held, so quick-launch chords and
   Cmd+J do nothing without a word until New brings it back.
 
-- [`waiting-template-dropped-by-launch.md`](waiting-template-dropped-by-launch.md) — A template picked while the model
-  catalog loads only waits in a queue (launcher/view.rs:1172) that nothing shows and Launch clears, so the session
-  starts or replaces its source without it (R-TZDNA specifies the drop, not the silence).
-
 - [`waiting-template-overwrites-later-choices.md`](waiting-template-overwrites-later-choices.md) — Templates waiting for
   the model catalog (launcher/view.rs:1172) are applied to the draft as it stands when the read answers, over any edits
   made since, so a later Guarded choice can turn back into YOLO (R-DSP39).

@@ -410,7 +410,8 @@ fn pick(cx: &mut VisualTestContext, name: &str) {
 /// catalog arrived would be refused or applied wrong. The old switcher opened New at once and applied the template once
 /// its inputs were in, and so does this. Specified: a pick of `model-only` opens New at once on its prefill, without the
 /// model or a banner, while the catalog read is out; once it answers, New shows the model `gpt-x` with Codex as its
-/// agent type and the needs-more-choices banner, and sends no create.
+/// agent type and the needs-more-choices banner, and sends no create. A press of Launch before the answer is
+/// `a_launch_right_after_a_pick_keeps_the_pick`.
 #[gpui::test]
 fn a_pick_applies_its_template_once_the_catalog_is_read(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, None);
@@ -440,5 +441,26 @@ fn a_pick_applies_its_template_once_the_catalog_is_read(cx: &mut TestAppContext)
     assert_eq!(
         banner(cx).as_deref(),
         Some("model-only needs a few more settings before it can launch. Fill them in above.")
+    );
+}
+
+/// The picker opens New at once, so Launch can be pressed before the template is in. The user picked a template to
+/// launch it, not New's plain prefill. Specified: `partial` picked and Launch pressed with the catalog read out sends
+/// nothing and says to wait; once the read answers, the template's folder and banner are there, and still nothing was
+/// sent.
+#[gpui::test]
+fn a_launch_right_after_a_pick_keeps_the_pick(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, None);
+    pick(cx, "partial");
+    test_support::click(cx, "launcher-launch");
+    assert_eq!(
+        test_support::label(cx, "launcher-refusal").as_deref(),
+        Some("Not launched. Wait for the model list to load before launching")
+    );
+    assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
+    assert!(text(cx).contains("/srv/partial"), "the pick applied");
+    assert_eq!(
+        banner(cx).as_deref(),
+        Some("partial needs a few more settings before it can launch. Fill them in above.")
     );
 }
