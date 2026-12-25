@@ -629,50 +629,90 @@ approved. Where another plan has changed the same sentence on `main` first, keep
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-25 (claim e1f9b1).
+### 2026-12-25: answer to a blocked question
 
-### What is done
+The question, as the executor put it:
 
-This plan is about typing, copying and pasting in Farhelm's text boxes, and about hover help and link addresses in
-sessions shown as Antigravity (Farhelm). Some keys and pastes there did something other than what they are for: Ctrl+C
-could clear your draft instead of copying, pasted Windows line endings locked a first message, and link addresses
-vanished while you typed. On 2026-12-24 you decided how five of the seven problems should be settled. The other two were
-recorded without asking you, because Farhelm's written rules already said what should happen. The plan follows all of
-that.
+> Blocked on 2026-12-25 (claim e1f9b1).
+>
+> ### What is done
+>
+> This plan is about typing, copying and pasting in Farhelm's text boxes, and about hover help and link addresses in
+> sessions shown as Antigravity (Farhelm). Some keys and pastes there did something other than what they are for: Ctrl+C
+> could clear your draft instead of copying, pasted Windows line endings locked a first message, and link addresses
+> vanished while you typed. On 2026-12-24 you decided how five of the seven problems should be settled. The other two
+> were recorded without asking you, because Farhelm's written rules already said what should happen. The plan follows
+> all of that.
+>
+> All of it is built, in five draft pull requests: [#6301](https://github.com/scode/farhelm/pull/6301/changes),
+> [#6316](https://github.com/scode/farhelm/pull/6316/changes),
+> [#6320](https://github.com/scode/farhelm/pull/6320/changes),
+> [#6325](https://github.com/scode/farhelm/pull/6325/changes) and
+> [#6376](https://github.com/scode/farhelm/pull/6376/changes). The tests of the changed parts pass, and the code reviews
+> and the spec-compliance review are finished. The delivery report is written, except for the result of the review
+> below.
+>
+> ### What is missing
+>
+> Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
+> reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed
+> out on the machine this plan ran on, and signing in needs your account.
+>
+> This plan adds one sentence to the screen: "Your paste arrived too late and wasn't added." In practice you see it on
+> Linux, where the desktop app is not supported: you paste text that another program holds into an Antigravity (Farhelm)
+> session, and the agent's session closes before the text arrives. On a Mac it can appear only if you paste in the
+> instant between the session closing and the message box going away. It stands beside the line that says that the
+> session has closed, or beside the message box if you have restarted the agent by then. The plan itself suggested this
+> sentence.
+>
+> ### The question
+>
+> How should the wording review of this one sentence be settled?
+>
+> 1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer** (recommended).
+>    The range is `5868adf75031bfb1835dd1d49d2476d18756e3e4..a065011d791841b7a1d8de08428894ccb6ae0c91`. Earlier plans
+>    that stopped for this reason were settled this way, on the machine of the agent that lands the plans. The next
+>    agent to take this plan applies the findings and delivers. This needs nothing from you while that machine is signed
+>    in, and one sign-in to Antigravity otherwise.
+> 2. **Accept the sentence as it is, for this plan only.** The next agent delivers the plan without the review, and the
+>    report says so. The risk is one clumsy sentence in a rare case, almost only on an unsupported platform, which can
+>    be changed later.
+>
+> If no machine is signed in and that can't change soon, take the second: one sentence isn't worth holding back the
+> other six fixes.
 
-All of it is built, in five draft pull requests: [#6301](https://github.com/scode/farhelm/pull/6301/changes),
-[#6316](https://github.com/scode/farhelm/pull/6316/changes),
-[#6320](https://github.com/scode/farhelm/pull/6320/changes), [#6325](https://github.com/scode/farhelm/pull/6325/changes)
-and [#6376](https://github.com/scode/farhelm/pull/6376/changes). The tests of the changed parts pass, and the code
-reviews and the spec-compliance review are finished. The delivery report is written, except for the result of the review
-below.
+The maintainer's answer:
 
-### What is missing
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". If the maintainer later decides differently, that is a follow-up, not a reason to stop this plan.
 
-Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
-reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed out
-on the machine this plan ran on, and signing in needs your account.
+**The answer is the first option. The wording review is done, so nobody has to sign in for this plan, and nothing is
+waived.** The landing monitor's machine is signed in to Antigravity. The monitor ran the review there as
+`.agents/user-facing-text-review.md` requires: on `gemini-4-neon` at `high` effort, over the whole stack as pushed
+(`5868adf7..a065011d`, #6301, #6316, #6320, #6325 and #6376). Its findings follow in full. Treat them like the findings
+of a review you ran yourself: take what is right, keep the meaning, and say in the report which ones you took and who
+ran the review.
 
-This plan adds one sentence to the screen: "Your paste arrived too late and wasn't added." In practice you see it on
-Linux, where the desktop app is not supported: you paste text that another program holds into an Antigravity (Farhelm)
-session, and the agent's session closes before the text arrives. On a Mac it can appear only if you paste in the instant
-between the session closing and the message box going away. It stands beside the line that says that the session has
-closed, or beside the message box if you have restarted the agent by then. The plan itself suggested this sentence.
+- Don't run the review again, unless you change user-visible wording beyond these findings. If you have to and
+  Antigravity is signed out where you are, block again and name the changed sentences.
+- There is one finding, on the sentence the block asks about. Before you take it, check that it is true wherever the
+  line can show, also after a restart, and that "the prompt editor" is what the app calls that box where users read it.
+- Where a rule, a test, a changelog draft or a reference picture quotes a sentence you change, change it too. The rules'
+  meaning stays as it is.
+- Then rerun the tests that quote the messages and deliver.
 
-### The question
+### Findings
 
-How should the wording review of this one sentence be settled?
+1. **Location**: `crates/gui/farhelm-gui/src/direct_agent/view.rs:1295` — Antigravity (Farhelm) session -> warning row
+   above the closed-session line (or above the prompt editor after a restart)
 
-1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer** (recommended).
-   The range is `5868adf75031bfb1835dd1d49d2476d18756e3e4..a065011d791841b7a1d8de08428894ccb6ae0c91`. Earlier plans that
-   stopped for this reason were settled this way, on the machine of the agent that lands the plans. The next agent to
-   take this plan applies the findings and delivers. This needs nothing from you while that machine is signed in, and
-   one sign-in to Antigravity otherwise.
-2. **Accept the sentence as it is, for this plan only.** The next agent delivers the plan without the review, and the
-   report says so. The risk is one clumsy sentence in a rare case, almost only on an unsupported platform, which can be
-   changed later.
-
-If no machine is signed in and that can't change soon, take the second: one sentence isn't worth holding back the other
-six fixes.
+- **Before**: `Your paste arrived too late and wasn't added.`
+- **After**: `The prompt editor closed before your paste finished, so the text wasn't added.`
+- **Why**: AI/mechanism phrasing and surface accuracy — "arrived too late" leaks Wayland's async clipboard fetch and
+  omits the cause (especially confusing when rendered above a reopened prompt editor after a restart, with no closed
+  line on screen), whereas sibling warnings in `prompt_warnings()` state the cause plainly ("Connection dropped
+  before…", "The agent ended before…", "The agent restarted, so…"); naming "the prompt editor" and "the text" keeps it
+  accurate across all closed states (`Ended`, `Failed`, `Lost`) and after a restart without claiming the text is still
+  on the clipboard (`R-5W6NH` does not quote the wording verbatim).
