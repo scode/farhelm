@@ -220,10 +220,11 @@ pub(super) fn is_armed(cx: &App) -> bool {
 /// `BeginSequence`. Does nothing while a dialog other than the launcher keeps the keyboard (R-NJ651: "The prefix arms
 /// nothing while a dialog other than the launcher holds the keyboard"; under the launcher it arms the launcher's form),
 /// while the window is inert, before the main pane was drawn, or while a sequence is armed already. On the page it also
-/// does nothing while a quick launch is being prepared, a launch the launcher sent is pending, a New form waits for the
-/// user or a host change is in flight, when the old app refused the prefix too and the sequence's Enter could start
-/// nothing ([`crate::launcher::entry::quick_launch_available`]); in the open launcher, as for the ⚡ chord there, none
-/// of those apply, since the sequence only edits its draft.
+/// does nothing while a quick launch is being prepared, a launch the launcher sent is pending or a host change is in
+/// flight, when the old app refused the prefix too and the sequence's Enter could start nothing; and a New form waiting
+/// for the user comes back instead, with no sequence armed in it (R-G2CDR,
+/// [`crate::launcher::entry::quick_launch_or_waiting_new`]). In the open launcher, as for the ⚡ chord there, none of
+/// that applies, since the sequence only edits its draft.
 ///
 /// The ⚡ mark and the number keys are copied from the store here, once: R-BK6BT's "Bindings refresh when the prefix
 /// starts" and "Enter captures the bound names currently shown in the pill" hold because the pill and Enter both read
@@ -240,7 +241,7 @@ pub(super) fn begin(anchor: Option<Anchor>, window: &mut Window, cx: &mut App) {
         || saving
         || is_armed(cx)
         || session::current_store(cx).is_none()
-        || (!in_launcher && !launcher::entry::quick_launch_available(cx))
+        || (!in_launcher && !launcher::entry::quick_launch_or_waiting_new(window, cx))
     {
         return;
     }

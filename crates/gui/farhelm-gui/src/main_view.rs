@@ -436,9 +436,15 @@ impl Render for MainView {
                 }
             }))
             // Taken whatever the sequence does with it, as a once-per-press shortcut's handler must be (`actions.rs`).
-            .on_action(cx.listener(|main, _: &BeginSequence, window, cx| {
-                templates::begin_sequence(main.pane_anchor.clone(), window, cx)
-            }))
+            // Called outside an update of this view, because the prefix can bring back a waiting New form, which reads
+            // this view to return the sidebar from its Hosts panel (`session_list::show_sessions`).
+            .on_action({
+                let main = cx.weak_entity();
+                move |_: &BeginSequence, window, cx| {
+                    let anchor = main.read_with(cx, |main, _| main.pane_anchor.clone());
+                    templates::begin_sequence(anchor.ok().flatten(), window, cx)
+                }
+            })
             // The terminal text size shortcut works wherever focus is while a terminal is open (R-WQ1JJ), a direct
             // agent's surface counting as one (R-Q52B9, `text_size::enroll`); the terminal area steps every open surface
             // together.

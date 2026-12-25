@@ -58,7 +58,7 @@
 //! ([`RefusedLaunch`]), since a waiting form outlives the store's. An accepted environment create is the one exception:
 //! the store lets go of its key at the 202, and from then on the slot's wait for the run ([`RunWait`]) is the only
 //! record that the launch goes on ([`environment_create_running`]). Dismissing a notice withdraws only the notice; the
-//! forms behind it stay, and each still comes back through its own action.
+//! forms behind it stay, and each still comes back through its own action, a New form through a quick launch as well.
 //!
 //! **Reports while hidden.** A create that waits two seconds shows the progress pill (`super::pill`) until its reply,
 //! armed by a ticker deadline the held launcher keeps, so the deadline goes with it on a reply or a reset. A success
@@ -333,8 +333,9 @@ pub(crate) fn environment_create_running(cx: &App) -> bool {
 }
 
 /// Whether a quick launch must wait (`entry::quick_launch_available`): while the launcher is busy ([`busy`]), or while
-/// a New form waits for the user. New would bring that form back, but a quick launch starts unseen and cannot show it,
-/// so it would go past a refusal the user has not read. The notice may have been dismissed; New still says why.
+/// a New form waits for the user, since a quick launch starts unseen and would go past a refusal the user has not read.
+/// The press brings that form back instead (`entry::quick_launch_or_waiting_new`), whether or not its notice was
+/// dismissed.
 ///
 /// A waiting Clone, Replace with or Restart with form does not count (R-BSNBS). New does not bring those back, so once
 /// their notice was dismissed nothing would tell the user what holds quick launches up.

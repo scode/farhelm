@@ -32,6 +32,7 @@ use crate::actions::{self, BeginSequence, SEQUENCE_PREFIX_CHORD};
 use crate::components::{ENTRANCE, HoverHelp, TextInput, TextInputState};
 use crate::launcher::view_tests::fixture_hosts;
 use crate::layers::{self, Anchor, Pill, PillPlacement};
+use crate::session_list::host_rail::tests::node;
 use crate::session_list::tests::{listing, painted, preferences_state, session};
 use crate::session_pane::details::{BAR_ID, MIN_HEIGHT};
 use crate::test_support::{self, advance, bounds, frame, keys, meta, settle};
@@ -695,6 +696,34 @@ fn a_dialog_keeps_the_keyboard_from_the_prefix_and_an_armed_sequence(cx: &mut Te
     test_support::open_dialog(main.cx, vec![("ok", start.clone())], &start);
     keys(main.cx, "w");
     assert_ended(&mut main, "after a key with a dialog open");
+}
+
+/// A refused New form waiting for the user holds a sequence back, since its Enter could start nothing. The prefix used
+/// to do nothing then, even after the only notice that says why was dismissed (R-G2CDR). Specified: from the Hosts
+/// panel, with the notice dismissed, the prefix brings the form back with its draft and error and arms nothing; held
+/// down, it arms no sequence in that form either; let go and pressed again, it does.
+#[gpui::test]
+fn the_prefix_brings_back_a_waiting_new_form(cx: &mut TestAppContext) {
+    let snapshot = vec![
+        listing(&["a"], &[session("a")]),
+        fixture_hosts(&[0]),
+        bindings("my-codex"),
+        templates(&TEMPLATES, Availability::Available),
+    ];
+    let mut main = test_support::open_main(cx, snapshot);
+    launcher::entry_tests::a_new_form_waits(&mut main.helm, main.cx);
+    test_support::click(main.cx, "notice-dismiss-LaunchNotStarted");
+    test_support::click(main.cx, "hosts-panel-toggle");
+    let panel = |cx: &mut VisualTestContext| node(&frame(cx), "hosts-panel").is_some();
+    assert!(panel(main.cx), "the premise: the Hosts panel shows");
+    keys(main.cx, SEQUENCE_PREFIX_CHORD);
+    launcher::entry_tests::assert_new_form_is_back(main.cx);
+    assert!(!panel(main.cx), "the panel went");
+    assert!(!main.armed(), "no sequence");
+    main.held(SEQUENCE_PREFIX_CHORD);
+    assert!(!main.armed(), "nor one from holding the prefix");
+    keys(main.cx, SEQUENCE_PREFIX_CHORD);
+    assert!(main.armed(), "a fresh prefix arms one in the launcher");
 }
 
 /// R-CST41 and R-RJXBB: the pill shows "queued entries as chips and the word in progress", and "a list below the pill

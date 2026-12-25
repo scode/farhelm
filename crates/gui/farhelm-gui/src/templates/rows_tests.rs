@@ -405,6 +405,29 @@ fn pick(cx: &mut VisualTestContext, name: &str) {
     settle(cx);
 }
 
+/// A New form whose launch was refused waits for the user, and a pick must not put a template on the draft its error is
+/// about, nor do nothing without a word (R-G2CDR). Specified: with such a form waiting, a pick of `partial` in the
+/// switcher's templates section, and then the Quick launch row and a template list pick of `go`, each bring the form
+/// back as it was and send nothing.
+#[gpui::test]
+fn a_switcher_pick_brings_back_a_waiting_new_form(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, Some("go"));
+    let picks: [fn(&mut gpui::Window, &mut gpui::App); 3] = [
+        |window, cx| rows::pick_from_switcher("partial", window, cx),
+        |window, cx| rows::quick_launch_from_switcher(Some("go"), window, cx),
+        |window, cx| rows::launch_from_list("go", window, cx),
+    ];
+    for pick in picks {
+        crate::launcher::entry_tests::a_new_form_waits(&mut helm, cx);
+        cx.update(pick);
+        settle(cx);
+        crate::launcher::entry_tests::assert_new_form_is_back(cx);
+        assert!(!text(cx).contains("/srv/partial"), "no template applied");
+        assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
+        test_support::keys(cx, "escape");
+    }
+}
+
 /// The old spec's "a template pick waits for launcher inputs before applying the template": a template whose effect
 /// depends on the model catalog (a model-only one picks the agent type that offers its model) applied before the
 /// catalog arrived would be refused or applied wrong. The old switcher opened New at once and applied the template once

@@ -233,14 +233,14 @@ template read refused (`unavailable_templates_refuse_a_press_on_the_page`), unre
 chord, the number keys and a sequence's keys, but not its words
 (`unreadable_bindings_refuse_the_chord_and_number_keys_on_the_page`,
 `bindings_that_never_arrived_refuse_the_chord_on_the_page`, `unreadable_bindings_refuse_a_press_in_the_launcher`,
-`a_sequence_on_unreadable_bindings_refuses_its_keys_but_not_its_words`), a press consumed while a refused launch waits
-behind its notice (`a_press_waits_while_a_refused_launch_waits_behind_its_notice`), presses during a quick launch's
-preparation waiting (New, a second ⚡ and the sequence prefix) and its result after the user moved on offered by the
-notice (`presses_during_a_preparation_wait_and_its_result_respects_the_moved_on_rule`), a reset dropping a preparation
-(`a_reset_drops_a_preparation`), the sequence prefix refused while a launch is pending, as the old app refused it
-(`the_chord_launches_the_marked_template_unseen`), other dialogs keeping the keyboard, for the ⚡ chord and the number
-keys (`the_chord_and_number_keys_do_nothing_under_another_dialog`), a number key launching its template unseen
-(`a_number_key_launches_its_template_unseen`), a held number key acting once
+`a_sequence_on_unreadable_bindings_refuses_its_keys_but_not_its_words`), a press while a refused launch waits, which now
+brings that launch back where the old app only took the press (`a_press_brings_back_a_waiting_new_form`), presses during
+a quick launch's preparation waiting (New, a second ⚡ and the sequence prefix) and its result after the user moved on
+offered by the notice (`presses_during_a_preparation_wait_and_its_result_respects_the_moved_on_rule`), a reset dropping
+a preparation (`a_reset_drops_a_preparation`), the sequence prefix refused while a launch is pending, as the old app
+refused it (`the_chord_launches_the_marked_template_unseen`), other dialogs keeping the keyboard, for the ⚡ chord and
+the number keys (`the_chord_and_number_keys_do_nothing_under_another_dialog`), a number key launching its template
+unseen (`a_number_key_launches_its_template_unseen`), a held number key acting once
 (`actions_tests::a_held_number_key_acts_once_and_a_held_text_size_chord_repeats`), an unbound or unusable number key
 opening Templates with its hint (`templates::dispatch_tests::an_unbound_number_key_opens_templates_with_its_hint`), a
 partial template's number key opening New with the prefix banner, which goes six seconds after the templates applied

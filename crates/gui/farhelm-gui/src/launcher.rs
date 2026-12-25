@@ -67,7 +67,7 @@ mod custom_flags_tests;
 #[cfg(test)]
 mod draft_tests;
 #[cfg(test)]
-mod entry_tests;
+pub(crate) mod entry_tests;
 #[cfg(test)]
 pub(crate) mod environment_launch_tests;
 #[cfg(test)]

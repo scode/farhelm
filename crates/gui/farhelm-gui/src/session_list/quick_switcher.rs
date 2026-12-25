@@ -379,10 +379,11 @@ pub(crate) enum Mode {
 /// never takes focus, such as a terminal link's destination display, is not a modal), while the window is inert, or
 /// before the snapshot has brought the helm's preferences. For the template list R-4TAWW names the modals: "New, Clone,
 /// Replace with and hidden quick-launch preparation". The first three are dialogs. The last is asked of the launcher
-/// ([`entry::quick_launch_available`]), which refuses while a quick launch is being prepared, a launch the launcher
-/// sent waits for its reply, or a New form waits for the user (R-BSNBS). That is the old key listener's "preparing"
-/// context, which kept Cmd+J from opening in all three. The same answer also refuses during a host change in flight,
-/// which is new: the old list opened then and only its pick was refused.
+/// ([`entry::quick_launch_or_waiting_new`]), which refuses while a quick launch is being prepared or a launch the launcher
+/// sent waits for its reply (R-BSNBS), as the old key listener's "preparing" context did. The same answer also refuses
+/// during a host change in flight, which is new: the old list opened then and only its pick was refused. While a New
+/// form waits for the user, the list stays closed too and the chord brings that form back, since every pick would
+/// (R-G2CDR). None of this touches the switcher, which lists sessions whatever the launcher does.
 pub(crate) fn open(
     list: WeakEntity<super::SessionList>,
     mode: Mode,
@@ -391,17 +392,21 @@ pub(crate) fn open(
 ) {
     // A key pressed inside a layer reaches the main view's ground too, since the overlay is drawn inside it; this is
     // what keeps a second switcher from opening over the first, or over any other dialog or menu.
-    let launcher_held = match mode {
-        Mode::Sessions => false,
-        Mode::Templates => !entry::quick_launch_available(cx),
-    };
-    if layers::focus_layer_open(window, cx) || launcher_held {
+    if layers::focus_layer_open(window, cx) {
         return;
     }
     let Some(current) = session::connection(cx).and_then(|c| c.read(cx).session().cloned()) else {
         return;
     };
     if selection::preferences(current.read(cx).store().read(cx).collections()).is_none() {
+        return;
+    }
+    // Asked last, because asking can bring a form back, which the refusals above come before.
+    let launcher_held = match mode {
+        Mode::Sessions => false,
+        Mode::Templates => !entry::quick_launch_or_waiting_new(window, cx),
+    };
+    if launcher_held {
         return;
     }
     let mark = Mark::take(cx);

@@ -1186,31 +1186,40 @@ fn unavailable_templates_refuse_a_press_on_the_page(cx: &mut TestAppContext) {
     );
 }
 
-/// On the page a template press does nothing while a New form waits for the user (R-QC80N). A refused quick launch the
-/// user moved on from waits behind its notice; a press then must neither start another launch nor drop that one.
-/// Specified: `go` launched by the chord, a key pressed, then the helm's refusal: nothing opens and the notice offers
-/// the launcher; another chord sends nothing and opens nothing, and the notice stays.
+/// A quick launch refused after the user moved on waits as a New form behind its notice, and once that notice is
+/// dismissed nothing on screen says so. A press used to do nothing then, for no visible reason (R-G2CDR). It must not
+/// start another launch or put its template on the draft the error is about either. Specified, with the notice up and
+/// again after Dismiss: while `go`'s create is out, another chord sends and opens nothing; once it is refused, the
+/// chord, now on `partial`, brings the form back from the Hosts panel with go's command and error, without partial's
+/// folder, and sends nothing. A chord on a name the store does not have does the same rather than opening Templates.
 #[gpui::test]
-fn a_press_waits_while_a_refused_launch_waits_behind_its_notice(cx: &mut TestAppContext) {
-    let (mut helm, cx) = window(cx, Some("go"));
-    chord(cx);
-    let sent = creates(&mut helm, cx);
-    keys(cx, "x");
-    helm.reply(sent[0].id, 409, Some(json!("host1 is not connected")));
-    settle(cx);
-    let notice = |cx: &mut VisualTestContext| {
-        cx.update(|_, cx| notices::posted(cx).contains(&Notice::LaunchNotStarted))
-    };
-    assert!(
-        !any_open(cx) && notice(cx),
-        "the premise: the refusal waits behind its notice"
-    );
-    chord(cx);
-    assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
-    assert!(
-        !any_open(cx) && notice(cx),
-        "nothing opened, and the notice still offers the launcher"
-    );
+fn a_press_brings_back_a_waiting_new_form(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, None);
+    for (dismissed, mark) in [(false, "partial"), (true, "partial"), (true, "deleted")] {
+        push(&mut helm, cx, marked(Some("go")));
+        chord(cx);
+        let sent = creates(&mut helm, cx);
+        assert_eq!(sent.len(), 1, "the premise: go launched");
+        chord(cx);
+        assert!(creates(&mut helm, cx).is_empty(), "a pending launch");
+        assert!(!any_open(cx), "still takes the press without effect");
+        helm.reply(sent[0].id, 409, Some(json!("host1 is not connected")));
+        settle(cx);
+        let posted = cx.update(|_, cx| notices::posted(cx).contains(&Notice::LaunchNotStarted));
+        assert!(!any_open(cx) && posted, "the premise: the refusal waits");
+        if dismissed {
+            test_support::click(cx, "notice-dismiss-LaunchNotStarted");
+        }
+
+        push(&mut helm, cx, marked(Some(mark)));
+        show_hosts_panel(cx);
+        chord(cx);
+        assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
+        launcher::entry_tests::assert_new_form_is_back(cx);
+        assert!(!text(cx).contains("/srv/partial"), "no template applied");
+        assert!(!hosts_panel(cx), "the panel went");
+        keys(cx, "escape");
+    }
 }
 
 /// R-SNQ66: "visible dialogs other than the launcher keep the keyboard", for the ⚡ chord and the number keys alike

@@ -100,7 +100,8 @@ launcher-composer part, launch templates and quick launch in the templates-quick
   otherwise a notice offers it.
 - R-G2CDR: A failed or questioned launch waiting for the user comes back, with its draft and error, through its notice
   or, whenever that action is available, through the same action on the same session (New, Clone, Replace with, Restart
-  with); any other action opens a fresh form and keeps the waiting one.
+  with); any other of these four opens a fresh form and keeps the waiting one. A quick launch, template pick, sequence
+  prefix or Cmd+J that a waiting New form holds back brings that form back and applies no template.
 - R-80E9X: Switching to a session on another host does not change a submitted launch's destination.
 - R-AVZ5E: The acted-on session's progress, actions, terminal attachment and row outcome settle as soon as the reply
   arrives.
@@ -474,12 +475,18 @@ test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_refusal_the_user_mov
 ### R-G2CDR: An unopened launch notice comes back
 
 A failed or questioned launch the user moved on from waits behind a notice (R-1ZYR9). A waiting form does not make any
-of the four actions unavailable: the same action on the same session brings it back; anything else opens a fresh form,
-and every waiting form is kept until it is opened or the connection to the helm resets. While another launch is busy
-(R-S5F31) or a host change is in flight (R-0762X), the four actions are unavailable and only the notice brings a form
-back, which cannot launch until that ends. A notice opens the newest form behind it, and dismissing it keeps the forms.
-A launcher a template prepared out of sight also waits behind the notice, as a New form (R-680DB). R-BSNBS says when the
-Cmd+J list stays closed.
+of the four actions unavailable: the same action on the same session brings it back; any other of the four opens a fresh
+form, and every waiting form is kept until it is opened or the connection to the helm resets. While another launch is
+busy (R-S5F31) or a host change is in flight (R-0762X), the four actions are unavailable and only the notice brings a
+form back, which cannot launch until that ends. A notice opens the newest form behind it, and dismissing it keeps the
+forms. A launcher a template prepared out of sight also waits behind the notice, as a New form (R-680DB). R-BSNBS says
+when the Cmd+J list stays closed.
+
+A template shortcut, a template or the Quick launch row picked in the quick switcher, the sequence prefix or Cmd+J used
+on the page while a New form waits brings that form back as New does, whether or not its notice still shows. No template
+is applied, since it would overwrite the draft the error is about. While a launch is busy, a host change is in flight,
+or a dialog or menu is open, the press still does nothing (R-QC80N, R-BSNBS). A waiting Clone, Replace with or Restart
+with form does not hold these back.
 
 Why: a fresh draft for the same session and action would hide the error the user has not seen, and another session's
 form could replace the wrong session.
@@ -487,7 +494,11 @@ form could replace the wrong session.
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::new_waits_for_a_pending_launch_and_then_brings_back_its_refusal,
 test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::clone_brings_back_a_refused_launch_waiting_behind_its_notice,
-test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::a_waiting_new_form_comes_back_only_through_new,
+test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::a_waiting_new_form_holds_quick_launches_until_it_is_back,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_press_brings_back_a_waiting_new_form,
+test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::the_prefix_brings_back_a_waiting_new_form,
+test:crates/gui/farhelm-gui/src/templates/rows_tests.rs::a_switcher_pick_brings_back_a_waiting_new_form,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/template_list_tests.rs::the_chord_brings_back_a_waiting_new_form,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_never_opens_another_sessions_waiting_form,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::two_refused_forms_can_both_be_reached,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::open_launcher_takes_the_newest_waiting_form_first,

@@ -30,7 +30,7 @@ terminal-core part.
 - R-G2G6C: Templates' hover and a separate quick-switcher row advertise the quick-launch chord and the marked template's
   name.
 - R-QAPWR: Cmd+P (macOS) or Ctrl+Shift+P elsewhere starts the marked template directly when no dialog is open, without
-  showing the launcher on success.
+  showing the launcher on success; a New form waiting for the user comes back instead (R-G2CDR).
 - R-SNQ66: The quick-launch chord never reaches the terminal; visible dialogs other than the launcher keep the keyboard;
   a held chord acts once.
 - R-K4BPH: With no usable ⚡ mark and no dialog open, the chord opens Templates with an explanation.
@@ -93,7 +93,7 @@ terminal-core part.
 **Sequences**
 
 - R-NJ651: Cmd+X (macOS) or Ctrl+Shift+X (Linux) starts a template sequence, except in a text field outside the launcher
-  or with text selected in a launcher field (refusals in detail).
+  or with text selected in a launcher field (refusals in detail); a waiting New form comes back instead (R-QAPWR).
 - R-93XYS: In a sequence, the number and ⚡ chords queue templates, as does a bare number key unless it types into a
   word in progress; printable characters build a word that Space queues (list in detail).
 - R-NRR41: Tab queues the full template name when the advisory catalog is available and the word uniquely identifies one
@@ -126,7 +126,7 @@ terminal-core part.
 **The template list (Cmd+J)**
 
 - R-2F5EB: Cmd+J (macOS) or Ctrl+Shift+J (Linux) opens a template-only list when no dialog is open, following the quick
-  switcher's focus, Escape, loading and modal rules.
+  switcher's focus, Escape, loading and modal rules; a waiting New form comes back instead (R-QAPWR).
 - R-42F0M: The template list shows quick-launch and number hints when empty, filters names like `tl:`, and marks rows
   with bolt, number chip and an "opens New" tag.
 - R-2DQ0C: A template without the "opens New" tag can still need New when current launch inputs cannot be resolved.
@@ -196,9 +196,12 @@ test:crates/gui/farhelm-gui/src/templates/rows_tests.rs::the_quick_launch_row_na
 
 ### R-QAPWR: The quick-launch chord
 
-A held chord starts only once.
+A held chord starts only once. While a New form waits for the user, whether or not its notice still shows, this chord,
+the number keys, the sequence prefix, the template list chord and a template pick in the quick switcher bring that form
+back with its draft and error, and apply no template.
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::the_chord_launches_the_marked_template_unseen,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_press_brings_back_a_waiting_new_form,
 test:crates/gui/farhelm-gui/src/actions_tests.rs::the_launch_chords_run_once_per_press_from_a_terminal
 
 ### R-SNQ66: Who keeps the chord
@@ -230,12 +233,13 @@ This applies while the session launcher is the only visible dialog. A refusal ap
 templates and does not discard a later press; model text typed before the press is still applied first (R-BFTM7). A
 missing mark or failed read shows its refusal where `tl:` does, without opening Templates. While saving a template, the
 chord is consumed without changing the draft. On the page it is consumed without changing any draft while a launch the
-launcher sent is pending, a quick launch is prepared out of sight, a New form waits for the user or a host change is in
-flight (R-QC80N). A waiting form opened from its notice meanwhile (R-G2CDR) still takes it.
+launcher sent is pending, a quick launch is prepared out of sight or a host change is in flight (R-QC80N), and a New
+form that waits for the user comes back instead, without the template (R-QAPWR). A waiting form opened from its notice
+meanwhile (R-G2CDR) still takes it.
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::presses_apply_to_the_open_launcher_in_order,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_missing_mark_or_failed_read_refuses_in_the_launcher,
-test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_press_waits_while_a_refused_launch_waits_behind_its_notice,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_press_brings_back_a_waiting_new_form,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_press_after_a_shortcut_refusal_shows_its_own_reason,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_template_press_first_settles_a_typed_model,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::the_template_chord_changes_a_waiting_form_while_a_launch_is_out,
@@ -426,8 +430,8 @@ their normal Cut or text-direction key. In the launcher's own text fields the pr
 is selected; with a selection it keeps that normal Cut or text-direction key. A focused terminal counts as the terminal,
 not as a text field, and accepts the prefix; a directly integrated agent's prompt editor is a text field and keeps its
 key. The prefix arms nothing while a dialog other than the launcher holds the keyboard, on the page while a quick launch
-is being prepared, a launch the launcher sent or a host change is under way, or a New form waits for the user (R-66PF9),
-or while Save as template's panel is open (R-B589R).
+is being prepared, a launch the launcher sent or a host change is under way, or a New form waits for the user, which
+then comes back (R-66PF9), or while Save as template's panel is open (R-B589R).
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::a_text_field_keeps_the_prefix,
 test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::the_prefix_from_a_terminal_arms_a_sequence_that_takes_every_key

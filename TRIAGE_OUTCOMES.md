@@ -978,30 +978,6 @@
   tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/direct-composer-keys.md`
 
-## dismissed-launch-notice-blocks-quick-launch.md
-
-- Outcome: `fix spec+code`
-- Assessment: A launch fails while you are doing something else, and you dismiss its notice. From then on the quick
-  launch shortcut does nothing and gives no reason, because the failed launch is still waiting out of sight until you
-  open the launcher yourself. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  crates/gui/farhelm-gui/src/main_view.rs: Dismiss only withdraws the notice. launcher/launch.rs:~1209 (come_back) keeps
-  the form waiting for the user; launcher/entry.rs:87 makes quick launch unavailable while it does;
-  templates/dispatch.rs (on_page) consumes the shortcut without a word. The module docs at launch.rs:~54 say the
-  launcher stays on purpose. plans/queue/menus-act-on-what-you-chose.md PR 4 fixes part: "A dismissed Replace with,
-  Restart with or Clone form does not keep quick launches or the Cmd+J list unavailable". A waiting New form, including
-  a refused quick launch, still blocks them "whether or not its notice still shows". Bucket: `high`. High today. Once
-  the plan lands the remainder is borderline other, since opening the launcher clears it.
-- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
-  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
-  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
-  notifications say when it is done. For this finding that means `fix spec+code`. In their feedback on the council's
-  opinion, which doesn't change the scope, they added: "The only reason not to fix any such things would be a
-  rarity/consequence versus extreme complexity tradeoff." Rules to change: R-G2CDR, R-BSNBS, R-QC80N.
-- Completion criteria: After the plan lands, make a quick launch pressed after Dismiss bring back the waiting form, or
-  say why nothing happened. Alternative: let Dismiss drop the form, which loses its contents. About 70 lines, tests
-  included. The rule states the behavior.
-- Execution: planned in `plans/queue/launch-answers-tell-the-truth.md`
-
 ## fractional-scaling-refuses-links-at-edge.md
 
 - Outcome: `fix code`
