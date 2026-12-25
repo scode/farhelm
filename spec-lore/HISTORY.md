@@ -1021,6 +1021,10 @@ retired: R-976QA
   returns focus. For the same reason, focus on an item that goes leaves with the menu instead of moving to the item that
   takes its place. The maintainer was not asked about these: they follow from R-2805S and R-DK175. Source: the same
   plan.
+- 2026-12-24 (R-2805S): the maintainer decided that a group's open sidebar menu closes too, where the group below going
+  could put Ungroup, which asks nothing, under a click meant for Move down; source: triage outcome
+  `group-menu-shift-puts-ungroup-under-move-down.md`, executed by plan `menus-act-on-what-you-chose`. This narrows the
+  2026-11-10 confirmation for group menus too, and R-KR9GC, R-PZA4M and R-V4P1S follow it as they do for session menus.
 
 ## Input that arrives before the screen catches up
 

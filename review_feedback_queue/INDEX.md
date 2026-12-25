@@ -79,10 +79,6 @@ consequences.
   `bulk_start` (`session_list/bulk.rs:1047`, `:1384`) skip the still-marked check that Confirm makes, so an unasked
   Delete can remove a session unmarked just before (`R-5NHH8` may accept it; borderline).
 
-- [`group-menu-shift-puts-ungroup-under-move-down.md`](group-menu-shift-puts-ungroup-under-move-down.md) — When a
-  group's lower neighbor goes while its menu is open, Ungroup (`session_list/menu.rs:1339`) takes Move down's exact
-  place and keyboard focus, so a click or Enter dissolves the group unasked (borderline; reviewer said `other`).
-
 - [`sent-dictation-lost-on-quick-switch.md`](sent-dictation-lost-on-quick-switch.md) — Switching session or tab right
   after Send, before the recorder hands over its last audio, silently discards the whole dictated prompt
   (`voice/controller.rs:521`; `R-MC1DX` and `R-D30DP` against `R-2P4J5`).

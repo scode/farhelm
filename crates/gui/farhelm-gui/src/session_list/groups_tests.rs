@@ -6,13 +6,15 @@ use farhelm_helm_client::{
     fake::{FakeCommand, FakeHelm},
 };
 use farhelm_proto::ui_channel::{CollectionState, SessionGroup};
-use gpui::TestAppContext;
+use gpui::{Modifiers, TestAppContext};
 use serde_json::json;
 
-use super::menu_tests::{drawn, label_of, snapshot};
+use super::menu_tests::{any_layer, drawn, label_of, snapshot};
 use super::row_tests::node;
-use super::tests::{Fixture, open_main, row_order, session};
-use crate::test_support::{self, frame};
+use super::tests::{Fixture, change, listing_meta, open_main, row_order, session};
+use crate::operations::OpKey;
+use crate::session;
+use crate::test_support::{self, focused_id, frame};
 
 /// Group layout shifts the status control in both densities without narrowing the row's open control. Each drawn
 /// member carries its guide and the loose row after the group has none.
@@ -239,6 +241,107 @@ fn row_menu_can_move_to_a_group_with_no_displayed_members(cx: &mut TestAppContex
     assert_eq!(written.len(), 1);
     assert_eq!(written[0].path, "/api/sessions/a/group");
     assert_eq!(written[0].body, Some(json!({"target": {"group": 10}})));
+}
+
+/// Ungroup asks nothing and cannot be undone, and it is drawn right below Move down. When the group below goes, Move
+/// down goes too, and Ungroup would take its exact place and its keyboard focus. So the menu closes instead (R-2805S).
+/// A press on the frame that draws the change meets an empty panel, so it goes to the page behind, as a click beside
+/// the menu does.
+///
+/// The menu reopened at the end shows that the hazard is real: its Ungroup is where Move down was. Specified: with the
+/// first of two groups' menu open, the second one going closes the menu, and a press where Move down was, on the frame
+/// that first draws the change and after the close, sends nothing.
+#[gpui::test]
+fn the_group_below_going_closes_the_menu_before_ungroup_takes_move_downs_place(
+    cx: &mut TestAppContext,
+) {
+    let state = grouped_snapshot(
+        &[session("m").grouped(10), session("n").grouped(20)],
+        vec![group(10, "Project", 1, false), group(20, "Other", 1, false)],
+    );
+    let (mut fake, cx) = open_main(cx, state);
+    let _ = group_commands(&mut fake);
+    test_support::click(cx, "session-menu-group/10");
+    test_support::show_next_frame(cx);
+    let move_down = test_support::center(cx, "session-menu-move-down");
+
+    let mut meta = listing_meta(&["m", "n"], 2, false);
+    meta.session_groups = vec![group(10, "Project", 1, false)];
+    let gone = change(meta, &[session("n")], &[]);
+    let gone = farhelm_helm_client::collections::decode_changes(gone).unwrap();
+    cx.update(|window, cx| {
+        let store = session::current_store(cx).unwrap();
+        store.update(cx, |store, cx| store.apply(&gone, cx));
+        // The new frame's listeners are in place from here, and the close waits for the end of this update.
+        window.draw(cx).clear(cx);
+        test_support::click_before_redraw(move_down, window, cx);
+    });
+    test_support::settle(cx);
+    assert!(!any_layer(cx));
+    test_support::show_next_frame(cx);
+    cx.simulate_click(move_down, Modifiers::none());
+    test_support::settle(cx);
+    assert!(group_commands(&mut fake).is_empty());
+
+    test_support::click(cx, "session-menu-group/10");
+    assert!(
+        test_support::bounds(cx, "session-group-ungroup").contains(&move_down),
+        "the premise: Ungroup is drawn where Move down was"
+    );
+}
+
+/// A group's menu that closed on every push could hardly be used while the group's sessions work, so it stays open
+/// while its items keep their words and their places (R-2805S). Specified: the menu stays open, with focus on the item
+/// the user moved to, through another member arriving and another name for the group, and stays open while a request on
+/// the group greys its items out under the same words. When the group below then goes, Move down goes with it, the menu
+/// closes, and focus returns to the group's button as when the user closes it (R-DK175). The click rule is Linux's,
+/// under which the click that opened the menu focused the button.
+#[gpui::test]
+fn a_group_menu_stays_open_while_its_items_stay_the_same(cx: &mut TestAppContext) {
+    let state = grouped_snapshot(
+        &[session("m").grouped(10), session("n").grouped(20)],
+        vec![group(10, "Project", 1, false), group(20, "Other", 1, false)],
+    );
+    let (mut fake, cx) = open_main(cx, state);
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(true, cx));
+    test_support::click(cx, "session-menu-group/10");
+    test_support::keys(cx, "down");
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("session-menu-move-down"),
+        "the premise: Move down is the second item"
+    );
+
+    let mut meta = listing_meta(&["m", "o", "n"], 3, false);
+    meta.session_groups = vec![group(10, "Renamed", 2, false), group(20, "Other", 1, false)];
+    fake.push(change(meta, &[session("o").grouped(10)], &[]));
+    test_support::settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("session-menu-move-down"));
+
+    cx.update(|_, cx| {
+        let operations = session::current_operations(cx).unwrap();
+        let ungroup = super::groups::ungroup(10).unwrap();
+        operations.update(cx, |operations, cx| {
+            operations
+                .start(&OpKey::session_group(10), ungroup, cx, |_, _| {})
+                .unwrap()
+        });
+    });
+    test_support::settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("session-menu-move-down"));
+    let _ = group_commands(&mut fake);
+    test_support::click(cx, "session-group-ungroup");
+    assert!(
+        group_commands(&mut fake).is_empty() && drawn(cx, "session-group-ungroup"),
+        "greyed out: the press did nothing and the menu is still open"
+    );
+
+    let mut meta = listing_meta(&["m", "o", "n"], 3, false);
+    meta.session_groups = vec![group(10, "Renamed", 2, false)];
+    fake.push(change(meta, &[session("n")], &[]));
+    test_support::settle(cx);
+    assert!(!any_layer(cx), "the menu lost an item and closed");
+    assert_eq!(focused_id(cx).as_deref(), Some("session-menu-group/10"));
 }
 
 /// Marked New group opens one draft for the selection. Cancel preserves
