@@ -187,6 +187,8 @@ impl Launcher {
         }
         self.notice = banner.notice_before;
         self.search_box.source = banner.source_before;
+        // The whole draft goes back, whatever was edited since, so text typed for the later one goes too.
+        self.drop_typed_model(window, cx);
         self.sync_fields(window, cx);
         self.changed(cx);
         focus::focus_in_layer(&self.search.focus_handle(cx), &mark, window, cx);

@@ -79,8 +79,8 @@ to this module. The eligibility fold `stacked_quick_launch_eligible` is the prot
 - R-TD05W: The switcher's Quick launch row dispatches the ⚡ chord while the mark is as drawn; if it has changed or been
   cleared, the row starts the template it named, or opens Templates if it named none. A Cmd+J pick dispatches the picked
   name afresh, so a template deleted meanwhile opens New with "Template … is no longer available".
-- R-QR5S8: A refused batch changes nothing and shows its own alert below the command field until the next Launch press
-  or edit; inside the launcher a missing mark or unbound key refuses there without opening Templates.
+- R-QR5S8: A refused batch applies none of its edits and shows its own alert below the command field until the next
+  Launch press or edit; inside the launcher a missing mark or unbound key refuses there without opening Templates.
 
 **Save as template**
 
@@ -250,11 +250,12 @@ test:rows_tests.rs::a_quick_launch_row_that_named_no_template_opens_templates,
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_click_on_the_quick_launch_row_starts_the_template_it_shows,
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/template_list_tests.rs::a_pick_uses_the_template_as_the_store_holds_it_now
 
-### R-QR5S8: A refused batch changes nothing and says so in the launcher
+### R-QR5S8: A refused batch applies nothing and says so in the launcher
 
-Beyond R-Y78T9: A refusal changes nothing in the draft. It is shown as its own alert below the command field, beside the
-field's own refusal of a held field, until the next press of Launch or the next edit. Inside the launcher, a missing ⚡
-mark or an unbound number key refuses there, without opening the Templates dialog.
+Beyond R-Y78T9: A refusal applies nothing from the batch; model text typed before the press is still applied first
+(R-BFTM7). It is shown as its own alert below the command field, beside the field's own refusal of a held field, until
+the next press of Launch or the next edit. Inside the launcher, a missing ⚡ mark or an unbound number key refuses
+there, without opening the Templates dialog.
 
 enforced_by: test:dispatch_tests.rs::a_missing_mark_or_failed_read_refuses_in_the_launcher,
 test:dispatch_tests.rs::a_press_after_a_shortcut_refusal_shows_its_own_reason

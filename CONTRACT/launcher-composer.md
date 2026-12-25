@@ -111,7 +111,8 @@ launch in the templates and templates-quick-launch parts; focus rules shared by 
 
 **Models and custom agents**
 
-- R-BFTM7: A custom model id is typed into the model field and applied with Enter; it needs a chosen harness.
+- R-BFTM7: A custom model id is typed into the model field and applied with Enter, on leaving the field or by picking a
+  template; it needs a chosen harness, and text not yet applied blocks the launch.
 - R-0S0W2: Both launcher tabs keep a saved custom agent choice visible while its registration list loads or a read
   fails, and can use a retained entry.
 - R-6HFD1: Without the entry, Launch waits and says whether the list is loading or the read failed; a successful list
@@ -478,9 +479,45 @@ test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::only_a_fresh_ente
 
 ### R-BFTM7: Custom model ids
 
+This holds in New, Clone, Replace with and Restart with, wherever the model field is shown. Leaving the field resolves
+typed text as Enter does, except that a highlight on the row that switches the list counts as none. A press elsewhere in
+the launcher is leaving, even one that moves no focus. Picking a template, by shortcut included, first resolves the text
+the same way, even if the field keeps focus and even if the template is then refused or has to wait.
+
+Text that cannot be applied stays with its reason, also when the user returns to the field, and is tried again when a
+harness is chosen or the model list arrives. The list arriving changes no text while the user is in the field (R-RBT5F),
+though the reason goes until the text is resolved again; on the Command tab it changes nothing. In both cases the text
+waits until they leave the field or come back to the Agent tab. Text refused because its highlighted row left the list
+is not tried again until the user types, moves the highlight or presses Enter (R-WHFSN).
+
+With nothing typed, leaving chooses nothing, even with a row highlighted. Escape discards the text. When the field shows
+the chosen model again and keeps focus, the next text typed replaces it. A later choice of a model, or of an agent type
+that offers none, replaces text not yet applied. A registered custom agent chosen later, by hand or by a template that
+names no model, takes that text as its own model, unless the text was refused because its highlighted row left the list.
+
+Known gap: switching to another app discards text still being typed. Text already refused stays.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::enter_on_typed_text_applies_a_custom_id_or_says_who_owns_it,
-test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::a_custom_id_with_no_agent_says_to_choose_one
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::a_custom_id_with_no_agent_says_to_choose_one,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::launch_uses_the_model_typed_in_the_field,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::leaving_picks_the_highlighted_row_only_after_typing,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::a_filter_whose_row_left_the_list_is_never_launched,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::a_model_without_an_agent_waits_for_one,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::on_macos_choosing_the_agent_applies_the_waiting_model,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::clicking_back_to_refused_text_opens_its_list,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::the_model_list_arriving_leaves_the_command_tab_alone,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::typing_again_replaces_the_model_shown,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::a_family_word_is_applied_when_the_model_list_arrives,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::the_model_list_arriving_changes_no_text_being_typed,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::a_model_discarded_with_escape_is_not_launched,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::a_model_picked_by_search_replaces_refused_text,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::a_custom_agent_takes_the_typed_model,
+test:crates/gui/farhelm-gui/src/launcher/typed_model_tests.rs::kept_text_does_not_block_a_launch_without_a_model_field,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_uses_the_model_typed_in_the_field,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::leaving_the_model_field_restarts_with_the_typed_model,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_template_press_first_settles_a_typed_model,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_templates_custom_agent_takes_a_typed_model
 
 ### R-0S0W2: A saved custom agent while its list loads
 

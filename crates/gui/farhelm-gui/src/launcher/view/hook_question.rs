@@ -7,6 +7,7 @@ use farhelm_proto::LaunchTarget;
 use farhelm_proto::ui_channel::{PREFERENCES_KEY, Preferences};
 use gpui::{App, AppContext as _, Context, WeakEntity, Window};
 
+use super::model_field::RetryAfter;
 use super::{FailedRunPin, Launcher, SourceConsent};
 use crate::components::{HoverHelp, Tier};
 use crate::focus::Mark;
@@ -160,6 +161,8 @@ impl Launcher {
         let previous = self.draft.tab;
         self.draft.choose_tab(tab);
         self.changed(cx);
+        // Model text kept while the Command tab was shown was not tried there.
+        self.retry_typed_model(RetryAfter::UserAction, window, cx);
         if self.draft.tab != previous && self.hook_offer_on_return[offer_slot(tab)].is_some() {
             self.check_hook_question(window, cx);
         }

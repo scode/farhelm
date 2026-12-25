@@ -978,30 +978,6 @@
   tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/direct-composer-keys.md`
 
-## typed-model-dropped-by-launch-press.md
-
-- Outcome: `fix spec+code`
-- Assessment: You type a model name in the launcher and click Launch without pressing Enter first. The field flips back
-  to the model it held before, and the session starts on that one. The only hint is the field changing as you click.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. All under crates/gui/farhelm-gui/src.
-  launcher/view/model_field.rs:154 (model_blurred) calls close_model_list (:262-268), which resets the field to the
-  chosen model; launcher/view.rs:~915-920 runs it when the field loses focus, which the button press causes.
-  model_pending (model_field.rs:138) is therefore false when the button acts. launcher/view.rs:~1385-1400 (refusal)
-  checks it only for Restart with, whose own comment says that proceeding would 'quietly keep the session's old model
-  while the field shows another'. New, Clone and Replace with have no check at all. The sibling folder field has a test
-  for this very gesture (launcher/folder_list_tests.rs:317, a_press_on_launch_uses_the_typed_folder_with_its_list_open),
-  where the typed folder is used. Correction: the loss is not wholly invisible, since the field visibly returns to the
-  old model. Not verified: Assumes a frame is drawn between pressing and releasing the button, which is normal. Not run.
-  Bucket: `high`. High fits: a normal gesture gives a wrong launch, but it is visible and can be redone.
-- Decision: One question settled 21 findings: "Should Farhelm always use what you typed or chose last, and never take it
-  away?" The maintainer chose "Fix them all" on 2026-12-24: Your last choice wins, Launch waits for or includes what you
-  see being filled in, and focus and typed text stay where they are. For this finding that means `fix spec+code`. Rules
-  to change: R-BFTM7.
-- Completion criteria: Apply the typed model when the field loses focus, as the folder field does. Alternative: keep the
-  typed text and refuse the launch, in every mode, until it is applied or cleared. About 110 lines, tests included. The
-  rule states the behavior.
-- Execution: planned in `plans/queue/launch-answers-tell-the-truth.md`
-
 ## dismissed-launch-notice-blocks-quick-launch.md
 
 - Outcome: `fix spec+code`

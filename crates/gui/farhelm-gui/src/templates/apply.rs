@@ -186,6 +186,9 @@ pub struct Applied {
     pub escalation: Option<Escalation>,
     /// Some template of the batch set the folder, even to the very text the user had typed, which the draft can't show.
     pub folder_set: bool,
+    /// Some template of the batch chose the model: named one or asked for the default. One that only names a custom
+    /// agent did not, so that agent can still take a model the user had typed.
+    pub model_set: bool,
 }
 
 /// Apply `templates` to `draft` in order, later ones winning where they overlap, all or nothing.
@@ -269,6 +272,9 @@ pub fn apply(
                 Some(TemplateDestination::Folder(_))
             )
         }),
+        model_set: cleaned
+            .iter()
+            .any(|entry| entry.template.fields.model.is_some()),
     })
 }
 

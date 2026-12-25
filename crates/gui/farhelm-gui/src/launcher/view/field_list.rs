@@ -10,6 +10,9 @@
 //! The host picker's list (`host_picker`) opens the same kind of popover from its button rather than a text field, and
 //! keeps its own copy of this: the button takes focus on a click, and the list has type-ahead.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
     AnyElement, App, AppContext as _, Context, Div, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, ScrollHandle, Stateful, StatefulInteractiveElement as _,
@@ -19,7 +22,7 @@ use gpui::{
 use super::Launcher;
 use crate::components::Vertical;
 use crate::focus::Mark;
-use crate::layers::{self, Anchor, LayerId, Popover};
+use crate::layers::{self, Anchor, Dismissal, LayerId, Popover};
 use crate::theme::metrics;
 
 /// `.launch-composer-listbox` and the composer's other floating lists: at most 260 pixels tall, scrolling past that.
@@ -80,6 +83,9 @@ pub(in crate::launcher) struct FieldList {
     /// is each list's own rule. The model field leaves it unused and keeps its highlight by the row's model option
     /// instead, since its rows change under a still highlight when the catalog answers.
     pub(in crate::launcher) highlighted: Option<usize>,
+    /// Whether the user closed the list last opened with Escape. Where focus is can't tell that from a press outside,
+    /// since many presses leave focus in the field. Shared with that list's dismissal hook, and replaced at each open.
+    escaped: Rc<Cell<bool>>,
 }
 
 impl FieldList {
@@ -142,8 +148,13 @@ impl FieldList {
         let rows = cx.new(|cx| ListRows::new(launcher, id, draw, cx));
         let container = cx.focus_handle();
         let mark = Mark::take(cx);
+        let escaped = Rc::new(Cell::new(false));
+        self.escaped = escaped.clone();
         self.layer = layers::open_popover(
-            Popover::floating(rows, container, anchor),
+            Popover::floating(rows, container, anchor).on_dismiss(Rc::new(move |_, _| {
+                escaped.set(true);
+                Dismissal::Close
+            })),
             &mark,
             window,
             cx,
@@ -171,6 +182,12 @@ impl FieldList {
         self.layer = None;
         self.highlighted = None;
         true
+    }
+
+    /// Whether Escape closed the list last opened, for a field where Escape means more than closing the list. Ask it
+    /// once [`FieldList::follow`] says the list went.
+    pub(super) fn escaped(&self) -> bool {
+        self.escaped.get()
     }
 
     /// The open list's layer, for tests that close it the way the layer manager does on its own.

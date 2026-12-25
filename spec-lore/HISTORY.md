@@ -48,6 +48,12 @@ where a later entry describes one of those decisions at more length, it repeats 
   and a launch on such a sandbox stays refused. Farhelm may use the saved Tensorlake API key to check its status while
   it is listed. The maintainer accepted that a sandbox suspended later in the same app run, after a setup that failed
   for another reason, is not noticed by itself.
+- 2026-12-24 (R-BFTM7, R-Y78T9, R-QR5S8, R-0S9JG): the maintainer decided that what the user typed or chose last always
+  wins, so a model typed in the launcher is used when they leave the field or press Launch. Before, only Enter applied
+  it, and leaving the field put the older model back without a word. Applying the text, rather than only refusing the
+  launch until the user confirms it, was the plan's choice between the two the outcome allows. R-QR5S8 and R-0S9JG were
+  reworded to match; the maintainer was not asked about them separately. Source: triage outcome
+  `typed-model-dropped-by-launch-press.md`, plan `launch-answers-tell-the-truth`.
 - 2026-12-24 (R-VB8K5): the maintainer decided that Save as template starts with Permissions checked for the Clone of an
   agent session, because that session's level counts as the user's choice. The alternative was to check it only after a
   change in the form. A launch that recorded no level chooses none. Source: planning question `clone-permissions-ticked`

@@ -68,11 +68,35 @@ fn answer_read(helm: &mut FakeHelm, command: &FakeCommand) {
 
 /// Press Launch on the open Replace with and return the one Replace it sent, checking that it sent exactly one and hid.
 fn pressed(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> FakeCommand {
+    pressed_by(helm, cx, |cx| test_support::click(cx, "launcher-launch"))
+}
+
+/// [`pressed`], with a frame presented while the button is down, as in any click a person holds for a moment. The
+/// press itself can change what Launch offers (it settles a typed model), and Replace with launches only what a
+/// presented frame showed.
+fn pressed_across_a_frame(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> FakeCommand {
+    pressed_by(helm, cx, |cx| {
+        test_support::show_next_frame(cx);
+        let at = test_support::bounds(cx, "launcher-launch").center();
+        cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+        cx.simulate_mouse_down(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+        test_support::show_next_frame(cx);
+        cx.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+        test_support::check(cx);
+    })
+}
+
+/// The one Replace that `press` sent.
+fn pressed_by(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    press: impl FnOnce(&mut VisualTestContext),
+) -> FakeCommand {
     assert!(
         replaces(helm, cx).is_empty(),
         "the premise: nothing sent yet"
     );
-    test_support::click(cx, "launcher-launch");
+    press(cx);
     let sent = replaces(helm, cx);
     let [replace] = &sent[..] else {
         panic!(
@@ -556,6 +580,64 @@ pub(super) fn tab_to_chip(cx: &mut VisualTestContext, id: &str) {
         keys(cx, "tab");
     }
     assert_eq!(focused_id(cx).as_deref(), Some(id));
+}
+
+/// Replace with ends the old session, so replacing it on a model the user had already typed over would cost them both
+/// (R-BFTM7). Specified, for a, stored on Codex's gpt-5: `my-model` typed, the click sends one Replace with
+/// `my-model`, straight from the field or after Tab; Claude's `sonnet` typed under Codex and clicked away sends nothing
+/// and asks for a model, and the first click after choosing Claude sends `sonnet`.
+#[gpui::test]
+fn replace_with_uses_the_model_typed_in_the_field(cx: &mut TestAppContext) {
+    for (typed, tab_first, agent) in [
+        ("my-model", false, None),
+        ("my-model", true, None),
+        ("sonnet", true, Some("launcher-harness-Claude")),
+    ] {
+        let mut window = cx.new_app();
+        let (mut helm, cx) = window_with(&mut window, Some("a"));
+        assert!(replace_with(cx, "a"));
+        answer_catalog(&mut helm, cx, Some(super::view_tests::model_catalog()));
+        click_in_body(cx, "launcher-model");
+        cx.simulate_input(typed);
+        settle(cx);
+        if tab_first {
+            keys(cx, "tab");
+        }
+        if let Some(agent) = agent {
+            test_support::click(cx, "launcher-launch");
+            assert!(replaces(&mut helm, cx).is_empty(), "Codex has no {typed}");
+            assert_eq!(
+                shown_refusal(cx).as_deref(),
+                Some("Not launched. Choose a model before launching")
+            );
+            test_support::click(cx, agent);
+        }
+        if tab_first {
+            assert_eq!(draft(cx).agent.model.as_deref(), Some(typed));
+        }
+        let body = pressed_across_a_frame(&mut helm, cx)
+            .body
+            .expect("a Replace has a body");
+        assert_eq!(body["with"]["launch"]["model"], json!(typed), "{body}");
+    }
+}
+
+/// A click over before any frame could show the model it applied may not replace a session, and least of all on the
+/// model the user had typed over. Specified, for a, stored on Codex's gpt-5: `my-model` typed and Launch clicked with
+/// no frame between press and release sends nothing; the next click sends one Replace with `my-model`.
+#[gpui::test]
+fn a_click_too_quick_to_show_the_typed_model_replaces_nothing(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    assert!(replace_with(cx, "a"));
+    answer_catalog(&mut helm, cx, Some(super::view_tests::model_catalog()));
+    click_in_body(cx, "launcher-model");
+    cx.simulate_input("my-model");
+    settle(cx);
+    test_support::click(cx, "launcher-launch");
+    assert!(replaces(&mut helm, cx).is_empty());
+    assert_eq!(draft(cx).agent.model.as_deref(), Some("my-model"));
+    let body = pressed(&mut helm, cx).body.expect("a Replace has a body");
+    assert_eq!(body["with"]["launch"]["model"], json!("my-model"), "{body}");
 }
 
 /// Enter on a harness chip supplies the missing choice itself. Waiting for another press here would

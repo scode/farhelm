@@ -286,6 +286,7 @@ fn apply_in_launcher(
             switched_agent: applied.switched_agent,
             escalation: applied.escalation,
             folder_set: applied.folder_set,
+            model_set: applied.model_set,
         })
         .map_err(|refusal| sentence(LAUNCHER_REFUSAL, &[Part::Host(refusal)]))
 }
@@ -350,6 +351,7 @@ pub fn pick_from_switcher(name: &str, window: &mut Window, cx: &mut App) {
                         switched_agent: applied.switched_agent,
                         escalation: applied.escalation,
                         folder_set: applied.folder_set,
+                        model_set: applied.model_set,
                     })
                     .map_err(|refusal| sentence(PAGE_REFUSAL, &[Part::Host(refusal)]))
             },
@@ -450,9 +452,9 @@ fn on_the_page(
 // ---- The open launcher -----------------------------------------------------------------------------------------------
 
 /// The launcher's half of [`dispatch`]: `references` applied to the open `launcher`'s draft as one batch, or refused
-/// there with the launcher's words, changing nothing (R-Y78T9: "presses apply in order", and "A refusal changes nothing
-/// from that press and does not discard a later press"). The references are resolved at the press; the templates are
-/// checked against the catalog the launcher has read, once it has, and the store as it is then.
+/// there with the launcher's words, applying none of them (R-Y78T9). Model text typed before the press is applied either
+/// way ([`Launcher::apply_batch`]). The references are resolved at the press; the templates are checked against the
+/// catalog the launcher has read, once it has, and the store as it is then.
 fn in_launcher(
     launcher: &Entity<Launcher>,
     references: &[Reference],

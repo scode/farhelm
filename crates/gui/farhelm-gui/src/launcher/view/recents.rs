@@ -123,6 +123,7 @@ impl Launcher {
         }
         self.search_box.source = Some(SetupSource::recent(entry, self.chosen_host(cx)));
         self.notice = None;
+        self.drop_typed_model(window, cx);
         self.sync_fields(window, cx);
         self.changed(cx);
         Ok(())

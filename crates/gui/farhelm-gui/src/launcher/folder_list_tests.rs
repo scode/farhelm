@@ -245,6 +245,7 @@ fn a_template_batch_cannot_turn_folder_enter_into_a_different_action(cx: &mut Te
                         switched_agent: false,
                         escalation: None,
                         folder_set: true,
+                        model_set: false,
                     })
                 },
                 window,

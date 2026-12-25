@@ -113,6 +113,8 @@ mod search_tests;
 #[cfg(test)]
 mod search_view_tests;
 #[cfg(test)]
+mod typed_model_tests;
+#[cfg(test)]
 pub(crate) mod view_tests;
 #[cfg(test)]
 pub(crate) mod wake_tests;
