@@ -9,7 +9,7 @@ use farhelm_proto::ui_channel::{Collection, CollectionChanges, CollectionState, 
 use gpui::{App, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
-use super::tests::{destination, open_dialog, open_rail_with, type_text};
+use super::tests::{destination, dialog_key, open_dialog, open_rail_with, type_text, work};
 use crate::hosts::tests::start_work;
 use crate::operations::{OpKey, Work};
 use crate::test_support::{
@@ -1469,6 +1469,27 @@ fn only_the_tensorlake_setting_sends_the_plan_without_asking(cx: &mut TestAppCon
     let (_, body) = one_command(&mut helm, Method::Post, "/api/hosts/provision");
     assert_eq!(body, json!({ "probe_id": "probe-1", "consent": "skipped" }));
     assert!(!any_open(cx), "Add host closed and no question opened");
+}
+
+/// Why this matters: with "Create Tensorlake sandboxes without asking" on, the plan alone creates a sandbox that bills,
+/// so a plan that arrives after the user closed Add host must create nothing (R-HRGRZ, R-7QNC4).
+/// [`only_the_tensorlake_setting_sends_the_plan_without_asking`] shows the same plan being sent while the form is open.
+///
+/// Specified: with the setting on, Escape closes the form while Continue's check is out; the plan then opens nothing,
+/// sends nothing and frees the check's key.
+#[gpui::test]
+fn a_plan_after_the_form_closed_creates_nothing_with_the_setting_on(cx: &mut TestAppContext) {
+    let (mut helm, cx) = filled_form(cx, true, Vec::new());
+    let key = dialog_key(cx);
+    let (probe, _) = continue_to_probe(cx, &mut helm);
+    assert_eq!(work(&key, cx), Some(Work::Probe), "the premise");
+    keys(cx, "escape");
+    assert!(!any_open(cx), "Add host closed");
+    helm.reply(probe, 200, Some(plan("probe-1")));
+    settle(cx);
+    assert!(!any_open(cx), "the plan opened nothing");
+    assert_eq!(helm.commands(), [], "and created nothing");
+    assert_eq!(work(&key, cx), None, "the key is free");
 }
 
 /// The account read when the form opened can be stale. When the probe no longer

@@ -149,7 +149,8 @@ Beyond R-7QNC4, the confirmation is bound to the Continue's mark: closing it ret
 close, and an automatic submission consumes only the opening it just created.
 
 enforced_by: test:add/tensorlake_tests.rs::cancel_and_escape_on_the_question_create_nothing,
-test:add/tensorlake_tests.rs::a_plan_after_the_user_moved_on_opens_no_question, review
+test:add/tensorlake_tests.rs::a_plan_after_the_user_moved_on_opens_no_question,
+test:add/tensorlake_tests.rs::a_plan_after_the_form_closed_creates_nothing_with_the_setting_on, review
 
 ### R-A4B89: Focus moves to Cancel once
 

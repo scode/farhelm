@@ -1660,12 +1660,13 @@ fn saves_on_the_host_wait_for_each_other_without_locking_the_folder(cx: &mut Tes
 /// hosts need an approval, would claim a protection the host does not have (R-4WE27).
 ///
 /// Specified: with every permission off, the help reads that Farhelm asks before each YOLO launch, that agents must ask
-/// before managing sessions on this host, and that Run farhelm commands without asking would cover it. With YOLO and
-/// commands pushed on, it reads that YOLO sessions start without asking and no longer that Farhelm asks. The
-/// own-sessions help then says that agents can already manage sessions on any host and that this setting takes effect
-/// if that is turned off, and nothing about asking or approvals for sessions, whichever way the switch stands. With own
-/// sessions alone pushed on, it reads that agents act on this same host without asking and that other hosts still need
-/// an approval.
+/// before managing sessions on this host, that Run farhelm commands without asking would cover it, and that agents must
+/// ask for commands. With YOLO and commands pushed on, it reads that YOLO sessions start without asking and no longer
+/// that Farhelm asks, and that agents manage sessions on any host. The own-sessions help then says that agents can
+/// already manage sessions on any host and that this setting takes effect if that is turned off, and nothing about
+/// asking or approvals for sessions, whichever way the switch stands. With own sessions pushed on and commands off, it
+/// reads that agents act on this same host without asking and that other hosts still need an approval, and the commands
+/// help points at the own-sessions setting for this host.
 #[gpui::test]
 fn each_permissions_help_follows_its_switch(cx: &mut TestAppContext) {
     const ASKS: &str = "Farhelm asks you to confirm each YOLO launch on this host.";
@@ -1680,7 +1681,8 @@ fn each_permissions_help_follows_its_switch(cx: &mut TestAppContext) {
         "still need your approval",
         "(Already covered",
     ];
-    // Words only that state's help reads, short of each help's whole text.
+    const ANY_HOST: &str = "can manage sessions on any host and edit or delete launch templates";
+    // Words that only one switch's help reads, in the states listed, short of each help's whole text.
     let states: [(Stores, &[&str]); 4] = [
         (
             |_| {},
@@ -1688,6 +1690,7 @@ fn each_permissions_help_follows_its_switch(cx: &mut TestAppContext) {
                 ASKS,
                 "must ask before managing sessions on this same host",
                 "(Already covered when \"Run farhelm commands without asking\" is on.)",
+                "must ask before managing sessions or launch templates",
             ],
         ),
         (
@@ -1695,7 +1698,11 @@ fn each_permissions_help_follows_its_switch(cx: &mut TestAppContext) {
                 host.yolo_without_asking = true;
                 host.commands_without_asking = true;
             },
-            &["YOLO sessions on this host start without asking.", COVERED],
+            &[
+                "YOLO sessions on this host start without asking.",
+                COVERED,
+                ANY_HOST,
+            ],
         ),
         (
             |host| {
@@ -1703,7 +1710,7 @@ fn each_permissions_help_follows_its_switch(cx: &mut TestAppContext) {
                 host.commands_without_asking = true;
                 host.own_sessions_without_asking = true;
             },
-            &[COVERED],
+            &[COVERED, ANY_HOST],
         ),
         (
             |host| {
@@ -1714,6 +1721,7 @@ fn each_permissions_help_follows_its_switch(cx: &mut TestAppContext) {
                 "can manage sessions on this same host without asking. Other hosts, launch templates, and host \
                  changes still need your approval.",
                 "(Already covered when \"Run farhelm commands without asking\" is on.)",
+                "can manage sessions on this same host under",
             ],
         ),
     ];

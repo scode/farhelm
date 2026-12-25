@@ -3045,24 +3045,6 @@
   included. The rule states the behavior.
 - Execution: planned in `plans/queue/host-setup-questions-hold.md`
 
-## commands-permission-help-untested.md
-
-- Outcome: `fix code`
-- Assessment: The host permission that lets agents run Farhelm commands without asking has explanations for its on and
-  off states. If a change swapped them, someone could be told that agents must ask when they need not, and no test would
-  notice. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. hosts/settings/tests.rs about
-  :1532 `each_permissions_help_follows_its_switch` asserts only the YOLO and own-sessions words.
-  hosts/settings.rs:650-665 has three texts for the commands permission; a grep for their words across crates and
-  scripts finds no assertion. The state with own-sessions on and commands off is never pushed in that test. Bucket:
-  `other`. `other` is right: the shipped texts are correct today.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Extend the existing test to assert all three texts, pushing the missing state. About 20 lines,
-  tests included.
-- Execution: planned in `plans/queue/tests-gui-hosts-and-settings.md`
-
 ## always-update-rule-describes-missing-save.md
 
 - Outcome: `fix spec`
@@ -3099,57 +3081,6 @@
 - Completion criteria: Add a sentence such as "Press Add again to take it over." in this case, with a test. About 35
   lines, tests included.
 - Execution: planned in `plans/queue/host-setup-questions-hold.md`
-
-## cancelled-add-host-install-untested.md
-
-- Outcome: `fix code`
-- Assessment: With "install without asking" on, closing the dialog while the machine is still being checked must install
-  nothing there. No test covers that, so a future change could install software after the user had cancelled. Confirmed.
-  Checked on main (`230cbcdb1`) by reading the code, not reproduced. crates/gui/farhelm-gui/src/hosts/add.rs around
-  :1311-1318 submits the plan with no check of its own that the dialog is still open. The closing test in
-  add/tests.rs:868 runs with asking on and never asserts that no command was sent; the without-asking tests in
-  setup/tests.rs keep the dialog open. The rule is R-KTTYS. I did not establish that the shipped code installs after a
-  cancel. Not verified: Not run. Bucket: `other`.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Add a test of the same shape as the one for cancelled-sandbox-creation-untested.md: close during
-  the check, let the reply arrive, assert that nothing is sent. About 35 lines, tests included.
-- Execution: planned in `plans/queue/tests-gui-hosts-and-settings.md`
-
-## closed-add-host-probe-test-reads-early.md
-
-- Outcome: `fix code`
-- Assessment: A test should show that a machine check carries on properly after Add host is closed. It looks before the
-  dialog closes, so it would not notice if closing broke the check. Confirmed. Checked on main (`230cbcdb1`) by reading
-  the code, not reproduced. crates/gui/farhelm-gui/src/hosts/add/tests.rs:830-862 reads `in_flight` before the close, so
-  the assertion says nothing about the state afterwards. Not verified: Not run. Bucket: `other`.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Take the request's key before closing, and read the store after closing. About 8 lines, tests
-  included.
-- Execution: planned in `plans/queue/tests-gui-hosts-and-settings.md`
-
-## cancelled-sandbox-creation-untested.md
-
-- Outcome: `fix code`
-- Assessment: With "create without asking" on, closing the dialog while the sandbox is still being checked must create
-  nothing. No test covers that, so a future change could create a paid sandbox the user had cancelled. Confirmed.
-  Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs: the without-asking tests (around :1269, 1433, 1457, 1470)
-  all keep the dialog open, and `cancel_and_escape_on_the_question_create_nothing` (:1524) has asking on. The path that
-  would submit is add/tensorlake.rs:479-483. The rule is R-HRGRZ. I found no fault in the shipped code. Not verified:
-  Not run. Bucket: `other`.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Add a test: Continue, close with Escape or Cancel, let the plan arrive, and assert that nothing
-  is sent. About 35 lines, tests included.
-- Execution: planned in `plans/queue/tests-gui-hosts-and-settings.md`
 
 ## setup-question-outlives-removed-host.md
 

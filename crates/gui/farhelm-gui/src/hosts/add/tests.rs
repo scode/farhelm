@@ -156,22 +156,24 @@ pub(crate) fn alias(cx: &mut VisualTestContext) -> String {
 }
 
 /// The open dialog's host-add key, which its probe runs under and its setup continues under.
-pub(crate) fn dialog_key(cx: &mut VisualTestContext) -> crate::operations::OpKey {
+pub(crate) fn dialog_key(cx: &mut VisualTestContext) -> OpKey {
     cx.update(|_, cx| {
         let dialog = layers::last_opened::<AddHostDialog>(cx).expect("a dialog is open");
         dialog.read(cx).key.clone()
     })
 }
 
-/// The work in flight on the open dialog's key.
-pub(crate) fn probe_work(cx: &mut VisualTestContext) -> Option<Work> {
-    cx.update(|_, cx| {
-        let key = layers::last_opened::<AddHostDialog>(cx)?
-            .read(cx)
-            .key
-            .clone();
-        session::current_operations(cx)?.read(cx).in_flight(&key)
-    })
+/// The work in flight on `key`. A test that closes the dialog takes [`dialog_key`] first and reads the work through
+/// this, since [`probe_work`] finds the key through the open dialog.
+pub(crate) fn work(key: &OpKey, cx: &mut VisualTestContext) -> Option<Work> {
+    cx.update(|_, cx| session::current_operations(cx)?.read(cx).in_flight(key))
+}
+
+/// The work in flight on the open dialog's key. It panics once the dialog has closed, so that a missing dialog never
+/// reads as a free key.
+fn probe_work(cx: &mut VisualTestContext) -> Option<Work> {
+    let key = dialog_key(cx);
+    work(&key, cx)
 }
 
 /// Whether the open dialog's alias field holds focus.
@@ -442,6 +444,7 @@ fn closing_add_before_the_first_question_cancels_its_attempt(cx: &mut TestAppCon
         type_text(cx, "dev@newbox");
         click(cx, "add-host-submit");
         let (probe, _) = one_probe(&mut helm);
+        let key = dialog_key(cx);
         let reply = Some(json!({"attempt": "silent-check"}));
         if reply_before_close {
             helm.reply(probe, 202, reply.clone());
@@ -475,7 +478,7 @@ fn closing_add_before_the_first_question_cancels_its_attempt(cx: &mut TestAppCon
         );
         helm.reply(commands[0].id, 204, None);
         settle(cx);
-        assert_eq!(probe_work(cx), None);
+        assert_eq!(work(&key, cx), None);
     }
 }
 
@@ -722,6 +725,7 @@ fn a_discovered_host_closes_the_dialog(cx: &mut TestAppContext) {
     type_text(cx, "dev@newbox");
     click(cx, "add-host-submit");
     let (id, _) = one_probe(&mut helm);
+    let key = dialog_key(cx);
     helm.reply(
         id,
         200,
@@ -733,7 +737,7 @@ fn a_discovered_host_closes_the_dialog(cx: &mut TestAppContext) {
         !focused(cx, &add) && focused_id(cx) == before,
         "focus went back where it was before the click, not to Add host, which the click never focused"
     );
-    assert_eq!(probe_work(cx), None, "the key is free");
+    assert_eq!(work(&key, cx), None, "the key is free");
 }
 
 /// Every answer short of a registered host leaves the user something to correct or to try again, so it shows in the
@@ -835,7 +839,8 @@ fn escape_and_cancel_close_the_dialog_while_a_probe_is_out(cx: &mut TestAppConte
         type_text(cx, "dev@newbox");
         click(cx, "add-host-submit");
         let (id, _) = one_probe(&mut helm);
-        let in_flight = probe_work(cx);
+        let key = dialog_key(cx);
+        assert_eq!(work(&key, cx), Some(Work::Probe), "{close}: the premise");
         if close == "escape" {
             keys(cx, "escape");
         } else {
@@ -844,9 +849,9 @@ fn escape_and_cancel_close_the_dialog_while_a_probe_is_out(cx: &mut TestAppConte
         assert!(!any_open(cx), "{close} closed the dialog");
         assert!(focused(cx, &add), "{close}: focus went back to Add host");
         assert_eq!(
-            in_flight,
+            work(&key, cx),
             Some(Work::Probe),
-            "{close}: the premise: the probe was out"
+            "{close}: the probe goes on without the dialog"
         );
 
         helm.reply(

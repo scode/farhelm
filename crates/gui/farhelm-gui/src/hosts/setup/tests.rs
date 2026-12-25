@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use crate::focus;
 use crate::hosts::add::tests::{
     alias, alias_focused, destination, dialog_key, error_line, one_probe, open_dialog,
-    open_rail_with, type_text,
+    open_rail_with, type_text, work,
 };
 use crate::hosts::tests::{nothing_in_flight, start_work};
 use crate::operations::{OpKey, Work};
@@ -100,11 +100,6 @@ fn probe_a_plan(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> OpKey {
     helm.reply(id, 200, Some(plan_reply()));
     settle(cx);
     key
-}
-
-/// The work in flight on `key`.
-fn work(key: &OpKey, cx: &mut VisualTestContext) -> Option<Work> {
-    cx.update(|_, cx| session::current_operations(cx)?.read(cx).in_flight(key))
 }
 
 /// Every line of text the window painted, joined with single spaces.
@@ -576,6 +571,34 @@ fn with_the_preference_on_a_plan_is_submitted_without_asking(cx: &mut TestAppCon
     let (_, body) = one_command(&mut helm, Method::Post, "/api/hosts/provision");
     assert_eq!(body, json!({ "probe_id": "p-1" }));
     assert_eq!(work(&key, cx), Some(Work::Setup));
+}
+
+/// Why this matters: with "Set up new hosts without asking" on, the plan alone starts an install, so a plan that arrives
+/// after the user closed Add host must start nothing on that machine (R-KTTYS, R-YPTV5).
+/// [`with_the_preference_on_a_plan_is_submitted_without_asking`] shows the same plan being sent while the dialog is open.
+///
+/// Specified: with the preference on, Escape closes Add host while its check is out; the plan then opens nothing, sends
+/// nothing and frees the check's key.
+#[gpui::test]
+fn a_plan_after_add_host_closed_sets_up_nothing_with_the_preference_on(cx: &mut TestAppContext) {
+    let (mut helm, cx, _add) = open_rail_with(cx, vec![preferences(true)]);
+    open_dialog(cx);
+    type_text(cx, "dev@newbox");
+    let key = dialog_key(cx);
+    click(cx, "add-host-submit");
+    let (probe, _) = one_probe(&mut helm);
+    assert!(
+        !cx.update(|_, cx| super::asks_first(cx)),
+        "the premise: setup does not ask"
+    );
+    assert_eq!(work(&key, cx), Some(Work::Probe), "the premise");
+    keys(cx, "escape");
+    assert!(!any_open(cx), "Add host closed");
+    helm.reply(probe, 200, Some(plan_reply()));
+    settle(cx);
+    assert!(!any_open(cx), "the plan opened nothing");
+    assert_eq!(helm.commands(), [], "and set up nothing");
+    assert_eq!(work(&key, cx), None, "the key is free");
 }
 
 // ---- A refused setup -----------------------------------------------------------------------------------------------
