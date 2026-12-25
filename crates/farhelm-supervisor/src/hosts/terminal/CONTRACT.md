@@ -86,8 +86,8 @@ socket directories, client tags, discovery and `stop-terminal-hosts` live in the
 - R-JDZK3: Status reads a host as: running child = live, processed exit record = exit with its code, ended host = gone,
   unreadable host = unattributed.
 - R-NNGTQ: An unreadable host records nothing durable and leaves an unsettled session unknown, refusing Stop, Restart,
-  prompts, and guarded Delete; foreign or unreadable agent-host tags refuse every Delete before teardown (no-tabs Delete
-  exception in detail).
+  prompts, and guarded Delete; foreign or unreadable agent-host tags refuse every Delete before teardown (exceptions for
+  a no-tabs Delete and for a covered tab in detail).
 - R-ZF624: The ticker samples a host's screen and title only after the runtime has caught up with the host's journal;
   the shared notifier wakes the reap pass so exits are recorded promptly.
 - R-KQHJK: Stop, Restart, Delete and the rollback of a create or a Restart whose host started take their kill root from
@@ -296,7 +296,9 @@ test:crates/farhelm/tests/e2e/host_terminals.rs::a_host_agents_exit_is_recorded_
 
 While a session's host cannot be read (unattributed), nothing durable is recorded, not even a launch sentinel. An
 unsettled session is listed as unknown. Stop, Restart, prompt delivery and guarded Delete refuse, including when the
-host becomes unreadable between checking liveness and taking the kill root.
+host becomes unreadable between checking liveness and taking the kill root. Exception: a guarded Delete whose warning
+covered all tabs ends an unreadable tab host if its handle still holds the process adopted earlier, at both points
+(R-9BG71).
 
 An unconditional Delete may end an unreadable terminal host, or a recorded agent host that does not answer usefully,
 under R-JTD92. A direct agent host with a foreign or unreadable tag stays untouched. Every Delete refuses before
@@ -326,6 +328,7 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::no_tabs
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_ended_agent_guard_refuses_a_host_lost_before_taking_its_root,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_refuses_a_tab_that_becomes_unreadable_between_its_checks,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::guarded_delete_refuses_a_tab_lost_before_taking_its_root,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_covered_delete_goes_on_over_a_tab_that_stopped_answering,
 test:crates/farhelm/tests/e2e/host_terminals.rs::delete_ends_the_adopted_host_and_never_one_that_replaced_it,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_after_a_failed_readoption_ends_the_adopted_host_and_no_replacement,
 test:crates/farhelm/tests/e2e/host_terminals.rs::a_delete_showing_no_tabs_ends_a_hung_host_after_a_failed_reconnect

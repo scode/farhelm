@@ -137,8 +137,10 @@ test:crates/farhelm/tests/e2e/host_restarts.rs::an_unreadable_host_is_left_alone
 Tab hosts are found again beside the agent reload, whatever the session's agent runs in. Each tab record of a session
 the store holds names a socket, and a live host there whose tag names that session and tab is adopted as recovered into
 the session's cell. A host there that may run and cannot be used, a tag naming anything else, or a record that cannot be
-read leaves the placeholder; the session's Delete ends it. A socket the scan found nothing at leaves no tab, but only
-once its record is settled; a host that comes up then is adopted, and a start that cannot be settled leaves a
+read leaves the placeholder. The session's Delete settles it from its record
+(`crates/farhelm-supervisor/src/service/sweep/CONTRACT.md`: R-JTD92 for a host that does not answer usefully, R-EEMBV
+for another terminal's host, R-M9NRD for an unreadable record). A socket the scan found nothing at leaves no tab, but
+only once its record is settled; a host that comes up then is adopted, and a start that cannot be settled leaves a
 placeholder (R-NCAFY).
 
 enforced_by:

@@ -964,33 +964,6 @@
   own and does not apply inside the plan named below.
 - Execution: planned in `plans/queue/keep-typed-messages.md`
 
-## trailing-hung-shell-tab-blocks-close-and-delete.md
-
-- Outcome: `fix spec+code`
-- Assessment: A session's agent has ended and one of its shell tabs stops responding. Closing the tab tells you to
-  delete the session instead, but Delete refuses because of that same tab. Restarting first gets you out, yet nothing
-  says so, and a session that cannot restart is stuck. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
-  reproduced. crates/farhelm-supervisor/src/service/core/host_tabs.rs:1012-1022 refuses the close with "deleting the
-  session ends it". Delete refuses near service/core.rs:15117 when a tab host cannot be read, before it considers that
-  the warning already covered the tabs; the second refusal point is sweep_roots (service/session_hosts.rs:853-869, with
-  untold at 996-1032). The app's guard for an ended agent with tabs comes from
-  crates/farhelm-proto/src/lib.rs:3525-3533. A failed-launch session already accepts unreadable tabs its warning covered
-  (core.rs:15017-15040). The tests near crates/farhelm/tests/e2e/host_tabs.rs:1109 and 1234 use other guards, never the
-  app's. The rules conflict: R-9BG71 ("A warning that explicitly covers all tabs still covers them") and R-06A3M against
-  R-NNGTQ ("An unreadable tab ... still refuses"). Not verified: Not run; how often a tab's host hangs without ending is
-  unknown. Bucket: `high`. `high` is right: a dead end with a workaround nobody mentions, and nothing is lost.
-- Decision: One question settled 29 findings: "Should one slow, failed or oversized thing be kept from breaking or
-  blocking everything around it?" The maintainer chose "Fix all" on 2026-12-24: Farhelm retries a failed check before
-  giving up, does slow work without holding up other actions, and refuses an oversized request instead of dropping the
-  connection. Whatever it does to be faster falls back to the slower way when it fails. For this finding that means
-  `fix spec+code`. Rules to change: R-9BG71, R-NNGTQ, R-JTD92, R-FECXS.
-- Completion criteria: Let a Delete whose warning covered the tabs end an unresponsive tab, at both refusal points. The
-  alternative is to keep refusing, list the state in the rules, and have the messages point to Restart. About 100 lines,
-  tests included. The rule states the behavior. Follow the council decision of 2026-12-23, which the maintainer agreed
-  with: a confirmed Delete ends the hung tab without a second question, and still refuses when the question didn't
-  mention the tab, when the agent runs again, or when Farhelm lost track of the process.
-- Execution: planned in `plans/queue/deletes-finish-or-say-why.md`
-
 ## hung-checkout-mount-blocks-host-startup.md
 
 - Outcome: `fix spec`

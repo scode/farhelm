@@ -950,6 +950,54 @@ async fn remove_tab_record(record: &Path) {
 
 // ---- Closing ---------------------------------------------------------------------
 
+/// What a refused close adds about getting rid of a tab whose host cannot be
+/// read: which Delete ends it, or nothing when none is known to.
+///
+/// A tab whose handle still holds the process its runtime adopted goes with
+/// any Delete whose warning covered the tabs (R-9BG71). Without that process,
+/// as for a startup placeholder, it depends on what the host does when a
+/// Delete asks it. One that answers and only has a screen this build can't
+/// restore is identified and ended by any such Delete too. Over one that does
+/// not answer, every Delete the app offers once the agent has ended refuses
+/// (R-1P2ZG), so the advice names the Delete that does work, one while the
+/// agent runs, which ends the process serving the socket (R-JTD92). Stop puts
+/// this text in its notice too, right after it ended the agent, which is why
+/// the advice says to restart it.
+///
+/// Any of these Deletes needs the process to be known and refuses over another
+/// terminal's host, a record it cannot read or a child it cannot pin
+/// (R-EEMBV, R-M9NRD). It would be wrong to send the user there for a reason
+/// that may be one of those, so such a reason gets no advice.
+fn unreadable_tab_way_out(
+    host: &HostTerminal,
+    reason: &Unavailability,
+    peer_known: bool,
+) -> &'static str {
+    const ANY_DELETE: &str = "; deleting the session ends it";
+    if host.adopted_process().is_some() {
+        return ANY_DELETE;
+    }
+    if !peer_known {
+        return "";
+    }
+    match reason {
+        Unavailability::Unidentified(_)
+        | Unavailability::NotScanned(_)
+        | Unavailability::ChildUnpinned { .. } => "",
+        Unavailability::Snapshot(_) => ANY_DELETE,
+        Unavailability::Connect(_)
+        | Unavailability::Busy
+        | Unavailability::Request(_)
+        | Unavailability::Unstable
+        | Unavailability::Replaced
+        | Unavailability::ShutdownUnconfirmed
+        | Unavailability::EmulatorLost => {
+            "; to end it, delete the session while it is running (restart it first if it has \
+             ended)"
+        }
+    }
+}
+
 impl Supervisor {
     /// Close the host tab `tab_id` of `entry`'s session, whose runtime
     /// `resolve_terminal_for_close` found as `host`, under the lifecycle
@@ -1009,15 +1057,16 @@ impl Supervisor {
         // end can read as anything; that close is what is being finished. So
         // can a tab whose shell had already exited when the reap's close of it
         // failed at its first sweep: what its shell did is known.
-        if let Liveness::Unavailable { reason, .. } = tab.host.liveness()
+        if let Liveness::Unavailable { reason, peer } = tab.host.liveness()
             && !tab.end_failed
         {
             return Err(RequestError::new(
                 ErrorKind::Conflict,
                 format!(
                     "terminal tab {}'s terminal host cannot be read ({reason}), so it is left as \
-                     it is; deleting the session ends it",
-                    truncate_for_error(tab_id)
+                     it is{}",
+                    truncate_for_error(tab_id),
+                    unreadable_tab_way_out(&tab.host, &reason, peer.is_some())
                 ),
             ));
         }
@@ -1839,6 +1888,62 @@ mod tests {
                 Unavailability::Busy,
                 None,
             )
+        }
+    }
+
+    /// Why: a refused close is all the user sees of a hung tab, and once the
+    /// agent has ended every Delete the app offers refuses over a tab this
+    /// supervisor never reached (R-1P2ZG). Advice to "delete the session"
+    /// sent them into a second refusal, and for a host that is someone
+    /// else's no Delete works at all (R-EEMBV).
+    ///
+    /// Specified: a tab whose handle holds its adopted process is ended by
+    /// any Delete. For one without, a startup placeholder or a runtime whose
+    /// process was never named, the advice names a Delete while the agent
+    /// runs when the host merely did not answer and its process is known, any
+    /// Delete when the host answered with a screen that can't be restored,
+    /// and nothing when the process is unknown or the reason does not say
+    /// whose host it is.
+    #[farhelm_testtrace::test]
+    async fn a_refused_close_advises_only_a_delete_that_would_end_the_tab() {
+        let socket = Path::new("/nonexistent/hosts/abcdefgh");
+        let this = crate::hosts::HostProcess::current(std::process::id()).expect("this process");
+        let held = HostTerminal::gone_for_test(this).unavailable_again(Unavailability::Busy, None);
+        assert_eq!(
+            unreadable_tab_way_out(&held, &Unavailability::Busy, false),
+            "; deleting the session ends it"
+        );
+
+        let never_adopted = HostTerminal::unavailable(socket, Unavailability::Busy, Some(this));
+        let advice =
+            |reason, peer_known| unreadable_tab_way_out(&never_adopted, &reason, peer_known);
+        let while_it_runs = "; to end it, delete the session while it is running (restart it \
+                             first if it has ended)";
+        assert_eq!(advice(Unavailability::Busy, true), while_it_runs);
+        assert_eq!(advice(Unavailability::Busy, false), "");
+        let unread_screen = || {
+            Unavailability::Snapshot(farhelm_terminal_emulator::SnapshotError::UnknownVersion(9))
+        };
+        assert_eq!(
+            advice(unread_screen(), true),
+            "; deleting the session ends it"
+        );
+        assert_eq!(advice(unread_screen(), false), "");
+        let never_named = HostTerminal::unnamed_for_test(Unavailability::Busy);
+        assert!(
+            !never_named.is_startup_placeholder() && never_named.adopted_process().is_none(),
+            "premise: a runtime that adopted its host without learning its process"
+        );
+        assert_eq!(
+            unreadable_tab_way_out(&never_named, &Unavailability::Busy, true),
+            while_it_runs
+        );
+        for reason in [
+            Unavailability::Unidentified("tagged for another terminal".into()),
+            Unavailability::NotScanned("no scan".into()),
+            Unavailability::ChildUnpinned { pid: 2 },
+        ] {
+            assert_eq!(advice(reason.clone(), true), "", "{reason:?}");
         }
     }
 

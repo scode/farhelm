@@ -424,10 +424,15 @@ async fn check_tab_becoming_unreadable(guard: farhelm_proto::DeleteGuard) {
     assert!(settled.is_none(), "a refusal must not authorize teardown");
 }
 
-/// Even with permission to close tabs, a guarded Delete must refuse if
-/// a held tab becomes unreadable before teardown takes its kill root.
-/// The shell still has the PID and start time recorded at adoption, so
-/// checking the process alone would let this Delete through.
+/// Why: a Delete that was shown no tabs has nobody's consent to close one.
+/// A tab whose shell had ended is no reason to refuse, until its host goes
+/// silent, because then nobody can say what runs there any more. The
+/// guard's own check has passed by that point, so teardown must check again
+/// on the snapshot it takes its roots from (R-NNGTQ).
+///
+/// Specified: a session with an ended agent and one tab whose shell has
+/// exited passes a guard that allows neither. The tab's host then becomes
+/// unreadable, and teardown refuses, naming the tab.
 #[farhelm_testtrace::test]
 async fn guarded_delete_refuses_a_tab_lost_before_taking_its_root() {
     let state = StateDir::new();
@@ -436,29 +441,79 @@ async fn guarded_delete_refuses_a_tab_lost_before_taking_its_root() {
         .expect("supervisor");
     let (host, peer) = adopt_test_host(None).await;
     let entry = ended_agent_with_tab(host.clone());
+    peer.kill_child();
+    peer.exit(0);
+    wait_for(&host, "the tab's shell exiting", |host| {
+        matches!(host.liveness(), Liveness::Exited { .. })
+    })
+    .await;
     let _admission = sup.working_copy_operations.lock().await;
     let _lifecycle = sup.lifecycle_locks.claim("s1").await;
     let (refused, hosts) = sup
-        .still_alive_for_delete(&entry, farhelm_proto::DeleteGuard::AgentEnded)
+        .still_alive_for_delete(&entry, farhelm_proto::DeleteGuard::NothingAlive)
         .await
         .expect("the tab answers");
     assert_eq!(refused, None);
     assert!(hosts.is_some(), "the guarded Delete settled its hosts");
-    assert!(host.child_root().is_some(), "premise: a live tab");
     peer.become_unreadable();
     wait_for(&host, "tab becoming unreadable", |host| {
         matches!(host.liveness(), Liveness::Unavailable { .. })
     })
     .await;
-    assert_eq!(
-        host.status().pinned_child_root().unwrap().unwrap().pid,
-        peer.child_pid()
-    );
     assert!(matches!(
         sup.prepare_teardown(&entry, "s1", hosts).await,
         Err(crate::service::teardown::TeardownError::HostDiscovery(error))
             if error.to_string().contains("terminal tab t1's host cannot be read")
     ));
+}
+
+/// Why: a user who agreed to close the session's tabs was refused when one
+/// of them stopped answering, with nothing they could do about it. The tab
+/// may do so before the guard looks or just after, and either way the
+/// consent covers it and Farhelm knows which process to end (R-9BG71,
+/// R-NNGTQ).
+///
+/// Specified: a session with an ended agent and one open tab, under a guard
+/// whose warning covered the tabs. Whether the tab's host becomes unreadable
+/// before the guard's check or between that check and teardown, neither
+/// refuses, and the tab's running shell is still a root of the process
+/// sweep.
+#[farhelm_testtrace::test]
+async fn a_covered_delete_goes_on_over_a_tab_that_stopped_answering() {
+    for lost_first in [true, false] {
+        let state = StateDir::new();
+        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+            .await
+            .expect("supervisor");
+        let (host, peer) = adopt_test_host(None).await;
+        let entry = ended_agent_with_tab(host.clone());
+        let lose_tab = || async {
+            peer.become_unreadable();
+            wait_for(&host, "tab becoming unreadable", |host| {
+                matches!(host.liveness(), Liveness::Unavailable { .. })
+            })
+            .await;
+        };
+        let _admission = sup.working_copy_operations.lock().await;
+        let _lifecycle = sup.lifecycle_locks.claim("s1").await;
+        if lost_first {
+            lose_tab().await;
+        }
+        let (refused, hosts) = sup
+            .still_alive_for_delete(&entry, farhelm_proto::DeleteGuard::AgentEnded)
+            .await
+            .expect("the check itself succeeds");
+        assert_eq!(refused, None, "lost_first={lost_first}");
+        assert!(hosts.is_some(), "the guarded Delete settled its hosts");
+        if !lost_first {
+            lose_tab().await;
+        }
+        let Ok(prepared) = sup.prepare_teardown(&entry, "s1", hosts).await else {
+            panic!("the user agreed to close this tab (lost_first={lost_first})");
+        };
+        let roots: Vec<u32> = prepared.tab_roots().iter().map(|root| root.pid).collect();
+        assert_eq!(roots, [peer.child_pid()], "lost_first={lost_first}");
+    }
 }
 
 /// Keep the tab as the only possible reason to refuse a guarded Delete.
@@ -2807,7 +2862,7 @@ async fn delete_roots_children_after_failed_agent_and_tab_reconnects() {
                     .unwrap();
                 let root = host.status().pinned_child_root().unwrap().unwrap();
                 assert_eq!(root.pid, test_host.child_pid());
-                let roots = hosts.sweep_roots(false).await.unwrap();
+                let roots = hosts.sweep_roots(UnreadTabs::End).await.unwrap();
                 assert_eq!(roots.tabs, [root], "Delete's shell hangup needs this root");
                 assert!(roots.agents.is_empty());
             }
