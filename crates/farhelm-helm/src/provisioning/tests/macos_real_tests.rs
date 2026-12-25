@@ -1180,12 +1180,12 @@ async fn remote_macos_reboot_job_measurement() {
             let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
             loop {
                 let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-                if remaining.is_zero() { break; }
                 // sleep-ok: observe delayed automatic loading before explicit bootstrap changes the result.
                 tokio::time::sleep(remaining.min(Duration::from_secs(2))).await;
-                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-                if remaining.is_zero() { break; }
-                let later = mac_boot_observation(&fixture, None, &ledger, remaining).await;
+                if tokio::time::Instant::now() >= deadline { break; }
+                // The window only decides whether to look again. An observation gets the baseline's whole budget: with
+                // just the rest of the window, the last one could fail the measurement by running out of time.
+                let later = mac_boot_observation(&fixture, None, &ledger, Duration::from_secs(30)).await;
                 assert_eq!(later[0], observed[0], "the Mac rebooted again during automatic-loading observation");
                 mac_reboot_note(&ledger, serde_json::json!({ "phase": "automatic-loading-window",
                     "loaded": later[3], "pid": later[4], "remote_unix_seconds": later[1],

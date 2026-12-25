@@ -2306,14 +2306,6 @@ consequences.
 - [`flicker-alert-test-uses-quiet-baseline.md`](flicker-alert-test-uses-quiet-baseline.md) — Test gap: in
   `ntfy_tests.rs:1397` the first wait is the quiet baseline, which never alerts, so the flicker check cannot fail.
 
-- [`mac-supervisor-plist-test-omits-settings.md`](mac-supervisor-plist-test-omits-settings.md) — Test gap:
-  `plist_preserves_children_and_escapes_arguments` (`provisioning/macos.rs:560`), the only named enforcement of
-  `R-PRQAD`, does not check PATH, `RunAtLoad`, the Background session type or two of the three stripped markers.
-
-- [`mac-reboot-measurement-last-observation-times-out.md`](mac-reboot-measurement-last-observation-times-out.md) —
-  Maintainer test: `remote_macos_reboot_job_measurement` (`provisioning/tests/macos_real_tests.rs:1171`) can give its
-  last observation a fraction of a second and panic, in the documented case where the job stays unloaded.
-
 - [`replace-says-deleted-source-still-exists.md`](replace-says-deleted-source-still-exists.md) — On an ordinary host,
   `finish_replacement` (`sessions.rs:5344`, `:5372`) treats `NotFound` for Replace's source as a definite refusal and
   says 'both sessions still exist', though the source is gone (`R-WBB7X`).
