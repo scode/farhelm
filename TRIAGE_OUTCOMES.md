@@ -6117,29 +6117,6 @@
   following links. The other shape, refusing the link, would lock out people who use one. No code change.
 - Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
-## linux-uninstall-ownership-tests-too-loose.md
-
-- Outcome: `fix code`
-- Assessment: Uninstall on Linux must only delete the user's own ordinary files, and must reject a damaged record. The
-  checks work today. If one of them were lost in a later change, four tests that claim to guard them could still pass.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  crates/farhelm/src/uninstall/ownership.rs. (1) symlink_and_nonregular_paths_refuse (597-618): the second half asserts
-  only is_err(); current_exe canonicalizes to `outside` and fails the basename check at 117-123 before any payload
-  check. (2) nonregular_record_and_payload_refuse_without_reading (664-690) loops over [FLAT_RECORD] only. (3)
-  malformed_truncated_and_oversized_records_refuse (541-550): the oversized record has no NUL, so the layout check would
-  refuse it even without the size checks. (4) foreign_uid_classifier_refuses_a_real_record (618-634) makes every file
-  foreign and matches only 'effective user', which the payload check also says. A payload FIFO, folder or symlink is
-  reachable only as a replacement during inspection, since the payload is the canonicalized running program. Not
-  verified: No mutation was run. Bucket: `other`. other is right: test gap over correct code.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Assert the refusal's reason and path, give the size test an otherwise well-formed record past the
-  limit, mark one file as foreign, and check the payload's type directly through the payload check. About 45 lines,
-  tests included.
-- Execution: planned in `plans/queue/tests-installer-and-app.md`
-
 ## uninstall-stops-supervisor-before-noticing-app.md
 
 - Outcome: `fix spec`

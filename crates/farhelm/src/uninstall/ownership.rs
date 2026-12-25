@@ -639,16 +639,31 @@ pub(crate) mod tests {
         assert!(inspect(&inputs).is_ok());
     }
 
-    /// Receipts are syntax boundaries, not best-effort hints.
+    /// Receipts are syntax boundaries, not best-effort hints: one with too few
+    /// fields is refused for its layout, and one past the size limit for its
+    /// size.
+    ///
+    /// The oversized record keeps its four NUL-terminated fields, so its size
+    /// is what is wrong with it, not its layout.
     #[test]
     fn malformed_truncated_and_oversized_records_refuse() {
         let fixture = Fixture::new();
         fixture.flat(None);
         let record = fixture.install.join(FLAT_RECORD);
+        let refused_for = |reason: &str| {
+            let error = inspect(&fixture.inputs(PlatformArtifacts::Linux))
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(reason), "{error}");
+            assert!(error.contains(&path_text(&record)), "{error}");
+        };
+
         Fixture::write(&record, b"farhelm-standalone\0");
-        assert!(inspect(&fixture.inputs(PlatformArtifacts::Linux)).is_err());
-        Fixture::write(&record, &vec![b'x'; RECORD_LIMIT as usize + 1]);
-        assert!(inspect(&fixture.inputs(PlatformArtifacts::Linux)).is_err());
+        refused_for("NUL-terminated field layout");
+
+        fixture.flat(None);
+        Fixture::replace_field(&record, 3, &vec![b'x'; RECORD_LIMIT as usize]);
+        refused_for("64 KiB record limit");
     }
     /// The two ways on a Linux refusal has to name, and the one it must not:
     /// the installer refuses Linux, so "rerun the installer" leads nowhere.
@@ -738,7 +753,17 @@ pub(crate) mod tests {
                 .contains("writable")
         );
     }
-    /// Neither a receipt nor a payload symlink may redirect a no-follow inspection.
+    /// Neither a receipt nor a program that is a symlink may lead uninstall to
+    /// a file outside the installation.
+    ///
+    /// The two are refused in different places. The record is refused for being
+    /// a link. The program is the running executable, whose path is resolved
+    /// before anything else, so this link is refused there, because the file it
+    /// leads to is not called `farhelm`. (A link to a program of that name
+    /// selects that program's own installation instead, as
+    /// `executable_alias_selects_the_real_flat_installation` checks.) The
+    /// program's file type is checked by
+    /// `nonregular_record_and_payload_refuse_without_reading`.
     #[test]
     fn symlink_and_nonregular_paths_refuse() {
         let fixture = Fixture::new();
@@ -747,35 +772,64 @@ pub(crate) mod tests {
         Fixture::write(&outside, b"outside");
         fs::remove_file(fixture.install.join(FLAT_RECORD)).expect("remove record");
         symlink(&outside, fixture.install.join(FLAT_RECORD)).expect("record link");
+        let error = inspect(&fixture.inputs(PlatformArtifacts::Linux))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("regular file"), "{error}");
         assert!(
-            inspect(&fixture.inputs(PlatformArtifacts::Linux))
-                .unwrap_err()
-                .to_string()
-                .contains("regular file")
+            error.contains(&path_text(&fixture.install.join(FLAT_RECORD))),
+            "{error}"
         );
         fs::remove_file(fixture.install.join(FLAT_RECORD)).expect("link");
         fixture.flat(None);
         fs::remove_file(fixture.install.join(CLI)).expect("cli");
         symlink(&outside, fixture.install.join(CLI)).expect("payload link");
-        assert!(inspect(&fixture.inputs(PlatformArtifacts::Linux)).is_err());
+        let error = inspect(&fixture.inputs(PlatformArtifacts::Linux))
+            .unwrap_err()
+            .to_string();
+        // The refusal prints the resolved path, and a Mac's temporary folder is
+        // itself behind a link.
+        let resolved = path_text(&fs::canonicalize(&outside).expect("physical outside"));
+        assert!(
+            error.contains(&format!(
+                "resolves to {resolved}, whose basename is not farhelm"
+            )),
+            "{error}"
+        );
     }
-    /// The injected classifier exercises production's ownership decision without chown.
+    /// A record or a program that belongs to another account gives no
+    /// authority. The injected classifier exercises the production decision
+    /// without chown.
+    ///
+    /// One file at a time is foreign, and the refusal has to name it. If every
+    /// file were foreign, losing the check of one would go unnoticed: the next
+    /// file would be refused with the same words.
     #[test]
     fn foreign_uid_classifier_refuses_a_real_record() {
-        struct Foreign;
-        impl MetadataClassifier for Foreign {
+        /// Reports another account as the owner of exactly one inode.
+        struct ForeignAt(u64);
+        impl MetadataClassifier for ForeignAt {
             fn uid(&self, metadata: &Metadata) -> u32 {
-                metadata.uid() + 1
+                metadata.uid() + u32::from(metadata.ino() == self.0)
             }
         }
         let fixture = Fixture::new();
         fixture.flat(None);
-        assert!(
-            inspect_with_classifier(&fixture.inputs(PlatformArtifacts::Linux), &Foreign)
-                .unwrap_err()
-                .to_string()
-                .contains("effective user")
-        );
+        for name in [FLAT_RECORD, CLI] {
+            let path = fixture.install.join(name);
+            let classifier = ForeignAt(fs::metadata(&path).expect("installed file").ino());
+            let error =
+                inspect_with_classifier(&fixture.inputs(PlatformArtifacts::Linux), &classifier)
+                    .unwrap_err()
+                    .to_string();
+            assert!(
+                error.contains(&format!(
+                    "{} is not owned by the effective user",
+                    path_text(&path)
+                )),
+                "{name}: {error}"
+            );
+        }
     }
 
     /// Receipt origins cannot acquire new meanings through aliases or normalized
@@ -822,15 +876,32 @@ pub(crate) mod tests {
         assert_linux_way_on(&error);
     }
 
-    /// FIFO and dangling-link metadata must refuse on type, before reading bytes;
-    /// otherwise a dry-run could hang waiting for an unrelated writer.
+    /// A FIFO, folder or dangling link in place of the record or the program
+    /// must refuse on type, before reading bytes; otherwise a dry-run could hang
+    /// waiting for an unrelated writer.
+    ///
+    /// The program goes through its own check directly. In a whole inspection
+    /// it is the running executable, with links resolved, so anything but a
+    /// regular file can only have replaced it since it started.
     #[test]
     fn nonregular_record_and_payload_refuse_without_reading() {
-        for name in [FLAT_RECORD] {
+        for name in [FLAT_RECORD, CLI] {
             for kind in ["fifo", "directory", "dangling"] {
                 let fixture = Fixture::new();
                 fixture.flat(None);
-                assert!(inspect(&fixture.inputs(PlatformArtifacts::Linux)).is_ok());
+                let check = || {
+                    if name == CLI {
+                        verify_payload(
+                            &fixture.install.join(CLI),
+                            &Sha256::digest(b"cli").into(),
+                            fixture.uid,
+                            &NativeClassifier,
+                        )
+                    } else {
+                        inspect(&fixture.inputs(PlatformArtifacts::Linux)).map(drop)
+                    }
+                };
+                check().expect("accepted before it is replaced");
                 let path = fixture.install.join(name);
                 fs::remove_file(&path).unwrap();
                 match kind {
@@ -843,10 +914,9 @@ pub(crate) mod tests {
                     _ => symlink(fixture.install.join("missing-target"), &path).unwrap(),
                 }
                 assert!(!fs::symlink_metadata(&path).unwrap().file_type().is_file());
-                let error = inspect(&fixture.inputs(PlatformArtifacts::Linux))
-                    .unwrap_err()
-                    .to_string();
+                let error = check().unwrap_err().to_string();
                 assert!(error.contains("regular file"), "{name}/{kind}: {error}");
+                assert!(error.contains(&path_text(&path)), "{name}/{kind}: {error}");
             }
         }
     }
