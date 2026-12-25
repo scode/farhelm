@@ -43,8 +43,9 @@
 //!   removal cannot be undone; its answer acts on the row as it was asked about. A leftover with a host row goes through
 //!   ordinary host removal (`DELETE /api/hosts/{id}`), whose connection hold and provisioning lock it needs; one without
 //!   goes to `DELETE /api/container-orphans` with its place and canonical id, which the helm checks for ownership again
-//!   before removing anything. While a Delete is out, Refresh and every Delete are unavailable, as in the old section. A
-//!   done Delete reads the leftovers again; a refusal, or the helm's answer that the host did not answer within its
+//!   before removing anything. While a Delete is out, Refresh and every Delete are busy: they take no press, and the
+//!   Delete that was confirmed gets focus back from the question and keeps it (R-7P3DR). A done Delete drops its row,
+//!   which sends that focus to Refresh, and reads the leftovers again; a refusal, or the helm's answer that the host did not answer within its
 //!   bound, shows under the section with the helm's words and leaves the list as it was, so Delete can be tried again.
 //! - **Focus follows the container.** A leftover's ids come from its place and container id, so its Delete keeps focus
 //!   when a read moves the row (R-SAMRN, R-ZQ9X6). When a read drops the row, focus goes to Refresh instead of the
@@ -142,7 +143,7 @@ pub(super) struct Containers {
     checking: bool,
     /// The open Delete question, drawn under the lists until it is answered.
     question: Option<Inline<ContainerLeftoverView>>,
-    /// Whether a Delete is out: Refresh and every Delete are unavailable meanwhile.
+    /// Whether a Delete is out: Refresh and every Delete are busy meanwhile.
     deleting: bool,
     /// Why the last Delete did not finish, in the helm's words, until the next Delete is asked.
     failure: Option<HostText>,
@@ -206,7 +207,7 @@ impl Containers {
     }
 
     /// Refresh: read the leftovers again and check every container host again (the module docs). Does nothing while a
-    /// listing or a Delete is out, when Refresh is drawn busy or unavailable.
+    /// listing or a Delete is out, when Refresh is drawn busy.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.deleting || self.checking {
             return;
@@ -431,6 +432,7 @@ impl Containers {
                                     section.leftovers = None;
                                 }
                             }
+                            section.refresh_focus.take_over(cx);
                             section.read_leftovers(cx);
                         }
                         Err(reason) => section.failure = Some(reason),
@@ -527,7 +529,9 @@ impl Containers {
                     Role::Button,
                 )
                 .tier(Tier::Neutral)
-                .disabled(self.deleting)
+                // Busy, not disabled, so the Delete that was confirmed gets focus back from the question and keeps it
+                // (R-7P3DR).
+                .busy(self.deleting)
                 .on_click(move |_, window, cx| {
                     let mark = Mark::take(cx);
                     let asked = asked.clone();
@@ -567,9 +571,8 @@ impl Render for Containers {
         )
         .tier(Tier::Neutral)
         .focus(&self.refresh_focus.refresh)
-        .disabled(self.deleting)
         // Busy, not disabled, so a Refresh pressed by keyboard keeps focus while its listing is out (R-7P3DR).
-        .busy(self.checking)
+        .busy(self.deleting || self.checking)
         .on_click(move |_, _, cx| {
             let _ = weak.update(cx, |section, cx| section.refresh(cx));
         });

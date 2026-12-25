@@ -1506,25 +1506,6 @@
   same change as the card's wording fixes. About 80 lines, tests included.
 - Execution: planned in `plans/queue/tests-gui-sessions.md`
 
-## container-delete-drops-keyboard-focus.md
-
-- Outcome: `fix code`
-- Assessment: You use the keyboard to delete a leftover container in Settings. After you confirm, the button you came
-  from is unavailable while the deletion runs, so the keyboard position can jump elsewhere in the dialog instead of
-  staying on that row. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. GUI
-  settings/containers.rs:457 and :496 draw Delete and Refresh with .disabled(self.deleting). The sibling list,
-  settings/tensorlake_sandboxes.rs, uses .busy(self.deleting) and says why. components/button.rs (about :1138) keeps a
-  busy button focusable and a disabled one not. prompt.rs:963-989 returns focus to the control that opened the question.
-  Not verified: Which control receives the keyboard position afterwards; that needs a run. Bucket: `other`. other is
-  right: a keyboard annoyance, nothing lost.
-- Decision: One question settled 20 findings: "Should everything work with only the keyboard, and be read out by a
-  screen reader?" The maintainer chose "Fix them all" on 2026-12-24: Includes telling screen readers which controls are
-  unavailable, everywhere (about 120 lines and an addition to the interface toolkit). For this finding that means
-  `fix code`.
-- Completion criteria: Draw Delete and Refresh as busy instead of disabled while the deletion runs, as the sandbox list
-  already does, with a test. About 25 lines, tests included.
-- Execution: planned in `plans/queue/recipes-and-containers-settings.md`
-
 ## leftover-cleanup-message-never-clears.md
 
 - Outcome: `fix code`
@@ -1541,22 +1522,6 @@
   For this finding that means `fix code`.
 - Completion criteria: Remember which item the message is about and drop it once a later successful read no longer lists
   that item. Simpler shape: drop it whenever the user presses Refresh. About 80 lines, tests included.
-- Execution: planned in `plans/queue/recipes-and-containers-settings.md`
-
-## older-listing-revives-deleted-container.md
-
-- Outcome: `fix code`
-- Assessment: You delete a leftover container while its list is still loading. The slower, older list arrives last and
-  shows the container again, although it is gone. Refreshing corrects it. Confirmed. Checked on main (`230cbcdb1`) by
-  reading the code, not reproduced. settings/containers.rs:265-287 accepts any listing whose round matches; delete()
-  (:339-380) rereads with the same round, so a read started before the deletion is still accepted after the newer one.
-  Delete is not held back while a read is out. A comment there says a container this section just deleted must stay
-  gone. A listing may take up to 20 seconds (R-TV9YX). Bucket: `other`. other is right: a wrong row, nothing lost.
-- Decision: One question settled 22 findings: "Should what's on screen catch up once the situation it describes is
-  over?" The maintainer chose "Fix them all" on 2026-12-24: A message is tied to what it is about and goes away with it.
-  For this finding that means `fix code`.
-- Completion criteria: Start a new round for the read after a deletion so older answers are ignored. Take care that
-  pending host-check refusals of the old round are not dropped with it. About 35 lines, tests included.
 - Execution: planned in `plans/queue/recipes-and-containers-settings.md`
 
 ## notices-window-not-keyboard-scrollable.md
