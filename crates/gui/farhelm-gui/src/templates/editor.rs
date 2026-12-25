@@ -22,11 +22,15 @@
 //!   its one-field save, so nothing here would make it follow.
 //! - **Text fields.** One input per text field the draft sets, made when the field appears and dropped when it goes, so
 //!   removing a field and adding it again starts from its starting value (R-FFS9P: removing and adding a field
-//!   "replaces it with a fresh value"). A field whose stored text holds characters an input cannot show or keep
+//!   "replaces it with a fresh value"). A field whose loaded text holds characters that change how text reads
 //!   ([`Field::read_only`]) is shown escaped and read-only, and a save that is not refused for it (R-FFS9P) writes the
 //!   raw value untouched; the escaped form never reaches the draft. The Custom approvals' words box is the Approvals
 //!   field's text: it is escaped by that field's rule and replaced by removing and adding Approvals, and the parsed
 //!   words drawn under it come from the stored words, never from the escapes it shows.
+//! - **Text the user has edited** stays editable (R-FFS9P). Such an input shows each hidden character as a code as soon
+//!   as it arrives, and the draft gets the characters that the codes stand for (R-YQCPT; `components::spelling`). An
+//!   input counts as edited ([`Input::edited`]) from the first edit that reaches the draft until something other than
+//!   typing replaces its value or its field goes. A custom agent's effort is left out: its box shows no codes.
 //! - **Saving.** Save is the one write: `PUT /api/templates/{name}` with the whole template, as work on the template's
 //!   key in the operation store (a stored name holding `/` or `\` goes in the query instead, [`template_path`]). It
 //!   refuses first, in the old order: a new or changed name the new-name rule refuses (R-G1759), the helm's own shape
@@ -78,7 +82,8 @@ use super::dialog::TemplatesDialog;
 use super::fields::{Draft, Field, duplicate_name, name_refusal};
 use super::shortcuts::{self, Bindings};
 use crate::components::{
-    Button, HoverHelp, TextInputEvent, TextInputState, Tier, capitalize_validation,
+    Button, HoverHelp, TextInputEvent, TextInputState, Tier, capitalize_validation, respelled,
+    spelled, unspell,
 };
 use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, HostText};
@@ -126,9 +131,25 @@ pub(super) enum Text {
     Flags,
 }
 
+impl Text {
+    /// Whether the input shows the hidden characters of a value the user has edited as codes: every one but a custom
+    /// agent's effort, which R-FFS9P leaves as typed for Save to refuse.
+    fn shows_codes(self) -> bool {
+        self != Text::Field(Field::Effort)
+    }
+
+    /// Whether newlines and tabs are ordinary text in the input.
+    fn multiline(self) -> bool {
+        self == Text::Field(Field::Prompt)
+    }
+}
+
 /// One text input and the subscription that mirrors its edits into the draft; dropping it drops both.
 struct Input {
     state: TextInputState,
+    /// The user has edited the value here, so it stays editable with its hidden characters shown as codes, which
+    /// [`Editor::typed_text`] reads back. Never set for an input without codes ([`Text::shows_codes`]).
+    edited: bool,
     _events: Subscription,
 }
 
@@ -415,14 +436,14 @@ impl Editor {
     /// its own template's words and keeps a half-typed quote.
     #[cfg(test)]
     pub(super) fn flags_text(&self, cx: &App) -> String {
-        self.typed_text(Text::Flags, cx)
+        self.box_text(Text::Flags, cx)
     }
 
-    /// What the input `which` shows on screen, for tests that check a stored value is shown escaped. The draft cannot
-    /// tell them: it holds the raw value whatever the input shows.
+    /// What the input `which` shows on screen, for tests that check a value is shown escaped. The draft cannot tell
+    /// them: it holds the raw value whatever the input shows.
     #[cfg(test)]
     pub(super) fn input_text(&self, which: Text, cx: &App) -> String {
-        self.typed_text(which, cx)
+        self.box_text(which, cx)
     }
 
     /// Whether the input `which` holds focus, for tests that check where a closing question put it back; text inputs
@@ -434,12 +455,28 @@ impl Editor {
             .is_some_and(|input| input.state.focus_handle(cx).is_focused(window))
     }
 
-    /// What the input `which` holds now, or nothing when the draft has no such input.
-    fn typed_text(&self, which: Text, cx: &App) -> String {
+    /// The text the input `which` shows now, codes included, or nothing when the draft has no such input.
+    fn box_text(&self, which: Text, cx: &App) -> String {
         self.inputs
             .get(&which)
             .map(|input| input.state.text(cx).to_string())
             .unwrap_or_default()
+    }
+
+    /// The text the input `which` stands for: what it shows, with the codes of an edited one read back (R-YQCPT).
+    /// Whatever goes into the draft from an input comes from here.
+    fn typed_text(&self, which: Text, cx: &App) -> String {
+        let text = self.box_text(which, cx);
+        if self.edited(which) {
+            unspell(&text)
+        } else {
+            text
+        }
+    }
+
+    /// Whether the user has edited the value of the input `which` ([`Input::edited`]).
+    fn edited(&self, which: Text) -> bool {
+        self.inputs.get(&which).is_some_and(|input| input.edited)
     }
 
     /// Replace the draft's name, as typing it would, for the screenshot golden that shows the leave question.
@@ -507,18 +544,24 @@ impl Editor {
     /// The user changed the text input `which`: mirror it into the draft. A read-only input takes no edit, and while a
     /// write is in flight none does; then the input is put back to what the draft holds (an edit queued before the
     /// input became read-only, as the drafts foundation guards against too).
+    ///
+    /// Hidden characters the edit brought are spelled out in the box at once. That is done on the box's text and not
+    /// from the draft's value, because words with a quote still open have no value in the draft.
     fn typed(&mut self, which: Text, window: &mut Window, cx: &mut Context<TemplatesDialog>) {
-        let Some(text) = self
-            .inputs
-            .get(&which)
-            .map(|input| input.state.text(cx).to_string())
-        else {
-            return;
-        };
         if self.writing.is_some() || self.read_only(which) {
             self.sync_inputs(window, cx);
             return;
         }
+        let Some(input) = self.inputs.get_mut(&which) else {
+            return;
+        };
+        if which.shows_codes() {
+            input.edited = true;
+            input
+                .state
+                .respell_text(|text| respelled(text, which.multiline()), window, cx);
+        }
+        let text = self.typed_text(which, cx);
         apply_text(&mut self.draft, which, text);
         cx.notify();
     }
@@ -589,9 +632,10 @@ impl Editor {
         let words = if self.read_only(Text::Flags) {
             self.draft.fields.permission_flags.clone()
         } else {
-            let typed = match self.inputs.get(&Text::Flags) {
-                Some(input) => input.state.text(cx).to_string(),
-                None => self.shown(Text::Flags),
+            let typed = if self.inputs.contains_key(&Text::Flags) {
+                self.typed_text(Text::Flags, cx)
+            } else {
+                self.shown(Text::Flags)
             };
             farhelm_proto::split_permission_flags(&typed).ok()
         };
@@ -658,13 +702,26 @@ impl Editor {
     // ---- Inputs -----------------------------------------------------------------------------------------------------
 
     /// Whether the input `which` shows its value escaped and read-only ([`Field::read_only`]; the template's name by
-    /// the same rule, and the Custom words box by its Approvals field's).
+    /// the same rule, and the Custom words box by its Approvals field's). One the user has edited never does
+    /// (R-FFS9P).
     fn read_only(&self, which: Text) -> bool {
+        if self.edited(which) {
+            return false;
+        }
         match which {
             Text::TemplateName => farhelm_proto::text::needs_spelling_out(&self.draft.name),
             Text::Field(field) => field.read_only(&self.draft.fields),
             Text::Flags => Field::Permissions.read_only(&self.draft.fields),
         }
+    }
+
+    /// Whether `field`'s text is shown escaped and read-only ([`Self::read_only`]), which the hint in its row explains.
+    /// Approvals answer for their Custom words box.
+    pub(super) fn field_read_only(&self, field: Field) -> bool {
+        self.read_only(match field {
+            Field::Permissions => Text::Flags,
+            field => Text::Field(field),
+        })
     }
 
     /// The draft's stored Custom words joined the way the flags box spells them, before any escaping. Both the box
@@ -679,7 +736,8 @@ impl Editor {
             .unwrap_or_default()
     }
 
-    /// What the input `which` shows for the draft: the value as typed, or escaped when it is read-only.
+    /// What the input `which` shows for the draft: the value as it is, escaped when it is read-only, or with codes for
+    /// its hidden characters when the user has edited it.
     fn shown(&self, which: Text) -> String {
         let fields = &self.draft.fields;
         let value = match which {
@@ -704,9 +762,10 @@ impl Editor {
                 }
                 None => String::new(),
             },
-            // Text that does not parse yet was typed here, so it holds nothing an input cannot show: never escaped.
+            // Text that does not split into words yet was typed here, so the input counts as edited and shows it with
+            // codes like any other edited value.
             Text::Field(Field::Wrapper) => match &self.draft.wrapper_input {
-                Some(text) => return text.clone(),
+                Some(text) => text.clone(),
                 None => fields
                     .wrapper_prefix
                     .clone()
@@ -718,7 +777,9 @@ impl Editor {
                 Field::Yolo | Field::Agent | Field::Permissions | Field::Container | Field::Host,
             ) => String::new(),
         };
-        if self.read_only(which) {
+        if self.edited(which) {
+            spelled(&value, which.multiline())
+        } else if self.read_only(which) {
             farhelm_proto::text::escaped(&value)
         } else {
             value
@@ -729,6 +790,10 @@ impl Editor {
     /// words while Custom is chosen), drop the others, and put the draft's value into an input only where the input's
     /// own text would not give the draft that value, so the caret and spacing of what the user is typing stay put.
     /// Every input is read-only while it shows an escaped value or while a write is in flight.
+    ///
+    /// An input that has to take the draft's value stops counting as edited, because something other than typing gave
+    /// the draft that value (a picked model suggestion): it is judged afresh, as a loaded one is (R-FFS9P). A keystroke
+    /// that a write in flight refused is the exception. There the draft still holds what the user typed before.
     fn sync_inputs(&mut self, window: &mut Window, cx: &mut Context<TemplatesDialog>) {
         let wanted: Vec<Text> = std::iter::once(Text::TemplateName)
             .chain(
@@ -755,18 +820,23 @@ impl Editor {
             if let std::collections::hash_map::Entry::Vacant(slot) = self.inputs.entry(which) {
                 slot.insert(make_input(which, &self.draft.fields, window, cx));
             }
+            let in_step = if self.read_only(which) {
+                self.box_text(which, cx) == self.shown(which)
+            } else {
+                let mut probe = self.draft.clone();
+                apply_text(&mut probe, which, self.typed_text(which, cx));
+                probe == self.draft
+            };
+            if !in_step
+                && self.writing.is_none()
+                && let Some(input) = self.inputs.get_mut(&which)
+            {
+                input.edited = false;
+            }
             let read_only = self.read_only(which);
             let shown = self.shown(which);
             let Some(input) = self.inputs.get(&which) else {
                 continue;
-            };
-            let text = input.state.text(cx).to_string();
-            let in_step = if read_only {
-                text == shown
-            } else {
-                let mut probe = self.draft.clone();
-                apply_text(&mut probe, which, text.clone());
-                probe == self.draft
             };
             if !in_step {
                 input.state.set_text(shown, window, cx);
@@ -1661,6 +1731,7 @@ fn make_input(
     );
     Input {
         state,
+        edited: false,
         _events: events,
     }
 }

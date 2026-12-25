@@ -1060,8 +1060,8 @@ fn a_literal_effort_can_be_saved_without_an_agent_or_cleared_on_a_built_in(
     );
 }
 
-/// A name holding invisible formatting is host text the editor cannot show raw (R-FFS9P: in every template editor text
-/// field, "invisible formatting is shown escaped and read-only, retaining its raw value through unrelated saves").
+/// A loaded name holding invisible formatting is host text: the editor shows it escaped and read-only, and an
+/// unrelated save keeps its raw value (R-FFS9P).
 /// Specified: the field shows the escapes with the old hint, and an unrelated save writes under the raw name. Replacing
 /// the name is `replace_name_clears_the_name_and_focuses_it`'s.
 #[gpui::test]
@@ -1701,8 +1701,8 @@ fn the_busy_editor_scrolls_back_to_its_name_by_keyboard(cx: &mut TestAppContext)
 
 // ---- More fields ----------------------------------------------------------------------------------------------------
 
-/// R-FFS9P: "In every template editor text field", "invisible formatting is shown escaped and read-only, retaining its
-/// raw value through unrelated saves", not only in the name: the old "older template command stays read-only without
+/// Every text field locks a loaded value with invisible formatting and keeps its raw value through unrelated saves
+/// (R-FFS9P), not only the name: the old "older template command stays read-only without
 /// bypassing save refusal" and "unsafe template model and folder stay raw until explicitly replaced" cases. Specified:
 /// typing into an escaped command changes nothing, and an unrelated edit (an added YOLO answer) still cannot save it,
 /// since the helm's shape rule refuses the command itself, so nothing is sent; on another template an unrelated save
@@ -1959,8 +1959,8 @@ fn custom_approvals_carry_their_words(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "templates-flags"), "and so did their field");
 }
 
-/// R-FFS9P for the Custom approvals' words box: in every template editor text field, invisible formatting "is shown
-/// escaped and read-only, retaining its raw value through unrelated saves". The box drew stored words as typed until
+/// The Custom approvals' words box locks loaded words with invisible formatting like every other text field, and keeps
+/// their raw value through unrelated saves (R-FFS9P). The box drew stored words as typed until
 /// 2026-12-13, though an agent can write a template's words and R-07RYQ wants host text escaped wherever it appears.
 /// Specified, for a template whose words hold a zero-width space: the box shows the escapes with the Approvals field's
 /// escape hint, and the parsed words under it are the stored ones, not the escapes' spelling; typing into the box
@@ -3088,4 +3088,344 @@ fn an_emoji_with_its_own_selector_stays_editable(cx: &mut TestAppContext) {
     click(cx, "templates-command");
     retype(cx, "make dev");
     assert_eq!(draft(cx).fields.command.as_deref(), Some("make dev"));
+}
+
+// ---- Hidden characters in text the user edits -----------------------------------------------------------------------
+
+/// Paste `text` into the focused field, as this app's own copy.
+fn paste(cx: &mut VisualTestContext, text: &str) {
+    cx.update(|window, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.into()));
+        window.dispatch_action(EditCommand::Paste.action(), cx);
+    });
+    settle(cx);
+}
+
+/// Click the input drawn under `id` and check that it took focus, so that what a test types next goes there.
+fn focus_input(cx: &mut VisualTestContext, id: &'static str, which: super::editor::Text) {
+    click(cx, id);
+    settle(cx);
+    assert!(input_focused(cx, which), "the premise: {id} took focus");
+}
+
+/// Open a new template named `name` in a window tall enough that Save stays in view under several fields, and add
+/// `fields` by their ids in the Add field menu.
+fn open_new_with(
+    helm: &mut FakeHelm,
+    name: &str,
+    fields: &[&'static str],
+    cx: &mut VisualTestContext,
+) {
+    cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(1600.)));
+    settle(cx);
+    open_editor(helm, "templates-new", cx);
+    paste(cx, name);
+    for field in fields {
+        click(cx, "templates-add");
+        click(cx, field);
+        settle(cx);
+    }
+}
+
+/// Choose Custom approvals, whose words box then shows. No agent type is set: the reset and all six approvals make a
+/// select, and Custom is its fourth option.
+fn choose_custom(cx: &mut VisualTestContext) {
+    click(cx, "templates-permissions");
+    click(cx, "templates-permissions-option-3");
+    settle(cx);
+}
+
+/// Why this matters: a hidden character pasted into a template field used to stay invisible until the template was
+/// opened again, so the user saved something the screen did not show (R-FFS9P, R-07RYQ).
+///
+/// Specified, for the name, the message, the wrapper prefix and the Custom flags of a new template: a pasted text with
+/// a zero-width space shows it as `<U+200B>` at once, the field has no read-only hint, and "x" typed next lands behind
+/// the paste. Save sends every value with the raw character. The fields show their codes while the save is out and take
+/// typing again after it.
+#[gpui::test]
+fn a_hidden_character_pasted_into_a_field_shows_at_once_and_saves_raw(cx: &mut TestAppContext) {
+    use super::editor::Text;
+    use super::fields::Field;
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    open_new_with(
+        &mut helm,
+        "na\u{200B}me",
+        &[
+            "templates-add-prompt",
+            "templates-add-wrapper",
+            "templates-add-permissions",
+        ],
+        cx,
+    );
+    choose_custom(cx);
+    let fields = [
+        ("templates-name", Text::TemplateName, "", "na<U+200B>mex"),
+        (
+            "templates-prompt",
+            Text::Field(Field::Prompt),
+            "do\r\n\u{200B}it",
+            "do\n<U+200B>itx",
+        ),
+        (
+            "templates-wrapper",
+            Text::Field(Field::Wrapper),
+            "env\u{200B} --",
+            "env<U+200B> --x",
+        ),
+        (
+            "templates-flags",
+            Text::Flags,
+            "--a\u{200B} b",
+            "--a<U+200B> bx",
+        ),
+    ];
+    for (id, which, pasted, shown) in fields {
+        focus_input(cx, id, which);
+        keys(cx, "end");
+        if !pasted.is_empty() {
+            paste(cx, pasted);
+        }
+        assert_eq!(
+            Some(input_text(cx, which).as_str()),
+            shown.strip_suffix('x'),
+            "{id}: the code shows at once"
+        );
+        cx.simulate_input("x");
+        settle(cx);
+        assert_eq!(input_text(cx, which), shown, "{id}: it stays editable");
+    }
+    for hint in [
+        "templates-name-escaped",
+        "templates-prompt-escaped",
+        "templates-wrapper-escaped",
+        "templates-permissions-escaped",
+    ] {
+        assert!(!drawn(cx, hint), "{hint}: nothing is read-only");
+    }
+
+    click(cx, "templates-save");
+    let path = ApiPath::api(&["templates", "na\u{200B}mex"]).expect("a path");
+    let (id, body) = one(&mut helm, Method::Put, path.as_str());
+    assert_eq!(
+        body,
+        json!({
+            "kind": "agent",
+            "prompt": "do\n\u{200B}itx",
+            "wrapper_prefix": ["env\u{200B}", "--x"],
+            "permissions": "custom",
+            "permission_flags": ["--a\u{200B}", "bx"],
+        })
+    );
+    for (field, which, _, shown) in fields {
+        assert_eq!(input_text(cx, which), shown, "{field}: while saving");
+    }
+    let mut stored = templates();
+    stored.push(template(
+        "na\u{200B}mex",
+        serde_json::from_value(body).expect("the fields decode"),
+    ));
+    push(&mut helm, &stored, Availability::Available, cx);
+    helm.reply(id, 200, None);
+    settle(cx);
+    focus_input(cx, "templates-prompt", Text::Field(Field::Prompt));
+    keys(
+        cx,
+        if cfg!(target_os = "macos") {
+            "cmd-down"
+        } else {
+            "ctrl-end"
+        },
+    );
+    cx.simulate_input("y");
+    settle(cx);
+    assert_eq!(
+        draft(cx).fields.prompt.as_deref(),
+        Some("do\n\u{200B}itxy"),
+        "the saved message still takes typing"
+    );
+}
+
+/// Why this matters: flags and a wrapper prefix with a quote still open have no words yet, so the draft has no value to
+/// show codes from. The hidden character must show then too, and closing the quote must not turn its code into text
+/// (R-FFS9P, R-9C8NF).
+///
+/// Specified, for the Custom flags and for the wrapper prefix: a paste of `run 'a` + zero-width space shows
+/// `run 'a<U+200B>`, and Save is refused with nothing sent; once `'` is typed, Save sends the word with the raw
+/// character.
+#[gpui::test]
+fn an_open_quote_shows_its_hidden_character_and_saves_raw_once_closed(cx: &mut TestAppContext) {
+    use super::editor::Text;
+    use super::fields::Field;
+    for (add, id, which, (key, word)) in [
+        (
+            "templates-add-permissions",
+            "templates-flags",
+            Text::Flags,
+            ("permission_flags", "a\u{200B}"),
+        ),
+        (
+            "templates-add-wrapper",
+            "templates-wrapper",
+            Text::Field(Field::Wrapper),
+            // A prefix is shell text, so its words keep their quotes.
+            ("wrapper_prefix", "'a\u{200B}'"),
+        ),
+    ] {
+        let (mut helm, cx) = open_header(cx, &templates(), None);
+        open_new_with(&mut helm, "quoted", &[add], cx);
+        if which == Text::Flags {
+            choose_custom(cx);
+        }
+        focus_input(cx, id, which);
+        paste(cx, "run 'a\u{200B}");
+        assert_eq!(input_text(cx, which), "run 'a<U+200B>", "{id}");
+        click(cx, "templates-save");
+        assert!(saves(&mut helm).is_empty(), "{id}: the quote is open");
+        assert_eq!(
+            input_text(cx, which),
+            "run 'a<U+200B>",
+            "{id}: a refused save leaves the text"
+        );
+
+        focus_input(cx, id, which);
+        keys(cx, "end");
+        cx.simulate_input("'");
+        settle(cx);
+        click(cx, "templates-save");
+        let (_, body) = one(&mut helm, Method::Put, "/api/templates/quoted");
+        assert_eq!(body[key], json!(["run", word]), "{id}");
+    }
+}
+
+/// Why this matters: a session name with a hidden character is still refused at save (R-MHSFN), and the user can now
+/// see it and take it out without removing the field (R-FFS9P).
+///
+/// Specified: a pasted session name `re` + zero-width space shows `re<U+200B>`, and Save sends nothing and gives the
+/// reason; with the code deleted, Save sends `re`.
+#[gpui::test]
+fn a_refused_hidden_character_in_a_session_name_can_be_deleted(cx: &mut TestAppContext) {
+    use super::editor::Text;
+    use super::fields::Field;
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    open_new_with(&mut helm, "named", &["templates-add-name"], cx);
+    let name = Text::Field(Field::Name);
+    focus_input(cx, "templates-session-name", name);
+    paste(cx, "re\u{200B}");
+    assert_eq!(input_text(cx, name), "re<U+200B>");
+    click(cx, "templates-save");
+    assert!(saves(&mut helm).is_empty(), "nothing was saved");
+    assert!(
+        painted(cx).contains("A template's session name cannot contain"),
+        "{}",
+        painted(cx)
+    );
+
+    focus_input(cx, "templates-session-name", name);
+    keys(cx, "end");
+    for _ in "<U+200B>".chars() {
+        keys(cx, "backspace");
+    }
+    assert_eq!(input_text(cx, name), "re", "the premise: the code is gone");
+    click(cx, "templates-save");
+    let (_, body) = one(&mut helm, Method::Put, "/api/templates/named");
+    assert_eq!(body["name"], json!("re"));
+}
+
+/// Why this matters: a stored message may mention `<U+200B>` as ordinary text. Nobody's edit may change it, and an edit
+/// reads it as the character, wherever in the message the edit is (R-YQCPT, the maintainer's answer to
+/// `typed-code-in-message`).
+///
+/// Specified: with such a message stored, a save after an added effort reset sends the text as it was; after "x" is
+/// typed at the end of the message, Save sends the zero-width space.
+#[gpui::test]
+fn a_code_stored_as_text_becomes_its_character_only_when_its_field_is_edited(
+    cx: &mut TestAppContext,
+) {
+    use super::editor::Text;
+    use super::fields::Field;
+    let list = vec![template(
+        "literal",
+        TemplateFields {
+            kind: Some(LauncherKind::Agent),
+            prompt: Some("see <U+200B> here".into()),
+            ..TemplateFields::default()
+        },
+    )];
+    let (mut helm, cx) = open_header(cx, &list, None);
+    cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(1600.)));
+    settle(cx);
+    open_editor(&mut helm, "template-open-literal", cx);
+    click(cx, "templates-add");
+    click(cx, "templates-add-effort");
+    click(cx, "templates-save");
+    let (id, body) = one(&mut helm, Method::Put, "/api/templates/literal");
+    assert_eq!(
+        body["prompt"],
+        json!("see <U+200B> here"),
+        "nobody edited it"
+    );
+    let stored = vec![template(
+        "literal",
+        serde_json::from_value(body).expect("the fields decode"),
+    )];
+    push(&mut helm, &stored, Availability::Available, cx);
+    helm.reply(id, 200, None);
+    settle(cx);
+
+    focus_input(cx, "templates-prompt", Text::Field(Field::Prompt));
+    keys(cx, "end");
+    cx.simulate_input("x");
+    settle(cx);
+    click(cx, "templates-save");
+    let (_, body) = one(&mut helm, Method::Put, "/api/templates/literal");
+    assert_eq!(body["prompt"], json!("see \u{200B} herex"));
+}
+
+/// Why this matters: a picked model suggestion is not text the user typed, so one with a hidden character is locked
+/// like a loaded value, even though the user was typing in that box a moment before (R-FFS9P).
+///
+/// Specified: with "gp" typed as the model, picking the suggestion `gpt` + zero-width space + `x` shows
+/// `gpt<U+200B>x` with the read-only hint, and typing changes nothing.
+#[gpui::test]
+fn a_picked_suggestion_with_a_hidden_character_is_locked_after_typing(cx: &mut TestAppContext) {
+    use super::editor::Text;
+    use super::fields::Field;
+    let list = vec![template(
+        "suggested",
+        TemplateFields {
+            kind: Some(LauncherKind::Agent),
+            agent: Some(LaunchHarness::Codex),
+            model: Some(None),
+            ..TemplateFields::default()
+        },
+    )];
+    let (mut helm, cx) = open_header(cx, &list, None);
+    cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(1600.)));
+    settle(cx);
+    click(cx, "templates-button");
+    click(cx, "template-open-suggested");
+    settle(cx);
+    let (id, _) = one(&mut helm, Method::Get, "/api/launch-catalog");
+    helm.reply(
+        id,
+        200,
+        Some(json!([{"id": "gpt\u{200B}x", "harness": "codex", "efforts": ["high"]}])),
+    );
+    settle(cx);
+    let model = Text::Field(Field::Model);
+    focus_input(cx, "templates-model", model);
+    cx.simulate_input("gp");
+    settle(cx);
+    assert_eq!(draft(cx).fields.model, Some(Some("gp".into())), "premise");
+
+    click(cx, "templates-suggestion-gpt\u{200B}x");
+    settle(cx);
+    let picked = Some(Some("gpt\u{200B}x".to_owned()));
+    assert_eq!(draft(cx).fields.model, picked, "the premise: it was picked");
+    assert_eq!(input_text(cx, model), "gpt<U+200B>x");
+    assert!(drawn(cx, "templates-model-escaped"), "the hint says so");
+    focus_input(cx, "templates-model", model);
+    cx.simulate_input("x");
+    settle(cx);
+    assert_eq!(draft(cx).fields.model, picked, "typing changed nothing");
 }

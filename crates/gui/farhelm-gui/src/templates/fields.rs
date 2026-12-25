@@ -38,7 +38,7 @@ use farhelm_proto::{LaunchEffort, LaunchHarness, LaunchPermission};
 use super::apply::template_repository;
 use super::save::without_recipe;
 use super::summary::permission_label;
-use crate::components::capitalize_validation;
+use crate::components::{capitalize_validation, needs_escaping};
 use crate::environment_ui::ProviderUi;
 use crate::host_text::{HostSentence, HostText};
 use crate::launcher::draft::ENVIRONMENT_HOME;
@@ -352,10 +352,11 @@ impl Field {
         None
     }
 
-    /// Whether the field's stored text holds characters the editor's single-line inputs cannot show or keep, so it is
-    /// shown escaped and read-only until the field is removed and added again. Its raw value is kept through unrelated
-    /// saves, except where Save refuses it (R-FFS9P has the exceptions, a repository among them). An initial prompt
-    /// keeps newline and tab editable; anything else that is shown escaped makes it read-only too.
+    /// Whether the field's value holds characters that change how text reads, so that the editor shows it escaped and
+    /// read-only while the user has not edited it there (R-FFS9P). Whether they have is the editor's to know
+    /// ([`super::editor::Editor`]); this judges a loaded value. Its raw value is kept through unrelated saves, except
+    /// where Save refuses it (R-FFS9P has the exceptions, a repository among them). An initial prompt keeps newline and
+    /// tab editable; anything else that is shown escaped makes it read-only too.
     ///
     /// The answer comes from what the field shows ([`farhelm_proto::text::shown_chars`]), so a selector outside an
     /// emoji makes a field read-only and an ordinary "❤️" does not. A save refuses fewer characters (R-MHSFN): a field
@@ -370,41 +371,37 @@ impl Field {
     /// since a custom effort is one word of lowercase letters, digits, hyphens and underscores (R-MNKMN). A custom
     /// agent's model follows the same grammar, so a model holding them is both read-only here and refused at save.
     pub fn read_only(self, fields: &TemplateFields) -> bool {
-        let shown_escaped = |text: &str, multiline: bool| {
-            farhelm_proto::text::shown_chars(text)
-                .any(|(ch, spelled_out)| spelled_out && !(multiline && matches!(ch, '\n' | '\t')))
-        };
         match self {
             Field::Name => fields
                 .name
                 .as_deref()
-                .is_some_and(|text| shown_escaped(text, false)),
+                .is_some_and(|text| needs_escaping(text, false)),
             Field::Prompt => fields
                 .prompt
                 .as_deref()
-                .is_some_and(|text| shown_escaped(text, true)),
+                .is_some_and(|text| needs_escaping(text, true)),
             Field::Command => fields
                 .command
                 .as_deref()
-                .is_some_and(|text| shown_escaped(text, false)),
+                .is_some_and(|text| needs_escaping(text, false)),
             Field::Resume => fields
                 .resume_command
                 .as_ref()
                 .and_then(Option::as_deref)
-                .is_some_and(|text| shown_escaped(text, false)),
+                .is_some_and(|text| needs_escaping(text, false)),
             Field::Model => fields
                 .model
                 .as_ref()
                 .and_then(Option::as_deref)
-                .is_some_and(|text| shown_escaped(text, false)),
+                .is_some_and(|text| needs_escaping(text, false)),
             Field::Wrapper => fields
                 .wrapper_prefix
                 .as_ref()
                 .and_then(Option::as_ref)
-                .is_some_and(|words| shown_escaped(&words.join(" "), false)),
+                .is_some_and(|words| needs_escaping(&words.join(" "), false)),
             Field::Destination => match &fields.destination {
                 Some(TemplateDestination::Folder(text) | TemplateDestination::Github(text)) => {
-                    shown_escaped(text, false)
+                    needs_escaping(text, false)
                 }
                 None => false,
             },
@@ -413,7 +410,7 @@ impl Field {
                     && fields
                         .permission_flags
                         .as_ref()
-                        .is_some_and(|words| words.iter().any(|word| shown_escaped(word, false)))
+                        .is_some_and(|words| words.iter().any(|word| needs_escaping(word, false)))
             }
             Field::Agent | Field::Effort | Field::Container | Field::Yolo | Field::Host => false,
         }

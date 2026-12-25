@@ -2,7 +2,7 @@
 summary = "Components, host text and time: controls over GPUI Kit that require label, help and role; theme tokens as the only color source; dialog frames; the one owner of one-shot transitions; Kit confinement; host-supplied text as a type (one escaping element, direction isolation); the one ticker, shared clocks and clock text in the viewer's zone."
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/gui/farhelm-grid-model","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-input-mapping","vendor"]
 implements = ["desktop-chrome-and-ui","keyboard-focus","security","session-status-row","terminal-links","launcher-composer","launch-agent-options","templates-quick-launch","session-view","sessions-lifecycle","templates","file-links","direct-agents","attachments","terminal-core","session-creation","hosts-ui","environments-sandbox-sessions","app-updates","agent-cli-approvals","environments-recipes","launcher-flow","agent-cli-launch"]
-implements_rules = ["R-DKAHM", "R-M0DN7", "R-Z8SP5", "R-35CEX"]
+implements_rules = ["R-DKAHM", "R-M0DN7", "R-Z8SP5", "R-35CEX", "R-GG4C8"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/host_text.rs"
@@ -59,11 +59,11 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
 - R-BHA03: Only one element draws host text, escaping hidden characters and isolating direction with the escape table
   shared with the CLI, the only framework-free GUI piece the CLI shares (terminal grid content excepted).
 - R-3K9DF: Host text yields only its escaped spellings, its raw value and its plain stretches to act on; an escaped
-  spelling never becomes a saved value. A launcher field that R-YQCPT names shows hidden characters spelled out and
-  reads each complete spelling back as its character, for as long as that rule says. A direct agent's prompt editor
-  shows completed and restored command names escaped and sends them under the exception in detail: a name goes out raw
-  only when Farhelm wrote it there (a completion, or a prompt put back), it is intact and the agent still advertises it;
-  other typed and pasted text stays literal, though a choice still matches its escaped ID.
+  spelling never becomes a saved value. A launcher or template editor field that R-YQCPT names shows hidden characters
+  spelled out and reads each complete spelling back as its character, for as long as that rule says. A direct agent's
+  prompt editor shows completed and restored command names escaped and sends them under the exception in detail: a name
+  goes out raw only when Farhelm wrote it there (a completion, or a prompt put back), it is intact and the agent still
+  advertises it; other typed and pasted text stays literal, though a choice still matches its escaped ID.
 - R-9KBGZ: A compared identity shows only visible (graphic) ASCII other than `<`, `(` and `)` as itself (spaces are
   escaped); its compact form is named in full.
 - R-V21EK: A host value drawn alone is its own text element or a `HostSentence` of its own; where it wraps on an
@@ -187,10 +187,10 @@ or a prompt a history walk, a reattach, a retraction or a refusal put back), its
 still advertises it; otherwise it is sent as shown. Typing or pasting the same spelling anew is never such a selection.
 A choice is matched by its escaped ID as well as its raw one, since setting it sends no text (R-51AQN, R-67S0N).
 
-Second, a launcher field that R-YQCPT names shows each hidden character in its value spelled out, and an edit reads
-every complete spelling in the field back as its character, one the user typed by hand included. This lasts as long as
-R-YQCPT says for that field. The draft and the launch hold the raw text, and a value nobody edited is sent byte for
-byte.
+Second, a launcher or template editor field that R-YQCPT names shows each hidden character in its value spelled out, and
+an edit reads every complete spelling in the field back as its character, one the user typed by hand, or one that stood
+as text in a loaded value, included. This lasts as long as R-YQCPT says for that field. The draft, the launch and a
+saved template hold the raw text, and a value nobody edited is sent or saved byte for byte.
 
 A plain stretch is a piece of the presentation that a finder picks out (a web address or a file path) and that the
 escaping left exactly as the host wrote it, clear of every escape and touching none. It exists so a directly integrated
@@ -198,6 +198,7 @@ agent's transcript can act on a link exactly as drawn (R-Z6HX9, R-2VP7A): its te
 or checking, never for drawing. A value whose spelling is not the shared escaping, such as an identity, has none.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_hidden_character_pasted_into_a_field_shows_at_once_and_saves_raw,
 test:crates/gui/farhelm-gui/src/host_text.rs::every_spoofing_string_is_shown_escaped_and_kept_raw_for_editing,
 test:crates/gui/farhelm-gui/src/host_text.rs::plain_stretches_are_unescaped_host_text_clear_of_every_escape,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::typed_or_pasted_text_naming_an_agent_command_goes_out_as_written,

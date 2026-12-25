@@ -478,10 +478,6 @@ consequences.
   (launcher/draft.rs:625) and Browse (view/browse.rs:138) leave folder_install empty, so a refused launch reopened after
   its host was adopted onto another machine starts in the same-named folder there (R-YX48Z, R-EJQPF).
 
-- [`pasted-line-endings-lock-prompt.md`](pasted-line-endings-lock-prompt.md) — The launcher
-  (launcher/view/shown_text.rs:173) and the template editor (templates/editor.rs:495) lock an initial prompt the user is
-  writing once it holds a pasted \r, a joined emoji or a ZWNJ; clearing it is the only way to edit.
-
 - [`fractional-scaling-refuses-links-at-edge.md`](fractional-scaling-refuses-links-at-edge.md) — On Linux at 125% or
   150% scaling, a link preview pushed against the right edge rounds a pixel past it, so the click is refused every time
   as 'preview isn't visible' (`layers.rs:2990`; not observed running).
@@ -1442,11 +1438,6 @@ consequences.
   `fit_event` (`direct_agent/transcript.rs`) chunks thought, notice and prompt text at `MAX_EVENT_BYTES / 6` without
   subtracting JSON envelope headroom, so control-character-heavy events of those kinds exceed `MAX_EVENT_BYTES` and drop
   on checkpoint restore (reply text was fixed).
-
-- [`trailing-template-editor-paste-leaves-hidden-chars-unescaped.md`](trailing-template-editor-paste-leaves-hidden-chars-unescaped.md)
-  — `Editor::typed` (`templates/editor.rs:466`) leaves pasted hidden characters in template Custom permission flags (or
-  other text fields) unescaped and editable until a later keystroke or Save (while the warning hint and escaped argument
-  pills already appear).
 
 - [`trailing-r-1p2zg-contradicts-ended-direct-error-delete.md`](trailing-r-1p2zg-contradicts-ended-direct-error-delete.md)
   — Spec text: `R-1P2ZG` (`service/sweep/CONTRACT.md:385`) still says sandbox/container Error sessions never delete with
@@ -4749,10 +4740,6 @@ consequences.
 - [`managed-checkout-leaves-submodules-empty.md`](managed-checkout-leaves-submodules-empty.md) — Farhelm clones without
   submodules (`launch.rs:3255`) and nothing in the launcher, Settings, docs or terminal says so, so in a repository that
   uses them the agent starts with empty folders and its first build fails.
-
-- [`pasted-post-clone-keeps-carriage-returns.md`](pasted-post-clone-keeps-carriage-returns.md) — Text pasted into the
-  multi-line settings box keeps the carriage return of each Windows line ending (`text_input.rs:62`), Save accepts it,
-  and the script then fails in every new checkout with no visible cause.
 
 - [`hidden-repository-cache-never-disclosed.md`](hidden-repository-cache-never-disclosed.md) — Beside the ready
   checkout, each host keeps a Git cache of every repository (`repo_cache.rs:24`) that the settings and docs do not

@@ -492,9 +492,9 @@ fn opening_infers_the_switch_and_drops_trust_in_the_draft() {
     );
 }
 
-/// Text the single-line inputs cannot show or keep makes the field read-only, shown escaped; an initial prompt keeps
-/// newline, tab and ordinary emoji editable, while invisible formatting or a selector outside an emoji makes it
-/// read-only too.
+/// A loaded value with characters that change how its text reads makes the field read-only, shown escaped; an initial
+/// prompt keeps newline, tab and ordinary emoji editable, while invisible formatting or a selector outside an emoji
+/// makes it read-only too.
 #[test]
 fn unsafe_text_makes_a_field_read_only() {
     let fields = TemplateFields {

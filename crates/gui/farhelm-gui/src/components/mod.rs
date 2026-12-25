@@ -14,10 +14,12 @@
 //! only where R-BN6N3 allows it: its `Root` around the window (the bootstrap and the screenshot goldens) and the
 //! projection of Farhelm's tokens onto Kit's theme (the theme module), which Kit's input reads.
 //!
-//! Some modules here draw no control. Drawing-only pieces such as `pulse`, `menu_separator`, `spinner`, `warn_badge`
-//! (the amber pill an owner names in its own label), `status_card` (the accent card a pane stands over a terminal,
-//! which its caller fills with controls of its own) and `rail_entry` (what a host rail button shows inside it) have no
-//! input, focus or name, so the label, hover help and role rule does not reach them. `transition`'s [`entrance`] fades an element in as it appears: it is the one place in the GUI crates'
+//! Some modules here draw no control. `spelling` only turns text into what an editable field shows for its hidden
+//! characters and back, for the two editors whose fields do that. Drawing-only pieces such as `pulse`,
+//! `menu_separator`, `spinner`, `warn_badge` (the amber pill an owner names in its own label), `status_card` (the accent
+//! card a pane stands over a terminal, which its caller fills with controls of its own) and `rail_entry` (what a host
+//! rail button shows inside it) have no input, focus or name, so the label, hover help and role rule does not reach
+//! them. `transition`'s [`entrance`] fades an element in as it appears: it is the one place in the GUI crates'
 //! own code where GPUI's animation may be used, for one-shot transitions only (its module docs say why the ticker cannot
 //! draw them and what it keeps). `menu_keys` draws nothing either: its two key handlers go on a control or panel an
 //! owner draws (a menu's toggle, the open menu), whose label, hover help and role that control carries, so the rule has
@@ -59,6 +61,7 @@ mod scroll_box;
 mod scrollbar;
 mod select;
 mod sequence_pill;
+mod spelling;
 mod spinner;
 mod status_card;
 mod status_mark;
@@ -113,6 +116,7 @@ pub(crate) use scroll_box::{CUE_INSET, CUE_WIDTH};
 pub use scrollbar::{SCROLLBAR_WIDTH, Scrollbar, ScrollbarEvent, ScrollbarLines};
 pub use select::{Select, SelectOption};
 pub use sequence_pill::{SequenceChip, SequencePill};
+pub(crate) use spelling::{needs_escaping, respelled, spelled, unspell};
 pub use spinner::{Spinner, spinner_icon};
 pub use status_card::{status_card, status_heading};
 pub use status_mark::StatusMark;

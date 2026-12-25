@@ -59,8 +59,15 @@
 //! and code-editor layouts, not for a box that grows, so this is a recorded deviation rather than something this field
 //! corrects. A tab just short of a stop draws almost no gap, which is why the golden scene leaves tabs out.
 //!
-//! NOTE: A lone `\r` is kept but is not a line break in Kit's layout; it draws as whatever the font has for it. A
-//! pasted `\r\n` breaks the line at its `\n` and keeps the `\r` at the end of the first line.
+//! Pasted Windows line endings, and lone carriage returns, become plain line breaks (R-5W6NH). Kit would keep each `\r`:
+//! it breaks no line in Kit's layout, but it counts as a hidden character, so a pasted first message would show codes
+//! nobody typed. A paste is converted before Kit inserts it ([`paste_with_plain_line_breaks`]), which keeps it one step
+//! for Undo. Text that another program copied on Wayland doesn't pass that hook, so [`TextInputState::subscribe`]
+//! converts it in the box before the owner hears of it, and Undo then starts afresh.
+//!
+//! NOTE: A `\r` in a value the owner set stays, through edits too, because R-GG4C8 keeps a stored post-clone command as
+//! stored. That second way of converting therefore leaves a box alone whose text held one before the change, and a
+//! change that only brings such a text back, as Undo does after the user deleted the part with the `\r`.
 //!
 //! ## The composer
 //!
@@ -179,6 +186,7 @@
 //! Edit menu offer Cut there (R-C65ZF).
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use farhelm_input_mapping::Platform;
@@ -846,6 +854,37 @@ impl TextInputState {
         }
     }
 
+    /// Show the user's own text spelled as `respell` has it, for an owner whose field writes hidden characters out as
+    /// codes (`super::spelling`), with the caret after the text it was behind. Not an edit, as for [`Self::set_text`]:
+    /// the owner has just mirrored the text it respells. Text that is already spelled that way is left alone.
+    ///
+    /// Undo starts afresh when the text changes. If the history stayed, Undo would bring back the raw character, which
+    /// the owner would respell at once, so Undo could never get past it.
+    ///
+    /// `respell` also gets the text before the caret alone, and the caret goes to the end of what it returns for it.
+    pub(crate) fn respell_text(
+        &self,
+        respell: impl Fn(&str) -> String,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let text = self.text(cx);
+        let respelled = respell(&text);
+        if *text == *respelled {
+            return;
+        }
+        let caret = respell(&text[..self.selected_range(cx).end]).len();
+        self.set_text(respelled, window, cx);
+        match &self.0 {
+            Field::Line(input) => {
+                input.update(cx, |state, cx| state.set_selected_range(caret..caret, cx))
+            }
+            Field::Row(area) | Field::Area(area) | Field::Composer(area) => {
+                area.update(cx, |state, cx| state.set_selected_range(caret..caret, cx))
+            }
+        }
+    }
+
     /// Stage an edit for a golden. Kit raises the change event so a form's usual draft binding sees it.
     #[cfg(test)]
     pub(crate) fn edit_for_golden(&self, text: &'static str, window: &mut Window, cx: &mut App) {
@@ -1005,6 +1044,7 @@ impl TextInputState {
             };
             on_event(view, event, window, cx);
         };
+        let before = self.1.clone();
         let events = match &self.0 {
             Field::Line(input) => cx.subscribe_in(
                 input,
@@ -1013,7 +1053,29 @@ impl TextInputState {
                     report(view, event, input.read(cx).value(), window, cx)
                 },
             ),
-            Field::Row(area) | Field::Area(area) | Field::Composer(area) => cx.subscribe_in(
+            // `before` is still the text last reported or set here. The conversion doesn't touch that record, so the
+            // change is reported, once, with plain line breaks.
+            Field::Area(area) => {
+                // The texts that held a carriage return just before a change, so that Undo or Redo bringing one back
+                // is recognized. All of them, not only the last: Kit undoes a run of Backspaces in one step, back to
+                // a text from before the change that took the carriage return out.
+                let with_returns = RefCell::new(HashSet::new());
+                cx.subscribe_in(
+                    area,
+                    window,
+                    move |view, area, event: &InputEvent, window, cx| {
+                        if matches!(event, InputEvent::Change) {
+                            if before.borrow().contains('\r') {
+                                with_returns.borrow_mut().insert(before.borrow().clone());
+                            } else if !with_returns.borrow().contains(&area.read(cx).value()) {
+                                make_line_breaks_plain(area, window, cx);
+                            }
+                        }
+                        report(view, event, area.read(cx).value(), window, cx)
+                    },
+                )
+            }
+            Field::Row(area) | Field::Composer(area) => cx.subscribe_in(
                 area,
                 window,
                 move |view, area, event: &InputEvent, window, cx| {
@@ -1442,6 +1504,57 @@ fn paste_without_line_end(
     true
 }
 
+/// `text` with each Windows line ending and each lone carriage return as a plain line break.
+fn plain_line_breaks(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// Paste `copied` into a growing box with plain line breaks (R-5W6NH), and answer whether that was done. A clipboard
+/// without a carriage return is left to Kit.
+///
+/// So is one with a line for each of several cursors, which only Kit's own paste can put one at each, and which it
+/// strips of their carriage returns itself. `read_only` is as for [`paste_without_line_end`].
+fn paste_with_plain_line_breaks(
+    area: &Entity<TextareaState>,
+    read_only: bool,
+    copied: &gpui::ClipboardItem,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    if read_only {
+        return true;
+    }
+    let Some(text) = copied.text().filter(|text| text.contains('\r')) else {
+        return false;
+    };
+    let cursors = area.read(cx).selections().len();
+    if cursors > 1 && text.split_terminator('\n').count() == cursors {
+        return false;
+    }
+    area.update(cx, |area, cx| {
+        area.replace(plain_line_breaks(&text), window, cx)
+    });
+    true
+}
+
+/// Turn the carriage returns that a change brought into a growing box into plain line breaks, with the caret after the
+/// text it was behind: for text that reached the box past [`paste_with_plain_line_breaks`] (the module docs, "The
+/// growing box"). Kit's `set_value` reports no change, so this can't call itself.
+fn make_line_breaks_plain(area: &Entity<TextareaState>, window: &mut Window, cx: &mut App) {
+    let (text, caret) = {
+        let area = area.read(cx);
+        (area.value(), area.selected_range().end)
+    };
+    if !text.contains('\r') {
+        return;
+    }
+    let caret = plain_line_breaks(&text[..caret]).len();
+    area.update(cx, |area, cx| {
+        area.set_value(plain_line_breaks(&text), window, cx);
+        area.set_selected_range(caret..caret, cx);
+    });
+}
+
 impl RenderOnce for TextInput {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let palette = theme::palette(cx);
@@ -1812,6 +1925,12 @@ impl RenderOnce for TextInput {
             // has one look, and a consumer that needs its box's own adds a builder for it.
             Field::Area(area) => wrapper.child(
                 Textarea::new(&area)
+                    .on_paste({
+                        let (area, read_only) = (area.clone(), self.state.2.clone());
+                        move |copied, window, cx| {
+                            paste_with_plain_line_breaks(&area, read_only.get(), copied, window, cx)
+                        }
+                    })
                     .readonly(self.state.2.get())
                     .aria_label(self.label)
                     .bg(theme::color(palette.well))

@@ -17,7 +17,7 @@ use gpui::{Background, Bounds, Modifiers, TestAppContext, VisualTestContext, poi
 
 use super::draft::{LaunchDraft, Tab};
 use super::view::{Launcher, open};
-use crate::components::{Role, TextInputState};
+use crate::components::{EditCommand, Role, TextInputState};
 use crate::focus::Mark;
 use crate::layers;
 use crate::main_view::MainView;
@@ -2877,6 +2877,149 @@ fn agent_launch_text_holding_invisible_characters_shows_escaped(cx: &mut TestApp
         "--a\u{200b}x",
         "an edit keeps the original character in the draft"
     );
+}
+
+/// Paste `text` into the focused field, as this app's own copy.
+fn paste(cx: &mut VisualTestContext, text: &str) {
+    cx.update(|window, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.into()));
+        window.dispatch_action(EditCommand::Paste.action(), cx);
+    });
+    settle(cx);
+}
+
+/// What the prompt's box shows, codes included.
+fn prompt_text(cx: &mut VisualTestContext) -> String {
+    read(cx, |launcher, _, cx| launcher.prompt.text(cx).to_string())
+}
+
+/// The line that says why the prompt is read-only.
+const PROMPT_LOCKED: &str =
+    "Invisible formatting is shown escaped. Clear the message to replace it.";
+
+/// Click into the prompt and check that it took focus, so that typing that went elsewhere cannot pass for refused.
+fn focus_prompt(cx: &mut VisualTestContext) {
+    click_in_body(cx, "launcher-prompt");
+    assert!(
+        focused(cx, Field::Prompt),
+        "the premise: the click focused the prompt"
+    );
+}
+
+/// Why this matters: a first message used to become read-only under the user's hands when a paste brought a Windows
+/// line ending or a joined emoji, and the only way on was to clear it (R-C4JRZ).
+///
+/// Specified: "say " typed and `one\r\ntwo` pasted give a message with a plain line break and no codes. A pasted
+/// 👩‍💻 then shows its joiner as `<U+200D>`, the message stays editable, and "!" typed next lands behind the emoji.
+/// Launch sends the message with the raw joiner.
+#[gpui::test]
+fn a_message_the_user_pasted_into_stays_editable_and_launches_raw(cx: &mut TestAppContext) {
+    let mut start = LaunchDraft::new(Some(1), "~".into(), None);
+    let _ = start.choose_harness(LaunchHarness::Codex, None, None);
+    let (mut helm, cx) = launcher_on(cx, start);
+    focus_prompt(cx);
+    cx.simulate_input("say ");
+    paste(cx, "one\r\ntwo");
+    assert_eq!(prompt_text(cx), "say one\ntwo", "a plain line break");
+
+    paste(cx, "\u{1F469}\u{200D}\u{1F4BB}");
+    assert_eq!(
+        prompt_text(cx),
+        "say one\ntwo\u{1F469}<U+200D>\u{1F4BB}",
+        "the joiner shows as a code at once"
+    );
+    assert!(!has_node(cx, PROMPT_LOCKED), "and locks nothing");
+    cx.simulate_input("!");
+    settle(cx);
+    assert_eq!(
+        prompt_text(cx),
+        "say one\ntwo\u{1F469}<U+200D>\u{1F4BB}!",
+        "the caret stayed behind the paste"
+    );
+
+    let raw = "say one\ntwo\u{1F469}\u{200D}\u{1F4BB}!";
+    assert_eq!(draft(cx).prompt, raw);
+    let sent = super::launch_tests::press(&mut helm, cx, "/api/sessions");
+    assert_eq!(sent.body.expect("a create has a body")["prompt"], raw);
+}
+
+/// Why this matters: a code in an editable message stands for its character, also one that the user pasted as text or
+/// that stood in the loaded message as text (R-YQCPT, the maintainer's answer to `typed-code-in-message`). The first
+/// edit is the one that could miss it, because the message is not yet an edited one when that edit is read.
+///
+/// Specified: `<U+200B>` pasted into an empty message is the zero-width space in the draft and stays shown as the
+/// code. A loaded message with the text `see <U+200B>` keeps that text until "x" is typed behind it, and then holds
+/// the character.
+#[gpui::test]
+fn a_code_in_an_edited_message_is_read_as_its_character(cx: &mut TestAppContext) {
+    for (loaded, pasted, raw, shown) in [
+        ("", "<U+200B>", "\u{200B}", "<U+200B>"),
+        ("see <U+200B>", "x", "see \u{200B}x", "see <U+200B>x"),
+    ] {
+        let mut start = LaunchDraft::new(Some(1), "~".into(), None);
+        let _ = start.choose_harness(LaunchHarness::Codex, None, None);
+        start.prompt = loaded.into();
+        let (_helm, cx) = launcher_on(cx, start);
+        focus_prompt(cx);
+        keys(cx, "end");
+        assert_eq!(draft(cx).prompt, loaded, "no edit, no reading back");
+        paste(cx, pasted);
+        assert_eq!(draft(cx).prompt, raw);
+        assert_eq!(prompt_text(cx), shown);
+        assert!(!has_node(cx, PROMPT_LOCKED), "{shown:?} is editable");
+    }
+}
+
+/// Why this matters: a template's message was not written here, so its hidden characters stay locked until the user
+/// clears it (R-C4JRZ). An earlier edit of the message must not carry over and unlock what the template put there.
+///
+/// Specified: `first`, whose message holds a direction override, applied to an untouched message gives a read-only one
+/// that shows the code. With that cleared and "mine" typed, `second` replaces it with its own message, which is
+/// read-only again, and typing changes nothing.
+#[gpui::test]
+fn a_templates_message_with_a_hidden_character_is_locked_also_over_an_edited_one(
+    cx: &mut TestAppContext,
+) {
+    let entry = |name: &str, prompt: &str| KeyedEntry {
+        key: name.into(),
+        value: serde_json::json!({"name": name, "fields": {"agent": "codex", "prompt": prompt}}),
+    };
+    let templates = CollectionState {
+        collection: Collection::Templates,
+        meta: meta(&["first", "second"]),
+        entries: vec![
+            entry("first", "do\u{202E}it"),
+            entry("second", "go\u{200B}on"),
+        ],
+    };
+    let start = LaunchDraft::new(Some(1), "~".into(), None);
+    let (mut helm, cx) =
+        super::search_view_tests::launcher_with_these_templates(cx, templates, start);
+    answer_catalog(&mut helm, cx, Some(serde_json::json!([])));
+
+    test_support::click(cx, "launcher-template-first");
+    settle(cx);
+    assert_eq!(draft(cx).prompt, "do\u{202E}it", "the premise: it applied");
+    assert!(has_node(cx, PROMPT_LOCKED), "a loaded message is locked");
+    escaped_until_cleared(
+        cx,
+        "launcher-prompt",
+        "launcher-clear-prompt",
+        "do<U+202E>it",
+        |launcher| &launcher.prompt,
+    );
+
+    cx.simulate_input("mine");
+    settle(cx);
+    assert_eq!(draft(cx).prompt, "xmine", "the premise: an edited message");
+    test_support::click(cx, "launcher-template-second");
+    settle(cx);
+    assert_eq!(draft(cx).prompt, "go\u{200B}on", "the premise: it applied");
+    assert!(has_node(cx, PROMPT_LOCKED), "the edit does not carry over");
+    focus_prompt(cx);
+    keys(cx, "x");
+    assert_eq!(prompt_text(cx), "go<U+200B>on");
+    assert_eq!(draft(cx).prompt, "go\u{200B}on", "typing changed nothing");
 }
 
 /// Commands and resume commands use editable spellings. Keep the characters across edits because the spelling's

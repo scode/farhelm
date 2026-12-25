@@ -76,8 +76,8 @@ template commands are in the agent CLI parts.
 - R-2AMC4: In the editor, choices follow the agent type when set; other fields need no agent type; the model takes free
   text.
 - R-FFS9P: The editor's initial prompt is a growing multiline box when supported or unset; invisible formatting in
-  editor text fields renders escaped and read-only while keeping its raw value across unrelated saves (R-MHSFN,
-  repository and custom-agent exceptions in detail).
+  editor text fields renders escaped, read-only in a value the user has not edited and editable in one they have, while
+  keeping its raw value across saves (R-MHSFN, repository and custom-agent exceptions in detail).
 - R-BKGDB: Incompatible template fields stay visible and prevent saving until corrected or removed.
 - R-1RSBF: Template saving is explicit; Save is greyed and inert with no unsaved changes and keeps focus after saving.
 - R-ZMCGP: A save the helm refuses is reported and the editor keeps the draft, never treating it as saved and never
@@ -393,16 +393,21 @@ test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::the_switch_and_agent_
 
 The initial prompt box grows with its text up to a cap and then scrolls, and is offered on the agent tab. It explains
 that the message is sent on every launch from the template and can be edited in the launcher first; the list summary
-mentions it. Newline and tab remain editable. In every template editor text field (template name, session name, command,
-resume command, model, wrapper prefix, folder or repository, custom permission flags, and initial prompt), invisible
-formatting is shown escaped and read-only, retaining its raw value through unrelated saves (subject to R-MHSFN's save
-refusals for session names and commands, to the repository grammar of R-V4HG8, which has no such characters, so saving
-refuses them in a repository, and to a custom agent's model grammar below); removing and adding a field—or choosing
-Replace name for the template name—replaces it with a fresh value. The characters R-07RYQ spells out beyond control and
-format characters, such as variation selectors, are shown the same way, but R-MHSFN doesn't refuse them. Custom
-permission flags belong to the Approvals field, so removing and adding Approvals replaces them. A custom agent's model
-and effort are each one word of lowercase letters, digits, hyphens and underscores, so saving refuses such characters
-there: the model box still shows them escaped, while the effort box does not escape them.
+mentions it. Newline and tab remain editable, and pasted Windows line endings become plain line breaks (R-5W6NH). In
+every template editor text field (template name, session name, command, resume command, model, wrapper prefix, folder or
+repository, custom permission flags, and initial prompt), invisible formatting in a value the user has not edited there
+is shown escaped and read-only, retaining its raw value through unrelated saves (subject to R-MHSFN's save refusals for
+session names and commands, to the repository grammar of R-V4HG8, which has no such characters, so saving refuses them
+in a repository, and to a custom agent's model grammar below); removing and adding a field—or choosing Replace name for
+the template name—replaces it with a fresh value. A field the user has typed or pasted into stays editable: invisible
+formatting is spelled out as soon as it arrives, an edit reads spellings back as R-YQCPT says, and a save stores the raw
+text, subject to the same refusals. That lasts until something other than typing, such as a picked model suggestion,
+replaces the value; in a template opened again or duplicated, every value counts as one the user has not edited. The
+characters R-07RYQ spells out beyond control and format characters, such as variation selectors, are shown the same way,
+but R-MHSFN doesn't refuse them. Custom permission flags belong to the Approvals field, so removing and adding Approvals
+replaces them. A custom agent's model and effort are each one word of lowercase letters, digits, hyphens and
+underscores, so saving refuses such characters there: the model box still shows them escaped, while the effort box does
+not escape them.
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::the_initial_prompt_keeps_its_line_breaks,
 test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::an_escaped_field_keeps_its_raw_value_until_replaced,
@@ -411,7 +416,12 @@ test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::escaped_custom_words_
 test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::custom_words_with_hidden_characters_make_approvals_read_only,
 test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::single_line_fields_share_the_read_only_boundary,
 test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_hidden_selector_is_shown_escaped_and_saved_raw,
-test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::an_emoji_with_its_own_selector_stays_editable, review
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::an_emoji_with_its_own_selector_stays_editable,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_hidden_character_pasted_into_a_field_shows_at_once_and_saves_raw,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::an_open_quote_shows_its_hidden_character_and_saves_raw_once_closed,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_refused_hidden_character_in_a_session_name_can_be_deleted,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_picked_suggestion_with_a_hidden_character_is_locked_after_typing,
+review
 
 ### R-BKGDB: Incompatible fields block saving
 
@@ -487,9 +497,7 @@ The refusal has a clear message.
 
 The refusal uses the narrower per-character test (`crates/gui/farhelm-gui/src/components/INTERNALS.md`, R-99X1Y).
 Variation selectors, and the few other characters that R-07RYQ spells out and this test doesn't name, can be saved, and
-the editor shows them escaped and read-only (R-FFS9P).
-
-Why: the template editor's single-line fields can neither show nor keep them.
+the editor shows them escaped (R-FFS9P).
 
 enforced_by: test:crates/farhelm-proto/src/launcher.rs::template_commands_refuse_controls_and_invisible_formatting,
 test:crates/farhelm-proto/src/launcher.rs::template_session_names_refuse_hidden_characters_only_when_saved,

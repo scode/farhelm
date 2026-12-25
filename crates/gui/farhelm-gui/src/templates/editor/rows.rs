@@ -159,7 +159,8 @@ impl Rows<'_> {
         ]
     }
 
-    /// The template's name (`.templates-name`), shown escaped and read-only when it holds invisible formatting.
+    /// The template's name (`.templates-name`), shown escaped and read-only when it holds invisible formatting and the
+    /// user has not edited it.
     pub(super) fn name_field(&self) -> AnyElement {
         self.labelled_input(Text::TemplateName)
     }
@@ -209,7 +210,7 @@ impl Rows<'_> {
             .refusal(fields, self.catalog)
             .map(capitalize_validation);
         let mut controls = self.controls(field);
-        if field.read_only(fields) {
+        if self.editor.field_read_only(field) {
             controls.push(
                 hint(
                     format!("templates-{}-escaped", field.key()),

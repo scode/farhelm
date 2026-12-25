@@ -99,6 +99,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   hidden characters spelled out after an edit, as Clone's fields do, rather than only until the first edit. A spelling
   typed there by hand stands for that character. This extends the acceptance of 2026-11-18 to those fields. Source:
   planning question `new-folder-after-edit` of `folders-stay-with-their-machine`.
+- 2026-12-24 (R-YQCPT, R-3K9DF): the maintainer decided that a code such as `<U+200B>` that stands as ordinary text in a
+  first message or a template field becomes the character it names once the field is edited: "Yes, as in the launcher's
+  other fields". R-YQCPT and R-3K9DF therefore name the edited message and the template editor's edited fields too.
+  Source: planning question `typed-code-in-message` of `direct-composer-keys`.
 - 2026-12-24 (R-EJQPF, R-N5PTQ): the maintainer decided that a folder set by a template that also names its host stays
   bound to that installation, as a folder from the host's history does, and approved the wording. Source: triage outcome
   `template-folder-follows-host-to-new-machine.md`, plan `folders-stay-with-their-machine`.
@@ -1415,6 +1419,10 @@ retired: R-976QA
   paste would put the whole text at every cursor rather than one line at each); source: the landing monitor's answer of
   2026-12-15 on the maintainer's behalf, under the maintainer's standing instruction of 2026-10-28, to the block of the
   `direct-agent-surface-and-composer` plan (PR #5647).
+- 2026-12-24 (R-5W6NH): the maintainer decided that a form's growing text box takes pasted Windows line endings as plain
+  line breaks. Kit keeps the carriage returns, and one of them locked a first message until it was cleared. The planner
+  limited the change to what is pasted, because R-GG4C8 keeps a stored post-clone command as stored; source: triage
+  outcome `pasted-line-endings-lock-prompt.md`, planned in `direct-composer-keys`.
 - 2026-12-22 (R-XRNS6): the maintainer decided that Restart with, like Replace with, ignores a press aimed at an action
   the user has not been shown; source: `lore/2026-12-22-structural-improvement-assessment.md`, "Maintainer decisions,
   2026-12-22"
@@ -2037,6 +2045,15 @@ retired: R-M5WZD
   refuses them without escaping them; source: the maintainer's planning answers of 2026-12-13 for the
   `docs-and-comment-cleanup` plan, and the landing monitor's answer on the maintainer's behalf to that plan's second
   block the same day (triage outcome `trailing-citation-rewrite-misattributions.md`).
+- 2026-12-24 (R-FFS9P, R-C4JRZ, R-MHSFN): the maintainer decided that a field the user is editing stays editable when it
+  holds hidden characters and shows each one as a code at once; only a loaded value nobody has touched is locked. For
+  edited text this replaces the read-only treatment confirmed on 2026-12-13. Until then one pasted joined emoji made a
+  first message read-only, and a character pasted into a template field stayed invisible until the template was opened
+  again. R-MHSFN lost its reason, "the template editor's single-line fields can neither show nor keep them", which is no
+  longer true; what a save refuses did not change. The planner applied the decision to every text field of the editor
+  but a custom agent's effort, and left the launcher's wrapper prefix locked; source: triage outcomes
+  `pasted-line-endings-lock-prompt.md` and `trailing-template-editor-paste-leaves-hidden-chars-unescaped.md`, planned in
+  `direct-composer-keys`.
 - 2026-12-13 (R-P2C21): the maintainer approved, word for word, saying that Clone and Replace with of a retired agent
   (such as Cursor or old Grok) show its saved Custom words read-only in the saved-launch summary and keep the launch
   refused until the user switches to an offered agent or to Command; switching to an offered agent clears them. Until

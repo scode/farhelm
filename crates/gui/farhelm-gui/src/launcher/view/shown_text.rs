@@ -12,39 +12,38 @@
 //! both how it shows its value and how an edit is read back, so no field can decode an edit and then show the result
 //! raw. Here's the TLDR of the three kinds:
 //!
-//! - **Read-only, with a Clear button**, where editing the spelling would turn the escape text into new launch words:
-//!   the wrapper prefix in any mode, judged on whatever the field holds, typed text included; the initial prompt,
-//!   judged without its newlines and tabs, whose Clear is the prompt's own Clear initial prompt; and Restart with's
-//!   stored command line and resume command while they still hold the stored value. Clear ends that for the rest of
-//!   the opening, so retyping the stored command leaves the field editable, as the old field stayed after its first
-//!   edit.
+//! - **Read-only, with a Clear button**: the wrapper prefix in any mode, judged on whatever the field holds, typed text
+//!   included; an initial prompt that was loaded and not edited since (R-C4JRZ), judged without its newlines and tabs,
+//!   whose Clear is the prompt's own Clear initial prompt; and Restart with's stored command line and resume command
+//!   while they still hold the stored value. Clear ends that for the rest of the opening, so retyping the stored
+//!   command leaves the field editable, as the old field stayed after its first edit.
 //! - **Editable and spelled out** while the value holds a hidden character: Custom flags and the folder in every mode
 //!   (Replace with and Restart with hold their folder and draw it as text), the command line and resume command (Restart
-//!   with's once cleared), and the session name of Clone, a managed Clone's numbered name included, and of Replace with.
+//!   with's once cleared), an initial prompt the user has edited, without its newlines and tabs (R-C4JRZ), and the
+//!   session name of Clone, a managed Clone's numbered name included, and of Replace with.
 //!   An edit turns each complete spelling back into its character before the draft sees it, so typing beside a spelling
 //!   never turns it into literal text (in a command, its `<` and `>` would be Bash redirections). A spelling the user
-//!   types by hand stands for the same character, which the maintainer accepted on 2026-11-18 for the fields that were
-//!   editable then, and on 2026-12-24 for New's folder and Replace with's name; so a copied value holding the literal
-//!   text `<U+200B>` becomes that character once its field is edited.
+//!   types by hand stands for the same character, and so does one that stood as text in a loaded value, once its field
+//!   is edited (R-YQCPT).
 //! - **Raw**, shown and taken as typed: the conversation id, and New's session name (Restart with draws no name field).
 //!   A template can still set a hidden character in that name unseen: any, if it was saved before R-MHSFN's check, and
 //!   otherwise one that the check allows, such as a variation selector.
 //!
-//! An editable spelling escapes only the hidden characters, and the decoder accepts only exactly the spelling the app
-//! writes, so `<U+0041>`, `<U+200b>` or `<U+0200B>` stay as typed. It takes `<U+FE0F>` for the emoji selector whatever
-//! stands before it: the app shows that spelling only outside an emoji, but an edit can put an emoji in front of it.
-//! A read-only spelling is the app's full host-text one ([`farhelm_proto::text::escaped`]), which also marks a literal
-//! `<U+`, since it is never edited.
+//! `components::spelling`, which the template editor shares, writes and reads the editable spelling. A read-only one is
+//! the app's full host-text spelling ([`farhelm_proto::text::escaped`]), which also marks a literal `<U+`, since it is
+//! never edited.
 //!
 //! Old specs: `restart-with.spec.ts`'s "restart with shows an unsafe stored wrapper prefix without editing its escape
 //! text" and "restart with preserves raw command bytes", and `launcher-tabs.spec.ts`'s "agent switch loads that agent's
 //! remembered wrapper prefix".
 
-use farhelm_proto::text::{can_be_spelled_out, escaped, notation, shown_chars};
-use gpui::{AnyElement, Context, IntoElement, ParentElement as _, Window, div};
+use farhelm_proto::text::escaped;
+use gpui::{AnyElement, App, Context, IntoElement, ParentElement as _, Window, div};
 
 use super::{Input, Launcher, on_launcher};
-use crate::components::{Button, HoverHelp, Role, Tier};
+use crate::components::{
+    Button, HoverHelp, Role, TextInputState, Tier, needs_escaping, respelled, spelled, unspell,
+};
 use crate::launcher::draft::{LaunchDraft, Mode};
 
 /// How a field shows its value: the text (spelled out while the value holds a hidden character, else the value as it
@@ -54,12 +53,18 @@ pub(super) struct FieldText {
     pub(super) read_only: bool,
 }
 
+/// What decides, besides a field's value, whether it is locked.
+///
 /// Restart with locks an unsafe opening command while its field holds that value. Clear releases the lock for the
 /// rest of this opening, so a command retyped after Clear stays editable.
 #[derive(Default)]
 pub(super) struct Opened {
     command: Option<String>,
     resume: Option<String>,
+    /// The initial prompt as the user last edited it. A prompt that differs from it was loaded and not edited since, so
+    /// one holding a hidden character is locked (R-C4JRZ). Comparing the text, rather than keeping a mark, locks what a
+    /// template puts there with no step in the code that applies templates.
+    pub(super) prompt: Option<String>,
 }
 
 impl Opened {
@@ -71,60 +76,15 @@ impl Opened {
                     .then(|| draft.command.command.clone()),
                 resume: needs_escaping(&draft.command.resume, false)
                     .then(|| draft.command.resume.clone()),
+                prompt: None,
             };
         }
         Self::default()
     }
 }
 
-/// Whether `text` holds a hidden character; with `multiline`, a newline or tab does not count, as a message legitimately
-/// has them. The selector inside an ordinary emoji is not one (R-07RYQ), so a message with "❤️" in it stays editable.
-fn needs_escaping(text: &str, multiline: bool) -> bool {
-    shown_chars(text)
-        .any(|(ch, spelled_out)| spelled_out && !(multiline && matches!(ch, '\n' | '\t')))
-}
-
-/// The editable spelling leaves ordinary punctuation alone so the field can still be edited as written.
-fn spelled(raw: &str) -> String {
-    shown_chars(raw)
-        .map(|(ch, spelled_out)| {
-            if spelled_out {
-                notation(ch)
-            } else {
-                ch.to_string()
-            }
-        })
-        .collect()
-}
-
-/// Decode the app's exact spelling of any character it can spell out ([`can_be_spelled_out`]), whatever now stands
-/// around it (R-YQCPT). Comparing with `notation` keeps case and padding in step with the renderer.
-fn unspell(mut visible: &str) -> String {
-    let mut raw = String::with_capacity(visible.len());
-    while let Some(start) = visible.find("<U+") {
-        raw.push_str(&visible[..start]);
-        visible = &visible[start..];
-        let candidate = visible.as_bytes().iter().take(10).position(|b| *b == b'>');
-        if let Some(end @ 7..=9) = candidate
-            && let Ok(code) = u32::from_str_radix(&visible[3..end], 16)
-            && let Some(ch) = char::from_u32(code)
-            && can_be_spelled_out(ch)
-            && notation(ch) == visible[..=end]
-        {
-            raw.push(ch);
-            visible = &visible[end + 1..];
-        } else {
-            // An invalid prefix can precede a valid spelling. Resume at the end of the prefix.
-            raw.push_str("<U+");
-            visible = &visible[3..];
-        }
-    }
-    raw.push_str(visible);
-    raw
-}
-
 /// `raw` as a field shows it: spelled out while it holds a hidden character (read-only with the full spelling when
-/// `lock`, editable with [`spelled`] otherwise), else as it is.
+/// `lock`, editable with [`spelled`] otherwise), else as it is. With `multiline`, a newline or tab is no such character.
 fn shown(raw: &str, multiline: bool, lock: bool) -> FieldText {
     if !needs_escaping(raw, multiline) {
         return FieldText {
@@ -133,7 +93,11 @@ fn shown(raw: &str, multiline: bool, lock: bool) -> FieldText {
         };
     }
     FieldText {
-        text: if lock { escaped(raw) } else { spelled(raw) },
+        text: if lock {
+            escaped(raw)
+        } else {
+            spelled(raw, multiline)
+        },
         read_only: lock,
     }
 }
@@ -158,9 +122,11 @@ pub(super) fn display(raw: &str) -> String {
 
 /// A field's spelling contract in the current draft. Editable spellings must decode through the same policy that
 /// put them on screen. Locked spellings are the full host-text form, with no edit path through that text.
+///
+/// `multiline` leaves newlines and tabs alone, for the prompt.
 enum Spelling {
     Raw,
-    Editable,
+    Editable { multiline: bool },
     Lock { multiline: bool },
 }
 
@@ -169,17 +135,20 @@ impl Input {
     fn spelling(self, draft: &LaunchDraft, opened: &Opened) -> Spelling {
         match self {
             Self::Name if matches!(draft.mode, Mode::Clone { .. } | Mode::ReplaceWith { .. }) => {
-                Spelling::Editable
+                Spelling::Editable { multiline: false }
             }
-            Self::Folder | Self::Flags => Spelling::Editable,
+            Self::Folder | Self::Flags => Spelling::Editable { multiline: false },
             Self::Command if opened.command.as_deref() == Some(&draft.command.command) => {
                 Spelling::Lock { multiline: false }
             }
             Self::Resume if opened.resume.as_deref() == Some(&draft.command.resume) => {
                 Spelling::Lock { multiline: false }
             }
-            Self::Command | Self::Resume => Spelling::Editable,
+            Self::Command | Self::Resume => Spelling::Editable { multiline: false },
             Self::Wrapper => Spelling::Lock { multiline: false },
+            Self::Prompt if opened.prompt.as_deref() == Some(&draft.prompt) => {
+                Spelling::Editable { multiline: true }
+            }
             Self::Prompt => Spelling::Lock { multiline: true },
             Self::Name | Self::Conversation => Spelling::Raw,
         }
@@ -203,17 +172,33 @@ impl Input {
         };
         match self.spelling(draft, opened) {
             Spelling::Raw => as_typed(raw),
-            Spelling::Editable => shown(raw, false, false),
+            Spelling::Editable { multiline } => shown(raw, multiline, false),
             Spelling::Lock { multiline } => shown(raw, multiline, true),
         }
     }
 
     /// Interpret a user edit without changing raw fields or reinterpreting values loaded directly into the draft.
+    ///
+    /// The prompt is asked for by name: this runs before the edit is recorded, so its first edit still finds the policy
+    /// of a loaded prompt.
     pub(super) fn edited_text(self, text: String, draft: &LaunchDraft, opened: &Opened) -> String {
-        if matches!(self.spelling(draft, opened), Spelling::Editable) && text.contains("<U+") {
-            unspell(&text)
-        } else {
-            text
+        let editable = matches!(self, Self::Prompt)
+            || matches!(self.spelling(draft, opened), Spelling::Editable { .. });
+        if editable { unspell(&text) } else { text }
+    }
+
+    /// Spell out in `field` what the edit it has just reported brought in, with the caret kept. Only for a field that
+    /// stays editable; [`Launcher::sync_fields`] shows one that the edit locked.
+    pub(super) fn respell(
+        self,
+        field: &TextInputState,
+        draft: &LaunchDraft,
+        opened: &Opened,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Spelling::Editable { multiline } = self.spelling(draft, opened) {
+            field.respell_text(|text| respelled(text, multiline), window, cx);
         }
     }
 
@@ -262,55 +247,5 @@ impl Launcher {
         self.draft.edit_command_resume(String::new());
         self.sync_fields(window, cx);
         self.changed(cx);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{needs_escaping, spelled, unspell};
-
-    /// Nearby edits must keep the bytes the renderer spelled out, including controls and supplementary characters.
-    #[test]
-    fn editable_spellings_round_trip() {
-        let raw = "é\u{0}\t\n\u{1b}\u{200b}\u{202e}\u{e0001}";
-        assert_eq!(unspell(&spelled(raw)), raw);
-    }
-
-    /// Why this matters: Clone and the command fields show a value from another session spelled out and send what comes
-    /// back out of the field. A character the display spells and the decoder does not know would go out as the literal
-    /// text `<U+FE0F>`, in a command a redirection (R-YQCPT).
-    ///
-    /// Specified: each kind of character that only shown text spells out goes to its spelling and back, the selector of
-    /// an ordinary emoji stays as it is, and a selector whose spelling an edit left behind an emoji is still read as
-    /// that character. A template's first message with a hidden selector counts as hiding something, which makes it
-    /// read-only (R-C4JRZ), and one with an ordinary emoji does not.
-    #[test]
-    fn hidden_selectors_round_trip_and_an_emoji_keeps_its_own() {
-        for (raw, shown) in [
-            ("rm\u{fe0f} x", "rm<U+FE0F> x"),
-            ("a\u{180b}\u{180f}", "a<U+180B><U+180F>"),
-            ("a\u{2065}\u{fff0}", "a<U+2065><U+FFF0>"),
-            ("a\u{fe00}\u{e0100}\u{e0fff}", "a<U+FE00><U+E0100><U+E0FFF>"),
-            ("\u{2764}\u{fe0e}", "\u{2764}<U+FE0E>"),
-            ("\u{2764}\u{fe0f}\u{fe0f}", "\u{2764}\u{fe0f}<U+FE0F>"),
-            (
-                "\u{2764}\u{fe0f} 1\u{fe0f}\u{20e3}",
-                "\u{2764}\u{fe0f} 1\u{fe0f}\u{20e3}",
-            ),
-        ] {
-            assert_eq!(spelled(raw), shown, "{raw:?}");
-            assert_eq!(unspell(shown), raw, "{shown:?}");
-        }
-        assert_eq!(unspell("\u{2764}<U+FE0F>"), "\u{2764}\u{fe0f}");
-        assert!(needs_escaping("review this\nrm\u{fe0f}", true));
-        assert!(!needs_escaping("review this\n\u{2764}\u{fe0f}", true));
-    }
-
-    /// Accept only spellings the renderer could write. A malformed prefix may sit beside a real spelling.
-    #[test]
-    fn only_canonical_hidden_characters_decode() {
-        let literal = "<U+0041><U+0200B><U+200b><U+D800><U+110000><U+200Bえ><U+200B";
-        assert_eq!(unspell(literal), literal);
-        assert_eq!(unspell("<U+x<U+200B>"), "<U+x\u{200b}");
     }
 }
