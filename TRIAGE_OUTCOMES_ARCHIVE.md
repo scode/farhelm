@@ -82168,3 +82168,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   maintainer.
 - Execution: Fixed as decided. Change `ztnykqwuuyrn`, bookmark `plan/screen-readers-hear-changes/09-reconnect-readable`,
   [#6668](https://github.com/scode/farhelm/pull/6668/changes).
+
+## required-update-consequence-not-accessible.md
+
+- Outcome: `fix code`
+- Assessment: A host needs an update before its sessions can be reached again. The sidebar shows that sentence, but
+  someone using a screen reader hears the host's name and the update without the consequence. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. session_list/attention.rs draws the consequence (REQUIRED,
+  about 140) as plain text in identity_line, and row_element's accessible name leaves it out, although it appends the
+  setup warning for the same reason. In this toolkit a text has an accessibility role only when it has an id
+  (vendor/gpui/src/elements/text.rs, about 183). attention/tests.rs:949 and :1023 pin the current names. The case is not
+  among R-R42A3's known gaps, and R-X9NQB says required updates say the sessions stay unreachable. Paths under
+  crates/gui/farhelm-gui/src/ unless named otherwise. Not verified: No screen reader was run. Bucket: `other`. `other`
+  is right: the update itself is still announced. What settles it: R-R6TZG: "All consent, warning and status text shown
+  in the desktop app is exposed to assistive technology".
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Append the sentence to the row's accessible name, as the setup warning already is, and update the
+  two tests. About 20 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not
+  counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item back
+  to the maintainer.
+- Execution: Fixed as decided. Change `xpmxpnmyxyuv`, bookmark `plan/screen-readers-hear-changes/10-update-consequence`,
+  [#6669](https://github.com/scode/farhelm/pull/6669/changes).
