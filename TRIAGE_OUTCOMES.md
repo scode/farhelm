@@ -2513,24 +2513,6 @@
   the header does. About 50 lines, tests included.
 - Execution: planned in `plans/queue/session-pane-cards-offer-help.md`
 
-## trailing-skydive-reconcile-skips-non-common-desktop-track.md
-
-- Outcome: `fix code`
-- Assessment: A release test checks twice that the app restarted only when expected. The second check skips some steps,
-  so it would miss a fault only if the first check also missed it. Partly correct. Checked on main (`230cbcdb1`) by
-  reading the code, not reproduced. releasing/mac-vm-test/skydive.py reconcile still tracks only the common actions.
-  Corrected: the guest-side probe in skydive_commands.py already enforces every transition, so only the redundant host
-  cross-check is affected. The claimed frame and app process mismatch can no longer pass: window_geometry.py:117
-  require_samples rejects it since 472fca2e1 (#5908, 2026-12-22). Bucket: `other`. The bucket fits, less serious than
-  the finding says.
-- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
-  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
-  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
-  that means `fix code`.
-- Completion criteria: Track every action's app process in the host's reconciliation, with a test per kind of
-  transition. About 50 lines, tests included.
-- Execution: planned in `plans/queue/tools-release-checks.md`
-
 ## trailing-voice-host-text-drops-bidi-isolation.md
 
 - Outcome: `fix code`

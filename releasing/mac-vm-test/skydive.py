@@ -105,13 +105,10 @@ def cross_check(action, facts, completed):
         frames = [completed[name]['frame'] for name in skydive_commands.FRAMES[:-1]]
         if frames + [facts['frame']] != facts['frames']:
             raise Refused('window measurements changed')
-    if action in skydive_commands.FRAMES:
-        if facts['desktop'] != completed['launch']['desktop']:
-            raise Refused('measured desktop changed since launch')
-        if action != skydive_commands.FRAMES[0]:
-            first = completed[skydive_commands.FRAMES[0]]['frame']
-            if facts['frame']['window_id'] != first['window_id']:
-                raise Refused('measured window changed since first marker')
+    if action in skydive_commands.FRAMES[1:]:
+        first = completed[skydive_commands.FRAMES[0]]['frame']
+        if facts['frame']['window_id'] != first['window_id']:
+            raise Refused('measured window changed since first marker')
 
 
 def reconcile(run, pair, steps):
@@ -120,6 +117,11 @@ def reconcile(run, pair, steps):
     P1 seed failure is the one observation that can be unavailable before a
     later P0 success. Keep that hole explicit. A failed synchronous command
     otherwise ends the reliable prefix, regardless of the operator's report.
+
+    Follow the app's process through every step, as the guest's probe does. It
+    may change only where the assignment relaunches it, and has to change
+    there. The guest's own tracking can't vouch for a history that reached
+    the host altered or incomplete.
     """
     entry = run.selected(pair)
     task = entry['pending_task']
@@ -131,7 +133,11 @@ def reconcile(run, pair, steps):
 
     order = expected()
     completed, failures = {}, {}
-    desktop = {}
+    # P2 continues with the app that the installer assignment left running.
+    # Its restarts aren't written back to the pair, so importing the same
+    # export again starts from the same process.
+    followup = 'p2-announcements' in task['checks']
+    desktop = {'trial_desktop': entry.get('trial_desktop')} if followup else {}
     for i, step in enumerate(steps):
         action = step['action']
         if i >= len(order) or order[i] != action:
@@ -152,6 +158,16 @@ def reconcile(run, pair, steps):
                     raise Refused('staging evidence changed')
             skydive_commands.validate(run, pair, action, facts)
             cross_check(action, facts, completed)
+            if action != 'installed' and (action != 'stage' or followup):
+                identity = facts['desktop']
+                if not identity.get('pid') or not identity.get('start'):
+                    raise Refused('missing desktop identity')
+                relaunched = action in ('bell', 'normal', 'launch-again')
+                track_desktop(desktop, 'restarted' if relaunched else action, identity)
+                if action == 'reopen' and facts['transition']['launched_desktop_pids'] != [identity['pid']]:
+                    raise Refused('reopen names another desktop process')
+                if action in skydive_commands.COMMON and not followup:
+                    entry.update(desktop)
             if action == skydive_commands.FRAMES[-1]:
                 try:
                     require_frame_changes(facts['frames'])
@@ -172,12 +188,6 @@ def reconcile(run, pair, steps):
                 if latest != entry['latest_at_selection'] or facts['update_path'] != entry['update_path']:
                     raise Refused('update decision mismatch')
                 order = expected()
-            if action in skydive_commands.COMMON and action not in ('stage', 'installed'):
-                identity = facts['desktop']
-                if not identity.get('pid') or not identity.get('start'):
-                    raise Refused('missing desktop identity')
-                track_desktop(desktop, action, identity)
-                entry.update(desktop)
             completed[action] = facts
         except (KeyError, TypeError, RuntimeError, ValueError, OverflowError) as error:
             return completed, failures, f'{action} evidence rejected: {error}'
