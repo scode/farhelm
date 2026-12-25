@@ -3327,7 +3327,8 @@ fn a_request_adopted_without_its_action_says_why_once() {
 /// Format `format`'s golden mid-turn checkpoint, with its open turn marked
 /// uncertain when `uncertain`: what a build of that format saved once the
 /// agent's output was lost during the turn. No golden before format 7
-/// holds such a turn, and they are never regenerated.
+/// holds such a turn or any other sign of a loss, and they are never
+/// regenerated.
 fn golden_mid_turn(format: u16, uncertain: bool) -> serde_json::Value {
     let golden = std::fs::read(golden_dir(format).join("mid-turn.blob")).expect("golden");
     let mut body = body_of(&golden);
@@ -3338,6 +3339,25 @@ fn golden_mid_turn(format: u16, uncertain: bool) -> serde_json::Value {
         turn.insert("uncertain".to_string(), json!(true));
     }
     body
+}
+
+/// Add `events` to the saved transcript in `body`, behind its first event,
+/// which stands for an earlier run's.
+fn insert_after_carried(body: &mut serde_json::Value, events: &[DirectAgentOutput]) {
+    let transcript = body["runtime"]["transcript"]
+        .as_array_mut()
+        .expect("a transcript");
+    let events = events
+        .iter()
+        .map(|event| serde_json::to_value(event).expect("encodes"));
+    transcript.splice(1..1, events);
+}
+
+fn notice(kind: NoticeKind, text: &str) -> DirectAgentOutput {
+    DirectAgentOutput::Notice {
+        kind,
+        text: text.to_string(),
+    }
 }
 
 /// The warnings in `core`'s transcript that say a waiting request lost its
@@ -3373,6 +3393,47 @@ fn finishes(core: &Core) -> Vec<(Option<u64>, farhelm_proto::direct_agent::ToolO
         .collect()
 }
 
+/// The golden mid-turn checkpoint's waiting request, after checking that
+/// `core` offers no approval of it: it has its title alone and lists only
+/// its refusal, and one warning says that output may have been lost before
+/// the update. `case` names the case in a failure.
+fn withheld_request(core: &Core, case: &str) -> farhelm_proto::direct_agent::PermissionRequest {
+    let said = lost_details_warnings(core);
+    assert_eq!(said.len(), 1, "{case}: {said:?}");
+    assert!(
+        said[0].starts_with("some of the agent's output may have been lost before")
+            && said[0].ends_with("can only be refused"),
+        "{case}: {}",
+        said[0]
+    );
+    let [request] = snapshot_of(core)
+        .pending_permissions
+        .try_into()
+        .expect("still waiting");
+    assert_eq!(request.title, "Edit lib.rs", "{case}");
+    assert!(
+        request.locations.is_empty() && request.body.is_empty(),
+        "{case}"
+    );
+    let listed: Vec<&str> = request.options.iter().map(|o| o.id.as_str()).collect();
+    assert_eq!(listed, ["o1"], "{case}: only the refusal");
+    request
+}
+
+/// Check that `core`, restored from the golden mid-turn checkpoint, lost
+/// nothing by it: its edit still runs, its waiting request offers both
+/// options and shows the edit, no warning speaks of that request, and a new
+/// request about an unseen call is held.
+fn nothing_is_withheld(core: &mut Core, case: &str) {
+    let state = snapshot_of(core);
+    assert!(finishes(core).is_empty(), "{case}");
+    let [request] = state.pending_permissions.try_into().expect("waiting");
+    assert_eq!(request.options.len(), 2, "{case}");
+    assert!(!request.body.is_empty(), "{case}");
+    assert_eq!(lost_details_warnings(core), [""; 0], "{case}");
+    assert!(unseen_call_is_held(core), "{case}");
+}
+
 /// Have the agent ask about a call it never reported, giving a summary
 /// title alone, and return whether the request was held. One that was not
 /// must say that lost output is why.
@@ -3395,7 +3456,7 @@ fn unseen_call_is_held(core: &mut Core) -> bool {
         !held,
         fresh.iter().any(|event| matches!(event,
             DirectAgentOutput::Notice { kind: NoticeKind::Warning, text }
-                if text.contains("after some of its output was lost"))),
+                if text.contains("after some of its output may have been lost"))),
         "{fresh:?}"
     );
     held
@@ -3412,8 +3473,8 @@ fn unseen_call_is_held(core: &mut Core) -> bool {
 /// Specified, for the golden mid-turn checkpoint of formats 3 to 6 with its
 /// turn uncertain: the running edit is reported cancelled with no finish
 /// time, and the waiting request about it shows its title alone and lists
-/// only its refusal, with one warning saying output was lost before the
-/// update. A new request about an unseen call is cancelled. After the next
+/// only its refusal, with one warning saying output may have been lost
+/// before the update. A new request about an unseen call is cancelled. After the next
 /// adoption all of that still holds, with no second warning, and refusing
 /// the waiting request resolves it. When that request offers nothing that
 /// refuses, the warning says any answer cancels it.
@@ -3433,22 +3494,7 @@ fn an_older_uncertain_turn_counts_as_lost_output() {
         );
         let mut second = adopted(&encode(first.checkpoint_body()));
         for core in [&mut first, &mut second] {
-            let said = lost_details_warnings(core);
-            assert_eq!(said.len(), 1, "format {format}: {said:?}");
-            assert!(
-                said[0].starts_with("some of the agent's output was lost before")
-                    && said[0].ends_with("can only be refused"),
-                "{}",
-                said[0]
-            );
-            let [request] = snapshot_of(core)
-                .pending_permissions
-                .try_into()
-                .expect("still waiting");
-            assert_eq!(request.title, "Edit lib.rs");
-            assert!(request.locations.is_empty() && request.body.is_empty());
-            let listed: Vec<&str> = request.options.iter().map(|o| o.id.as_str()).collect();
-            assert_eq!(listed, ["o1"], "format {format}: only the refusal");
+            let request = withheld_request(core, &format!("format {format}"));
             assert!(!unseen_call_is_held(core), "format {format}");
             core.on_input(
                 DirectAgentInput::RespondPermission {
@@ -3499,26 +3545,121 @@ fn an_older_uncertain_turn_explains_a_request_without_details_once() {
 }
 
 /// Why: treating every older turn as having lost output would refuse
-/// approvals across each upgrade for nothing. Only the uncertain mark says
-/// output was lost.
+/// approvals across each upgrade for nothing. A session saved whole whose
+/// run shows no loss, neither on its turn nor in its transcript, lost
+/// nothing.
 ///
 /// Specified: format 6's golden mid-turn checkpoint, its turn certain,
-/// restores with its edit still running, its waiting request offering both
-/// options and showing the edit, and no warning about it. A new request
-/// about an unseen call is held.
+/// restores with nothing withheld ([`nothing_is_withheld`]).
 #[test]
 fn an_older_certain_turn_keeps_its_tool_calls() {
     let mut core = adopted(&blob_in(FORMAT_V6, &golden_mid_turn(FORMAT_V6, false)));
-    let state = snapshot_of(&core);
-    assert!(
-        !state
-            .transcript
-            .iter()
-            .any(|event| matches!(event, DirectAgentOutput::ToolCallFinished { .. }))
+    nothing_is_withheld(&mut core, "a certain turn");
+}
+
+/// Why: the uncertain mark goes with the turn that had it, and a session
+/// that lost output between turns never had one. Its tool calls run on with
+/// the actions kept before the loss, so an update offered Allow on details
+/// that may be outdated. The loss itself is in the saved transcript, and
+/// when a long conversation has dropped its oldest part, a loss can no
+/// longer be ruled out (R-AE47K, R-2G0T3).
+///
+/// Specified, for the golden mid-turn checkpoint of formats 3 to 6, whose
+/// turn is certain, with one of these: a gap in its output, with or without
+/// a Restart separator before it, the warning about lost output, that
+/// warning as builds before format 5 saved it (a plain one), or its earlier
+/// events dropped with no Restart separator left. The running edit is reported cancelled with no finish time, the
+/// waiting request can only be refused ([`withheld_request`]), and a new
+/// request about an unseen call is cancelled. The turn stays certain. After
+/// the next adoption all of that still holds, with no second warning. The
+/// warning's words are written out here because released builds saved them.
+#[test]
+fn an_older_run_that_may_have_lost_output_withholds_approval() {
+    let lost = "some of the agent's output was lost; if the turn seems stuck, cancel it";
+    let signs = [
+        (
+            "a gap",
+            vec![DirectAgentOutput::OutputGap { omitted: None }],
+        ),
+        (
+            "a lost-output warning",
+            vec![notice(NoticeKind::OutputLost, lost)],
+        ),
+        (
+            "an old lost-output warning",
+            vec![notice(NoticeKind::Warning, lost)],
+        ),
+        (
+            "a gap after a Restart",
+            vec![
+                notice(
+                    NoticeKind::Info,
+                    farhelm_proto::direct_agent::RESTART_SEPARATOR,
+                ),
+                DirectAgentOutput::OutputGap { omitted: None },
+            ],
+        ),
+        ("dropped events", Vec::new()),
+    ];
+    for format in FORMAT_V3..=FORMAT_V6 {
+        for (sign, events) in &signs {
+            let case = format!("format {format}, {sign}");
+            let mut body = golden_mid_turn(format, false);
+            if events.is_empty() {
+                body["runtime"]["earlier_omitted"] = json!(true);
+            } else {
+                insert_after_carried(&mut body, events);
+            }
+            let mut first = adopted(&blob_in(format, &body));
+            assert_eq!(
+                finishes(&first),
+                [(None, farhelm_proto::direct_agent::ToolOutcome::Cancelled)],
+                "{case}"
+            );
+            let mut second = adopted(&encode(first.checkpoint_body()));
+            for core in [&mut first, &mut second] {
+                withheld_request(core, &case);
+                let turn = snapshot_of(core).turn.expect("the turn goes on");
+                assert!(!turn.uncertain, "{case}");
+                assert!(!unseen_call_is_held(core), "{case}");
+            }
+        }
+    }
+}
+
+/// Why: a Restart starts a new agent process, so what an earlier run lost
+/// says nothing about this one's tool calls, and neither do dropped events
+/// once the separator shows that the run is saved whole. From format 7 on
+/// the state records a loss itself and clears it once the agent has
+/// answered, while the gap stays in the transcript. Withholding Allow in
+/// any of these would refuse approvals for nothing at every update or every
+/// supervisor restart.
+///
+/// Specified: nothing is withheld ([`nothing_is_withheld`]) from format 6's
+/// golden mid-turn checkpoint with a gap and a lost-output warning before a
+/// Restart separator and its earlier events dropped, nor from the same run
+/// saved in format 7 with a gap in it, its earlier events dropped, no
+/// separator and no loss on record.
+#[test]
+fn a_loss_that_is_not_this_older_runs_withholds_nothing() {
+    let gap = DirectAgentOutput::OutputGap { omitted: None };
+    let mut body = golden_mid_turn(FORMAT_V6, false);
+    insert_after_carried(
+        &mut body,
+        &[
+            gap.clone(),
+            notice(NoticeKind::OutputLost, "lost by the run before"),
+            notice(
+                NoticeKind::Info,
+                farhelm_proto::direct_agent::RESTART_SEPARATOR,
+            ),
+        ],
     );
-    let [request] = state.pending_permissions.try_into().expect("waiting");
-    assert_eq!(request.options.len(), 2);
-    assert!(!request.body.is_empty());
-    assert_eq!(lost_details_warnings(&core), [""; 0]);
-    assert!(unseen_call_is_held(&mut core));
+    body["runtime"]["earlier_omitted"] = json!(true);
+    nothing_is_withheld(&mut adopted(&blob_in(FORMAT_V6, &body)), "an earlier run's");
+
+    let mut body = golden_mid_turn(FORMAT_V7, false);
+    insert_after_carried(&mut body, &[gap]);
+    body["runtime"]["earlier_omitted"] = json!(true);
+    nothing_is_withheld(&mut adopted(&blob_in(FORMAT_V7, &body)), "format 7's");
 }

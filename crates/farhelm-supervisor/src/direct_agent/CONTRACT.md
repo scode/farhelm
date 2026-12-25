@@ -826,9 +826,14 @@ request makes the checkpoint unreadable (R-HADPJ).
 
 Format 7 is still read and adopted. It adds two optional things to format 6's frozen state: `tool_state_lost` on
 `AcpState` (R-2G0T3), and the waiting prompt's ID below. Check field presence in raw JSON and refuse `tool_state_lost`
-under formats 1–6 even when null (R-HADPJ). Adopting formats 1–6 starts with `tool_state_lost` absent, unless the open
-turn is marked uncertain, which counts as an output gap and withholds approval of the requests waiting there (R-2G0T3).
-Accepted gap: they record no other loss.
+under formats 1–6 even when null (R-HADPJ). Adopting formats 1–6 starts with `tool_state_lost` absent, unless one of
+these holds: the open turn is marked uncertain; the current run's part of the transcript (after the last Restart
+separator) holds an output gap or an `OutputLost` warning (or a plain warning with the same text, which builds before
+format 5 wrote and later ones keep); or earlier events were dropped and no Restart separator is left, so that part may
+be incomplete. Each engages the lost-tool-state guard, retires the running calls and withholds approval of the requests
+waiting there, as an output gap does (R-2G0T3). The adoption itself marks no turn uncertain and retires no setting
+change. Accepted gap: a message these formats ignored, or a running call they stopped tracking, without such a row is
+not detected.
 
 Format 7 also keeps the ID the app gave a waiting prompt (`crates/farhelm-proto/src/direct_agent/CONTRACT.md`, R-QEZRK),
 optional, as a frozen field of `AcpState.queued`'s entries. Under formats before 7 refuse even a null one on a waiting
@@ -916,6 +921,8 @@ test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_queued_pr
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_damaged_prompt_id_costs_one_event_or_the_checkpoint,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_uncertain_turn_counts_as_lost_output,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_certain_turn_keeps_its_tool_calls,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_run_that_may_have_lost_output_withholds_approval,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_loss_that_is_not_this_older_runs_withholds_nothing,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::waiting_recordings_require_format_six_and_valid_metadata,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::transcript_recordings_require_format_six_and_valid_metadata,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::permission_times_require_format_five,
@@ -1182,11 +1189,12 @@ guard is active (naming whether an output gap, a message that Farhelm had to ign
 the loss). A title, paths or content given in a form Farhelm cannot read never counts as left out, though a null does:
 in a request it cancels the request, and in a `tool_call` or `tool_call_update` it leaves the call with no kept action.
 A request restored without its action (one adopted from a format 1 or 2 checkpoint, which kept its title alone, or from
-a format 3 to 6 one whose open turn is marked uncertain, whose details are dropped, R-AE47K) is listed with that title
-and its refusing options alone, and an answer that approves is refused; with no refusing option, all are listed and
-choosing any of them answers the request cancelled, with a warning, so the ask bar never waits on an answer that can
-only fail. The adoption that restores such a request from the older checkpoint adds a warning saying why it can only be
-refused, or why any answer cancels it, once: a later adoption of the state it leaves says nothing again.
+a format 3 to 6 one whose open turn is marked uncertain or whose current run lost output, or may have, whose details are
+dropped, R-AE47K) is listed with that title and its refusing options alone, and an answer that approves is refused; with
+no refusing option, all are listed and choosing any of them answers the request cancelled, with a warning, so the ask
+bar never waits on an answer that can only fail. The adoption that restores such a request from the older checkpoint
+adds a warning saying why it can only be refused, or why any answer cancels it, once: a later adoption of the state it
+leaves says nothing again.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_permission_request_after_a_gap_never_takes_a_lost_ones_number,
@@ -1259,6 +1267,8 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::format_seven_g
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_uncertain_turn_counts_as_lost_output,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_uncertain_turn_explains_a_request_without_details_once,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_certain_turn_keeps_its_tool_calls,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_run_that_may_have_lost_output_withholds_approval,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_loss_that_is_not_this_older_runs_withholds_nothing,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_request_adopted_without_its_action_offers_only_a_refusal,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_diff_reduced_to_what_is_drawn_draws_the_same,
 test:crates/farhelm-proto/src/direct_agent/tests.rs::a_small_edit_to_a_large_file_reduces_to_the_changed_lines,

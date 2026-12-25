@@ -497,7 +497,11 @@ pub(crate) trait DirectAgentDriver: Send {
     /// included, so a step here must be one a second restore of the state
     /// it leaves repeats as nothing. Events only: nothing is sent from a
     /// restore, which no admission check covers.
-    fn on_restored(&mut self, out: &mut Effects);
+    ///
+    /// `unrecorded_loss` says that the run may have lost output that the
+    /// saved state does not account for, since its format could not
+    /// (`Restored::unrecorded_loss`).
+    fn on_restored(&mut self, unrecorded_loss: bool, out: &mut Effects);
     /// Where the protocol session stands: [`DriverView::phase`] without
     /// building the rest of the view, for the runtime's per-line checks.
     fn phase(&self) -> DriverPhase;

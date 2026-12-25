@@ -36,11 +36,6 @@ consequences.
   After a helm restart or a redialed host link, input on the old connection is accepted after the new snapshot is taken
   (`service/handlers.rs:1891`): a prompt runs after being handed back as not received, and a take-back loses its text.
 
-- [`trailing-old-checkpoint-output-gap-ignored.md`](trailing-old-checkpoint-output-gap-ignored.md) — When a session from
-  an older build is adopted, `on_restored` (`direct_agent/acp.rs:5236`) ignores the `OutputGap` its saved transcript can
-  hold, so Allow can be offered on outdated details; `R-AE47K` accepts this on the untrue ground that no loss was
-  recorded.
-
 - [`trailing-bulk-replace-skipped-confirm-closes-tabs.md`](trailing-bulk-replace-skipped-confirm-closes-tabs.md) — With
   Skip session confirmations on, the marked bar's Restart/Replace ends open terminal tabs on one click
   (`session_list/bulk.rs:488`), while Delete now always asks; `R-HEN3Y` and `R-CR7XB` describe this without a reason.

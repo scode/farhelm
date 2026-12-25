@@ -8853,7 +8853,7 @@ done"#,
     let (snapshot, _, _) = handle.attach().expect("attach");
     assert!(transcript_of(&snapshot).iter().any(|event| matches!(event,
         DirectAgentOutput::Notice { kind: NoticeKind::Warning, text }
-            if text.contains("after some of its output was lost"))));
+            if text.contains("after some of its output may have been lost"))));
     let DirectAgentOutput::Snapshot(state) = snapshot else {
         panic!("a snapshot")
     };

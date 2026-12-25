@@ -100,7 +100,8 @@ use serde_json::Value;
 
 use super::driver::{LaunchPlan, OutboundKind};
 use super::transcript::{
-    MAX_EVENT_BYTES, TRANSCRIPT_EVENTS, cut_to_fit, encoded_len, fit_event, fits_stream_id,
+    MAX_EVENT_BYTES, TRANSCRIPT_EVENTS, current_run_may_have_lost_output, cut_to_fit, encoded_len,
+    fit_event, fits_stream_id,
 };
 
 /// The blob's first four bytes.
@@ -276,6 +277,11 @@ pub(crate) struct Restored {
     pub(crate) driver: Value,
     pub(crate) transcript: Vec<DirectAgentOutput>,
     pub(crate) earlier_omitted: bool,
+    /// The run lost some of the agent's output, or may have, and its format
+    /// had no way to record what that cost
+    /// ([`current_run_may_have_lost_output`], R-AE47K). Never set from
+    /// format 7 on: the driver's own state says it there.
+    pub(crate) unrecorded_loss: bool,
     pub(crate) set_aside: Option<Vec<DirectAgentOutput>>,
     pub(crate) stdout_partial: Vec<u8>,
     pub(crate) stderr_partial: Vec<u8>,
@@ -558,11 +564,14 @@ fn decode_body(format: u16, body: &[u8]) -> Result<Restored, Unreadable> {
         .iter()
         .map(|line| super::transcript::clamp_text(line, 512))
         .collect();
+    let transcript = restore_events(format, runtime.transcript);
     Ok(Restored {
         plan,
         protocol: body.protocol,
         driver: body.driver,
-        transcript: restore_events(format, runtime.transcript),
+        unrecorded_loss: format < FORMAT_V7
+            && current_run_may_have_lost_output(&transcript, runtime.earlier_omitted),
+        transcript,
         earlier_omitted: runtime.earlier_omitted,
         set_aside: runtime
             .set_aside
