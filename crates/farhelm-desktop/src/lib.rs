@@ -1682,7 +1682,8 @@ fn local_supervisor_label(spawned: bool) -> &'static str {
     }
 }
 
-/// The startup deadline ran out before the local host connected.
+/// The startup deadline ran out before the local host connected or was found
+/// to be managed by another Farhelm.
 fn not_connected_in_time(spawned: bool) -> anyhow::Error {
     anyhow::anyhow!(
         "{} did not connect within 30 seconds",
@@ -1697,8 +1698,8 @@ fn not_connected_in_time(spawned: bool) -> anyhow::Error {
 /// Each of those is a settled refusal, not a slow start, so waiting out the
 /// startup deadline only delayed the same failure by 30 seconds and then
 /// reported it as a timeout that named neither the cause nor the remedy.
-/// `None` while the local host is connected, still connecting, or in any
-/// other state.
+/// `None` while the local host is connected, still connecting, managed by
+/// another Farhelm (which opens the window), or in any other state.
 ///
 /// The remedy differs by state. A version mismatch with a supervisor the
 /// app did not spawn has two usual origins that the app cannot tell apart:
@@ -1810,6 +1811,8 @@ fn local_supervisor_refusal(
 /// Wait for the reserved local row to reach the supervisor started above.
 /// The manager intentionally starts actors without waiting for connections;
 /// desktop startup is the consumer that needs the stronger readiness point.
+/// A computer that another Farhelm manages is as ready as it gets: waiting
+/// longer changes nothing, and Take over is in the window (R-X4HJ6).
 async fn await_local_supervisor(
     base: &str,
     state_dir: &Path,
@@ -1869,6 +1872,7 @@ async fn await_local_supervisor_until(
                     && matches!(
                         host.state,
                         farhelm_proto::ui_channel::HostStateView::Connected { .. }
+                            | farhelm_proto::ui_channel::HostStateView::OwnedElsewhere { .. }
                     )
             }) {
                 ensure_managed_supervisor_running(supervisor)?;
@@ -2596,15 +2600,21 @@ mod tests {
     }
 
     /// The startup wait stops at the first host list that shows the local
-    /// supervisor refused, well before its deadline.
+    /// supervisor refused, or this computer managed by another Farhelm, well
+    /// before its deadline.
     ///
-    /// Why it matters: the refusal check is what ends the wait early; without
-    /// it, a refused supervisor waited out the whole 30 s. Specified: a fake
-    /// helm that answers every host-list read with the local host in version
-    /// skew ends the wait with the refusal message, long before a deadline set
-    /// an hour out.
+    /// Why it matters: neither state ends by waiting. Without the refusal
+    /// check, a refused supervisor waited out the whole 30 s. A computer
+    /// managed elsewhere did the same and was then refused on every launch,
+    /// which locked the user out of the whole app, although Take over sits in
+    /// its window. Specified: with a deadline an hour out, a fake helm that
+    /// answers every host-list read with the local host in version skew ends
+    /// the wait with the refusal message. One that shows it managed elsewhere
+    /// ends the wait successfully, whether the app found the supervisor or
+    /// started it. Another host in that state does not end the wait while this
+    /// computer is still connecting.
     #[farhelm_testtrace::test]
-    async fn the_startup_wait_ends_on_a_refused_local_supervisor() {
+    async fn the_startup_wait_ends_once_the_local_state_is_settled() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         // The body the embedded helm would serve: the shared row type, serialized, as the real route does.
@@ -2620,11 +2630,15 @@ mod tests {
             },
         )]})
         .to_string();
-        // A minimal helm: every request, whatever it asks, gets the host list.
+        // A minimal helm: the first request, whatever it asks, gets the first host list, and every later one the second.
+        let refused = body.clone();
+        let served = Arc::new(Mutex::new([body.clone(), body]));
+        let listing = Arc::clone(&served);
         let helm = tokio::spawn(async move {
             loop {
                 let (mut socket, _) = listener.accept().await.unwrap();
-                let body = body.clone();
+                let [next, then] = &mut *listing.lock().unwrap();
+                let body = std::mem::replace(next, then.clone());
                 tokio::spawn(async move {
                     use tokio::io::{AsyncReadExt, AsyncWriteExt};
                     let mut request = Vec::new();
@@ -2665,6 +2679,47 @@ mod tests {
             error.to_string().contains("speaks protocol 9"),
             "the wait must end with the refusal, not a timeout: {error}"
         );
+
+        let host = crate::local_host::tests::host;
+        let elsewhere = farhelm_proto::ui_channel::HostStateView::OwnedElsewhere {
+            host_identity: "id".into(),
+            owner: farhelm_proto::HelmOwnerRefusal {
+                tag: "laptop".into(),
+                owner_revision: "revision".into(),
+                connected: true,
+                last_connected_at: 0,
+            },
+            suspending_observed_at: None,
+        };
+        let listed = |hosts: &[_]| serde_json::json!({ "hosts": hosts }).to_string();
+        let wait = async |lists: [String; 2], started: &mut Option<StartedSupervisor>| {
+            *served.lock().unwrap() = lists;
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(3600);
+            let base = format!("http://{addr}");
+            let ended = await_local_supervisor_until(&base, root.path(), "s", started, deadline);
+            tokio::time::timeout(Duration::from_secs(10), ended)
+                .await
+                .expect("the wait must end long before its deadline")
+        };
+        for mut started in [None, Some(stand_in_supervisor("exec sleep 60"))] {
+            let managed_elsewhere = listed(&[host("local", elsewhere.clone())]);
+            wait([managed_elsewhere, refused.clone()], &mut started)
+                .await
+                .expect("a computer managed elsewhere ends the wait at once, unrefused");
+            if let Some(started) = started {
+                end(started.child);
+            }
+        }
+        let connecting = farhelm_proto::ui_channel::HostStateView::Connecting {
+            attempt: 1,
+            stage: farhelm_proto::ui_channel::ConnectionStage::WaitingForHello,
+            last_error: None,
+        };
+        let undecided = listed(&[host("ssh", elsewhere), host("local", connecting)]);
+        let error = wait([undecided, refused], &mut None)
+            .await
+            .expect_err("another host's state must not end the wait before the next list");
+        assert!(error.to_string().contains("speaks protocol 9"), "{error}");
         helm.abort();
     }
 
