@@ -15,7 +15,8 @@ the one-time legacy settings cleanup and the onboarding seed edit a host's agent
 **The delivery record and its slots**
 
 - R-Q6YPE: The delivery record holds the known home and per-slot stamps (legacy cleanup and launch environment per
-  agent, GitHub token) identifying name, revision and creation UUID (list in detail).
+  agent, GitHub token) identifying name, revision and creation UUID (list in detail); the local host's holds only the
+  take-over cleanup mark.
 - R-0FYHC: Commit each slot's stamp before starting the next (unknown slots retry); mark a changed slot unknown before
   every send, on every transport; over the supervisor connection, send with a strictly increasing in-memory order,
   retrying `Behind` once and stopping on `Replaced` unless a newer lease is live.
@@ -23,12 +24,14 @@ the one-time legacy settings cleanup and the onboarding seed edit a host's agent
 - R-210AQ: On an environment host a successful GitHub token stamp implies helper setup succeeded or gh was missing, so
   ordinary token replacements do not rerun it; on an ordinary SSH host it covers only the token file.
 - R-HR7TV: Delivery-record reads and writes require the same host entry identity and the same kind of row: an
-  environment host's environment binding, or a row that is still an ordinary SSH host.
+  environment host's environment binding, a row that is still an ordinary SSH host, or, for the take-over cleanup mark
+  alone (R-VFXDK), the local row.
 
 **Serializing deliveries to a host**
 
-- R-MPQRS: A per-host mutex serializes setup, connect, replacement and an ordinary SSH host's credentials save; its
-  guard moves through each noncancellable `Db::call` write, so a cancelled caller cannot let later work overtake.
+- R-MPQRS: A per-host mutex serializes setup, connect, replacement, take-over cleanup and an ordinary SSH host's
+  credentials save; its guard moves through each noncancellable `Db::call` write, so a cancelled caller cannot let later
+  work overtake.
 - R-7JGF0: Legacy hosts recover their home with a bounded read-only backend query, without rerunning user-manager
   preparation.
 
@@ -67,9 +70,13 @@ plus a stamp for the GitHub token. Endpoint stamps include the URL and, if a tok
 creation UUID. An ordinary SSH host's legacy cleanup stamps settle as Cleared without any read or write of agent
 settings, since Farhelm never edits a vendor file there.
 
+The local host gets no delivery, so its record holds no home and no stamps, only the mark that cleanup after a take-over
+is due (R-VFXDK). Identity adoption keeps that mark.
+
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::container_connections_resolve_shared_recipe_selections_and_delivery_records,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::recreated_endpoint_names_do_not_match_a_previous_delivery,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::forgetting_stamps_keeps_the_local_cleanup_mark,
 review
 
 ### R-0FYHC: Stamps commit file by file
@@ -94,8 +101,7 @@ Each request over the supervisor connection carries the helm's order for its hos
 compares with the last order it tried there (R-4FXJF): the greater of the last order issued there plus one and the wall
 clock in microseconds since the Unix epoch, kept in memory only. The order is taken and the request sent under the
 host's delivery mutex (R-MPQRS), so for one host and slot requests go out in the order their orders were issued. The
-local host's take-over removals (R-VFXDK) are not sent under it; every one of them is the same removal, so an overlap
-costs at most a Behind answer and a resend.
+local host's take-over removals (R-VFXDK) go out the same way.
 
 The orders only order this helm's requests on one connection. A request left on an older connection is kept from landing
 after a newer one by the supervisor's fence (R-4FXJF): after a reconnect, a restart of this helm, a removed and re-added
@@ -176,9 +182,9 @@ enforced_by: review
 
 ### R-MPQRS: The per-host delivery mutex
 
-Beyond R-64NN4 (each host serializes its credential deliveries): a per-host mutex serializes setup, connect, replacement
-and an ordinary SSH host's credentials save. Its owned guard moves through each noncancellable `Db::call` write, so
-cancelling the caller cannot let later work overtake a queued SQLite update.
+Beyond R-64NN4 (each host serializes its credential deliveries): a per-host mutex serializes setup, connect,
+replacement, take-over cleanup (R-VFXDK) and an ordinary SSH host's credentials save. Its owned guard moves through each
+noncancellable `Db::call` write, so cancelling the caller cannot let later work overtake a queued SQLite update.
 
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_cancelled_record_write_keeps_serialization_until_sqlite_finishes,

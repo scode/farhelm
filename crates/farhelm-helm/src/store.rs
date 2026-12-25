@@ -1169,6 +1169,11 @@ pub(crate) fn warn_storage(operation: &'static str, error: &anyhow::Error) {
     tracing::warn!(error = %farhelm_proto::text::escaped(&cause), "{operation}");
 }
 
+/// The SQL condition that holds exactly for the reserved local row
+/// ([`HostKind::Local`]). For credential delivery's one write there, the mark
+/// that cleanup after a take-over is due (R-HR7TV).
+pub(crate) const LOCAL_ROW_SQL: &str = concat!("kind = '", host_kind_sql!(local), "'");
+
 /// The SQL condition that holds exactly for an ordinary SSH row
 /// ([`HostKind::Ssh`] as [`HostKind::from_columns`] decodes it): an `ssh`
 /// kind with neither environment column set. For statements outside this
@@ -1212,12 +1217,13 @@ pub(crate) enum CredentialSource {
 /// have written or removed the files). With those stamps unknown, the next
 /// delivery pass sends both files again. The record's other fields describe
 /// the login's home (the legacy settings stamps, the home path, the first-run
-/// seed) and stay.
+/// seed) and stay. So does the local row's one field, the mark that cleanup
+/// after a take-over is due (R-Q6YPE).
 ///
 /// The `json_valid` guard is there because `json_remove` raises on malformed
 /// JSON, and both callers run it inside a write that must not fail over a
 /// corrupt record: identity adoption would refuse to adopt, and a take-over
-/// would keep stamps it no longer trusts. Delivery already refuses to read
+/// would never be sent (R-VFXDK). Delivery already refuses to read
 /// such a record, so dropping it loses nothing it could have used; NULL is
 /// the state delivery reads as "never reconciled" and resends both files for.
 ///

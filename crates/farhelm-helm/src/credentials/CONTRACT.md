@@ -104,9 +104,9 @@ R-..." adds only what this module does past that product rule.
   host's first pass writes or removes both files, removing both when nothing is selected), at credential replacement and
   at an ordinary SSH host's credentials save; Update relies on reconnection to apply recipe changes; failures are
   nonfatal warnings.
-- R-VFXDK: After Take over, clear state-file stamps before delivery (sending both removals on the local host), bounded
-  by one command timeout; failures keep the connection usable, stay pending for the next connection, and warn on managed
-  hosts (retries and worker replacement in detail).
+- R-VFXDK: Before a hello that carries a take-over, durably record that cleanup is due: clear a managed host's
+  state-file stamps, or mark the local host. Without that no take-over is sent. The local host gets both removals at
+  each connection until both are confirmed, best effort and logged only. A restart cannot lose the cleanup.
 - R-2VEEA: The production delivery backend and payload are chosen before manager startup; provisioning, environment
   providers and the connection manager share one delivery object, which reaches ordinary SSH hosts over their supervisor
   connection.
@@ -383,28 +383,18 @@ review
 
 ### R-VFXDK: Take over reconciles the state files
 
-When a connection's hello carried a take-over and succeeded, the helm drops the state-file stamps (`claude_environment`,
-`codex_environment` and `github`, the ones identity adoption also removes, R-KYHFQ) from the host's delivery record
-before the connection's delivery pass, so the pass writes or removes both files whatever the record said. The local host
-has no managed credentials and no record, so the helm instead sends removals of both files over the new connection
-(R-QXX9C).
+Before a connection sends a hello that carries a take-over, the helm drops the state-file stamps (`claude_environment`,
+`codex_environment` and `github`, the ones identity adoption also removes, R-KYHFQ) from the host's delivery record and
+commits that, under the host's delivery lock and within the connection attempt's budget (R-D77PC). Unknown stamps are
+the record that cleanup is due, so it survives a lost reply, an edit or a restart, and the next connection's pass writes
+or removes both files. If the write fails, the attempt fails, no take-over is sent and the approval stays for the next
+attempt. If the take-over does not go through, the cost is one repeated delivery, or one needless removal on the local
+host. After a power loss the write can be lost like any other recent one (R-ZVRRD).
 
-The successful hello spends the approval. A later hello carries none. If setup after the hello fails, the step fails or
-times out, or a Retry or an edit interrupts it, the next connection takes up the unfinished work even if a new
-connection worker has replaced the old one. The obligation lasts only while this helm runs and the host stays added.
-Identity adoption also drops it along with the old installation's stamps and warnings (R-GNCXH).
-
-Either step is best effort and bounded by the command timeout of one delivery pass, because it runs before the host is
-shown connected: the stamp reset, its wait for the host's delivery lock included, or the two removals together, which
-are sent side by side so one that is never answered does not keep the other from being tried. Log a failure or timeout
-with fixed text and keep the connection usable. A local removal needs both replies to confirm success (R-YRX91). Local
-failures stay log-only.
-
-The step runs before the connection's lease is registered. A host credentials save or a credential replacement committed
-in that window finds no lease and pushes nothing there. The delivery pass still registers first and reads the committed
-choices. If the reset failed, keep the managed host's warning and retry the reset before using any stamps on the next
-connection or an intervening save or replacement push (R-HK5RP). Once reset, retry only unfinished slots (R-0FYHC).
-Neither a skipped pass nor a match against the old stamps clears the warning.
+The local host has no managed credentials and no stamps. The same step commits a "cleanup due" mark in its row instead.
+While the mark is set, each connection sends removals of both files (R-QXX9C) before the host is shown connected, side
+by side and bounded together by one command timeout. The mark is cleared when both are confirmed (R-YRX91). Failures are
+logged with fixed text and leave the connection usable.
 
 Why: until the take-over another helm owned the supervisor and may have changed or removed those files, so this helm's
 stamps may not say what is on disk, and a stamp match would skip a file that needs rewriting. This helm never delivers
@@ -412,12 +402,13 @@ to the local host, so a credential file there serves none of its choices.
 
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_take_over_settles_credential_files_whatever_the_stamps_say,
-test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::settling_a_take_over_makes_the_next_connect_resend_both,
-test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::settling_a_take_over_of_the_local_host_removes_both_files,
-test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::take_over_steps_that_cannot_finish_give_up_at_the_command_timeout,
-test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_take_over_settlement_cut_short_is_finished_by_the_next_connection,
-test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_take_over_settlement_survives_the_actor_being_replaced,
-test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_failed_take_over_reset_warns_and_retries_on_reconnect,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_prepared_take_over_resends_both_files_even_after_a_restart,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_prepared_local_take_over_removes_both_files_even_after_a_restart,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::refused_local_removals_stay_due_and_omit_supervisor_diagnostics,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::unanswered_local_removals_give_up_together_and_stay_due,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::forgetting_stamps_keeps_the_local_cleanup_mark,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::no_take_over_is_sent_while_its_cleanup_cannot_be_recorded,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_take_over_attempt_cut_short_before_its_hello_keeps_the_approval,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::failed_cleanups_after_a_take_over_still_remove_the_launch_file,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_failed_take_over_removal_retries_locally_without_a_warning,
 review
@@ -447,7 +438,8 @@ test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::claude_
 ### R-FZTH7: The delivery record belongs to delivery
 
 The record is the nullable `hosts.tensorlake_credential_delivery` JSON column; it holds nothing secret (R-FBY6W).
-Ordinary SSH hosts keep their record in the same column. Identity adoption removes the record's state-file stamps in the
+Ordinary SSH hosts keep their record in the same column. The local host has no delivery, so its record holds only the
+mark that cleanup after a take-over is due (R-VFXDK). Identity adoption removes the record's state-file stamps in the
 adoption's own transaction (R-KYHFQ), because they describe files written to the install being replaced.
 
 These schema upgrades in `store.rs` depend on the record's JSON field names (R-VRQS8).
@@ -482,8 +474,8 @@ review
 
 The credential connect hook (the environment provider's, or for an ordinary SSH host the delivery service's own)
 registers the lease before any await of its own and before reading any credential. Steps the connection takes before
-calling the hook, such as a take-over's settlement (R-VFXDK), may await first. Its returned resource bundle retains that
-lease and the tunnel lease through Connected publication and serving; the actor's existing Suspend and Remove
+calling the hook, such as the local host's removals (R-VFXDK), may await first. Its returned resource bundle retains
+that lease and the tunnel lease through Connected publication and serving; the actor's existing Suspend and Remove
 cancellation path drops both before acknowledging parking. Every connected ordinary SSH host registers a lease carrying
 its connection's supervisor client, whether or not the host has choices, so a later save or replacement can push to it
 at once. Deliveries use the client of the newest live lease; a lease that ends withdraws its own client, so when old and

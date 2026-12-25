@@ -33,6 +33,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   run once more there follows from it, and is the plan's choice: preventing it would need a new marker. Source: planning
   page of `removed-credentials-stay-removed`.
 
+- 2026-12-24 (R-VFXDK): the maintainer decided "Record that cleanup is due before taking over". Until then the helm
+  remembered the cleanup in memory after a successful hello, so quitting or crashing at that moment lost it. Source:
+  triage outcome `take-over-credential-cleanup-lost-on-restart.md`. The plan `removed-credentials-stay-removed` chose
+  the rest: no take-over is sent when the record cannot be written, where a failed reset used to be a warning on a
+  connected host, and the local host's row carries a mark (R-FZTH7, R-HR7TV, R-Q6YPE).
+
 ## Protocol and schema changes
 
 - undated (R-XSVRY, R-ZVWEX): protocol 85 moved Claude recipe credentials from settings-file keys to injection from the

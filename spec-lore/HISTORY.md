@@ -81,6 +81,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   `interrupted-delivery-leaves-token-copy.md`. On the planning page of `removed-credentials-stay-removed` the maintainer
   also adopted "Check once for leftover credentials": after the update each sandbox and container is checked once
   (R-42X20, R-2DMB9), because the fix alone would only help from then on.
+- 2026-12-24 (R-QXX9C): the maintainer decided that the cleanup a take-over calls for is recorded before taking over
+  ("Record that cleanup is due before taking over"), so that taking over the local host removes the other Farhelm's
+  files even when this one restarts in between. This replaces retrying only while the helm keeps running. Source: triage
+  outcome `take-over-credential-cleanup-lost-on-restart.md`.
 - 2026-12-24 (R-P2FZ3, R-0STE1, R-QHC43, R-X7A0R, R-Q52B9): the maintainer decided that the prompt of a directly
   integrated agent is one compact control: the reported settings on the editor's top edge, a green elbow from them to
   the draft, and the green block of Farhelm's wordmark as its caret. It replaces the rule above the editor, the `›` in

@@ -65880,3 +65880,19 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `tvkktzqr`, bookmark
   `plan/removed-credentials-stay-removed/04-remove-leftover-copies`,
   [#6158](https://github.com/scode/farhelm/pull/6158/changes).
+
+## take-over-credential-cleanup-lost-on-restart.md
+
+- Outcome: `fix spec+code`
+- Assessment: You take a host over from another Farhelm and the app quits before replacing its credentials. After a
+  restart it has forgotten, and agents keep using the other one's keys. Confirmed. Normally a window of seconds. Checked
+  on main (`c755f4a1f`) by source inspection, not reproduced.
+- Decision: One question settled 17 findings: "Should Farhelm close the rare gaps that leave a secret or permission in
+  place, or destroy files and work?" The maintainer chose "Close them all" on 2026-12-24: Each gets its smallest fix.
+  Two credential gaps share one change, and so do the two checkout folder ones. About 14 changes, roughly 1,400 lines.
+  Rules to change: R-VFXDK and R-QXX9C.
+- Completion criteria: Record that cleanup is due before taking over; about 80–120 lines. Covered by a test. The rule
+  states the behavior.
+- Execution: Fixed as decided. Change `lkzsluvu`, bookmark
+  `plan/removed-credentials-stay-removed/05-take-over-cleanup-survives-restart`,
+  [#6159](https://github.com/scode/farhelm/pull/6159/changes).

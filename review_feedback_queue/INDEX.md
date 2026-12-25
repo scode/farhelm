@@ -164,10 +164,6 @@ consequences.
   `Status::resolve` (`ssh/tailscale.rs:681`) matches a short name against each node's self-reported HostName as well as
   its DNS name, so another tailnet node can block the host or receive its sign-in answers.
 
-- [`take-over-credential-cleanup-lost-on-restart.md`](take-over-credential-cleanup-lost-on-restart.md) — The credential
-  cleanup owed after a Take over lives only in memory (`credential_delivery.rs:1000`), so a helm exit before it finishes
-  leaves the other helm's API key or GitHub token in use with no warning.
-
 - [`mac-uninstall-deletes-oddly-named-mount.md`](mac-uninstall-deletes-oddly-named-mount.md) — On a remote Mac,
   Uninstall's mount check (`provisioning/macos.rs:407`) silently skips a volume whose mount line has a second `on` or
   ` (`, so `rm -rf` deletes the files on it when it sits in Farhelm's folder (`R-KKKEH`).

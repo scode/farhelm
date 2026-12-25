@@ -65,8 +65,8 @@ refreshed, and the reconnection trail in the helm's log. The registry's tables l
 - R-8G6T1: Version-skewed entries are re-probed on the 45-second cadence, so an upgraded host resurfaces by itself.
 - R-Y54PP: Identity-mismatch, duplicate, ownership refusal and sign-in needed are never re-probed on a timer; they wait
   for a user action.
-- R-D77PC: One connection attempt has a 20-second budget covering the transport, hellos, identity recording and the
-  browser-link setting.
+- R-D77PC: One connection attempt has a 20-second budget covering the transport, recording that credential cleanup is
+  due before a take-over (R-VFXDK), hellos, identity recording and the browser-link setting.
 - R-CGPVE: SSH preflight has its own 20-second deadline, replaced by two minutes per SSH question; expiry after a
   question ends the attempt and stops automatic retries.
 - R-6Y9YG: An expired ordinary attempt names the last observed connection stage; the ladder and re-probe cadence carry

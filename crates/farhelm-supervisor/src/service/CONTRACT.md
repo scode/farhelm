@@ -354,10 +354,11 @@ This covers every way a stale request can arise: after a reconnect, a restart of
 retired, the owner being the same), a host removed and added again, or a take-over, the next delivery goes out on a
 connection admitted after the one holding the stale request, and its first request fences that one out. A stale request
 whose file work began before that first request was read lands and is then overwritten by it: the helm made the slot's
-stamp unknown before sending the stale request, and on taking over a new owner drops the slots' state-file stamps, so
-the new connection's pass sends the slot again, resending above the slot's order if it is answered Behind. On the local
-host, which gets no delivery pass, the take-over sends removals of both files instead (R-QXX9C). Either take-over step
-is best effort (R-VFXDK).
+stamp unknown before sending the stale request, and before taking over, a new owner drops the slots' state-file stamps,
+and sends no take-over if that fails, so the new connection's pass sends the slot again, resending above the slot's
+order if it is answered Behind. On the local host, which gets no delivery pass, the helm instead records before the
+take-over that cleanup is due, and sends removals of both files at each connection until both are confirmed (R-QXX9C,
+R-VFXDK). The removals are best effort.
 
 The fence moves on use, never on admission alone. A connection that is admitted and never delivers fences nothing: a
 duplicate host entry's connection, which the helm drops right after its hello, an attempt the helm abandoned whose hello

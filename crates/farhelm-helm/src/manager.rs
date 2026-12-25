@@ -6078,9 +6078,10 @@ impl HostActor {
     /// until serving ends. The service decides which ordinary hosts take part
     /// (the local host does not).
     ///
-    /// Give delivery a chance to finish an earlier Take over before a
-    /// lease can use this connection's stamps (R-VFXDK). A replacement
-    /// actor shares the same delivery service and picks up the same work.
+    /// The local host takes no part in delivery, but credential files from
+    /// before a take-over may still have to be removed there (R-VFXDK). That
+    /// is tried first, so sessions started once the host shows connected do
+    /// not get another helm's credentials.
     async fn connected_resources(
         &self,
         row: &HostRow,
@@ -6088,7 +6089,7 @@ impl HostActor {
         watchdog_enabled: bool,
     ) -> Option<ConnectedResources> {
         if let Some(delivery) = &self.credential_delivery {
-            delivery.settle_take_over(row, &client, &self.events).await;
+            delivery.clean_up_local_host(row, &client).await;
         }
         let Some(kind) = row.kind.environment_provider() else {
             let mut resources = ConnectedResources::default();
@@ -6227,6 +6228,16 @@ impl HostActor {
                 Ok(None) => {}
                 Err(error) => return failure(row, error),
             }
+        }
+        // The supervisor commits the new owner before it answers, so the
+        // cleanup a take-over calls for is recorded before asking (R-VFXDK).
+        // A failure, or this attempt's budget ending first, keeps the approval
+        // for the next attempt.
+        if takeover.is_some()
+            && let Some(delivery) = &self.credential_delivery
+            && let Err(reason) = delivery.prepare_take_over(row).await
+        {
+            return failure(row, anyhow::Error::msg(reason));
         }
         let hello = SupervisorClient::start_for_host_with_heartbeat(
             reader,
@@ -6376,14 +6387,6 @@ impl HostActor {
                 return failure(row, error.context(stage_failure_context(progress.stage)));
             }
         };
-
-        // The successful hello spent the approval. Remember the cleanup
-        // now, before any setup failure or nudge can cut this attempt short.
-        if takeover.is_some()
-            && let Some(delivery) = &self.credential_delivery
-        {
-            delivery.took_over(row);
-        }
 
         // Identity recording can wait on the database before browser-link setup even
         // starts. Both belong to final setup, rather than a completed hello's stage.
