@@ -73527,3 +73527,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   text, so its filler must stay valid text. About 15 lines, tests included.
 - Execution: Fixed as decided. Change `wqxxzmszqvmm`, bookmark `plan/tests-protocol-and-hosts/01-host-test-repairs`,
   [#6433](https://github.com/scode/farhelm/pull/6433/changes).
+
+## agent-input-budget-across-takeover-untested.md
+
+- Outcome: `fix code`
+- Assessment: Farhelm limits how much unsent text may pile up for a stuck agent, and the limit should still hold after
+  Farhelm reconnects. No check covers that, so a mistake that resets the limit on each reconnect could go unnoticed and
+  use ever more memory. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/agent-host/src/host.rs: the docstring at about 2782 says the newcomer `sees its room under the bound`, but the
+  second client in that test never sends input. The tests of the bound (3936, 4002, 4527, 4595) each fill it from one
+  connection. The shipped check is host-wide and right today (1177). Bucket: `other`. `other` is right: no shipped
+  defect.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Add a test in which one client fills most of the budget, a second takes over, and its input is
+  accepted only up to what is left. About 50 lines, tests included.
+- Execution: Fixed as decided. Change `stkuplmmkluy`, bookmark `plan/tests-protocol-and-hosts/02-input-budget-takeover`,
+  [#6434](https://github.com/scode/farhelm/pull/6434/changes).
