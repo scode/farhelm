@@ -9237,7 +9237,7 @@ impl HelmStore {
                     Err(anyhow::Error::new(HostStoreError::DestinationManaged))
                 }
                 Some((HostKind::Ssh, alias, retargeted)) => {
-                    podman::refuse_referenced_place(&tx, host)?;
+                    podman::refuse_referenced_place_retarget(&tx, host)?;
                     // Explicit aliases and the unaliased local display name
                     // are compared here. Colliding with another SSH row's
                     // plain, unaliased destination is not this check's job.

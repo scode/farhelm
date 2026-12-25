@@ -326,13 +326,55 @@ fn validate_container_id(id: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Refuse endpoint loss in the same transaction as the retarget or removal.
-/// Every referring row counts, including an unresolved or stopped environment.
+/// Refuse endpoint loss in the same transaction as the removal or Tailscale setting change.
+/// Every referring row counts, including an unresolved or stopped environment. An address change
+/// goes through [`refuse_referenced_place_retarget`], which says more.
 pub(super) fn refuse_referenced_place(conn: &Connection, host: HostId) -> anyhow::Result<()> {
     if let Some(reason) = referenced_place_reason(conn, host)? {
         anyhow::bail!(reason);
     }
     Ok(())
+}
+
+/// Like [`refuse_referenced_place`], for an address change, with the way out for a Tailscale host.
+///
+/// Farhelm finds a Tailscale host only by the name Tailscale assigned (R-8NGCK). After a rename in
+/// Tailscale the saved name finds nothing, or finds another machine, and the cleanup this refusal
+/// asks for needs the host to be reachable (R-S6JK2). Only a rename back gets the user out, so the
+/// refusal names it. The store can't tell why the user is changing the address, so the sentence is
+/// conditional, and it doesn't promise that the user may rename machines there.
+///
+/// A host saved by IP address has no name to give back and gets the plain refusal. Where the
+/// control server assigns no names, Farhelm goes by the name a machine reports, which renaming it
+/// on the server may not change. The store can't recognize such a network, so it gets the sentence
+/// too.
+pub(super) fn refuse_referenced_place_retarget(
+    conn: &Connection,
+    host: HostId,
+) -> anyhow::Result<()> {
+    let Some(reason) = referenced_place_reason(conn, host)? else {
+        return Ok(());
+    };
+    let (destination, tailscale): (Option<String>, bool) = conn.query_row(
+        "SELECT destination, tailscale FROM hosts WHERE id = ?1",
+        [host],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    // Tailscale's own rename takes the first label; the rest of a full DNS name is the network's.
+    let saved_name = destination
+        .as_deref()
+        .filter(|_| tailscale)
+        .and_then(|destination| crate::ssh::tailscale::destination_host(destination).ok())
+        .filter(|name| name.parse::<std::net::IpAddr>().is_err())
+        .and_then(|name| name.split('.').next());
+    match saved_name {
+        Some(name) => anyhow::bail!(
+            "{reason} If Farhelm can't reach this host because it has a different name in Tailscale, \
+             renaming it there to \"{name}\" makes it reachable again once no other machine uses \
+             that name."
+        ),
+        None => anyhow::bail!(reason),
+    }
 }
 
 /// Release an adopted entry's old claim in its adoption transaction.
@@ -347,6 +389,10 @@ pub(super) fn release_unused_place_claim(conn: &Connection, host: HostId) -> any
 
 /// Inspect the same ownership facts for retargeting and place-identity claims.
 /// An unreadable recipe state is a store failure, so it cannot permit a claim.
+///
+/// The reason is shown to the user for a removal, an address change and a Tailscale setting change
+/// alike, so it names none of them. It is whole sentences, because
+/// [`refuse_referenced_place_retarget`] adds one after it.
 fn referenced_place_reason(conn: &Connection, host: HostId) -> anyhow::Result<Option<String>> {
     let mut statement =
         conn.prepare("SELECT tensorlake_sandbox FROM hosts WHERE place_host = ?1 ORDER BY id")?;
@@ -354,8 +400,13 @@ fn referenced_place_reason(conn: &Connection, host: HostId) -> anyhow::Result<Op
         .query_map([host], |row| row.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
     if !names.is_empty() {
+        let containers = if names.len() == 1 {
+            "a container"
+        } else {
+            "containers"
+        };
         return Ok(Some(format!(
-            "this host runs environments that must be deleted first: {}",
+            "This host still has {containers} to delete first: {}.",
             names.join(", ")
         )));
     }
@@ -379,7 +430,7 @@ fn referenced_place_reason(conn: &Connection, host: HostId) -> anyhow::Result<Op
         }
     }
     Ok((!recipes.is_empty()).then(|| format!(
-        "this host holds recipe images or helpers for {}; clean up those recipes on this host before removing or retargeting it",
+        "This host still has recipe images or helpers for {}. Clean them up on this host first.",
         recipes.join(", ")
     )))
 }
@@ -1304,9 +1355,11 @@ mod tests {
             store.remove_ssh_host(place).await,
             store.update_ssh_destination(place, "new.example").await,
         ] {
-            let reason = result.unwrap_err().to_string();
-            assert!(reason.contains("farhelm-sess-test-first"), "{reason}");
-            assert!(reason.contains("farhelm-sess-test-second"), "{reason}");
+            assert_eq!(
+                result.unwrap_err().to_string(),
+                "This host still has containers to delete first: farhelm-sess-test-first, \
+                 farhelm-sess-test-second."
+            );
         }
         let conn = Connection::open(path).unwrap();
         conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
@@ -1314,6 +1367,76 @@ mod tests {
             conn.execute("DELETE FROM hosts WHERE id = ?1", [place])
                 .is_err()
         );
+    }
+
+    /// A Tailscale host whose name no longer matches can't be reached to delete its containers, and
+    /// its address can't be changed until they are deleted. Changing the address is the obvious
+    /// repair, so its refusal has to name the way out.
+    ///
+    /// Spec (R-S6JK2): refusing to change the address of a Tailscale host that holds a container
+    /// adds that renaming the machine in Tailscale to the saved name makes it reachable, naming the
+    /// short name alone when a login or a full DNS name was saved. A host saved by IP address has no
+    /// such name, an ordinary SSH host is not found through Tailscale, and refusing to remove a host
+    /// or to change its Tailscale setting is not about its address, so none of those say it. Every
+    /// refusal still names the container.
+    #[farhelm_testtrace::test]
+    async fn refusing_a_new_address_names_the_tailscale_rename() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = HelmStore::open(&directory.path().join("helm.db"))
+            .await
+            .unwrap();
+        for (index, (destination, tailscale, name)) in [
+            ("dev", true, Some("dev")),
+            ("me@build.tail1.ts.net", true, Some("build")),
+            ("100.64.0.7", true, None),
+            ("fd7a:115c:a1e0::7", true, None),
+            ("plain", false, None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let place = store.add_ssh_host(destination, None, None).await.unwrap();
+            let row = store
+                .list_hosts()
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|row| row.id == place)
+                .unwrap();
+            if tailscale {
+                assert!(store.set_ssh_tailscale(&row, true).await.unwrap());
+            }
+            let key = format!("box{index}");
+            store
+                .register_session_container(registration(place, &key))
+                .await
+                .unwrap();
+
+            let refused = store
+                .update_ssh_destination(place, "elsewhere")
+                .await
+                .unwrap_err()
+                .to_string();
+            let plain = format!(
+                "This host still has a container to delete first: farhelm-sess-test-{key}."
+            );
+            let expected = match name {
+                Some(name) => format!(
+                    "{plain} If Farhelm can't reach this host because it has a different name in \
+                     Tailscale, renaming it there to \"{name}\" makes it reachable again once no \
+                     other machine uses that name."
+                ),
+                None => plain.clone(),
+            };
+            assert_eq!(refused, expected, "{destination}");
+
+            for other in [
+                store.remove_ssh_host(place).await.unwrap_err(),
+                store.check_ssh_tailscale_edit(place).await.unwrap_err(),
+            ] {
+                assert_eq!(other.to_string(), plain, "{destination}");
+            }
+        }
     }
 
     /// The provider column is part of every kind decode, including scalar

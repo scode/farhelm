@@ -66244,3 +66244,20 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `mlpvyyxq`, bookmark
   `plan/trust-stays-with-its-machine/02-templates-stay-with-the-old-machine`,
   [#6156](https://github.com/scode/farhelm/pull/6156/changes).
+
+## tailscale-short-name-matches-self-reported-name.md
+
+- Outcome: `fix spec+code`
+- Assessment: You added a host by a short name such as dev. Another machine calls itself dev. Farhelm refuses to
+  connect, or, if yours is gone, connects to the other and may send it your password. Confirmed matching. How Tailscale
+  treats reported names is general knowledge, not checked. Checked on main (`c755f4a1f`) by source inspection, not
+  reproduced.
+- Decision: One question settled 17 findings: "Should Farhelm close the rare gaps that leave a secret or permission in
+  place, or destroy files and work?" The maintainer chose "Close them all" on 2026-12-24: Each gets its smallest fix.
+  Two credential gaps share one change, and so do the two checkout folder ones. About 14 changes, roughly 1,400 lines.
+  Rules to change: R-8NGCK.
+- Completion criteria: Prefer Tailscale's own unique name; about 30–50 lines. Hosts added by the other name would need
+  their address edited. Covered by a test. The rule states the behavior.
+- Execution: Fixed as decided. Change `tmwpnzsr`, bookmark
+  `plan/trust-stays-with-its-machine/03-tailscale-assigned-names`,
+  [#6157](https://github.com/scode/farhelm/pull/6157/changes).
