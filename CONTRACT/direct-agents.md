@@ -604,14 +604,14 @@ With the editor empty (no text, no attachments and no upload under way), Escape 
 if it is still the newest shown when pressed and still queued when the host gets the request; its text and attachments
 come back in the editor, and a `/command` comes back as the prompt it was, not as a command to run or a menu to open. It
 comes back into the editor only while the editor is still empty (no text, no attachments, no upload under way):
-otherwise what the user started is neither overwritten nor joined, and the prompt is named beside it and kept in the
-prompt history (Up) as text, with a note saying how many attached files to add again. A press whose prompt already went
-to the agent does nothing and never cancels the turn, and so does a press while the newest prompt shown is still on its
-way to the host's queue (sent while the agent could not take it at once). A prompt the host refuses comes back the same
-way at once. When no prompt is shown queued or on its way to the queue, Escape with no text in the editor cancels the
-running turn, attachments or not, and can interrupt a turn even before it appears. Holding `Esc` or Ctrl+C in the editor
-acts once: each prompt taken back, draft cleared or turn cancelled needs a press of its own, while copying and typing
-keep their repeats.
+otherwise what the user started is neither overwritten nor joined, and the prompt is named beside it and its text, if it
+has any, kept in the prompt history (Up), with a note saying how many attached files to add again. A press whose prompt
+already went to the agent does nothing and never cancels the turn, and so does a press while the newest prompt shown is
+still on its way to the host's queue (sent while the agent could not take it at once). A prompt the host refuses comes
+back the same way at once. When no prompt is shown queued or on its way to the queue, Escape with no text in the editor
+cancels the running turn, attachments or not, and can interrupt a turn even before it appears. Holding `Esc` or Ctrl+C
+in the editor acts once: each prompt taken back, draft cleared or turn cancelled needs a press of its own, while copying
+and typing keep their repeats.
 
 The built-in `/clear` discards on the host alone (R-QHC43). It never recalls a prompt already taken for delivery, and
 later prompts follow whichever conversation it leaves. If a send predating the command appears neither sent nor held on
