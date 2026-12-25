@@ -11096,19 +11096,80 @@ fn a_cut_off_recording_survives_handback_and_remount(cx: &mut TestAppContext) {
 /// A parked surface still receives upload completions. Even a return to the same live editor before the
 /// answer must leave the decision to submit with the user.
 #[gpui::test]
-fn voice_loses_auto_send_when_the_view_is_hidden(cx: &mut TestAppContext) {
+fn voice_loses_auto_send_when_the_view_was_hidden(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.attach(snapshot(Vec::new(), None, Vec::new()));
     h.choose();
     let upload = h.voice_upload("Listen");
     let view = h.view.clone();
     h.cx.update(|_, cx| view.update(cx, DirectAgentView::tab_hidden));
-    assert!(h.read(|view, _| view.is_live()));
+    h.present();
     upload.answer(Ok("/srv/one.wav".into()));
     h.present();
     assert!(h.sent().is_empty());
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("Listen"));
     assert_eq!(h.read(|view, _| view.chips()), ["/srv/one.wav"]);
+}
+
+/// Nobody can see the draft of a hidden chat, and it doesn't survive a quit. The recording waits at its bar with the
+/// path it already has, and one Send puts it into the draft that was left alone meanwhile.
+#[gpui::test]
+fn a_hidden_chat_view_keeps_the_recording(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.live_draft("mine", 0);
+    let upload = h.voice_upload("Listen");
+    let (view, pane) = (h.view.clone(), h.pane.clone());
+    // As behind another tab, no frame draws it from here on.
+    h.cx.update(|_, cx| {
+        pane.update(cx, |pane, cx| {
+            pane.shown = false;
+            cx.notify();
+        });
+        view.update(cx, DirectAgentView::tab_hidden);
+    });
+    h.present();
+    upload.answer(Ok("/srv/one.wav".into()));
+    settle(h.cx);
+    let kept = h.kept_recording().unwrap();
+    assert_eq!(kept.reason, Some(Stopped::NotSent(Undelivered::Switched)));
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("mine"));
+    assert!(h.read(|view, _| view.chips()).is_empty());
+
+    h.cx.update(|_, cx| {
+        pane.update(cx, |pane, cx| {
+            pane.shown = true;
+            cx.notify();
+        });
+    });
+    h.present();
+    h.cx.update(|_, cx| view.update(cx, |view, cx| view.voice_attach(kept.id, cx)));
+    h.present();
+    assert_eq!(h.kept_recording(), None);
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("mine\nListen")
+    );
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/one.wav"]);
+}
+
+/// Behind the unavailable card the draft is out of sight, and nothing can be sent. An upload that lands in that moment
+/// must not count as delivered, because that would delete the only copy the user can still send.
+#[gpui::test]
+fn an_unavailable_chat_keeps_the_recording(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.live_draft("mine", 0);
+    let upload = h.voice_upload("Listen");
+    let view = h.view.clone();
+    h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(true, cx)));
+    upload.answer(Ok("/srv/one.wav".into()));
+    settle(h.cx);
+    assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("mine"));
+    assert!(h.read(|view, _| view.chips()).is_empty());
+    let kept = h.kept_recording().unwrap();
+    assert_eq!(
+        kept.reason,
+        Some(Stopped::NotSent(Undelivered::Disconnected))
+    );
 }
 
 /// A chat's agent that ends during the upload leaves no editor for the instruction. The recording waits for the

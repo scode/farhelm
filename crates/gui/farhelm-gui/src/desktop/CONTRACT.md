@@ -3,7 +3,7 @@ summary = "Desktop integration and help surfaces in the GUI: menu bar, quit on m
 depends = ["crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/templates","crates/gui/farhelm-gui/src/voice","crates/gui/farhelm-input-mapping"]
 wire_depends = ["crates/farhelm-helm/src/ui_channel","website"]
 implements = ["desktop-chrome-and-ui","app-updates","feedback-announcements-help","session-view","keyboard-focus","templates-quick-launch","terminal-tabs","attachments","direct-agents","hosts-ui","settings-and-preferences"]
-implements_rules = ["R-AM5N4"]
+implements_rules = ["R-AM5N4","R-D30DP"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/announcements.rs"

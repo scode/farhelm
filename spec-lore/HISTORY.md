@@ -291,6 +291,10 @@ retired: R-KCWCF
   kept one exception to "only Escape, Cancel or Discard": pressing another key while holding to talk still discards the
   recording. Source: triage outcomes `lost-microphone-discards-dictation.md` and `dictation-lost-when-agent-exits.md`,
   and the planning page of the `keep-dictated-speech` plan, which executed them.
+- 2026-12-24 (R-2P4J5, R-D30DP, R-27FD6, R-DYVZK): the same decision covers leaving right after Send. What was heard
+  uploads without another Send, and nothing is typed for a user who isn't looking. It used to be thrown away if the
+  recorder hadn't finished. A chat that is no longer shown keeps the recording instead of adding the prompt to its draft
+  unseen. Source: triage outcome `sent-dictation-lost-on-quick-switch.md`, executed by the `keep-dictated-speech` plan.
 - 2026-12-24 (R-MC1DX, R-D30DP, R-27FD6, R-3J7J9, R-DYVZK, R-EYM56, R-2N7QS): the same decision covers a failed upload.
   Its completion criterion is to keep the recording until the host has it, with Retry and Discard. A failure, or leaving
   during the upload, used to cost the only copy of the speech. This overrides the maintainer's choice of 2026-11-12 that

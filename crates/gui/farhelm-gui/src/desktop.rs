@@ -83,7 +83,15 @@ impl Global for QuitWhenClosed {}
 /// Needed on both platforms, for different reasons: on macOS GPUI keeps an app running after its last window closes,
 /// and on Linux it quits only once every window has, so an open notices window would keep it running.
 pub fn quit_when_closed(main: AnyWindowHandle, cx: &mut App) {
-    when_closed(main, |cx| cx.quit(), cx);
+    when_closed(
+        main,
+        |cx| {
+            // The window's views are released before the quit handlers run.
+            crate::voice::recordings::quit(cx);
+            cx.quit();
+        },
+        cx,
+    );
 }
 
 /// Whether the main window's close quits the app yet, for the bootstrap's startup test.

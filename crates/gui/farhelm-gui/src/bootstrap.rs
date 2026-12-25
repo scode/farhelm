@@ -418,7 +418,9 @@ fn quit_handler(
     cx: &App,
 ) -> Subscription {
     let mut on_quit = Some(on_quit);
-    cx.on_app_quit(move |_| {
+    cx.on_app_quit(move |cx| {
+        // GPUI releases the windows' views right after this.
+        voice::recordings::quit(cx);
         if let Some(on_quit) = on_quit.take() {
             recorder.quit();
             on_quit();
@@ -510,7 +512,9 @@ mod tests {
     use crate::test_support;
 
     /// A hard exit skips destructors, so GPUI must tell the recorder to
-    /// quit even with the window and the recorder both still referenced.
+    /// quit even with the window and the recorder both still referenced. The
+    /// kept recordings have to know as well, or closing the views would start
+    /// uploads.
     #[gpui::test]
     fn quit_stops_recording_before_host_cleanup(cx: &mut TestAppContext) {
         use std::cell::Cell;
@@ -562,8 +566,10 @@ mod tests {
             .block_test(opening)
             .expect("test window opens");
         assert!(!probe.0.get());
+        assert!(!cx.update(|cx| voice::recordings::quitting(cx)));
         cx.quit();
         assert!(host.get());
+        assert!(cx.update(|cx| voice::recordings::quitting(cx)));
     }
 
     /// A saved frame that is not centered and not the default size, so a window opened at the first-launch frame can

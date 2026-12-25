@@ -9,3 +9,6 @@ isn't on screen. Recordings are also written to disk on this computer, which `se
 
 A failed or cut-off upload brings the recording back too, and so does an agent that was waiting for an answer, instead
 of an attachment error or a path to copy (R-MC1DX, R-D30DP).
+
+Switching away right after Send doesn't stop the upload, but the prompt isn't typed until the user comes back and
+presses Send again (R-D30DP, R-27FD6).

@@ -830,14 +830,15 @@ fn an_uploading_recording_counts_the_others(cx: &mut TestAppContext) {
 }
 
 /// Recordings still take their turn behind files, or their paths would arrive out of order. When the terminal goes
-/// away meanwhile, a waiting one returns to its session and only the file is reported as interrupted.
+/// away meanwhile, there is no order left to keep: the user has sent the recording, so it uploads, and only the file is
+/// reported as interrupted.
 #[gpui::test]
 fn a_recording_waits_its_turn_and_outlives_the_terminal(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     h.agent_status(SessionStatus::Running);
     h.paste(vec![file(real_file().to_str().unwrap())]);
     let _file = h.upload(UploadSource::File(real_file()), "Cargo.toml");
-    let (id, _) = h.dictate();
+    let (id, wav) = h.dictate();
     assert!(h.uploads().is_empty());
     assert_eq!(h.lines(), ["Attaching Cargo.toml…"]);
     let attachments = h
@@ -847,10 +848,37 @@ fn a_recording_waits_its_turn_and_outlives_the_terminal(cx: &mut TestAppContext)
 
     h.cx.update(|_, cx| attachments.update(cx, |a, cx| a.hand_over(cx)));
     settle(h.cx);
-    assert_eq!(
-        h.cx.update(|_, cx| recordings::stopped(id, cx)),
-        Some(Stopped::NotSent(Undelivered::Switched))
-    );
+    let answer = h.upload(UploadSource::Bytes(wav), "voice-1.wav");
+    h.answer(answer, Ok("/state/a".into()));
+    assert!(h.sent().is_empty());
+    assert_eq!(h.kept(Stopped::NotSent(Undelivered::Switched)), id);
+}
+
+/// Closing the main window quits Farhelm, which releases every terminal like leaving it does. That must not start an
+/// upload: nothing could record how it ended, so the next start would call a recording unsent that the host may have.
+#[gpui::test]
+fn quitting_starts_no_upload_for_a_queued_recording(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.agent_status(SessionStatus::Running);
+    h.paste(vec![file(real_file().to_str().unwrap())]);
+    let _file = h.upload(UploadSource::File(real_file()), "Cargo.toml");
+    let (id, _) = h.dictate();
+    let attachments = h
+        .owner
+        .read_with(h.cx, |owner, _| owner.attachments().clone());
+    h.cx.update(|window, cx| {
+        crate::desktop::quit_when_closed(window.window_handle(), cx);
+        window.remove_window();
+    });
+    TestAppContext::update(h.cx, |cx| {
+        attachments.update(cx, |a, cx| a.hand_over(cx));
+        assert_eq!(
+            recordings::stopped(id, cx),
+            Some(Stopped::UploadRefused(
+                "Farhelm closed before the upload started.".into()
+            ))
+        );
+    });
     assert!(h.uploads().is_empty());
 }
 

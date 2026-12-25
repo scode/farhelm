@@ -19,9 +19,10 @@ against the same limit. Each new stream starts at Opening and has to supply its 
 
 The holder also owns a sent recording's upload and what comes of it (R-MC1DX), so that leaving a view loses nothing. The
 attachment queue of the view that sent it gives it its place, and counts it. Once the host has the file, that view
-decides whether the prompt can go in, and tells the holder. Until it does, the holder keeps the recording. The host's
-path is remembered with it, so that the next Send to that session needs no second upload unless the recording was
-continued.
+decides whether the prompt can go in, and tells the holder. Until it does, the holder keeps the recording. If the view
+goes away before the upload's turn came, the holder uploads without a queue, except when Farhelm is closing or the
+connection was reset (R-6YTCT). The host's path is remembered with it, so that the next Send to that session needs no
+second upload unless the recording was continued.
 
 `notice.rs` decides which kept recordings need a window notice because no bar shows them (R-3J7J9). It works the whole
 set out again whenever the recordings, the session list, what the pane draws or the recording indicator change. The

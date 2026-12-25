@@ -15,21 +15,6 @@
   the host keeping undelivered prompts is the same work: schedule them as one plan and remove both.
 - Execution: planned in `plans/queue/keep-typed-messages.md`
 
-## sent-dictation-lost-on-quick-switch.md
-
-- Outcome: `fix spec+code`
-- Assessment: You press Send and immediately open another session. If the microphone hasn't finished closing, the whole
-  prompt vanishes silently. Confirmed. A common habit, but a short window that wasn't measured. Checked on main
-  (`c755f4a1f`) by source inspection, not reproduced.
-- Decision: One question settled 4 findings: "What should happen to dictated speech when something interrupts it?" The
-  maintainer chose "Keep it, even if you switch away or quit" on 2026-12-24: Only Escape, Cancel or Discard throws
-  speech away. Switching sessions while talking stops the microphone but keeps what you said. The recording is saved
-  privately on your computer until it's delivered, so quitting or a crash doesn't lose it. More than 600 lines, not
-  estimated further; it would go through a plan. Rules to change: R-2P4J5.
-- Completion criteria: A sent recording no longer depends on the view it came from. Covered by a test. The rule states
-  the behavior.
-- Execution: planned in `plans/queue/keep-dictated-speech.md`
-
 ## set-aside-draft-lost-on-session-switch.md
 
 - Outcome: `fix spec+code`
