@@ -1981,27 +1981,6 @@
   same change as the card's wording fixes. About 80 lines, tests included.
 - Execution: planned in `plans/queue/tests-gui-sessions.md`
 
-## late-tab-closed-by-open-delete-question.md
-
-- Outcome: `fix spec`
-- Assessment: You press New terminal on a slow host, it is reported as failed, and you choose Delete on that session,
-  which has another tab open. If the new shell opens after all while the question is up, it is closed too, although the
-  question didn't mention it. You could not have typed anything into it. Partly correct. Checked on main (`230cbcdb1`)
-  by reading the code, not reproduced. delete.rs:166-190 and 358-385: a question that named tabs sends the Delete with
-  no tab check. That is what R-7KJS4 states: 'a tab opened after such a prompt was shown is closed without its own
-  consent', headed 'Accepted gap', with no reason. The finding's own analysis of the single route (a New terminal the
-  helm answered with a timeout while the host carried on) is taken from its text. A second desktop app on the same helm,
-  raised as another route, displaces the first window, which goes inert. Not verified: The helm's timeout path was not
-  re-read. Bucket: `other`. `other` is right: what ends is a shell nobody could have used.
-- Decision: One question settled 18 findings: "Is this behavior fine, so that Farhelm's written rules should just say
-  so?" The maintainer chose "Change two in the app, accept the rest" on 2026-12-24: The unread mark survives a restart
-  (about 80 lines), and files saved on a Mac get the normal warning for downloads (about 40 lines). The other 16 are
-  written into the rules, with the reason. For this finding that means `fix spec`. Rules to change: R-7KJS4.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add one
-  sentence to R-7KJS4 giving the reason for the after-the-question case too: the user cannot type into a tab while the
-  question holds the keyboard. No code change.
-- Execution: planned in `plans/queue/rules-sessions-and-launching.md`
-
 ## unsaved-setting-rules-disagree.md
 
 - Outcome: `fix spec`

@@ -1580,10 +1580,6 @@ consequences.
   `the_cards_words_name_the_cause_the_remedy_and_the_evidence` (`session_pane/unavailable_tests.rs:914`) claims every
   cause but skips five host states and three evidence lines.
 
-- [`late-tab-closed-by-open-delete-question.md`](late-tab-closed-by-open-delete-question.md) — Delete after a question
-  that named open tabs is sent without a tab guard (`session_list/delete.rs:376`), so a tab that finishes opening behind
-  the question is closed unnamed (`R-7KJS4` calls it an accepted gap without a reason).
-
 - [`unsaved-setting-rules-disagree.md`](unsaved-setting-rules-disagree.md) — Spec text: `R-51HMW`, `R-H800G` and
   `R-898GY` forbid showing an unsaved setting, which Settings' switches do on purpose, while `R-MX3GK`, `R-P8E54` and
   `R-GP73S` assume an app-wide unsaved copy.

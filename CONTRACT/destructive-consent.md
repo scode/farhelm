@@ -199,7 +199,8 @@ review
 
 This holds whether the prompt named open tabs alone or together with stopping the agent.
 
-Accepted gap: a tab opened after such a prompt was shown is closed without its own consent.
+Accepted gap: a tab opened after such a prompt was shown is closed without its own consent. Why: the user cannot type
+into a tab while the question holds the keyboard.
 
 enforced_by: review
 
