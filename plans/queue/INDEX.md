@@ -19,7 +19,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 3f9b83] `host-uninstall-is-complete.md` — Make uninstall report truthfully, name what it leaves, stop only the right service and close tunnels.
 - [in-flight 4936ad] `hosts-reconnect-with-reasons.md` — Reconnect sooner and with the reason, and never update by itself a host that another Farhelm manages. (after `host-updates-land-safely.md`)
 - [in-flight 0df157] `host-commands-do-not-wait.md` — Keep one slow host, browser, upload or oversized request from holding up or breaking other actions.
-- [pending] `host-settings-keep-edits.md` — Keep Host settings open until changes are saved, and make messages about hosts and their sessions true and useful.
+- [in-flight 978dfd] `host-settings-keep-edits.md` — Keep Host settings open until changes are saved, and make messages about hosts and their sessions true and useful.
 - [pending] `app-starts-and-explains.md` — Open the Mac app in cases where it refuses today, and make its startup and crash messages say what happened. (after `config-transfer-is-safe.md`)
 - [in-flight 13f678] `app-updates-keep-choices.md` — Stop a background update when automatic updates are turned off, and make update checks say what happened, also to screen readers.
 - [pending] `launcher-lists-stay-steady.md` — Keep clicks, Enter and highlights in the launcher's side column and the switcher on the row you chose, and explain refused rows. (after `launch-answers-tell-the-truth.md`)
