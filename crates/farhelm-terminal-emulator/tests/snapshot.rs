@@ -1601,9 +1601,10 @@ fn the_review_reproducers_round_trip() {
 }
 
 /// Output and resizes drawn from the operations that reach awkward grid
-/// states (wide characters and their halves, wraps, tabs, inserts and
-/// deletes, scrolls near the bottom, saved cursors, the alternate screen,
-/// regions, one- and two-column sizes), from 8x4 and from two columns:
+/// states (wide characters and their halves, characters that edit the cell
+/// before them, wraps, tabs, inserts and deletes, scrolls near the bottom,
+/// saved cursors, the alternate screen, regions, one- and two-column sizes),
+/// from 8x4 and from two columns:
 /// every clean state round-trips, and the original and the restored
 /// emulator stay the same through a few more operations. The review's
 /// experiment, with 20,000 sequences here and 300,000 in the ignored test.
@@ -1644,6 +1645,21 @@ fn short_scripts(count: usize, seed: u64) {
         "ab",
         "abcdefghij",
         "e\u{301}",
+        // Input that edits the cell before it: an emoji selector widens or
+        // narrows it, and conjoining Korean letters join it. Alone, each meets
+        // whatever the random order left there: a wrap, an erased cell, half of
+        // a wide character. A lone selector does nothing unless the last
+        // character before it takes one, and a pair has used up its own, so
+        // the bare emoji are here for it to change after a move, a resize or
+        // a restore.
+        "❤\u{fe0f}",
+        "⌚\u{fe0e}",
+        "❤",
+        "⌚",
+        "\u{fe0f}",
+        "\u{fe0e}",
+        "\u{1100}\u{1161}\u{11a8}",
+        "\u{1161}",
         "\x1b[3b",
         "\t",
         "\r\n",
