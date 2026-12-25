@@ -136,6 +136,9 @@ const SHARED_ALIVE_INTERVAL: &str = "ServerAliveInterval=15";
 const SHARED_ALIVE_COUNT: &str = "ServerAliveCountMax=3";
 /// The sign-in client and each jump SSH use the same limit. Ordinary clients keep their batch argv.
 pub(crate) const SSH_ONE_PASSWORD_PROMPT: &str = "NumberOfPasswordPrompts=1";
+/// ssh prints a server's banner only from this level on, and Tailscale sends its browser-check link in the banner. A
+/// quieter level in the user's config would hide the link, and sign-in would wait for nothing (R-9RGY3).
+const SSH_SHOW_BANNER: &str = "LogLevel=INFO";
 
 /// `CONNECTION_OVERRIDES` as `-o` argument pairs, followed by `options` as
 /// further pairs, ready to precede the option terminator.
@@ -377,7 +380,7 @@ pub(crate) fn ssh_sign_in_args(
         control_dir,
         connection,
         access,
-        &["BatchMode=no", SSH_ONE_PASSWORD_PROMPT],
+        &["BatchMode=no", SSH_ONE_PASSWORD_PROMPT, SSH_SHOW_BANNER],
     )
 }
 

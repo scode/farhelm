@@ -278,7 +278,8 @@ test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_yolo_question
 test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::the_plain_replace_question_leaves_focus_once_the_user_moved_on,
 test:crates/gui/farhelm-gui/src/hosts/uninstall/tests.rs::enter_on_a_late_host_question_changes_nothing,
 test:crates/gui/farhelm-gui/src/hosts/setup/tests.rs::enter_on_a_late_host_question_changes_nothing,
-test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::enter_on_a_late_host_question_changes_nothing, review
+test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::enter_on_a_late_host_question_changes_nothing,
+test:crates/gui/farhelm-gui/src/sign_in/tests.rs::enter_on_a_new_browser_check_opens_nothing, review
 
 ### R-P7CB7: Another app is not by itself moving on
 
@@ -362,7 +363,8 @@ the moved-on test (R-8E0C9).
 enforced_by:
 test:crates/gui/farhelm-gui/src/sign_in/tests.rs::a_touch_and_answer_only_hand_focus_to_the_same_attempt_or_already_waiting_hosts,
 test:crates/gui/farhelm-gui/src/sign_in/tests.rs::an_ssh_question_mid_work_waits_without_taking_terminal_input,
-test:crates/gui/farhelm-gui/src/sign_in/tests.rs::explicit_sign_in_waits_for_the_requested_hosts_question
+test:crates/gui/farhelm-gui/src/sign_in/tests.rs::explicit_sign_in_waits_for_the_requested_hosts_question,
+test:crates/gui/farhelm-gui/src/sign_in/tests.rs::a_question_after_a_browser_check_waits_in_the_sidebar
 
 ### R-1V053: A waiting SSH question's row opens it
 

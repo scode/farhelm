@@ -74,6 +74,7 @@ pub(super) fn host_add_sign_in_setup(state: &SceneState, window: &mut Window, cx
             new_address: None,
             prompt: "Verification code:".into(),
             notice: false,
+            link: None,
             expires_at: i64::MAX,
         }),
     );

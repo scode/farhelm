@@ -136,7 +136,8 @@ where offered) even after the first question. Use the same bounds and escaping a
 post-question output out of logs (including automatic-update failure logs), persistent state, and agent replies.
 
 enforced_by:
-test:/crates/farhelm-helm/src/ssh_sign_in/tests.rs::setup_keeps_a_failed_final_check_alongside_the_ssh_exit, review
+test:/crates/farhelm-helm/src/ssh_sign_in/tests.rs::setup_keeps_a_failed_final_check_alongside_the_ssh_exit,
+test:/crates/farhelm-helm/src/ssh_sign_in/tests.rs::a_browser_check_that_comes_to_nothing_waits_for_the_user, review
 
 ### R-W88EW: Cancel kills before closing the helper
 

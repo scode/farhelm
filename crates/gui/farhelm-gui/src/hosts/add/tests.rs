@@ -507,6 +507,7 @@ fn inline_question(attempt: &str) -> SshQuestion {
         new_address: None,
         prompt: "Verification code:".into(),
         notice: false,
+        link: None,
         expires_at: i64::MAX,
     }
 }

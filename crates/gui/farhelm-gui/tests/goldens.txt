@@ -708,6 +708,8 @@ linux/ssh-sign-in-duo--dark.png 8f7e54e5fc4cc98dc6dd9993d896747642ef1118
 linux/ssh-sign-in-duo--light.png 66fbc66ba98bdc0db64c0cfbae10d71a31edc052
 linux/ssh-sign-in-host-key--dark.png 9cd8b6ee8981db1fca0441997d4c3df58f70fd8b
 linux/ssh-sign-in-host-key--light.png 27be223bfa2c80e9f720ddad7a0133f46a8b20a8
+linux/ssh-sign-in-link--dark.png a165ef19b4d88c3b231368079a59d2bb81793cc3
+linux/ssh-sign-in-link--light.png 289625a3aa6c655e3436fb0933d9f07fa6e2311f
 linux/ssh-sign-in-needed--dark.png 29ebe086690006b2f5512303448488bc8bbb5314
 linux/ssh-sign-in-needed--light.png 70de78560bbbd94381048e58146755bfe5f1344b
 linux/ssh-sign-in-notice--dark.png e577e99ef86c242d8961b6f2e0b36c8e9fe50273

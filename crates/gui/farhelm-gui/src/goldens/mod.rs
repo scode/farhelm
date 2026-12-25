@@ -1507,6 +1507,12 @@ static SCENES: &[Scene] = &[
         setup: sign_in_notice,
     },
     Scene {
+        name: "ssh-sign-in-link",
+        size: (970., 522.),
+        draw: sign_in_surfaces,
+        setup: sign_in_link,
+    },
+    Scene {
         name: "ssh-sign-in-needed",
         size: (970., 522.),
         draw: sign_in_surfaces,

@@ -117,8 +117,8 @@ starts "Beyond R-..." adds only what the client does past that product rule.
 
 **Sign-in**
 
-- R-9RGY3: With no live master on an ordinary SSH host, the sessions actor signs in through an interactive client that
-  leaves an authenticated master behind; every other client keeps `BatchMode=yes`.
+- R-9RGY3: With no live master on an ordinary SSH host, the sessions actor and setup's sign-in preflight (R-V13MW) sign
+  in through an interactive client that leaves an authenticated master behind; every other client keeps `BatchMode=yes`.
 - R-Q7XMP: Container routes leave sign-in to the host owning the connection; an over-long or `${` socket path takes the
   unshared batch path with no sign-in, and a failure before reaching the host names the state-directory constraint.
 - R-MX1T3: The sessions actor shows the waiting stage while a sign-in question is open; cancellation, expiry or failure
@@ -160,7 +160,8 @@ starts "Beyond R-..." adds only what the client does past that product rule.
 - R-M7MR8: Host-manager diagnostics may be noisy and repeat indefinitely; a collision check emits one summary event per
   refresh (known gap).
 - R-SGMFC: Failure display shows at most 128 raw bytes per stderr line, then the bounded control-escaped normalization;
-  live Connecting detail never shows the attempt's stderr.
+  live Connecting detail never shows the attempt's stderr, whose only part shown while SSH runs is Tailscale's
+  browser-check link, in the sign-in notice (R-REZPK).
 - R-V5KSH: Before hello, natural ssh exit 255 means a connection or login failure, 126 and 127 a remote Farhelm that
   could not be executed or found, 75 no supervisor running (with the start command when it can be shown exactly,
   otherwise a description), and any other status a failed remote command (known gap in detail).
@@ -380,12 +381,13 @@ enforced_by: review
 
 ### R-9RGY3: Interactive sign-in leaves a master
 
-Beyond R-REZPK (session sign-in asks its questions through OpenSSH askpass): the sessions actor checks for a live shared
-socket before dialing. With no master on an ordinary SSH host, it starts an interactive client in its own process group,
-with `ControlMaster=auto`, `SSH_ASKPASS_REQUIRE=force` and one password attempt; a short remote command leaves the
-authenticated master behind. Other clients keep `BatchMode=yes`.
+Beyond R-REZPK (sign-in asks its questions through OpenSSH askpass): the sessions actor checks for a live shared socket
+before dialing. With no master on an ordinary SSH host, it starts an interactive client in its own process group, with
+`ControlMaster=auto`, `SSH_ASKPASS_REQUIRE=force`, one password attempt and `LogLevel=INFO`; a short remote command
+leaves the authenticated master behind. The log level overrides the user's config, for sessions and setup alike, because
+a quieter one would hide Tailscale's browser-check link (R-REZPK). Other clients keep `BatchMode=yes`.
 
-enforced_by: review
+enforced_by: test:/crates/farhelm-helm/src/ssh/tailscale.rs::all_shared_operations_keep_the_pinned_transport, review
 
 ### R-Q7XMP: When sign-in cannot ask
 
@@ -416,14 +418,16 @@ test:/crates/farhelm-helm/src/store.rs::schema_106_adds_an_unfrozen_sign_in_free
 ### R-CGPVE: SSH preflight deadlines
 
 An interactive SSH preflight's deadline is its own: 20 seconds for the sessions connection, 15 for the setup connection.
-Each SSH question or notice replaces it with two minutes. Once the answer is sent, or a notice ends while SSH goes on,
-SSH has at least that ordinary time again, or what is left of the two minutes if that is longer. Expiry before any
+Each SSH question or notice replaces it with two minutes, except that a further browser-check link (R-REZPK) gets only
+what is left of the first one's. Once the answer is sent, or a notice ends while SSH goes on without showing another
+link, SSH has at least that ordinary time again, or what is left of the two minutes if that is longer. Expiry before any
 question or notice is an ordinary connection failure.
 
 enforced_by:
 test:/crates/farhelm-helm/src/manager.rs::silent_ssh_preflight_keeps_the_retry_ladder_and_limits_startup_origin,
 test:/crates/farhelm-helm/src/ssh_sign_in/tests.rs::a_silent_peer_expires_without_a_sign_in_question,
-test:/crates/farhelm-helm/src/ssh_sign_in/tests.rs::a_late_answer_leaves_ssh_its_ordinary_time, review
+test:/crates/farhelm-helm/src/ssh_sign_in/tests.rs::a_late_answer_leaves_ssh_its_ordinary_time,
+test:/crates/farhelm-helm/src/ssh_sign_in/tests.rs::whatever_ssh_does_next_replaces_a_browser_check, review
 
 ### R-DZNEH: The Tailscale bit travels with the destination
 
@@ -535,7 +539,8 @@ review
 
 Failure display uses at most 128 raw bytes per stderr line, followed by the existing bounded, control-escaped
 normalization of the assembled diagnostic. Live Connecting detail carries only the closed stage vocabulary, never the
-current attempt's stderr.
+current attempt's stderr. While SSH still runs, the one thing taken from its stderr for display is Tailscale's
+browser-check link, which goes into the sign-in notice (R-REZPK).
 
 enforced_by:
 test:/crates/farhelm-helm/src/manager.rs::ssh_failure_tail_is_bounded_escaped_and_does_not_hide_the_io_error, review
