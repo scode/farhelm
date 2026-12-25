@@ -725,62 +725,150 @@ A text the maintainer approved is used exactly as it stands here. Changing its m
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-25 (claim 2d7d1d).
+### 2026-12-25: answer to a blocked question
 
-### What is done
+The question, as the executor put it:
 
-This plan is about the approval dialog you get when an agent asks Farhelm to do something. Before, the dialog for
-deleting or restarting a session left out part of what would happen, and an agent could change a launch template's
-resume command without saying whether it bypasses safety checks. The reason for a refused answer could be out of view,
-or hidden behind an outdated line about another tunnel action. Opening another waiting request from the keyboard sent
-your next keys to the agent. And the dialog for removing a host used other words than Farhelm's own question. These come
-from eight review findings. On 2026-12-24 you decided to fix six of them; the other two, both about the host removal
-words, were settled by an existing rule without asking you. The plan follows those outcomes.
+> Blocked on 2026-12-25 (claim 2d7d1d).
+>
+> ### What is done
+>
+> This plan is about the approval dialog you get when an agent asks Farhelm to do something. Before, the dialog for
+> deleting or restarting a session left out part of what would happen, and an agent could change a launch template's
+> resume command without saying whether it bypasses safety checks. The reason for a refused answer could be out of view,
+> or hidden behind an outdated line about another tunnel action. Opening another waiting request from the keyboard sent
+> your next keys to the agent. And the dialog for removing a host used other words than Farhelm's own question. These
+> come from eight review findings. On 2026-12-24 you decided to fix six of them; the other two, both about the host
+> removal words, were settled by an existing rule without asking you. The plan follows those outcomes.
+>
+> All of it is built, in six draft pull requests: [#6280](https://github.com/scode/farhelm/pull/6280/changes),
+> [#6291](https://github.com/scode/farhelm/pull/6291/changes),
+> [#6300](https://github.com/scode/farhelm/pull/6300/changes),
+> [#6306](https://github.com/scode/farhelm/pull/6306/changes),
+> [#6319](https://github.com/scode/farhelm/pull/6319/changes) and
+> [#6321](https://github.com/scode/farhelm/pull/6321/changes). The tests pass, and the code reviews and the
+> spec-compliance review are finished. The delivery report is written.
+>
+> ### What is missing
+>
+> Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
+> reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed
+> out on the machine this plan ran on, and signing in needs your account. So nobody has done that review for these
+> texts:
+>
+> - In the dialog for an agent's Delete, a new line named "managed checkout", when the session uses one: "The managed
+>   checkout stays while another session uses it. When its last session is deleted, its folder moves to the trash; no
+>   files are deleted." Farhelm's own Delete question already says exactly this.
+> - The same line when the helm doesn't say whether there is a managed checkout: "this helm doesn't say whether the
+>   session uses one". The app contains its own helm, always of the same version, so nobody should see this.
+> - In the dialog for restarting a Claude session, the name of a new box that holds the start command: "start command,
+>   only if no saved conversation is found".
+> - In the dialog for removing a host, the explanation is now the one from Farhelm's own Remove question: "Farhelm will
+>   remove this host from your list. Its supervisor and sessions keep running, and you can add the host again anytime to
+>   reconnect."
+> - The message an agent gets when it changes a template's resume command without an answer: "--resume-command needs
+>   --yolo or --no-yolo; the answer covers the template's command too, so use --yolo if either bypasses safety checks".
+> - The command line help and the instructions agents read. The help for `--command` adds: "The answer covers the
+>   template's resume command too: use --yolo if either bypasses safety checks." The help for `--resume-command` adds:
+>   "When editing a template, pair --resume-command with --yolo or --no-yolo. The answer covers the template's command
+>   too: use --yolo if either bypasses safety checks." The instructions say the same.
+>
+> ### The question
+>
+> How should the wording review be settled?
+>
+> 1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer.** The review
+>    covers the whole stack, commits `10b222853..51df557f7`. Several earlier plans that stopped for the same reason were
+>    settled this way, on the machine of the agent that lands the plans. The next agent to take this plan applies the
+>    findings and delivers. This needs nothing from you as long as that machine is still signed in. Otherwise it costs
+>    you one sign-in to Antigravity, on that machine or on the one this plan ran on.
+> 2. **Accept the wording as it is above, as an exception to that rule for this plan only.** The next agent delivers
+>    without the review, and the report says so. The risk is small: two of the texts are sentences Farhelm already shows
+>    elsewhere, and the rest can be reworded later.
+>
+> Recommendation: the first. If no machine is signed in and that can't change for a while, the second is reasonable,
+> because these fixes stop approvals that leave out part of what they lead to, and shouldn't wait long for wording.
 
-All of it is built, in six draft pull requests: [#6280](https://github.com/scode/farhelm/pull/6280/changes),
-[#6291](https://github.com/scode/farhelm/pull/6291/changes),
-[#6300](https://github.com/scode/farhelm/pull/6300/changes),
-[#6306](https://github.com/scode/farhelm/pull/6306/changes), [#6319](https://github.com/scode/farhelm/pull/6319/changes)
-and [#6321](https://github.com/scode/farhelm/pull/6321/changes). The tests pass, and the code reviews and the
-spec-compliance review are finished. The delivery report is written.
+The maintainer's answer:
 
-### What is missing
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". If the maintainer later decides differently, that is a follow-up, not a reason to stop this plan.
 
-Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
-reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed out
-on the machine this plan ran on, and signing in needs your account. So nobody has done that review for these texts:
+**The answer is the first option. The wording review is done, so nobody has to sign in for this plan, and nothing is
+waived.** The landing monitor's machine is signed in to Antigravity. The monitor ran the review there as
+`.agents/user-facing-text-review.md` requires: on `gemini-4-neon` at `high` effort, over the whole stack as pushed
+(`10b22285..51df557f`, #6280 to #6321). Its findings follow in full. Treat them like the findings of a review you ran
+yourself: take what is right, keep the meaning, and say in the report which ones you took and who ran the review.
 
-- In the dialog for an agent's Delete, a new line named "managed checkout", when the session uses one: "The managed
-  checkout stays while another session uses it. When its last session is deleted, its folder moves to the trash; no
-  files are deleted." Farhelm's own Delete question already says exactly this.
-- The same line when the helm doesn't say whether there is a managed checkout: "this helm doesn't say whether the
-  session uses one". The app contains its own helm, always of the same version, so nobody should see this.
-- In the dialog for restarting a Claude session, the name of a new box that holds the start command: "start command,
-  only if no saved conversation is found".
-- In the dialog for removing a host, the explanation is now the one from Farhelm's own Remove question: "Farhelm will
-  remove this host from your list. Its supervisor and sessions keep running, and you can add the host again anytime to
-  reconnect."
-- The message an agent gets when it changes a template's resume command without an answer: "--resume-command needs
-  --yolo or --no-yolo; the answer covers the template's command too, so use --yolo if either bypasses safety checks".
-- The command line help and the instructions agents read. The help for `--command` adds: "The answer covers the
-  template's resume command too: use --yolo if either bypasses safety checks." The help for `--resume-command` adds:
-  "When editing a template, pair --resume-command with --yolo or --no-yolo. The answer covers the template's command
-  too: use --yolo if either bypasses safety checks." The instructions say the same.
+- Don't run the review again, unless you change user-visible wording beyond these findings. If you have to and
+  Antigravity is signed out where you are, block again and name the changed sentences.
+- The second finding changes the tooltip of every command and prompt box in the approval dialog, not only the new one.
+  That is meant: the box's name stands right above it. Check that no box relies on the tooltip as its only name for
+  assistive technology; if one does, keep that name and change only the tooltip.
+- Findings three to six replace "the answer" with "that choice" in the instructions, the refusal and both help texts.
+  Take them together so that all four say it the same way.
+- Where a rule, a test, a changelog draft or a reference picture quotes a sentence you change, change it too. The rules'
+  meaning stays as it is.
+- Then rerun the tests that quote the messages and deliver.
 
-### The question
+### Findings
 
-How should the wording review be settled?
+- **Location**: `crates/gui/farhelm-gui/src/approvals/model.rs:925` — Approval dialog -> Restart -> fallback start
+  command box label
+  - **Before**: `"start command, only if no saved conversation is found"` (renders as
+    `"Start command, only if no saved conversation is found"`)
+  - **After**: `"start command (runs only if no saved conversation is found)"` (renders as
+    `"Start command (runs only if no saved conversation is found)"`)
+  - **Why**: Awkward comma-spliced qualifier instead of the parenthetical conditional style sibling approval-dialog
+    facts use (e.g. `"nothing (cancels if ...)"`), and adding `"runs"` makes the condition scan immediately
+    (`spec: R-6CE4M`).
 
-1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer.** The review
-   covers the whole stack, commits `10b222853..51df557f7`. Several earlier plans that stopped for the same reason were
-   settled this way, on the machine of the agent that lands the plans. The next agent to take this plan applies the
-   findings and delivers. This needs nothing from you as long as that machine is still signed in. Otherwise it costs you
-   one sign-in to Antigravity, on that machine or on the one this plan ran on.
-2. **Accept the wording as it is above, as an exception to that rule for this plan only.** The next agent delivers
-   without the review, and the report says so. The risk is small: two of the texts are sentences Farhelm already shows
-   elsewhere, and the rest can be reworded later.
+- **Location**: `crates/gui/farhelm-gui/src/approvals/card.rs:857` — Approval dialog -> scrollable command/prompt box
+  tooltip
+  - **Before**: `HoverHelp::tooltip(format!("Full {label} (scroll to read more)"))` (renders for the new Restart box as
+    `"Full Start command, only if no saved conversation is found (scroll to read more)"`)
+  - **After**: `HoverHelp::tooltip("Scroll to read in full")`
+  - **Why**: Tooltip and composed-string hygiene: interpolating the sentence-cased box label produces mid-sentence
+    capitalization (`Full Start command...`), repeats the heading directly above the box, and wedges the new Restart
+    box's condition (or double parentheses) before `(scroll to read more)`.
 
-Recommendation: the first. If no machine is signed in and that can't change for a while, the second is reasonable,
-because these fixes stop approvals that leave out part of what they lead to, and shouldn't wait long for wording.
+- **Location**: `crates/farhelm/src/agent_instructions.rs:227-229` — CLI (`farhelm agent instructions`) -> launch
+  template editing section
+  - **Before**:
+    `--command always needs --yolo or --no-yolo, and so does --resume-command on edit. The answer covers the template's command too: use --yolo if either bypasses safety checks.`
+  - **After**:
+    `--command always needs --yolo or --no-yolo, and so does --resume-command on edit. That choice covers both the template's command and its resume command: use --yolo if either bypasses safety checks.`
+  - **Why**: Inaccurate reference and leaked spec phrasing: the first sentence names both `--command` and
+    `--resume-command`, so `"covers the template's command too"` reads backwards for `--command` and omits the resume
+    command; `"The answer"` also leaks internal spec wording where no question was asked (`spec: R-HC4R4`, `R-ZZXEG`).
+
+- **Location**: `crates/farhelm-helm/src/agent_requests.rs:3510-3511` — CLI (`farhelm agent template edit`) -> refusal
+  when `--resume-command` omits `--yolo`/`--no-yolo`
+  - **Before**:
+    `"--resume-command needs --yolo or --no-yolo; the answer covers the template's command too, so use --yolo if either bypasses safety checks"`
+  - **After**:
+    `"--resume-command needs --yolo or --no-yolo; that choice covers the template's command too, so use --yolo if either bypasses safety checks"`
+  - **Why**: Leaked spec phrasing: `"the answer"` comes from the spec's internal `"YOLO answer"` wording where the
+    caller is passing a flag rather than answering a prompt (`spec: R-HC4R4`, `R-ZZXEG`).
+
+- **Location**: `crates/farhelm/src/main.rs:1159-1160` — CLI `--help` (`farhelm spawn`, `farhelm agent create`,
+  `farhelm agent template create/edit`) -> `--command`
+  - **Before**:
+    `When writing a template, pair --command with --yolo or --no-yolo. The answer covers the template's resume command too: use --yolo if either bypasses safety checks.`
+  - **After**:
+    `When writing a template, pair --command with --yolo or --no-yolo. That choice covers the template's resume command too: use --yolo if either bypasses safety checks.`
+  - **Why**: Leaked spec phrasing: `"The answer"` refers to a flag pair with no preceding question; `"That choice"`
+    reads plainly in `--help` and stays consistent with `--resume-command`, the refusal message, and
+    `farhelm agent instructions`.
+
+- **Location**: `crates/farhelm/src/main.rs:1172-1173` — CLI `--help` (`farhelm spawn`, `farhelm agent create`,
+  `farhelm agent template create/edit`) -> `--resume-command`
+  - **Before**:
+    `When editing a template, pair --resume-command with --yolo or --no-yolo. The answer covers the template's command too: use --yolo if either bypasses safety checks.`
+  - **After**:
+    `When editing a template, pair --resume-command with --yolo or --no-yolo. That choice covers the template's command too: use --yolo if either bypasses safety checks.`
+  - **Why**: Leaked spec phrasing: `"The answer"` refers to a flag pair with no preceding question; `"That choice"`
+    reads plainly in `--help` and stays consistent with `--command`, the refusal message, and
+    `farhelm agent instructions`.
