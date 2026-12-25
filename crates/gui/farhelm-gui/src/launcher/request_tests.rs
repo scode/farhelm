@@ -837,6 +837,40 @@ fn restart_with_refuses_a_missing_conversation_and_a_changed_launch() {
     );
 }
 
+/// The refusal for a missing conversation asks for what the field above it is called: a session file for Pi and OMP, a
+/// session ID for Goose, a conversation ID for Claude, and the last also while no agent is chosen (R-QD59H).
+///
+/// Why: a user of OMP who is told to enter a conversation ID looks for a field that isn't there, and for an ID that
+/// OMP doesn't have.
+#[test]
+fn restart_with_asks_for_what_the_agent_calls_its_conversation() {
+    let hosts = hosts();
+    for (harness, name) in [
+        (LaunchHarness::Pi, "session file"),
+        (LaunchHarness::Omp, "session file"),
+        (LaunchHarness::Goose, "session ID"),
+        (LaunchHarness::Claude, "conversation ID"),
+    ] {
+        let mut selection = codex();
+        selection.harness = harness;
+        selection.permissions = None;
+        let launch = agent_launch(selection);
+        let mut draft = LaunchDraft::restart_with(
+            "s1",
+            &session(launch.clone(), RestartOffer::default()),
+            Some(1),
+        )
+        .unwrap();
+        assert_eq!(
+            draft.refusal(target(&hosts, None), Some(&launch)),
+            Some(format!("Enter a {name} to restart")),
+            "{harness:?}"
+        );
+        draft.agent.harness = None;
+        assert_eq!(draft.conversation_name(), "conversation ID");
+    }
+}
+
 /// With no conversation captured, naming one is enough to restart: the request sends the stored launch unchanged with
 /// the named conversation beside it, never inside the launch (restart-with.spec's "named restart with requires a target
 /// when no conversation was captured"). Why: the helm resumes the named conversation only from the request's own
