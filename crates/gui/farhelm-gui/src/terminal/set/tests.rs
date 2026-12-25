@@ -10,6 +10,7 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::Duration;
 
 use farhelm_helm_client::fake::FakeHelm;
 use farhelm_helm_client::fake::terminal::{FakePhase, FakeTerminal, FakeTerminalRequest};
@@ -4084,6 +4085,322 @@ fn a_long_close_refusal_wraps_in_the_pane_and_can_be_read_aloud() {
         );
     });
 }
+
+// ---- A refused close that outlives its tab -------------------------------------------------------------------------
+
+/// Press the × of shell tab `tab` in a window that skips session confirmations, and return the id of the request it
+/// sent, for the test to answer.
+fn press_close(window: &mut Window<'_>, tab: &str) -> u64 {
+    let close: &'static str = format!("session-terminal-close-{tab}").leak();
+    click(window.cx, close);
+    let sent = tab_requests(&mut window.helm);
+    assert_eq!(
+        sent.iter()
+            .map(|(_, _, path)| path.as_str())
+            .collect::<Vec<_>>(),
+        [format!("/api/sessions/a/tabs/{tab}")],
+        "the premise: one DELETE, for {tab}"
+    );
+    sent[0].0
+}
+
+/// Answer the close `request` with `status` and `why`, as the helm refuses one.
+fn refuse_close(window: &mut Window<'_>, request: u64, status: u16, why: &str) {
+    window.helm.reply(request, status, Some(json!(why)));
+    settle(window.cx);
+}
+
+/// What the window's notices say now, oldest first.
+fn notice_texts(window: &mut Window<'_>) -> Vec<String> {
+    window.cx.update(|_, cx| {
+        notices::posted(cx)
+            .iter()
+            .map(|notice| notice.text().to_string())
+            .collect()
+    })
+}
+
+/// Why this matters: a close can end a tab's shell and still fail to confirm that what the shell started is gone. The
+/// host then hides the tab and refuses the close, and since the reason shows only on a line of the tab's own, the user
+/// was never told that something may still run (R-W9PAV, R-A2RY0). The helm answers before it refreshes the list, but
+/// the push can win. Specified: t1's close refused with a 500 while the row still lists t1 shows the reason under the
+/// strip and posts nothing; the push that drops t1 then posts one notice naming session a and the reason. t2, dropped
+/// by a push before its refusal comes, gets one notice as the refusal comes.
+#[gpui::test]
+fn a_refused_close_leaves_one_notice_in_either_order(cx: &mut TestAppContext) {
+    let mut window = open(cx, skipping(&["t1", "t2"]));
+    tab_requests(&mut window.helm);
+    let first = "Problem closing a terminal tab in a: could not confirm t1".to_owned();
+    let close = press_close(&mut window, "t1");
+    refuse_close(&mut window, close, 500, "could not confirm t1");
+    assert!(drawn(window.cx, "session-terminal-close-refusal-t1"));
+    assert_eq!(notice_texts(&mut window), Vec::<String>::new());
+    window.push_tabs(&["t2"]);
+    assert_eq!(notice_texts(&mut window), std::slice::from_ref(&first));
+
+    let close = press_close(&mut window, "t2");
+    window.push_tabs(&[]);
+    assert_eq!(
+        notice_texts(&mut window),
+        std::slice::from_ref(&first),
+        "no answer yet"
+    );
+    refuse_close(&mut window, close, 500, "could not confirm t2");
+    assert_eq!(
+        notice_texts(&mut window),
+        [
+            first,
+            "Problem closing a terminal tab in a: could not confirm t2".to_owned()
+        ]
+    );
+}
+
+/// A close answered with 404 was refused before it began, because the tab, the session or its host was already gone, so
+/// no cleanup is left unconfirmed; a notice would report a problem that is not one each time two windows close the same
+/// tab. Specified: a 404 before the push that drops the tab, and one after it, post nothing.
+#[gpui::test]
+fn a_close_refused_because_the_tab_was_gone_posts_nothing(cx: &mut TestAppContext) {
+    let mut window = open(cx, skipping(&["t1", "t2"]));
+    tab_requests(&mut window.helm);
+    let close = press_close(&mut window, "t1");
+    refuse_close(&mut window, close, 404, "no such terminal tab");
+    window.push_tabs(&["t2"]);
+    let close = press_close(&mut window, "t2");
+    window.push_tabs(&[]);
+    refuse_close(&mut window, close, 404, "no such terminal tab");
+    assert_eq!(notice_texts(&mut window), Vec::<String>::new());
+}
+
+/// A refusal is reported a second time only when its tab goes because of that close. A tab that goes much later went
+/// for a reason of its own (its shell exited, say), which is silent (R-X6VMT), and a refusal the user read long ago
+/// would then be wrong. The push can take about three seconds when the helm has to repeat its read, so the wait has to
+/// cover that. Specified: t1, dropped three seconds after its refusal, leaves a notice; t2, dropped four seconds after
+/// its own, and t3, closed with success on a second try right after a refusal, leave none.
+#[gpui::test]
+fn a_refusal_is_forgotten_once_its_tab_goes_for_another_reason(cx: &mut TestAppContext) {
+    let mut window = open(cx, skipping(&["t1", "t2", "t3"]));
+    tab_requests(&mut window.helm);
+    let close = press_close(&mut window, "t1");
+    refuse_close(&mut window, close, 500, "slow push");
+    test_support::advance(window.cx, Duration::from_secs(3));
+    window.push_tabs(&["t2", "t3"]);
+    let slow = ["Problem closing a terminal tab in a: slow push".to_owned()];
+    assert_eq!(notice_texts(&mut window), slow);
+
+    let close = press_close(&mut window, "t2");
+    refuse_close(&mut window, close, 500, "read long ago");
+    test_support::advance(window.cx, Duration::from_secs(4));
+    window.push_tabs(&["t3"]);
+    assert_eq!(notice_texts(&mut window), slow);
+
+    let close = press_close(&mut window, "t3");
+    refuse_close(&mut window, close, 500, "first try");
+    let close = press_close(&mut window, "t3");
+    window.helm.reply(close, 200, Some(json!({})));
+    window.push_tabs(&[]);
+    assert_eq!(notice_texts(&mut window), slow);
+}
+
+/// Opening another session takes the strip and its refusal lines away, so a refusal the user has had no time to read,
+/// or that comes after they left, has to follow them (R-W9PAV); once, however the tab goes later. Specified: with t1
+/// live and its close refused, choosing session b posts one notice, and the push that drops t1 afterwards adds none. A
+/// close of t2 still unanswered when the user leaves posts one as its refusal comes.
+#[gpui::test]
+fn a_refused_close_follows_the_user_to_another_session_once(cx: &mut TestAppContext) {
+    let mut window = open(cx, skipping(&["t1", "t2"]));
+    let t1 = window.stream_of(Some("t1"));
+    window.go_live(t1, "shell");
+    tab_requests(&mut window.helm);
+    let close = press_close(&mut window, "t1");
+    refuse_close(&mut window, close, 500, "the shell still runs");
+    assert_eq!(
+        window.phase(t1),
+        FakePhase::Attached,
+        "the premise: t1 lives"
+    );
+    click(window.cx, "session-row-b");
+    let first = "Problem closing a terminal tab in a: the shell still runs".to_owned();
+    assert_eq!(notice_texts(&mut window), std::slice::from_ref(&first));
+    window.push_tabs(&["t2"]);
+    assert_eq!(notice_texts(&mut window), std::slice::from_ref(&first));
+
+    click(window.cx, "session-row-a");
+    let close = press_close(&mut window, "t2");
+    click(window.cx, "session-row-b");
+    assert_eq!(
+        notice_texts(&mut window),
+        std::slice::from_ref(&first),
+        "no answer yet"
+    );
+    refuse_close(&mut window, close, 500, "too late");
+    assert_eq!(
+        notice_texts(&mut window),
+        [
+            first,
+            "Problem closing a terminal tab in a: too late".to_owned()
+        ]
+    );
+}
+
+/// The recovery card takes the strip away with the user still in the session, and a session can leave the list
+/// altogether (its host was removed) while a close is on its way. Neither confirms any cleanup, so both must report the
+/// refusal. Specified: t1's refusal followed by a push that puts session a on its recovery card leaves one notice; with
+/// a's terminals back, t2's refusal, which comes after a push dropped session a from the list, leaves another, naming a
+/// by the title it had.
+#[gpui::test]
+fn a_refused_close_is_reported_when_its_session_loses_its_terminals(cx: &mut TestAppContext) {
+    let mut window = open(cx, skipping(&["t1", "t2"]));
+    tab_requests(&mut window.helm);
+    let close = press_close(&mut window, "t1");
+    refuse_close(&mut window, close, 500, "then the card");
+    let mut interrupted = row("a", &["t1", "t2"]);
+    interrupted.value["status"] = json!({"state": "interrupted"});
+    window.helm.push(CollectionChanges {
+        collection: Collection::Sessions,
+        meta: listing_meta(&["a", "b"], 2, false),
+        upsert: vec![interrupted],
+        remove: Vec::new(),
+    });
+    settle(window.cx);
+    assert!(
+        drawn(window.cx, "session-interrupted-card"),
+        "the premise: the card shows"
+    );
+    let first = "Problem closing a terminal tab in a: then the card".to_owned();
+    assert_eq!(notice_texts(&mut window), std::slice::from_ref(&first));
+
+    window.push_tabs(&["t1", "t2"]);
+    let gone = press_close(&mut window, "t2");
+    window.helm.push(CollectionChanges {
+        collection: Collection::Sessions,
+        meta: listing_meta(&["b"], 1, false),
+        upsert: Vec::new(),
+        remove: vec!["a".into()],
+    });
+    settle(window.cx);
+    assert!(
+        !drawn(window.cx, "session-row-a"),
+        "the premise: a has left the list"
+    );
+    refuse_close(&mut window, gone, 500, "its session is gone");
+    assert_eq!(
+        notice_texts(&mut window),
+        [
+            first,
+            "Problem closing a terminal tab in a: its session is gone".to_owned()
+        ]
+    );
+}
+
+/// A directly integrated agent with an unsent prompt keeps its session's terminals alive out of view, strip and all, so
+/// a refusal remembered or arriving there would show to nobody (`SessionPane::park`). Back in view, the strip shows
+/// refusals again and needs no notice. Specified: with such a session a and its tabs t1, t2 and t3, t1's refusal and a
+/// switch to b leave one notice, and t2's refusal, which comes while b is open, another; back in a, on the same
+/// surface, t3's refusal shows under the strip and adds none.
+#[gpui::test]
+fn a_refused_close_of_a_session_held_out_of_view_is_a_notice(cx: &mut TestAppContext) {
+    let (mut window, agents, _view) = sent_while_starting_beside(cx, &["t1", "t2", "t3"]);
+    tab_requests(&mut window.helm);
+    let close = |window: &mut Window<'_>, tab: &str| {
+        let button: &'static str = format!("session-terminal-close-{tab}").leak();
+        click(window.cx, button);
+        click(window.cx, "prompt-confirm");
+        let sent = tab_requests(&mut window.helm);
+        assert_eq!(
+            sent.len(),
+            1,
+            "the premise: one DELETE, for {tab}: {sent:?}"
+        );
+        sent[0].0
+    };
+    let t1 = close(&mut window, "t1");
+    let t2 = close(&mut window, "t2");
+    refuse_close(&mut window, t1, 500, "before the switch");
+    click(window.cx, "session-row-b");
+    settle(window.cx);
+    assert_eq!(
+        agents.borrow_mut()[0].0.phase(),
+        FakePhase::Attached,
+        "the premise: a is held out of view"
+    );
+    let first = "Problem closing a terminal tab in a: before the switch".to_owned();
+    assert_eq!(notice_texts(&mut window), std::slice::from_ref(&first));
+    refuse_close(&mut window, t2, 500, "while b is open");
+    let both = [
+        first,
+        "Problem closing a terminal tab in a: while b is open".to_owned(),
+    ];
+    assert_eq!(notice_texts(&mut window), both);
+
+    click(window.cx, "session-row-a");
+    settle(window.cx);
+    assert_eq!(agents.borrow().len(), 1, "the premise: the same surface");
+    let t3 = close(&mut window, "t3");
+    refuse_close(&mut window, t3, 500, "back in view");
+    assert!(drawn(window.cx, "session-terminal-close-refusal-t3"));
+    assert_eq!(notice_texts(&mut window), both);
+}
+
+/// Two closes can fail for the same reason, such as a host too busy to answer either, and each may have left something
+/// running. Notices that read the same show once, so without an identity of its own the second would hide behind the
+/// first, and one Dismiss would answer for both (R-HNHN8). Specified: t1 and t2 refused in the same words and dropped
+/// leave two notices, each with its own Dismiss; the first one's Dismiss leaves the second.
+#[gpui::test]
+fn two_refusals_in_the_same_words_are_dismissed_one_by_one(cx: &mut TestAppContext) {
+    let mut window = open(cx, skipping(&["t1", "t2"]));
+    tab_requests(&mut window.helm);
+    for tab in ["t1", "t2"] {
+        let close = press_close(&mut window, tab);
+        refuse_close(&mut window, close, 500, "the host is busy");
+    }
+    window.push_tabs(&[]);
+    let posted = window.cx.update(|_, cx| notices::posted(cx));
+    let [
+        Notice::TabCloseRefused(first),
+        Notice::TabCloseRefused(second),
+    ] = posted.as_slice()
+    else {
+        panic!("expected two refused closes: {posted:?}");
+    };
+    assert_eq!(posted[0].text(), posted[1].text(), "the same words");
+    let dismiss: &'static str = format!("notice-dismiss-refused-tab-close-{}", first.key()).leak();
+    click(window.cx, dismiss);
+    assert_eq!(
+        window.cx.update(|_, cx| notices::posted(cx)),
+        [Notice::TabCloseRefused(second.clone())]
+    );
+}
+
+/// Losing the helm rebuilds the window and drops every answer it was showing, the refusal under the strip included. The
+/// notice is then the only account of a cleanup nobody confirmed, so it must be there while the window is disconnected
+/// and after it is back, until the user dismisses it (R-53H0K). Specified: t1 is refused and the connection breaks; one
+/// notice tells of it, and the next connection, whose list no longer has t1, still draws its banner and adds no other.
+#[gpui::test]
+fn a_refused_closes_notice_outlives_a_reset(cx: &mut TestAppContext) {
+    let mut window = open(cx, skipping(&["t1"]));
+    tab_requests(&mut window.helm);
+    let close = press_close(&mut window, "t1");
+    refuse_close(&mut window, close, 500, "then the break");
+    window.helm.break_channel();
+    settle(window.cx);
+    let refused = |window: &mut Window<'_>| {
+        window
+            .cx
+            .update(|_, cx| notices::posted(cx))
+            .into_iter()
+            .filter(|notice| matches!(notice, Notice::TabCloseRefused(_)))
+            .collect::<Vec<_>>()
+    };
+    let before = refused(&mut window);
+    assert_eq!(before.len(), 1, "{before:?}");
+    window.helm.connect(skipping(&[]));
+    settle(window.cx);
+    assert_eq!(refused(&mut window), before);
+    let painted = painted(&test_support::frame(window.cx)).join(" ");
+    assert!(painted.contains("then the break"), "{painted}");
+}
+
+// ---- Closing without a question ------------------------------------------------------------------------------------
 
 /// R-CR7XB: Skip session confirmations skips "terminal-tab Close", which then runs on the first press; each tab closes
 /// under its own key, so a sibling closes alongside one still in flight (the old spec's "a sibling can close alongside

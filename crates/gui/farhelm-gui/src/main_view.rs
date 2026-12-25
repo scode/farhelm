@@ -582,7 +582,8 @@ fn is_banner(notice: &Notice) -> bool {
         | Notice::TransferDropped(_)
         | Notice::SessionsSkipped(_)
         | Notice::InterruptedUpload(_)
-        | Notice::DownloadEnded(_) => true,
+        | Notice::DownloadEnded(_)
+        | Notice::TabCloseRefused(_) => true,
         Notice::LateAnswer { .. } => false,
     }
 }
@@ -719,6 +720,7 @@ pub(crate) fn banner(notice: Notice) -> AnyElement {
         Notice::KeptRecording(kept) => {
             return crate::voice::notice::banner(kept).into_any_element();
         }
+        Notice::TabCloseRefused(refused) => Banner::new(refused.sentence()).flush_wrapped_actions(),
     };
     let dismiss = match &notice {
         Notice::InterruptedUpload(upload) => {
@@ -727,6 +729,9 @@ pub(crate) fn banner(notice: Notice) -> AnyElement {
         Notice::DownloadEnded(download) => format!("notice-dismiss-download-{}", download.key()),
         Notice::SessionsSkipped(skipped) => {
             format!("notice-dismiss-skipped-sessions-{}", skipped.key())
+        }
+        Notice::TabCloseRefused(refused) => {
+            format!("notice-dismiss-refused-tab-close-{}", refused.key())
         }
         _ => format!("notice-dismiss-{notice:?}"),
     };

@@ -3,7 +3,7 @@ summary = "The layer manager and notices: the one owner of overlays (dialogs, po
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/voice"]
 wire_depends = ["crates/farhelm-helm/src/notices","crates/farhelm-helm/src/ui_channel"]
 implements = ["keyboard-focus","desktop-chrome-and-ui","agent-cli-approvals","terminal-links","file-links","notifications-alerts","notifications-notices","hosts-ui","helm-connection","launcher-flow","templates-quick-launch","session-status-row","open-url-and-tunnels","direct-agents","session-list","session-view","checkouts-trash"]
-implements_rules = ["R-3J7J9","R-GP73S","R-6VHWT","R-E34JP","R-BBMQG","R-818J3","R-5YFKT","R-DYVZK","R-G7ACS"]
+implements_rules = ["R-3J7J9","R-GP73S","R-6VHWT","R-E34JP","R-BBMQG","R-818J3","R-5YFKT","R-DYVZK","R-G7ACS","R-W9PAV"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/layers_tests.rs"
@@ -204,11 +204,12 @@ bell, the host rail's notices panel, status sounds).
 
 - R-48FS7: The notice center alone decides when approval cards, banners and its own notices are posted and withdrawn.
 - R-M97AP: Notice surfaces keep today's look; a new notice is added only where the product requires one.
-- R-V5WP6: The banners for an interrupted upload and for a download that reports in a notice (R-9XT34) carry host text
-  as `HostText` drawn in a `HostSentence`.
-- R-53H0K: The banners for an interrupted upload and for a download that reports in a notice (R-9XT34) stay posted
-  across resets until dismissed.
-- R-HNHN8: Each upload interruption and each download that reports in a notice (R-9XT34) has its own banner identity.
+- R-V5WP6: The banners for an interrupted upload, for a download that reports in a notice (R-9XT34) and for a refused
+  tab close carry host text as `HostText` drawn in a `HostSentence`.
+- R-53H0K: The banners for an interrupted upload, for a download that reports in a notice (R-9XT34) and for a refused
+  tab close stay posted across resets until dismissed.
+- R-HNHN8: Each upload interruption, each download that reports in a notice (R-9XT34) and each refused tab close has its
+  own banner identity.
 - R-PNXHJ: The banner stack scrolls at half the window's content height; new banners scroll into view without moving
   focus.
 - R-85PA5: Session-row bells, the rail's notices panel and the status chimes are not notice-center surfaces.
@@ -946,24 +947,27 @@ enforced_by: review
 ### R-V5WP6: Notices carry data
 
 Notices can carry data as well as fixed text. An interrupted upload carries the host-supplied names as `HostText`; a
-batch uses the first nonempty session title captured when its files were offered. The banner draws the names with the
-app's words in a `HostSentence`. A download's banner carries the file name, the session title captured at the click, and
-the saved path or the failure's reason the same way.
+batch uses the first nonempty session title captured when its files were offered. A download's banner carries the file
+name, the session title captured at the click, and the saved path or the failure's reason the same way. A refused tab
+close carries the session's title and the host's message so too. The banner draws the host text with the app's words in
+a `HostSentence`.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::interrupted_upload_batches_use_the_first_nonempty_title,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_save_outlives_the_hover_and_the_terminal
 
-### R-53H0K: Transfer banners survive resets
+### R-53H0K: These banners survive resets
 
-enforced_by: review
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_refused_closes_notice_outlives_a_reset,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::deleting_the_only_filtered_session_shows_interrupted_uploads_without_a_terminal
 
-### R-HNHN8: One banner per interruption or download
+### R-HNHN8: One banner per event
 
-Each upload interruption, and each download that reports in a notice, has its own banner identity, so identical wording
-neither hides a new one nor lets one Dismiss withdraw both.
+Each upload interruption, each download that reports in a notice, and each refused tab close has its own banner
+identity, so identical wording neither hides a new one nor lets one Dismiss withdraw both.
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::two_saves_of_one_name_give_two_notices,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::two_refusals_in_the_same_words_are_dismissed_one_by_one,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::a_full_notice_stack_reveals_the_latest_upload_without_hiding_the_pane,
 review
 

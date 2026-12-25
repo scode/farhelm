@@ -3014,10 +3014,6 @@ consequences.
   (`farhelm-helm/src/sessions.rs:3216`, `:5536`) answer without recording the change, so the closed tab or running agent
   still shows until the next listing (`R-86HKJ`, `R-E2H8W`).
 
-- [`unconfirmed-tab-close-error-dropped.md`](unconfirmed-tab-close-error-dropped.md) — Close failures are drawn only for
-  listed tabs (`terminal/set.rs:2886`), but a close that ended the shell without confirming its leftovers hides the tab
-  at once, so its error is lost (`R-W9PAV`, `R-A2RY0`).
-
 - [`copy-key-suppresses-drag-notice.md`](copy-key-suppresses-drag-notice.md) — Any key within 1.5 s of a drag cancels
   the drag-copy notice (`terminal/attached.rs:3627`), just when the user tries to copy; `R-5QGED` says it shows on every
   such drag, `R-35JH4` causes the refusal.

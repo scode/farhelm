@@ -10,8 +10,9 @@
 //! Notifications panel draw the records that the helm pushes to the store. The sound owner decides when to play
 //! status chimes.
 //!
-//! A notice can carry the host values it names. The upload and download banners keep the original file names and session
-//! title as host text so they remain safe to draw after the session row and terminal are gone.
+//! A notice can carry the host values it names. The banners for an interrupted upload, an ended download and a refused
+//! tab close keep the session's title, and the file names, the saved path or the host's message, as host text, so they
+//! remain safe to draw after the session row and terminal are gone.
 
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -56,6 +57,10 @@ pub enum Notice {
     /// [`Notice::InterruptedUpload`], which reports a batch whose end is unknown: this is one save, and its end is
     /// known.
     DownloadEnded(Rc<EndedDownload>),
+    /// Closing a terminal tab was refused, or could not confirm its cleanup, and the strip that showed the reason, or
+    /// would have, is gone or has dropped the tab (R-W9PAV, `terminal::set`). If the user comes back to the session and
+    /// the tab is still listed, its line shows there as well.
+    TabCloseRefused(Rc<RefusedTabClose>),
     /// The helm refused an explicit Don't show again after the highlights dialog closed.
     UpgradeHighlightsOptOutFailed,
     /// A dictated recording that waits where the user can't see it. `voice::notice` decides which ones do and
@@ -109,8 +114,8 @@ impl DroppedTransfer {
 }
 
 impl Notice {
-    /// The notice's accessible text. The banners of an interrupted upload and an ended download draw the host parts
-    /// from their sentence so each file name and session title keeps its direction isolation.
+    /// The notice's accessible text. The banners that name host values draw them from their sentence instead, so each
+    /// file name, session title and host message keeps its direction isolation.
     pub fn text(&self) -> SharedString {
         match self {
             Notice::ConnectionLost => {
@@ -148,6 +153,7 @@ impl Notice {
             Notice::InterruptedUpload(upload) => upload.sentence().accessible_name(),
             Notice::DownloadEnded(download) => download.sentence().accessible_name(),
             Notice::KeptRecording(kept) => kept.sentence().accessible_name(),
+            Notice::TabCloseRefused(refused) => refused.sentence().accessible_name(),
             Notice::VoiceInputFailed(message) => message.clone(),
             Notice::TransferDropped(dropped) => dropped.text().into(),
             Notice::UpgradeHighlightsOptOutFailed => {
@@ -214,7 +220,9 @@ impl InterruptedUploads {
     }
 }
 
-/// A number no earlier notice of this run of the app has: what tells two notices with the same words apart.
+/// A number no earlier notice of this run of the app has: what tells two notices with the same words apart. Equal
+/// notices show once ([`post`]), so without it a second would hide behind the first and one Dismiss would withdraw both
+/// (R-HNHN8).
 fn next_occurrence() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     NEXT.fetch_add(1, Ordering::Relaxed)
@@ -382,6 +390,44 @@ impl SkippedSessions {
             self.action, self.count
         )
         .into()
+    }
+}
+
+/// One refused close of a terminal tab. Each has its own identity, so two that failed for the same reason show, and are
+/// dismissed, one by one.
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub struct RefusedTabClose {
+    occurrence: u64,
+    title: Option<HostText>,
+    reason: HostText,
+}
+
+impl RefusedTabClose {
+    /// Build a notice for a close refused with `reason`, the host's own words, in the session titled `title` as its
+    /// row said when the close started. With no title known, or an empty one, the notice names no session.
+    pub(crate) fn new(title: Option<HostText>, reason: HostText) -> Self {
+        Self {
+            occurrence: next_occurrence(),
+            title: title.filter(|title| !title.raw().is_empty()),
+            reason,
+        }
+    }
+
+    /// The banner and its Dismiss button keep this identity across redraws.
+    pub(crate) fn key(&self) -> u64 {
+        self.occurrence
+    }
+
+    /// Name the session and give the host's reason. The lead-in claims only that something went wrong, not that the tab
+    /// is still open: a close can also be refused after the shell ended, when what it left running could not be
+    /// confirmed gone.
+    pub(crate) fn sentence(&self) -> HostSentence {
+        let mut sentence = HostSentence::new(("notice-refused-tab-close", self.key()))
+            .text("Problem closing a terminal tab");
+        if let Some(title) = &self.title {
+            sentence = sentence.text(" in ").host(title);
+        }
+        sentence.text(": ").host(&self.reason)
     }
 }
 
