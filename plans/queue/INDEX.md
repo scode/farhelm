@@ -8,7 +8,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `replaced-key-keeps-sandboxes.md` — Keep track of every cloud sandbox through API key changes and failed checks, and correct advice that can't work. (after `deletes-spare-what-you-use.md`, `sandbox-setup-recovers.md`)
 - [complete] `host-commands-do-not-wait.md` — Keep one slow host, browser, upload or oversized request from holding up or breaking other actions.
 - [in-flight 801cf8] `launcher-lists-stay-steady.md` — Keep clicks, Enter and highlights in the launcher's side column and the switcher on the row you chose, and explain refused rows. (after `launch-answers-tell-the-truth.md`)
-- [landing 730789] `tools-release-checks.md` — Make release tests report what really happened and stop getting stuck, and drop retired Cursor from the introduction's drawing.
 - [complete] `tools-spec-lookup.md` — Make the tool that lists the rules for a change stop missing or hiding some of them, with no change to the app.
 - [complete] `tests-restart-and-launch.md` — Repair eleven tests and test tools for restarts, launches and pastes, with no change to the app.
 - [complete] `tests-protocol-and-hosts.md` — Make the tests of typing, long agent messages, stopping agents and connection messages catch the mistakes they claim to.
