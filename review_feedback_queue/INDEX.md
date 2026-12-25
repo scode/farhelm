@@ -8093,3 +8093,7 @@ consequences.
 - [`tunnels-blocked-by-own-old-connection.md`](tunnels-blocked-by-own-old-connection.md) — When the user's network
   changes, a host reconnects but its outbound tunnels can stay down for another minute or two, blamed on a port that
   Farhelm's own old connection still holds.
+
+- [`closed-output-crashes-listings-and-desktop-licenses.md`](closed-output-crashes-listings-and-desktop-licenses.md) — A
+  long agent listing (`farhelm/src/main.rs:3007`, `:3010`) or `farhelm-desktop --licenses`
+  (`farhelm-desktop/src/main.rs:19`) piped into `head` ends with a Rust crash message; nothing is lost.
