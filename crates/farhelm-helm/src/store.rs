@@ -14416,7 +14416,8 @@ mod tests {
     /// without one (an agent's create, a plain Replace, a raw create) adds no
     /// recent-setups row and moves no remembered default,
     /// even when the supervisor's reply carries a launch; a create with one
-    /// records exactly that selection, whatever the reply says.
+    /// records exactly that selection, whatever the reply says. A Custom
+    /// launch clears the remembered permission mode (R-RMC2Y).
     ///
     /// Why: the reply is written by the remote host. A compromised host
     /// answering every create with `permissions: yolo` and workspace trust
@@ -14611,6 +14612,39 @@ mod tests {
             "Goose's default must not preselect YOLO for another agent",
         );
 
+        // Remember a mode again, so the custom launch has one to clear.
+        let before_custom = yolo("before-custom", 6);
+        store
+            .record_create_history_with_destination(
+                host,
+                "identity-a",
+                &admitted_row(host, &before_custom),
+                HistoryPaths {
+                    canonical_cwd: &before_custom.cwd,
+                    display_cwd: &before_custom.cwd,
+                },
+                None,
+                before_custom.launch.agent_selection(),
+            )
+            .await
+            .expect("record another explicit YOLO launch");
+        let stored_permissions = || {
+            store
+                .conn
+                .lock()
+                .query_row(
+                    "SELECT remembered_permissions FROM preferences",
+                    [],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(
+            stored_permissions().as_deref(),
+            Some("yolo"),
+            "premise: a mode is remembered when the custom launch comes"
+        );
+
         let custom = SessionInfo {
             cwd: "/custom".into(),
             ..yolo("custom-origin", 3)
@@ -14640,13 +14674,10 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(
-            store
-                .preferences()
-                .await
-                .unwrap()
-                .remembered_permissions
-                .is_none(),
+        // The stored column, because `preferences` hides a stored `custom`.
+        assert_eq!(
+            stored_permissions(),
+            None,
             "custom clears the default memory rather than leaking its words into a new dialog"
         );
         assert_eq!(
@@ -19246,6 +19277,11 @@ mod tests {
     /// Equal bare IDs on different entries must never share viewer state.
     /// Cache refresh/loss, retarget and adoption preserve those entry-owned
     /// facts; removing the entry disposes of them before a re-add gets a new ID.
+    ///
+    /// The group and the mute join after the last refresh, because a complete
+    /// refresh without the session rightly ends its membership (R-8776G). For
+    /// those two, the test covers the retarget, the adoption and the removal,
+    /// which also takes the group that lost its only member.
     #[farhelm_testtrace::test]
     async fn viewer_state_is_paired_and_follows_only_the_entry_lifetime() {
         let (_dir, store) = fresh_store().await;
@@ -19334,6 +19370,18 @@ mod tests {
             ["same:bare"],
             "premise: adoption has cached state to purge"
         );
+        let group = store
+            .create_session_group("Work".into(), vec![a.clone()])
+            .await
+            .unwrap();
+        assert_eq!(
+            store.mute_session(&a, None, None).await.unwrap(),
+            Some(true)
+        );
+        let projection = store.session_group_projection(&keys).await.unwrap();
+        assert_eq!(projection.placements[&a].group, Some(group));
+        let muted = store.session_mutes(&keys).await.unwrap();
+        assert!(muted[&a].active().is_some());
         store
             .update_ssh_destination(first, "viewer-retarget.example")
             .await
@@ -19352,6 +19400,9 @@ mod tests {
             store.notification_marks(&keys).await.unwrap().get(&a),
             Some(&(3, 3))
         );
+        let projection = store.session_group_projection(&keys).await.unwrap();
+        assert_eq!(projection.placements[&a].group, Some(group));
+        assert_eq!(store.session_mutes(&keys).await.unwrap(), muted);
         store.remove_ssh_host(first).await.unwrap();
         assert_eq!(
             store.seen_activity(&keys).await.unwrap(),
@@ -19368,6 +19419,10 @@ mod tests {
             store.notification_marks(&keys).await.unwrap(),
             std::collections::HashMap::from([(b, (7, 7))])
         );
+        let projection = store.session_group_projection(&keys).await.unwrap();
+        assert_eq!(projection.placements[&a].group, None);
+        assert!(projection.roster.is_empty(), "the emptied group goes too");
+        assert!(store.session_mutes(&keys).await.unwrap().is_empty());
         let readded = store
             .add_ssh_host("viewer-retarget.example", None, None)
             .await
@@ -24561,19 +24616,35 @@ mod tests {
     /// destination, or an ssh row without one) must reject both malformed
     /// shapes at the SQL level, not merely go unexercised by the API's own
     /// well-formed inserts.
+    ///
+    /// Why the kind of error matters: the unique indexes refuse some
+    /// malformed rows too. A second local row is one, whatever its
+    /// destination, so the local half edits the row a fresh store already
+    /// has. An UPDATE that matched no row would succeed, so its failure also
+    /// shows that the row was there.
     #[farhelm_testtrace::test]
     async fn schema_check_rejects_a_malformed_row_shape() {
         let (_dir, store) = fresh_store().await;
         let conn = store.conn.clone();
         tokio::task::spawn_blocking(move || {
             let conn = conn.lock();
-            conn.execute(
-                "INSERT INTO hosts (kind, destination) VALUES ('local', 'not-allowed')",
-                [],
-            )
-            .expect_err("a local row with a destination must violate the CHECK constraint");
-            conn.execute("INSERT INTO hosts (kind) VALUES ('ssh')", [])
-                .expect_err("an ssh row without a destination must violate the CHECK constraint");
+            for (shape, statement) in [
+                (
+                    "a local row with a destination",
+                    "UPDATE hosts SET destination = 'not-allowed' WHERE kind = 'local'",
+                ),
+                (
+                    "an ssh row without a destination",
+                    "INSERT INTO hosts (kind) VALUES ('ssh')",
+                ),
+            ] {
+                let error = conn.execute(statement, []).expect_err(shape);
+                assert!(
+                    matches!(error, rusqlite::Error::SqliteFailure(code, _)
+                        if code.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_CHECK),
+                    "{shape} must violate the CHECK constraint: {error:?}"
+                );
+            }
         })
         .await
         .unwrap();
@@ -24840,7 +24911,9 @@ mod tests {
         let before = store.list_hosts().await.unwrap();
 
         let long = "x".repeat(HOST_VALUE_MAX_BYTES + 1);
-        let long_path = format!("{}x", at("y"));
+        // Runs of x in both over-long values, so that the search for "xx"
+        // below notices a refusal that repeats either one.
+        let long_path = format!("{}x", at("x"));
         let entry =
             |destination: &str, farhelm: Option<&str>, state_dir: Option<&str>| EnsureHost {
                 destination: destination.to_string(),

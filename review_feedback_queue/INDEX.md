@@ -1562,10 +1562,6 @@ consequences.
   carry the user's words after `--` (`launches.rs:707`), so each Restart likely submits them again, and Muse's resume
   may refuse them (vendor handling unverified).
 
-- [`trailing-host-length-test-path-echo-check.md`](trailing-host-length-test-path-echo-check.md) —
-  `host_values_over_the_length_limit_are_refused_everywhere` (`farhelm-helm/src/store.rs:23507`) searches for `xx`,
-  which its path fixture never contains, so an error echoing a path would pass.
-
 - [`long-prompt-file-refused-as-not-utf-eight.md`](long-prompt-file-refused-as-not-utf-eight.md) — `read_initial_prompt`
   (`farhelm/src/main.rs:1264`) cuts a prompt file at 64 KiB before decoding it, so a too-long file with non-ASCII text
   can be refused as not UTF-8 and the limit is never named.
@@ -2230,21 +2226,9 @@ consequences.
   `farhelm helm checkout-config` names its settings differently from the app and does not say that checkouts are refused
   while no folder is set.
 
-- [`custom-permission-clears-default-untested.md`](custom-permission-clears-default-untested.md) — Test gap:
-  `only_an_explicit_selection_shapes_history_and_remembered_defaults` (`store.rs:13788`) checks that Custom clears the
-  remembered permission when none was set, and through a read that hides `custom`.
-
-- [`host-edit-groups-and-mutes-untested.md`](host-edit-groups-and-mutes-untested.md) — Test gap:
-  `viewer_state_is_paired_and_follows_only_the_entry_lifetime` (`store.rs:18399`), the only test `R-JM5AR` cites, never
-  checks that groups and mutes survive a retarget or adoption.
-
 - [`agent-creates-evict-recent-setups.md`](agent-creates-evict-recent-setups.md) — Agent creates and plain Replaces
   enter the 100-launch window (`sessions.rs:2290`, `store.rs:11190`), so they evict the user's recent setups from New
   and add their folders; `R-0S4WZ` and `R-6AHDZ` disagree.
-
-- [`malformed-local-row-test-hits-unique-index.md`](malformed-local-row-test-hits-unique-index.md) — Test gap:
-  `schema_check_rejects_a_malformed_row_shape` (`store.rs:23245`) inserts a second local row, which the one-local-row
-  index refuses even without the CHECK the test names.
 
 - [`record-before-delete-tests-miss-order.md`](record-before-delete-tests-miss-order.md) — Test gap: three tests named
   for recording an ID before a destructive Tensorlake call (`build_tests.rs:961`, `:2037`, `hosts_tests.rs:700`) check

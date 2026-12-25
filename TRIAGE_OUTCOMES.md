@@ -2110,22 +2110,6 @@
   R-DHX8N that such words are sent again on restart. No code change.
 - Execution: planned in `plans/queue/rules-sessions-and-launching.md`
 
-## trailing-host-length-test-path-echo-check.md
-
-- Outcome: `fix code`
-- Assessment: Farhelm refuses an over-long path without repeating the whole path in the message. The test for that
-  searches for text that is not in the path it uses, so a message that did repeat the path could go unnoticed.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-helm/src/store.rs
-  ~23507-23600 builds the over-long path mostly from the letter y with a single x at the end, then checks that the
-  message does not contain 'xx', which that path never contains. Partial correction: the exact text of the typed refusal
-  is checked elsewhere in the test, so only text added around it is unguarded. Bucket: `other`. 'other' fits: test only.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Build the path from the letter x. About 2 lines, tests included.
-- Execution: planned in `plans/queue/tests-helm-store.md`
-
 ## long-prompt-file-refused-as-not-utf-eight.md
 
 - Outcome: `fix code`
@@ -5191,42 +5175,6 @@
   rule to managed checkouts, drop the replacement identity sentence, and correct the comment. No code change.
 - Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
-## custom-permission-clears-default-untested.md
-
-- Outcome: `fix code`
-- Assessment: After a launch with custom permissions, Farhelm should not go on suggesting the permission mode used
-  before it. The test starts with nothing remembered, so if Farhelm wrongly kept an old mode, such as running without
-  asking, nobody would notice. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. In
-  crates/farhelm-helm/src/store.rs ~13750-13803 the remembered value is already empty after the preceding step when the
-  custom launch is recorded, and the test then checks that it is empty. The read also filters out custom, so the check
-  passes either way. The production code (record_launch_history ~236-240 and 309-318) does clear it. Bucket: `other`.
-  'other' fits: the product behaves correctly today.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Record a launch with a remembered mode first and check that it is remembered, then record the
-  custom launch. About 20 lines, tests included.
-- Execution: planned in `plans/queue/tests-helm-store.md`
-
-## host-edit-groups-and-mutes-untested.md
-
-- Outcome: `fix code`
-- Assessment: Farhelm promises that a user's session groups and mutes stay in place when a computer's address is
-  changed. The test named for that promise checks neither, so a later change could silently drop them. Confirmed.
-  Checked on main (`230cbcdb1`) by reading the code, not reproduced. R-JM5AR promises both and cites only
-  viewer_state_is_paired_and_follows_only_the_entry_lifetime (crates/farhelm-helm/src/store.rs ~18399-18540). I read
-  that test to its end: it covers seen marks, pins and notification marks, and has no group or mute. Not verified: I did
-  not search every other test for this coverage; that part rests on the reviewer. Bucket: `other`. 'other' fits: test
-  only.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Add a group membership and a mute to the existing test and check them after the edit and after
-  removal. About 30 lines, tests included.
-- Execution: planned in `plans/queue/tests-helm-store.md`
-
 ## agent-creates-evict-recent-setups.md
 
 - Outcome: `fix spec+code`
@@ -5247,24 +5195,6 @@
   to recognize repeats (~70 lines); (b) say in the rule that agent sessions use up the window. About 70 lines, tests
   included. The rule states the behavior.
 - Execution: planned in `plans/queue/replies-match-session-changes.md`
-
-## malformed-local-row-test-hits-unique-index.md
-
-- Outcome: `fix code`
-- Assessment: The test is meant to prove that the database refuses an address on the user's own computer's entry. It is
-  refused only because a second such entry is not allowed, so losing the intended protection could go unnoticed.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. In crates/farhelm-helm/src/store.rs
-  ~23245-23260 the test inserts a second local row with a destination and only expects some error. A fresh store already
-  has its local row (ensure_local_row, 6288), and the unique index hosts_one_local_row (3679) refuses another one
-  whatever its shape. The other half, an ssh row without a destination, does test the intended constraint. Not verified:
-  Not executed. Bucket: `other`. 'other' fits: test only.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Set a destination on the existing local row with an update and expect that to be refused. About 5
-  lines, tests included.
-- Execution: planned in `plans/queue/tests-helm-store.md`
 
 ## record-before-delete-tests-miss-order.md
 

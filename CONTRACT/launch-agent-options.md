@@ -95,7 +95,7 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 **What is remembered**
 
 - R-RMC2Y: The permission mode of the last successful agent launch is remembered helm-wide across clients, except a
-  harness default or forced YOLO clears the memory instead.
+  harness default, a forced YOLO or a Custom launch clears the memory instead.
 - R-XTM9M: The last wrapper prefix of a successful user agent launch is remembered helm-wide per agent type and per
   custom agent; a launch without one clears only that agent's memory.
 - R-9ADRH: Deleting a custom agent forgets its remembered prefix (re-registering the same ID starts with none); a launch
@@ -490,10 +490,12 @@ test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_permission_only_temp
 ### R-RMC2Y: Permission memory
 
 The memory is helm-wide, across every client. A harness's default or a forced YOLO clears it instead of preselecting
-YOLO for another harness; an explicit YOLO on a harness with a non-YOLO default is remembered.
+YOLO for another harness, and a Custom launch clears it because Custom is never remembered (R-P2C21); an explicit YOLO
+on a harness with a non-YOLO default is remembered.
 
 enforced_by:
 test:crates/farhelm-helm/src/sessions_tests.rs::a_successful_structured_launch_remembers_its_permissions_choice,
+test:crates/farhelm-helm/src/store.rs::only_an_explicit_selection_shapes_history_and_remembered_defaults,
 test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::a_default_yolo_does_not_follow_to_the_next_agent
 
 ### R-XTM9M: Prefix memory

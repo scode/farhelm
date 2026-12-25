@@ -33,7 +33,8 @@ Confidence: confirmed from source, not run. Suggested bucket: `other`; rare, wit
 Possible cover: R-JM5AR (`CONTRACT/hosts-connection.md`) says that pins and group membership belong to a session on its
 host entry and survive adopting the entry, so cleaning up during the adoption itself would contradict it. It does not
 speak of sessions that are gone. R-C17C9 says that a group disappears when its last member is deleted, including through
-removal of a host, and does not name adoption. `host-edit-groups-and-mutes-untested.md` is the test gap for R-JM5AR, and
-a fix here should agree with it.
+removal of a host, and does not name adoption. `viewer_state_is_paired_and_follows_only_the_entry_lifetime` in
+`crates/farhelm-helm/src/store.rs` checks that a group membership survives an adoption, and a fix here should agree with
+it.
 
 This comes from the whole-product user-experience review.
