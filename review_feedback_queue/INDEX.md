@@ -3054,10 +3054,6 @@ consequences.
   `schema_check_rejects_a_malformed_row_shape` (`store.rs:23245`) inserts a second local row, which the one-local-row
   index refuses even without the CHECK the test names.
 
-- [`aliased-host-add-refused-for-destination.md`](aliased-host-add-refused-for-destination.md) —
-  `register_probed_ssh_host_with_mode` (`store.rs:8831`) checks a new host's destination against other hosts' names even
-  when it has its own alias, refusing it after contact and setup (`R-4V6T5`).
-
 - [`record-before-delete-tests-miss-order.md`](record-before-delete-tests-miss-order.md) — Test gap: three tests named
   for recording an ID before a destructive Tensorlake call (`build_tests.rs:961`, `:2037`, `hosts_tests.rs:700`) check
   only the end state and pass if the write comes after.
