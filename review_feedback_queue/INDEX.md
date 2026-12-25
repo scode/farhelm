@@ -2950,10 +2950,6 @@ consequences.
   Maintainer test: `remote_macos_reboot_job_measurement` (`provisioning/tests/macos_real_tests.rs:1171`) can give its
   last observation a fraction of a second and panic, in the documented case where the job stays unloaded.
 
-- [`uninstall-stops-unmatched-supervisor.md`](uninstall-stops-unmatched-supervisor.md) — Uninstall compares only unit
-  state and file (`provisioning/backend.rs:3637`), not whose data folder the unit uses, so with two supervisors in one
-  account it can stop one whose sessions it never listed (`R-Y1A56`).
-
 - [`timeout-kill-test-asserts-only-text.md`](timeout-kill-test-asserts-only-text.md) — Test gap:
   `child_capture_bounds_output_and_reaps_timeouts` (`provisioning.rs:9922`) promises that a timed-out or oversized
   command is killed and reaped but asserts only the error text, so removing the kill would pass.

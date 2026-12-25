@@ -265,6 +265,12 @@ pub(crate) struct UninstallInspection {
     /// uninstall would remove, and "no unit file left" says nothing about
     /// it.
     pub(super) unit_fragment: Option<HostPath>,
+    /// The state directory that the service's running supervisor was started
+    /// with, or `None` when no process runs under the service or its folder
+    /// could not be read. `ActiveState` says only that some supervisor runs
+    /// there; this says which one, so that uninstall can tell it from a
+    /// second supervisor on the same account (R-Y1A56).
+    pub(super) running_state_dir: Option<HostPath>,
     /// Mount points at or below an asked path's two spellings, octal escapes
     /// decoded as `readlink -f` would print them.
     pub(super) mounts: Vec<PathBuf>,
@@ -3690,11 +3696,12 @@ impl ProvisioningBackend for SystemBackend {
     /// canonical path (empty when unresolvable) with a verified alternate
     /// home prefix normalized, that path before normalization, and an
     /// inside-`removed` flag, per asked path, then the default state
-    /// directory and its five fields, then the unit's `ActiveState` and
-    /// `FragmentPath`, and the fragment's five fields (no fragment prints
-    /// two `0` flags, two empty paths and a `0` flag, through `%s` because
-    /// a literal `\00` would read the second flag's digit as part of an
-    /// octal escape), then the mount points at or below
+    /// directory and its five fields, then the unit's `ActiveState`, then
+    /// its `FragmentPath` and the state directory its running supervisor was
+    /// started with, each with its five fields (a path that is not known
+    /// prints empty, then two `0` flags, two empty paths and a `0` flag,
+    /// through `%s` because a literal `\00` would read the second flag's
+    /// digit as part of an octal escape), then the mount points at or below
     /// each asked path's two spellings ([`MOUNT_POINTS_SH`], or on a Mac
     /// [`super::macos::MAC_MOUNT_POINTS_SH`]), ended by an empty field. A
     /// failed service inspection or mount listing fails the whole command
@@ -3805,6 +3812,10 @@ resolve() {
     done
     printf '%s\0%s\0%s\0' "$resolved" "$raw" "$under"
 }
+resolve_if_known() {
+    printf '%s\0' "$1"
+    if [ -n "$1" ]; then resolve "$1"; else printf '%s\0%s\0\0\0%s\0' 0 0 0; fi
+}
 "#,
         );
         // Only mounts under each path's spellings (collected in "$@", empty
@@ -3821,18 +3832,25 @@ resolve() {
         let service_inspection = match launchd_domain {
             Some(domain) => super::macos::job_inspection_script(domain, unit)?,
             None => format!(
-                "active=$(systemctl --user show -p ActiveState --value -- {unit}) || exit 1; \
-                fragment=$(systemctl --user show -p FragmentPath --value -- {unit}) || exit 1;",
+                "{RUNNING_STATE_DIR_SH}\
+                active=$(systemctl --user show -p ActiveState --value -- {unit}) || exit 1; \
+                fragment=$(systemctl --user show -p FragmentPath --value -- {unit}) || exit 1; \
+                main_pid=$(systemctl --user show -p MainPID --value -- {unit}) || exit 1; \
+                running_state=$(running_state_dir \"$main_pid\");",
                 unit = crate::ssh::shell_quote(unit)
             ),
         };
+        // A relative folder counts as unknown: it would resolve against this
+        // login's folder, not the service's. Farhelm's own service files
+        // always name an absolute one.
         script.push_str(&format!(
             "case \"${{XDG_STATE_HOME-}}\" in /*) state=\"$XDG_STATE_HOME/farhelm\" ;; \
                *) state=\"$HOME/.local/state/farhelm\" ;; esac; \
              printf '%s\\0' \"$state\"; resolve \"$state\"; \
              {service_inspection} \
-             printf '%s\\0%s\\0' \"$active\" \"$fragment\"; \
-             if [ -n \"$fragment\" ]; then resolve \"$fragment\"; else printf '%s\\0%s\\0\\0\\0%s\\0' 0 0 0; fi; \
+             case \"$running_state\" in /*) ;; *) running_state='' ;; esac; \
+             printf '%s\\0' \"$active\"; \
+             resolve_if_known \"$fragment\"; resolve_if_known \"$running_state\"; \
              for p in \"$@\"; do if [ -n \"$p\" ]; then \
                mount_points \"$p\" '\\0' || exit 1; fi; done; printf '\\0'",
         ));
@@ -4112,6 +4130,21 @@ const MOUNT_POINTS_SH: &str = r#"mount_points() {
 }
 "#;
 
+/// Shell function `running_state_dir PID`: print the argument after
+/// `--state-dir` on the command line of process PID, or nothing.
+///
+/// The running process is asked, not the unit file, which may have been edited
+/// since the process started. PID 0 is systemd's answer for a unit with no main
+/// process. A process that is gone, cannot be read or names no folder prints
+/// nothing and fails nothing: only planning knows whether that matters.
+/// `2>/dev/null` stands before the input redirection so that it also covers
+/// the shell's own error for a process that has just exited.
+const RUNNING_STATE_DIR_SH: &str = r#"running_state_dir() {
+    case "$1" in ''|0|*[!0-9]*) return 0 ;; esac
+    tr '\000' '\n' 2>/dev/null < "/proc/$1/cmdline" | sed -n '/^--state-dir$/{n;p;q;}'
+}
+"#;
+
 /// Parse [`SystemBackend::inspect_uninstall`]'s output, or `None` when it
 /// does not have exactly the fields asked for.
 pub(super) fn parse_uninstall_inspection(
@@ -4148,6 +4181,14 @@ pub(super) fn parse_uninstall_inspection(
             under_removed,
         })
     }
+    /// A path the host may not know: an empty one is `None`, and its five
+    /// placeholder fields are still read and checked.
+    fn known_path<'a>(fields: &mut impl Iterator<Item = &'a [u8]>) -> Option<Option<HostPath>> {
+        let path = bytes_path(fields.next()?).ok()?;
+        let known = !path.as_os_str().is_empty();
+        let found = host_path(fields, path)?;
+        Some(known.then_some(found))
+    }
     let mut fields = output.split(|byte| *byte == 0);
     let paths = asked
         .iter()
@@ -4156,9 +4197,8 @@ pub(super) fn parse_uninstall_inspection(
     let default_state = bytes_path(fields.next()?).ok()?;
     let default_state_dir = host_path(&mut fields, default_state)?;
     let unit_active_state = String::from_utf8(fields.next()?.to_vec()).ok()?;
-    let fragment = bytes_path(fields.next()?).ok()?;
-    let unit_fragment = host_path(&mut fields, fragment.clone())?;
-    let unit_fragment = (!fragment.as_os_str().is_empty()).then_some(unit_fragment);
+    let unit_fragment = known_path(&mut fields)?;
+    let running_state_dir = known_path(&mut fields)?;
     // Mount points never print empty, so an empty field ends their list.
     let mounts = fields
         .by_ref()
@@ -4174,6 +4214,7 @@ pub(super) fn parse_uninstall_inspection(
         default_state_dir,
         unit_active_state,
         unit_fragment,
+        running_state_dir,
         mounts,
     })
 }

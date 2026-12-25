@@ -522,6 +522,11 @@ mod tests {
         /// Where an inspection says systemd loaded the unit from, when not
         /// from the planned unit path (the first path asked about).
         unit_fragment: Mutex<Option<PathBuf>>,
+        /// The state directory an inspection says the service's running
+        /// supervisor uses, when a test decides it (`Some(None)` for one
+        /// that cannot be read). By default the service runs the connected
+        /// supervisor.
+        running_state_dir: Mutex<Option<Option<PathBuf>>>,
         /// The host's mount points an inspection reports; none by default.
         mounts: Mutex<Vec<PathBuf>>,
         /// Run the production inspection script for filesystem fixtures while
@@ -596,6 +601,7 @@ mod tests {
                 default_state_dir: Mutex::new(PathBuf::from("/home/test/.local/state/farhelm")),
                 unit_state: Mutex::new("active".to_string()),
                 unit_fragment: Mutex::new(None),
+                running_state_dir: Mutex::new(None),
                 mounts: Mutex::new(Vec::new()),
                 uninstall_script: Mutex::new(None),
                 tailscale_peers: Mutex::new(None),
@@ -1080,6 +1086,16 @@ mod tests {
             };
             let unit_active_state = self.unit_state.lock().unwrap().clone();
             let fragment = self.unit_fragment.lock().unwrap().clone();
+            let connected = self
+                .repeat_probe
+                .lock()
+                .unwrap()
+                .as_ref()
+                .and_then(|probe| probe.dial_state_dir.clone());
+            let running = self.running_state_dir.lock().unwrap().clone();
+            let running = running.unwrap_or_else(|| {
+                Some(connected.unwrap_or_else(|| self.default_state_dir.lock().unwrap().clone()))
+            });
             Ok(UninstallInspection {
                 paths: paths.iter().map(|path| host_path(path)).collect(),
                 default_state_dir: host_path(&self.default_state_dir.lock().unwrap().clone()),
@@ -1089,6 +1105,7 @@ mod tests {
                     Some(path) => Some(host_path(&path)),
                     None => paths.first().map(|path| host_path(path)),
                 },
+                running_state_dir: running.as_deref().map(host_path),
                 mounts: self.mounts.lock().unwrap().clone(),
             })
         }
@@ -10118,7 +10135,10 @@ if gate.exists():
     /// removed (through a symlink, so spelling alone would not show it), a
     /// mount point on or inside the lib directory (a home bind there would
     /// be deleted through it, while a mount beside it is fine), a connected
-    /// supervisor that its unit is not running (one started by hand).
+    /// supervisor that its unit is not running (one started by hand), also
+    /// when the unit runs another one: its folder differs from the connected
+    /// one's, or cannot be read or resolved (R-Y1A56). Two spellings of one
+    /// folder are the same supervisor and plan.
     #[farhelm_testtrace::test]
     async fn uninstall_refuses_hosts_whose_removal_farhelm_does_not_own() {
         let (harness, host, root, backend, service) = uninstall_fixture(Vec::new(), false).await;
@@ -10173,6 +10193,67 @@ if gate.exists():
         *backend.unit_state.lock().unwrap() = "inactive".to_string();
         let hand_started = refusal_text(service.plan_uninstall(host).await.unwrap_err());
         assert!(hand_started.contains("not running under"), "{hand_started}");
+        *backend.unit_state.lock().unwrap() = "active".to_string();
+
+        // From here on a supervisor does run under the service, and the
+        // question is whether it is the connected one.
+        let connected = root.path().join("state");
+        let running = root.path().join("other-state");
+        *backend.running_state_dir.lock().unwrap() = Some(Some(running.clone()));
+        let other = refusal_text(service.plan_uninstall(host).await.unwrap_err());
+        assert!(other.contains("would stop the wrong supervisor"), "{other}");
+        assert!(other.contains(&running.display().to_string()), "{other}");
+        assert!(other.contains(&connected.display().to_string()), "{other}");
+        assert!(
+            other.ends_with("choose Remove in this host's menu instead."),
+            "{other}"
+        );
+
+        backend
+            .canonical
+            .lock()
+            .unwrap()
+            .insert(running.clone(), connected.clone());
+        service.plan_uninstall(host).await.unwrap();
+        backend.canonical.lock().unwrap().clear();
+
+        backend
+            .symlinks
+            .lock()
+            .unwrap()
+            .insert(running.clone(), None);
+        let unresolved = refusal_text(service.plan_uninstall(host).await.unwrap_err());
+        backend.symlinks.lock().unwrap().clear();
+        *backend.running_state_dir.lock().unwrap() = Some(None);
+        let unknown = refusal_text(service.plan_uninstall(host).await.unwrap_err());
+        assert!(
+            unresolved.starts_with("The supervisor running under ")
+                && unresolved.contains("can't tell where that folder leads")
+                && unresolved.contains(" Fix that folder on the host, then choose Uninstall"),
+            "{unresolved}"
+        );
+        assert!(
+            unresolved.contains(&running.display().to_string()),
+            "{unresolved}"
+        );
+        assert!(
+            unknown.starts_with("Farhelm can't tell which data folder "),
+            "{unknown}"
+        );
+        for text in [unresolved, unknown] {
+            assert!(
+                text.contains(&format!(
+                    "it can't confirm it is the connected supervisor (using {}). ",
+                    connected.display()
+                )),
+                "{text}"
+            );
+            assert!(text.contains("hoose Uninstall again. "), "{text}");
+            assert!(
+                text.ends_with("choose Remove in this host's menu instead."),
+                "{text}"
+            );
+        }
 
         assert_eq!(
             backend
@@ -12572,7 +12653,8 @@ if gate.exists():
     /// that path before home normalization, and an inside-the-removed-folder
     /// flag, NUL-terminated. A dangling
     /// link parses as existing, a symlink, and unresolved; an empty fragment
-    /// parses as no fragment. Mount points follow, ended by an empty field.
+    /// parses as no fragment, and an empty folder of the running supervisor
+    /// as an unknown one. Mount points follow, ended by an empty field.
     /// A flag other than `0` or `1`, a missing field, or a field left over is
     /// malformed, which is how output in the older two-field shape is
     /// rejected rather than misread.
@@ -12618,6 +12700,14 @@ if gate.exists():
             "",
             "",
             "0",
+            // The folder of the service's running supervisor, reached
+            // through the home's other name.
+            "/a/.local/state/farhelm",
+            "1",
+            "0",
+            "/h/.local/state/farhelm",
+            "/a/.local/state/farhelm",
+            "0",
             // The mount points, then the empty field ending them.
             "/",
             "/h/.local/lib/farhelm/home",
@@ -12655,9 +12745,32 @@ if gate.exists():
         assert!(inspection.default_state_dir.under_removed);
         assert_eq!(inspection.unit_fragment, None);
         assert_eq!(
+            inspection.running_state_dir,
+            Some(HostPath {
+                path: PathBuf::from("/a/.local/state/farhelm"),
+                exists: true,
+                symlink: false,
+                canonical: Some(PathBuf::from("/h/.local/state/farhelm")),
+                raw: Some(PathBuf::from("/a/.local/state/farhelm")),
+                under_removed: false,
+            })
+        );
+        assert_eq!(
             inspection.mounts,
             [Path::new("/"), Path::new("/h/.local/lib/farhelm/home")]
         );
+
+        // A service without a running supervisor, or one whose folder the
+        // host could not read.
+        let mut unknown = fields.clone();
+        let folder = unknown
+            .iter()
+            .position(|field| *field == "/a/.local/state/farhelm")
+            .unwrap();
+        unknown.splice(folder..folder + 6, ["", "0", "0", "", "", "0"]);
+        let unknown = parse_uninstall_inspection(encode(&unknown).as_bytes(), &[unit, lib])
+            .expect("well-formed output");
+        assert_eq!(unknown.running_state_dir, None);
 
         // The lib directory's symlink flag.
         fields[6] = "2";
@@ -13339,7 +13452,62 @@ if gate.exists():
         lib: PathBuf,
         state: PathBuf,
         fragment: PathBuf,
+        /// The process number the fake systemctl gives as the unit's main
+        /// process.
+        main_pid: PathBuf,
+        /// Stands for the running supervisor: its command line names the
+        /// state directory in the alias spelling, until a test puts another
+        /// in its place ([`Self::run_supervisor_on`]). Dropping it ends it.
+        supervisor: StandInSupervisor,
         system: Arc<SystemBackend>,
+    }
+
+    /// A live process whose command line reads like the supervisor's. It
+    /// waits on its input, so it stays until the test drops it, however long
+    /// the test takes.
+    #[cfg(target_os = "linux")]
+    struct StandInSupervisor(std::process::Child);
+
+    #[cfg(target_os = "linux")]
+    impl StandInSupervisor {
+        /// `arguments` follow the program's name, as in the unit's
+        /// `ExecStart`.
+        fn start(arguments: &[&std::ffi::OsStr]) -> Self {
+            // The shell waits in its own builtin, so the process keeps this
+            // command line.
+            Self(
+                std::process::Command::new("/bin/sh")
+                    .args(["-c", "read -r _", "farhelm"])
+                    .args(arguments)
+                    .stdin(std::process::Stdio::piped())
+                    .spawn()
+                    .expect("start the stand-in supervisor"),
+            )
+        }
+
+        /// A supervisor running on `state`, spelled exactly so.
+        fn on(state: &Path) -> Self {
+            Self::start(&[
+                "supervisor".as_ref(),
+                "run".as_ref(),
+                "--state-dir".as_ref(),
+                state.as_os_str(),
+            ])
+        }
+
+        /// Whether the process still runs. An inspection of one that exited
+        /// reports an unknown folder, whatever its command line said.
+        fn alive(&mut self) -> bool {
+            self.0.try_wait().unwrap().is_none()
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    impl Drop for StandInSupervisor {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
     }
 
     #[cfg(target_os = "linux")]
@@ -13386,9 +13554,16 @@ if gate.exists():
             )
             .await
             .unwrap();
+            let aliased_state = alias.join(state.strip_prefix(&home).unwrap());
+            let supervisor = StandInSupervisor::on(&aliased_state);
+            let main_pid = root.path().join("main-pid");
+            tokio::fs::write(&main_pid, supervisor.0.id().to_string())
+                .await
+                .unwrap();
             write_fake_tool(&bin, "systemctl", &format!(
-                "case \"$*\" in\n'--user show -p ActiveState --value -- farhelm-supervisor.service') printf 'active\\n' ;;\n'--user show -p FragmentPath --value -- farhelm-supervisor.service') cat {} ;;\n*) exit 92 ;;\nesac",
+                "case \"$*\" in\n'--user show -p ActiveState --value -- farhelm-supervisor.service') printf 'active\\n' ;;\n'--user show -p FragmentPath --value -- farhelm-supervisor.service') cat {} ;;\n'--user show -p MainPID --value -- farhelm-supervisor.service') cat {} ;;\n*) exit 92 ;;\nesac",
                 shell_path(&fragment).unwrap(),
+                shell_path(&main_pid).unwrap(),
             )).await;
             let system = Arc::new(SystemBackend {
                 control_dir: root.path().to_path_buf(),
@@ -13411,6 +13586,8 @@ if gate.exists():
                 lib,
                 state,
                 fragment,
+                main_pid,
+                supervisor,
                 system,
             }
         }
@@ -13472,6 +13649,18 @@ if gate.exists():
                 .unwrap()
         }
 
+        /// Make the service's supervisor run on `state`. A test that plans
+        /// for a connected supervisor on another folder than the fixture's
+        /// needs this: planning refuses a service whose supervisor is not the
+        /// connected one (R-Y1A56) before it checks whether that folder lies
+        /// inside the lib directory, which is what such a test is about.
+        async fn run_supervisor_on(&mut self, state: &Path) {
+            self.supervisor = StandInSupervisor::on(state);
+            tokio::fs::write(&self.main_pid, self.supervisor.0.id().to_string())
+                .await
+                .unwrap();
+        }
+
         /// Change only systemd's reported spelling, preserving the unit itself.
         async fn report_fragment(&self, path: &Path) {
             tokio::fs::write(&self.fragment, path.as_os_str().as_encoded_bytes())
@@ -13495,6 +13684,47 @@ if gate.exists():
             left.display(),
             right.display()
         );
+    }
+
+    /// Uninstall tells the service's supervisor from the connected one by the
+    /// folder on the running process's command line, so the real script must
+    /// find it there.
+    ///
+    /// Spec: the folder after `--state-dir` is reported and resolved like any
+    /// other path, the home's second name included. A unit with no main
+    /// process, a process that is gone, one that names no folder and one that
+    /// names a relative one all give an unknown folder in an inspection that
+    /// still succeeds (R-Y1A56).
+    #[cfg(target_os = "linux")]
+    #[farhelm_testtrace::test]
+    async fn uninstall_inspection_reads_the_running_supervisors_folder() {
+        let fixture = UninstallAliasFixture::new().await;
+        let running = fixture
+            .inspect(&[&fixture.unit])
+            .await
+            .running_state_dir
+            .expect("the service's process names its folder");
+        assert_eq!(running.path, fixture.alias.join(".local/state/farhelm"));
+        assert_eq!(running.canonical.as_ref(), Some(&fixture.state));
+
+        let mut unnamed = StandInSupervisor::start(&["supervisor".as_ref(), "run".as_ref()]);
+        let mut relative = StandInSupervisor::start(&["--state-dir".as_ref(), "state".as_ref()]);
+        for (what, pid) in [
+            ("no main process", 0),
+            // Linux gives no process a number above 4194304.
+            ("a process that is gone", 4_194_305),
+            ("a process that names no folder", unnamed.0.id()),
+            ("a relative folder", relative.0.id()),
+        ] {
+            tokio::fs::write(&fixture.main_pid, pid.to_string())
+                .await
+                .unwrap();
+            let inspection = fixture.inspect(&[&fixture.unit]).await;
+            assert_eq!(inspection.running_state_dir, None, "{what}");
+            assert_eq!(inspection.unit_active_state, "active", "{what}");
+        }
+        // A process that had exited would give the same answer.
+        assert!(unnamed.alive() && relative.alive());
     }
 
     /// A manager using the other home spelling must not strand an otherwise
@@ -13717,7 +13947,7 @@ if gate.exists():
     #[cfg(target_os = "linux")]
     #[farhelm_testtrace::test]
     async fn uninstall_inspection_refuses_home_aliased_state_inside_lib() {
-        let fixture = UninstallAliasFixture::new().await;
+        let mut fixture = UninstallAliasFixture::new().await;
         let data = fixture.lib.join("data");
         tokio::fs::create_dir(&data).await.unwrap();
         tokio::fs::write(data.join("kept"), b"nested data")
@@ -13727,6 +13957,7 @@ if gate.exists():
         assert_same_fixture_file(&state, &data);
         assert!(!state.starts_with(&fixture.lib));
         fixture.report_fragment(&fixture.unit).await;
+        fixture.run_supervisor_on(&state).await;
         let inspection = fixture.inspect(&[&fixture.lib, &state]).await;
         assert_eq!(inspection.paths[1].canonical, Some(data.clone()));
         let (_harness, host, backend, service) = fixture
@@ -13760,7 +13991,7 @@ if gate.exists():
     #[cfg(target_os = "linux")]
     #[farhelm_testtrace::test]
     async fn uninstall_inspection_refuses_state_inside_lib_in_mixed_spellings() {
-        let fixture = UninstallAliasFixture::new().await;
+        let mut fixture = UninstallAliasFixture::new().await;
         let aliased_lib = fixture
             .alias
             .join(fixture.lib.strip_prefix(&fixture.home).unwrap());
@@ -13774,6 +14005,7 @@ if gate.exists():
         assert_same_fixture_file(&aliased_lib, &fixture.lib);
         assert!(!state.exists());
         fixture.report_fragment(&fixture.unit).await;
+        fixture.run_supervisor_on(&state).await;
         let inspection = fixture.inspect(&[&fixture.lib, &state]).await;
         let [lib_path, state_path] = inspection.paths.as_slice() else {
             panic!("two paths asked: {inspection:?}");
@@ -13818,11 +14050,12 @@ if gate.exists():
     #[cfg(target_os = "linux")]
     #[farhelm_testtrace::test]
     async fn uninstall_inspection_refuses_state_reaching_lib_through_home_alias() {
-        let fixture = UninstallAliasFixture::new().await;
+        let mut fixture = UninstallAliasFixture::new().await;
         let state = fixture.alias.join(".local/lib/farhelm/data");
         assert_same_fixture_file(&fixture.alias, &fixture.home);
         assert!(!state.exists());
         fixture.report_fragment(&fixture.unit).await;
+        fixture.run_supervisor_on(&state).await;
         let inspection = fixture.inspect(&[&fixture.lib, &state]).await;
         let [lib_path, state_path] = inspection.paths.as_slice() else {
             panic!("two paths asked: {inspection:?}");
@@ -13859,7 +14092,10 @@ if gate.exists():
     #[cfg(target_os = "linux")]
     #[farhelm_testtrace::test]
     async fn uninstall_inspection_keeps_old_behavior_when_home_is_unresolvable() {
-        let fixture = UninstallAliasFixture::new().await;
+        let mut fixture = UninstallAliasFixture::new().await;
+        // Without the home, the alias spelling stays another folder.
+        let state = fixture.state.clone();
+        fixture.run_supervisor_on(&state).await;
         let fragment = fixture
             .alias
             .join(".config/systemd/user/farhelm-supervisor.service");

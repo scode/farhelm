@@ -8921,31 +8921,6 @@
   budget. About 8 lines, tests included.
 - Execution: planned in `plans/queue/tests-host-setup.md`
 
-## uninstall-stops-unmatched-supervisor.md
-
-- Outcome: `fix code`
-- Assessment: On a Linux host you started a second Farhelm service by hand, with its own data folder, and connected
-  Farhelm to that one. When you uninstall, Farhelm checks the sessions of the service it's connected to, but stops the
-  installed one. Sessions running under the installed service would end without having been checked. Confirmed. Checked
-  on main (`230cbcdb1`) by reading the code, not reproduced. uninstall_plan
-  (crates/farhelm-helm/src/provisioning/service.rs:2436, unit checks 2640-2712) only requires the unit to be active and
-  loaded from the planned file. The inspection (backend.rs, about 3636) returns ActiveState and FragmentPath, no process
-  or data folder, so nothing ties the unit to the answering supervisor. The stop after the reload ends everything in the
-  unit's control group (R-VFTYR). The missing comparison is confirmed. Not verified: No route to live sessions was
-  established: whether two supervisors of one user can be arranged so that Farhelm connects to the hand-started one
-  while the planned unit is active was not shown. Bucket: `other`. `other` fits while the route is unestablished. A
-  demonstrated route to stopping live, unchecked sessions would make it `highest`, so the maintainer should see that
-  before it is discarded.
-- Decision: One question settled 25 findings: "Can these very rare cases stay as they are, although the result would
-  matter?" The maintainer chose "Fix the 13 where Farhelm would act wrongly or leave you stuck, leave the rest" on
-  2026-12-24: Fixes the cases where Farhelm acts on a machine or service it didn't check, weakens an approval, leaves an
-  agent running unseen, or loses your words or a control you need. Leaves lost notices after a double failure, very
-  narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
-  harmless twice in November. For this finding that means `fix code`.
-- Completion criteria: Have the inspection report the unit's main process and compare it with the connected supervisor,
-  and refuse on a mismatch. About 50 lines, tests included.
-- Execution: planned in `plans/queue/host-uninstall-is-complete.md`
-
 ## timeout-kill-test-asserts-only-text.md
 
 - Outcome: `fix code`

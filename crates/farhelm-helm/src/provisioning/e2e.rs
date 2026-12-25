@@ -493,6 +493,7 @@ impl ProvisioningBackend for E2eProvisioningBackend {
                 .filter_map(|kind| kind.persistent_hook_place())
                 .any(|place| path.ends_with(place.under_home))
         };
+        let default_state_dir = PathBuf::from(behavior.home).join(".local/state/farhelm");
         Ok(UninstallInspection {
             paths: paths
                 .iter()
@@ -502,7 +503,7 @@ impl ProvisioningBackend for E2eProvisioningBackend {
                     ..present(path.to_path_buf())
                 })
                 .collect(),
-            default_state_dir: present(PathBuf::from(behavior.home).join(".local/state/farhelm")),
+            default_state_dir: present(default_state_dir.clone()),
             unit_active_state: if unit_removed { "inactive" } else { "active" }.to_string(),
             // The unit loaded from the planned path, which is the first one
             // asked about; none once the file is gone.
@@ -510,6 +511,12 @@ impl ProvisioningBackend for E2eProvisioningBackend {
                 .first()
                 .filter(|_| !unit_removed)
                 .map(|path| present(path.to_path_buf())),
+            // The service runs the supervisor that the probe answers for.
+            running_state_dir: Some(present(
+                behavior
+                    .dial_state_dir
+                    .map_or_else(|| default_state_dir.clone(), PathBuf::from),
+            )),
             mounts: Vec::new(),
         })
     }

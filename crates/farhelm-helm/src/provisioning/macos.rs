@@ -273,10 +273,12 @@ if [ "$changed" = no ]; then printf absent; fi
 /// Inspect launchd without confusing an unavailable manager with a missing job.
 ///
 /// This fragment defines and runs `inspect_job`, leaving `active` (`active` or
-/// `inactive`) and `fragment` (the absolute loaded plist path or empty) for the
-/// common uninstall response encoder. Loaded-but-idle jobs are active because
-/// KeepAlive can start them again. Only the measured missing-service diagnostic
-/// with status 113, after a successful domain print, proves absence.
+/// `inactive`), `fragment` (the absolute loaded plist path or empty) and
+/// `running_state` (the state directory the job's process was started with, or
+/// empty) for the common uninstall response encoder. Loaded-but-idle jobs are
+/// active because KeepAlive can start them again. Only the measured
+/// missing-service diagnostic with status 113, after a successful domain print,
+/// proves absence.
 pub(super) fn job_inspection_script(domain: &str, label: &str) -> Result<String, BackendFailure> {
     let uid = validate_domain(domain)?;
     validate_label(label)?;
@@ -291,7 +293,15 @@ pub(super) fn job_inspection_script(domain: &str, label: &str) -> Result<String,
     ))
 }
 
-/// Read only the top-level path field; nested launchd diagnostics are not paths.
+/// Read only the top-level fields; nested launchd diagnostics are not paths.
+///
+/// `running_state` is the argument after `--state-dir` in the `arguments`
+/// block, and only for a job with a process. Not finding it never fails the
+/// inspection: Update, the stop step and the wait after bootout run this too,
+/// and to them an idle job is still a loaded one. Only uninstall planning
+/// refuses when it is empty (R-Y1A56). `launchctl print` is a diagnostic whose
+/// layout Apple does not promise, so the test on a real Mac
+/// (`tests/macos_real_tests.rs`) is what shows that this reading holds.
 ///
 /// A domain proof is repeated on every call, including after bootout. Unexpected
 /// print errors and successful prints without exactly one path fail closed. The
@@ -304,9 +314,13 @@ const JOB_INSPECTION_SH: &str = r#"inspect_job() {
     fi
     active=inactive
     fragment=''
+    running_state=''
     if job_output=$(launchctl print "$job_target" 2>&1); then
         active=active
         paths=0
+        job_pid=no
+        in_arguments=no
+        state_argument=unseen
         tab=$(printf '\t')
         while IFS= read -r line; do
             case "$line" in
@@ -314,10 +328,24 @@ const JOB_INSPECTION_SH: &str = r#"inspect_job() {
                     paths=$((paths + 1))
                     fragment=${line#"$tab"'path = '}
                     ;;
+                "$tab"'pid = '[0-9]*) job_pid=yes ;;
+                "$tab"'arguments = {') in_arguments=yes ;;
+                "$tab"'}') in_arguments=no ;;
+                "$tab$tab"*)
+                    case "$in_arguments $state_argument" in
+                        'yes unseen')
+                            [ "$line" != "$tab$tab--state-dir" ] || state_argument=next ;;
+                        'yes next')
+                            running_state=${line#"$tab$tab"}
+                            state_argument=read
+                            ;;
+                    esac
+                    ;;
             esac
         done <<EOF_JOB
 $job_output
 EOF_JOB
+        [ "$job_pid" = yes ] || running_state=''
         case "$fragment" in
             /*) ;;
             *) printf '%s\n' "cannot read the loaded plist path of launchd job $job_target" >&2; return 1 ;;
@@ -909,6 +937,58 @@ esac"#,
         let result = fixture.run(&script);
         assert!(result.status.success());
         assert_eq!(result.stdout, b"active|/owned/Launch Agents/job.plist");
+    }
+
+    /// Uninstall tells the service's supervisor from the connected one by the
+    /// folder in the job's `arguments`; the Update and stop scripts run the
+    /// same inspection and need no folder at all.
+    ///
+    /// Spec: the argument after the first `--state-dir` in the job's own
+    /// `arguments` block is the folder, spaces included, and only while the
+    /// job has a process. A job without a process, without the block or
+    /// without that argument still inspects as active with its plist path,
+    /// and with an empty folder (R-Y1A56, R-C8FF5).
+    ///
+    /// The samples follow launchctl's layout from knowledge of the tool; the
+    /// test on a real Mac is what checks it.
+    #[test]
+    fn inspection_reads_the_running_jobs_state_directory() {
+        const PATH: &str = "\tpath = /owned/job.plist\n";
+        const PID: &str = "\tpid = 4242\n";
+        const ARGUMENTS: &str = "\targuments = {\n\t\t/owned/farhelm\n\t\tsupervisor\n\t\trun\n\t\t\
+                                 --state-dir\n\t\t/owned/state folder\n\t}\n";
+        // The same words in another block are not the job's arguments.
+        const ENVIRONMENT: &str = "\tenvironment = {\n\t\t--state-dir\n\t\t/foreign/state\n\t}\n";
+        for (what, body, folder) in [
+            (
+                "a running job",
+                format!("{PATH}{ENVIRONMENT}{ARGUMENTS}{ENVIRONMENT}{PID}"),
+                "/owned/state folder",
+            ),
+            ("no process", format!("{PATH}{ARGUMENTS}"), ""),
+            (
+                "no arguments block",
+                format!("{PATH}{ENVIRONMENT}{PID}"),
+                "",
+            ),
+            (
+                "no folder argument",
+                format!("{PATH}\targuments = {{\n\t\t/owned/farhelm\n\t}}\n{ENVIRONMENT}{PID}"),
+                "",
+            ),
+        ] {
+            let fixture = ShellFixture::new();
+            fixture.launchctl(0, 0, &format!("job = {{\n{body}}}"));
+            let script = job_inspection_script("user/501", "io.farhelm.test").unwrap()
+                + "printf '%s|%s|%s' \"$active\" \"$fragment\" \"$running_state\"\n";
+            let result = fixture.run(&script);
+            assert!(result.status.success(), "{what}");
+            assert_eq!(
+                String::from_utf8_lossy(&result.stdout),
+                format!("active|/owned/job.plist|{folder}"),
+                "{what}"
+            );
+        }
     }
 
     /// Refresh must not boot out a same-label job loaded from another plist.
