@@ -628,3 +628,51 @@ approved. Where another plan has changed the same sentence on `main` first, keep
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-25 (claim e1f9b1).
+
+### What is done
+
+This plan is about typing, copying and pasting in Farhelm's text boxes, and about hover help and link addresses in
+sessions shown as Antigravity (Farhelm). Some keys and pastes there did something other than what they are for: Ctrl+C
+could clear your draft instead of copying, pasted Windows line endings locked a first message, and link addresses
+vanished while you typed. On 2026-12-24 you decided how five of the seven problems should be settled. The other two were
+recorded without asking you, because Farhelm's written rules already said what should happen. The plan follows all of
+that.
+
+All of it is built, in five draft pull requests: [#6301](https://github.com/scode/farhelm/pull/6301/changes),
+[#6316](https://github.com/scode/farhelm/pull/6316/changes),
+[#6320](https://github.com/scode/farhelm/pull/6320/changes), [#6325](https://github.com/scode/farhelm/pull/6325/changes)
+and [#6376](https://github.com/scode/farhelm/pull/6376/changes). The tests of the changed parts pass, and the code
+reviews and the spec-compliance review are finished. The delivery report is written, except for the result of the review
+below.
+
+### What is missing
+
+Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
+reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed out
+on the machine this plan ran on, and signing in needs your account.
+
+This plan adds one sentence to the screen: "Your paste arrived too late and wasn't added." In practice you see it on
+Linux, where the desktop app is not supported: you paste text that another program holds into an Antigravity (Farhelm)
+session, and the agent's session closes before the text arrives. On a Mac it can appear only if you paste in the instant
+between the session closing and the message box going away. It stands beside the line that says that the session has
+closed, or beside the message box if you have restarted the agent by then. The plan itself suggested this sentence.
+
+### The question
+
+How should the wording review of this one sentence be settled?
+
+1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer** (recommended).
+   The range is `5868adf75031bfb1835dd1d49d2476d18756e3e4..a065011d791841b7a1d8de08428894ccb6ae0c91`. Earlier plans that
+   stopped for this reason were settled this way, on the machine of the agent that lands the plans. The next agent to
+   take this plan applies the findings and delivers. This needs nothing from you while that machine is signed in, and
+   one sign-in to Antigravity otherwise.
+2. **Accept the sentence as it is, for this plan only.** The next agent delivers the plan without the review, and the
+   report says so. The risk is one clumsy sentence in a rare case, almost only on an unsupported platform, which can be
+   changed later.
+
+If no machine is signed in and that can't change soon, take the second: one sentence isn't worth holding back the other
+six fixes.
