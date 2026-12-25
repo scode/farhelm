@@ -2553,10 +2553,6 @@ consequences.
   and name no way out. A detach that ends a live attachment, such as one that warns of lost input, still shows no
   reason.
 
-- [`upload-starves-session-attach-on-slow-uplink.md`](upload-starves-session-attach-on-slow-uplink.md) — An attach waits
-  behind up to a few MiB of upload data on the host's one connection, and the client gives up on a terminal after 5 s
-  (`farhelm-helm-client/src/terminal.rs:810`), so no terminal on that host opens until the upload ends.
-
 - [`transfer-redirect-test-lacks-location.md`](transfer-redirect-test-lacks-location.md) — Test gap:
   `a_refusal_carries_the_helms_status_and_words` (`transfers/tests.rs:459`) answers 302 without a Location header, so it
   would pass even if transfers followed redirects.

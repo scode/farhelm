@@ -210,8 +210,8 @@ pub(crate) const ATTACH_SIZE_WAIT: Duration = Duration::from_secs(1);
 /// is nearly every attach, waits for nothing. Past the wait the attach goes
 /// ahead with what the runtime has (R-M37BD's accepted gap).
 ///
-/// A viewer gives an attempt up after five seconds without a message
-/// (R-FCWQN; `replay_idle` in `crates/farhelm-helm-client/src/channel.rs`),
+/// A viewer gives an attempt up after 30 seconds without a first message
+/// (R-FCWQN; `watchdog` in `crates/farhelm-helm-client/src/channel.rs`),
 /// so this and [`ATTACH_SIZE_WAIT`] together have to stay below that. Only
 /// these two waits are promised to: the emulator can be away for a snapshot
 /// when they are over (R-0FVFV), and a viewer that gave up tries again.

@@ -327,7 +327,7 @@ client, an event before the attachment's snapshot, a second snapshot, or the end
 a protocol fault, handled as a terminal handles one (R-13JEK, R-MGAHC): the surface closes the stream and restarts it on
 R-MGAHC's six rungs, forgets the count after R-QN2WF's 15 s live, and stops on the red "Agent stream error" band with
 Reconnect at the seventh fault in a row. A snapshot that does not come is not a fault. The stream waits up to 60 s for
-an attach's first message, longer than a terminal's 5 s, because that message is the whole snapshot: up to about 1 MiB,
+an attach's first message, longer than a terminal's 30 s, because that message is the whole snapshot: up to about 1 MiB,
 which takes about 10 s at the 110 KB/s R-1ARWD gives for a slow ssh link. With none by then the attempt failed, and the
 stream reconnects (`crates/farhelm-helm-client/CONTRACT.md`, R-FCWQN). Once the snapshot has come, a catch-up that goes
 quiet for 5 s before its end marker is not a fault either: the surface goes live without the marker.

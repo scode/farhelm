@@ -159,8 +159,8 @@ to a second for the viewer's size to take effect, and sends `hello`, `state`, th
 `ReplayComplete`. The catch-up comes first because a new size takes effect only after the replayed output.
 
 Why: a viewer types once it has `ReplayComplete`, and before the catch-up the modes are a past screen's (R-21907), so a
-paste of several lines could run line by line. The waits together stay under the five seconds after which a viewer that
-got no message gives the attempt up (R-FCWQN).
+paste of several lines could run line by line. The waits together stay well under the 30 seconds after which a viewer
+that got no message gives the attempt up (R-FCWQN).
 
 Accepted gap: when the replay takes longer than the wait, the viewer goes live anyway, and until the replay ends its
 keys, pastes and mouse input can be encoded for a past screen's modes.
