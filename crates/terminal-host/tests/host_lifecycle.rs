@@ -53,12 +53,19 @@ fn output_before_a_client_connects_is_kept_and_the_exit_follows_it() {
 /// Why: typing is the whole point of a terminal; the acknowledgement is what
 /// lets a client know not to resend. Spec: an `Input` to a `cat` is
 /// acknowledged with the running total of bytes written and none
-/// discarded, and `cat`'s echo arrives as output.
+/// discarded, and the line `cat` prints back arrives as output. The pty's
+/// own echo is off before anything is typed, because it would show the
+/// typed text whether or not the program ever read it.
 #[test]
 fn input_is_written_acknowledged_and_echoed() {
-    let host = start(&spec(&["/bin/cat"]));
+    let host = start(&spec(&[
+        "/bin/sh",
+        "-c",
+        "stty -echo && echo ready && exec cat",
+    ]));
     let mut client = host.connect(false);
     client.read_all();
+    client.output_until("ready");
     client.send(&ClientMessage::Input(b"hello cat\r".to_vec()));
     let ack = client.until(|m| matches!(m, HostMessage::InputAck { .. }));
     assert_eq!(

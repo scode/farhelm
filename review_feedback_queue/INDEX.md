@@ -2826,14 +2826,6 @@ consequences.
   (`tensorlake_add.rs:1214`) appends 'run setup again to continue' to every failure, even when the sandbox is gone or
   the message just said to delete the host.
 
-- [`host-flush-deadline-wakeup-untested.md`](host-flush-deadline-wakeup-untested.md) — Test gap: no test covers
-  `flush_deadline` in `poll_timeout` (`terminal-host/src/host.rs:426`, `agent-host/src/host.rs:553`); the tests of that
-  limit force the deadline or run in a mode that wakes every 20 ms.
-
-- [`typing-test-passes-on-terminal-echo.md`](typing-test-passes-on-terminal-echo.md) — Test gap:
-  `input_is_written_acknowledged_and_echoed` (`terminal-host/tests/host_lifecycle.rs:71`) is satisfied by the kernel's
-  terminal echo, so it passes even if the program never reads its input.
-
 - [`terminal-host-spec-read-limit-off-by-one.md`](terminal-host-spec-read-limit-off-by-one.md) — Spec text:
   `terminal-host/SPEC.md` says the host reads at most `MAX_SPEC + 4` bytes from stdin, but `start()` (`spawn.rs:55`)
   reads up to `MAX_SPEC + 5`, as the agent host's `R-B3W16` correctly says.
@@ -2841,10 +2833,6 @@ consequences.
 - [`terminal-host-decoder-limits-untested.md`](terminal-host-decoder-limits-untested.md) — Test gap:
   `terminal-host/tests/protocol_codec.rs:579,670` claim every refusal, but no test covers the tag, snapshot, dimension
   and host-field limits or the edges of the journal cap.
-
-- [`agent-input-order-tests-use-one-letter.md`](agent-input-order-tests-use-one-letter.md) — Test gap:
-  `accepted_input_outlives_its_connection` (`agent-host/src/host.rs:2795`, `tests/host_lifecycle.rs:119`) sends
-  identical bytes, so resuming a partial write from the wrong place passes (`R-2EFTN`).
 
 - [`agent-input-budget-across-takeover-untested.md`](agent-input-budget-across-takeover-untested.md) — Test gap:
   `accepted_input_outlives_its_connection` (`agent-host/src/host.rs:2784`) says a new client "sees its room under the

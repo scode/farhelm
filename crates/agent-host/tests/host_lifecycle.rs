@@ -115,6 +115,12 @@ fn input_is_written_acknowledged_and_answered() {
 /// output is exactly the filler and "first second third"; the third client
 /// receives an acknowledgement only for its own `Input`, at the end of all
 /// of it; and Info counts every byte as accepted and written.
+///
+/// The filler is printable text in which each byte depends on its position,
+/// repeating every 89 bytes (a prime, so that being off by a pipe page or a
+/// power of two never lands on equal bytes). A part delivered twice, left
+/// out or swapped then shows even when the length is right. It has no space,
+/// so it cannot hold the words the test waits for.
 #[test]
 fn accepted_input_outlives_its_connection() {
     let files = tempfile::tempdir().expect("fixture: a directory for the FIFO");
@@ -122,7 +128,9 @@ fn accepted_input_outlives_its_connection() {
     make_fifo(&go);
     let script = format!("read x < '{}'; exec /bin/cat", go.display());
     let host = start(&spec(&["/bin/sh", "-c", &script]));
-    let filler = vec![b'f'; 256 * 1024];
+    let filler: Vec<u8> = (0..256 * 1024usize)
+        .map(|index| b'!' + (index % 89) as u8)
+        .collect();
     let total = (filler.len() + 18) as u64;
     let mut first = host.connect(false);
     first.send(&ClientMessage::Input(filler.clone()));
