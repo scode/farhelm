@@ -44,7 +44,7 @@ Naming the lost host would need its name stored with the template. `apply_tests.
 Confidence: confirmed from source, not run. Suggested bucket: other; the refusals are correct and visible, and nothing
 is lost. Possible cover: R-94924 requires that the refusal names the field, R-N5PTQ and R-43XN2 require the refusals
 themselves, and none fixes these words. `agent-create-recipe-refusal-names-no-flag.md` is the same splice in
-`farhelm agent create`. `trailing-grok-require-offered-leaks-cli-flag.md` covers the old Grok sentence.
+`farhelm agent create`. The old Grok refusal no longer names a command-line option in the app.
 
 When an effort, permission or wrapper is refused for want of an agent, the refusal itself is the problem; see
 `effort-only-template-refused-without-agent.md`.

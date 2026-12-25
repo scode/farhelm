@@ -892,7 +892,8 @@ fn check_retired_batch(retired: LaunchHarness, replacement: LaunchHarness) {
         assert!(
             refusal.contains("obsolete")
                 && refusal.contains(retired.display_name())
-                && refusal.contains("agent type"),
+                && refusal.contains("agent type")
+                && !refusal.contains("--agent"),
             "{refusal}"
         );
         assert_eq!(draft, before);

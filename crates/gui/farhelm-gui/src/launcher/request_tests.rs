@@ -555,7 +555,11 @@ fn switching_to_grok_build_requires_an_explicit_choice() {
     );
     for draft in [&mut clone, &mut replace] {
         assert_eq!(draft.agent_selection().as_ref(), Some(&stored));
-        assert!(draft.refusal(target, None).unwrap().contains("Grok"));
+        let refusal = draft.refusal(target, None).unwrap();
+        assert!(
+            refusal.contains("Choose Grok Build 2.x instead.") && !refusal.contains("--agent"),
+            "the app has no command line to type the option into: {refusal}"
+        );
         draft.choose_harness(LaunchHarness::GrokBuild, None, None);
         assert_eq!(draft.agent.permission_flags, "");
         assert_eq!(draft.agent.wrapper, "");

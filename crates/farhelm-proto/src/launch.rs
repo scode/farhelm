@@ -112,6 +112,15 @@ impl LaunchCompatibility {
             Self::Ordinary | Self::Retired | Self::OldGrok => false,
         }
     }
+
+    /// The `--agent` word of the agent type to choose instead of one that is
+    /// no longer offered, or `None` when it is offered or has no successor.
+    const fn replacement_flag_value(self) -> Option<&'static str> {
+        match self {
+            Self::OldGrok => Some("grok-build"),
+            Self::Ordinary | Self::Retired | Self::UnifiedGrok => None,
+        }
+    }
 }
 
 /// How a named start on this harness can produce a replacement capture. The selector is never itself a report.
@@ -190,16 +199,25 @@ impl LaunchHarness {
 
     /// The same refusal applies to a new agent choice and to a declaration on an authored
     /// command. The caller names the field or flag that supplied the choice.
+    ///
+    /// The app shows these words too, so they name no command-line option. A caller that answers flags adds the
+    /// option from [`Self::replacement_flag_value`].
     pub fn require_offered(self) -> Result<(), String> {
         let remedy = match self.compatibility() {
             LaunchCompatibility::Ordinary | LaunchCompatibility::UnifiedGrok => return Ok(()),
             LaunchCompatibility::Retired => "",
-            LaunchCompatibility::OldGrok => " For Grok Build 2.x use --agent grok-build.",
+            LaunchCompatibility::OldGrok => " Choose Grok Build 2.x instead.",
         };
         Err(format!(
             "{} is no longer offered. Change or remove the agent type.{remedy}",
             self.display_name()
         ))
+    }
+
+    /// What to pass to `--agent` instead of this agent type when [`Self::require_offered`] refuses it and it has a
+    /// successor. For refusals of flags only: elsewhere the user has no `--agent` to pass.
+    pub const fn replacement_flag_value(self) -> Option<&'static str> {
+        self.compatibility().replacement_flag_value()
     }
 
     /// The product name for an agent type in listings and launch descriptions. The custom
@@ -1581,6 +1599,37 @@ mod tests {
         assert_eq!(LaunchHarness::BUILT_INS, offered);
     }
 
+    /// Why: the app shows this refusal in the launcher and in Templates, where nobody can pass a flag, so telling
+    /// the user to "use --agent grok-build" there sends them looking for something that does not exist.
+    /// Specified: no agent type's refusal names a flag, old Grok's names Grok Build 2.x, and an agent type has a
+    /// replacement for `--agent` only when it is refused, spelled as the CLI accepts it.
+    #[test]
+    fn refusals_of_retired_agents_leave_the_flag_to_the_command_line() {
+        for &agent in LaunchHarness::ALL {
+            let refusal = agent.require_offered();
+            if let Err(words) = &refusal {
+                assert!(!words.contains("--"), "{words}");
+            }
+            if let Some(word) = agent.replacement_flag_value() {
+                assert!(refusal.is_err(), "{agent:?} is offered");
+                let successor: LaunchHarness =
+                    serde_json::from_value(serde_json::json!(word)).expect("an agent type");
+                successor
+                    .require_offered()
+                    .expect("the successor is offered");
+            }
+        }
+        assert_eq!(
+            LaunchHarness::Grok.require_offered().unwrap_err(),
+            "Grok (old) is no longer offered. Change or remove the agent type. Choose Grok Build 2.x instead."
+        );
+        assert_eq!(
+            LaunchHarness::Grok.replacement_flag_value(),
+            Some("grok-build")
+        );
+        assert_eq!(LaunchHarness::Cursor.replacement_flag_value(), None);
+    }
+
     /// Spec: the launcher hides unsupported choices, including the model,
     /// effort and permission fields of both shells.
     ///
@@ -2049,12 +2098,6 @@ mod tests {
             assert_eq!(crate::custom_agents::validate_id_shape(word), Ok(()));
         }
         assert!(serde_json::from_str::<LaunchHarness>(r#""grok_build""#).is_err());
-        assert!(
-            LaunchHarness::Grok
-                .require_offered()
-                .unwrap_err()
-                .contains("--agent grok-build")
-        );
         assert_eq!(LaunchHarness::GrokBuild.require_offered(), Ok(()));
     }
 
