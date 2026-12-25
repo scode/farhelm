@@ -70567,3 +70567,28 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   short window. Add a test with a background child. About 35 lines, tests included.
 - Execution: Fixed as decided. Change `onoopvwovwzo`, bookmark `plan/agents-start-behind-wrappers/05-codex-check`,
   [#6362](https://github.com/scode/farhelm/pull/6362/changes).
+
+## memory-pressure-kill-can-end-all-sessions.md
+
+- Outcome: `fix code`
+- Assessment: On some Linux systems a service ends whole groups of programs when memory runs low. If it picked Farhelm's
+  background service, all terminals on that host would end at once, and unsaved work in them would be lost. Whether it
+  would pick that group is not established. Unresolved. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. crates/farhelm-helm/units/farhelm-supervisor.service.in has no memory-pressure settings (KillMode=process,
+  Restart=on-failure), and units.rs:611 tests its exact text. R-SCDAF puts the terminal hosts "in the supervisor's
+  control group"; R-VN3V4 lists what ends them and does not mention this. The systemd manual says that systemd-oomd
+  kills every process in the chosen group and its descendants, and that ManagedOOMPreference accepts avoid or omit. Not
+  verified: Two links. First, that Fedora and Ubuntu Desktop enable this kill for user services by default (I believe
+  so, but did not check it). Second, that Farhelm's group would be chosen rather than an agent's own group. The second
+  needs a test under memory pressure on such a system. Bucket: `other`. Possibly highest: if the route is real, it loses
+  user work on every session of a host. Check the defaults on Fedora and Ubuntu Desktop first.
+- Decision: One question settled 16 findings: "Should Farhelm close the remaining gaps where something of yours is lost,
+  exposed, left running or left billing?" The maintainer chose "Close them all, and remember which key each sandbox
+  belongs to" on 2026-12-24: “Not found” counts as deleted only under a key that is known to reach the sandbox, build or
+  snapshot. Existing ones are checked once with the saved key. Saving a key that can't see some of them names those and
+  asks first. If the old key is gone for good, you can choose to forget an entry, after a warning that it may still cost
+  money. The size is a rough guess. For this finding that means `fix code`.
+- Completion criteria: Set ManagedOOMPreference=avoid in the service file and update its exact-text test. A much larger
+  alternative gives each terminal host its own group. About 15 lines, tests included.
+- Execution: Fixed as decided. Change `mpvznxzzrzzr`, bookmark `plan/agents-start-behind-wrappers/06-memory-pressure`,
+  [#6363](https://github.com/scode/farhelm/pull/6363/changes).

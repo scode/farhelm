@@ -69,7 +69,14 @@ pub struct SupervisorUnitInputs<'a> {
 /// in the unit's control group, so restarting their manager must stop only
 /// the supervisor process rather than systemd's default whole control group.
 ///
-/// So is `UnsetEnvironment=` for the three session markers
+/// That shared group is also why the template asks for
+/// `ManagedOOMPreference=avoid` (R-MPCF5): systemd-oomd relieves memory
+/// pressure by killing one whole group, and this one would take every
+/// session with it, while an agent normally has a scope of its own. It is
+/// only a preference, and a systemd that does not know the setting ignores
+/// it.
+///
+/// `UnsetEnvironment=` is there for the three session markers
 /// (`FARHELM_SESSION_ID`, `FARHELM_AGENT_ID`, `FARHELM_TAB_ID`). The kill
 /// sweep claims every process carrying a session's markers, and nothing
 /// exempts the supervisor. A tab's startup file that runs
@@ -603,8 +610,10 @@ mod tests {
     /// keeps a supervisor restart from killing the terminals it manages,
     /// `WantedBy=default.target` is what makes the unit start at all,
     /// `TimeoutStopSec=` is the grace the helm's restart and stop bounds are
-    /// sized against (`SUPERVISOR_STOP_GRACE`) — and a substring test would
-    /// stay green while any of those directives silently disappeared. The expectation is written out by hand rather
+    /// sized against (`SUPERVISOR_STOP_GRACE`), `ManagedOOMPreference=avoid`
+    /// keeps the group of every terminal out of systemd-oomd's first choices
+    /// — and a substring test would stay green while any of those directives
+    /// silently disappeared. The expectation is written out by hand rather
     /// than derived from the template so that a mistake in the renderer
     /// cannot update the implementation and the expectation together.
     #[farhelm_testtrace::test]
@@ -628,6 +637,7 @@ mod tests {
                 "UnsetEnvironment=FARHELM_SESSION_ID FARHELM_AGENT_ID FARHELM_TAB_ID\n",
                 "KillMode=process\n",
                 "TimeoutStopSec=90\n",
+                "ManagedOOMPreference=avoid\n",
                 "Restart=on-failure\n",
                 "\n",
                 "[Install]\n",

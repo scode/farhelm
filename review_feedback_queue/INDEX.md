@@ -3251,10 +3251,6 @@ consequences.
   `flush_deadline` in `poll_timeout` (`terminal-host/src/host.rs:426`, `agent-host/src/host.rs:553`); the tests of that
   limit force the deadline or run in a mode that wakes every 20 ms.
 
-- [`memory-pressure-kill-can-end-all-sessions.md`](memory-pressure-kill-can-end-all-sessions.md) — On Linux all terminal
-  and agent hosts share the supervisor's control group (`units/farhelm-supervisor.service.in:9`), so one systemd-oomd
-  kill of it would end every session (premises unverified; would be `highest`).
-
 - [`typing-test-passes-on-terminal-echo.md`](typing-test-passes-on-terminal-echo.md) — Test gap:
   `input_is_written_acknowledged_and_echoed` (`terminal-host/tests/host_lifecycle.rs:71`) is satisfied by the kernel's
   terminal echo, so it passes even if the program never reads its input.
