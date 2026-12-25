@@ -138,10 +138,10 @@ def read_verdict(path: Path, exit_code: int, manifest: dict | None = None, *, ca
 # a turn is typing, the turn and its reply, 200 s, plus a settle wait of 180 s where the case has one.
 #
 # The default covers the largest cases without an entry: a tracked base case (a startup, a turn and a settle, then Stop,
-# Restart, a startup and the recall turn) about 820 s, `initial_prompt` (a fresh start with its turn, a Restart, and a
-# named start with its turn) 900 s, and `persistent_hooks` (a consented turn, then the outside run's two untracked
-# turns) about 875 s. The categories that launch once per catalog entry (`model_selection`, `reasoning_effort`) have no
-# fixed sum; each launch is a startup bounded by that category's own shorter limit, and none comes near this.
+# Restart, a startup and the recall turn) about 820 s, `persistent_hooks` (a consented turn, then the outside run's two
+# untracked turns) about 875 s, and `permission_modes` outside Antigravity about 890 s. The categories that launch once
+# per catalog entry (`model_selection`, `reasoning_effort`) have no fixed sum; each launch is a startup bounded by that
+# category's own shorter limit, and none comes near this.
 DEFAULT_CASE_BUDGET = 1000
 
 # Categories whose cases outgrow the default for every harness they cover, with the worst harness's sum.
@@ -151,15 +151,19 @@ CATEGORY_BUDGETS = {
     # Two sessions. Allow each a startup, three turn waits (start, handoff, finish), input writes and cleanup.
     "acp_mid_turn_prompt": 1800,
     # Claude: the startup and seed, its startup capture, then one `/clear` rotation: a settle, the command's two
-    # COMMAND_LIMIT (60 s) phases, the wait for the new conversation, a seed, Restart and the recall, about 1320 s.
-    # Grok Build and Antigravity need about 1230 s and 1140 s. The three-command harnesses have their own entries.
-    "conversation_rotation": 1500,
+    # COMMAND_LIMIT (60 s) phases, the wait for the new conversation, a seed and its settle, Restart and the recall,
+    # about 1500 s. Grok Build and Antigravity need about 1410 s and 1320 s. The harnesses with several commands have
+    # their own entries.
+    "conversation_rotation": 1680,
     # The startup, the seed turn and its settle, the native phase (a turn, two settles and the NATIVE_LIMIT witness
     # wait), and the shell-out phase (typing, CHILD_LIMIT 240 s, the reply, a settle and VERDICT_LIMIT 30 s), about
     # 1890 s for a harness that runs the child with its shell tool.
     "subagent_rejection": 2100,
-    # Goose: a seed, a named recall, a seed and a named Restart recall, each with its startup, about 1280 s.
-    "named_conversation": 1440,
+    # Goose: a seed, a named recall, a seed and a named Restart recall, each with its startup, and a settle after each
+    # seed, about 1640 s.
+    "named_conversation": 1800,
+    # A fresh start with its turn and a settle, a Restart, and a named start with its turn, about 1080 s.
+    "initial_prompt": 1200,
     # The startup, three waits for an idle session and two turns, then the queued prompt's running-and-holding wait,
     # QUEUE_LIMIT, the second reply and a last idle wait, about 1220 s.
     "prompt_delivery": 1380,
@@ -179,18 +183,18 @@ CASE_BUDGETS = {
     # SCOPE_GONE_LIMIT 10 s waits), about 1650 s. Keep `CASE_BUDGET` in `drift/base.rs` equal to this: the private
     # server's scope gets what remains of it, so the server outlives a case the recorder killed by seconds at most.
     ("base", "codex"): 1800,
-    # Three rotations (`/new`, `/resume`, `/fork`), each a settle, the command's two phases and a Restart with its
-    # startup and recall, plus the fresh conversation's seed, the session picker and the return to the first
-    # conversation, and the fork's notice, seed and copied composer, about 2850 s (OMP about 2790 s).
-    ("conversation_rotation", "pi"): 3120,
-    ("conversation_rotation", "omp"): 3120,
-    # Two rotations (`/new` and `/clear`), each a settle, the command's two phases, a seed and a Restart with its
-    # startup and recall, about 1960 s.
-    ("conversation_rotation", "codex"): 2160,
-    ("conversation_rotation", "muse"): 2160,
-    # Antigravity's fixed list of modes: YOLO (a startup, 120 s), then two custom modes, each a startup, a turn and a
-    # Restart with its startup (440 s), about 1000 s. The other harnesses' modes need at most about 710 s.
-    ("permission_modes", "antigravity"): 1140,
+    # Three rotations (`/new`, `/resume`, `/fork`), each a settle, the command's two phases, another settle and a
+    # Restart with its startup and recall, plus the fresh conversation's seed, the session picker and the return to the
+    # first conversation, and the fork's notice, seed and copied composer, about 3390 s (OMP about 3330 s).
+    ("conversation_rotation", "pi"): 3720,
+    ("conversation_rotation", "omp"): 3720,
+    # Two rotations (`/new` and `/clear`), each a settle, the command's two phases, a seed and its settle, and a Restart
+    # with its startup and recall, about 2320 s.
+    ("conversation_rotation", "codex"): 2580,
+    ("conversation_rotation", "muse"): 2580,
+    # Antigravity's fixed list of modes: YOLO (a startup, 120 s), then two custom modes, each a startup, a turn, a
+    # settle and a Restart with its startup (620 s), about 1360 s. The other harnesses' modes need at most about 890 s.
+    ("permission_modes", "antigravity"): 1500,
 }
 
 

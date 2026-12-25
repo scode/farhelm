@@ -113,9 +113,10 @@ server's scope ends itself when the case reaches 1800 seconds, the runner's time
 case's start rather than the server's, so a run cut short by that limit leaves it running for seconds at most, and one
 cut short by Ctrl-C leaves it for no longer than the rest of that time. Each case has up to 1000 seconds, including
 startup, checks and cleanup, except where its steps need more: `acp_base` gets 1200 and `acp_mid_turn_prompt` 1800. The
-Codex base case gets 1800, Antigravity's `permission_modes` case 1140, and the `conversation_rotation`,
-`subagent_rejection`, `named_conversation`, `prompt_delivery`, `screen_status` and `capture_timing_hooks` categories
-between 1080 and 3120 (`scripts/run-harness-drift.py` lists each case's limit and how it was counted).
+Codex base case gets 1800, Antigravity's `permission_modes` case 1500, and the `conversation_rotation`,
+`subagent_rejection`, `named_conversation`, `initial_prompt`, `prompt_delivery`, `screen_status` and
+`capture_timing_hooks` categories between 1080 and 3720 (`scripts/run-harness-drift.py` lists each case's limit and how
+it was counted).
 
 The `browser_opener` category checks what happens to a login link in a remote session. It runs `codex login` and
 `claude auth login` in private, empty homes. Neither case spends a model turn or completes the login. The test enables

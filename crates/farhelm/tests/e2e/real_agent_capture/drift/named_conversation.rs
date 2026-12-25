@@ -77,6 +77,9 @@ async fn seed_capture(
         },
     )
     .await?;
+    // Stop only between turns: a conversation interrupted while its turn ends can come back in a state the check
+    // takes for a fault (`check_tracked_restart`).
+    wait_until_settled(&mut terminal, env.client, id, INTERRUPTIBLE).await?;
     env.client.stop_session(id).await?;
     Ok(captured)
 }
@@ -290,6 +293,8 @@ async fn check_without_capture(
             .await?;
         send_prompt(&mut terminal, &seed_prompt(code_word), code_word, false).await?;
         wait_for_reply(&mut terminal, code_word, false).await?;
+        // As in `seed_capture`: the reply is on screen before the turn has ended.
+        wait_until_settled(&mut terminal, env.client, id, INTERRUPTIBLE).await?;
         env.client.stop_session(id).await?;
         Ok(())
     })

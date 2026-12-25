@@ -1345,6 +1345,8 @@ async fn rotate_session<'a>(
             word: &word,
             prompt: rotation.operation.recall_prompt(),
         };
+        // The capture is accepted while the agent may still be ending its turn, and a Stop then would interrupt it.
+        wait_until_settled(&mut term, env.client, id, spec.busy).await?;
         let (resumed_term, resumed) =
             restart_and_recall(env, profile, id, &log, &rotated, recall, hook_witness).await?;
         println!("{command}: Restart resumed the rotated conversation and recalled its word");

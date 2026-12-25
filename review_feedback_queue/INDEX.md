@@ -1643,10 +1643,6 @@ consequences.
   (`updater.rs:3991`) say an automatic run clears the user's previous answer when it starts, but something else in each
   scenario clears it, so removing the code would pass (`R-KQ5YV`).
 
-- [`drift-stops-agent-mid-turn.md`](drift-stops-agent-mid-turn.md) — Maintainer tooling: the rotation,
-  named-conversation, initial-prompt and permission-mode cases skip `wait_until_settled` before Stop
-  (`conversation_rotation.rs:1209`), so Codex can resume as interrupted.
-
 - [`goose-permission-drift-unverified.md`](goose-permission-drift-unverified.md) — Maintainer tooling: `check_mode`
   (`drift/permission_modes.rs:125`) compares only Farhelm's own launch words, so Goose's approve, smart approve and chat
   modes read as confirmed even if Goose ignored `GOOSE_MODE`.
