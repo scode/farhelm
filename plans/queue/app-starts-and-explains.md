@@ -1002,44 +1002,135 @@ approved. Where another plan has changed the same sentence on `main` first, keep
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-25 (claim a421c2).
+### 2026-12-25: answer to a blocked question
 
-### One of the eight fixes needs a check on a Mac, and the project's test Mac is offline
+The question, as the executor put it:
 
-**What is stuck.** When you open the Farhelm app from the Dock on a Mac, or use a remote Mac, a session may start
-without any language setting. Tools such as `ls`, `less` or `git` can then show codes or question marks for file names
-with accents or Japanese in them, unless your shell's startup files set a language. The same commands look right in
-Apple's Terminal. You decided on 2026-12-24 to fix this by giving a Mac session a UTF-8 language when none is set, in
-such a way that your startup files still win, and to check first on a Mac that the setting really is missing.
+> Blocked on 2026-12-25 (claim a421c2).
+>
+> ### One of the eight fixes needs a check on a Mac, and the project's test Mac is offline
+>
+> **What is stuck.** When you open the Farhelm app from the Dock on a Mac, or use a remote Mac, a session may start
+> without any language setting. Tools such as `ls`, `less` or `git` can then show codes or question marks for file names
+> with accents or Japanese in them, unless your shell's startup files set a language. The same commands look right in
+> Apple's Terminal. You decided on 2026-12-24 to fix this by giving a Mac session a UTF-8 language when none is set, in
+> such a way that your startup files still win, and to check first on a Mac that the setting really is missing.
+>
+> That check could not run. The test Mac this project uses has been offline for 16 days, and agents are not cleared to
+> use any other Mac. The finding rests on reading the code: Farhelm sets no language on either route. That macOS sets
+> none either is widely known, but nobody has confirmed it for this finding.
+>
+> **What is done.** The other seven fixes of this plan do not depend on it. They are built as six draft PRs and have
+> passed their reviews. They make the app open in cases where it now refuses, say what happened when it cannot, keep
+> Farhelm's background process running on a Mac when you stop the session the Farhelm app was opened from, and show
+> missing license notices.
+>
+> ### The question
+>
+> May this fix be built without the check on a Mac?
+>
+> - **Build it now, unchecked (recommended).** On a Mac, a session gets `LANG=en_US.UTF-8` only when none of the
+>   variables that choose a language (`LANG`, `LC_ALL`, `LC_CTYPE`) is set. That is US English whatever language the Mac
+>   itself is set to; startup files can choose another, except those that set a language only when none is set, which
+>   would now keep US English. If macOS does set a language after all, the new code does nothing, so a wrong guess costs
+>   a few unused lines and changes nothing you would see. The written rule would say only what Farhelm does, and not
+>   claim what macOS leaves out. The report would list the check as open. An agent can still run it once the test Mac is
+>   back, also after the fix has shipped, because it does not go through Farhelm.
+> - **Check it yourself now.** Restart your Mac, which also ends the programs running in your sessions, open Farhelm
+>   from the Dock, and run `locale` in a terminal tab. An empty `LANG` together with `LC_CTYPE="C"` confirms the
+>   problem, and the fix is built. If a language shows and your shell's startup files do not set one, the app is not
+>   affected. If they do set one, the check settles nothing. Without the restart, Farhelm may still carry the language
+>   of a terminal it was once started from. This covers only the app; a remote Mac needs the same `locale` in one of its
+>   tabs.
+> - **Wait for the test Mac.** Turn it on, or tell an agent directly which other Mac it may use (its name stays out of
+>   this file), and the check and the fix follow. The other seven fixes wait with it, because a plan lands as a whole.
+> - **Leave this fix out of this plan.** The other seven are delivered and land without it. Your decision to fix this
+>   one stays recorded, and it needs a new plan once a Mac is available.
 
-That check could not run. The test Mac this project uses has been offline for 16 days, and agents are not cleared to use
-any other Mac. The finding rests on reading the code: Farhelm sets no language on either route. That macOS sets none
-either is widely known, but nobody has confirmed it for this finding.
+The maintainer's answer:
 
-**What is done.** The other seven fixes of this plan do not depend on it. They are built as six draft PRs and have
-passed their reviews. They make the app open in cases where it now refuses, say what happened when it cannot, keep
-Farhelm's background process running on a Mac when you stop the session the Farhelm app was opened from, and show
-missing license notices.
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". If the maintainer later decides differently, that is a follow-up, not a reason to stop this plan.
 
-### The question
+**Build the language fix. The check on a Mac has run after all, so nothing about it stays open.** The monitor also ran
+the wording review that this plan needs before it delivers, so a signed-out Antigravity won't stop it next.
 
-May this fix be built without the check on a Mac?
+- **What the check showed.** It confirms the problem. The landing monitor ran the plan's check on two of GitHub's hosted
+  Macs, macOS 15.8.3 and macOS 26.7.3, with no Farhelm on them. A one-shot launchd job and a throwaway app opened with
+  `/usr/bin/open` both started with none of `LANG`, `LC_ALL` and `LC_CTYPE`. `locale -a` lists `en_US.UTF-8`. Without a
+  language, `ls` in a terminal showed question marks for a file name with an accent and Japanese in it. With
+  `LANG=en_US.UTF-8` it showed the name. The job ran in the logged-in user's launchd domain only, since the other one
+  could not be reached there. So both ways a session starts on a Mac are confirmed as far as macOS goes, and the rule
+  may give its reason as planned. It must not say that no shell ever gets a language, because of the next point. In the
+  report, say that the check ran without Farhelm.
+- One thing the check found that the plan doesn't know. On the macOS 26 machine, the system's own `/etc/zprofile` sets
+  `LANG=C.UTF-8` when `LANG` is empty. So zsh login shells there already had UTF-8, and bash login shells had not. On
+  macOS 15 neither had. Keep the plan's `en_US.UTF-8` all the same, since the maintainer's decision covers it and one
+  value for every Mac is simpler. It means that zsh sessions on such a Mac change from `C.UTF-8` to `en_US.UTF-8`, which
+  can change how names are sorted and dates are written. Say so in the report, and in the changelog entry in one
+  sentence. I can't tell whether Apple ships that file like this or GitHub changed it, so don't claim either.
 
-- **Build it now, unchecked (recommended).** On a Mac, a session gets `LANG=en_US.UTF-8` only when none of the variables
-  that choose a language (`LANG`, `LC_ALL`, `LC_CTYPE`) is set. That is US English whatever language the Mac itself is
-  set to; startup files can choose another, except those that set a language only when none is set, which would now keep
-  US English. If macOS does set a language after all, the new code does nothing, so a wrong guess costs a few unused
-  lines and changes nothing you would see. The written rule would say only what Farhelm does, and not claim what macOS
-  leaves out. The report would list the check as open. An agent can still run it once the test Mac is back, also after
-  the fix has shipped, because it does not go through Farhelm.
-- **Check it yourself now.** Restart your Mac, which also ends the programs running in your sessions, open Farhelm from
-  the Dock, and run `locale` in a terminal tab. An empty `LANG` together with `LC_CTYPE="C"` confirms the problem, and
-  the fix is built. If a language shows and your shell's startup files do not set one, the app is not affected. If they
-  do set one, the check settles nothing. Without the restart, Farhelm may still carry the language of a terminal it was
-  once started from. This covers only the app; a remote Mac needs the same `locale` in one of its tabs.
-- **Wait for the test Mac.** Turn it on, or tell an agent directly which other Mac it may use (its name stays out of
-  this file), and the check and the fix follow. The other seven fixes wait with it, because a plan lands as a whole.
-- **Leave this fix out of this plan.** The other seven are delivered and land without it. Your decision to fix this one
-  stays recorded, and it needs a new plan once a Mac is available.
+### The wording review
+
+The monitor ran it as `.agents/user-facing-text-review.md` requires: on `gemini-4-neon` at `high` effort, over the six
+pull requests that exist (`b1f28031..95706bc2af1b`, #6419, #6421, #6423, #6425, #6427, #6428). Its findings follow in
+full. Treat them like the findings of a review you ran yourself: take what is right, keep the meaning, and say in the
+report which ones you took and who ran the review.
+
+- Don't run the review again, unless you change user-visible wording beyond these findings. If you have to and
+  Antigravity is signed out where you are, block again and name the changed sentences.
+- The wording review covers the six pull requests that exist. The language fix needs none, as long as it adds no text to
+  the app.
+- Where a rule, a test, a changelog draft or a reference picture quotes a sentence you change, change it too. The rules'
+  meaning stays as it is.
+- Then rerun the tests that quote the messages, finish the plan's last pull request and deliver.
+
+### Findings
+
+1. **Location**: `crates/farhelm-desktop/src/lib.rs:1753-1758` — Desktop startup refusal alert
+   (`farhelm-desktop cannot start`) and stderr when an unrecorded local supervisor speaks another protocol
+   - **Before**:
+     ``"{mismatch}. Farhelm may have started it itself, or it may be one you started for {dir} (for example a \``farhelm
+     supervisor run\` still running in a terminal). If you started it, stop it. Otherwise restart this computer, which
+     also ends the programs running in your sessions. Then start Farhelm again."`
+   - **After**:
+     ``"{mismatch}. Farhelm may have started it itself, or it may be one you started for {dir} (for example a \``farhelm
+     supervisor run\` still running in a terminal). If you started it, stop it. Otherwise reboot this computer, which
+     also ends the programs running in your sessions. Then open Farhelm again."`
+   - **Why**: Settled vocabulary (`website/EDITORIAL_RULES.md`, "Vocabulary" — `reboot` for machines, never `restart`,
+     which is kept for software), plus sibling consistency with desktop refusals (`open Farhelm again` rather than
+     `start Farhelm again`) (spec: `R-93MYF`).
+
+2. **Location**: `crates/farhelm-desktop/src/lib.rs:1909-1919` — Desktop fatal runtime alert
+   (`Farhelm stopped unexpectedly`) and stderr when the embedded helm ends unexpectedly
+   - **Before**:
+     `"farhelm-desktop: Farhelm stopped unexpectedly. Your sessions keep running. Open Farhelm again to continue. Details: {detail}"`
+     with `{detail}` as `"embedded helm stopped: {error:#}"` / `"embedded helm stopped unexpectedly"` /
+     `"embedded helm panicked after readiness"`
+   - **After**:
+     `"farhelm-desktop: Farhelm stopped unexpectedly. Your sessions keep running. Open Farhelm again to continue. {detail}"`
+     with `{detail}` as `"The helm stopped: {error:#}"` / `"The helm stopped without reporting an error."` /
+     `"The helm crashed."`
+   - **Why**: Removes internal/Rust jargon (`embedded helm`, `panicked after readiness`), eliminates the double colon
+     (`Details: embedded helm stopped: {error:#}`), and avoids repeating `stopped unexpectedly` three times across
+     title, body, and detail (spec: `R-CK10S`, `R-K4T2F`).
+
+3. **Location**: `crates/farhelm-desktop/src/lib.rs:1515-1559` — Desktop startup refusal alert
+   (`farhelm-desktop cannot start`) and stderr when the supervisor just started by the app exits during startup
+   - **Before**: `"the managed supervisor child exited during desktop startup with {status}. Its log is {}.{error}"`
+     with `{error}` as `" Its last error: {error}"` where `last_error()` joins `Error: ` and `Caused by:` lines with
+     `" "` (producing e.g.
+     `...with exit status: 1. Its log is /.../supervisor.log. Its last error: resolving the supervisor state directory Caused by: Permission denied (os error 13)`,
+     or a dangling `Its last error:` when `Error: ` is blank)
+   - **After**: With a non-empty last error (in `last_error()`, skipping bare `"Caused by:"` lines and leading `N: `
+     cause indices, joining message and causes with `": "`, and returning `None` if empty; in `ensure_running()`,
+     omitting `.` before `Log:` when `{error}` already ends in `.` or `…`):
+     `"the managed local supervisor exited during startup ({status}) — {error}. Log: {log}"`; with no error:
+     `"the managed local supervisor exited during startup ({status}). Log: {log}"`
+   - **Why**: Composed-string hygiene and jargon removal — replaces OS-process jargon (`managed supervisor child`,
+     matching sibling `managed local supervisor`), removes stacked colons (`with exit status: 1` ... `Its last error:`
+     ... `Caused by:`), fixes the unpunctuated `... Caused by:` run-on and empty `Error: ` edge case, drops robotic
+     back-to-back `Its ... Its ...` sentences, surfaces the failure reason before the long log path without gluing a
+     period onto the filename, and prevents doubled periods (`..` / `….`) (spec: `R-WEQAE`).
