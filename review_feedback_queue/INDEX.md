@@ -1381,22 +1381,9 @@ consequences.
   — Maintainer tooling: `scripts/spec-for:3311` (`--diff --since`) omits the `(newly routed since <prev>)` reason tag
   when a path escalates tier (`INDEX` -> `SUMMARY`) with an unchanged reason string.
 
-- [`trailing-spec-for-check12-exempts-frozen-spec-citations.md`](trailing-spec-for-check12-exempts-frozen-spec-citations.md)
-  — Maintainer tooling: `scripts/spec-for:4302` check 12's partial exemption for nested legacy-spec directories also
-  exempts explicit citations to the frozen root spec under `spec-lore/frozen/`.
-
 - [`trailing-spec-for-since-pinned-rules-merge-bugs.md`](trailing-spec-for-since-pinned-rules-merge-bugs.md) —
   Maintainer tooling: `scripts/spec-for:3305` (`--diff --since`) drops newly routed `pinned_rules` and base-only pin
   text on merge, and duplicates tagged/untagged reasons when `is_pin_widened` calls `merge_entry`.
-
-- [`trailing-spec-for-warnings-diff-skips-rev-check.md`](trailing-spec-for-warnings-diff-skips-rev-check.md) —
-  Maintainer tooling: `scripts/spec-for:3536` (`check --warnings --diff`) skips revision validation and `--`, silently
-  accepting file paths or git flags as diff specs.
-
-- [`trailing-spec-for-warnings-diff-hides-check14-on-narrow.md`](trailing-spec-for-warnings-diff-hides-check14-on-narrow.md)
-  — Maintainer tooling: `scripts/spec-for:5099` (`check --warnings --diff`) filters check-14 warnings to diff-changed
-  source files, hiding newly introduced warnings on unmodified source files when a manifest narrows
-  `implements`/`implements_rules`.
 
 - [`trailing-spec-for-since-keeps-stale-base-mapping-text.md`](trailing-spec-for-since-keeps-stale-base-mapping-text.md)
   — Maintainer tooling: `resolve_diff_since.merge_entry` (`scripts/spec-for:3135`) never upgrades a `mapping="base"`
@@ -1504,9 +1491,6 @@ consequences.
 
 - [`trailing-rename-body-no-scroll-stop.md`](trailing-rename-body-no-scroll-stop.md) — Rename dialog's scrollable body
   (escaped current title / unavailability / refusal) has no keyboard scroll stop.
-
-- [`trailing-spec-for-check16-bare-basename-false-positive.md`](trailing-spec-for-check16-bare-basename-false-positive.md)
-  — spec-for Check 16 bare-basename fallback misattributes runtime/external filenames to unrelated repo files.
 
 - [`trailing-tunnel-consent-refusal-missing-aria-value.md`](trailing-tunnel-consent-refusal-missing-aria-value.md) — The
   reason a tunnel consent save was refused is readable but no longer an alert, so nothing announces it (R-R6TZG).

@@ -74494,3 +74494,80 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `wyqzsmvn`, bookmark
   `plan/host-commands-do-not-wait/09-host-planning-unordered`,
   [#6449](https://github.com/scode/farhelm/pull/6449/changes).
+
+## trailing-spec-for-check12-exempts-frozen-spec-citations.md
+
+- Outcome: `fix code`
+- Assessment: Someone developing Farhelm cites a retired specification in one of a few exempted places. The checker that
+  should flag it says nothing, so a reader may be sent to outdated rules. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. scripts/spec-for:4368-4405: at 4399 an exempt name is skipped whatever the path
+  prefix, so citations under spec-lore/frozen are skipped too. The exemption table is at 412-449. Searches of the
+  terminal host, deflake and docs directories found no such citation today. The finding's line numbers have moved.
+  Bucket: `other`. The bucket fits, development tooling with no current case.
+- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
+  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
+  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
+  that means `fix code`.
+- Completion criteria: Apply the exemption only to citations without the frozen-directory prefix, and add a self-test
+  case. About 15 lines, tests included.
+- Execution: Fixed as decided. Change `vksvsolv`, bookmark `plan/tools-spec-lookup/01-checks-tell-truth`,
+  [#6429](https://github.com/scode/farhelm/pull/6429/changes).
+
+## trailing-spec-for-warnings-diff-skips-rev-check.md
+
+- Outcome: `fix code`
+- Assessment: No effect on someone using Farhelm. If the maintainer or an agent gives the rule checker a file name or an
+  option where a version is expected, it reports success and says that no warnings apply. Real warnings could be missed.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. scripts/spec-for:3614-3640 passes the
+  argument to git diff with no check and no `--`. Ran it read-only: `check --warnings --diff scripts/spec-for` and
+  `--diff=--stat` both exit 0 with "377 other warnings name none of diff ... (no changed paths)"; `--diff website..HEAD`
+  exits 2 with a git usage error. The output does say "no changed paths", which is a hint. The main `--diff` listing
+  resolves revisions first (revision_tree) and is not affected. Not verified: The case of a real branch whose name
+  matches a file; git's documented ambiguity error, not tried. Bucket: `other`. `other` is right: maintainer tooling.
+- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
+  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
+  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
+  that means `fix code`.
+- Completion criteria: Resolve each revision before diffing and end the revision arguments with `--`, with one test for
+  a path and one for an option. About 25 lines, tests included.
+- Execution: Fixed as decided. Change `vksvsolv`, bookmark `plan/tools-spec-lookup/01-checks-tell-truth`,
+  [#6429](https://github.com/scode/farhelm/pull/6429/changes).
+
+## trailing-spec-for-warnings-diff-hides-check14-on-narrow.md
+
+- Outcome: `fix code`
+- Assessment: Nobody using the app sees this. When a change narrows which files a set of rules covers, the resulting
+  warning is filtered out of the list the reviewer is told to rely on, so code could quietly end up without its rules.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. scripts/spec-for: the --diff filter at
+  5677 keeps a warning only when it names a changed path (names_path, 5478). The check 14 warning (text at 5155) names
+  the source file and the module but not the edited CONTRACT.md, so changing only the manifest hides it.
+  .agents/spec-compliance-review.md:57 tells the lead reviewer to use this command. Not verified: Not reproduced by
+  running the helper on a made-up change. Bucket: `other`. `other` is right: internal tooling.
+- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
+  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
+  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
+  that means `fix code`.
+- Completion criteria: For a changed module manifest, also match warnings that name its module directory, or put the
+  manifest path in the warning text. Add a test. About 30 lines, tests included.
+- Execution: Fixed as decided. Change `vksvsolv`, bookmark `plan/tools-spec-lookup/01-checks-tell-truth`,
+  [#6429](https://github.com/scode/farhelm/pull/6429/changes).
+
+## trailing-spec-for-check16-bare-basename-false-positive.md
+
+- Outcome: `fix code`
+- Assessment: Nobody using the app sees this. The checker for the written rules takes a bare file name in a rule to mean
+  an unrelated file elsewhere in the project and prints a false warning, which makes real warnings easier to miss.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. scripts/spec-for, named_file 5252-5268
+  (falls back to a unique basename anywhere in the repository) and unrouted_rule_paths from about 5271. I ran
+  `spec-for check --warnings` read-only: 0 errors, 377 warnings, and the three reported false positives are still there:
+  R-T7RS3 and R-TMZS8 matched to .cargo/config.toml, R-YDKKK matched to
+  review_feedback_queue/records/review-through-00de0b6c/manifest.json. The docstring shows the unique-basename fallback
+  itself is deliberate. Bucket: `other`. `other` is right: warnings only, no product effect.
+- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
+  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
+  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
+  that means `fix code`.
+- Completion criteria: Either limit the basename fallback to the rule's own module subtree, or keep it repository-wide
+  and exclude tool configuration, queue records and fixtures. Add a test for either. About 40 lines, tests included.
+- Execution: Fixed as decided. Change `vksvsolv`, bookmark `plan/tools-spec-lookup/01-checks-tell-truth`,
+  [#6429](https://github.com/scode/farhelm/pull/6429/changes).

@@ -3039,7 +3039,7 @@ class ReferenceChecksTest(unittest.TestCase):
         self.assertEqual(result.errors, [])
         self.assertEqual(result.warnings, [
             "crates/proto/src/lib.rs (owned by crates/proto) cites rules of part sessions, which crates/proto does not "
-            "implement"
+            "implement (crates/proto/CONTRACT.md)"
         ])
 
     def test_bookkeeping_paths_are_exempt_from_check_14_but_still_checked_by_check_6(self):
@@ -3085,7 +3085,7 @@ class ReferenceChecksTest(unittest.TestCase):
         self.assertEqual(shared_result.errors, [])
         self.assertIn(
             "crates/helm/src/shared.rs (owned by crates/proto) cites rules of part alerts, which crates/proto does "
-            "not implement",
+            "not implement (crates/proto/CONTRACT.md)",
             shared_result.warnings,
         )
 
@@ -3188,6 +3188,34 @@ class UnroutedRulePathTest(unittest.TestCase):
         self.assertEqual(sf.run_checks(mapping_of(files)).warnings, [
             "crates/gui/INTERNALS.md: R-AGV1B names Cargo.toml, but routing Cargo.toml does not list "
             "crates/gui/INTERNALS.md",
+        ])
+
+    def test_a_bare_name_never_means_configuration_records_or_fixtures(self):
+        """Rules about a user's `config.toml` were reported as naming `.cargo/config.toml`, because that was the only
+        file of that name here; such false warnings hide the true ones. A fixture did the opposite: its copy of
+        `install.sh` made the name ambiguous, so rules about the real script were never checked.
+
+        Spec: a bare name whose only files are excluded ones names nothing; an excluded file beside one real file does
+        not make the name ambiguous; an excluded file written with its path is still checked. Check 9, which reports a
+        name that exists nowhere, still accepts all of them.
+        """
+        files = base_files()
+        files.update({
+            ".cargo/config.toml": "[build]\n",
+            "review_feedback_queue/records/one/manifest.json": "{}\n",
+            "crates/helm/tests/fixtures/ring.rs": "// a copy of the real ring.rs\n",
+        })
+        files["crates/helm/INTERNALS.md"] = spec("HI", {"R-8HE1M": "x"}, details={"R-8HE1M": (
+            "Reads the user's `config.toml` and a `manifest.json`; draws like `ring.rs`."
+        )})
+        files["crates/gui/INTERNALS.md"] = spec("GI", {"R-AGV1B": "Built with `.cargo/config.toml`."})
+        result = sf.run_checks(mapping_of(files))
+        self.assertEqual(result.errors, [])
+        self.assertEqual(result.warnings, [
+            "crates/gui/INTERNALS.md: R-AGV1B names .cargo/config.toml, but routing .cargo/config.toml does not list "
+            "crates/gui/INTERNALS.md",
+            "crates/helm/INTERNALS.md: R-8HE1M names crates/gui/src/focus/ring.rs, but routing "
+            "crates/gui/src/focus/ring.rs does not list crates/helm/INTERNALS.md",
         ])
 
     def test_a_bookkeeping_mark_that_hides_a_named_file_warns(self):
@@ -3584,7 +3612,8 @@ class OldCitationCheckTest(unittest.TestCase):
 
         Spec: a mention under `spec-lore/frozen/`, bare or after `./` and `../` segments, is reported like a bare
         mention; under any other directory (one that merely ends in that path included) it still names another
-        document; exempt material keeps the frozen spelling.
+        document; exempt material keeps the frozen spelling. A directory with a legacy SPEC.md of its own may mention
+        that file, but not the frozen one.
         """
         files = self.files_after_cutover()
         files["crates/helm/src/lib.rs"] = (
@@ -3594,7 +3623,10 @@ class OldCitationCheckTest(unittest.TestCase):
         files["crates/helm/src/other.rs"] = "// docs/spec-lore/frozen/SPEC.md\n"
         files["lore/2026-01-01-decision.md"] = "see spec-lore/frozen/SPEC_impl.md\n"
         files["TRIAGE_OUTCOMES.md"] = "spec-lore/frozen/SPEC.md, \"Status\"\n"
+        files["crates/terminal-host/src/lib.rs"] = "// SPEC.md, \"Frames\"\n// spec-lore/frozen/SPEC.md, \"Status\"\n"
         errors = check_errors(files)
+        self.assertIn("crates/terminal-host/src/lib.rs:2: cites the old SPEC.md;", errors)
+        self.assertNotIn("crates/terminal-host/src/lib.rs:1:", errors)
         for number, name in ((1, "SPEC_impl.md;"), (2, "SPEC.md;"), (3, "SPEC_impl;")):
             self.assertIn(f"crates/helm/src/lib.rs:{number}: cites the old {name}", errors)
         for path in ("other.rs", "lore/", "TRIAGE_OUTCOMES.md"):
@@ -5556,7 +5588,9 @@ class PinnedRulesAndScopedBlastRadiusTest(unittest.TestCase):
 
         Spec: `check --warnings --diff <base>..<head> --list-open-questions` prints only warnings naming a path touched
         by the diff, reports the count of other warnings, keeps all open questions unfiltered, prints 0 warnings on an
-        empty diff (never falling back to all warnings), and exits 2 when `--diff` is used without `--warnings`.
+        empty diff (never falling back to all warnings), and exits 2 when `--diff` is used without `--warnings` or with
+        anything but revisions. A file name or an option used to pass as "no changed paths", so a slip read as "no
+        warnings".
         """
         repo = GitRepo(self)
         files = base_files()
@@ -5597,6 +5631,42 @@ class PinnedRulesAndScopedBlastRadiusTest(unittest.TestCase):
         # Usage errors: --diff without --warnings, or bad revision.
         self.assertEqual(repo.cli("check", "--diff", f"{base}..{head}")[0], 2)
         self.assertEqual(repo.cli("check", "--warnings", "--diff", "nonexistent-rev-deadbeef")[0], 2)
+        for bad in ("crates/helm/src/lib.rs", "--stat", f"{base}..crates/helm"):
+            code, _, err = repo.cli("check", "--warnings", f"--diff={bad}")
+            self.assertEqual(code, 2, bad)
+            self.assertIn(f"cannot diff {bad!r}", err)
+        # A branch named like a folder is still a revision.
+        repo.git("branch", "crates", base)
+        code, _, err = repo.cli("check", "--warnings", "--diff", f"crates..{head}")
+        self.assertEqual(code, 0, err)
+        self.assertIn("1 other warnings name none of crates/helm/src/lib.rs", err)
+
+    def test_narrowing_a_manifest_shows_the_code_left_without_its_rules(self):
+        """Dropping a part from a module's manifest takes that part's rules away from everyone who later edits the
+        module's code. The reviewer of that edit sees only the warnings of its changed paths, and the code citing the
+        part is not among them.
+
+        Spec: after an edit that only removes a part from `implements`, `check --warnings --diff` shows the check-14
+        warning about the module's unchanged code citing the part, and only counts the one about another module.
+        """
+        repo = GitRepo(self)
+        files = base_files()
+        files["crates/helm/src/lib.rs"] = "// keeps R-1SE55\n"
+        files["crates/proto/src/lib.rs"] = "// cites R-2A1RT from alerts\n"
+        # A second implementer, or the part would be left with none, which is an error of its own (check 7).
+        files["crates/gui/CONTRACT.md"] = files["crates/gui/CONTRACT.md"].replace(
+            'implements = ["alerts"]', 'implements = ["alerts", "sessions"]')
+        repo.write(files)
+        base = repo.commit("base")
+        manifest = files["crates/helm/CONTRACT.md"]
+        repo.write({"crates/helm/CONTRACT.md": manifest.replace('implements = ["sessions"]\n', "")})
+        head = repo.commit("narrow the manifest")
+
+        code, _, err = repo.cli("check", "--warnings", "--diff", f"{base}..{head}")
+        self.assertEqual(code, 0, err)
+        self.assertIn("crates/helm/src/lib.rs (owned by crates/helm) cites rules of part sessions", err)
+        self.assertNotIn("crates/proto/src/lib.rs", err)
+        self.assertIn("1 other warnings name none of crates/helm/CONTRACT.md", err)
 
 
 if __name__ == "__main__":
