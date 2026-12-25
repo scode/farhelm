@@ -81820,3 +81820,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   included.
 - Execution: Fixed as decided. Change `lwroyvmpssxk`, bookmark `plan/recipes-and-containers-settings/03-one-cpu`,
   [#6685](https://github.com/scode/farhelm/pull/6685/changes).
+
+## recipe-line-hides-running-preparation.md
+
+- Outcome: `fix code`
+- Assessment: You press Rebuild on a container recipe because its image is over a day old. The line keeps saying it is
+  outdated and will be prepared at the next launch, or repeats the last failure, instead of saying that it is being
+  prepared now. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. settings/recipes/places.rs
+  (about :331) shows a reason before it looks at whether a preparation runs, and launcher/view/placement.rs (about :265)
+  has the same order. The helm sends the reason whether or not a job runs (environment/build.rs, place_view: failure or
+  freshness). R-7Y32C asks for the build status. The step's name is shown in Settings and Rebuild is unavailable
+  meanwhile, so there is a hint. An image counts as outdated after 24 hours, which makes this common for container
+  recipes. Bucket: `other`. other is acceptable as nothing is lost; high is arguable because it is common.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: Show the running preparation first in both places, or have the helm leave the reason out while a
+  job runs. About 70 lines, tests included.
+- Execution: Fixed as decided. Change `utzyntsslqxw`, bookmark
+  `plan/recipes-and-containers-settings/04-running-preparation-first`,
+  [#6686](https://github.com/scode/farhelm/pull/6686/changes).

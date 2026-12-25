@@ -16,8 +16,8 @@
 //!   accepted work"): `POST /api/recipes/<name>/rebuild` with the place, answered 202 once the provider admitted or
 //!   joined the work, by which time the helm has pushed the place building. Every Rebuild of the recipe is busy while
 //!   one is out. A place that is building, unavailable or incompatible with the recipe's base disables its button.
-//!   The reason appears in the hover help. An unavailable host's reason is also on the line, beside a stored build
-//!   failure or old-image text. A refusal shows under the row, where the key's refusal shows. The words of each state
+//!   The reason appears in the hover help. An unavailable host's reason is also on the line, beside running work, a
+//!   stored build failure or old-image text. A refusal shows under the row, where the key's refusal shows. The words of each state
 //!   are the place's provider's ([`crate::environment_ui::ProviderUi::recipe_place`]).
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
@@ -374,9 +374,13 @@ impl Recipes {
     /// Image history can outlive the host. Its stable ID still names the
     /// row while cleanup is pending, even after the registry drops its name.
     ///
-    /// An unavailable host's reason stands beside an old-image or failure
-    /// text instead of giving way to it: no launch or Rebuild can happen there
-    /// until the user deals with that reason.
+    /// Running work comes first. The helm keeps sending why the image is old, or
+    /// how the last attempt failed, while the work that replaces the image runs,
+    /// so those are left out until it ends.
+    ///
+    /// An unavailable host's reason stands beside running work, an old-image or
+    /// failure text instead of giving way to it: no launch or Rebuild can happen
+    /// there until the user deals with that reason.
     fn image_line(
         &self,
         place: &RecipePlaceView,
@@ -406,24 +410,26 @@ impl Recipes {
             .reason
             .as_ref()
             .filter(|own| !refusal.is_some_and(|refusal| refusal.starts_with(own.as_str())));
-        sentence = match own.or(refusal) {
-            // The helm's reason (a host's Podman check, a failed build), which may quote a host.
-            Some(reason) => sentence.host(&HostText::from_host(reason.clone())),
-            None if place.building => sentence.text(words.building),
-            None if !base_supported => sentence.text(provider.recipe_base_unsupported()),
-            None if place.ready => sentence.text(words.ready),
-            None => sentence.text(words.not_built),
+        // The reasons and the step are the helm's words (a host's Podman check, a failed build), which may quote a host.
+        let add = |sentence: HostSentence, part: Option<&String>| match part {
+            Some(part) => sentence
+                .text(" · ")
+                .host(&HostText::from_host(part.clone())),
+            None => sentence,
         };
-        if let Some(reason) = own.and(refusal) {
-            sentence = sentence
-                .text(" · ")
-                .host(&HostText::from_host(reason.clone()));
-        }
-        if let Some(step) = &place.step {
-            sentence = sentence
-                .text(" · ")
-                .host(&HostText::from_host(step.clone()));
-        }
+        sentence = if place.building {
+            let sentence = add(sentence.text(words.building), place.step.as_ref());
+            add(sentence, refusal)
+        } else {
+            let sentence = match own.or(refusal) {
+                Some(reason) => sentence.host(&HostText::from_host(reason.clone())),
+                None if !base_supported => sentence.text(provider.recipe_base_unsupported()),
+                None if place.ready => sentence.text(words.ready),
+                None => sentence.text(words.not_built),
+            };
+            let sentence = add(sentence, own.and(refusal));
+            add(sentence, place.step.as_ref())
+        };
         if let Some(at) = place.prepared_at {
             sentence = sentence.text(format!(" · Prepared {}", local_time::stamp(at, zone)));
         } else if let Some(at) = place.built_at {

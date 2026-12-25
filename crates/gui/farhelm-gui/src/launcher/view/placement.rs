@@ -265,8 +265,8 @@ impl Launcher {
     }
 
     /// What the note under Container host says and its ink, for a provider whose places build the recipe, in R-2D97P's
-    /// order: the place's own reason first, then what the recipe's pushed status there says, then why there is no such
-    /// status. Its words are the provider's ([`ProviderUi::launch_place_note`]).
+    /// order: running work first, then the place's own reason, then what the recipe's pushed status there says, then why
+    /// there is no such status. Its words are the provider's ([`ProviderUi::launch_place_note`]).
     ///
     /// The note is quiet, except that a failed read is a request error and takes the launcher's warning color
     /// (R-QXVGM).
@@ -278,10 +278,13 @@ impl Launcher {
     /// Hosts, recipes and their statuses are pushed separately, so between two pushes the note can say for a moment that
     /// a recipe isn't available where it is. The next push corrects it, and Launch doesn't depend on the note.
     ///
+    /// Running work is followed by why the host cannot be used, if it cannot: the container host's reason or, without
+    /// one, the place's. Never both, since both come from the host's Podman check. The recipe place's own reason is left
+    /// out, because the helm keeps sending why an image is old while that very image is being replaced.
+    ///
     /// A recipe edited since the place's image was built adds that this launch still uses the old one (R-1Q83D), beside
     /// whatever else the note says. An unavailable place and running work leave it out: what to deal with first is why
-    /// nothing can start there, and what the work will change is not known here. Running work comes before the recipe
-    /// place's reason because the helm keeps sending why an image is old while that very image is being replaced.
+    /// nothing can start there, and what the work will change is not known here.
     ///
     /// No note while the chosen container host is no longer listed, as the old `PlacementPicker` drew none without a
     /// listed place; otherwise it would describe a recipe's build on a host that is gone. The Container host
@@ -314,6 +317,14 @@ impl Launcher {
             None => sentence.text(words),
         };
         let sentence = match (place_reason, build) {
+            (reason, Some(build)) if build.building => {
+                let sentence = sentence.text(note.building);
+                match (reason, build.unavailable_reason) {
+                    (Some(reason), _) => sentence.text(" · ").line(&reason),
+                    (None, Some(reason)) => sentence.text(" · ").host(&HostText::from_host(reason)),
+                    (None, None) => sentence,
+                }
+            }
             (Some(reason), _) => sentence.line(&reason),
             (None, None) if target.recipe().is_empty() => return None,
             // Copies every row, so only a recipe without one pays for it.
@@ -326,20 +337,18 @@ impl Launcher {
                 RecipePlaces::Listed(_) => on_place(sentence, note.not_offered_on),
             },
             (None, Some(build)) => {
-                let change = (build.unavailable_reason.is_none() && !build.building)
+                let change = build
+                    .unavailable_reason
+                    .is_none()
                     .then(|| ProviderUi::recipe_change(&build.details, true))
                     .flatten();
                 let sentence = match (
                     build.reason.as_ref().or(build.unavailable_reason.as_ref()),
-                    build.building,
                     build.ready,
                 ) {
-                    (_, true, _) => sentence.text(note.building),
-                    (Some(reason), false, _) => {
-                        sentence.host(&HostText::from_host(reason.as_str()))
-                    }
-                    (None, false, true) => on_place(sentence, note.ready_on),
-                    (None, false, false) => sentence.text(note.first_launch),
+                    (Some(reason), _) => sentence.host(&HostText::from_host(reason.as_str())),
+                    (None, true) => on_place(sentence, note.ready_on),
+                    (None, false) => sentence.text(note.first_launch),
                 };
                 match change {
                     Some(change) => sentence.text(format!(" · {change}")),

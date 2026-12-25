@@ -661,6 +661,39 @@ fn a_host_line_says_when_the_recipe_changed_since_its_image_was_built(cx: &mut T
     assert_eq!(sent(&mut helm), []);
 }
 
+/// While a preparation runs, the helm still sends why the image it replaces is old, or how the last attempt failed.
+/// Showing that instead would tell the user to wait for a launch, or to retry, when the work is already under way
+/// (R-7Y32C). Specified: a place being prepared, with a step and either reason, says "Preparing…" and the step and leaves
+/// the reason out. With a reason why its host is unavailable, it says that after the step. Once the work ends, the
+/// place's own reason shows again.
+#[gpui::test]
+fn a_running_preparation_comes_before_the_places_reasons(cx: &mut TestAppContext) {
+    const LINE: &str = "recipe-rust-dev-place-7";
+    let (mut helm, cx) =
+        show_recipes_with_places(cx, vec![entry("rust-dev", idle(), Value::Null)], Vec::new());
+    const OLD: &str = "Preparation is more than 24 hours old. It runs again at next launch";
+    const REFUSAL: &str = "Podman is not installed";
+    for (fields, line) in [
+        (
+            json!({ "building": true, "step": "Installing packages", "reason": OLD }),
+            "build-box · Preparing… · Installing packages".to_owned(),
+        ),
+        (
+            json!({ "building": true, "step": "Installing packages", "reason": "package installation failed" }),
+            "build-box · Preparing… · Installing packages".to_owned(),
+        ),
+        (
+            json!({ "building": true, "step": "Installing packages", "reason": OLD, "unavailable_reason": REFUSAL }),
+            format!("build-box · Preparing… · Installing packages · {REFUSAL}"),
+        ),
+        (json!({ "reason": OLD }), format!("build-box · {OLD}")),
+    ] {
+        push_places(&mut helm, vec![place("rust-dev", Some(7), fields)]);
+        settle(cx);
+        assert_eq!(label_of(cx, LINE), Some(line));
+    }
+}
+
 /// A previous build failure stays on the line, and the place's current
 /// refusal stands beside it: a user who reads only the failure would try to
 /// fix the build, although nothing can run on that host. The refusal also
