@@ -2021,6 +2021,32 @@ fn a_row_being_deleted_shows_the_phase_in_place_of_its_cause(cx: &mut TestAppCon
     );
 }
 
+/// R-4S0RT: the held status dot is the only advice a compact row gives, and after a failed deletion no action is
+/// running, so "wait for the current action" would leave the user waiting for nothing. Specified: with idle a on a
+/// container whose deletion failed, its dot is named and helped by the status and the deletion's own sentence, which
+/// points to Hosts; with the host connected and a's own Stop and suspend unanswered, it gives the ordinary wait.
+#[gpui::test]
+fn a_held_dot_gives_the_failed_deletion_or_the_wait_as_its_reason(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Container, deleting(Some("podman rm failed")));
+    let (mut fake, cx) = open(cx, &[(idle("a"), 0)], true, &host);
+    pending(&mut fake);
+    let failed = "Idle — Deleting this session's container failed, so its actions are unavailable. Open Hosts to retry \
+                  deleting it.";
+    assert_eq!(label_of(cx, "session-seen-a").as_deref(), Some(failed));
+    assert_eq!(hover_help(cx, "session-seen-a").as_deref(), Some(failed));
+
+    push_host(
+        &mut fake,
+        &environment_host(Provider::Container, connected()),
+        cx,
+    );
+    send_stop_and_suspend(&mut fake, cx);
+    assert_eq!(
+        label_of(cx, "session-seen-a").as_deref(),
+        Some("Idle — Wait for the current action on this session to finish.")
+    );
+}
+
 /// R-4S0RT: a session whose environment is being deleted has its actions unavailable, Delete and
 /// Clone included. The helm is destroying the environment, so a Delete would be a doomed request and a Clone would copy
 /// a session on its way out; the old menu disabled every command and said why in Clone's and Delete's descriptions.

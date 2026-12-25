@@ -1777,11 +1777,6 @@ consequences.
   (`session_pane/card.rs:444`) renders `outcome::pane_line` without `outcome::recovery`, omitting the post-Stop Suspend
   recovery button when `header_lines` defers to the recovery card (`R-CCZG5`, `R-VFSWX`).
 
-- [`trailing-seen-dot-hardcodes-busy-on-delete-failure.md`](trailing-seen-dot-hardcodes-busy-on-delete-failure.md) —
-  `seen::dot` (`session_list/seen.rs:165`) hardcodes `Blocker::Busy.reason()` whenever `menu::refused` is true, telling
-  users to wait for a current action even when environment deletion failed
-  (`HostStateView::Deleting { failure: Some(_) }`).
-
 - [`trailing-skydive-p1-p2-error-latches-automation-failure.md`](trailing-skydive-p1-p2-error-latches-automation-failure.md)
   — Maintainer tooling: `releasing/mac-vm-test/skydive.py:249-261` latches `entry['automation_failure']` for
   non-permission P1/P2 helper errors on `p0-installer-upgrade`, blocking P2 and ordinary cleanup.

@@ -165,12 +165,12 @@ pub(super) fn dot(
     };
     if menu::refused(session.key, cx) {
         // Keep MarkToggle's press boundary so a click on the held dot can't select its row.
-        // Announce just the status and the hold until the action is available again.
-        let words = format!(
-            "{} — {}",
-            live.word(),
-            super::availability::Blocker::Busy.reason()
-        );
+        // Announce just the status and the hold until the action is available again. A deletion of the session's
+        // environment gives its own reason first, as `availability::SessionAvailability` orders the two: after a failed
+        // one no action is running, and the way on is in Hosts (R-4S0RT).
+        let why = super::environment::deleting_reason(session.key, cx)
+            .unwrap_or_else(|| super::availability::Blocker::Busy.reason());
+        let words = format!("{} — {why}", live.word());
         let help = HelpPlace::Row { selected }.place(HoverHelp::tooltip(words.clone()));
         return MarkToggle::new(id, words, help, Role::Status)
             .mark(mark)
