@@ -1,6 +1,7 @@
 //! Tests of a grid attachment's sender and input side, against a stand-in
 //! host in this test process (`hosts::terminal::test_host`): the attach
-//! sequence while output runs, and a long catch-up that loses no output or
+//! sequence while output runs, its bounded wait for a host's journal to be
+//! replayed first, and a long catch-up that loses no output or
 //! exit and leaves a resize drag to settle; history kept whole through a
 //! paused flood and a full writer queue, eviction at the scrollback cap, a
 //! resize, an erasure and a restore resetting history (a resize drag only
@@ -21,7 +22,7 @@
 use super::*;
 use crate::grid_output::test_client::{TestClient, held_history, row_text};
 use crate::hosts::terminal::test_host::{
-    TestHost, TestHostSpec, adopt_test_host_with, test_host_options,
+    TestHost, TestHostSpec, adopt_test_host_recovering, adopt_test_host_with, test_host_options,
 };
 use crate::hosts::{Adoption, HostTerminalOptions};
 use farhelm_proto::FrameKind;
@@ -76,6 +77,8 @@ struct ViewerOptions {
     hold_after_reads: bool,
     /// The attachment's input failure, as its input pump would set it.
     input_failure: Option<watch::Receiver<Option<String>>>,
+    /// The size the viewer attaches with, which the attach waits for.
+    attach_size: Option<Size>,
 }
 
 impl Default for ViewerOptions {
@@ -86,6 +89,7 @@ impl Default for ViewerOptions {
             queue: super::super::connection::CONNECTION_WRITER_QUEUE,
             hold_after_reads: false,
             input_failure: None,
+            attach_size: None,
         }
     }
 }
@@ -131,7 +135,7 @@ impl Viewer {
             notices: options.notices.then(|| host.subscribe_notices()),
             pause_rx,
             stall_timeout: options.stall_timeout,
-            attach_size: None,
+            attach_size: options.attach_size,
             input_failure: options.input_failure,
             seams: StreamSeams {
                 after_read: options.hold_after_reads.then_some(reads_tx),
@@ -330,6 +334,254 @@ async fn an_attach_during_output_sends_the_screen_then_the_history() {
     assert!(first_frame < first_history, "{kinds:?}");
     assert!(viewer.replay_complete_after.unwrap() > first_history);
     assert_eq!(viewer.history_texts(), lines(0, 377));
+}
+
+/// The part of [`replaying_host`]'s journal its runtime has replayed.
+const PAST: &[u8] = b"the past screen";
+
+/// The rest of that journal, still to be replayed: it clears the screen,
+/// prints another and turns bracketed paste on.
+const PRESENT: &[u8] = b"\x1b[2J\x1b[Hthe current screen\x1b[?2004h";
+
+/// A host adopted by a restarted supervisor whose runtime has replayed
+/// [`PAST`] and waits for the rest of the journal, [`PRESENT`], which the
+/// host sends when the test says ([`replay_the_rest`]).
+async fn replaying_host() -> (HostTerminal, TestHost) {
+    let (host, test_host) = adopt_test_host_recovering(None, [PAST, PRESENT].concat()).await;
+    test_host.replay_journaled(PAST.len());
+    processed(&host, PAST.len() as u64).await;
+    let status = host.status();
+    assert!(
+        !status.caught_up && !status.modes.bracketed_paste,
+        "premise: the replay stands at the past screen: {status:?}"
+    );
+    (host, test_host)
+}
+
+/// Have the host send the rest of [`replaying_host`]'s journal.
+fn replay_the_rest(test_host: &TestHost) {
+    test_host.replay_journaled(PAST.len() + PRESENT.len());
+}
+
+/// The text of the client's top screen row.
+fn top_row(viewer: &Viewer) -> String {
+    row_text(&viewer.client.screen[0])
+}
+
+/// An attach during a replay sends nothing until the replay has ended, and
+/// what the viewer then types is encoded for the program's current modes.
+///
+/// Why: after a supervisor restart the emulator passes through past screens
+/// and modes. A viewer let in meanwhile could paste several lines while the
+/// replay had not reached the program's bracketed paste mode, and the
+/// program would run them line by line. Specified: while the rest of the
+/// journal is held back, the stream sends no message; once it is replayed,
+/// the screen the attach starts with is the journal's last, and a paste of
+/// two lines after `ReplayComplete` reaches the program inside the markers
+/// the journal's last mode asks for.
+#[farhelm_testtrace::test]
+async fn an_attach_during_a_replay_waits_for_its_end() {
+    let (host, test_host) = replaying_host().await;
+    let mut viewer = Viewer::start(&host);
+    // The clock jumps ahead only once every task waits, so a stream that
+    // did not wait for the replay would have sent its first message by the
+    // end of this. The rest of the stream's wait then runs in real time,
+    // with room for the replay to arrive on a slow machine.
+    tokio::time::pause();
+    tokio::time::sleep(CATCH_UP_WAIT / 6).await; // sleep-ok: observing on the paused clock that nothing is sent
+    tokio::time::resume();
+    assert!(
+        matches!(viewer.rx.try_recv(), Err(mpsc::error::TryRecvError::Empty)),
+        "nothing is sent while the journal is replayed"
+    );
+
+    replay_the_rest(&test_host);
+    viewer
+        .until("the attach ended", |viewer| {
+            viewer.replay_complete_after.is_some()
+        })
+        .await;
+    assert_eq!(top_row(&viewer).trim_end(), "the current screen");
+    let (mut input, _failure) = HostAttach::new(host.clone());
+    input
+        .send_input(GridInput::decode(&paste("one\ntwo", true)))
+        .expect("the paste is taken");
+    received(&test_host, b"\x1b[200~one\rtwo\x1b[201~").await;
+}
+
+/// The size an attach during a replay asked for is waited for after the
+/// replay's end, not during it.
+///
+/// Why: a new size takes effect only after the replayed output. A wait for it
+/// that ran out during the replay would let the attach start at the old
+/// width, send the whole history, and send all of it again once the size
+/// came. Specified: a viewer attaches at 100x30 to an 80x24 terminal whose
+/// replay outlasts [`ATTACH_SIZE_WAIT`]; the terminal takes the size only once
+/// the replay is over, and the first `hello` has it.
+#[farhelm_testtrace::test]
+async fn an_attach_during_a_replay_waits_for_its_size_after_it() {
+    let (host, test_host) = replaying_host().await;
+    let size = Size {
+        cols: 100,
+        rows: 30,
+    };
+    assert_ne!(host.status().size, size, "premise: the size is a new one");
+    let mut viewer = Viewer::start_with(
+        &host,
+        ViewerOptions {
+            attach_size: Some(size),
+            ..ViewerOptions::default()
+        },
+    );
+    // Longer than the size's own wait, and short enough to leave the rest of
+    // the replay time to arrive in real time.
+    tokio::time::pause();
+    tokio::time::sleep(CATCH_UP_WAIT / 2).await; // sleep-ok: outlasting the size's wait on the paused clock
+    tokio::time::resume();
+    const { assert!(CATCH_UP_WAIT.as_millis() / 2 > ATTACH_SIZE_WAIT.as_millis()) };
+
+    replay_the_rest(&test_host);
+    processed(&host, (PAST.len() + PRESENT.len()) as u64).await;
+    // Not earlier: the stand-in host reports a new size at its journal's
+    // end, past the part it holds back, and that would end the replay.
+    host.resize(size).expect("a valid size");
+    viewer
+        .until("hello", |viewer| !viewer.client.kinds.is_empty())
+        .await;
+    assert_eq!(
+        (viewer.client.cols, viewer.client.rows),
+        (size.cols, size.rows)
+    );
+}
+
+/// An attach during a replay that does not end goes ahead after both of its
+/// waits, with the screen the replay has got to.
+///
+/// Why: a viewer that gets no message for five seconds gives the attempt up
+/// and starts another, so an attach that waited for as long as a replay
+/// takes would never show the terminal. Specified: on a paused clock, with
+/// the rest of the journal never sent and a size the terminal never takes,
+/// the first message comes when [`CATCH_UP_WAIT`] and then
+/// [`ATTACH_SIZE_WAIT`] are over, within the viewer's five seconds, and the
+/// attach completes with the past screen.
+#[farhelm_testtrace::test]
+async fn an_attach_during_a_replay_that_does_not_end_goes_ahead() {
+    let (host, _test_host) = replaying_host().await;
+    tokio::time::pause();
+    let attached = tokio::time::Instant::now();
+    let mut viewer = Viewer::start_with(
+        &host,
+        ViewerOptions {
+            attach_size: Some(Size {
+                cols: 100,
+                rows: 30,
+            }),
+            ..ViewerOptions::default()
+        },
+    );
+    let first = tokio::time::timeout(WAIT, viewer.rx.recv())
+        .await
+        .expect("the attach goes ahead")
+        .expect("the stream goes on");
+    let waited = attached.elapsed();
+    assert!(
+        (CATCH_UP_WAIT + ATTACH_SIZE_WAIT..Duration::from_secs(5)).contains(&waited),
+        "the attach waited {waited:?}"
+    );
+    viewer.take(first);
+    viewer
+        .until("the attach ended", |viewer| {
+            viewer.replay_complete_after.is_some()
+        })
+        .await;
+    assert_eq!(top_row(&viewer).trim_end(), "the past screen");
+    assert!(
+        !host.status().caught_up,
+        "premise: the replay had not ended"
+    );
+}
+
+/// An attachment waiting for a replay ends with the runtime, without
+/// waiting for the replay any longer.
+///
+/// Why: a runtime that ended never catches up, so an attach that went on
+/// waiting would hold a viewer in front of an empty terminal with nothing
+/// to wait for. Specified: once the terminal is unavailable, the stream of
+/// a viewer that attached during the replay ends as failed before the
+/// clock moves on, where the rest of its wait would have moved it.
+#[farhelm_testtrace::test]
+async fn an_attach_during_a_replay_ends_with_the_runtime() {
+    let (host, test_host) = replaying_host().await;
+    let attached = tokio::time::Instant::now();
+    let mut viewer = Viewer::start(&host);
+    test_host.become_unreadable();
+    let mut status = host.subscribe();
+    let unavailable = tokio::time::timeout(
+        WAIT,
+        status.wait_for(|status| matches!(status.liveness, Liveness::Unavailable { .. })),
+    )
+    .await;
+    assert!(
+        unavailable.is_ok_and(|unavailable| unavailable.is_ok()),
+        "premise: the terminal became unavailable: {:?}",
+        host.status().liveness
+    );
+    assert!(
+        attached.elapsed() < CATCH_UP_WAIT,
+        "premise: the wait for the replay had not run out"
+    );
+    // Paused, the clock moves only when every task waits for a timer.
+    tokio::time::pause();
+    let from = tokio::time::Instant::now();
+    let ended = tokio::time::timeout(WAIT, &mut viewer.stream)
+        .await
+        .expect("the stream ends")
+        .expect("the stream task does not panic");
+    assert!(
+        from.elapsed() < Duration::from_millis(100),
+        "the stream waited another {:?}",
+        from.elapsed()
+    );
+    let ForwarderEnd::StreamFailed(reason) = ended else {
+        panic!("the stream failed");
+    };
+    assert!(reason.contains("unavailable"), "{reason}");
+}
+
+/// An attachment waiting for a replay ends when its input fails, without
+/// waiting for the replay any longer.
+///
+/// Why: a viewer whose input was lost has to learn it at once, wherever the
+/// sender waits (R-CR6XP), and these waits come before anything it was sent.
+/// Specified: on a paused clock, with the rest of the journal never sent, a
+/// stream whose input fails ends with that reason before the clock moves on.
+#[farhelm_testtrace::test]
+async fn an_attach_during_a_replay_ends_when_its_input_fails() {
+    let (host, _test_host) = replaying_host().await;
+    let (failure_tx, failure) = watch::channel(None);
+    tokio::time::pause();
+    let attached = tokio::time::Instant::now();
+    let mut viewer = Viewer::start_with(
+        &host,
+        ViewerOptions {
+            input_failure: Some(failure),
+            ..ViewerOptions::default()
+        },
+    );
+    failure_tx.send_replace(Some("broken".to_owned()));
+    let ended = tokio::time::timeout(WAIT, &mut viewer.stream)
+        .await
+        .expect("the stream ends")
+        .expect("the stream task does not panic");
+    assert!(
+        attached.elapsed() < Duration::from_millis(100),
+        "the stream waited {:?}",
+        attached.elapsed()
+    );
+    let ForwarderEnd::InputFailed(reason) = ended else {
+        panic!("the stream did not end as an input failure");
+    };
+    assert_eq!(reason, "broken");
 }
 
 /// An attach to 2,200 lines with a writer queue of one frame: the stream
