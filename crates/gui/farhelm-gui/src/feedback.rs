@@ -754,14 +754,18 @@ impl Render for FeedbackDialog {
             .children(failure)
         };
         let can_send = !sending && !sent && self.submission(cx).validate().is_ok();
+        // "Without sending" and "nothing is sent" are true only until the first press of Send: a failed send may still
+        // have arrived (R-37910). Both ways to close say the same.
+        let unsent = self.phase == Phase::Editing && !sending;
+        let close_help = if unsent {
+            "Close without sending"
+        } else {
+            "Close this dialog"
+        };
         let cancel = Button::new(
             "feedback-cancel",
             if sent { "Close" } else { "Cancel" },
-            HoverHelp::tooltip(if sent {
-                "Close this dialog"
-            } else {
-                "Close without sending"
-            }),
+            HoverHelp::tooltip(close_help),
             Role::Button,
         )
         .tier(Tier::Neutral)
@@ -806,16 +810,16 @@ impl Render for FeedbackDialog {
             })
             .close(
                 "Close send feedback",
-                HoverHelp::tooltip("Close without sending"),
+                HoverHelp::tooltip(close_help),
                 sending,
                 dismiss(weak),
             );
-        // No note while a send is out: whether anything was sent is what the user is waiting to learn.
-        match &self.phase {
-            _ if sending => frame,
-            Phase::Editing => frame.note("Nothing is sent until you press Send"),
-            Phase::Failed(_) => frame.note("Nothing was sent"),
-            Phase::Sent => frame,
+        // Only editing has a note, and not while a send is out: whether it arrived is what the user is waiting to learn.
+        // A failed send may still have arrived (R-37910), so nothing here says that it did not.
+        if unsent {
+            frame.note("Nothing is sent until you press Send")
+        } else {
+            frame
         }
     }
 }
