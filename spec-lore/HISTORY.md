@@ -61,6 +61,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   screen. The plan chose to show Export & import again, because that also puts the result in view, and to say in a
   notice that nothing was imported. Source: triage outcome `trailing-config-import-modeless-open-panel.md`, plan
   `config-transfer-is-safe`.
+- 2026-12-24 (R-FSQB0, R-PGWZB, R-ZQQ17): the maintainer decided that a terminal whose program has ended refuses files,
+  images and Paste via file upload with that reason, and shows the path of an upload that was running when the program
+  ended. The terminal stays connected to its last screen then, and what is typed there is discarded, so the path used to
+  vanish without a word. Source: triage outcome `upload-into-ended-terminal-vanishes.md` ("Fix them all"), plan
+  `files-arrive-whole`.
 - 2026-12-24 (R-QTED7): the maintainer decided that Claude's `--settings` is reserved in Custom permission flags too, as
   Grok's leader flags and Codex's profile flag already were. Farhelm passes that flag itself, and a user's own beside it
   could leave one of the two unused with nothing said. Which one Claude honors was not checked; refusing is right either

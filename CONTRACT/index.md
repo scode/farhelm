@@ -154,6 +154,11 @@ kind = "size"
 reason = "the always-read product constraints with their exceptions and accepted gaps kept whole; not folded to fit"
 
 [[allowance]]
+file = "CONTRACT/attachments.md"
+kind = "summary"
+reason = "when an uploaded path is shown and not typed, in the summary wording the maintainer approved for R-FSQB0, R-PGWZB and R-ZQQ17, takes the part just past the 5.0 KB summary cap"
+
+[[allowance]]
 file = "CONTRACT/keyboard-focus.md"
 kind = "size"
 reason = "the focus rulebook is 54 rules, one per reviewable promise; 34.9 KB, over the 25 KB part budget"

@@ -16,8 +16,8 @@ cut off. It also holds the maintainer's decision that desktop Quit is prompt and
 - R-ZT4FW: Paste or drop into any session terminal is classified by flavor: file references first, then image data, then
   plain text; path-like text is still text.
 - R-PGWZB: Pasted or dropped files and images are uploaded to the session's host and their host-side path is inserted at
-  the cursor, or in a directly integrated agent's session attached to the next prompt as a removable chip (up to 32 per
-  prompt, R-PRYFD).
+  the cursor (or shown, when the terminal can't take it: R-FSQB0), or in a directly integrated agent's session attached
+  to the next prompt as a removable chip (up to 32 per prompt, R-PRYFD).
 - R-PRYFD: A directly integrated agent's prompt accepts at most 32 attachments, counting existing chips and in-flight
   uploads; a drop or paste that exceeds the remaining slots is refused whole before uploading any file, with a visible
   warning.
@@ -37,8 +37,8 @@ cut off. It also holds the maintainer's decision that desktop Quit is prompt and
   integrated agent's surface has focus.
 - R-5VAXZ: Under Paste via file upload, files and images upload as for an ordinary paste, and an empty clipboard does
   nothing.
-- R-ZQQ17: A terminal or directly integrated agent's surface that is not connected refuses Paste via file upload
-  visibly, as it refuses files and images, rather than dropping the text.
+- R-ZQQ17: A terminal or directly integrated agent's surface that is not connected, or whose program has ended, refuses
+  Paste via file upload visibly, as it refuses files and images, rather than dropping the text.
 
 **Where attachments live**
 
@@ -54,7 +54,8 @@ cut off. It also holds the maintainer's decision that desktop Quit is prompt and
 **Transfers and their failures**
 
 - R-FSQB0: An upload must not block the terminal or prompt editor: typing continues, and the path is inserted at the
-  cursor position current when the transfer completes (or becomes a chip on the next prompt).
+  cursor position current when the transfer completes (or becomes a chip on the next prompt). If the terminal can't take
+  it then (its program has ended, or it is unavailable or not connected), the path is shown and not typed.
 - R-EDBS2: Upload failures must be visible; an attachment must never disappear silently.
 - R-DYVZK: An upload cut off by leaving its session gets a notice that stays until dismissed, naming the file and, if
   titled, the session; one notice per interruption (detail). A dictated recording is kept instead (R-MC1DX).
@@ -107,6 +108,7 @@ typed text.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_pasted_file_is_uploaded_and_its_host_path_typed,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_program_that_ends_during_an_upload_leaves_the_path_shown,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_dropped_file_rides_the_next_prompt_as_a_removable_chip,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_pasted_image_is_uploaded_under_a_generated_name,
 test:crates/farhelm/tests/e2e/attachment_uploads.rs::an_upload_lands_in_the_sessions_attachments_directory_at_the_reported_path,
@@ -179,10 +181,12 @@ review
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::paste_via_file_upload_treats_files_and_images_as_paste_does
 
-### R-ZQQ17: A disconnected terminal refuses visibly
+### R-ZQQ17: A terminal that can't take input refuses visibly
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::paste_via_file_upload_into_a_terminal_that_is_not_live_is_refused_visibly
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::paste_via_file_upload_into_a_terminal_that_is_not_live_is_refused_visibly,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_terminal_whose_program_has_ended_refuses_files,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_file_dropped_on_a_closed_surface_is_refused, review
 
 ### R-3N6VC: Attachments stay out of the workspace
 
@@ -228,7 +232,9 @@ directly integrated agent's session the prompt editor stays usable during the up
 completes.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::typing_goes_on_during_an_upload_and_the_path_lands_after_it
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::typing_goes_on_during_an_upload_and_the_path_lands_after_it,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::an_upload_that_lands_with_no_live_terminal_shows_its_path,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_program_that_ends_during_an_upload_leaves_the_path_shown
 
 ### R-EDBS2: Failures are visible
 

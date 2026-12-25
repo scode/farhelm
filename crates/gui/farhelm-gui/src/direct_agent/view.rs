@@ -487,7 +487,7 @@ use crate::prompt::{ActionFrame, ShownAction};
 use crate::session::{self, UiSession};
 use crate::session_list::age;
 use crate::terminal::attached::{BATCH, Measured, yield_now};
-use crate::terminal::attachments::{self, Attachments, Offered, Paste, Uploaded};
+use crate::terminal::attachments::{self, Attachments, Offered, Paste, Unready, Uploaded};
 use crate::terminal::chrome::{self, Hold, NoticeHold, StatusLine};
 use crate::terminal::disclosure::LineLook;
 use crate::terminal::tunnels::{self, TunnelPill, Tunnels};
@@ -5873,10 +5873,14 @@ impl DirectAgentView {
         self.attachment_refusal = None;
         self.editor_used(cx);
         if !self.is_live() || self.inert {
+            let why = if self.inert {
+                Unready::Inert
+            } else {
+                Unready::Detached
+            };
             // The strip clears this refusal when the surface can send again (R-ZQQ17).
-            self.attachments.update(cx, |attachments, cx| {
-                attachments.refuse(self.inert, cx);
-            });
+            self.attachments
+                .update(cx, |attachments, cx| attachments.refuse(why, cx));
             return;
         }
         let available = self.free_attachment_slots(cx);

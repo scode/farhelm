@@ -576,6 +576,28 @@ impl Harness<'_> {
         );
     }
 
+    /// Lose the link and attach again, to a running program's blank screen.
+    fn reattach(&mut self) {
+        self.drop_link();
+        self.attach();
+    }
+
+    /// The program exits while the terminal stays attached to its last screen, as an ended session's does (R-7BF1B).
+    fn end_program(&mut self) {
+        let state = serde_json::json!({"t":"state","mouse":"off","focus":false,"alt_screen":false,
+            "default_fg":null,"default_bg":null,"history_trimmed":false,"exit":{"code":0}});
+        self.stream
+            .borrow_mut()
+            .as_mut()
+            .unwrap()
+            .output(serde_json::from_value(state).unwrap());
+        settle(self.cx);
+        assert!(
+            self.cx.update(|_, cx| self.owner.read(cx).is_live()),
+            "the premise: the ended program's terminal is still connected"
+        );
+    }
+
     /// Put `entries` on the clipboard and paste them, as Cmd+V or the menu's Paste does.
     fn paste(&mut self, entries: Vec<ClipboardEntry>) {
         self.cx.write_to_clipboard(ClipboardItem { entries });
@@ -1742,6 +1764,47 @@ fn going_live_takes_away_the_refusal_and_keeps_a_failure(cx: &mut TestAppContext
     assert_eq!(h.lines(), [DETACHED_TEXT, failed], "the premise: both show");
     h.attach();
     assert_eq!(h.lines(), [failed]);
+}
+
+/// An ended session keeps its last screen on a live stream (R-7BF1B), and the supervisor discards what is typed there
+/// without a word, so a file taken there would upload and its path go nowhere (R-EDBS2). Specified: once the program has
+/// exited, a dropped file and text pasted via file upload (R-ZQQ17) each upload nothing and type nothing, and the strip
+/// says that the program has ended, not that the terminal is disconnected. A terminal attached again to a running
+/// program takes the refusal away.
+#[gpui::test]
+fn a_terminal_whose_program_has_ended_refuses_files(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.agent_status(SessionStatus::Running);
+    h.end_program();
+    h.drop_files(MAIN_PANE, vec![real_file()]);
+    assert_eq!(h.lines(), [ENDED_TEXT], "the dropped file");
+    h.reattach();
+    assert_eq!(h.lines(), Vec::<String>::new());
+
+    h.end_program();
+    h.paste_via_upload(vec![text("notes")]);
+    assert_eq!(h.lines(), [ENDED_TEXT], "the pasted text");
+    assert!(h.uploads().is_empty(), "nothing is uploaded");
+    assert_eq!(h.sent(), []);
+}
+
+/// The same loss for a file whose upload finishes just after the program exits: it is published, and only the strip can
+/// say where (R-EDBS2, R-FSQB0). Specified: the program exits while a file uploads, and when the upload completes
+/// nothing is typed and the line names the path and says why it wasn't inserted.
+#[gpui::test]
+fn a_program_that_ends_during_an_upload_leaves_the_path_shown(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.paste(vec![file(real_file().to_str().unwrap())]);
+    let answer = h.upload(UploadSource::File(real_file()), "Cargo.toml");
+    h.end_program();
+    h.answer(answer, Ok("/state/Cargo.toml".into()));
+    assert_eq!(h.sent(), []);
+    assert_eq!(
+        h.lines(),
+        [
+            "Cargo.toml uploaded to /state/Cargo.toml — the terminal's program had ended, so the path wasn't inserted"
+        ]
+    );
 }
 
 /// An inert terminal (a status card stands over it) takes nothing, and its veil covers the pane, so a drop lands on the
