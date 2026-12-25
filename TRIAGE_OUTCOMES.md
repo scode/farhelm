@@ -2910,30 +2910,6 @@
   already shows, and name the exception in R-1DHJ0. About 50 lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/agents-start-behind-wrappers.md`
 
-## trailing-grok-restart-version-4k-rc-stdout-cap.md
-
-- Outcome: `fix code`
-- Assessment: You run Grok on a host whose shell startup prints a long banner. Starting a new Grok session works, but
-  every Restart there is refused with a message that Grok 2 could not be verified. The running session is left alone.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. launch.rs:2252-2265 caps the output of
-  the whole check at 4096 bytes. launch.rs:2273-2299 runs the interactive login shell inside that check and trusts only
-  what follows a NUL marker, so startup output uses up the cap; bounded_command.rs treats overflow as failure.
-  host_launch.rs:417-447 then refuses with the generic Grok 2 message (launch.rs:2222), before the stop. The check at
-  create (launch.rs:2305) caps only the version command's own output, so create succeeds. The finding's line numbers
-  were old; the mechanism is unchanged. Not verified: How many users have startup files that print more than 4 KiB. Not
-  run. Bucket: `other`. other is right: refused before anything stops, nothing lost, unusual startup files.
-- Decision: One question settled 14 findings: "Should Restart always bring back the right conversation with the right
-  settings, or say why it can't?" The maintainer chose "Fix all" on 2026-12-24: Restart resumes a conversation it once
-  saw. If it has to start fresh, it says so and names the conversation it dropped. A read that fails once is tried
-  again. This covers Grok, Pi and OMP too. For this finding that means `fix code`. In their feedback on the council's
-  opinion, which doesn't change the scope, they added: "I will say that the only caveat is if certain rare cases here
-  require extreme complexity, that would be a reason to decide otherwise."
-- Completion criteria: Count the size limit only from the marker on, so shell startup output does not use it up. Best
-  done as one change with grok-restart-refused-by-slow-shell.md, which is about the same helper. About 50 lines, tests
-  included. Both are about the same check through the login shell, so fix them together. (With
-  `grok-restart-refused-by-slow-shell.md`.)
-- Execution: planned in `plans/queue/restart-finds-the-conversation.md`
-
 ## trailing-manifests-omit-grok-and-delete-consent.md
 
 - Outcome: `fix spec`
@@ -14623,30 +14599,6 @@
 - Completion criteria: Wait until the queued part has been taken before cancelling, using the wait the neighboring test
   already has. About 20 lines, tests included.
 - Execution: planned in `plans/queue/tests-restart-and-launch.md`
-
-## grok-restart-refused-by-slow-shell.md
-
-- Outcome: `fix code`
-- Assessment: Your shell takes more than five seconds to start on a host, or its startup leaves a background program
-  running. New Grok sessions start fine there, but every Restart is refused with a message that Grok 2 could not be
-  verified. The running session is left alone. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
-  reproduced. launch.rs:2250-2265 gives shell startup, the version command and end of output one shared 5 s deadline;
-  its comment chooses this on purpose ('A successful prefix followed by a hang or an error proves nothing').
-  bounded_command.rs reads to end of output before waiting for the shell, so a background job holding the output runs
-  out the deadline. host_launch.rs:417-447 refuses with the generic message (launch.rs:2222). At create, only the
-  version command is timed (launch.rs:2305). Not verified: How common such startup files are. Not run. Bucket: `other`.
-  other is right: refused before anything stops, and Grok is not a first-class harness.
-- Decision: One question settled 14 findings: "Should Restart always bring back the right conversation with the right
-  settings, or say why it can't?" The maintainer chose "Fix all" on 2026-12-24: Restart resumes a conversation it once
-  saw. If it has to start fresh, it says so and names the conversation it dropped. A read that fails once is tried
-  again. This covers Grok, Pi and OMP too. For this finding that means `fix code`. In their feedback on the council's
-  opinion, which doesn't change the scope, they added: "I will say that the only caveat is if certain rare cases here
-  require extreme complexity, that would be a reason to decide otherwise."
-- Completion criteria: Give shell startup its own longer allowance, start the short limits at the marker, and stop
-  waiting for end of output once the shell has exited successfully. Report a timeout as a timeout. The same change
-  settles trailing-grok-restart-version-4k-rc-stdout-cap.md. About 70 lines, tests included. Both are about the same
-  check through the login shell, so fix them together. (With `trailing-grok-restart-version-4k-rc-stdout-cap.md`.)
-- Execution: planned in `plans/queue/restart-finds-the-conversation.md`
 
 ## spare-checkout-dirty-file-fails-launch.md
 

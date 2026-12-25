@@ -29,7 +29,7 @@ pass while ordinary user launches of Grok Build 2.x fail. Details: Under R-XQKAZ
 pre-restart `grok --version` check only when
 `selection.harness.requires_unified_version_check() && selection.wrapper_prefix.is_none()`. That gate feeds
 `crates/farhelm-supervisor/src/service/core.rs:15627` (`shim_grok_version_ok`) and
-`crates/farhelm-supervisor/src/service/core/host_launch.rs:428-444` (`grok_restart_version_ok`), both of which parse
+`crates/farhelm-supervisor/src/service/core/host_launch.rs:428-444` (`check_grok_restart_version`), both of which parse
 stdout with `is_grok_build_2` (`crates/farhelm-supervisor/src/launch.rs:1520-1541`).
 
 However, in `crates/farhelm/tests/e2e/real_agent_capture/drift/mod.rs:1620-1648` (`with_drift_supervisor_using`), every
@@ -38,7 +38,7 @@ Grok Build drift case has `kind.offers_persistent_hooks() == true`, so `PrivateC
 `selection.wrapper_prefix`, compiling a wrapped `SessionLaunch::Agent`. As a result, `requires_grok_build` evaluates to
 `false` in all eight Grok Build drift cases (`base`, `capture_timing_hooks`, `conversation_rotation`, `initial_prompt`,
 `named_conversation`, `permission_modes`, `persistent_hooks`, `subagent_rejection`), so neither `shim_grok_version_ok`
-nor `grok_restart_version_ok` ever runs against the real installed `grok` binary.
+nor `check_grok_restart_version` ever runs against the real installed `grok` binary.
 
 The runner's `REQUIRED_VERSIONS` check in `scripts/run-harness-drift.py:28-30,324-328` does not cover this gap:
 `scripts/harness_upgrades.py:104-120` runs `grok --version` with a 60s timeout, merges `stderr` into `stdout`
@@ -49,8 +49,8 @@ all eight Rust drift cases while breaking every unwrapped Grok Build 2.x launch 
 
 How to verify: Trace `with_drift_supervisor_using` (`drift/mod.rs:1620-1648`) -> `compile_agent_launch` ->
 `requires_grok_build` (`launch.rs:1507-1511`). What a fix looks like: Exercise Farhelm's real supervisor version check
-(`grok_restart_version_ok` and/or an unwrapped Grok Build check) against the installed `grok` binary in the `base` drift
-case (for example, as a `CommandProbe` or dedicated pre-check in `drift/base.rs`), or propagate `GROK_HOME` via a
+(`check_grok_restart_version` and/or an unwrapped Grok Build check) against the installed `grok` binary in the `base`
+drift case (for example, as a `CommandProbe` or dedicated pre-check in `drift/base.rs`), or propagate `GROK_HOME` via a
 supervisor test seam without setting `selection.wrapper_prefix` when the test does not need a wrapper.
 
 ### Provenance

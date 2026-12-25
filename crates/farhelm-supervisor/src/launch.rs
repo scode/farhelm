@@ -29,6 +29,7 @@
 //! consumes its input through that value; the service supplies the settlement
 //! removals and directory sweeps after preserving the evidence its lifecycle needs.
 
+use crate::bounded_command::MarkedLimits;
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use std::os::fd::AsRawFd;
@@ -2217,8 +2218,11 @@ pub(crate) fn requires_grok_build(selection: Option<&farhelm_proto::LaunchSelect
         .is_some_and(|s| s.harness.requires_unified_version_check() && s.wrapper_prefix.is_none())
 }
 
-/// Both refusals give the same remedy. Keep arbitrary shell output and
-/// arguments out of the Restart reply and the launch failure sentinel.
+/// The refusal when the version could not be established, at Restart and in
+/// the launch shim. A check that ran out of time says so instead
+/// ([`GrokCheckFailure`]): upgrading Grok would not help there. Keep arbitrary
+/// shell output and arguments out of the Restart reply and the launch failure
+/// sentinel.
 pub(crate) const GROK_BUILD_REQUIRED: &str = "Farhelm couldn't verify Grok Build 2.x. Check `grok --version` on this host. \
      To upgrade from 1.x, run `grok update --channel unified`.";
 
@@ -2247,8 +2251,10 @@ fn is_grok_build_2(output: &[u8]) -> bool {
         && parts.next().is_none()
 }
 
-/// Bound shell startup, the version check and EOF on the pipe together.
-/// A successful prefix followed by a hang or an error proves nothing.
+/// The shim's version check. No shell starts here, so one deadline bounds the
+/// program and the end of its output together, and one size limit covers all
+/// it prints. A successful prefix followed by a hang or an error proves
+/// nothing.
 async fn grok_version_output(command: std::process::Command) -> Option<Vec<u8>> {
     use crate::bounded_command::{Ended, OutputCaps, run};
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -2263,6 +2269,39 @@ async fn grok_version_output(command: std::process::Command) -> Option<Vec<u8>> 
     }
 }
 
+/// How long Restart's version check may take. The app waits at most 20 seconds
+/// for a Restart (R-JEEEJ), and a refusal that comes later reads as a host that
+/// did not answer, so the two times together stay well below that.
+pub(crate) const GROK_RESTART_LIMITS: MarkedLimits = MarkedLimits {
+    startup: Duration::from_secs(10),
+    program: Duration::from_secs(5),
+    stdout: 4096,
+};
+
+/// Why Restart could not establish the Grok version, in the words of its
+/// refusal. Each names what the user can look at: their shell's startup files,
+/// a `grok` that hangs, or the installed version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum GrokCheckFailure {
+    /// Shell startup took longer than the time given here.
+    #[error(
+        "Farhelm couldn't check the Grok version because the login shell on this host took more \
+         than {} seconds to start.",
+        .0.as_secs()
+    )]
+    ShellTimedOut(Duration),
+    /// The shell was ready, but the version command took longer than this.
+    #[error(
+        "Farhelm couldn't check the Grok version because `grok --version` didn't finish within \
+         {} seconds.",
+        .0.as_secs()
+    )]
+    VersionTimedOut(Duration),
+    /// The check ran and did not show a supported version, or could not run.
+    #[error("{GROK_BUILD_REQUIRED}")]
+    Unverified,
+}
+
 /// Restart checks before stopping the previous run. Start with the host
 /// child's environment and use the same interactive login shell as the
 /// terminal. A fixed sh fragment restores cwd and prepends Farhelm's bin
@@ -2270,12 +2309,17 @@ async fn grok_version_output(command: std::process::Command) -> Option<Vec<u8>> 
 /// file can print anything, so require the NUL after startup before trusting
 /// any version, even if that shell exited successfully. As at launch, the
 /// user's shell and startup files are trusted.
-pub(crate) async fn grok_restart_version_ok(
+///
+/// `limits` is [`GROK_RESTART_LIMITS`] except in tests, which need not wait
+/// that long.
+pub(crate) async fn check_grok_restart_version(
     mut shell: std::process::Command,
     cwd: &str,
     bin_dir: &Path,
     program: &str,
-) -> bool {
+    limits: MarkedLimits,
+) -> Result<(), GrokCheckFailure> {
+    use crate::bounded_command::{GroupChild, MarkedEnd, OutputCaps};
     use farhelm_proto::text::shell_quote;
     let check =
         r#"cd "$1" && export PATH="$2${PATH:+:$PATH}" && printf '\000' && exec "$3" --version"#;
@@ -2288,13 +2332,26 @@ pub(crate) async fn grok_restart_version_ok(
     );
     scrub_preparation_authority(&mut shell);
     shell.args(["-l", "-i", "-c", &script]);
-    let Some(output) = grok_version_output(shell).await else {
-        return false;
+    let caps = OutputCaps {
+        stdout: limits.stdout,
+        stderr: None,
     };
-    output
-        .splitn(2, |&byte| byte == 0)
-        .nth(1)
-        .is_some_and(is_grok_build_2)
+    let mut shell = tokio::process::Command::from(shell);
+    let end = match GroupChild::spawn(&mut shell, caps) {
+        Ok(mut child) => child.finish_after_marker(limits).await,
+        Err(error) => Err(error),
+    };
+    match end {
+        Ok(MarkedEnd::Exited {
+            status,
+            output: Some(output),
+        }) if status.success() && is_grok_build_2(&output) => Ok(()),
+        Ok(MarkedEnd::StartupTimedOut) => Err(GrokCheckFailure::ShellTimedOut(limits.startup)),
+        Ok(MarkedEnd::ProgramTimedOut) => Err(GrokCheckFailure::VersionTimedOut(limits.program)),
+        Ok(MarkedEnd::Exited { .. } | MarkedEnd::OutputOverCap) | Err(_) => {
+            Err(GrokCheckFailure::Unverified)
+        }
+    }
 }
 
 /// A pre-stop check can't vouch for a later exec. Even without an
@@ -5962,9 +6019,21 @@ printf 'AGENT-RAN\n'
         assert!(!requires_grok_build(None));
     }
 
-    /// Require execution of the probe after a login shell that changes
-    /// directory and replaces PATH. A shell that prints a plausible
-    /// version and exits successfully without running the probe must fail.
+    /// Restart must not refuse a working Grok because of the user's startup
+    /// files, and must name what was slow when it does refuse.
+    ///
+    /// Specified: the probe has to run after a login shell that changes
+    /// directory and replaces PATH; a shell that prints a plausible version
+    /// and exits successfully without running it fails. Startup may print more
+    /// than the version check accepts and may leave a program running that
+    /// holds the output; that program survives. A shell that never gets ready
+    /// and a version command that hangs are reported as such, the second also
+    /// after a startup longer than the version command's own time. A version
+    /// command that prints too much proves nothing, also when all of the excess
+    /// is blanks, which the version parser alone would accept.
+    ///
+    /// The times are injected. Where one has to run out it is short and the
+    /// other long, so a slow machine cannot turn one result into another.
     #[farhelm_testtrace::test]
     async fn grok_version_preflight_separates_shell_startup_from_the_program() {
         let fixture = PrepFixture::new("unused", None, "/bin/sh");
@@ -5976,7 +6045,13 @@ printf 'AGENT-RAN\n'
             r#"#!/bin/sh
 [ "$1 $2 $3" = "-l -i -c" ] || exit 1
 echo 'grok 2.0.15'
-[ "$STOP_EARLY" = yes ] && exit 0
+case "$STARTUP" in
+stop) exit 0 ;;
+hang) exec /bin/sleep 300 ;;
+slow) /bin/sleep 0.5 ;;
+banner) i=0; while [ $i -lt 100 ]; do printf '%0100d\n' 0; i=$((i+1)); done ;;
+background) /bin/sleep 300 & echo $! > "$BACKGROUND_PID" ;;
+esac
 cd / || exit 2
 export PATH="$TEST_BIN"
 exec /bin/sh -c "$4"
@@ -5986,26 +6061,94 @@ exec /bin/sh -c "$4"
             "fake-agent",
             r#"#!/bin/sh
 [ -f ./here ] && [ "$1" = --version ] || exit 3
+[ "$VERSION" = hang ] && exec /bin/sleep 300
 echo 'grok 2.0.15'
+[ "$VERSION" = flood ] && printf '%5000s' ''
+exit 0
 "#,
         );
-        for (stop, accepted) in [("yes", false), ("no", true)] {
+        let background = fixture.tmp.path().join("background.pid");
+        let long = Duration::from_secs(60);
+        let short = Duration::from_millis(200);
+        for (startup, version, limits, expected) in [
+            ("", "", (long, long), Ok(())),
+            ("banner", "", (long, long), Ok(())),
+            ("background", "", (long, long), Ok(())),
+            ("stop", "", (long, long), Err(GrokCheckFailure::Unverified)),
+            ("", "flood", (long, long), Err(GrokCheckFailure::Unverified)),
+            (
+                "hang",
+                "",
+                (short, long),
+                Err(GrokCheckFailure::ShellTimedOut(short)),
+            ),
+            (
+                "slow",
+                "hang",
+                (long, short),
+                Err(GrokCheckFailure::VersionTimedOut(short)),
+            ),
+        ] {
             let mut shell = std::process::Command::new(fixture.bin_dir().join("shell"));
             shell
                 .env_clear()
-                .env("STOP_EARLY", stop)
+                .env("STARTUP", startup)
+                .env("VERSION", version)
+                .env("BACKGROUND_PID", &background)
                 .env("TEST_BIN", fixture.bin_dir());
-            assert_eq!(
-                grok_restart_version_ok(
-                    shell,
-                    cwd.to_str().unwrap(),
-                    fixture.tmp.path(),
-                    "fake-agent"
-                )
-                .await,
-                accepted
+            let started = std::time::Instant::now();
+            let checked = check_grok_restart_version(
+                shell,
+                cwd.to_str().unwrap(),
+                fixture.tmp.path(),
+                "fake-agent",
+                MarkedLimits {
+                    startup: limits.0,
+                    program: limits.1,
+                    ..GROK_RESTART_LIMITS
+                },
+            )
+            .await;
+            assert_eq!(checked, expected, "{startup:?} {version:?}");
+            assert!(
+                started.elapsed() < long,
+                "{startup:?} {version:?}: the check waited for a limit it should not reach"
             );
         }
+
+        let pid: i32 = std::fs::read_to_string(&background)
+            .expect("startup left a background program")
+            .trim()
+            .parse()
+            .unwrap();
+        // Asked with `ps`: a killed sleeper nobody reaped yet would still
+        // answer a signal.
+        let alive = !probe_process_terminated(pid);
+        // SAFETY: this ends the sleeper this test's own script started.
+        let killed = unsafe { libc::kill(pid, libc::SIGKILL) };
+        assert!(
+            alive && killed == 0,
+            "the check ended the user's background program"
+        );
+    }
+
+    /// A refusal has to send the user to the right place: slow startup files
+    /// and a hanging `grok` are not fixed by the upgrade the other refusal
+    /// suggests. The numbers must be the limits that ran out, and both limits
+    /// together must leave Restart room inside the app's 20 seconds
+    /// (R-JEEEJ).
+    #[farhelm_testtrace::test]
+    fn grok_restart_refusals_name_what_was_slow() {
+        let limits = GROK_RESTART_LIMITS;
+        assert!(limits.startup + limits.program < Duration::from_secs(20));
+        let shell = GrokCheckFailure::ShellTimedOut(limits.startup).to_string();
+        assert!(shell.contains("login shell") && shell.contains("more than 10 seconds"));
+        let version = GrokCheckFailure::VersionTimedOut(limits.program).to_string();
+        assert!(version.contains("`grok --version`") && version.contains("within 5 seconds"));
+        assert_eq!(
+            GrokCheckFailure::Unverified.to_string(),
+            GROK_BUILD_REQUIRED
+        );
     }
 
     /// Exercise the shim as a process so the check and exec use its real
