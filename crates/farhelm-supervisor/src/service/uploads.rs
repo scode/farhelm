@@ -1888,6 +1888,97 @@ mod tests {
         (state, sup)
     }
 
+    /// Ending a session's uploads signals all of them at once, returns only
+    /// once every one has ended, and leaves other sessions' uploads alone.
+    ///
+    /// Why it matters: a Delete goes on to remove the session's attachments,
+    /// so returning early would leave a transfer staging into a directory
+    /// that is going away. The end-to-end test of a Delete doesn't show the
+    /// difference, since its uploads end shortly after either way.
+    ///
+    /// Specified, without any scheduling race: of two uploads of one session
+    /// and one of another, the call is pending after one poll with both of
+    /// the first session's signalled; it stays pending when one of them
+    /// ends, and returns when the other does. Whichever ends first, because
+    /// a call that waited for only one of them would pass in one of the two
+    /// orders. Both rounds register the two in the same order, so that the
+    /// call goes through them in the same order too. The third upload keeps its entry and has no signal. "Ended"
+    /// is the transfer's end, which the test stands in for by dropping its
+    /// completion sender; a disk write that the transfer abandoned may still
+    /// finish later.
+    #[farhelm_testtrace::test]
+    async fn a_sessions_uploads_are_all_cancelled_and_all_waited_for() {
+        async fn register(
+            sup: &Supervisor,
+            transfer: u64,
+            session: &str,
+        ) -> (
+            oneshot::Sender<std::convert::Infallible>,
+            mpsc::Receiver<UploadSignal>,
+        ) {
+            let (signals, received) = mpsc::channel(UPLOAD_SIGNAL_QUEUE);
+            let (running, finished) = oneshot::channel();
+            sup.uploads.lock().await.insert(
+                transfer,
+                UploadHandle {
+                    session: session.to_string(),
+                    signals,
+                    finished,
+                },
+            );
+            (running, received)
+        }
+
+        let (_state, sup) = upload_fixture().await;
+        let (_other_running, mut other_signals) = register(&sup, 3, "session-2").await;
+        for ends_first in [1, 2] {
+            let (one, mut one_signals) = register(&sup, 1, "session-1").await;
+            let (two, mut two_signals) = register(&sup, 2, "session-1").await;
+            let (first, second) = if ends_first == 1 {
+                (one, two)
+            } else {
+                (two, one)
+            };
+
+            let mut abort = std::pin::pin!(abort_session_uploads(&sup, "session-1", "deleted"));
+            assert!(
+                std::future::poll_fn(|cx| std::task::Poll::Ready(
+                    abort.as_mut().poll(cx).is_pending()
+                ))
+                .await,
+                "both uploads still run"
+            );
+            for signals in [&mut one_signals, &mut two_signals] {
+                let signal = signals
+                    .try_recv()
+                    .expect("each upload is told before any is waited for");
+                assert!(signal.session_gone);
+            }
+
+            drop(first);
+            assert!(
+                std::future::poll_fn(|cx| std::task::Poll::Ready(
+                    abort.as_mut().poll(cx).is_pending()
+                ))
+                .await,
+                "one upload still runs after transfer {ends_first} ended"
+            );
+            drop(second);
+            tokio::time::timeout(Duration::from_secs(10), abort)
+                .await
+                .expect("both uploads have ended");
+        }
+
+        assert!(
+            sup.uploads.lock().await.keys().eq([&3]),
+            "only the other session's upload is still registered"
+        );
+        assert!(
+            other_signals.try_recv().is_err(),
+            "the other session's upload is not cancelled"
+        );
+    }
+
     /// The complete attachment can already exist while its publication task
     /// is still running. Cancellation at that boundary must tell the caller
     /// the result is unknown, so it can account for the risk of a duplicate.

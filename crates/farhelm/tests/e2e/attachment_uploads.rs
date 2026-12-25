@@ -503,25 +503,42 @@ async fn an_upload_shorter_than_it_declared_publishes_nothing() {
 /// would otherwise grow a staging file that the commit's exact size check
 /// guarantees can never publish — unbounded bytes for a file with no
 /// possible future.
+///
+/// Specified: a transfer that declared 8 bytes has them acked, then sends 56
+/// more. The next answer is the abort, naming the declaration, and not an
+/// ack of more than 8. The disk refuses every write after the first, so a
+/// chunk that is written and only then refused shows as well: the abort
+/// would name the failed write instead.
 #[farhelm_testtrace::test]
 async fn an_upload_past_its_declared_size_is_aborted_before_the_bytes_land() {
-    let h = harness().await;
+    let h = upload_harness(FailingFs::seam("write", 1), SupervisorTimeouts::default()).await;
     let (session, _work) = basic_session(&h).await;
     let mut peer = RawPeer::connect(&h.sup).await;
 
     let started = peer.begin(1, &session.id, 1, "notes.txt", 8).await;
     assert!(matches!(started, ControlMsg::UploadStarted { .. }));
     peer.chunk(1, vec![b'x'; 8]).await;
-    // Everything declared has arrived and been acked; this one is past it.
+    // Waited for, because chunks that arrive together are written as one.
+    let acked = peer.next_control(20).await;
+    assert!(
+        matches!(
+            acked,
+            ControlMsg::UploadAck {
+                channel: 1,
+                received: 8
+            }
+        ),
+        "premise: everything declared is written, got: {acked:?}"
+    );
     peer.chunk(1, vec![b'x'; 56]).await;
 
-    let outcome = peer.next_outcome(20).await;
+    let outcome = peer.next_control(20).await;
     let ControlMsg::UploadAborted { channel, reason } = outcome else {
-        panic!("an over-long sender must be aborted, got: {outcome:?}");
+        panic!("an over-long sender must be aborted, not acked, got: {outcome:?}");
     };
     assert_eq!(channel, 1);
     assert!(
-        reason.contains('8'),
+        reason.contains("declared 8 bytes"),
         "the reason must name the declaration that was exceeded, got: {reason}"
     );
     wait_for_attachments(h.state.path(), &session.id, &[], 10).await;
@@ -2191,6 +2208,12 @@ async fn a_transfer_that_keeps_progressing_is_never_stalled() {
 /// signals the first and moves on, leaving the second writing into a
 /// directory the delete is removing. Both are blocked on a slow
 /// filesystem so they are genuinely mid-write when the delete lands.
+///
+/// This shows that both are cancelled and that the directory is gone. It
+/// can't show the waiting, because both aborts would arrive all the same;
+/// `a_sessions_uploads_are_all_cancelled_and_all_waited_for`, in the
+/// supervisor's `uploads.rs`, proves that. What is waited for is the end of
+/// each transfer, not its last disk write, which may finish later.
 #[farhelm_testtrace::test]
 async fn a_delete_cancels_and_waits_for_every_upload_of_its_session() {
     let h = upload_harness(
