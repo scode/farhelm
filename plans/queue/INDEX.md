@@ -12,7 +12,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `tab-closes-ask-and-report.md` — Keep terminal tabs usable beside the recovery card, ask once before closing one, and always show why a close failed. (after `always-ask-before-hidden-loss.md`)
 - [complete] `templates-apply-what-they-show.md` — Make templates apply and launch what they show, warn when a set of them raises permissions, and let a stopped rename be finished.
 - [blocked] `direct-composer-keys.md` — Keep pasted text editable, make copying only copy in an agent's message box, and bring back lost hover help. (after `folders-stay-with-their-machine.md`)
-- [in-flight 36903c] `agents-start-behind-wrappers.md` — Stop sudo programs from being reported as stopped, keep late conversation reports, and correct launch and Restart messages. (after `restart-finds-the-conversation.md`)
+- [complete] `agents-start-behind-wrappers.md` — Stop sudo programs from being reported as stopped, keep late conversation reports, and correct launch and Restart messages. (after `restart-finds-the-conversation.md`)
 - [complete] `status-follows-the-agent.md` — Keep session dots, ages, sounds and alerts true to what the agent did, across resizes, restarts and late timers.
 - [complete] `checkout-spares-never-block.md` — Keep ready checkouts from failing launches, go on preparing them after a failed cleanup, and keep sessions that ran.
 - [in-flight 9ff4f1] `ssh-sign-in-completes.md` — Show Tailscale's browser-check link during SSH sign-in, and fix jump hosts, late answers and setup on the wrong machine.
