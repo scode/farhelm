@@ -38,10 +38,11 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   form waits (when nothing moves is in detail). Each uninterrupted stretch of thoughts and tool calls in a turn folds
   into one initially closed work-group row; inside an open work group, consecutive successful reads and searches fold
   together. Manual folds stay put for retained thoughts, calls, outer and inner groups, and recordings, even after a
-  group loses its first members. A turn starts without a divider. On a normal end, when the turn duration is known, a
-  single uncut work group settles to `Worked for <compact duration>` and split or cut-start work shows
-  `Turn <compact duration>` on the last group (otherwise counts or `Thinking details` remain); a plain reply with no
-  work leaves no completion row, and a normal stop known to have had neither work nor reply leaves a quiet
+  group loses its first members, except that a reattach closes a thought again, and work that holds only such thoughts,
+  when it can't tell which one the user opened (detail). A turn starts without a divider. On a normal end, when the turn
+  duration is known, a single uncut work group settles to `Worked for <compact duration>` and split or cut-start work
+  shows `Turn <compact duration>` on the last group (otherwise counts or `Thinking details` remain); a plain reply with
+  no work leaves no completion row, and a normal stop known to have had neither work nor reply leaves a quiet
   `Turn complete` row (with compact duration when known, e.g. `Turn complete · 4s`). Other endings and a lost connection
   say what happened.
 - R-MQKCY: A recording dictated into a prompt shows in the transcript as one line,
@@ -209,7 +210,11 @@ Opening a work group shows its thoughts and calls in the order they happened, on
 there do consecutive successful reads and searches within one turn fold together. Opening that inner group shows each
 call with its own drawer. A fold the user changes stays as they left it, and closing the outer row changes nothing
 inside it. That includes both group folds for surviving members even if the start of the group drops out of the
-transcript, locally or on reattach (R-W4Y0S).
+transcript, locally or on reattach (R-W4Y0S). Thoughts are the exception. A thought is known by its place in its turn.
+When a reattach can't rely on that place, it closes the thought instead of opening the wrong one, and also the outer row
+of work that holds nothing else to know it by. That is so when the start of the thought's turn is missing from what the
+host sends, or was missing from what it sent at the last attach. For a thought that belongs to no known turn, as in a
+loaded history, it is so when earlier output is cut away, or when the agent was restarted or still starting.
 
 A folded thought, tool, group or recording takes one line at every pane width. A line too long for the pane is cut at
 its edge and wraps in full once the row is open. A work group's row stays one line even then, shortened so that a
@@ -295,6 +300,9 @@ test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::exploration_stops_at
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_refusal_leaves_an_arriving_reply_whole,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_refusal_leaves_an_arriving_thought_whole,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::appended_members_remember_their_group_across_a_snapshot_cut,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_choice_goes_when_the_start_of_its_turn_is_cut,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_choice_in_a_loaded_history_stays_only_while_its_beginning_does,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::a_choice_does_not_follow_thoughts_numbered_from_a_cut,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_activity_line_names_the_latest_action_across_prompts,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_request_waiting_between_turns_shows_on_the_activity_line,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::the_latest_unfinished_call_needs_evidence_after_a_gap,

@@ -22,8 +22,9 @@ links are found and followed.
   exploration-group folds, drawer folds and full-body folds are stored apart, and closing the outer row leaves the rest
   untouched. Exploration folds follow surviving calls, and work folds surviving calls and thoughts, across appends,
   trims and snapshot cuts, even once a Restart separator is gone. Conflicting choices split a group, and a thought's
-  choice never passes to one cut from its turn (exceptions after lost output in detail). A settled form's row (R-YC4WY)
-  keeps its fold by its form.
+  choice never passes to another thought: a reattach drops the choices whose numbering a cut, a Restart or a load may
+  have moved (exceptions after lost output and after a `/clear` in detail). A settled form's row (R-YC4WY) keeps its
+  fold by its form.
 - R-Q76YA: Bottom-align short transcripts above the prompt with a non-interactive leading gap (`max(0, V - H)` for
   viewport height V and content height H, vanishing on overflow without placing rows above offset zero, counted once in
   row layout). Follow newest rows via explicit state (bottom/clamp/End/pill/send/`/clear` sets; upward scroll clears);
@@ -243,7 +244,18 @@ turn numbers across Restart stay distinct even after earlier runs and the Restar
 the defaults never undo a choice. In R-5B6V2's exception and accepted cases after lost output, where a call shows under
 a new ID or two calls share one, a fold choice resets or carries over to the other call. A thought outside any turn (one
 from before the first `TurnStarted`, or whose turn the bound cut away) is keyed by no turn at all, so it never shares a
-key with a real turn's thought.
+key with a real turn's thought. Its number counts from where the history was cut or the load began. So, as an exception
+to the carrying over above, a snapshot's rebuild drops the choices made on thoughts outside any turn, full-body
+expansion included, in three cases: the view leaves out earlier output before or after it; the snapshot names another
+run (R-6A50T), whose loaded conversation can be a different one; or the agent was still starting before the reattach,
+since a load's replay replaces the transcript within the run (R-ZE9PQ). It also drops the choice on such a thought if
+the snapshot holds too few thoughts outside any turn to have one with its number, as right after a `/clear` (R-BWGME),
+which the run outlives. Only a thought that the new conversation has before its first turn, and before this viewer
+attaches again, can still take the choice. A running turn whose `TurnStarted` a snapshot doesn't hold has its next live
+thought numbered from the start again. So the rebuild also drops the choices on that turn's thoughts if its start is
+missing from the snapshot or was missing from the snapshot before it, the work group's choice on them included. A start
+that only the desktop's own trim dropped (R-9AFFA) moves no number and drops no choice. Otherwise a loaded history shown
+whole keeps its choices for as long as the run lasts.
 
 Key a recording's fold (R-MQKCY) by its attachment's host path. Every upload gets a path of its own (R-YWXPG), so the
 choice holds across a rebuild. Two prompts that carry the same file open together.
@@ -276,7 +288,7 @@ enforced_by: test:tests/questions.rs::an_opened_row_shows_all_that_was_asked_and
 test:transcript/work.rs::a_choice_follows_the_work_that_is_left,
 test:transcript/work.rs::a_reused_id_keeps_each_groups_own_choice_across_a_cut,
 test:transcript/work.rs::opposite_choices_keep_neighbours_apart,
-test:transcript/work.rs::only_calls_and_thoughts_of_a_known_turn_can_be_matched_again,
+test:transcript/work.rs::only_calls_and_thoughts_can_be_matched_again,
 test:tests/work.rs::choices_made_during_the_retry_outlast_the_turn_a_reattach_and_the_outer_row,
 test:tests.rs::a_drawer_the_user_folded_stays_folded_when_its_call_finishes,
 test:transcript.rs::recordings_keep_their_folds_and_scroll_anchors,
@@ -289,6 +301,11 @@ test:tests.rs::distinct_calls_fold_apart_and_a_reported_again_call_folds_as_one,
 test:transcript.rs::a_manual_choice_outlasts_a_commands_completion_and_a_reattach,
 test:transcript.rs::a_snapshot_rebuilds_the_transcript_and_keeps_the_users_folds,
 test:transcript.rs::a_thought_cut_from_its_turn_never_takes_a_real_turns_key,
+test:transcript.rs::a_refusal_inside_a_thought_moves_no_later_choice,
+test:transcript.rs::a_choice_goes_when_the_start_of_its_turn_is_cut,
+test:transcript.rs::a_choice_in_a_loaded_history_stays_only_while_its_beginning_does,
+test:transcript.rs::a_start_only_the_trim_dropped_keeps_the_choices,
+test:transcript/work.rs::a_choice_does_not_follow_thoughts_numbered_from_a_cut,
 test:transcript.rs::a_thought_fold_survives_a_rebuild_after_a_restart_reuses_its_turn_number,
 test:transcript.rs::a_finish_without_its_start_leaves_the_next_thought_without_a_turn,
 test:transcript.rs::a_click_flips_the_drawer_it_lands_on_under_a_reused_id

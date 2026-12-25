@@ -5,7 +5,8 @@
 //! (`farhelm_proto::direct_agent`), so one [`Transcript::apply`] takes both: a snapshot rebuilds the model from nothing
 //! (every attach, a reconnect's too, starts over from the supervisor's own record), and every other event adds to it.
 //! The view keeps the model across reattaches only for what is the user's rather than the session's: the manual fold
-//! state ([`Transcript::toggle`]), keyed so that it survives the rebuild.
+//! state ([`Transcript::toggle`]), keyed so that it survives the rebuild. A choice about a thought is dropped there when
+//! its key may name another thought afterwards ([`FoldKey::renumbered`]).
 //!
 //! ## Rows
 //!
@@ -139,6 +140,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use farhelm_grid_model::within_link_limit;
+use farhelm_proto::FailedRun;
 use farhelm_proto::direct_agent::{
     ActiveTurn, AnsweredField, DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot,
     NoticeKind, PermissionOptionKind, PermissionOutcome, PermissionRequest, PlanEntry, PlanStatus,
@@ -219,6 +221,32 @@ pub(crate) enum FoldKey {
         request_id: String,
         resolved_at_ms: Option<u64>,
     },
+}
+
+impl FoldKey {
+    /// Whether this key is about a thought that a rebuild may have numbered anew, so that the key now names another
+    /// thought or none. A choice kept under it would open a thought the user never opened (R-W4Y0S).
+    ///
+    /// A thought has only its place among its turn's thoughts, counted from the start of the turn. `turnless_kept` is how
+    /// many thoughts outside any turn have kept their places, none if the places may have moved. `cut` names the turns
+    /// whose thoughts were or will be counted from a cut instead. The choice to show a thought's full body goes with the
+    /// thought's own.
+    fn renumbered(&self, turnless_kept: usize, cut: &[Option<TurnKey>]) -> bool {
+        match self {
+            FoldKey::Full(inner) => inner.renumbered(turnless_kept, cut),
+            FoldKey::Thought {
+                turn: None,
+                ordinal,
+            } => *ordinal >= turnless_kept,
+            FoldKey::Thought { turn, .. } => cut.contains(turn),
+            FoldKey::Tool(_)
+            | FoldKey::Recording(_)
+            | FoldKey::Line(_)
+            | FoldKey::Group(_)
+            | FoldKey::WorkGroup(_)
+            | FoldKey::Question { .. } => false,
+        }
+    }
 }
 
 /// A turn as a thought's [`FoldKey`] names it: its number and the start time its `TurnStarted` carried, which together
@@ -397,6 +425,14 @@ pub(crate) struct Transcript {
     /// to ([`Transcript::current_turn`]). A finish of another turn (one whose start an output gap lost) clears it, and so
     /// does a Restart separator.
     last_started: Option<ActiveTurn>,
+    /// The run the last snapshot showed, `None` before the first. Another run can have loaded another conversation, whose
+    /// thoughts outside any turn have the same numbers (R-W4Y0S).
+    run: Option<FailedRun>,
+    /// The turn that was running in the last snapshot, if that snapshot didn't hold its `TurnStarted`. Its thoughts since
+    /// then are numbered from the cut and not from its start. The next snapshot can reach further back and number them
+    /// otherwise, so this stays until then, also once the turn is over. A start that only the model's own trim dropped
+    /// isn't meant: the count goes on past that ([`Transcript::prune_thought_counts`]).
+    startless: Option<TurnKey>,
     /// How many thoughts each turn has had, for their fold keys (`None`: thoughts outside any turn seen). A trim
     /// forgets the turns it took away ([`Transcript::prune_thought_counts`]).
     thoughts: HashMap<Option<TurnKey>, usize>,
@@ -596,12 +632,23 @@ impl SlotFolds {
             .collect();
     }
 
-    /// Every occurrence of each item that can be matched again after a replay, oldest first, with its choice.
-    fn by_identity(&self, items: &[Item]) -> HashMap<FoldKey, Vec<Option<bool>>> {
+    /// Every occurrence of each item that can be matched again after a replay, oldest first, with its choice. A thought
+    /// can't if the replay may give its number to another one: the thoughts of `startless`
+    /// ([`Transcript::startless`]) never can, and those outside any turn only with `same_beginning`.
+    fn by_identity(
+        &self,
+        items: &[Item],
+        startless: Option<TurnKey>,
+        same_beginning: bool,
+    ) -> HashMap<FoldKey, Vec<Option<bool>>> {
+        // A thought that the replay turns out not to hold needs no check here: nothing will match its key.
+        let turnless_kept = if same_beginning { usize::MAX } else { 0 };
         let mut choices = HashMap::<FoldKey, Vec<Option<bool>>>::new();
         if !self.0.is_empty() {
             for (index, item) in items.iter().enumerate() {
-                if let Some(key) = identity(item) {
+                if let Some(key) =
+                    identity(item).filter(|key| !key.renumbered(turnless_kept, &[startless]))
+                {
                     choices
                         .entry(key)
                         .or_default()
@@ -632,13 +679,13 @@ impl SlotFolds {
     }
 }
 
-/// What names a thought or a call to the next replay as well as to this one. A thought of no known turn has nothing of
-/// the kind: its ordinal counts from wherever the history was cut (R-W4Y0S).
+/// What names a thought or a call to the next replay as well as to this one. A thought's number can move between the
+/// two, which [`FoldKey::renumbered`] judges and this doesn't.
 fn identity(item: &Item) -> Option<FoldKey> {
     match item {
         Item::Tool(call) => Some(FoldKey::Tool(call.id.clone())),
         Item::Thought {
-            key: key @ FoldKey::Thought { turn: Some(_), .. },
+            key: key @ FoldKey::Thought { .. },
             ..
         } => Some(key.clone()),
         _ => None,
@@ -811,11 +858,28 @@ impl Transcript {
         self.trim();
     }
 
-    /// Start over from `snapshot`, keeping only the user's fold choices.
+    /// Start over from `snapshot`, keeping only the user's fold choices, less those about thoughts that may have other
+    /// numbers now ([`FoldKey::renumbered`]).
     fn rebuild(&mut self, snapshot: DirectAgentSnapshot) {
-        let choices = self.groups.by_identity(&self.items);
-        let work_choices = self.work_folds.by_identity(&self.items);
-        let inspected = self.inspected.by_identity(&self.items);
+        let startless = self.startless;
+        // A thought outside any turn is numbered from the first event there is. That is the same thought again only if
+        // nothing was cut away on either side and it is still the same conversation: another run can have loaded another
+        // one, and so can this run if it was still starting, since a load's replay replaces the transcript (R-ZE9PQ).
+        let same_beginning = !self.earlier_omitted
+            && !snapshot.earlier_omitted
+            && self.phase != Some(DirectAgentPhase::Starting)
+            && self
+                .run
+                .is_some_and(|run| run.check(Some(snapshot.run)).is_ok());
+        let choices = self
+            .groups
+            .by_identity(&self.items, startless, same_beginning);
+        let work_choices = self
+            .work_folds
+            .by_identity(&self.items, startless, same_beginning);
+        let inspected = self
+            .inspected
+            .by_identity(&self.items, startless, same_beginning);
         *self = Transcript {
             folds: std::mem::take(&mut self.folds),
             tool_folds: std::mem::take(&mut self.tool_folds),
@@ -830,6 +894,7 @@ impl Transcript {
             // The snapshot's phase is the authority on every attach: a change made while this view was away reached
             // only the viewers attached then (R-6A50T).
             phase: Some(snapshot.phase),
+            run: Some(snapshot.run),
             ..Transcript::default()
         };
         // Replayed in order; the snapshot's own state (the turn, the plan, the metadata, the pending asks, the held
@@ -842,6 +907,22 @@ impl Transcript {
             self.add(event);
         }
         self.replaying = false;
+        // The running turn counts its next thought from the start again if the replay didn't show that turn starting.
+        self.startless = snapshot
+            .turn
+            .map(TurnKey::from)
+            .filter(|turn| self.last_started.map(TurnKey::from) != Some(*turn));
+        let cut = [startless, self.startless];
+        // A `/clear` replaces the conversation too, in a run that goes on and is ready the whole time (R-BWGME), so
+        // `same_beginning` can't tell. But the thoughts it took aren't in the replay. A choice left over for one of them
+        // would open a thought of the new conversation.
+        let turnless_kept = if same_beginning {
+            self.thoughts.get(&None).copied().unwrap_or_default()
+        } else {
+            0
+        };
+        self.folds
+            .retain(|key, _| !key.renumbered(turnless_kept, &cut));
         // The outer choices first: they decide where an exploration group can reach.
         self.work_folds = SlotFolds::rematched(work_choices, &self.items);
         self.work_folds
@@ -3908,10 +3989,11 @@ mod tests {
         }
     }
 
+    /// Every snapshot shows the same run, so applying one after another is an ordinary reattach.
     fn snapshot(transcript: Vec<DirectAgentOutput>) -> DirectAgentOutput {
         DirectAgentOutput::Snapshot(DirectAgentSnapshot {
-            phase: farhelm_proto::direct_agent::DirectAgentPhase::Ready,
-            run: farhelm_proto::FailedRun::Unknown,
+            phase: DirectAgentPhase::Ready,
+            run: FailedRun::Id([7; 16]),
             meta: SessionMeta::default(),
             plan: Vec::new(),
             turn: None,
@@ -4933,6 +5015,8 @@ mod tests {
     #[test]
     fn a_full_thought_stays_full_across_growth_and_replay() {
         let mut t = Transcript::default();
+        // This thought belongs to no turn, so its choices last only from one snapshot to the next.
+        t.apply(snapshot(Vec::new()));
         let first = thought(&"line\n".repeat(15));
         t.apply(first.clone());
         toggle_row(&mut t, 0);
@@ -5975,6 +6059,280 @@ mod tests {
             "the user's fold outlives the earlier run's ageing out"
         );
         assert!(!opened(&transcript, "new second"), "and stays its own");
+    }
+
+    /// A snapshot of `transcript` as `change` makes it.
+    fn snapshot_with(
+        transcript: Vec<DirectAgentOutput>,
+        change: impl FnOnce(&mut DirectAgentSnapshot),
+    ) -> DirectAgentOutput {
+        let DirectAgentOutput::Snapshot(mut state) = snapshot(transcript) else {
+            unreachable!("snapshot() makes a snapshot")
+        };
+        change(&mut state);
+        DirectAgentOutput::Snapshot(state)
+    }
+
+    /// A reply, which ends the thought before it, so that the next one is another thought.
+    fn between() -> DirectAgentOutput {
+        DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
+            text: "between".into(),
+        }
+    }
+
+    /// Open the thought that reads `text`, and ask for its full body too.
+    fn open_thought(transcript: &mut Transcript, text: &str) {
+        let key = transcript
+            .items()
+            .iter()
+            .find_map(|item| match item {
+                Item::Thought { text: t, key } if t == text => Some(key.clone()),
+                _ => None,
+            })
+            .expect("the thought is there");
+        transcript.toggle(&key, false);
+        transcript.toggle(&FoldKey::Full(Box::new(key)), false);
+        assert_eq!(open_thoughts(transcript), [text], "the premise: opened");
+    }
+
+    /// Whether some row shows `text`. An open thought is still out of sight while the work it belongs to is closed.
+    fn shows(transcript: &Transcript, text: &str) -> bool {
+        let rows = transcript.rows();
+        rows.iter()
+            .any(|row| format!("{:?}", row.text).contains(text))
+    }
+
+    /// The thoughts that are open. No choice may be left over for one that isn't there, since a later one could take it.
+    fn open_thoughts(transcript: &Transcript) -> Vec<&str> {
+        let open: Vec<_> = transcript
+            .items()
+            .iter()
+            .filter(|item| transcript.open(item) == Some(true))
+            .filter_map(|item| match item {
+                Item::Thought { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(transcript.folds.len(), open.len() * 2, "drawer and body");
+        open
+    }
+
+    /// Why: a refusal of what the user sent is gone after a reattach. If it ended a thought, every later thought of the
+    /// turn would have a lower number then, and the choice made on one would open another (R-W4Y0S, triage
+    /// `thought-fold-moves-after-reattach.md`).
+    ///
+    /// Spec: with a refusal in the middle of a turn's first thought, of a prompt or of an input without an ID, the second
+    /// thought the user opened is the one that is open after a reattach, and the only one.
+    #[test]
+    fn a_refusal_inside_a_thought_moves_no_later_choice() {
+        for refusal in [
+            DirectAgentOutput::PromptRefused {
+                prompt_id: "p".into(),
+                text: "no".into(),
+            },
+            DirectAgentOutput::Notice {
+                kind: NoticeKind::InputRefused,
+                text: "no".into(),
+            },
+        ] {
+            let started = DirectAgentOutput::TurnStarted {
+                turn: 1,
+                started_at_ms: 1_000,
+            };
+            let kept = [
+                started,
+                thought("fir"),
+                thought("st"),
+                read_call("a"),
+                thought("second"),
+                read_call("b"),
+                thought("third"),
+            ];
+            let mut transcript = Transcript::default();
+            for (at, event) in kept.iter().enumerate() {
+                if at == 2 {
+                    transcript.apply(refusal.clone());
+                }
+                transcript.apply(event.clone());
+            }
+            open_thought(&mut transcript, "second");
+            transcript.apply(snapshot(kept.to_vec()));
+            assert_eq!(open_thoughts(&transcript), ["second"], "{refusal:?}");
+        }
+    }
+
+    /// Why: a long turn outgrows a snapshot, which then lacks the turn's start, and its thoughts are numbered from
+    /// wherever the history was cut. A choice kept under such a number opened a thought the user never opened (R-W4Y0S).
+    ///
+    /// Spec: a choice made on a running turn's thought is gone after a reattach whose snapshot lacks the turn's start, so
+    /// the turn's next thought is closed. One made after such a reattach is gone once a later snapshot holds the start
+    /// again, also when the turn has ended meanwhile. After that, choices on the turn's thoughts stay again.
+    #[test]
+    fn a_choice_goes_when_the_start_of_its_turn_is_cut() {
+        let turn = ActiveTurn {
+            turn: 7,
+            started_at_ms: 1_000,
+            uncertain: false,
+        };
+        let started = DirectAgentOutput::TurnStarted {
+            turn: 7,
+            started_at_ms: 1_000,
+        };
+        let whole = [started, thought("early"), between(), thought("late")];
+        let cut = |from: usize| {
+            snapshot_with(whole[from..].to_vec(), |state| {
+                state.turn = Some(turn);
+                state.earlier_omitted = from > 0;
+            })
+        };
+
+        let mut transcript = Transcript::default();
+        transcript.apply(cut(0));
+        open_thought(&mut transcript, "early");
+        transcript.apply(cut(0));
+        assert_eq!(open_thoughts(&transcript), ["early"], "nothing was cut");
+        transcript.apply(cut(2));
+        transcript.apply(between());
+        transcript.apply(thought("next"));
+        assert_eq!(open_thoughts(&transcript), [""; 0]);
+
+        for ended in [false, true] {
+            let mut transcript = Transcript::default();
+            transcript.apply(snapshot_with(vec![between()], |state| {
+                state.turn = Some(turn);
+                state.earlier_omitted = true;
+            }));
+            transcript.apply(thought("late"));
+            open_thought(&mut transcript, "late");
+            let finished = ended.then_some(DirectAgentOutput::TurnFinished {
+                turn: 7,
+                stop_reason: StopReason::EndTurn,
+                finished_at_ms: Some(2_000),
+            });
+            if let Some(finished) = &finished {
+                transcript.apply(finished.clone());
+            }
+            let again = || {
+                let events = whole.iter().chain(&finished).cloned().collect();
+                snapshot_with(events, |state| state.turn = (!ended).then_some(turn))
+            };
+            transcript.apply(again());
+            assert_eq!(open_thoughts(&transcript), [""; 0], "ended: {ended}");
+            open_thought(&mut transcript, "late");
+            transcript.apply(again());
+            assert_eq!(open_thoughts(&transcript), ["late"], "ended: {ended}");
+        }
+    }
+
+    /// Why: a loaded history has no turns, so its thoughts are numbered from its first event. That holds for as long as
+    /// the history starts at the same place, and a choice then has to survive a reattach like any other. Where it
+    /// doesn't, or may be another conversation, the choice would open another thought (R-W4Y0S).
+    ///
+    /// Spec: the choice stays when the same run's whole history comes again. It goes if either snapshot leaves out
+    /// earlier output, if the second one shows another run or neither can say which it is, and if the agent was still
+    /// starting when the user made it. Whether the agent is starting afterwards makes no difference. The outer row that
+    /// the thought is in stays open or closes with it. After a `/clear`, which the run outlives, the first thought of the
+    /// new conversation is closed.
+    #[test]
+    fn a_choice_in_a_loaded_history_stays_only_while_its_beginning_does() {
+        type Change = fn(&mut DirectAgentSnapshot);
+        let whole = [
+            thought("first"),
+            between(),
+            thought("second"),
+            between(),
+            thought("third"),
+        ];
+        let same: Change = |_| {};
+        let cut: Change = |state| {
+            state.transcript.drain(..2);
+            state.earlier_omitted = true;
+        };
+        let cut_further: Change = |state| {
+            state.transcript.drain(..4);
+            state.earlier_omitted = true;
+        };
+        let other_run: Change = |state| state.run = FailedRun::Id([8; 16]);
+        let unknown_run: Change = |state| state.run = FailedRun::Unknown;
+        let starting: Change = |state| state.phase = DirectAgentPhase::Starting;
+        for (name, before, after, stays) in [
+            ("same", same, same, true),
+            ("cut after", same, cut, false),
+            ("cut before", cut, same, false),
+            ("cut both times", cut, cut, false),
+            ("cut at another place", cut, cut_further, false),
+            ("another run", same, other_run, false),
+            ("unknown runs", unknown_run, unknown_run, false),
+            ("starting before", starting, same, false),
+            ("starting after", same, starting, true),
+        ] {
+            let mut transcript = Transcript::default();
+            transcript.apply(snapshot_with(whole.to_vec(), before));
+            open_thought(&mut transcript, "second");
+            assert!(!shows(&transcript, "second"), "the premise: {name}");
+            let outer: Vec<_> = transcript
+                .rows()
+                .into_iter()
+                .filter_map(|row| row.drawer)
+                .collect();
+            for head in outer {
+                assert!(matches!(head.key, FoldKey::WorkGroup(_)), "{name}");
+                transcript.toggle(&head.key, head.open);
+            }
+            assert!(shows(&transcript, "second"), "the premise: {name}");
+            transcript.apply(snapshot_with(whole.to_vec(), after));
+            let open: &[&str] = if stays { &["second"] } else { &[] };
+            assert_eq!(open_thoughts(&transcript), open, "{name}");
+            assert_eq!(shows(&transcript, "second"), stays, "{name}");
+        }
+
+        let mut transcript = Transcript::default();
+        transcript.apply(snapshot(whole.to_vec()));
+        open_thought(&mut transcript, "first");
+        transcript.apply(snapshot(Vec::new()));
+        transcript.apply(thought("after the clear"));
+        assert_eq!(open_thoughts(&transcript), [""; 0]);
+    }
+
+    /// Why: the model's own trim also takes away the start of a long turn, but not the count of its thoughts, so nothing
+    /// is numbered anew and the user's choice has to stay (R-W4Y0S, R-9AFFA).
+    ///
+    /// Spec: with a turn's start and its first thought trimmed away here, but not by the supervisor, the turn's second
+    /// thought, which the user opened, is still open after a reattach.
+    #[test]
+    fn a_start_only_the_trim_dropped_keeps_the_choices() {
+        let turn = ActiveTurn {
+            turn: 7,
+            started_at_ms: 1_000,
+            uncertain: false,
+        };
+        let events = [
+            DirectAgentOutput::TurnStarted {
+                turn: 7,
+                started_at_ms: 1_000,
+            },
+            thought("first"),
+            prompt(&"x".repeat(MAX_ITEM_BYTES - 1_000)),
+            thought("second"),
+            prompt(&"x".repeat(2_000)),
+        ];
+        let again = || snapshot_with(events.to_vec(), |state| state.turn = Some(turn));
+        let mut transcript = Transcript::default();
+        transcript.apply(snapshot(Vec::new()));
+        for event in &events {
+            transcript.apply(event.clone());
+        }
+        assert!(
+            transcript.earlier_omitted()
+                && matches!(&transcript.items()[0], Item::Thought { text, .. } if text == "second"),
+            "the premise: the trim took the turn's start"
+        );
+        open_thought(&mut transcript, "second");
+        transcript.apply(again());
+        assert_eq!(open_thoughts(&transcript), ["second"]);
+        transcript.apply(again());
+        assert_eq!(open_thoughts(&transcript), ["second"], "and again");
     }
 
     /// Why: a run that failed or lost its session takes no more prompts, and what the supervisor held is dropped

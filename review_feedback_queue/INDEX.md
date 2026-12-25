@@ -2435,10 +2435,6 @@ consequences.
   `a_recording_beside_reply_ages_shares_the_one_second_clock` (`direct_agent/tests.rs:30114`) counts only the view's
   clock handles, not a second one held by the recording.
 
-- [`thought-fold-moves-after-reattach.md`](thought-fold-moves-after-reattach.md) — Thoughts are keyed by turn and
-  ordinal (`direct_agent/transcript.rs:1055`), so refused input that split a thought, or a snapshot cut inside a turn,
-  moves an opened thought's fold to another thought (`R-W4Y0S`).
-
 - [`overtaken-prompt-shows-turn-complete.md`](overtaken-prompt-shows-turn-complete.md) — A mid-turn prompt ends the open
   turn as finished (`acp.rs:3315`), so a prompt overtaken before the agent reacted shows `Turn complete · 0s`
   (`direct_agent/transcript.rs:1955`) though work on it goes on.
