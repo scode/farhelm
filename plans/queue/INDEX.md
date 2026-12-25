@@ -7,7 +7,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [held] `accept-six-edge-cases.md` — Record four accepted edge cases in the rules, with no change in behavior.
 - [complete] `replaced-key-keeps-sandboxes.md` — Keep track of every cloud sandbox through API key changes and failed checks, and correct advice that can't work. (after `deletes-spare-what-you-use.md`, `sandbox-setup-recovers.md`)
 - [complete] `host-commands-do-not-wait.md` — Keep one slow host, browser, upload or oversized request from holding up or breaking other actions.
-- [landing f8d8d8] `host-settings-keep-edits.md` — Keep Host settings open until changes are saved, and make messages about hosts and their sessions true and useful.
 - [complete] `app-starts-and-explains.md` — Open the Mac app in cases where it refuses today, and make its startup and crash messages say what happened. (after `config-transfer-is-safe.md`)
 - [complete] `app-updates-keep-choices.md` — Stop a background update when automatic updates are turned off, and make update checks say what happened, also to screen readers.
 - [in-flight 801cf8] `launcher-lists-stay-steady.md` — Keep clicks, Enter and highlights in the launcher's side column and the switcher on the row you chose, and explain refused rows. (after `launch-answers-tell-the-truth.md`)
