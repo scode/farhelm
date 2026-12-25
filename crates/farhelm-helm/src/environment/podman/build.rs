@@ -1107,7 +1107,12 @@ impl Podman {
         Ok(())
     }
 
-    /// Pull only a missing selected base, then reject installation checkpoints.
+    /// Pull only a missing selected base, then reject anything Farhelm built.
+    ///
+    /// Farhelm removes its own images once nothing uses them, so a recipe
+    /// based on one would later fail to build. Podman copies labels into
+    /// images built on top, so a user's image built from a Farhelm one is
+    /// refused too: the label cannot tell the two apart.
     /// This reference is never entered in the helm-owned image cleanup list.
     async fn pull_base(&self, place: PlaceTarget<'_>, reference: &str) -> anyhow::Result<()> {
         if !self.exists(place, "image", reference).await? {
@@ -1125,8 +1130,12 @@ impl Podman {
         }
         let info = self.inspect_image(place, reference).await?;
         anyhow::ensure!(
-            info.label("farhelm.artifact") != Some("prepared"),
-            "a Farhelm installation checkpoint cannot be a recipe base; choose its original base instead"
+            // Podman renders a missing label as an empty value.
+            info.label("farhelm.artifact")
+                .unwrap_or_default()
+                .is_empty(),
+            "this image was built by Farhelm, or from an image Farhelm built, and cannot be a recipe base; \
+             choose its original base instead"
         );
         Ok(())
     }

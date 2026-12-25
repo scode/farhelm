@@ -1711,32 +1711,6 @@
   show the link clearly. About 180 lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/ssh-sign-in-completes.md`
 
-## container-start-failure-reason-discarded.md
-
-- Outcome: `fix code`
-- Assessment: You launch a session in a new container, and the container tool creates it but can't start it. Farhelm
-  says the container is 'created' and to use Resume, but it has already removed that container. The tool's actual reason
-  is thrown away, so you can't tell what to fix, and every try ends the same way. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. create() keeps the run's result, then the arm
-  `(Err(_), Some(info)) => info` drops the error whenever the container exists
-  (crates/farhelm-helm/src/environment/podman.rs:1557). The next check fails with "the container is {}; use Resume if it
-  was stopped or paused" (podman.rs:1592-1596). The launch's failure branch then removes the fresh environment
-  (crates/farhelm-helm/src/provisioning/tensorlake_add.rs:1320-1340). The two neighbouring arms keep the reason. The run
-  error already carries Podman's words (podman.rs:676-683). The repository's own test model produces this case
-  (podman/failure_tests.rs:631-655), but its launch test checks only for 'Not launched.'. Not verified: That Podman
-  leaves the container behind after a failed detached start. It is known upstream behavior and the test model assumes
-  it, but it was not run here. Bucket: `high`. `other` fits at least as well: it is a lost diagnostic on a failed
-  launch. `high` rests on affected hosts failing every launch without a cause.
-- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
-  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
-  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
-  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
-  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
-  versus extreme complexity tradeoff."
-- Completion criteria: Keep the run's error and show it when the container is not running, in place of the Resume
-  advice. Assert the injected reason in the existing launch-failure test. About 35 lines, tests included.
-- Execution: planned in `plans/queue/containers-leave-nothing-behind.md`
-
 ## stuck-image-tag-blocks-image-cleanup.md
 
 - Outcome: `fix code`
@@ -11154,28 +11128,6 @@
   About 10 lines, tests included.
 - Execution: planned in `plans/queue/tests-helm-store.md`
 
-## recipe-accepts-farhelm-software-image-base.md
-
-- Outcome: `fix spec+code`
-- Assessment: You can type one of Farhelm's internal container images as a recipe's base and it is accepted. Farhelm may
-  later clean that image up, and the recipe's next build then fails. Only one of its three kinds of internal image is
-  refused. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  crates/farhelm-helm/src/environment/podman/build.rs:1103-1133 (pull_base) refuses only images labelled `prepared`; the
-  others are `managed-base` (:130) and `software` (:315). Rebuild (:555-557) and cleanup (:960-1023) retire them after
-  checking only labels and containers. The test at podman/tests.rs:945-953 covers only `prepared`. R-APDPJ refuses 'a
-  checkpoint image Farhelm manages', a term it does not define; the sandbox rule R-9ANMT refuses any snapshot Farhelm
-  built. Not verified: Whether Podman would refuse to remove such an image while another image is built on it was not
-  run. Bucket: `other`. Fits `other`.
-- Decision: One question settled 26 findings: "Should adding, updating, removing and resuming a host work from the
-  host's real state, and never leave you stuck?" The maintainer chose "Fix all, and let a container host's address
-  change" on 2026-12-24: Includes a clearly worded “Forget this host” for a machine that is gone, which also drops
-  Farhelm's record of the containers and images there. If the machine only got a new address, you can enter it, and
-  Farhelm accepts it once it has confirmed the same machine and account. Nobody has worked out the size of that last
-  part. For this finding that means `fix spec+code`. Rules to change: R-APDPJ.
-- Completion criteria: Refuse any base carrying Farhelm's artifact label and say so in R-APDPJ. Alternative: define the
-  term as prepared images only. About 20 lines, tests included. The rule states the behavior.
-- Execution: planned in `plans/queue/containers-leave-nothing-behind.md`
-
 ## container-recipe-ready-after-edit.md
 
 - Outcome: `fix spec+code`
@@ -11197,26 +11149,6 @@
 - Completion criteria: Compare each host image's recorded base and packages with the recipe, send that as a typed fact,
   and show 'changed since this image was built; rebuild to apply' on the host line and in the launcher. Alternative:
   state in the spec that containers give no warning. About 110 lines, tests included. The rule states the behavior.
-- Execution: planned in `plans/queue/containers-leave-nothing-behind.md`
-
-## unreachable-host-hides-all-leftover-containers.md
-
-- Outcome: `fix code`
-- Assessment: If one of your container hosts is offline, opening the leftover containers list shows only an error, even
-  for hosts that answered. The error does not say which host failed, so you cannot tell what to fix, and it lasts as
-  long as that host is gone. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  crates/farhelm-helm/src/environment/podman.rs: leftovers (:1051-1121) asks every referenced place and joins with
-  try_join_all, so one failure fails the read; listing (about :1160-1190) returns 502 'could not list this helm's
-  container leftovers: ...' with no host name; podman_probe.rs:70-84 says only 'this container host'. Correction: since
-  #4563 a failed Refresh keeps earlier rows beside the error, so only a fresh opening shows nothing but the error.
-  Bucket: `other`. Fits `other`.
-- Decision: One question settled 29 findings: "Should one slow, failed or oversized thing be kept from breaking or
-  blocking everything around it?" The maintainer chose "Fix all" on 2026-12-24: Farhelm retries a failed check before
-  giving up, does slow work without holding up other actions, and refuses an oversized request instead of dropping the
-  connection. Whatever it does to be faster falls back to the slower way when it fails. For this finding that means
-  `fix code`.
-- Completion criteria: Name the failing host in the error. Alternative (about 100+ lines, reverses the ruling): return
-  results per host. About 25 lines, tests included.
 - Execution: planned in `plans/queue/containers-leave-nothing-behind.md`
 
 ## container-second-create-test-cannot-fail.md
