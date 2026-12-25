@@ -11,7 +11,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [landing 812723] `checkout-spares-never-block.md` — Keep ready checkouts from failing launches, go on preparing them after a failed cleanup, and keep sessions that ran.
 - [complete] `ssh-sign-in-completes.md` — Show Tailscale's browser-check link during SSH sign-in, and fix jump hosts, late answers and setup on the wrong machine.
 - [complete] `host-uninstall-is-complete.md` — Make uninstall report truthfully, name what it leaves, stop only the right service and close tunnels.
-- [in-flight 4936ad] `hosts-reconnect-with-reasons.md` — Reconnect sooner and with the reason, and never update by itself a host that another Farhelm manages. (after `host-updates-land-safely.md`)
+- [complete] `hosts-reconnect-with-reasons.md` — Reconnect sooner and with the reason, and never update by itself a host that another Farhelm manages. (after `host-updates-land-safely.md`)
 - [in-flight 0df157] `host-commands-do-not-wait.md` — Keep one slow host, browser, upload or oversized request from holding up or breaking other actions.
 - [complete] `host-settings-keep-edits.md` — Keep Host settings open until changes are saved, and make messages about hosts and their sessions true and useful.
 - [in-flight b302b3] `app-starts-and-explains.md` — Open the Mac app in cases where it refuses today, and make its startup and crash messages say what happened. (after `config-transfer-is-safe.md`)
