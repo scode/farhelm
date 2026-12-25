@@ -76,8 +76,8 @@ fn plan_reply() -> Value {
 }
 
 /// The helm's words refusing an Update of a host on a newer build.
-const NEWER: &str = "the host runs farhelm 9.0.0, which is newer than this helm's 0.16.0; Update never installs an \
-                     older version over a newer one, so update this helm instead";
+const NEWER: &str = "This host runs Farhelm 9.0.0, which is newer than this helm's 0.16.0. Update never installs an \
+                     older version over a newer one, so update this helm instead.";
 
 /// The helm's refusal of a plan it no longer holds.
 const USED: &str = "the provisioning plan is unknown or has already been used; probe again";

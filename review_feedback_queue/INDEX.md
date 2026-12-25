@@ -738,10 +738,6 @@ consequences.
   the recorded identity when no supervisor answers (`provisioning/service.rs:2091`, `3522`), so it can install Farhelm
   on another machine now behind the destination before failing with the identity message.
 
-- [`update-downgrades-stopped-host.md`](update-downgrades-stopped-host.md) — With no supervisor answering, Update and
-  Update all (`provisioning/service.rs:2091`) skip the version, schema, upgrade-floor and owner checks, so an older
-  build can replace a newer one that then cannot open its database (`R-V0PFN`).
-
 - [`slow-host-check-stalls-other-actions.md`](slow-host-check-stalls-other-actions.md) — Host checks and the Settings
   container and Tensorlake requests use the ordered lane (`operations.rs:262`), so one slow host stalls launch, restart,
   rename, tabs and saves everywhere for up to 20 s each, adding up in Update all (`R-AHFM9`).

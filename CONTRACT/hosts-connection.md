@@ -107,7 +107,7 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
 - R-T95MM: Take over is an explicit user action that moves the host and its sessions to this Farhelm and ends the
   previous helm's connection.
 - R-QPEP8: A listed host owned by another helm shows Take over in Hosts and refuses Setup, Update and uninstall until it
-  is taken over.
+  is taken over (Setup and Update can't tell on a silent host whose other owner this helm doesn't know: see detail).
 - R-D625E: An agent's request to add a host cannot take it over; when the supervisor reports an install identity, the
   refusal directs the user to Add host.
 - R-X43PM: Adding a host owned by another helm whose supervisor reports no install identity is refused, for users and
@@ -537,6 +537,9 @@ test:crates/farhelm-helm/src/provisioning.rs::takeover_discovery_waits_for_one_u
 test:crates/gui/farhelm-gui/src/hosts/add/tests.rs::a_discovered_owner_requires_takeover_confirmation
 
 ### R-QPEP8: A host owned elsewhere
+
+When nothing answers on the host and this helm doesn't already know about the other owner, for example after a restart,
+Setup and Update can't tell and go ahead. For Update this is an accepted gap (R-V0PFN).
 
 enforced_by: test:crates/farhelm-helm/src/provisioning.rs::an_owned_elsewhere_host_refuses_setup_update_and_uninstall
 

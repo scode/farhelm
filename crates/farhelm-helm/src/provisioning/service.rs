@@ -593,10 +593,11 @@ fn owner_refusal(owner: &farhelm_proto::HelmOwnerRefusal) -> String {
     )
 }
 
-/// Why Update must not run against a host whose supervisor reports
-/// `host_build`, or `None` when it may.
+/// Why Update must not run against a host where a newer build was `found`, or
+/// `None` when it may: `host_build` is what its supervisor reports, or what
+/// its installed program does when nothing answers.
 ///
-/// Update installs this helm's own build, so on a host already running a
+/// Update installs this helm's own build, so on a host that has a
 /// newer one it is a downgrade (R-V0PFN: Update never downgrades a host).
 /// That is not merely a step back: an older supervisor refuses a database
 /// written with a newer schema, its unit restarts on the failure, and the
@@ -605,14 +606,28 @@ fn owner_refusal(owner: &farhelm_proto::HelmOwnerRefusal) -> String {
 /// unknown, and Update stays allowed, as the host list's version advisories
 /// treat an unknown order.
 /// `helm_build` is this helm's own build ([`ProvisioningService::helm_build`]).
-fn downgrade_refusal(host_build: &str, helm_build: &str) -> Option<String> {
+fn downgrade_refusal(found: FoundBuild, host_build: &str, helm_build: &str) -> Option<String> {
     crate::hosts::build_is_newer(host_build, helm_build).then(|| {
+        let found = match found {
+            FoundBuild::Running => format!("This host runs Farhelm {host_build}"),
+            FoundBuild::Installed => format!(
+                "No supervisor is answering on this host, but Farhelm {} is installed there",
+                peer_text(host_build)
+            ),
+        };
         format!(
-            "the host runs farhelm {host_build}, which is newer than this helm's {helm_build}; \
-             Update never installs an older version over a newer one, so update this helm \
-             instead"
+            "{found}, which is newer than this helm's {helm_build}. Update never installs an \
+             older version over a newer one, so update this helm instead."
         )
     })
+}
+
+/// Where [`downgrade_refusal`]'s host build comes from, since a stopped host
+/// must not be described as running one.
+#[derive(Clone, Copy)]
+enum FoundBuild {
+    Running,
+    Installed,
 }
 
 /// Why Update must not run against a host whose supervisor reports
@@ -2017,6 +2032,7 @@ impl ProvisioningService {
             .map_err(anyhow::Error::new)?;
         let mut effective_row = row.clone();
         let mut expected_identity = row.host_identity.clone();
+        let silent = matches!(observation, ProbeObservation::Absent);
         let target = match observation {
             ProbeObservation::Supervisor {
                 build_version,
@@ -2025,16 +2041,17 @@ impl ProvisioningService {
                 dial_state_dir,
                 database_schema,
             } => {
-                if let Some(refusal) = downgrade_refusal(&build_version, &self.helm_build())
-                    .or_else(|| schema_refusal(database_schema))
-                    .or_else(|| {
-                        upgrade_floor_refusal(
-                            &build_version,
-                            self.upgrade_floor,
-                            &dial_farhelm,
-                            dial_state_dir.as_deref(),
-                        )
-                    })
+                if let Some(refusal) =
+                    downgrade_refusal(FoundBuild::Running, &build_version, &self.helm_build())
+                        .or_else(|| schema_refusal(database_schema))
+                        .or_else(|| {
+                            upgrade_floor_refusal(
+                                &build_version,
+                                self.upgrade_floor,
+                                &dial_farhelm,
+                                dial_state_dir.as_deref(),
+                            )
+                        })
                 {
                     return Err(anyhow::Error::new(ProvisioningRequestError::Refused(
                         refusal,
@@ -2079,16 +2096,17 @@ impl ProvisioningService {
                 dial_state_dir,
                 database_schema,
             } => {
-                if let Some(refusal) = downgrade_refusal(&peer_build, &self.helm_build())
-                    .or_else(|| schema_refusal(database_schema))
-                    .or_else(|| {
-                        upgrade_floor_refusal(
-                            &peer_build,
-                            self.upgrade_floor,
-                            &dial_farhelm,
-                            dial_state_dir.as_deref(),
-                        )
-                    })
+                if let Some(refusal) =
+                    downgrade_refusal(FoundBuild::Running, &peer_build, &self.helm_build())
+                        .or_else(|| schema_refusal(database_schema))
+                        .or_else(|| {
+                            upgrade_floor_refusal(
+                                &peer_build,
+                                self.upgrade_floor,
+                                &dial_farhelm,
+                                dial_state_dir.as_deref(),
+                            )
+                        })
                 {
                     return Err(anyhow::Error::new(ProvisioningRequestError::Refused(
                         refusal,
@@ -2130,6 +2148,15 @@ impl ProvisioningService {
             &reach,
             &probe_id,
         )?;
+        if silent
+            && let Some(refusal) = self
+                .silent_downgrade_refusal(&target, &plan.farhelm_path)
+                .await?
+        {
+            return Err(anyhow::Error::new(ProvisioningRequestError::Refused(
+                refusal,
+            )));
+        }
         let confirmation = plan.confirmation();
         // Confirmation compares the row the user actually planned from.
         // Any resolved dial coordinates are committed only after that check.
@@ -3460,17 +3487,20 @@ impl ProvisioningService {
                         // Rechecked here: the host may have been updated
                         // by other means between planning and this
                         // confirmation.
-                        if let Some(refusal) = downgrade_refusal(&build_version, &self.helm_build())
-                            .or_else(|| schema_refusal(database_schema))
-                            .or_else(|| {
-                                upgrade_floor_refusal(
-                                    &build_version,
-                                    self.upgrade_floor,
-                                    &dial_farhelm,
-                                    dial_state_dir.as_deref(),
-                                )
-                            })
-                        {
+                        if let Some(refusal) = downgrade_refusal(
+                            FoundBuild::Running,
+                            &build_version,
+                            &self.helm_build(),
+                        )
+                        .or_else(|| schema_refusal(database_schema))
+                        .or_else(|| {
+                            upgrade_floor_refusal(
+                                &build_version,
+                                self.upgrade_floor,
+                                &dial_farhelm,
+                                dial_state_dir.as_deref(),
+                            )
+                        }) {
                             // This is the helm's own refusal and a complete
                             // sentence, so it needs no second half (see
                             // `BackendFailure::own` for a reason that does).
@@ -3521,16 +3551,17 @@ impl ProvisioningService {
                         dial_state_dir,
                         database_schema,
                     } => {
-                        if let Some(refusal) = downgrade_refusal(&peer_build, &self.helm_build())
-                            .or_else(|| schema_refusal(database_schema))
-                            .or_else(|| {
-                                upgrade_floor_refusal(
-                                    &peer_build,
-                                    self.upgrade_floor,
-                                    &dial_farhelm,
-                                    dial_state_dir.as_deref(),
-                                )
-                            })
+                        if let Some(refusal) =
+                            downgrade_refusal(FoundBuild::Running, &peer_build, &self.helm_build())
+                                .or_else(|| schema_refusal(database_schema))
+                                .or_else(|| {
+                                    upgrade_floor_refusal(
+                                        &peer_build,
+                                        self.upgrade_floor,
+                                        &dial_farhelm,
+                                        dial_state_dir.as_deref(),
+                                    )
+                                })
                         {
                             // Keep the helm's refusal out of the host-stderr
                             // slot, which would misattribute and quote it.
@@ -3570,6 +3601,12 @@ impl ProvisioningService {
                                 }
                                 ReachOutcome::Supported(_) => {}
                             }
+                        }
+                        if let Some(refusal) = self
+                            .silent_downgrade_refusal(target, &pending.plan.farhelm_path)
+                            .await?
+                        {
+                            return Err(BackendFailure::new(refusal, ""));
                         }
                         (Some(&pending.plan), None)
                     }
@@ -3731,6 +3768,33 @@ impl ProvisioningService {
             | HostState::Retired { .. }
             | HostState::Deleting { .. } => None,
         }
+    }
+
+    /// [`downgrade_refusal`] for a host where nothing answers, from what its
+    /// installed program says. Update is also how a stopped host is started
+    /// again, so without this it quietly put an older version there.
+    ///
+    /// An entry with no recorded program is looked up by name, on the host's
+    /// PATH first, so that lookup can find another program than the one at
+    /// `destination`, which Update writes over. Both are asked then.
+    async fn silent_downgrade_refusal(
+        &self,
+        target: &ProbeTarget,
+        destination: &Path,
+    ) -> Result<Option<String>, BackendFailure> {
+        let destination = (destination != target.probe_farhelm).then(|| ProbeTarget {
+            probe_farhelm: destination.to_owned(),
+            ..target.clone()
+        });
+        for target in std::iter::once(target).chain(&destination) {
+            let installed = self.backend.installed_version(target).await?;
+            if let Some(refusal) = installed.and_then(|installed| {
+                downgrade_refusal(FoundBuild::Installed, &installed, &self.helm_build())
+            }) {
+                return Ok(Some(refusal));
+            }
+        }
+        Ok(None)
     }
 
     /// The listed name of the other entry `state` points at when it is a

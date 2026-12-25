@@ -1,5 +1,7 @@
-//! Process-level proof for `farhelm internal build-info`
-//! (`.github/workflows/sign-sums.yml` runs it on the published binary).
+//! Process-level proof for the outputs other programs read from the built
+//! binary: `farhelm internal build-info`
+//! (`.github/workflows/sign-sums.yml` runs it on the published binary) and
+//! `farhelm --version`, which helms read from their hosts.
 //!
 //! The marked answer's spelling is unit-tested in `main.rs`. What only a child
 //! process shows is the wiring: that the built binary reports the mark its
@@ -38,5 +40,26 @@ fn build_info_reports_an_unmarked_test_build() {
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         format!("version={}\nrelease-build=no\n", env!("CARGO_PKG_VERSION"))
+    );
+}
+
+/// `farhelm --version` prints exactly `farhelm <version>`, with the version a
+/// supervisor reports when it connects (R-1ABB0).
+///
+/// Why: a helm asks a stopped host's program this way before it updates the
+/// host, and goes ahead when it can't read the answer. A changed format would
+/// quietly turn off the refusal to downgrade in every helm already released.
+#[farhelm_testtrace::test]
+fn version_output_is_what_released_helms_read() {
+    let output = Command::new(env!("CARGO_BIN_EXE_farhelm"))
+        .arg("--version")
+        .stdin(Stdio::null())
+        .output()
+        .expect("run the farhelm version child");
+
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!("farhelm {}\n", farhelm_proto::BUILD_VERSION)
     );
 }

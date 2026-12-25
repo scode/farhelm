@@ -603,6 +603,22 @@ pub(crate) trait ProvisioningBackend: Send + Sync {
     }
 
     async fn probe(&self, target: &ProbeTarget) -> Result<ProbeObservation, BackendFailure>;
+
+    /// Ask the `farhelm` program installed on the host for its version, for a
+    /// host where [`Self::probe`] found nothing answering (R-V0PFN).
+    ///
+    /// `None` when there is no program, or it doesn't answer as R-1ABB0
+    /// says. Update goes ahead on such a host (R-V0PFN), so that must not read
+    /// as a failure. A connection that failed, or a program that didn't answer
+    /// in time, is an error: neither says which version is installed. The
+    /// default suits backends with no installed program to ask.
+    async fn installed_version(
+        &self,
+        _target: &ProbeTarget,
+    ) -> Result<Option<String>, BackendFailure> {
+        Ok(None)
+    }
+
     async fn inspect(&self, target: &ProbeTarget) -> Result<ReachOutcome, BackendFailure>;
     async fn ensure_directories(
         &self,
@@ -1301,12 +1317,7 @@ impl SystemBackend {
         if output.code == Some(0) {
             Ok(output)
         } else {
-            // How the command ended is this helm's own finding, so it goes
-            // beside the context and only the host's text is quoted.
-            Err(BackendFailure::new(
-                format!("{context} ({})", output.failure_status()),
-                output.stderr,
-            ))
+            Err(output.into_failure(context))
         }
     }
 
@@ -1911,10 +1922,10 @@ impl SystemBackend {
         }
     }
 
-    /// The remote shell script an ssh probe runs: find the farhelm binary and
-    /// exec its stdio proxy, or exit with the positive-absence status.
+    /// Shell that sets `$resolved` to the host's farhelm program, or to
+    /// nothing when it has none.
     ///
-    /// `farhelm` and `state` are already shell-quoted. A bare `farhelm` is
+    /// `farhelm` is already shell-quoted. A bare `farhelm` is
     /// looked up on the remote PATH and then in Farhelm's two standard install
     /// locations, because a non-interactive ssh command does not read the
     /// login profile that usually puts `~/.local/bin` on PATH: the private
@@ -1922,6 +1933,21 @@ impl SystemBackend {
     /// `~/.local/bin`. Missing the latter reported a host that runs Farhelm
     /// from the standard installer as empty, and offered to install a second
     /// copy over it.
+    fn resolve_farhelm_sh(farhelm: &str) -> String {
+        format!(
+            "resolved=''; \
+             if command -v {farhelm} >/dev/null 2>&1; then resolved=$(command -v {farhelm}); \
+             elif [ {farhelm} = farhelm ] && [ -x \"$HOME/.local/lib/farhelm/farhelm\" ]; \
+             then resolved=\"$HOME/.local/lib/farhelm/farhelm\"; \
+             elif [ {farhelm} = farhelm ] && [ -x \"$HOME/.local/bin/farhelm\" ]; \
+             then resolved=\"$HOME/.local/bin/farhelm\"; fi; "
+        )
+    }
+
+    /// The remote shell script an ssh probe runs: find the farhelm binary
+    /// ([`Self::resolve_farhelm_sh`]) and exec its stdio proxy, or exit with
+    /// the positive-absence status. `farhelm` and `state` are already
+    /// shell-quoted.
     ///
     /// Environment helpers must expire even during a short probe. Ordinary
     /// SSH probes never claim tunnel ports and must work with old helpers
@@ -1935,15 +1961,11 @@ impl SystemBackend {
             .map(|seconds| format!(" --stdin-idle-limit-secs {seconds}"))
             .unwrap_or_default();
         format!(
-            "printf '%s\\n' {marker} >&2; resolved=''; \
-             if command -v {farhelm} >/dev/null 2>&1; then resolved=$(command -v {farhelm}); \
-             elif [ {farhelm} = farhelm ] && [ -x \"$HOME/.local/lib/farhelm/farhelm\" ]; \
-             then resolved=\"$HOME/.local/lib/farhelm/farhelm\"; \
-             elif [ {farhelm} = farhelm ] && [ -x \"$HOME/.local/bin/farhelm\" ]; \
-             then resolved=\"$HOME/.local/bin/farhelm\"; fi; \
+            "printf '%s\\n' {marker} >&2; {resolve}\
              if [ -n \"$resolved\" ]; then printf '%s%s\\n' {resolved_prefix} \"$resolved\" >&2; \
              exec \"$resolved\" internal stdio{state_arg}{idle_arg}; fi; exit {POSITIVE_ABSENCE_EXIT}",
             marker = crate::ssh::shell_quote(REMOTE_PROBE_MARKER),
+            resolve = Self::resolve_farhelm_sh(farhelm),
             resolved_prefix = crate::ssh::shell_quote(REMOTE_RESOLVED_PREFIX),
         )
     }
@@ -2040,6 +2062,16 @@ pub(crate) struct CommandResult {
 }
 
 impl CommandResult {
+    /// This unsuccessful result as the failure of `context`, quoting what the
+    /// host printed when it printed anything. How the command ended is this
+    /// helm's own finding, so it goes beside the context, outside the quote.
+    fn into_failure(self, context: &str) -> BackendFailure {
+        BackendFailure::new(
+            format!("{context} ({})", self.failure_status()),
+            self.stderr,
+        )
+    }
+
     /// Describe every unsuccessful termination without relying on the host
     /// command to have written a diagnostic of its own.
     pub(crate) fn failure_status(&self) -> String {
@@ -2087,6 +2119,19 @@ impl CommandResult {
         self.signal = None;
         Ok(self)
     }
+}
+
+/// The version in what `farhelm --version` prints (R-1ABB0), or `None` for
+/// anything that isn't exactly that with a version that can be compared. The
+/// host is untrusted, so what comes back is at least a version by its syntax.
+fn parse_version_output(stdout: &[u8]) -> Option<String> {
+    let version = std::str::from_utf8(stdout)
+        .ok()?
+        .trim_end()
+        .strip_prefix("farhelm ")?;
+    semver::Version::parse(version)
+        .is_ok()
+        .then(|| version.to_string())
 }
 
 /// SSH reserves 255 for failures of its own, including when it carries a
@@ -3243,6 +3288,30 @@ impl ProvisioningBackend for SystemBackend {
                 let stderr = stop_probe(&mut child, stderr_task).await;
                 Err(BackendFailure::new(message, stderr.diagnostic()))
             }
+        }
+    }
+
+    async fn installed_version(
+        &self,
+        target: &ProbeTarget,
+    ) -> Result<Option<String>, BackendFailure> {
+        // The program's own status is folded into 1, so that a 255 can only be SSH's. Its output is cut on the host: a
+        // program that prints a lot is one more that can't be read, not a command that failed over its output limit.
+        let script = format!(
+            "{}[ -n \"$resolved\" ] || exit 1; \
+             version=$(\"$resolved\" --version 2>/dev/null) || exit 1; printf '%.300s' \"$version\"",
+            Self::resolve_farhelm_sh(&shell_path(&target.probe_farhelm)?),
+        );
+        let output = self
+            .run_shell(&target.transport, &script, COMMAND_TIMEOUT)
+            .await?;
+        match output.code {
+            Some(0) => Ok(parse_version_output(&output.stdout)),
+            None | Some(255) => {
+                Err(output
+                    .into_failure("Couldn't check the installed Farhelm version on this host"))
+            }
+            Some(_) => Ok(None),
         }
     }
 
@@ -4685,6 +4754,104 @@ mod tests {
         let probe = SystemBackend::probe_script("farhelm", None, &route);
         assert!(probe.contains("exec \"$resolved\" internal stdio;"));
         assert!(!probe.contains("--stdin-idle-limit-secs"));
+    }
+
+    /// The version a host's installed program reports, asked with the real
+    /// script. Anything that can't be read as a version is `None`, which lets
+    /// Update go ahead (R-V0PFN).
+    #[farhelm_testtrace::test]
+    async fn installed_version_reads_the_real_program() {
+        let control = control_root();
+        let mut backend = SystemBackend::new(control.path().to_owned());
+        backend.launcher = Arc::new(LyingSsh { omit_record: false });
+        let program = control.path().join("farhelm");
+        let ask = async || {
+            backend
+                .installed_version(&ProbeTarget {
+                    transport: ProvisioningTarget::ssh("fixture.example"),
+                    probe_farhelm: program.clone(),
+                    probe_state_dir: None,
+                })
+                .await
+                .unwrap()
+        };
+        assert_eq!(ask().await, None, "no program");
+        for (body, expected) in [
+            (
+                "[ \"$*\" = --version ] && echo 'farhelm 1.2.3-rc.1'",
+                Some("1.2.3-rc.1"),
+            ),
+            ("echo 'farhelm 1.2.3'; exit 3", None),
+            ("exit 255", None),
+            ("echo 'farhelm 1.2.3 and more'", None),
+            ("echo 'farhelm soon'", None),
+            ("echo 'other 1.2.3'", None),
+            ("echo warning; echo 'farhelm 1.2.3'", None),
+            ("head -c 200000 /dev/zero | tr '\\0' x", None),
+        ] {
+            // Written by a child: a file this process holds open for writing can be inherited by a child that another
+            // test spawns at that moment, and running it then fails with "Text file busy".
+            let written = std::process::Command::new("sh")
+                .args([
+                    "-c",
+                    "printf '#!/bin/sh\\n%s\\n' \"$2\" >\"$1\" && chmod 755 \"$1\"",
+                ])
+                .arg("sh")
+                .arg(&program)
+                .arg(body)
+                .status()
+                .unwrap();
+            assert!(written.success(), "premise: the program is installed");
+            assert_eq!(ask().await.as_deref(), expected, "{body}");
+        }
+    }
+
+    /// A connection that fails while the host is asked is an error, never "no
+    /// version", which would let Update go ahead unchecked.
+    ///
+    /// Specified: SSH's own exit status 255 and a client ended by a signal
+    /// both fail, the signal also when the host had already reported a
+    /// successful command.
+    #[farhelm_testtrace::test]
+    async fn installed_version_fails_with_the_connection() {
+        /// Runs this shell text instead of ssh, with the tagged command in
+        /// `$1`. Spawned directly, because the shared-connection stand-in
+        /// reports a killed remote session as 255 and never dies itself.
+        struct FailingSsh(&'static str);
+        impl CommandLauncher for FailingSsh {
+            fn spawn(
+                &self,
+                command: &mut tokio::process::Command,
+            ) -> std::io::Result<tokio::process::Child> {
+                let tagged = crate::provisioning::ssh_stand_in::replacement_script(command, "true");
+                tokio::process::Command::new("sh")
+                    .args(["-c", self.0, "ssh", &tagged])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .kill_on_drop(true)
+                    .spawn()
+            }
+        }
+        let control = control_root();
+        let mut backend = SystemBackend::new(control.path().to_owned());
+        for (client, expected) in [
+            ("echo 'connection closed' >&2; exit 255", "exit status 255"),
+            ("kill -KILL $$", "terminated by signal 9"),
+            ("sh -c \"$1\"; kill -KILL $$", "terminated by signal 9"),
+        ] {
+            backend.launcher = Arc::new(FailingSsh(client));
+            let failure = backend
+                .installed_version(&ProbeTarget {
+                    transport: ProvisioningTarget::ssh("fixture.example"),
+                    probe_farhelm: "farhelm".into(),
+                    probe_state_dir: None,
+                })
+                .await
+                .unwrap_err()
+                .rendered();
+            assert!(failure.contains(expected), "{client}: {failure}");
+        }
     }
 
     /// Only what the host printed is introduced as its words. The same quoted
