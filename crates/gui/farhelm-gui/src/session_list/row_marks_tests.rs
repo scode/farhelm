@@ -773,10 +773,10 @@ fn status_line_evidence_escalates_the_shield_and_keeps_the_launch_described() {
 }
 
 /// The observation paragraph a directly integrated agent's description opens with once its protocol reported a switch
-/// to a mode without asking, or lost output left one the user asked for unanswered (R-2G0T3). Written out here rather
-/// than read from the description code, so a reworded or swapped paragraph (the status-line wording, which this agent
-/// has no status line for) fails the tests below.
-const PROTOCOL_OBSERVED: &str = "YOLO observed: the agent switched to a mode that can act without asking (or was asked to switch before some output was lost).";
+/// to a mode without asking, or Farhelm never received confirmation of one the user asked for (R-2G0T3, R-3CZP5).
+/// Written out here rather than read from the description code, so a reworded or swapped paragraph (the status-line
+/// wording, which this agent has no status line for) fails the tests below.
+const PROTOCOL_OBSERVED: &str = "YOLO observed: the agent switched to a mode where it can act without asking (or was asked to switch, and Farhelm never received confirmation).";
 
 /// R-X3YRS, R-XK5ZE, R-P951M: a directly integrated agent has no status line; "a switch to an unrestricted mode during
 /// the run latches the same evidence", which the supervisor publishes as the same `screen_yolo` flag. The desktop once

@@ -485,6 +485,7 @@ pub(crate) fn cut_to_fit(event: &DirectAgentOutput) -> bool {
         | DirectAgentOutput::Snapshot(_)
         | DirectAgentOutput::PhaseChanged { .. }
         | DirectAgentOutput::QueueUpdated { .. }
+        | DirectAgentOutput::PendingChanged { .. }
         | DirectAgentOutput::QuestionRequested(_)
         | DirectAgentOutput::QuestionResponseRefused { .. }
         | DirectAgentOutput::PromptRefused { .. } => false,
@@ -946,6 +947,7 @@ impl Transcript {
                 | DirectAgentOutput::PhaseChanged { .. }
                 | DirectAgentOutput::TurnUncertain { .. }
                 | DirectAgentOutput::QueueUpdated { .. }
+                | DirectAgentOutput::PendingChanged { .. }
                 | DirectAgentOutput::PromptRefused { .. }
                 | DirectAgentOutput::Notice {
                     kind: NoticeKind::InputRefused,
@@ -1637,6 +1639,7 @@ mod tests {
             pending_permissions: Vec::new(),
             pending_questions: Vec::new(),
             queued_prompts: Vec::new(),
+            pending: None,
             transcript: Vec::new(),
             earlier_omitted: false,
         }
@@ -2735,6 +2738,7 @@ mod tests {
                 queued_prompts: queued_prompts.clone(),
                 transcript: Vec::new(),
                 earlier_omitted: false,
+                pending: None,
             };
 
             let snapshot = snapshot(state, &transcript);

@@ -85,3 +85,5 @@ nothing here is a current rule.
   it submits, declines or cancels the question, following the same day's R-KAMR0 and R-8XZ82 change (root history). The
   path does not tell the three apart, since that would mean reading more of the message than its tag; source: plan
   direct-agent-antigravity-questions
+- 2026-12-24 (R-X79PX, R-QFDQ8): `stop` replaces `cancel_turn` and counts whatever its target, following the same day's
+  R-KAMR0 and R-8XZ82 change (root history). The path doesn't read the target. Source: plan `stop-first-then-clear`.

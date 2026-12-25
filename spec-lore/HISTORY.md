@@ -2204,6 +2204,9 @@ retired: R-ZP6WB
   hover and screen-reader text say the agent reported such a switch or was asked for one and lost output, rather than
   claim a report it may never have made. Source: triage outcome `trailing-clear-setting-reply-lost.md`, plan
   direct-agent-clear-recovery, PR 04 (an executor decision from its code review).
+- 2026-12-25 (R-X3YRS, R-XK5ZE): the evidence also covers a switch whose answer the user stopped waiting for, which the
+  supervisor counts as made (R-3CZP5, R-HCKBW). The hover and screen-reader text now say that Farhelm never received
+  confirmation, since no output need have been lost. Source: plan `stop-first-then-clear`.
 - 2026-12-13 (R-X68AF, R-SEM24): the maintainer approved, word for word, describing the model, effort and mode that a
   directly integrated agent's row marks and details bar name as the ones Farhelm requested at launch rather than
   applied, because a model or effort the agent does not offer falls back to the agent's own with a warning (R-A6JEC,
@@ -3087,6 +3090,8 @@ retired: R-0TFT7
   counts as typing into its terminal, as answering a permission question does: in each case the user dealt with what the
   agent was waiting for. Planned as a direct consequence of adding form questions, not as a separate maintainer
   decision. Source: the `direct-agent-antigravity-questions` plan.
+- 2026-12-24 (R-8XZ82, R-KAMR0): refusing a permission request, or giving up on an unanswered setting change or
+  `/clear`, by a stop counts as attention as stopping the turn did. Source: plan `stop-first-then-clear`.
 - 2026-12-23 (R-CGZ9J, R-7SXR6, R-E7RV8, R-QHC43): a form a directly integrated agent asks the user to fill in makes the
   session Waiting, holds queued prompts and blocks a fresh conversation, as a permission question does, and also blocks
   mode and setting changes. A question written in a reply still changes nothing: guessing from prose would raise false

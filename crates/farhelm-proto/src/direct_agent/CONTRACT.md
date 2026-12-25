@@ -31,11 +31,12 @@ than a grid is R-HJEGZ.
 
 **What the stream carries**
 
-- R-MG4R6: Protocol-neutral events and inputs carry phase, held prompts, live changes to both, prompt retraction, the
-  refusal of any viewer input (always told apart from a warning the conversation keeps), form questions with the user's
-  answers and how each was resolved, lost turn continuity (live signal and retained `OutputLost` warning) and one fixed
-  Restart information notice text. Optional reply, tool, permission, question and turn-finish times are live
-  observations only (Unix ms, omissions in detail). Timing never identifies an approval or a question.
+- R-MG4R6: Protocol-neutral events and inputs carry phase, held prompts, the pending change (what the supervisor waits
+  for between turns), live changes to each, prompt retraction, a stop that names what it is aimed at, the refusal of any
+  viewer input (always told apart from a warning the conversation keeps), form questions with the user's answers and how
+  each was resolved, lost turn continuity (live signal and retained `OutputLost` warning) and one fixed Restart
+  information notice text. Optional reply, tool, permission, question and turn-finish times are live observations only
+  (Unix ms, omissions in detail). Timing never identifies an approval or a question.
 - R-5B6V2: Each tool call gets a unique supervisor-minted `id` across `/clear`, Restart, and lost output (pre-format-3
   checkpoints and lost-output cases in detail); a start matching a running call's agent ID keeps its `id` unless an
   output gap retired that call.
@@ -45,10 +46,10 @@ than a grid is R-HJEGZ.
   protocol version, like the grid's (R-D8EV6).
 - R-6A50T: Attach sends one snapshot then live events. It names the run (input reaches only it, `unknown` matches none),
   phase, state, active turn's fixed start and uncertainty, held prompts with the supervisor's ids and the app's prompt
-  IDs, pending requests with exact actions (times as space permits, older checkpoints in detail), waiting questions
-  whole and bounded transcript (a bounded prefix of this run's checkout notices pinned before the newest suffix while
-  starting or failed). No nested snapshot, replayed phase, queue or uncertainty change, live question or refusal. Replay
-  and adoption never date history (prompt and turn ordering in detail).
+  IDs, the pending change, pending requests with exact actions (times as space permits, older checkpoints in detail),
+  waiting questions whole and bounded transcript (a bounded prefix of this run's checkout notices pinned before the
+  newest suffix while starting or failed). No nested snapshot, replayed phase, queue, pending or uncertainty change,
+  live question or refusal. Replay and adoption never date history (prompt and turn ordering in detail).
 - R-BGGMT: A viewer draws a diff as changed lines only; the supervisor drops only byte-identical surrounding lines so
   both draw identically (R-2G0T3), and shortens a tool call's diff, never a permission request's, only within its
   changed lines, saying so in the call's body; changing either side bumps the protocol unless every desktop at that
@@ -81,10 +82,11 @@ body, a plan, permission requests with option IDs and labels, questions that ask
 a stop reason, the session's advertised modes, configuration options (model, effort and others) and commands, whether
 the agent takes a prompt while a turn is open, notices (checkout preparation, information, warnings, errors, and the
 refusal of a viewer's input that has no ID to name), an output gap, the user's prompt as sent or as a load replays it,
-the refusal of a prompt a viewer sent, the prompts waiting for the agent with each change to them (a queue update), the
-agent's exit, and the phase of its protocol session with each change of it. The experimental callout is the viewer's
-own, not an event. Whether the agent takes a prompt mid-turn is the supervisor's answer for that agent, not something
-its protocol reports, and the session metadata carries it as a neutral flag.
+the refusal of a prompt a viewer sent, the prompts waiting for the agent with each change to them (a queue update), what
+the supervisor waits for between turns (an unanswered mode or setting change, or a conversation clear) with each change
+of it, the agent's exit, and the phase of its protocol session with each change of it. The experimental callout is the
+viewer's own, not an event. Whether the agent takes a prompt mid-turn is the supervisor's answer for that agent, not
+something its protocol reports, and the session metadata carries it as a neutral flag.
 
 A question is a form: a message, optional title and description, and ordered fields that each take text, a yes or no, an
 integer, a number, or one or several of listed options, with the constraints and defaults the agent gave. A field left
@@ -134,9 +136,10 @@ text. The supervisor writes it, and reads it to keep the current run's checkout 
 (R-A6JEC). It is kept in checkpoints, so changing the text would leave earlier runs' lines unrecognized.
 
 The inputs are what the user does in the direct surface: send a prompt, take a waiting prompt back by its id
-(`retract_queued`, R-6A50T), cancel the turn, answer a permission request, submit, decline or cancel a question
-(`respond_question`), change the mode or a configuration option, and discard waiting prompts and ask for a fresh
-conversation on the running agent (R-119V8).
+(`retract_queued`, R-6A50T), stop what the viewer was shown: a turn, a prompt's turn, a permission request or a pending
+change (R-HCKBW), answer a permission request, submit, decline or cancel a question (`respond_question`), change the
+mode or a configuration option, and discard waiting prompts and ask for a fresh conversation on the running agent
+(R-119V8).
 
 enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_round_trips,
 test:crates/farhelm-supervisor/src/service/direct_stream.rs::a_refused_prompt_is_named_and_other_refused_input_is_a_notice,
@@ -233,14 +236,15 @@ is replaced, so a viewer that matched the run at attach need not check it again 
 phase (R-MG4R6), the advertised modes and choices, the plan, the turn in progress, every pending permission request with
 its exact current action independent of the retained transcript, withholding approval if an older checkpoint cannot
 establish it (title alone, answered only as a refusal: R-2G0T3), every question still waiting, whole and independent of
-the retained transcript (`pending_questions`), the prompts the supervisor still holds, and the most recent transcript
-that fits — pinning a bounded prefix of the current run's checkout-preparation notices ahead of the newest suffix while
-the phase is starting or failed — with `earlier_omitted` set whenever events were dropped before or between. The pinned
-notices come after the last Restart separator, so none the snapshot keeps follows them. It holds these within the output
-bound (R-7KWMV); what gives way first is the supervisor's (R-ZE9PQ). The phase is required: a viewer has no safe default
-for it. Refuse a transcript containing a snapshot, `PhaseChanged`, `QueueUpdated`, `TurnUncertain`, `QuestionRequested`,
-`PromptRefused`, `QuestionResponseRefused` or a notice of the kind `InputRefused`. The first four of those live messages
-change state the snapshot already supplies, and a refusal answers one viewer's input.
+the retained transcript (`pending_questions`), the prompts the supervisor still holds, the change it waits for between
+turns (`pending`), and the most recent transcript that fits — pinning a bounded prefix of the current run's
+checkout-preparation notices ahead of the newest suffix while the phase is starting or failed — with `earlier_omitted`
+set whenever events were dropped before or between. The pinned notices come after the last Restart separator, so none
+the snapshot keeps follows them. It holds these within the output bound (R-7KWMV); what gives way first is the
+supervisor's (R-ZE9PQ). The phase is required: a viewer has no safe default for it. Refuse a transcript containing a
+snapshot, `PhaseChanged`, `QueueUpdated`, `PendingChanged`, `TurnUncertain`, `QuestionRequested`, `PromptRefused`,
+`QuestionResponseRefused` or a notice of the kind `InputRefused`. The first five of those live messages change state the
+snapshot already supplies, and a refusal answers one viewer's input.
 
 `ActiveTurn.started_at_ms` always carries the required `TurnStarted.started_at_ms` across checkpoints and adoptions. A
 viewer uses it to distinguish a Restart's turn from an earlier run's turn of the same number (R-W4Y0S).

@@ -650,9 +650,10 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   notification dropped past 4 MiB or damaged, another broken JSON line or a tool message without a readable call ID
   clears kept actions and engages the lost-tool-state guard alongside its warning; evicting a running call past 256
   there also engages it, keeping the remaining tracked calls' actions intact); a gap steps the count request IDs come
-  from; a gap in a ready session retires unanswered mode and setting changes with a warning, a switch to a mode that
-  does not ask counting as made (older checkpoints, title mismatch, post-gap read, and ignored `rawInput` and `_meta` in
-  detail). Omit optional times before refusing an otherwise admissible request for size.
+  from; a gap in a ready session retires unanswered mode and setting changes with a warning, as does a stop that names
+  them (R-HCKBW), a switch to a mode that does not ask counting as made (older checkpoints, title mismatch, post-gap
+  read, and ignored `rawInput` and `_meta` in detail). Omit optional times before refusing an otherwise admissible
+  request for size.
 
 **The protocol**
 
@@ -690,19 +691,20 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 - R-ZE9PQ: Attach serves one snapshot, `ReplayComplete`, then live events, only while connected to the host (refused
   before takeover otherwise, with the link's reason, or as not found with the way out once the host is gone, and refused
   to retry while a cleared conversation or a queue removal awaits its checkpoint); detach viewers on re-adoption, a host
-  refused for good or gone, Restart, or transcript replacement. Phase, queue and turn uncertainty changes are live only.
-  The snapshot supplies all three, including lost continuity even without a retained gap. Keep the uncertain turn's
-  start for identity and omit elapsed time through its end. Pass over stdout and gaps after the exit, or once the
-  protocol stream closed or was given up on with an Error (ordering in detail).
+  refused for good or gone, Restart, or transcript replacement. Phase, queue, pending-change and turn uncertainty
+  changes are live only. The snapshot supplies all four, including lost continuity even without a retained gap. Keep the
+  uncertain turn's start for identity and omit elapsed time through its end. Pass over stdout and gaps after the exit,
+  or once the protocol stream closed or was given up on with an Error (ordering in detail).
 - R-HCKBW: Hold the attachments lock from ownership check through delivery, and refuse input from an attachment made
   before the runtime last rebuilt its state from a checkpoint (a retraction from one does nothing, silently); runtime
   refusals go to that viewer alone without closing, naming the prompt or the question and attempt when it was one
-  (bounded backlog, R-1RGP7), non-direct input closes the attachment, and cancel acts at most once per open turn; once a
-  cancel is sent on the open turn its pending and later permission requests and forms are answered cancelled, and a turn
-  that finishes withdraws those still pending; a question takes one response and refuses any other, and while a form
-  waits mode and setting changes are refused; a retraction is taken even while backpressure refuses other input, removes
-  only a prompt still waiting, and is otherwise a silent no-op that never cancels a turn; one attachment's inputs are
-  handled, and the events they cause reach viewers, in the order they arrive (refusals excepted, detail).
+  (bounded backlog, R-1RGP7), non-direct input closes the attachment, and a stop acts only on the turn, prompt,
+  permission request or pending change it names, at most once (detail); once the open turn is cancelled its pending and
+  later permission requests and forms are answered cancelled, and a turn that finishes withdraws those still pending; a
+  question takes one response and refuses any other, and while a form waits mode and setting changes are refused; a
+  retraction is taken even while backpressure refuses other input, removes only a prompt still waiting, and is otherwise
+  a silent no-op that never cancels a turn; one attachment's inputs are handled, and the events they cause reach
+  viewers, in the order they arrive (refusals excepted, detail).
 - R-D4659: (Dormant: R-JWP00) Delivered prompts go immediately to mid-turn-capable open sessions unless held (R-S4ME6,
   R-BWGME), else wait in the runtime's prompt queue (R-ACCKR) unless discarded by `/clear` or retracted, and refuse past
   its bounds or while waiting, ended, backpressured, or unreadable (detail).
@@ -1020,11 +1022,11 @@ agent, and the driver's own replies to the agent's requests. Every step that can
 output, an output gap, the last line when its output closes, the protocol's start, a viewer's input) is taken only while
 room for the driver's worst case for one step remains under both bounds. For ACP that worst case is a message of the
 step's own, a cancel, an answer to each of the 8 permission requests and a cancellation of each of the 8 questions it
-may hold, and the 16 held prompts one step can let go (a permission answer, a form's answer or withdrawal, a cancel, a
-turn's end, an output gap, the session opening or a finished conversation clear releases them), whose size the queue's
-128 KiB bounds; the conversation ID they carry is held to 128 bytes (R-A6JEC). So no checkpoint records more than a
-later runtime can read (R-HADPJ). An agent that takes a prompt mid-turn gets each prompt at once, outside R-D4659's
-queue, so this bound is what limits a flood of them.
+may hold, and the 16 held prompts one step can let go (a permission answer, a form's answer or withdrawal, a stop, one
+that gives up a clear included, a turn's end, an output gap, the session opening or a finished conversation clear or one
+given up releases them), whose size the queue's 128 KiB bounds; the conversation ID they carry is held to 128 bytes
+(R-A6JEC). So no checkpoint records more than a later runtime can read (R-HADPJ). An agent that takes a prompt mid-turn
+gets each prompt at once, outside R-D4659's queue, so this bound is what limits a flood of them.
 
 Without that room, a viewer's or another agent's input is refused, saying the agent is not reading its input; a viewer's
 retraction, which sends the agent nothing, is still taken (R-HCKBW). The agent's output instead waits: the runtime stops
@@ -1095,7 +1097,9 @@ discard or a retraction on replay.
 
 A conversation clear's request (R-BWGME) is one of these messages: it asks for a checkpoint at once, and lost (to a
 broken stdin, an agent that ended, or a replacement that never held it) it is a warning like a lost prompt's. A clear
-whose request, or setup step, is lost to a broken stdin, seen live or by an adoption, ends there (R-BWGME).
+whose request, or setup step, is lost to a broken stdin, seen live or by an adoption, ends there (R-BWGME). Giving up on
+a pending change (R-HCKBW) asks for a checkpoint at once. A runtime rebuilt from an older one shows the change as
+pending again.
 
 A broken stdin while the session is still starting fails the start (R-N0Z5E): the start can never be relied on, since
 the host discards every later byte too (agent host R-2EFTN). It fails only once the agent has stayed alive five seconds
@@ -1139,26 +1143,27 @@ in an idle session, a later turn's answer clears it. A gap also makes the turn i
 it locally rather than waiting on an agent whose turn may have ended inside the gap. In a ready session, a gap also
 retires every mode or setting change the user asked for that the agent has not answered, with a warning that whether the
 agent made it is unknown: its answer may have been inside the gap, and while one waits a conversation clear is refused
-(R-BWGME), so an answer that never comes would refuse every later `/clear` until Restart. A late answer to a retired
-change is ignored by its ID, one read after the gap included (a reconnect's replayed tail, or the answer to a change not
-yet written when the gap came). A retired switch to a mode that does not ask therefore counts as made, with a second
-warning. The session records the last such mode ID as current (display as in R-3CZP5). The YOLO latch fires as if the
-agent had answered the retired switches in order, since it may have made them. A clear's setup steps follow R-BWGME
-instead. A stdout line the runtime drops for running past its 4 MiB bound can be lost output too: it may have been the
-answer a start or a conversation clear (R-BWGME) waits on, which would otherwise never come. Unless its first bytes show
-a notification (a JSON-RPC message with a method and no ID ahead of its payload), it is handled as a gap at that point
-in the stream, except that the transcript shows the warning that a message was ignored rather than a gap. A notification
-answers and asks nothing, so an agent's large update—which a `session/load` replays on every Restart—neither fails the
-start, withdraws a pending request, retires pending setting changes, nor marks turn continuity uncertain; in a live
-conversation, however, it may have carried a `tool_call` or `tool_call_update`, so dropping it clears kept actions on
-running calls and engages the lost-tool-state guard alongside its warning. A conversation is live from the request that
-opens or resumes it until the run ends or fails, through its setup and a running conversation clear (R-BWGME), except
-while a `session/load` replays it, since those messages are about the earlier run's calls. A loss before the first turn
-therefore lasts until the agent answers a turn or a `/clear` opens a new conversation. One before a clear's new
-conversation opens is forgotten when it opens, and stays on when the old conversation goes on; one during the new
-conversation's setup lasts until the agent answers a turn there. A whole message that is the first line after lost
-output is still read, whatever it is (an answer a conversation clear waits for, R-BWGME, included), so it is not lost
-with the partial line before it.
+(R-BWGME), so an answer that never comes would refuse every later `/clear` until Restart, or until the user stops
+waiting for it (R-HCKBW). Such a stop retires the changes it names the same way, with a warning that says so. A late
+answer to a retired change is ignored by its ID, one read after the gap included (a reconnect's replayed tail, or the
+answer to a change not yet written when the gap came). A retired switch to a mode that does not ask therefore counts as
+made, with a second warning. The session records the last such mode ID as current (display as in R-3CZP5). The YOLO
+latch fires as if the agent had answered the retired switches in order, since it may have made them. A clear's setup
+steps follow R-BWGME instead. A stdout line the runtime drops for running past its 4 MiB bound can be lost output too:
+it may have been the answer a start or a conversation clear (R-BWGME) waits on, which would otherwise never come. Unless
+its first bytes show a notification (a JSON-RPC message with a method and no ID ahead of its payload), it is handled as
+a gap at that point in the stream, except that the transcript shows the warning that a message was ignored rather than a
+gap. A notification answers and asks nothing, so an agent's large update—which a `session/load` replays on every
+Restart—neither fails the start, withdraws a pending request, retires pending setting changes, nor marks turn continuity
+uncertain; in a live conversation, however, it may have carried a `tool_call` or `tool_call_update`, so dropping it
+clears kept actions on running calls and engages the lost-tool-state guard alongside its warning. A conversation is live
+from the request that opens or resumes it until the run ends or fails, through its setup and a running conversation
+clear (R-BWGME), except while a `session/load` replays it, since those messages are about the earlier run's calls. A
+loss before the first turn therefore lasts until the agent answers a turn or a `/clear` opens a new conversation. One
+before a clear's new conversation opens is forgotten when it opens, and stays on when the old conversation goes on; one
+during the new conversation's setup lasts until the agent answers a turn there. A whole message that is the first line
+after lost output is still read, whatever it is (an answer a conversation clear waits for, R-BWGME, included), so it is
+not lost with the partial line before it.
 
 The driver tracks at most 256 tool calls, and when another needs a place it evicts the oldest ended one, or the oldest
 running one when all of them run. In a live conversation, evicting a running call engages the lost-tool-state guard too,
@@ -1206,12 +1211,13 @@ it known again. Only a new call's start takes a field it leaves out as empty.
 
 When a turn ends other than by a prompt sent during it (R-S4ME6), or output is lost, Farhelm ends the calls still
 running and drops what it kept of them, but the agent may still be working on one. While such a call is remembered, a
-request about it is answered cancelled with a warning, with or without a turn open, whatever fields it gives. That lasts
-until the agent itself ends the call or starts it again; any other update changes nothing. Who ended a call is not
-saved, so once the driver is rebuilt from a checkpoint (after a supervisor restart, a lost connection to the agent host,
-or a Restart or Delete that failed and left the agent running), every ended call it remembers counts as ended by
-Farhelm. Accepted cost: a request under the ID of a call the agent had ended is then cancelled in the same way, also one
-that was already waiting if the checkpoint does not hold it yet.
+request about it is answered cancelled with a warning, with or without a turn open, whatever fields it gives (without
+one once the open turn's cancel was sent, R-HCKBW). That lasts until the agent itself ends the call or starts it again;
+any other update changes nothing. Who ended a call is not saved, so once the driver is rebuilt from a checkpoint (after
+a supervisor restart, a lost connection to the agent host, or a Restart or Delete that failed and left the agent
+running), every ended call it remembers counts as ended by Farhelm. Accepted cost: a request under the ID of a call the
+agent had ended is then cancelled in the same way, also one that was already waiting if the checkpoint does not hold it
+yet.
 
 A `tool_call`, or a `tool_call_update` for a call the driver remembers, whose title, paths or body cannot be read in
 full leaves that call's action not kept.
@@ -1253,6 +1259,8 @@ that can only fail. The adoption that restores such a request from the older che
 only be refused, or why any answer cancels it, once: a later adoption of the state it leaves says nothing again.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::giving_up_on_setting_changes_lets_a_clear_through,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::giving_up_on_a_switch_that_does_not_ask_counts_it_as_made,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_permission_request_after_a_gap_never_takes_a_lost_ones_number,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_pending_permission_survives_readoption,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restored_driver_answers_the_request_the_saved_one_held,
@@ -1421,18 +1429,18 @@ An accepted mid-session `/model` or `/effort` saves the resulting active pair of
 Changing the model can also change the effort. When the new model offers no effort option, save the pair with effort
 absent. When the answer gives no options, the changed value and the last report of the other setting are all the session
 has to go on. Only explicit `SetConfig` requests for Model or Effort qualify. Opening defaults, other categories,
-superseded replies, RPC errors, changes the agent did not take and requests retired on lost output (R-2G0T3) save
-nothing.
+superseded replies, RPC errors, changes the agent did not take and requests retired on lost output or by a stop
+(R-2G0T3, R-HCKBW) save nothing.
 
 When plain Restart carries a saved pair, it replaces both launch selectors. An absent ID leaves that setting to the
 agent. After Guarded, match the model and then the deferred effort by exact choice ID alone, as on `/clear`. If either
 choice is unavailable, the agent rejects it or the RPC fails, warn in the transcript and leave the agent's setting in
 place. On such a fallback at Restart or `/clear`, update an existing pair to what the agent kept once setup finishes
-normally, even if neither option remains. A failed Guarded setup or setup cut short by lost output or broken stdin never
-makes that update. Report a new pair for storage only from a caught-up runtime in `Phase::Ready`, with no cleared
-conversation awaiting its checkpoint. The last settled pair remains available during a clear, after its failure, after
-the run's host is gone or refused for good, and in a runtime reopened on the same host until it adopts that host
-(R-K32D7).
+normally, even if neither option remains. A failed Guarded setup or setup cut short by lost output, broken stdin or a
+stop that gave up the clear (R-HCKBW) never makes that update. Report a new pair for storage only from a caught-up
+runtime in `Phase::Ready`, with no cleared conversation awaiting its checkpoint. The last settled pair remains available
+during a clear, after its failure, after the run's host is gone or refused for good, and in a runtime reopened on the
+same host until it adopts that host (R-K32D7).
 
 Save the host's output offset at the end of the reply that accepts a switch or finishes setup after a fallback, even
 when the pair looks unchanged. A pair carried into a new host starts at zero. A gap can hide an answer already saved in
@@ -1451,12 +1459,14 @@ stays, and each prompt held while the session started is dropped with a warning 
 short, and counts its attachments, as every warning about a dropped held prompt does. A launch whose own named
 conversation is longer fails before opening, as one that cannot be continued. A run saved by a build without this bound,
 holding a longer ID, stays readable with its transcript: if its session is open, each prompt it holds is dropped with
-such a warning when it is restored, and a prompt, a cancel, a mode or a setting is refused afterwards, saying why, while
-a permission answer and a conversation clear, which do not name the conversation, still work; a clear is the way on
-within the run, and Replace starts over. Such a run saved while starting fails at its next setup step. A run an earlier
-build saved with an empty or control-character ID is handled the same way.
+such a warning when it is restored, and a prompt, a stop aimed at a turn, a mode or a setting is refused afterwards,
+saying why, while a permission answer, a stop aimed at a permission request or a pending change (R-HCKBW) and a
+conversation clear, which do not name the conversation, still work; a clear is the way on within the run, and Replace
+starts over. Such a run saved while starting fails at its next setup step. A run an earlier build saved with an empty or
+control-character ID is handled the same way.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::stops_that_name_no_conversation_work_past_the_id_bound,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_after_a_failed_delete_ended_the_host_keeps_what_the_user_last_did,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_reopened_runtime_offers_the_closed_ones_choice_until_it_adopts_the_host,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_plain_restart_uses_a_switch_whose_host_died_before_it_was_saved,
@@ -1647,16 +1657,17 @@ replacement `configOptions` list that drops `mode` gives no such evidence. The p
 while the agent lists it (R-QHC43).
 
 The latch fires whether the agent or the user changed the mode (R-X3YRS), or lost output left a switch the user asked
-for unanswered (R-2G0T3), and holds for the rest of the run, a switch back included (R-P951M). The checkpoint saves it,
-and adopting the host again keeps it as saved: after a lost connection, and in the runtime a refused Restart reopens.
-Only a supervisor restart may clear it, until a new definite sample: the starting supervisor's first adoption of the
-host (its startup reload's, or a keyed create retry's recovery of a launch an earlier supervisor left unconfirmed,
-R-1PMHJ) keeps it as saved only when the mode the checkpoint records as current is one of the agent's modes and
-unrestricted, and clears it otherwise (that mode asks, or none is recorded that the agent lists, so there is no definite
-sample). A reconnect before the host has stored a checkpoint that supervisor took clears it again the same way, so the
-cleared latch does not come back. A restart never sets a latch the run did not, since the run latches only on a switch,
-never on the mode its agent opened in. After a checkpoint with unreadable metadata, a later switch can latch as soon as
-an opening reply, configuration update or setting reply supplies the modes again. A Restart's run starts with no latch.
+for unanswered (R-2G0T3), or the user stopped waiting for its answer (R-HCKBW), and holds for the rest of the run, a
+switch back included (R-P951M). The checkpoint saves it, and adopting the host again keeps it as saved: after a lost
+connection, and in the runtime a refused Restart reopens. Only a supervisor restart may clear it, until a new definite
+sample: the starting supervisor's first adoption of the host (its startup reload's, or a keyed create retry's recovery
+of a launch an earlier supervisor left unconfirmed, R-1PMHJ) keeps it as saved only when the mode the checkpoint records
+as current is one of the agent's modes and unrestricted, and clears it otherwise (that mode asks, or none is recorded
+that the agent lists, so there is no definite sample). A reconnect before the host has stored a checkpoint that
+supervisor took clears it again the same way, so the cleared latch does not come back. A restart never sets a latch the
+run did not, since the run latches only on a switch, never on the mode its agent opened in. After a checkpoint with
+unreadable metadata, a later switch can latch as soon as an opening reply, configuration update or setting reply
+supplies the modes again. A Restart's run starts with no latch.
 
 Apply Guarded (R-QJB3P) first. For Antigravity (Farhelm), prefer `auto`, then `default`. Only those exact lowercase IDs,
 explicitly listed and free of the conflict above, count as asking modes. A missing, null or invalid `currentValue`
@@ -1692,6 +1703,8 @@ changes nothing. The latch is the run's: a clear neither sets nor clears it, and
 recorded is no switch and latches nothing.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::giving_up_on_a_switch_that_does_not_ask_counts_it_as_made,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::a_guarded_clear_being_set_up_cannot_be_given_up,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_guarded_clear_that_cannot_be_guarded_fails_the_run,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::guarded_requires_an_explicit_asking_mode_in_the_switch_reply,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::both_mode_inputs_latch_on_unrestricted_switches,
@@ -1757,8 +1770,13 @@ user has left that conversation, or does not have the new one yet.
 
 When the agent refuses, or answers without naming a conversation, naming the one it already had, or naming one Farhelm
 cannot record as the captured conversation (R-K32D7), a warning says the conversation was not cleared. Its transcript,
-settings and captured conversation remain, apart from notices. No discarded prompt is restored and there is no further
-viewer replacement for the failed attempt.
+settings and captured conversation remain, apart from notices. A stop that names the clear ends it the same way while
+the agent has not named the new conversation. Prompts held for it go to the old conversation, and a late answer is
+ignored. The agent may keep a conversation Farhelm never addresses. After that point it ends in the new conversation,
+with a warning about model and effort, unless the run is Guarded. Then the stop does nothing, and the user is told to
+use Restart if the setup doesn't finish, or Stop where Restart isn't offered (R-3XDE5), after taking back any waiting
+message. No discarded prompt is restored and there is no further viewer replacement for a clear that was refused or
+given up.
 
 Output lost while a clear runs (R-2G0T3) ends it where it stood: before the agent named a conversation, the old one goes
 on, with a warning; after, a Guarded launch fails the run unconditionally (R-3CZP5) and sends no held prompt, while a
@@ -1787,6 +1805,9 @@ it and a Restart decided after it continues it; one that chose its conversation 
 (`CONTRACT/sessions-restart.md`, R-BPTZ2).
 
 enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::giving_up_on_a_clear_before_it_opens_keeps_the_conversation,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::giving_up_on_a_clear_being_set_up_goes_on_in_the_new_conversation,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::a_guarded_clear_being_set_up_cannot_be_given_up,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_is_refused_unless_the_session_is_idle_and_ready,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_discards_only_prompts_waiting_at_each_request,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_busy_clear_discards_without_ending_the_turn,
@@ -1852,6 +1873,14 @@ queue update is live only: it never enters the transcript, so no checkpoint, Res
 A `/clear`'s discard and a retraction reach viewers as queue updates on the same attachment; only a replaced transcript
 detaches them.
 
+What the runtime waits for with no turn open is snapshot state in the same way: the user's unanswered mode and setting
+changes, or a conversation clear that is still opening or setting up its new conversation, and then whether a stop can
+still end it (R-HCKBW). It is shown under the highest ID among the requests it stands for. Those IDs only grow while the
+runtime keeps its state. One rebuilt from a checkpoint can use an ID again that the checkpoint did not hold yet, but
+input from an attachment made before the rebuild is refused (R-HCKBW), so a stop never reaches a later change than the
+one shown. A `PendingChanged` tells each change of it live, after the events of the step that made it. A change sent
+during a turn shows once the turn is over.
+
 The questions waiting for the user are snapshot state in the same way. `QuestionRequested` and `QuestionResponseRefused`
 are live only and never enter the transcript. `QuestionResolved` does, and is what later snapshots show of a question.
 
@@ -1886,11 +1915,14 @@ The snapshot (R-6A50T) must fit the stream's bound (R-7KWMV) with room for recen
 starting or failed, the snapshot reserves a bounded prefix within that bound for the current run's checkout-preparation
 notices ahead of the newest-suffix transcript. When the state would take more than half the output bound, the commands,
 configuration choices other than the current ones, the plan's tail, modes other than the current one and the
-configuration options' tail give way, in that order; pending requests, waiting questions and held prompts never do. A
-mode the agent lists more than once is kept once at opening, in configuration updates and replies, and when restoring a
-run saved by an earlier build, so the current mode is a single entry.
+configuration options' tail give way, in that order; pending requests, waiting questions and held prompts never do. What
+the host waits for between turns never gives way in a snapshot. A mode the agent lists more than once is kept once at
+opening, in configuration updates and replies, and when restoring a run saved by an earlier build, so the current mode
+is a single entry.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_unanswered_change_reaches_viewers_through_snapshots_and_live_changes_alone,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::a_change_sent_during_a_turn_is_pending_once_the_turn_is_over,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_viewer_attaches_a_direct_agent_and_drives_it,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_attach_without_a_runtime_or_with_the_wrong_stream_is_refused,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::closing_the_runtime_ends_its_viewers,
@@ -1935,16 +1967,20 @@ any order relative to the events of other inputs on that attachment, earlier one
 prompt still unanswered when a later one of its own is echoed or queued as refused
 (`crates/gui/farhelm-gui/src/direct_agent/CONTRACT.md`, R-A70GF), so changing this order changes that rule too.
 
-A cancel names no turn. The runtime applies it to whichever turn is open when it handles the input, which may be a newer
-one than the viewer has seen. Once a cancel has been sent for the open turn, any permission request arriving for it is
-answered cancelled immediately; a second cancel for the same turn sends no second protocol cancel (Antigravity
-(Farhelm): `session/cancel`) and still answers as cancelled any permission request remaining pending (such as from an
-earlier checkpoint). When a turn finishes, any leftover pending permission requests are withdrawn. Forms the agent asked
-(R-FW5K0) go the same way at a cancel, after it and at the turn's end, but never undo a response already taken. With no
-turn open, a cancel is accepted and changes nothing: nothing reaches the agent and no warning is raised. The desktop
-relies on this to send an interrupt before it knows whether a turn has started (R-DBDAA). The refusals every other input
-gets still apply: a cancel to an agent that has ended, or that is not reading its input (R-PS4ZX), is refused like any
-other.
+A stop names what the viewer saw, and does nothing once that is gone: a turn by its number; the turn of a prompt by the
+prompt's ID, or an older turn it names if that prompt still waits; one permission request with no turn open, which is
+answered cancelled; or a pending change by the ID it was shown under, which gives up on unanswered mode and setting
+changes (R-2G0T3) or on a conversation clear (R-BWGME). It acts on no other turn, prompt, change or request between
+turns. Stopping a turn still answers that turn's requests and forms cancelled (below).
+
+Once a cancel has been sent for the open turn, any permission request arriving for it is answered cancelled immediately;
+a second stop of the same turn sends no second protocol cancel (Antigravity (Farhelm): `session/cancel`) and still
+answers as cancelled any permission request remaining pending (such as from an earlier checkpoint). When a turn
+finishes, any leftover pending permission requests are withdrawn. Forms the agent asked (R-FW5K0) go the same way at a
+cancel, after it and at the turn's end, but never undo a response already taken. A stop with nothing to act on is
+accepted, reaches no agent and raises no warning. One from an attachment made before the runtime last rebuilt its state
+is handled as above instead. The refusals every other input gets still apply: a stop to an agent that has ended, or that
+is not reading its input (R-PS4ZX), is refused like any other.
 
 The first response to a question that the runtime takes settles it. Any later one, from this viewer or another, or one
 to a question that was withdrawn meanwhile, is refused and sends the agent nothing. A response that breaks the
@@ -1961,6 +1997,12 @@ the turn the prompt may have started; the user's press raced the queue moving on
 get, the update that shows it.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::a_stop_of_an_ended_turn_leaves_the_next_one_running,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::a_stop_of_a_prompt_ends_the_turn_it_started,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::a_stop_of_a_waiting_prompt_does_what_the_viewer_asked_for,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::a_stop_refuses_only_the_permission_request_it_names,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::a_stop_of_a_request_does_nothing_while_a_turn_is_open,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests/stops.rs::giving_up_on_a_change_leaves_a_later_one_alone,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_answer_from_a_viewer_that_lost_a_takeover_never_reaches_the_agent,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refused_input_is_shown_and_a_malformed_one_detaches,
 test:crates/farhelm-supervisor/src/service/direct_stream.rs::a_refused_prompt_is_named_and_other_refused_input_is_a_notice,
@@ -2013,14 +2055,15 @@ their end arrives under the new turn. The agent's own later answer to the ended 
 Delivery of held prompts below excludes any discarded by a later clear (R-BWGME) or taken back by a viewer (R-HCKBW).
 Nothing goes mid-turn while a permission request or a form (R-FW5K0) is pending, since the user answers it first and
 nobody has checked what an agent does with a prompt during one, and since ending the turn would withdraw the form
-unanswered; held prompts go as soon as nothing asked of the user is pending (answered, taken back by the agent, or
-withdrawn by an output gap or the turn's end). Once the session is ready, a request the agent makes with no turn open
-holds prompts the same way until it is answered (`CONTRACT/harness-antigravity.md`, R-7SXR6). Nothing goes after a
-cancel was sent on the turn either: the turn must end as cancelled when the agent says so, not as finished under a newer
-prompt; held prompts go when it has. An uncertain turn (R-2G0T3) takes a prompt like any other: ending it locally is
-what a cancel already does to one, and its late answer is ignored either way. Prompts that arrive while the session
-starts are held and go, oldest first, right after the initial prompt or as soon as the session is ready, and those that
-arrive while a conversation clear runs wait for the conversation it leaves, then go the same way (R-BWGME).
+unanswered; held prompts go as soon as nothing asked of the user is pending (answered, taken back by the agent,
+cancelled by a stop (R-HCKBW), or withdrawn by an output gap or the turn's end). Once the session is ready, a request
+the agent makes with no turn open holds prompts the same way until it is answered (`CONTRACT/harness-antigravity.md`,
+R-7SXR6). Nothing goes after a cancel was sent on the turn either: the turn must end as cancelled when the agent says
+so, not as finished under a newer prompt; held prompts go when it has. An uncertain turn (R-2G0T3) takes a prompt like
+any other: ending it locally is what a cancel already does to one, and its late answer is ignored either way. Prompts
+that arrive while the session starts are held and go, oldest first, right after the initial prompt or as soon as the
+session is ready, and those that arrive while a conversation clear runs wait for the conversation it leaves, then go the
+same way (R-BWGME).
 
 Whether a request is pending is decided on what the runtime has read when it takes the prompt. The agent may ask in the
 moment before the prompt reaches it (the request is on its way, or arrives while the prompt waits for its checkpoint to

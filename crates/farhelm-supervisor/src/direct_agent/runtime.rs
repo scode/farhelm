@@ -176,7 +176,7 @@ use std::time::Duration;
 use agent_host::protocol::{ChildExit, Info, InputOutcome, StdinState, Stream};
 use farhelm_proto::direct_agent::{
     ActiveTurn, DIRECT_AGENT_MAX_PROMPT_MESSAGE, DirectAgentInput, DirectAgentOutput,
-    DirectAgentPhase, DirectAgentSnapshot, NoticeKind, QueuedPrompt,
+    DirectAgentPhase, DirectAgentSnapshot, NoticeKind, PendingChange, QueuedPrompt,
 };
 use farhelm_proto::{FailedRun, SessionStatus};
 use tokio::sync::{Notify, broadcast, watch};
@@ -629,6 +629,10 @@ pub(crate) struct Core {
     /// the driver and `error`, which are, and every core a checkpoint
     /// rebuilds starts its viewers over from a snapshot.
     told_phase: DirectAgentPhase,
+    /// What viewers were last told the driver waits for between turns, by a
+    /// snapshot or a `PendingChanged` ([`Self::note_pending`]). Not
+    /// checkpointed, for the reason `told_phase` is not.
+    told_pending: Option<PendingChange>,
     /// Something a checkpoint carries changed since the last one.
     dirty: bool,
     /// The next flush should checkpoint at once, even when the input
@@ -761,6 +765,7 @@ impl Core {
             offset: 0,
             fresh: Vec::new(),
             told_phase: DirectAgentPhase::Starting,
+            told_pending: None,
             dirty: false,
             urgent: false,
             reset_viewers: false,
@@ -838,6 +843,7 @@ impl Core {
             offset,
             fresh: Vec::new(),
             told_phase: DirectAgentPhase::Starting,
+            told_pending: None,
             dirty: false,
             urgent: false,
             reset_viewers: false,
@@ -854,6 +860,7 @@ impl Core {
         // failed run would read as failing again and add its failed start's
         // notices a second time (`Core::show_capped_startup_output`).
         core.told_phase = core.direct_agent_phase();
+        core.told_pending = core.driver.pending_change(&core.plan);
         let mut out = Effects::default();
         core.driver
             .on_restored(restored.format, restored.unrecorded_loss, &mut out);
@@ -862,6 +869,7 @@ impl Core {
             core.apply(out, 0);
         }
         core.told_phase = core.direct_agent_phase();
+        core.told_pending = core.driver.pending_change(&core.plan);
         core.pin_if_starting();
         core
     }
@@ -2083,6 +2091,7 @@ impl Core {
         // The move to ready is told after the events of the step that made
         // it ([`Self::emit`]); every later step's events follow it.
         self.note_phase();
+        self.note_pending();
         self.dirty = true;
         if let Some(reason) = protocol_broken {
             self.break_protocol(reason, now_ms);
@@ -2160,6 +2169,23 @@ impl Core {
         }
     }
 
+    /// Tell viewers what the driver waits for between turns, when it
+    /// changed since they were last told (R-ZE9PQ). Live only, like the
+    /// phase, and for the same reason.
+    ///
+    /// Compared after every step instead of being reported by the steps
+    /// that send a change or read its answer: a turn's end, a gap, a clear
+    /// moving on and the agent's own end change it too. It comes after the
+    /// step's events, so the turn that hid a change is over by then.
+    fn note_pending(&mut self) {
+        let pending = self.driver.pending_change(&self.plan);
+        if pending != self.told_pending {
+            self.told_pending = pending.clone();
+            self.fresh
+                .push(DirectAgentOutput::PendingChanged { pending });
+        }
+    }
+
     /// After a start that failed (or ended before opening) printed more
     /// startup output than the notices show, say how many lines went
     /// unshown and show the last ones, which usually say why it failed
@@ -2212,12 +2238,14 @@ impl Core {
     }
 
     /// The events produced since the last call, for viewers, ending with a
-    /// phase change not yet told ([`Self::note_phase`]). Every caller either
+    /// phase or pending change not yet told ([`Self::note_phase`],
+    /// [`Self::note_pending`]). Every caller either
     /// publishes them or replaces the viewers' channel, so from here on the
     /// viewers know the current phase, through these events or through the
     /// snapshot they attach with.
     pub(crate) fn take_fresh(&mut self) -> Vec<DirectAgentOutput> {
         self.note_phase();
+        self.note_pending();
         std::mem::take(&mut self.fresh)
     }
 
@@ -2502,6 +2530,7 @@ impl Core {
                 pending_permissions: view.pending_permissions,
                 pending_questions: view.pending_questions,
                 queued_prompts: self.driver.queued_prompts(),
+                pending: self.driver.pending_change(&self.plan),
                 transcript: Vec::new(),
                 earlier_omitted: false,
             },
@@ -3674,7 +3703,7 @@ impl DirectAgentHandle {
     ///
     /// Input over an earlier core is refused whatever it is (R-HCKBW): the
     /// runtime has rebuilt its state since, so the request an answer names,
-    /// the turn a cancel means or the conversation a prompt continues may no
+    /// the turn a stop names or the conversation a prompt continues may no
     /// longer be what the viewer was looking at. Taking a queued prompt back
     /// is the exception. It is dropped without a word, like any retraction
     /// that finds nothing, because the rebuilt queue has fresh ids that no

@@ -152,10 +152,11 @@ use std::collections::VecDeque;
 use farhelm_proto::direct_agent::{
     ActiveTurn, CommandInfo, ConfigCategory, ConfigChoice, ConfigOption, DIRECT_AGENT_MAX_ID_BYTES,
     DIRECT_AGENT_MAX_LIST, DIRECT_AGENT_MAX_QUEUED_PROMPT_BYTES, DIRECT_AGENT_MAX_QUEUED_PROMPTS,
-    DirectAgentInput, DirectAgentOutput, ModeInfo, NoticeKind, PermissionOption,
-    PermissionOptionKind, PermissionOutcome, PermissionRequest, PlanEntry, PlanStatus,
-    PromptRecording, QuestionAction, QuestionAnswer, QuestionOutcome, SessionMeta, StopReason,
-    ToolBody, ToolKind, ToolLocation, ToolOutcome, diff_as_drawn, queued_prompt_bytes,
+    DirectAgentInput, DirectAgentOutput, ModeInfo, NoticeKind, PendingChange, PendingKind,
+    PermissionOption, PermissionOptionKind, PermissionOutcome, PermissionRequest, PlanEntry,
+    PlanStatus, PromptRecording, QuestionAction, QuestionAnswer, QuestionOutcome, SessionMeta,
+    StopReason, StopTarget, ToolBody, ToolKind, ToolLocation, ToolOutcome, diff_as_drawn,
+    queued_prompt_bytes,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -844,6 +845,38 @@ impl Call {
             _ => None,
         }
     }
+
+    /// A mode or setting change the user made in a ready session, which can
+    /// go unanswered without a turn or a clear to show for it.
+    fn is_user_setting(&self) -> bool {
+        matches!(
+            self,
+            Self::SetMode { startup: false, .. } | Self::SetConfig { startup: false, .. }
+        )
+    }
+
+    /// What a running `/clear` waits for: its opening or a step of its
+    /// setup. A launch's own setup uses the same steps, so a caller has to
+    /// know that a clear is running ([`Phase::Clearing`]).
+    fn is_clear_step(&self) -> bool {
+        matches!(
+            self,
+            Self::NewConversation
+                | Self::SetMode { startup: true, .. }
+                | Self::SetConfig { startup: true, .. }
+        )
+    }
+}
+
+/// Why the driver stops waiting for a clear or a setting change the agent
+/// never answered, for the words of the warning
+/// ([`AcpDriver::clear_cut_short`], [`AcpDriver::retire_setting_changes`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CutShort {
+    /// Its answer may have been in output that was lost.
+    OutputLost,
+    /// The user stopped waiting for it (`CONTRACT.md`, R-HCKBW).
+    GivenUp,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1041,6 +1074,12 @@ struct Turn {
     /// cancel ends it here.
     uncertain: bool,
     cancel_sent: bool,
+    /// The ID of the prompt that started it, for a stop from a viewer that
+    /// knows only its prompt (`CONTRACT.md`, R-HCKBW). Not in a checkpoint:
+    /// a supervisor restart makes every viewer attach again, and the
+    /// snapshot then gives it the turn's number.
+    #[serde(skip)]
+    prompt_id: Option<String>,
 }
 
 /// Everything the driver needs to send a waiting prompt and echo it to
@@ -3037,10 +3076,11 @@ impl AcpDriver {
         }
     }
 
-    /// Lost output in a ready session: stop waiting on the user's mode and
-    /// setting changes, whose answers may have been in it (R-2G0T3). Left
-    /// pending, such a change waits for an answer that never comes, and
-    /// every `/clear` is refused while it does
+    /// Stop waiting on the user's mode and setting changes up to request
+    /// `through`, for the reason `why`: lost output, which may have held
+    /// their answers (R-2G0T3), or the user, who gave up on the ones shown
+    /// (R-HCKBW). Left pending, such a change waits for an answer that may
+    /// never come, and every `/clear` is refused while it does
     /// ([`Self::new_conversation_refusal`]), for the rest of the run, since
     /// the request rides in every checkpoint. A late answer finds no request
     /// and is ignored by its ID ([`Self::on_response`]), so it can never be
@@ -3066,11 +3106,14 @@ impl AcpDriver {
     /// single it out, and the warning is true of it as well. Startup steps
     /// are not this function's: a ready session has none, and a clear's own
     /// setup is settled by `clear_cut_short`.
-    fn retire_setting_changes(&mut self, out: &mut Effects) {
+    fn retire_setting_changes(&mut self, through: u64, why: CutShort, out: &mut Effects) {
         let mut retired = Vec::new();
         let mut switches = Vec::new();
         let mode_option = self.adapter.mode_config_option_id();
         self.state.requests.retain(|request| {
+            if request.id > through {
+                return true;
+            }
             if let Some(switch) = request.call.user_mode_switch(mode_option) {
                 retired.push(format!("switching to mode {}", clamp_label(&switch.id)));
                 switches.push(switch);
@@ -3100,10 +3143,14 @@ impl AcpDriver {
         } else {
             "these changes"
         };
+        let why = match why {
+            CutShort::OutputLost => "Some of the agent's output was lost, so Farhelm",
+            CutShort::GivenUp => "Farhelm stopped waiting for confirmation and",
+        };
         out.notice(
             NoticeKind::Warning,
             format!(
-                "some of the agent's output was lost, so whether it made {which} is unknown: {}",
+                "{why} cannot tell whether the agent made {which}: {}",
                 retired.join(", ")
             ),
         );
@@ -3337,11 +3384,13 @@ impl AcpDriver {
             .any(|request| request.call == Call::NewConversation)
     }
 
-    /// Output was lost while a fresh conversation was being opened or set
-    /// up, and the clear stops waiting: the answer it waited for may have
-    /// gone with the output, or, in a Guarded launch, the news that the
-    /// agent left its asking mode ([`DirectAgentDriver::on_gap`] decides
-    /// when this applies).
+    /// The clear stops waiting before the agent finished it. Either output
+    /// was lost while the fresh conversation was being opened or set up:
+    /// the answer it waited for may have gone with the output, or, in a
+    /// Guarded launch, the news that the agent left its asking mode
+    /// ([`DirectAgentDriver::on_gap`] decides when this applies). Or the
+    /// user gave up on it, which [`Self::stop_pending`] never lets happen
+    /// to a Guarded clear past its opening. The caller sends what waited.
     ///
     /// Before the agent named the new conversation, the current one goes
     /// on (the agent may have opened one this driver will never address).
@@ -3356,16 +3405,11 @@ impl AcpDriver {
     /// has forgotten the request, so its answer is ignored by its ID. Any
     /// other launch goes on in the new conversation with whatever settings
     /// were confirmed.
-    fn clear_cut_short(&mut self, plan: &LaunchPlan, out: &mut Effects) {
+    fn clear_cut_short(&mut self, why: CutShort, plan: &LaunchPlan, out: &mut Effects) {
         let opened = self.clear_has_opened();
-        self.state.requests.retain(|request| {
-            !matches!(
-                request.call,
-                Call::NewConversation
-                    | Call::SetMode { startup: true, .. }
-                    | Call::SetConfig { startup: true, .. }
-            )
-        });
+        self.state
+            .requests
+            .retain(|request| !request.call.is_clear_step());
         self.state.startup.clear();
         self.state.config_fallback = false;
         if opened && plan.guarded {
@@ -3380,12 +3424,23 @@ impl AcpDriver {
         self.state.phase = Phase::Ready;
         out.notice(
             NoticeKind::Warning,
-            if opened {
-                "Some of the agent's output was lost while the new conversation was set up; its \
-                 model or effort may not be the ones the conversation had before"
-            } else {
-                "The conversation was not cleared: some of the agent's output was lost before it \
-                 answered; it goes on as before"
+            match (why, opened) {
+                (CutShort::OutputLost, true) => {
+                    "Some of the agent's output was lost while the new conversation was being set \
+                     up. Its model or effort may not match the previous conversation."
+                }
+                (CutShort::OutputLost, false) => {
+                    "The conversation was not cleared: some of the agent's output was lost before \
+                     it answered. This conversation continues."
+                }
+                (CutShort::GivenUp, true) => {
+                    "Farhelm stopped waiting for the agent to finish setting up the new \
+                     conversation. Its model or effort may not match the previous conversation."
+                }
+                (CutShort::GivenUp, false) => {
+                    "The conversation was not cleared: Farhelm stopped waiting for the agent to \
+                     start a new one. This conversation continues."
+                }
             }
             .to_string(),
         );
@@ -3423,14 +3478,9 @@ impl AcpDriver {
     /// can never be sent and are dropped, each with a warning.
     fn clear_undelivered(&mut self, out: &mut Effects) {
         let opened = self.clear_has_opened();
-        self.state.requests.retain(|request| {
-            !matches!(
-                request.call,
-                Call::NewConversation
-                    | Call::SetMode { startup: true, .. }
-                    | Call::SetConfig { startup: true, .. }
-            )
-        });
+        self.state
+            .requests
+            .retain(|request| !request.call.is_clear_step());
         self.state.startup.clear();
         self.state.config_fallback = false;
         self.state.phase = Phase::Ready;
@@ -3486,7 +3536,7 @@ impl AcpDriver {
             text,
             attachments,
             recordings,
-            prompt_id,
+            prompt_id: prompt_id.clone(),
         });
         out.event(DirectAgentOutput::TurnStarted {
             turn,
@@ -3498,6 +3548,7 @@ impl AcpDriver {
             rpc_id: id,
             uncertain: false,
             cancel_sent: false,
+            prompt_id,
         });
     }
 
@@ -3620,18 +3671,133 @@ impl AcpDriver {
     /// when the agent can no longer be told (it ended).
     fn withdraw_permissions(&mut self, answer: bool, out: &mut Effects) {
         for wait in std::mem::take(&mut self.state.permissions) {
-            if answer {
-                out.send(
-                    OutboundKind::PermissionAnswer,
-                    &json!({ "jsonrpc": "2.0", "id": wait.rpc_id,
-                             "result": { "outcome": { "outcome": "cancelled" } } }),
-                );
+            withdraw_permission(wait, answer, out);
+        }
+    }
+
+    // ---- Stops (`CONTRACT.md`, R-HCKBW) -------------------------------------------
+    //
+    // A stop names what the user saw. Each target is looked up in the state
+    // of this very step and left alone when it is gone, without a word: the
+    // user pressed a key at something that ended on its own, and whatever
+    // took its place was not what they asked to stop.
+
+    fn stop(
+        &mut self,
+        target: StopTarget,
+        plan: &LaunchPlan,
+        now_ms: u64,
+        out: &mut Effects,
+    ) -> Result<(), String> {
+        match target {
+            StopTarget::Turn { turn } => self.stop_turn(turn, now_ms, out),
+            StopTarget::Prompt {
+                prompt_id,
+                if_waiting,
+            } => {
+                let started = self
+                    .state
+                    .turn
+                    .as_ref()
+                    .filter(|turn| turn.prompt_id.as_ref() == Some(&prompt_id))
+                    .map(|turn| turn.turn);
+                let waits = self
+                    .state
+                    .queued
+                    .iter()
+                    .any(|held| held.prompt_id.as_ref() == Some(&prompt_id));
+                match started.or(if_waiting.filter(|_| waits)) {
+                    Some(turn) => self.stop_turn(turn, now_ms, out),
+                    None => Ok(()),
+                }
             }
-            out.event(DirectAgentOutput::PermissionResolved {
-                resolved_at_ms: out.event_time,
-                request_id: wait.request_id,
-                outcome: PermissionOutcome::Cancelled,
-            });
+            StopTarget::Request { request_id } => {
+                self.stop_request(&request_id, now_ms, out);
+                Ok(())
+            }
+            StopTarget::Pending { id } => {
+                self.stop_pending(id, plan, now_ms, out);
+                Ok(())
+            }
+        }
+    }
+
+    /// Cancel turn `turn` if it is the open one, and withdraw what it asked
+    /// the user. The agent's answer ends the turn, except an uncertain one,
+    /// whose answer may already be lost, which ends here.
+    fn stop_turn(&mut self, turn: u64, now_ms: u64, out: &mut Effects) -> Result<(), String> {
+        if self
+            .state
+            .turn
+            .as_ref()
+            .is_none_or(|open| open.turn != turn)
+        {
+            return Ok(());
+        }
+        // `session/cancel` names the conversation.
+        self.refuse_overlong_conversation()?;
+        let Some(open) = self.state.turn.as_mut() else {
+            return Ok(());
+        };
+        let uncertain = open.uncertain;
+        if !open.cancel_sent {
+            open.cancel_sent = true;
+            out.send(
+                OutboundKind::Cancel,
+                &json!({ "jsonrpc": "2.0", "method": "session/cancel",
+                         "params": { "sessionId": self.session_id() } }),
+            );
+        }
+        self.withdraw_permissions(true, out);
+        self.withdraw_questions(true, out);
+        if uncertain {
+            self.end_turn(StopReason::Cancelled, TurnEnd::Over, now_ms, out);
+        }
+        Ok(())
+    }
+
+    /// Refuse one permission request that waits with no turn open, then
+    /// send what waited behind it, as a user's own answer does. One a turn
+    /// has open is left to the stop of that turn, which the viewer names
+    /// instead: refusing it alone would leave the turn running.
+    fn stop_request(&mut self, request_id: &str, now_ms: u64, out: &mut Effects) {
+        if self.state.turn.is_some() {
+            return;
+        }
+        let Some(index) = self
+            .state
+            .permissions
+            .iter()
+            .position(|wait| wait.request_id == request_id)
+        else {
+            return;
+        };
+        withdraw_permission(self.state.permissions.remove(index), true, out);
+        self.send_queued(now_ms, out);
+    }
+
+    /// Give up on the change shown under request `id`.
+    ///
+    /// A setting change shown is every one up to that ID, and stays what the
+    /// user meant although a turn may have opened since. A clear moves on
+    /// one request at a time, and how far it is decides what giving up does,
+    /// so there only the request shown counts. Past the opening of a
+    /// Guarded run's new conversation nothing is given up: no later answer
+    /// would be read that says the agent left its asking mode (R-3CZP5).
+    /// Viewers were told so ([`PendingKind::Clear`]).
+    fn stop_pending(&mut self, id: u64, plan: &LaunchPlan, now_ms: u64, out: &mut Effects) {
+        if self.state.phase != Phase::Clearing {
+            if self.state.phase == Phase::Ready {
+                self.retire_setting_changes(id, CutShort::GivenUp, out);
+            }
+            return;
+        }
+        let shown = self.pending_change(plan);
+        if shown.is_some_and(|pending| {
+            pending.id == id && pending.kind == PendingKind::Clear { can_give_up: true }
+        }) {
+            self.clear_cut_short(CutShort::GivenUp, plan, out);
+            self.send_queued(now_ms, out);
         }
     }
 
@@ -5464,31 +5630,7 @@ impl DirectAgentDriver for AcpDriver {
                 self.send_prompt(text, attachments, recordings, prompt_id, now_ms, out);
                 Ok(())
             }
-            DirectAgentInput::CancelTurn => {
-                if self.state.turn.is_none() {
-                    return Ok(());
-                }
-                // `session/cancel` names the conversation.
-                self.refuse_overlong_conversation()?;
-                let Some(turn) = self.state.turn.as_mut() else {
-                    return Ok(());
-                };
-                let uncertain = turn.uncertain;
-                if !turn.cancel_sent {
-                    turn.cancel_sent = true;
-                    out.send(
-                        OutboundKind::Cancel,
-                        &json!({ "jsonrpc": "2.0", "method": "session/cancel",
-                                 "params": { "sessionId": self.session_id() } }),
-                    );
-                }
-                self.withdraw_permissions(true, out);
-                self.withdraw_questions(true, out);
-                if uncertain {
-                    self.end_turn(StopReason::Cancelled, TurnEnd::Over, now_ms, out);
-                }
-                Ok(())
-            }
+            DirectAgentInput::Stop { target } => self.stop(target, plan, now_ms, out),
             DirectAgentInput::RespondPermission {
                 request_id,
                 option_id,
@@ -5702,7 +5844,7 @@ impl DirectAgentDriver for AcpDriver {
                 self.lose_tool_state(out);
                 let guard_in_doubt = plan.guarded && self.clear_has_opened();
                 if guard_in_doubt || !self.clear_request_unsent(unsent) {
-                    self.clear_cut_short(plan, out);
+                    self.clear_cut_short(CutShort::OutputLost, plan, out);
                     self.send_queued(now_ms, out);
                 }
                 return;
@@ -5737,7 +5879,7 @@ impl DirectAgentDriver for AcpDriver {
         }
         self.withdraw_questions(true, out);
         self.lose_tool_state(out);
-        self.retire_setting_changes(out);
+        self.retire_setting_changes(u64::MAX, CutShort::OutputLost, out);
         if let Some(turn) = self.state.turn.as_mut() {
             turn.uncertain = true;
             // A possible answer that was dropped for its length or
@@ -5927,6 +6069,37 @@ impl DirectAgentDriver for AcpDriver {
 
     fn queued_prompts(&self) -> Vec<farhelm_proto::direct_agent::QueuedPrompt> {
         self.queue_listing()
+    }
+
+    /// During a clear, the one request it waits for; its setup goes a step
+    /// at a time, so there is at most one. In a ready session the setting
+    /// changes the user made, unless a turn is open: the turn says more, and
+    /// stopping it comes first. One sent during a turn shows once the turn
+    /// ends.
+    fn pending_change(&self, plan: &LaunchPlan) -> Option<PendingChange> {
+        let newest = |of: fn(&Call) -> bool| {
+            self.state
+                .requests
+                .iter()
+                .filter(|request| of(&request.call))
+                .map(|request| request.id)
+                .max()
+        };
+        match self.state.phase {
+            Phase::Clearing => newest(Call::is_clear_step).map(|id| PendingChange {
+                id,
+                kind: PendingKind::Clear {
+                    can_give_up: !(plan.guarded && self.clear_has_opened()),
+                },
+            }),
+            Phase::Ready if self.state.turn.is_none() => {
+                newest(Call::is_user_setting).map(|id| PendingChange {
+                    id,
+                    kind: PendingKind::Settings,
+                })
+            }
+            _ => None,
+        }
     }
 
     /// A clear holds the queue for the whole of `Clearing`: from
@@ -6220,6 +6393,23 @@ fn state_in_format_one(saved: &Value) -> Result<(), String> {
     } else {
         Ok(())
     }
+}
+
+/// End a waiting permission request as cancelled: for the agent too when
+/// `answer`, and for viewers.
+fn withdraw_permission(wait: PermissionWait, answer: bool, out: &mut Effects) {
+    if answer {
+        out.send(
+            OutboundKind::PermissionAnswer,
+            &json!({ "jsonrpc": "2.0", "id": wait.rpc_id,
+                     "result": { "outcome": { "outcome": "cancelled" } } }),
+        );
+    }
+    out.event(DirectAgentOutput::PermissionResolved {
+        resolved_at_ms: out.event_time,
+        request_id: wait.request_id,
+        outcome: PermissionOutcome::Cancelled,
+    });
 }
 
 /// Answer the agent's permission request `id` as cancelled, at once, and

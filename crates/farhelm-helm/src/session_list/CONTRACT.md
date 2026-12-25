@@ -169,9 +169,9 @@ to a supervisor.
 
 - R-13P8M: `farhelm agent notify` upserts the blocked row; a host keeps only its `LIST_SESSIONS_CAP` newest marks
   because the session id comes from an untrusted supervisor.
-- R-X79PX: The blocked mark clears on user-produced terminal input (a direct agent's prompt, retraction, answer, cancel
-  or conversation clear included), a successful Stop or Restart, confirmed Delete, Replace's source removal, and
-  accepted listings (list in detail).
+- R-X79PX: The blocked mark clears on user-produced terminal input (a direct agent's prompt, retraction, answer, stop or
+  conversation clear included), a successful Stop or Restart, confirmed Delete, Replace's source removal, and accepted
+  listings (list in detail).
 
 **Notification read marks**
 
@@ -530,8 +530,9 @@ Beyond R-KAMR0 (the product's clearing rules), the clearing paths are:
    press, release or drag. Focus reports, motion with no button held, wheel reports and undecodable frames do not count,
    since the app sends the first by itself and the others can reach a window that is not active. On a direct-agent
    stream, sending a prompt, retracting a queued prompt, answering a permission question, answering, declining or
-   cancelling a form question, cancelling the turn or clearing the conversation counts; changing the agent's mode or a
-   setting such as its model does not, since neither acts on what the agent is waiting for.
+   cancelling a form question, stopping what the surface shows (a turn, a permission request, or an unanswered setting
+   change or conversation clear) or clearing the conversation counts; changing the agent's mode or a setting such as its
+   model does not, since neither acts on what the agent is waiting for.
 2. A successful Stop or Restart.
 3. Confirmed Delete and Replace's removal of its source.
 4. Each accepted listing on the current connection, which clears a session reported ended or, when the listing is not

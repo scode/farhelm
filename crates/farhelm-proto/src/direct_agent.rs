@@ -175,11 +175,12 @@ macro_rules! bound {
 /// One supervisor-to-viewer message on a direct-agent stream.
 ///
 /// An attach's catch-up is one [`DirectAgentOutput::Snapshot`], then the ordinary `ReplayComplete` marker, then live
-/// events. The snapshot carries the current phase, queue and turn, so its transcript excludes snapshots and the
-/// live-only [`DirectAgentOutput::PhaseChanged`], [`DirectAgentOutput::QueueUpdated`],
-/// [`DirectAgentOutput::TurnUncertain`] and [`DirectAgentOutput::QuestionRequested`]. It excludes
-/// [`DirectAgentOutput::PromptRefused`], [`DirectAgentOutput::QuestionResponseRefused`] and a notice of the kind
-/// [`NoticeKind::InputRefused`] too, which answer one viewer and are no part of the conversation.
+/// events. The snapshot carries the current phase, queue, pending change and turn, so its transcript excludes snapshots
+/// and the live-only [`DirectAgentOutput::PhaseChanged`], [`DirectAgentOutput::QueueUpdated`],
+/// [`DirectAgentOutput::PendingChanged`], [`DirectAgentOutput::TurnUncertain`] and
+/// [`DirectAgentOutput::QuestionRequested`]. It excludes [`DirectAgentOutput::PromptRefused`],
+/// [`DirectAgentOutput::QuestionResponseRefused`] and a notice of the kind [`NoticeKind::InputRefused`] too, which
+/// answer one viewer and are no part of the conversation.
 ///
 /// Every answer to a [`DirectAgentInput::SendPrompt`] names the prompt by the `prompt_id` it was sent with: the
 /// queue's [`QueuedPrompt`], the [`DirectAgentOutput::UserPrompt`] and the refusal. That ID is how a viewer tells its
@@ -361,6 +362,37 @@ pub enum DirectAgentOutput {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         retracted: Option<u64>,
     },
+    /// What the supervisor waits for between turns changed; the new value replaces the one the snapshot or an earlier
+    /// change gave. Without this a viewer sees an idle agent while a `/clear` is refused for a reason it cannot name,
+    /// and has nothing to aim a stop at. Live only, like a phase change: [`DirectAgentOutput::validate`] refuses it
+    /// inside a snapshot's transcript, and a viewer that attaches later reads the snapshot's `pending`.
+    PendingChanged {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pending: Option<PendingChange>,
+    },
+}
+
+/// A request of the user's that the agent has not answered, while no turn is open (R-ZE9PQ).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingChange {
+    /// What a [`StopTarget::Pending`] quotes to give up on it. It names the change only on the attachment that was
+    /// shown it (R-ZE9PQ, R-HCKBW).
+    pub id: u64,
+    pub kind: PendingKind,
+}
+
+/// What a [`PendingChange`] waits for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum PendingKind {
+    /// The agent's answer to one or more mode or setting changes. Every one up to the shown ID is given up together.
+    Settings,
+    /// A conversation clear that is still opening or setting up its new conversation (R-BWGME).
+    Clear {
+        /// Whether a stop can end it. False once a Guarded run's new conversation is being set up: going on there
+        /// without the agent's confirmation could leave it acting without asking (R-3CZP5).
+        can_give_up: bool,
+    },
 }
 
 /// Where the agent's protocol session stands, so a viewer can tell an agent that cannot take work yet from one that
@@ -418,6 +450,10 @@ pub struct DirectAgentSnapshot {
     /// how the editor handles a send missing from both this list and the transcript.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub queued_prompts: Vec<QueuedPrompt>,
+    /// What the supervisor waits for between turns, if anything. Later changes reach a live viewer as a
+    /// [`DirectAgentOutput::PendingChanged`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<PendingChange>,
     /// The most recent transcript events that fit, oldest first, led while the phase is starting or failed by a
     /// bounded prefix of the current run's checkout-preparation notices (R-6A50T). Excludes snapshots and live-only
     /// events (see [`DirectAgentOutput`]).
@@ -793,6 +829,11 @@ impl DirectAgentOutput {
                         DirectAgentOutput::QueueUpdated { .. } => {
                             return Err(bound!("a snapshot's transcript holds a queue update"));
                         }
+                        // The same for what the supervisor waits for: replayed, it would offer a stop for a change
+                        // that was settled long ago.
+                        DirectAgentOutput::PendingChanged { .. } => {
+                            return Err(bound!("a snapshot's transcript holds a pending change"));
+                        }
                         // A turn number can recur across runs. Only the snapshot's active turn can say whether
                         // the current turn lost continuity.
                         DirectAgentOutput::TurnUncertain { .. } => {
@@ -844,7 +885,8 @@ impl DirectAgentOutput {
             | DirectAgentOutput::TurnFinished { .. }
             | DirectAgentOutput::OutputGap { .. }
             | DirectAgentOutput::Exited { .. }
-            | DirectAgentOutput::PhaseChanged { .. } => {}
+            | DirectAgentOutput::PhaseChanged { .. }
+            | DirectAgentOutput::PendingChanged { .. } => {}
             DirectAgentOutput::ToolCallStarted {
                 id,
                 title,
@@ -1065,8 +1107,9 @@ pub enum DirectAgentInput {
         /// left it out could not tell what became of its prompt.
         prompt_id: String,
     },
-    /// Cancel the turn in progress. Nothing happens when none is.
-    CancelTurn,
+    /// Stop the one thing the viewer was shown. Nothing happens, and nothing is said, when it is already over: what
+    /// runs instead was not what the user asked to stop (R-HCKBW).
+    Stop { target: StopTarget },
     /// Answer a permission request with one of its options, by the IDs the viewer rendered.
     RespondPermission {
         request_id: String,
@@ -1101,6 +1144,41 @@ pub enum DirectAgentInput {
     },
 }
 
+/// What a [`DirectAgentInput::Stop`] is aimed at: what the frame on the user's screen showed.
+///
+/// Each names one thing, so a stop that arrives late cannot end whatever took its place, a queued prompt's turn say. A
+/// stop that meant "whatever is in the way" would also refuse a permission request nobody has seen yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum StopTarget {
+    /// The turn with this number, as [`DirectAgentOutput::TurnStarted`] and [`ActiveTurn`] give it.
+    Turn { turn: u64 },
+    /// The turn this prompt started, for a viewer that sent the prompt and has not seen its turn yet.
+    Prompt {
+        /// The ID the prompt was sent with.
+        prompt_id: String,
+        /// The older turn to stop instead if the prompt still waits in the queue, for a viewer that showed one. Absent,
+        /// a prompt that waits makes the stop do nothing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        if_waiting: Option<u64>,
+    },
+    /// One permission request that waits with no turn open, which is answered as cancelled. A request of an open turn
+    /// goes with the turn instead.
+    Request { request_id: String },
+    /// The unanswered change shown under this ID ([`PendingChange::id`]).
+    Pending { id: u64 },
+}
+
+impl StopTarget {
+    fn validate(&self) -> Result<(), DirectAgentError> {
+        match self {
+            StopTarget::Prompt { prompt_id, .. } => check_prompt_id(Some(prompt_id)),
+            StopTarget::Request { request_id } => check_id("permission request id", request_id),
+            StopTarget::Turn { .. } | StopTarget::Pending { .. } => Ok(()),
+        }
+    }
+}
+
 impl DirectAgentInput {
     /// Decode one data frame's payload, refusing anything the supervisor must refuse.
     pub fn decode(bytes: &[u8]) -> Result<DirectAgentInput, DirectAgentError> {
@@ -1127,7 +1205,7 @@ impl DirectAgentInput {
         match self {
             DirectAgentInput::SendPrompt { .. } => DIRECT_AGENT_MAX_PROMPT_MESSAGE,
             DirectAgentInput::RespondQuestion { .. } => DIRECT_AGENT_MAX_QUESTION_RESPONSE,
-            DirectAgentInput::CancelTurn
+            DirectAgentInput::Stop { .. }
             | DirectAgentInput::RespondPermission { .. }
             | DirectAgentInput::SetConfigOption { .. }
             | DirectAgentInput::SetMode { .. }
@@ -1148,9 +1226,8 @@ impl DirectAgentInput {
                 validate_prompt(text, attachments, recordings)?;
                 check_prompt_id(Some(prompt_id))
             }
-            DirectAgentInput::CancelTurn
-            | DirectAgentInput::NewConversation
-            | DirectAgentInput::RetractQueued { .. } => Ok(()),
+            DirectAgentInput::Stop { target } => target.validate(),
+            DirectAgentInput::NewConversation | DirectAgentInput::RetractQueued { .. } => Ok(()),
             DirectAgentInput::RespondPermission {
                 request_id,
                 option_id,

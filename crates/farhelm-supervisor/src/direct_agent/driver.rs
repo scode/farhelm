@@ -11,8 +11,8 @@
 //! what lets the driver tests run scripted transcripts deterministically.
 
 use farhelm_proto::direct_agent::{
-    ActiveTurn, DirectAgentInput, DirectAgentOutput, PermissionRequest, PlanEntry, QuestionRequest,
-    QueuedPrompt, SessionMeta,
+    ActiveTurn, DirectAgentInput, DirectAgentOutput, PendingChange, PermissionRequest, PlanEntry,
+    QuestionRequest, QueuedPrompt, SessionMeta,
 };
 use serde::{Deserialize, Serialize};
 
@@ -539,6 +539,11 @@ pub(crate) trait DirectAgentDriver: Send {
     /// [`DriverView`] that say what the agent has open, likewise without
     /// building the rest, for the runtime's per-line checks.
     fn open_work(&self) -> OpenWork;
+    /// What the driver waits for with no turn open: a setting change of the
+    /// user's or a clear (`CONTRACT.md`, R-ZE9PQ). Not in [`DriverView`],
+    /// since it depends on the run's launch `plan` too (whether a clear can
+    /// still be given up), and the runtime compares it after every step.
+    fn pending_change(&self, plan: &LaunchPlan) -> Option<PendingChange>;
     /// Prompts still waiting for the agent, oldest first, each with its id
     /// (R-6A50T).
     ///

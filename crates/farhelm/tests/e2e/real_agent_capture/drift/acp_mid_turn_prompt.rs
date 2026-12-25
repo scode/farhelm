@@ -5,7 +5,9 @@ use super::acp_base::{Wire, attach, failure, finish, prompt, with_acp};
 use super::*;
 use crate::direct_viewer::DirectViewer;
 use farhelm_proto::LaunchPermission;
-use farhelm_proto::direct_agent::{DirectAgentInput, DirectAgentOutput as Event, StopReason};
+use farhelm_proto::direct_agent::{
+    DirectAgentInput, DirectAgentOutput as Event, StopReason, StopTarget,
+};
 use std::sync::Mutex;
 
 drift_cases! {
@@ -198,8 +200,20 @@ async fn cancel_and_check(
     if !wire.lock().unwrap().carried(session)? {
         return Err(anyhow::anyhow!("no carried turn to cancel: {}", flags.state()).into());
     }
+    let turn = viewer
+        .on(1)
+        .iter()
+        .rev()
+        .find_map(|event| match event {
+            Event::TurnStarted { turn, .. } => Some(*turn),
+            _ => None,
+        })
+        .ok_or_else(|| anyhow::anyhow!("the prompt sent mid-turn started no turn"))?;
+    let stop = DirectAgentInput::Stop {
+        target: StopTarget::Turn { turn },
+    };
     viewer
-        .try_input(1, &DirectAgentInput::CancelTurn, LOOKUP_LIMIT)
+        .try_input(1, &stop, LOOKUP_LIMIT)
         .await
         .map_err(anyhow::Error::msg)?;
     viewer

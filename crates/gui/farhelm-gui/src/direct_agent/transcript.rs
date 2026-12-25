@@ -1144,6 +1144,7 @@ impl Transcript {
         self.thinking = match &event {
             DirectAgentOutput::ThoughtDelta { .. } => true,
             DirectAgentOutput::PhaseChanged { .. }
+            | DirectAgentOutput::PendingChanged { .. }
             | DirectAgentOutput::QueueUpdated { .. }
             | DirectAgentOutput::PromptRefused { .. }
             | DirectAgentOutput::QuestionResponseRefused { .. }
@@ -1170,6 +1171,8 @@ impl Transcript {
         self.settling = false;
         match event {
             DirectAgentOutput::Snapshot(_) => {}
+            // Nothing draws an unanswered setting change or `/clear` yet.
+            DirectAgentOutput::PendingChanged { .. } => {}
             DirectAgentOutput::PhaseChanged { phase } => {
                 // The notices it hides or shows are no output that arrived: they count as a fold change, as a read
                 // folding as it finishes does (see "The phase, runs and startup output" in the module docs).
@@ -4009,6 +4012,7 @@ mod tests {
             pending_permissions: Vec::new(),
             pending_questions: Vec::new(),
             queued_prompts: Vec::new(),
+            pending: None,
             transcript,
             earlier_omitted: false,
         })

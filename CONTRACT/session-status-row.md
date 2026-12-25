@@ -60,8 +60,8 @@ part; each harness's own status reading is in its harness part.
 - R-5TBDD: The launcher's permission choice has a separate ? button with the same help, opening the docs section on
   permission modes.
 - R-X3YRS: For Claude, Grok, Muse, and Cursor, a definite no-checks status reading (or a direct agent's switch to an
-  unrestricted mode, reported or counted as made after lost output) escalates non-YOLO shields to YOLO, with hover and
-  screen-reader text naming the source (detail).
+  unrestricted mode, reported, or counted as made after lost output or once the user stopped waiting for its answer)
+  escalates non-YOLO shields to YOLO, with hover and screen-reader text naming the source (detail).
 - R-P951M: Observed YOLO latches for the rest of the agent run and never makes a shield safer; Restart, Replace, resume
   or a supervisor restart clear it.
 - R-SGT28: Status-line permission reading is advisory and best effort: a missed or late reading is outside the
@@ -124,7 +124,7 @@ part; each harness's own status reading is in its harness part.
   status rules are unaffected.
 - R-KAMR0: The blocked mark clears when the user switches to the session (accepted gap in detail) or sends user input to
   its terminal (forwarded clicks and drags only while mouse reporting is on; a directly integrated agent's prompt,
-  retraction, answer, cancel or conversation clear included), or when the session stops, restarts, ends, is replaced,
+  retraction, answer, stop or conversation clear included), or when the session stops, restarts, ends, is replaced,
   deleted or unlisted (details in detail).
 - R-F8MVJ: Blocked marks survive helm restarts; a host keeps at most as many marks as its session listing can show.
 - R-ECBZT: A supervisor-detected waiting status is separate from the blocked mark and clears only when the supervisor
@@ -371,8 +371,9 @@ field are the supervisor's rules.
 
 A directly integrated agent has no status line to read: its protocol reports the mode, and a switch to an unrestricted
 mode during the run latches the same evidence for the rest of that run, as does a switch to one the user asked for that
-was still unanswered when output was lost (R-2G0T3). Its hover and screen-reader text say the agent reported such a
-switch over its protocol, or was asked for one and some of its output was lost, and keep the launch description.
+was still unanswered when output was lost (R-2G0T3) or when the user stopped waiting for it (R-HCKBW). Its hover and
+screen-reader text say the agent reported such a switch over its protocol, or was asked for one that Farhelm never
+received confirmation of, and keep the launch description.
 
 When the user requests a switch to an unrestricted mode in Antigravity (Farhelm), count a bare acknowledgment or a
 successful reply listing the mode option without a current value as a reported switch for the shield unless a later
@@ -616,8 +617,9 @@ The mark clears:
 - when the session stops, restarts, ends, is replaced or deleted, or no longer appears in its host's complete listing.
 
 For a directly integrated agent, sending a prompt, retracting a queued prompt, answering a permission question,
-answering, declining or cancelling a form question, cancelling the turn or clearing the conversation counts as typing
-into its terminal; changing its mode or a setting such as its model does not.
+answering, declining or cancelling a form question, stopping what the surface shows (a turn, a permission request, or an
+unanswered setting change or conversation clear) or clearing the conversation counts as typing into its terminal;
+changing its mode or a setting such as its model does not.
 
 Accepted gap: a switch made while the app's row has not yet received the blocked update from the helm sends no switch
 signal and does not clear the mark.

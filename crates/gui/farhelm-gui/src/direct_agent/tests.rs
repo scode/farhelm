@@ -27,8 +27,8 @@ use farhelm_proto::direct_agent::{
     ActiveTurn, CommandInfo, ConfigCategory, ConfigChoice, ConfigOption, DirectAgentInput,
     DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot, ModeInfo, NoticeKind,
     PermissionOption, PermissionOptionKind, PermissionOutcome, PermissionRequest, PlanEntry,
-    PlanStatus, RESTART_SEPARATOR, SessionMeta, StopReason, ToolBody, ToolKind, ToolLocation,
-    ToolOutcome,
+    PlanStatus, RESTART_SEPARATOR, SessionMeta, StopReason, StopTarget, ToolBody, ToolKind,
+    ToolLocation, ToolOutcome,
 };
 use farhelm_proto::ui_channel::CollectionState;
 use gpui::{
@@ -271,6 +271,7 @@ pub(crate) fn snapshot(
         pending_permissions: asks,
         pending_questions: Vec::new(),
         queued_prompts: Vec::new(),
+        pending: None,
         transcript,
         earlier_omitted: false,
     })
@@ -351,7 +352,8 @@ impl Harness<'_> {
     /// The input the view sent since the last call, with whether it reached the attachment it was stamped for.
     ///
     /// A prompt's own ID is random, so it is checked here (a UUID no earlier prompt of this harness had, R-QEZRK) and
-    /// replaced with [`SENT_ID`], which is what the tests' expected inputs carry.
+    /// replaced with [`SENT_ID`], which is what the tests' expected inputs carry. A stop that names the newest prompt
+    /// sent carries [`SENT_ID`] too.
     fn sent(&mut self) -> Vec<(DirectAgentInput, bool)> {
         let received = self.fake().received();
         received
@@ -366,6 +368,13 @@ impl Harness<'_> {
                         assert!(!self.sent_ids.contains(prompt_id), "{prompt_id} was reused");
                         self.sent_ids
                             .push(std::mem::replace(prompt_id, SENT_ID.to_owned()));
+                    }
+                    if let DirectAgentInput::Stop {
+                        target: StopTarget::Prompt { prompt_id, .. },
+                    } = &mut input
+                        && self.sent_ids.last() == Some(prompt_id)
+                    {
+                        *prompt_id = SENT_ID.to_owned();
                     }
                     Some((input, delivered))
                 }
@@ -529,6 +538,22 @@ const SENT_ID: &str = "sent";
 /// A prompt the user sent.
 fn send_prompt(text: &str) -> (DirectAgentInput, bool) {
     send_prompt_with(text, &[])
+}
+
+/// A stop of turn `turn`.
+pub(crate) fn stop(turn: u64) -> (DirectAgentInput, bool) {
+    let target = StopTarget::Turn { turn };
+    (DirectAgentInput::Stop { target }, true)
+}
+
+/// A stop of the turn of the prompt with the ID `prompt_id`, or of turn `if_waiting` if that prompt still waits.
+/// [`SENT_ID`] is the newest prompt the view sent.
+fn stop_prompt(prompt_id: &str, if_waiting: Option<u64>) -> (DirectAgentInput, bool) {
+    let target = StopTarget::Prompt {
+        prompt_id: prompt_id.to_owned(),
+        if_waiting,
+    };
+    (DirectAgentInput::Stop { target }, true)
 }
 
 /// A prompt the user sent with the chips `attachments` on it: the paths the uploads came back with, in chip order.
@@ -1047,7 +1072,7 @@ fn assert_mid_turn_premise(h: &mut Harness<'_>, turn: Option<u64>, asking: bool)
 ///
 /// Spec: with the host holding `first` and `second` during a turn, Escape asks it to take back `second` (by its id) and
 /// nothing more; the update confirming that puts `second` in the editor. With the draft cleared, Escape takes back
-/// `first` the same way, and with that cleared too, Escape sends `CancelTurn`.
+/// `first` the same way, and with that cleared too, Escape stops the turn.
 #[gpui::test]
 fn escape_retracts_the_newest_queued_prompt_before_it_cancels_the_turn(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -1071,7 +1096,7 @@ fn escape_retracts_the_newest_queued_prompt_before_it_cancels_the_turn(cx: &mut 
     assert_eq!(h.read(|view, cx| view.draft(cx)).as_deref(), Some("first"));
     keys(h.cx, "ctrl-c");
     keys(h.cx, "escape");
-    assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+    assert_eq!(h.sent(), [stop(1)]);
 }
 
 /// Why: R-ATSYP, R-DBDAA, R-TS3VJ. An empty editor's Escape is the user taking back the waiting prompt they see. The
@@ -1087,7 +1112,7 @@ fn escape_retracts_the_newest_queued_prompt_before_it_cancels_the_turn(cx: &mut 
 /// Spec: with turn 1 running and the host holding `queued`, with a frame showing it on screen, the supervisor sends it
 /// on (the emptied queue, turn 1's end, its echo and turn 2's start, in one delivery). An Escape before the next frame
 /// is shown sends nothing. Once a frame showing no queue is on screen, agent text arrives and an Escape that beats the
-/// frame drawing it sends `CancelTurn`. The stale press is still the editor's: a tooltip showing before it stays open
+/// frame drawing it stops turn 2. The stale press is still the editor's: a tooltip showing before it stays open
 /// (R-DBDAA).
 #[gpui::test]
 fn escape_aimed_at_a_queued_prompt_that_went_meanwhile_does_not_interrupt(cx: &mut TestAppContext) {
@@ -1134,7 +1159,7 @@ fn escape_aimed_at_a_queued_prompt_that_went_meanwhile_does_not_interrupt(cx: &m
     // Raw input again: the press beats the frame that draws the new text.
     h.cx.simulate_keystrokes("escape");
     settle(h.cx);
-    assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+    assert_eq!(h.sent(), [stop(2)]);
 }
 
 impl Harness<'_> {
@@ -1175,7 +1200,7 @@ impl Harness<'_> {
 /// them away. Only a press that does something may stop at the editor.
 ///
 /// Spec: with the agent ready, no turn running and nothing queued, and the empty editor focused, Escape closes a
-/// showing tooltip and sends nothing. With turn 1 running, Escape sends `CancelTurn` and leaves a tooltip shown before
+/// showing tooltip and sends nothing. With turn 1 running, Escape stops the turn and leaves a tooltip shown before
 /// it open.
 #[gpui::test]
 fn an_idle_escape_in_an_empty_editor_still_closes_a_tooltip(cx: &mut TestAppContext) {
@@ -1196,7 +1221,7 @@ fn an_idle_escape_in_an_empty_editor_still_closes_a_tooltip(cx: &mut TestAppCont
     h.send(turn_one_started());
     let _tip = h.show_tooltip();
     keys(h.cx, "escape");
-    assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+    assert_eq!(h.sent(), [stop(1)]);
     assert!(
         h.tooltip_shown(),
         "the interrupt kept the key from the tooltip"
@@ -1242,10 +1267,7 @@ fn escape_takes_back_only_the_newest_prompt_on_screen(cx: &mut TestAppContext) {
 /// cancels the turn, or takes back `queued`.
 #[gpui::test]
 fn escape_waits_for_a_returning_surface_to_be_shown(cx: &mut TestAppContext) {
-    for (held, expected) in [
-        (&[][..], (DirectAgentInput::CancelTurn, true)),
-        (&["queued"][..], retract(1)),
-    ] {
+    for (held, expected) in [(&[][..], stop(1)), (&["queued"][..], retract(1))] {
         let mut app = cx.new_app();
         let mut h = harness(&mut app);
         h.attach(holding(snapshot(Vec::new(), turn_one(), Vec::new()), held));
@@ -1265,6 +1287,159 @@ fn escape_waits_for_a_returning_surface_to_be_shown(cx: &mut TestAppContext) {
         keys(h.cx, "escape");
         assert_eq!(h.sent(), [expected]);
         app.quit();
+    }
+}
+
+/// Why: R-HCKBW, R-TS3VJ. A press is aimed at the turn on screen. When that turn ends and the next one starts while
+/// the key travels, a stop of "the open turn" would end work the user queued on purpose.
+///
+/// Spec: with turn 1 on screen, turn 1 ends and turn 2 starts. Escape or Ctrl+C before a frame shows turn 2 sends
+/// nothing. After it, the key stops turn 2.
+#[gpui::test]
+fn a_key_aimed_at_a_turn_that_just_ended_leaves_the_next_one_alone(cx: &mut TestAppContext) {
+    for key in ["escape", "ctrl-c"] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+        h.choose();
+        h.present();
+        assert_eq!(
+            h.read(|view, _| view.escape_shows_a_queued_prompt()),
+            Some(false),
+            "the premise: turn 1 is on screen, with nothing queued"
+        );
+        h.fake().output(turn_one_done());
+        h.send(DirectAgentOutput::TurnStarted {
+            turn: 2,
+            started_at_ms: 1,
+        });
+        assert_eq!(
+            h.read(|view, _| view.transcript().turn().map(|turn| turn.turn)),
+            Some(2),
+            "the premise"
+        );
+        // Raw input: the press beats the frame that shows turn 2.
+        h.cx.simulate_keystrokes(key);
+        settle(h.cx);
+        assert!(h.sent().is_empty(), "{key} was aimed at turn 1");
+        test_support::release(h.cx, key);
+        keys(h.cx, key);
+        assert_eq!(h.sent(), [stop(2)], "{key}");
+        app.quit();
+    }
+}
+
+/// Why: R-DBDAA. Right after a send behind a running turn, the app can't know whether the agent will take the prompt
+/// or the host will queue it. Ctrl+C means the turn the user sees working, so the host has to be told both. Escape
+/// means the prompt alone, since its next press takes back one that waits.
+///
+/// Spec: during turn 1, `next` goes out to an agent that takes prompts mid-turn, and nothing answers yet. Ctrl+C stops
+/// the turn of `next`, or turn 1 if `next` waits. Escape stops the turn of `next` and names no other. A second press of
+/// either stops turn 1.
+#[gpui::test]
+fn a_stop_right_after_a_send_names_the_prompt_and_then_the_turn(cx: &mut TestAppContext) {
+    for (key, if_waiting) in [("ctrl-c", Some(1)), ("escape", None)] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(taking_prompts_mid_turn(snapshot(
+            Vec::new(),
+            turn_one(),
+            Vec::new(),
+        )));
+        h.choose();
+        h.submit("next");
+        assert_eq!(h.sent(), [send_prompt("next")]);
+        assert_eq!(h.read(|view, _| view.bound_for_queue()), [false], "premise");
+        keys(h.cx, key);
+        assert_eq!(h.sent(), [stop_prompt(SENT_ID, if_waiting)], "{key}");
+        assert_eq!(h.in_flight(), ["next"], "the premise: still no answer");
+        keys(h.cx, key);
+        assert_eq!(h.sent(), [stop(1)], "{key}");
+        app.quit();
+    }
+}
+
+/// Why: R-ATSYP. An agent that takes prompts only between turns starts the first of two quick sends and queues the
+/// second. A stop that named the second would do nothing, and the first would keep working.
+///
+/// Spec: with an idle agent that takes no prompt during a turn, `first` and then `second` go out, neither answered.
+/// Ctrl+C names `first`.
+#[gpui::test]
+fn ctrl_c_after_two_sends_stops_the_one_the_agent_got(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.submit("first");
+    h.submit("second");
+    assert_eq!(
+        h.read(|view, _| view.bound_for_queue()),
+        [false, true],
+        "the premise"
+    );
+    let first = h.id_of("first");
+    h.sent();
+    keys(h.cx, "ctrl-c");
+    assert_eq!(h.sent(), [stop_prompt(&first, None)]);
+}
+
+/// Why: R-DBDAA, R-TS3VJ. Turn numbers and queue IDs start again with a new run or a restarted supervisor, and a
+/// surface that was covered usually shows the same ones when it comes back. What Escape was last shown must not count
+/// as on screen then, or a press on its way would act on a turn or a prompt the user has not seen.
+///
+/// Spec: with turn 1 running, once with nothing queued and once with `queued` held under ID 1, and that frame shown,
+/// (a) the link drops and the new attachment shows turn 1 and, where one was held, another prompt under ID 1, or (b)
+/// the view goes inert and comes back. An Escape before the new frame is shown sends nothing. After it, Escape stops
+/// turn 1, or takes back prompt 1.
+#[gpui::test]
+fn escape_forgets_what_it_was_shown_when_the_conversation_is_covered(cx: &mut TestAppContext) {
+    for reconnects in [true, false] {
+        for held in [false, true] {
+            let mut app = cx.new_app();
+            let mut h = harness(&mut app);
+            let turn_holding = |prompt: &'static str| {
+                let prompts = [prompt];
+                holding(
+                    snapshot(Vec::new(), turn_one(), Vec::new()),
+                    if held { &prompts } else { &[] },
+                )
+            };
+            h.attach(turn_holding("queued"));
+            h.choose();
+            h.present();
+            let shown = |h: &mut Harness<'_>| h.read(|view, _| view.escape_shows_a_queued_prompt());
+            assert_eq!(shown(&mut h), Some(held), "the premise");
+            if reconnects {
+                h.fake().drop_proven_link();
+                settle(h.cx);
+                h.present();
+                assert_eq!(shown(&mut h), None, "nothing to stop while cut off");
+                h.fake().attach();
+                h.fake().output(turn_holding("another"));
+                h.fake().replay_complete();
+                settle(h.cx);
+            } else {
+                let uncover = h.cover(Cover::Veil);
+                assert_eq!(shown(&mut h), None, "nothing to stop under the veil");
+                uncover(&mut h);
+            }
+            h.choose();
+            let case = format!("reconnects {reconnects}, held {held}");
+            assert!(h.editor_focused(), "{case}: Escape reaches the editor");
+            assert!(h.read(|view, _| view.is_live()), "{case}: the premise");
+            assert_eq!(shown(&mut h), None, "{case}: drawn, but not shown yet");
+            // Raw input: the press beats the new frame.
+            h.cx.simulate_keystrokes("escape");
+            settle(h.cx);
+            assert!(h.sent().is_empty(), "{case}");
+            test_support::release(h.cx, "escape");
+            keys(h.cx, "escape");
+            assert_eq!(
+                h.sent(),
+                [if held { retract(1) } else { stop(1) }],
+                "{case}"
+            );
+            app.quit();
+        }
     }
 }
 
@@ -1292,7 +1467,7 @@ fn ctrl_c_clears_a_draft_and_then_cancels_the_turn(cx: &mut TestAppContext) {
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
     assert!(h.sent().is_empty());
     keys(h.cx, "ctrl-c");
-    assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+    assert_eq!(h.sent(), [stop(1)]);
 }
 
 // ---- Held keys (R-DBDAA) --------------------------------------------------------------------------------------------
@@ -1313,7 +1488,7 @@ fn press_shown(cx: &mut VisualTestContext, chord: &'static str, held: bool) {
 /// Spec: during a turn with the host holding two prompts, a fresh Escape asks to take back the second; held repeats
 /// after it send nothing more. With the second confirmed, put back and cleared from the editor, held repeats still take
 /// nothing back. A fresh press takes back the first; with it put back and cleared, held repeats cancel nothing and
-/// leave a showing tooltip open (a repeat stops at the editor), and a further fresh press sends `CancelTurn`.
+/// leave a showing tooltip open (a repeat stops at the editor), and a further fresh press stops the turn.
 #[gpui::test]
 fn a_held_escape_takes_back_one_prompt_per_press(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -1355,7 +1530,7 @@ fn a_held_escape_takes_back_one_prompt_per_press(cx: &mut TestAppContext) {
     test_support::release(h.cx, "escape");
 
     press_shown(h.cx, "escape", false);
-    assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+    assert_eq!(h.sent(), [stop(1)]);
     test_support::release(h.cx, "escape");
     assert!(h.editor_focused());
 }
@@ -1365,7 +1540,7 @@ fn a_held_escape_takes_back_one_prompt_per_press(cx: &mut TestAppContext) {
 /// (R-DBDAA: each draft clear or interrupt needs a fresh press).
 ///
 /// Spec: during a turn with a draft typed, a fresh Ctrl+C clears the draft; held repeats after it send nothing. After a
-/// release, a fresh press sends `CancelTurn`.
+/// release, a fresh press stops the turn.
 #[gpui::test]
 fn a_held_ctrl_c_clears_the_draft_and_interrupts_only_on_fresh_presses(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -1382,7 +1557,7 @@ fn a_held_ctrl_c_clears_the_draft_and_interrupts_only_on_fresh_presses(cx: &mut 
     test_support::release(h.cx, "ctrl-c");
 
     press_shown(h.cx, "ctrl-c", false);
-    assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+    assert_eq!(h.sent(), [stop(1)]);
     test_support::release(h.cx, "ctrl-c");
 }
 
@@ -2188,11 +2363,13 @@ fn a_refused_prompt_comes_back_once_a_later_one_settles(cx: &mut TestAppContext)
 
 /// Why: R-A70GF's accepted gap. With nothing sent after it, a prompt whose refusal was dropped cannot be told from one
 /// still on its way, so it shows as sending until the next reconnect, and, since it was bound for the queue,
-/// Escape does nothing meanwhile. Ctrl+C never takes a prompt back, so it must still stop the turn.
+/// Escape does nothing meanwhile. Ctrl+C never takes a prompt back, so it must still stop the turn. The host never had
+/// the prompt the first press names, so the next press has to name the turn.
 ///
 /// Spec: with the host holding `held` during a turn, `mine` goes out bound for the queue and the host answers nothing;
-/// an unrelated warning changes nothing. `mine` still shows as sending, Escape sends nothing, and Ctrl+C sends
-/// `CancelTurn`. A reattach still holding `held` puts `mine` back in the editor.
+/// an unrelated warning changes nothing. `mine` still shows as sending, Escape sends nothing, one Ctrl+C stops the turn
+/// of `mine`, or turn 1 if `mine` waits, and another stops turn 1. A reattach still holding `held` puts `mine` back in
+/// the editor.
 #[gpui::test]
 fn a_dropped_refusal_holds_escape_back_but_not_ctrl_c(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -2208,7 +2385,9 @@ fn a_dropped_refusal_holds_escape_back_but_not_ctrl_c(cx: &mut TestAppContext) {
     keys(h.cx, "escape");
     assert!(h.sent().is_empty(), "no take-back and no cancel");
     keys(h.cx, "ctrl-c");
-    assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+    assert_eq!(h.sent(), [stop_prompt(SENT_ID, Some(1))]);
+    keys(h.cx, "ctrl-c");
+    assert_eq!(h.sent(), [stop(1)], "whatever became of `mine`");
     h.fake().drop_proven_link();
     settle(h.cx);
     h.attach(turn_holding_one());
@@ -3100,7 +3279,7 @@ fn escape_over_a_prompt_still_on_its_way_does_nothing(cx: &mut TestAppContext) {
 /// (R-DBDAA).
 ///
 /// Spec: during a turn with nothing queued and either a chip attached or a dropped file still uploading, Escape in the
-/// editor with no text sends `CancelTurn`. With the host holding `a` and either of them, Escape sends nothing and `a`
+/// editor with no text stops the turn. With the host holding `a` and either of them, Escape sends nothing and `a`
 /// stays held.
 #[gpui::test]
 fn escape_with_chips_or_an_upload_and_nothing_queued_still_cancels(cx: &mut TestAppContext) {
@@ -3134,11 +3313,7 @@ fn escape_with_chips_or_an_upload_and_nothing_queued_still_cancels(cx: &mut Test
                 );
                 assert_eq!(h.held(), ["a"]);
             } else {
-                assert_eq!(
-                    h.sent(),
-                    [(DirectAgentInput::CancelTurn, true)],
-                    "uploading {uploading}"
-                );
+                assert_eq!(h.sent(), [stop(1)], "uploading {uploading}");
             }
             app.quit();
         }
@@ -3220,7 +3395,7 @@ fn both_keys_cancel_before_and_after_the_prompt_echo(cx: &mut TestAppContext) {
             keys(h.cx, key);
             assert_eq!(
                 h.sent(),
-                [(DirectAgentInput::CancelTurn, true)],
+                [stop_prompt(SENT_ID, None)],
                 "{key}, takes_mid_turn={takes_mid_turn}, turn={turn:?}, echoed={echoed}"
             );
             if !echoed {
@@ -3263,7 +3438,7 @@ fn a_ready_relay_is_interruptible_without_a_local_send(cx: &mut TestAppContext) 
     assert!(h.read(|view, _| view.transcript().held().is_empty() && view.sending().is_none()));
     assert!(h.sent().is_empty());
     keys(h.cx, "escape");
-    assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+    assert_eq!(h.sent(), [stop_prompt(&their_id("held").unwrap(), None)]);
     h.send(DirectAgentOutput::TurnStarted {
         turn: 2,
         started_at_ms: 2,
@@ -3287,7 +3462,7 @@ fn a_warning_does_not_settle_or_prevent_interrupting_a_send(cx: &mut TestAppCont
     h.assert_interrupt_gap(DirectAgentPhase::Ready);
     assert!(h.read(|view, _| view.sending() == Some("work")));
     keys(h.cx, "ctrl-c");
-    assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+    assert_eq!(h.sent(), [stop_prompt(SENT_ID, None)]);
     assert!(h.read(|view, _| view.sending() == Some("work")));
     h.fake().drop_proven_link();
     settle(h.cx);
@@ -3324,14 +3499,14 @@ fn a_launch_prompt_needs_its_turn_start_to_confirm_one_interrupt(cx: &mut TestAp
             "{presses}: an armed interrupt is the editor's key, not the tooltip's"
         );
         h.send(turn_one_started());
-        assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+        assert_eq!(h.sent(), [stop(1)]);
         assert_eq!(h.read(|view, _| view.transcript().turn()), turn_one());
         assert_eq!(
             h.read(|view, _| view.transcript().phase()),
             Some(DirectAgentPhase::Starting)
         );
         keys(h.cx, "ctrl-c");
-        assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+        assert_eq!(h.sent(), [stop(1)]);
         h.send(phase_changed(DirectAgentPhase::Ready));
         assert!(h.sent().is_empty());
         app.quit();
@@ -3339,17 +3514,16 @@ fn a_launch_prompt_needs_its_turn_start_to_confirm_one_interrupt(cx: &mut TestAp
 }
 
 /// Why: a prompt the supervisor releases as the agent becomes ready has no turn the app knows of yet, so a press then
-/// arms one interrupt that the turn's start confirms (R-DBDAA). The interrupt reaches the host only after the step
-/// that started the turn. An agent that takes prompts mid-turn gets every prompt the host still holds in that same
-/// step, each taking over the turn before, so an interrupt sent then would stop a prompt the user queued, not the turn
-/// the press was aimed at. It is dropped instead. An agent that takes prompts only between turns keeps the others
-/// waiting, so there the interrupt stops the released prompt's turn and nothing else.
+/// arms one stop that the turn's start confirms (R-DBDAA). It reaches the host only after the step that started the
+/// turn. An agent that takes prompts mid-turn gets every prompt the host still holds in that same step, each taking
+/// over the turn before. The stop must name the turn the press was aimed at, or it would stop a prompt the user queued.
 ///
 /// Spec: with the agent starting and the host holding `held`, a prompt submitted now goes out, guessed bound for the
 /// queue, and the host's update lists it behind `held`. The host releasing `held` (the update leaving `next`, then
 /// `held`'s echo) and two Ctrl+C presses send nothing. For an agent that takes prompts only between turns, turn 1's
-/// start and Ready in one delivery then send one `CancelTurn` and `next` stays held. For one that takes them mid-turn,
-/// turn 1's start, the update leaving nothing, turn 1's end, `next`'s echo, turn 2's start and Ready send nothing.
+/// start and Ready in one delivery then stop turn 1 once and `next` stays held. For one that takes them mid-turn,
+/// turn 1's start, the update leaving nothing, turn 1's end, `next`'s echo, turn 2's start and Ready also send one stop
+/// of turn 1, and none of turn 2.
 #[gpui::test]
 fn a_startup_interrupt_never_stops_a_queued_prompt_that_takes_over(cx: &mut TestAppContext) {
     for mid_turn in [false, true] {
@@ -3394,7 +3568,7 @@ fn a_startup_interrupt_never_stops_a_queued_prompt_that_takes_over(cx: &mut Test
                 started_at_ms: 1,
             });
             h.send(phase_changed(DirectAgentPhase::Ready));
-            assert!(h.sent().is_empty(), "the interrupt would stop `next`");
+            assert_eq!(h.sent(), [stop(1)], "not `next`, which is turn 2");
             assert_eq!(
                 h.read(|view, _| view.transcript().turn().map(|turn| turn.turn)),
                 Some(2)
@@ -3403,22 +3577,20 @@ fn a_startup_interrupt_never_stops_a_queued_prompt_that_takes_over(cx: &mut Test
             // Queue both events before giving the pump a turn, so the start and Ready share a batch.
             h.fake().output(turn_one_started());
             h.send(phase_changed(DirectAgentPhase::Ready));
-            assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+            assert_eq!(h.sent(), [stop(1)]);
             assert_eq!(h.held(), ["next"]);
         }
         app.quit();
     }
 }
 
-/// Why: the other half of the startup interrupt's disarm (R-DBDAA). A prompt of the user's still on its way when the
-/// startup turn starts reaches the supervisor ahead of the interrupt, input on one attachment staying in order, and an
-/// agent that takes prompts mid-turn starts it at once, so the interrupt would stop that prompt rather than the
-/// startup turn. An agent that takes prompts only between turns queues it, so there the interrupt still stops the
-/// startup turn.
+/// Why: a prompt of the user's still on its way when the startup turn starts reaches the supervisor ahead of the stop,
+/// input on one attachment staying in order, and an agent that takes prompts mid-turn starts it at once (R-DBDAA). The
+/// stop pressed over the startup prompt must not end that prompt's turn instead.
 ///
 /// Spec: with the agent starting and nothing held, `next` is submitted and stays on its way, the startup prompt
-/// `launch` is echoed, and a Ctrl+C sends nothing. Turn 1's start then sends nothing for an agent that takes prompts
-/// mid-turn, and one `CancelTurn` for one that does not; `next` is still on its way either way.
+/// `launch` is echoed, and a Ctrl+C sends nothing. Turn 1's start then sends one stop of turn 1, whether or not the
+/// agent takes prompts mid-turn, and `next` is still on its way.
 #[gpui::test]
 fn a_startup_interrupt_never_stops_a_prompt_on_its_way_that_takes_over(cx: &mut TestAppContext) {
     for mid_turn in [false, true] {
@@ -3444,11 +3616,7 @@ fn a_startup_interrupt_never_stops_a_prompt_on_its_way_that_takes_over(cx: &mut 
         h.interrupt_startup_prompt("launch", "ctrl-c");
         assert_eq!(h.in_flight(), ["next"], "the premise: still on its way");
         h.send(turn_one_started());
-        if mid_turn {
-            assert!(h.sent().is_empty(), "the interrupt would stop `next`");
-        } else {
-            assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
-        }
+        assert_eq!(h.sent(), [stop(1)], "mid-turn {mid_turn}");
         assert_eq!(h.in_flight(), ["next"]);
         app.quit();
     }
@@ -3582,7 +3750,7 @@ fn a_reconnect_never_replays_a_startup_interrupt(cx: &mut TestAppContext) {
             "no key crosses into the new attachment"
         );
         keys(h.cx, "escape");
-        assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+        assert_eq!(h.sent(), [stop(2)]);
 
         // Leave the running turn on screen for another press while detached. The fake records even input
         // that it would drop, so an attempt to use the stale attachment fails the test.
@@ -9358,7 +9526,7 @@ fn a_resolution_in_the_background_releases_the_bars_drawing(cx: &mut TestAppCont
 /// what prevents that; this pins it for the direct-agent surface, which relies on it rather than a guard of its own.
 ///
 /// Spec: with a turn running and the editor empty, Escape closes a dialog opened over the session; a second Escape
-/// within the guard's 500 ms sends nothing; one after it sends `CancelTurn`.
+/// within the guard's 500 ms sends nothing; one after it stops the turn.
 #[gpui::test]
 fn an_escape_right_after_a_dialog_closed_does_not_cancel_the_turn(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -9381,7 +9549,7 @@ fn an_escape_right_after_a_dialog_closed_does_not_cancel_the_turn(cx: &mut TestA
     );
     advance(h.cx, Duration::from_millis(1));
     keys(h.cx, "escape");
-    assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+    assert_eq!(h.sent(), [stop(1)]);
 }
 
 // ---- History and the kept draft ------------------------------------------------------------------------------------
@@ -16628,7 +16796,7 @@ fn a_link_refusal_and_the_tunnel_notice_are_drawn_together(cx: &mut TestAppConte
 /// the second Escape. The held first one must still not stop the agent by itself (R-6V6DF, R-B6QNX).
 ///
 /// Spec: Escape closes the display. With a turn started since, the held key's repeat sends nothing, and a fresh Escape
-/// right after it sends `CancelTurn`.
+/// right after it asks to stop turn 1.
 #[gpui::test]
 fn a_quick_escape_after_a_link_display_still_interrupts(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -16642,7 +16810,7 @@ fn a_quick_escape_after_a_link_display_still_interrupts(cx: &mut TestAppContext)
     press_shown(h.cx, "escape", true);
     assert_eq!(h.sent(), [], "the held key interrupts nothing");
     press_shown(h.cx, "escape", false);
-    assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+    assert_eq!(h.sent(), [stop(1)]);
 }
 
 /// Why: R-KJ5VF and R-99F5K: after a refused click a terminal keeps the link's display closed until the pointer reaches
@@ -30439,11 +30607,7 @@ fn only_lost_output_ends_sending_for_an_unsettled_prompt(cx: &mut TestAppContext
         );
         for key in ["escape", "ctrl-c"] {
             keys(h.cx, key);
-            assert_eq!(
-                h.sent(),
-                [(DirectAgentInput::CancelTurn, true)],
-                "{kind:?}, {key}"
-            );
+            assert_eq!(h.sent(), [stop_prompt(SENT_ID, None)], "{kind:?}, {key}");
             assert_eq!(h.in_flight(), ["work"], "{kind:?}, {key}");
         }
         app.quit();

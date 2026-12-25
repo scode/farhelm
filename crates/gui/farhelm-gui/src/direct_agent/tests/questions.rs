@@ -825,10 +825,47 @@ fn escape_and_ctrl_c_never_stop_a_turn_that_waits_on_a_form(cx: &mut TestAppCont
     keys(h.cx, "ctrl-c");
     assert!(h.sent().is_empty(), "nothing stops the turn");
     h.click_control(STOP_TURN_ID);
-    assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+    assert_eq!(h.sent(), [stop(1)]);
     h.click_control(ANSWER_ID);
     h.click_control(STOP_TURN_ID);
-    assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+    assert_eq!(h.sent(), [stop(1)]);
+}
+
+/// Why: R-HCKBW, R-G9KB0. The Stop turn button stays where it is when one turn's form gives way to the next turn's, so
+/// a press that began over the first would stop the second.
+///
+/// Spec: the mouse goes down on Stop turn while turn 1 waits on a form. Turn 2 starts and asks one of its own, and its
+/// frame is shown with the button still under the pointer. Letting go sends nothing. A whole new click stops turn 2.
+#[gpui::test]
+fn stop_turn_leaves_alone_a_turn_that_came_under_the_press(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    // With a draft just typed, neither form opens over the editor, so the button stays in one place.
+    h.type_in("draft");
+    let first = request("q1", vec![text("name", "Which name?")]);
+    h.ask(first.clone());
+    let button = |h: &mut Harness<'_>| h.control(STOP_TURN_ID).expect("Stop turn").bounds;
+    let at = button(&mut h).center();
+    h.cx.simulate_mouse_down(at, gpui::MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+
+    h.fake().output(settled(&first, QuestionOutcome::Cancelled));
+    h.fake().output(turn_one_done());
+    h.fake().output(DirectAgentOutput::TurnStarted {
+        turn: 2,
+        started_at_ms: 1,
+    });
+    h.ask(request("q2", vec![text("name", "Which name?")]));
+    assert!(
+        button(&mut h).contains(&at),
+        "the premise: the pointer is still over the button"
+    );
+    h.cx.simulate_mouse_up(at, gpui::MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    assert!(h.sent().is_empty(), "the press was aimed at turn 1");
+    h.click_control(STOP_TURN_ID);
+    assert_eq!(h.sent(), [stop(2)]);
 }
 
 /// Why: a held key and an input method's commit were never aimed at the form (R-K1HWE). A held arrow may go on moving

@@ -32,6 +32,13 @@
         }
       ]
     },
+    "pending": {
+      "id": 5,
+      "kind": {
+        "can_give_up": true,
+        "t": "clear"
+      }
+    },
     "phase": "ready",
     "run": "unknown",
     "t": "snapshot",

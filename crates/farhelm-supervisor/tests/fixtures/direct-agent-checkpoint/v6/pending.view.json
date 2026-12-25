@@ -21,6 +21,12 @@
       ],
       "mid_turn_prompts": true
     },
+    "pending": {
+      "id": 2,
+      "kind": {
+        "t": "settings"
+      }
+    },
     "phase": "ready",
     "run": "unknown",
     "t": "snapshot"

@@ -496,10 +496,10 @@ forwards the frame whole and unchanged whatever the verdict (R-4DZA6). Each coun
 attention hook, which withdraws the session's held waiting and blocked alerts during their grace period (R-1CJ8X).
 
 On a direct-agent stream the path reads only the message's `t` tag, never the prompt text, permission or question
-answer, or setting: `send_prompt`, `retract_queued`, `respond_permission`, `respond_question`, `cancel_turn` and
+answer, or setting: `send_prompt`, `retract_queued`, `respond_permission`, `respond_question`, `stop` and
 `new_conversation` count, `set_config_option` and `set_mode` do not, and an undecodable message does not.
-`respond_question` counts whether it submits, declines or cancels, which the path doesn't read. The verdict runs on the
-same non-blocking per-session path as a grid frame's.
+`respond_question` counts whether it submits, declines or cancels, which the path doesn't read. `stop` counts whatever
+its target, which the path doesn't read. The verdict runs on the same non-blocking per-session path as a grid frame's.
 
 The same verdict resets the host's idle clock (R-AM9XZ). Recording input takes no database or fleet feed write. An
 attention route call, including a switch to a session, does not count as terminal input.

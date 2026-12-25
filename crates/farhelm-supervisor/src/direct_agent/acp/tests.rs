@@ -15,6 +15,7 @@ use crate::direct_agent::driver::{
 };
 
 mod questions;
+mod stops;
 
 static ADAPTER: AntigravityAcp = AntigravityAcp;
 
@@ -199,6 +200,12 @@ impl Agent {
         self.take(out);
     }
 
+    /// Stop the turn that is open now, which has to be.
+    fn stop_turn(&mut self) -> Result<(), String> {
+        let turn = self.driver.view().turn.expect("premise: a turn is open");
+        self.input(stop(turn.turn))
+    }
+
     fn input(&mut self, input: DirectAgentInput) -> Result<(), String> {
         self.now += 1;
         let mut out = self.live_step();
@@ -292,6 +299,13 @@ impl Agent {
                     .map_or_else(|| "<reply>".to_string(), str::to_string)
             })
             .collect()
+    }
+}
+
+/// The stop of turn `turn`, open or not (R-HCKBW).
+pub(crate) fn stop(turn: u64) -> DirectAgentInput {
+    DirectAgentInput::Stop {
+        target: StopTarget::Turn { turn },
     }
 }
 
@@ -1499,7 +1513,7 @@ fn permission_answers_reach_the_request_with_the_option_shown() {
 /// pending permission requests as cancelled; a turn whose output was lost
 /// may never be answered, and must still be cancellable.
 ///
-/// Specified: CancelTurn sends session/cancel and answers every pending
+/// Specified: a stop of the turn sends session/cancel and answers every pending
 /// request cancelled; the turn ends when the agent answers the prompt with
 /// `cancelled`. After a gap, pending requests are answered cancelled and
 /// resolved, and a cancel then ends the turn at once. Neither the turn
@@ -1522,7 +1536,7 @@ fn cancelling_answers_pending_requests_and_a_gap_makes_the_turn_cancellable_loca
         "params": { "toolCall": { "toolCallId": "t1" },
                     "options": [ { "optionId": "a", "name": "Allow", "kind": "allow_once" } ] } }),
     );
-    agent.input(DirectAgentInput::CancelTurn).expect("cancel");
+    agent.stop_turn().expect("cancel");
     let tail: Vec<_> = agent.sent[agent.sent.len() - 2..].to_vec();
     assert_eq!(tail[0]["method"], "session/cancel");
     assert_eq!(
@@ -1565,7 +1579,7 @@ fn cancelling_answers_pending_requests_and_a_gap_makes_the_turn_cancellable_loca
         agent.sent.last().expect("answer"),
         &json!({ "jsonrpc": "2.0", "id": 100, "result": { "outcome": { "outcome": "cancelled" } } })
     );
-    agent.input(DirectAgentInput::CancelTurn).expect("cancel");
+    agent.stop_turn().expect("cancel");
     assert!(
         agent.driver.view().turn.is_none(),
         "an uncertain turn ends here"
@@ -1720,9 +1734,7 @@ fn a_guarded_launch_that_cannot_be_guarded_fails_before_its_first_turn() {
     ] {
         assert!(no_mode.input(input.clone()).is_err(), "{input:?}");
     }
-    no_mode
-        .input(DirectAgentInput::CancelTurn)
-        .expect("nothing to cancel");
+    no_mode.input(stop(1)).expect("nothing to cancel");
     assert_eq!(no_mode.sent.len(), sent, "nothing reached the agent");
     // The agent asking anyway is told no at once.
     no_mode.line(permission_request(70));
@@ -3257,8 +3269,8 @@ fn a_prompt_during_a_turn_ends_it_and_goes_at_once_to_an_agent_that_takes_one() 
     );
 }
 
-/// ACP cancels by session, so the interrupt applies to the latest prompt
-/// even if the viewer has only seen an earlier one. Check the outgoing
+/// Stop the turn of the latest prompt, by its number (R-HCKBW). ACP cancels
+/// by session, so the message names no turn. Check the outgoing
 /// cancel before scripting the agent's reply, which on its own would end
 /// that turn anyway. These fixtures use session `s1` with no pending
 /// permission requests, so the cancel is the only message due.
@@ -3266,7 +3278,7 @@ fn cancel_latest_prompt(agent: &mut Agent, turn: u64) {
     let id = agent.expect_request("session/prompt");
     assert_eq!(agent.driver.view().turn.map(|open| open.turn), Some(turn));
     let from = agent.sent.len();
-    agent.input(DirectAgentInput::CancelTurn).expect("cancel");
+    agent.stop_turn().expect("cancel");
     assert_eq!(
         &agent.sent[from..],
         [json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": "s1" } })]
@@ -3295,7 +3307,7 @@ fn a_cancel_with_no_turn_open_does_nothing_and_a_turn_is_cancelled_once() {
     assert!(agent.driver.view().turn.is_none(), "premise: no turn open");
     let (sent, events) = (agent.sent.len(), agent.events.len());
     agent
-        .input(DirectAgentInput::CancelTurn)
+        .input(stop(1))
         .expect("a cancel with no turn open is accepted");
     assert_eq!(agent.sent.len(), sent, "nothing reached the agent");
     assert_eq!(agent.events.len(), events, "no event and no warning");
@@ -3314,10 +3326,8 @@ fn a_cancel_with_no_turn_open_does_nothing_and_a_turn_is_cancelled_once() {
         "premise: a turn is open"
     );
     let from = agent.sent.len();
-    agent.input(DirectAgentInput::CancelTurn).expect("cancel");
-    agent
-        .input(DirectAgentInput::CancelTurn)
-        .expect("second cancel");
+    agent.stop_turn().expect("cancel");
+    agent.stop_turn().expect("second cancel");
     let cancels = agent.sent[from..]
         .iter()
         .filter(|message| message["method"] == "session/cancel")
@@ -3347,7 +3357,7 @@ fn a_permission_request_after_a_cancel_is_answered_cancelled_at_once() {
     agent.open(json!({}), json!({}));
     agent.input(prompt("go")).expect("prompt");
     let prompt_id = agent.expect_request("session/prompt");
-    agent.input(DirectAgentInput::CancelTurn).expect("cancel");
+    agent.stop_turn().expect("cancel");
     assert!(
         agent.driver.view().turn.is_some_and(|turn| turn.turn == 1),
         "premise: the cancelled turn is still open"
@@ -3496,7 +3506,7 @@ fn a_second_cancel_answers_a_request_still_pending() {
     );
 
     let (sent, events) = (agent.sent.len(), agent.events.len());
-    agent.input(DirectAgentInput::CancelTurn).expect("cancel");
+    agent.stop_turn().expect("cancel");
     assert_eq!(agent.sent[sent..], [cancelled_answer(8)]);
     assert!(agent.driver.view().pending_permissions.is_empty());
     assert!(
@@ -3623,7 +3633,7 @@ fn carried_commands_keep_their_own_identity_beside_a_colliding_id() {
         }]
     );
     let from = agent.events.len();
-    agent.input(DirectAgentInput::CancelTurn).expect("cancel");
+    agent.stop_turn().expect("cancel");
     agent.line(
         json!({ "jsonrpc": "2.0", "id": second_turn, "result": { "stopReason": "cancelled" } }),
     );
@@ -4283,7 +4293,7 @@ fn prompts_wait_while_a_permission_is_pending_or_a_cancel_was_sent() {
     }));
 
     let second = agent.expect_request("session/prompt");
-    agent.input(DirectAgentInput::CancelTurn).expect("cancel");
+    agent.stop_turn().expect("cancel");
     agent.input(prompt("three")).expect("held");
     assert_eq!(prompts_sent(&agent), ["one", "two"]);
     agent.line(json!({ "jsonrpc": "2.0", "id": second, "result": { "stopReason": "cancelled" } }));
@@ -4341,9 +4351,9 @@ fn a_gap_releases_held_prompts_and_an_uncertain_turn_takes_one() {
 /// session opened, opening sends the initial prompt and then both others
 /// in the order they came, leaving turn 3 open, turns 1 and 2 finished,
 /// and nothing queued. The same start to an agent that takes prompts only
-/// between turns sends just the initial prompt. An interrupt as soon as
-/// the session opens therefore cancels turn 3 in the first case and the
-/// launch turn in the second, even if the viewer saw only the launch.
+/// between turns sends just the initial prompt. The turn left open, which a
+/// stop then cancels, is turn 3 in the first case and the launch turn in the
+/// second.
 #[test]
 fn prompts_held_while_the_session_starts_follow_the_initial_prompt_in_order() {
     for (adapter, expected) in [
@@ -5211,7 +5221,7 @@ fn a_clear_goes_ahead_after_lost_output_takes_a_setting_answer() {
     assert_eq!(
         warnings(&agent),
         [
-            "some of the agent's output was lost, so whether it made these changes is unknown: \
+            "Some of the agent's output was lost, so Farhelm cannot tell whether the agent made these changes: \
              setting model to pro, switching to mode auto"
         ],
         "one warning naming both changes"
@@ -5282,7 +5292,7 @@ fn a_retired_switch_to_a_mode_that_does_not_ask_counts_as_made() {
     assert_eq!(
         warnings(&agent),
         [
-            "some of the agent's output was lost, so whether it made this change is unknown: \
+            "Some of the agent's output was lost, so Farhelm cannot tell whether the agent made this change: \
              switching to mode yolo",
             "Farhelm treats mode yolo as current in case the agent switched. \
              It may bypass permission checks.",
@@ -5336,7 +5346,7 @@ fn a_retired_switch_to_a_mode_that_does_not_ask_counts_as_made() {
     assert_eq!(
         warnings(&back),
         [
-            "some of the agent's output was lost, so whether it made these changes is unknown: \
+            "Some of the agent's output was lost, so Farhelm cannot tell whether the agent made these changes: \
              switching to mode default, switching to mode yolo",
             "Farhelm treats mode yolo as current in case the agent switched. \
              It may bypass permission checks.",
@@ -5357,7 +5367,7 @@ fn a_retired_switch_to_a_mode_that_does_not_ask_counts_as_made() {
     assert_eq!(
         warnings(&same),
         [
-            "some of the agent's output was lost, so whether it made this change is unknown: \
+            "Some of the agent's output was lost, so Farhelm cannot tell whether the agent made this change: \
           switching to mode yolo"
         ],
         "a switch to the mode shown changes nothing to warn about"
@@ -5408,7 +5418,7 @@ fn a_retired_switch_to_a_mode_that_does_not_ask_counts_as_made() {
     assert_eq!(
         warnings(&asking),
         [
-            "some of the agent's output was lost, so whether it made this change is unknown: \
+            "Some of the agent's output was lost, so Farhelm cannot tell whether the agent made this change: \
           switching to mode auto"
         ]
     );
@@ -5448,7 +5458,7 @@ fn a_dropped_reply_retires_a_setting_change_and_a_dropped_notification_does_not(
     assert_eq!(
         warnings(&agent),
         [
-            "some of the agent's output was lost, so whether it made this change is unknown: \
+            "Some of the agent's output was lost, so Farhelm cannot tell whether the agent made this change: \
           setting model to pro"
         ]
     );
@@ -7550,10 +7560,11 @@ fn no_step_sends_more_than_the_declared_bound() {
     }
     assert_eq!(agent.driver.queued_prompts().len(), MAX_QUEUED_PROMPTS);
 
+    let open = agent.driver.view().turn.expect("premise: a turn is open");
     let mut out = Effects::default();
     agent
         .driver
-        .on_input(DirectAgentInput::CancelTurn, &agent.plan, 10_000, &mut out)
+        .on_input(stop(open.turn), &agent.plan, 10_000, &mut out)
         .expect("cancel");
     let (messages, bytes) = step_size(&out);
     assert_eq!(
@@ -7848,7 +7859,7 @@ fn a_restored_conversation_past_the_bound_takes_no_work_and_names_each_held_prom
         assert!(why.contains("128 bytes") && why.contains("/clear"), "{why}");
     }
     agent
-        .input(DirectAgentInput::CancelTurn)
+        .input(stop(1))
         .expect("no turn is open, so there is nothing to cancel");
     assert_eq!(agent.sent.len(), sent_before, "nothing was sent");
 
@@ -7917,8 +7928,8 @@ fn a_restored_conversation_past_the_bound_refuses_a_cancel_and_takes_a_permissio
 
     let before = agent.sent.len();
     let why = agent
-        .input(DirectAgentInput::CancelTurn)
-        .expect_err("a cancel names the conversation");
+        .stop_turn()
+        .expect_err("a stop of a turn names the conversation");
     assert!(why.contains("128 bytes"), "{why}");
     assert_eq!(agent.sent.len(), before, "nothing was sent");
     assert!(agent.driver.view().turn.is_some(), "the turn goes on");
@@ -8874,7 +8885,7 @@ fn a_request_about_an_adopted_call_under_a_digest_shaped_id_is_cancelled() {
     );
 
     // Farhelm ends the adopted call with its turn; the agent has not.
-    agent.input(DirectAgentInput::CancelTurn).expect("cancel");
+    agent.stop_turn().expect("cancel");
     agent
         .line(json!({ "jsonrpc": "2.0", "id": turn_one, "result": { "stopReason": "cancelled" } }));
     assert!(agent.driver.view().turn.is_none(), "premise: turn 1 ended");
@@ -12035,7 +12046,7 @@ fn the_lost_output_guard_outlives_a_turn_ended_here() {
     agent.input(prompt("one")).expect("prompt");
     let first = agent.expect_request("session/prompt");
     agent.gap();
-    agent.input(DirectAgentInput::CancelTurn).expect("cancel");
+    agent.stop_turn().expect("cancel");
     assert!(agent.driver.view().turn.is_none(), "premise: ended here");
     assert!(!unseen_call_can_be_asked_about(&mut agent, "cancelled"));
     agent.line(answer(first));
@@ -12846,7 +12857,7 @@ fn a_damaged_request_or_answer_leaves_a_turn_one_interrupt_can_end() {
             Some(true),
             "{name}"
         );
-        agent.input(DirectAgentInput::CancelTurn).expect("cancel");
+        agent.stop_turn().expect("cancel");
         assert!(agent.driver.view().turn.is_none(), "{name}: one Interrupt");
         agent.input(prompt("next")).expect("prompt");
         assert_eq!(
@@ -12919,7 +12930,7 @@ fn a_damaged_answer_to_a_setting_change_retires_it() {
     assert_eq!(said.len(), 2, "{said:?}");
     assert_eq!(said[0], DAMAGED_MESSAGE);
     assert!(
-        said[1].contains("whether it made this change is unknown"),
+        said[1].contains("cannot tell whether the agent made this change"),
         "{said:?}"
     );
     assert!(agent.driver.state.requests.is_empty(), "retired: {said:?}");
