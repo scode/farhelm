@@ -753,3 +753,69 @@ to the `enforced_by` of R-W601X, R-MB905 and R-3RFY3.
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-25 (claim 9625bd).
+
+### In short
+
+Setting up a Tensorlake sandbox can be interrupted: Farhelm is closed, the connection hangs, or a step fails. This plan
+fixes eight problems with what happens then, and with the lists of leftover sandboxes and containers in Settings. All of
+it is built, tested and reviewed, in six draft pull requests.
+
+One required step is left: the review of the text users see in the app. It has to run on Gemini 4 Neon through
+Antigravity, and the repository's rules allow no other model. Antigravity is signed out on the machine this plan runs
+on.
+
+### The text to review
+
+Two messages are new:
+
+- "Farhelm could not check whether this image or snapshot already contains Farhelm supervisor state", followed by the
+  cause. Setup of a sandbox stops with this when the check could not be completed, for example because the connection
+  dropped. Before, Farhelm claimed that the image did contain it.
+- "Tensorlake did not finish within 20 seconds; the cleanup carries on. Press Refresh in Sandboxes not on this helm to
+  see how it ended". Settings shows this after Delete on a leftover sandbox when Tensorlake is slow. "Sandboxes not on
+  this helm" is the name of the list. Before, the message promised that the list would show the end by itself.
+
+Four existing messages now appear in more places:
+
+- "initial Tensorlake setup has not passed the supervisor state check; run setup again to continue" is now also shown in
+  Hosts right after a setup failed. Before, it appeared only after a restart of Farhelm.
+- "Use the host's recorded sandbox (no snapshot build)", followed by the step "Use the recorded sandbox NAME with N
+  CPUs, N GB memory and N GB disk", now appears whenever setup is run again on a sandbox Farhelm already created, both
+  in the question and in the progress. Before, some of these reruns named a snapshot build and a new sandbox instead.
+- "reaching the Tensorlake sandbox" now also starts the error when every connection attempt during setup hangs. The
+  cause follows it. Before, that error said only that the command timed out.
+- "Tensorlake has no running sandbox NAME; it was deleted outside Farhelm. Delete this host to remove it from the list"
+  is now also shown in Hosts when setup never finished and the sandbox is gone. Before, Hosts said to run setup again.
+
+### The question
+
+How should this text get its review? The options:
+
+1. **The landing monitor runs the review on its own machine and sends the findings back as the answer** (recommended).
+   It did this for earlier plans, because it is signed in there. The range is `938d65a9..0b922856`. Nobody has to sign
+   in, and nothing is waived. The cost is one more pass through the queue. It also depends on the monitor's machine
+   still being signed in; if it isn't, option 2 is left.
+2. **Sign in to Antigravity on the machine that ran this plan, and send the plan back.** Start `agy` there without
+   arguments and follow the sign-in. Any executor can pick the plan up again, so if you run them on several machines,
+   each needs the sign-in. The executor that takes it then runs the review. This takes your time now, but later plans
+   that change text in the app won't stop for this reason while the sign-in lasts.
+3. **Judge the messages above yourself, and waive the review for this plan.** This is the quickest, but the text then
+   skips the check you require for all text in the app. The risk is small: a clumsy message that a later change can fix.
+   Name any change you want in your answer.
+
+### Where the work stands
+
+- #6190: setup says what really happened. It holds the message about the check, and the ones about the recorded sandbox
+  and about reaching the sandbox.
+- #6194: setup can be run again after Farhelm was reopened.
+- #6207: Add host notices a Tensorlake key saved in Settings on a Mac.
+- #6218: the message about a slow cleanup.
+- #6233: keyboard focus stays with the leftover you chose when a list is refreshed.
+- #6245: a sandbox that was suspended before its setup finished offers Resume.
+
+What remains after the review is to apply its findings to the pull request that holds the message, update the tests that
+quote it, and deliver the report. A draft of that report is in the plan's record (`plan/sandbox-setup-recovers`).
