@@ -386,10 +386,6 @@ consequences.
   still turns to "Measuring…" at every recheck, which measures sizes it doesn't need (`trash/dialog.rs`, `host_section`;
   `trash.rs`, `read`).
 
-- [`sign-in-button-silent-during-launch.md`](sign-in-button-silent-during-launch.md) — Sign in on a sidebar host or an
-  unavailable session silently does nothing while any session launches or that host has other work (`sign_in.rs:549`),
-  though the button stays enabled (borderline `high`/`other`).
-
 - [`launch-lost-host-answer-says-not-launched.md`](launch-lost-host-answer-says-not-launched.md) — Restart with says
   'Restart error.' or that the session didn't start (`launcher/launch.rs`) when the host link drops after the restart
   was sent, though the host may have restarted the agent (`R-Q8HQG`, `R-9972H`).

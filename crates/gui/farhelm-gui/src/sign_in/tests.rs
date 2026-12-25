@@ -1,22 +1,24 @@
 //! Drive sign-in through the real window and fake pushed collections so focus and wire behavior share the same test.
 
 use farhelm_helm_client::fake::FakeHelm;
-use farhelm_proto::provisioning::{ProvisioningOperation, RunStatus};
+use farhelm_proto::provisioning::{ProvisioningOperation, ProvisioningView, RunStatus};
 use farhelm_proto::ui_channel::{
     Collection, CollectionChanges, CollectionState, ConnectionStage, HostStateView, HostView,
     KeyedEntry, Preferences, SshConnectionPurpose, SshQuestion,
 };
-use gpui::{TestAppContext, VisualTestContext, px, size};
+use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px, size};
 use serde_json::json;
 
+use crate::hosts::HOST_WORK_PENDING;
 use crate::hosts::tests::{aliased, connected, connecting, host, hosts, progress, run, start_work};
 use crate::operations::{OpKey, Work};
+use crate::session;
 use crate::session_list::host_rail::tests::{answer_everything, hover_help};
 use crate::session_list::menu::LAUNCH_PENDING;
-use crate::session_list::tests::{listing, preferences_state, session};
+use crate::session_list::tests::{Fixture, listing, preferences_state, session as listed};
 use crate::test_support::{
-    MainWindow, any_open, click, focused_id, frame, keys, label, meta, open_main, settle,
-    terminal_focused,
+    MainWindow, any_open, click, focused_id, frame, keys, label, last_label, meta, open_main,
+    settle, terminal_focused,
 };
 
 const FIRST: &str = "question-one";
@@ -118,12 +120,23 @@ fn open<'a>(
 fn open_with_remote_states<'a>(
     cx: &'a mut TestAppContext,
     pending: &[SshQuestion],
+    remote_states: [HostStateView; 2],
+) -> MainWindow<'a> {
+    open_session(cx, listed("local").host(1), pending, remote_states)
+}
+
+/// [`open_with_remote_states`] with `open` as the open session, so that a test can look at the card a session shows
+/// while its host needs a sign-in.
+fn open_session<'a>(
+    cx: &'a mut TestAppContext,
+    open: Fixture,
+    pending: &[SshQuestion],
     [build, bench]: [HostStateView; 2],
 ) -> MainWindow<'a> {
     let mut window = open_main(
         cx,
         vec![
-            listing(&["local"], &[session("local").host(1)]),
+            listing(&["local"], &[open]),
             preferences_state(Preferences {
                 welcome_seen: Some(true),
                 visit_history: vec!["local".to_owned()],
@@ -536,42 +549,224 @@ fn explicit_sign_in_waits_for_the_requested_hosts_question(cx: &mut TestAppConte
     );
 }
 
-/// R-X9EF2, R-KJ5VF: with no question open, Sign in sends the same request as the host menu's Retry, which waits for a
-/// session launch, so the two must look and act alike. With a question open the button only shows it, and holding that
-/// back would leave the sign-in to time out behind a launch it has nothing to do with.
-///
-/// Specified: with a launch in flight, the attention row's Sign in is named "Sign in unavailable: wait for the pending
-/// launch to finish", says to wait in its hover help, and a click sends no Retry. A question that then arrives turns it
-/// into Answer, which opens the question while the launch is still out.
-#[gpui::test]
-fn sign_in_waits_for_a_launch_only_while_no_question_is_open(cx: &mut TestAppContext) {
-    let mut app = open(cx, &[], HostStateView::SignInNeeded);
-    start_work(&mut app.helm, app.cx, Work::Launch, OpKey::new_launch());
-    assert_eq!(
-        label(app.cx, ANSWER).as_deref(),
-        Some("Sign in unavailable: wait for the pending launch to finish")
-    );
-    assert_eq!(hover_help(app.cx, ANSWER).as_deref(), Some(LAUNCH_PENDING));
-    click(app.cx, ANSWER);
-    assert!(
-        app.helm
-            .commands()
-            .iter()
-            .all(|command| !command.path.ends_with("/retry")),
-        "the press sent no Retry"
-    );
+/// The three places that draw Sign in for a host, each by its button's id: the sidebar's attention row, the host's row
+/// in Hosts, and the card over a session on that host.
+const SURFACES: [&str; 3] = [ANSWER, IN_HOSTS, ON_CARD];
+const IN_HOSTS: &str = "host-sign-in-2";
+const ON_CARD: &str = "session-unavailable-sign-in";
 
-    // Kept from opening by itself: the user is not at the host, and the test presses the button.
-    publish(
-        &mut app.helm,
-        &[question(FIRST, 2, "Verification code:", false)],
-        &[],
-        app.cx,
+/// A window in which `surface` shows Sign in for the build box, which needs one.
+fn open_on<'a>(cx: &'a mut TestAppContext, surface: &str) -> MainWindow<'a> {
+    let open = if surface == ON_CARD {
+        listed("local").host(2).stale()
+    } else {
+        listed("local").host(1)
+    };
+    let mut app = open_session(cx, open, &[], [HostStateView::SignInNeeded, connected()]);
+    if surface == IN_HOSTS {
+        click(app.cx, "hosts-panel-toggle");
+        settle(app.cx);
+        answer_everything(&mut app.helm);
+        settle(app.cx);
+    }
+    assert_eq!(
+        label(app.cx, surface).as_deref(),
+        Some("Sign in"),
+        "{surface}: the premise"
     );
-    assert!(!any_open(app.cx), "premise: the question waits in the list");
-    assert_eq!(label(app.cx, ANSWER).as_deref(), Some("Answer"));
-    click(app.cx, ANSWER);
-    assert!(answer_focused(app.cx));
+    app
+}
+
+/// `surface`'s Sign in is unavailable for `reason`: it says so in its help and in its name, which is all a screen
+/// reader gets, it stays keyboard-reachable without taking a click, and a click sends no Retry. The name is read from
+/// the frame the window drew by itself, so this also shows that the surface follows what holds the button back.
+fn assert_held_back(app: &mut MainWindow, surface: &'static str, reason: &str) {
+    assert_eq!(
+        last_label(app.cx, surface),
+        Some(crate::components::unavailable_name("Sign in", reason)),
+        "{surface}"
+    );
+    assert_eq!(reached_and_clicked(app.cx, surface), (true, false));
+    // A click closes the help until the pointer comes back, so bring it back.
+    app.cx
+        .simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::none());
+    assert_eq!(
+        hover_help(app.cx, surface).as_deref(),
+        Some(reason),
+        "{surface}"
+    );
+    assert!(!sends_retry(app, surface), "{surface} sent a Retry");
+}
+
+/// `surface`'s Sign in is available again, in the frame the window drew by itself.
+fn assert_available(app: &mut MainWindow, surface: &'static str) {
+    let name = last_label(app.cx, surface);
+    assert_eq!(name.as_deref(), Some("Sign in"), "{surface}");
+    assert_eq!(reached_and_clicked(app.cx, surface), (true, true));
+}
+
+/// Whether the keyboard reaches the button drawn under `id`, and whether it takes clicks. That Farhelm sends nothing on
+/// a click does not show the latter: what a press starts has its own refusals.
+fn reached_and_clicked(cx: &mut VisualTestContext, id: &str) -> (bool, bool) {
+    let nodes = frame(cx);
+    let button = nodes
+        .iter()
+        .find(|node| node.element_id.as_deref() == Some(id))
+        .expect("the button is drawn");
+    (button.flags.focusable, button.flags.click)
+}
+
+/// Whether a click on `surface`'s Sign in asks the build box to connect again.
+fn sends_retry(app: &mut MainWindow, surface: &'static str) -> bool {
+    click(app.cx, surface);
+    settle(app.cx);
+    app.helm
+        .commands()
+        .iter()
+        .any(|command| command.path == "/api/hosts/2/retry")
+}
+
+/// R-9ZQ3Y, R-KJ5VF: a press on Sign in used to do nothing while a session was launching, with the reason only on a
+/// line in Hosts, and nothing at all while the host had other work. A user who needs that host then presses again and
+/// again without learning what to wait for. Nothing else redraws the three surfaces in these cases, so each must follow
+/// the work starting and ending by itself.
+///
+/// Specified, on each surface: during a launch, Sign in is unavailable and says to wait for the launch.
+/// Once the launch ends it is available again. During another request for this host it is unavailable and says to wait
+/// for that work. After it, a click asks the host to connect again.
+#[gpui::test]
+fn sign_in_says_what_it_waits_for_on_every_surface(cx: &mut TestAppContext) {
+    for surface in SURFACES {
+        let mut app = open_on(cx, surface);
+        let launch = start_work(&mut app.helm, app.cx, Work::Launch, OpKey::session("new"));
+        assert_held_back(&mut app, surface, LAUNCH_PENDING);
+        app.helm.reply(launch, 200, None);
+        settle(app.cx);
+        assert_available(&mut app, surface);
+
+        let other = start_work(&mut app.helm, app.cx, Work::Probe, OpKey::host("2"));
+        assert_held_back(&mut app, surface, HOST_WORK_PENDING);
+        app.helm.reply(other, 200, None);
+        settle(app.cx);
+        assert_available(&mut app, surface);
+        assert!(sends_retry(&mut app, surface), "{surface}");
+    }
+}
+
+/// R-9ZQ3Y, R-0GZCQ: a setup, update or uninstall check signs in on its own, and may ask several questions. Between two
+/// of them no question is open, but the check still holds the host, so a Sign in would be dropped. The check's hold is
+/// taken here directly, as it is after the helm's pending reply; the flow that takes it is tested in
+/// `hosts/setup/tests.rs`.
+///
+/// Specified, on each surface: while the check holds the host with no question open, Sign in is unavailable and says to
+/// wait for the host's work. A question makes the button available, and it opens that question. When the question is
+/// answered and the check still holds the host, the button is unavailable again, and it is available once the check is
+/// done.
+#[gpui::test]
+fn sign_in_waits_between_the_questions_of_a_setup_check(cx: &mut TestAppContext) {
+    for surface in SURFACES {
+        let mut app = open_on(cx, surface);
+        let key = OpKey::host("2");
+        let operations = app
+            .cx
+            .update(|_, cx| session::current_operations(cx).expect("a UI session"));
+        app.cx.update(|_, cx| {
+            operations.update(cx, |operations, cx| {
+                operations
+                    .hold_setup_sign_in(&key, Work::Probe, cx)
+                    .expect("the host was idle");
+            });
+        });
+        settle(app.cx);
+        assert_held_back(&mut app, surface, HOST_WORK_PENDING);
+
+        let mut asked = question(FIRST, 2, "Setup verification code:", false);
+        asked.purpose = SshConnectionPurpose::Setup;
+        publish(&mut app.helm, &[asked], &[], app.cx);
+        click(app.cx, surface);
+        assert!(answer_focused(app.cx), "{surface} opened the question");
+        publish(&mut app.helm, &[], &[FIRST], app.cx);
+        assert!(!any_open(app.cx), "premise: the question is gone");
+        assert_held_back(&mut app, surface, HOST_WORK_PENDING);
+
+        app.cx.update(|_, cx| {
+            operations.update(cx, |operations, cx| operations.release(&key, cx));
+        });
+        settle(app.cx);
+        assert_available(&mut app, surface);
+    }
+}
+
+/// R-9ZQ3Y, R-MX1T3, R-SWJ9D: the last step of a run fails on a host that still reads Sign-in needed, and the run
+/// cannot lift that by itself. If the run made Sign in unavailable, as it does Host settings, the user could not save
+/// it.
+///
+/// Specified, on each surface: with a setup, an update and an uninstall run going on and no request out, Sign in stays
+/// available and a click asks the host to connect again.
+#[gpui::test]
+fn a_run_in_progress_does_not_hold_sign_in_back(cx: &mut TestAppContext) {
+    for surface in SURFACES {
+        let mut app = open_on(cx, surface);
+        for operation in [
+            ProvisioningOperation::Add,
+            ProvisioningOperation::Update,
+            ProvisioningOperation::Uninstall,
+        ] {
+            let going_on = progress(&[run(2, operation, RunStatus::Running)]);
+            app.helm.push(CollectionChanges {
+                collection: going_on.collection,
+                meta: going_on.meta,
+                upsert: going_on.entries,
+                remove: Vec::new(),
+            });
+            settle(app.cx);
+            let shown = app.cx.update(|_, cx| {
+                let store = session::current_store(cx).expect("a UI session");
+                let run = store.read(cx).collections().get::<ProvisioningView>("2");
+                run.map(|run| (run.operation, run.status.clone()))
+            });
+            let running = Some((Some(operation), RunStatus::Running));
+            assert_eq!(shown, running, "the premise: the run is going on");
+            assert_eq!(
+                label(app.cx, surface).as_deref(),
+                Some("Sign in"),
+                "{surface} during {operation:?}"
+            );
+            click(app.cx, surface);
+            let retry = app
+                .helm
+                .commands()
+                .into_iter()
+                .find(|command| command.path == "/api/hosts/2/retry")
+                .unwrap_or_else(|| panic!("{surface} sent nothing during {operation:?}"));
+            app.helm.reply(retry.id, 200, None);
+            settle(app.cx);
+        }
+    }
+}
+
+/// R-9ZQ3Y, R-XTSRJ: an SSH question expires after two minutes, and a launch can take longer, so a launch must not keep
+/// the user from answering one.
+///
+/// Specified, on each surface: with a launch out and a question open for the host, the button is available and a click
+/// opens the question on its answer field.
+#[gpui::test]
+fn a_question_can_be_answered_during_a_launch(cx: &mut TestAppContext) {
+    for surface in SURFACES {
+        let mut app = open_on(cx, surface);
+        start_work(&mut app.helm, app.cx, Work::Launch, OpKey::session("new"));
+        let asked = question(FIRST, 2, "Verification code:", false);
+        publish(&mut app.helm, &[asked], &[], app.cx);
+        assert!(!any_open(app.cx), "premise: nothing opens by itself");
+        let expected = if surface == ANSWER {
+            "Answer"
+        } else {
+            "Sign in"
+        };
+        assert_eq!(label(app.cx, surface).as_deref(), Some(expected));
+        click(app.cx, surface);
+        assert!(answer_focused(app.cx), "{surface} opened the question");
+    }
 }
 
 /// Why this matters: a question about a container host's new address shows in Host settings, under the field the user

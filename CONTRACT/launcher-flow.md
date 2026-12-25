@@ -96,9 +96,10 @@ launcher-composer part, launch templates and quick launch in the templates-quick
 - R-ETMN8: The window disables and refuses Suspend, Resume and Stop and suspend on a host its pending launcher
   submission targets or is waking. Plain Replace and Restart do not block them.
 - R-X9EF2: Launches on other hosts that the launcher does not send (an agent's, a plain Replace or Restart), and Suspend
-  and Resume elsewhere, proceed during a pending launch; host-registry changes (R-0762X), a host's Retry and Take over,
-  and its reconnecting settings saves (R-9XYC5) wait for every launch this window sent, on any host (a plain Replace or
-  Restart included, an agent's not); same-host launches follow availability and the lifecycle lock.
+  and Resume elsewhere, proceed during a pending launch; host-registry changes (R-0762X), a host's Retry, Sign in
+  (R-9ZQ3Y) and Take over, and its reconnecting settings saves (R-9XYC5) wait for every launch this window sent, on any
+  host (a plain Replace or Restart included, an agent's not); same-host launches follow availability and the lifecycle
+  lock.
 - R-04C7G: Required confirmations remain modal until the launch is submitted.
 - R-1ZYR9: A failed launch or follow-up question restores the same launcher and draft if the user has not moved on;
   otherwise a notice offers it.
@@ -487,11 +488,11 @@ The launcher itself sends one launch at a time, whatever the host (R-S5F31).
 
 While a launch this window sent is pending (R-XTSRJ), these host controls are disabled and say to wait for that launch:
 the host menu's Retry, Adopt, Take over, Re-run, Uninstall, Remove or Delete, and a remote host's Update; Update and
-Update all in Hosts and in the attention list, and its Always update; **Sign in** where it would retry the connection;
-Remove in a refusal dialog; and the confirming answer of an open uninstall question. Other host controls whose work
-waits for launches, such as Add in Add host, the answers of an open setup or removal question and the reconnecting
-settings saves, stay available and give the reason when pressed. The desktop app's check for its own update stays
-available (R-TSR6T). A control that is unavailable for another reason keeps that reason.
+Update all in Hosts and in the attention list, and its Always update; **Sign in** where it would retry the connection
+(R-9ZQ3Y); Remove in a refusal dialog; and the confirming answer of an open uninstall question. Other host controls
+whose work waits for launches, such as Add in Add host, the answers of an open setup or removal question and the
+reconnecting settings saves, stay available and give the reason when pressed. The desktop app's check for its own update
+stays available (R-TSR6T). A control that is unavailable for another reason keeps that reason.
 
 enforced_by: test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_launch_elsewhere_does_not_hold_suspend,
 test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::commands_that_wait_for_a_launch_are_greyed_and_say_so,
@@ -499,7 +500,8 @@ test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::an_open_menu_follows_a_laun
 test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::commands_greyed_for_another_reason_do_not_blame_the_launch,
 test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::the_apps_own_update_check_waits_for_no_launch,
 test:crates/gui/farhelm-gui/src/hosts/uninstall/tests.rs::open_uninstall_dialogs_wait_for_a_launch_that_starts,
-test:crates/gui/farhelm-gui/src/sign_in/tests.rs::sign_in_waits_for_a_launch_only_while_no_question_is_open,
+test:crates/gui/farhelm-gui/src/sign_in/tests.rs::sign_in_says_what_it_waits_for_on_every_surface,
+test:crates/gui/farhelm-gui/src/sign_in/tests.rs::a_question_can_be_answered_during_a_launch,
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::update_actions_wait_visibly_while_a_launch_is_in_flight,
 test:crates/gui/farhelm-gui/src/hosts/update/tests.rs::update_all_with_nothing_to_update_does_not_blame_the_launch,
 test:crates/gui/farhelm-gui/src/hosts/uninstall/tests.rs::an_enter_meant_for_the_greyed_remove_does_not_remove_the_host,

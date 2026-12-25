@@ -200,6 +200,10 @@ const ADD_SIZE: f32 = 24.;
 pub(crate) const LAUNCH_IN_FLIGHT: &str =
     "can't start while a session is launching. Try again once it finishes.";
 
+/// Why a control waits while its host has other work in flight: Sign in ([`crate::sign_in`]), and the greyed **Open
+/// Host settings** ([`settings_button`]), which waits for a run that is going on as well.
+pub(crate) const HOST_WORK_PENDING: &str = "Wait for the current work on this host to finish";
+
 /// `.hosts-heading-actions`'s gap between Update all and the add button.
 const ACTIONS_GAP: f32 = 4.;
 

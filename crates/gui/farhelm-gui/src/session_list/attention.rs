@@ -37,7 +37,8 @@
 //!   focusable, with "Wait for the pending launch to finish" as their hover help and description, and a press sends
 //!   nothing ([`Shown::launch_pending`]). An Update would be refused then anyway ([`crate::hosts::update`]), and its
 //!   reason goes to the Hosts panel's line, which is not drawn while this list is. The old app queued such an Update
-//!   until the launch was done; the port refuses it visibly instead (decided by the area's owner).
+//!   until the launch was done; the port refuses it visibly instead (decided by the area's owner). Sign in waits the
+//!   same way, and for other work on its host too, but Answer does not ([`crate::sign_in`], R-9ZQ3Y).
 //! - **Menus below the list.** A change of what the list draws moves everything under it, so it closes the rows' menus
 //!   and the marked menu ([`SessionList::attention_moved`]): rows coming or going, their visible words, and the
 //!   header's buttons or failure line appearing or going ([`LayoutKey`]). A run's step and step count are not in the
