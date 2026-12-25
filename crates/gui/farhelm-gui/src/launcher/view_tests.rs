@@ -4314,11 +4314,21 @@ fn the_prefix_in_a_launcher_field_begins_a_sequence_only_with_nothing_selected(
 /// drained, and the scheduler's end-of-test check. The launcher's font tests and the direct-agent prompt's wrapping
 /// test need real glyph widths along with the test app's simulated typing and per-step checks.
 pub(crate) fn with_real_text_system(test: impl FnOnce(&mut TestAppContext)) {
+    with_text_system(
+        std::sync::Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(
+            crate::assets::UI_FONT,
+        )),
+        test,
+    );
+}
+
+/// [`with_real_text_system`] on a text system of the caller's, such as the real one with something watching it.
+pub(crate) fn with_text_system(
+    text_system: std::sync::Arc<dyn gpui::PlatformTextSystem>,
+    test: impl FnOnce(&mut TestAppContext),
+) {
     let dispatcher = gpui::TestDispatcher::new(0);
     let scheduler = dispatcher.scheduler().clone();
-    let text_system = std::sync::Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(
-        crate::assets::UI_FONT,
-    ));
     let mut cx = TestAppContext::build_with_text_system(dispatcher.clone(), None, text_system);
     // Held until the tasks are drained, as the macro holds it: dropping it runs the leak detector.
     let entity_refcounts = cx.app.borrow().ref_counts_drop_handle();

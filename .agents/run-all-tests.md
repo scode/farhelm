@@ -230,6 +230,8 @@ second clippy run on floating stable is needed.
 - The snapshot encoder benchmark from `.agents/validation.md`, in release, recording machine load and its five-sample
   medians and spreads for typical, true-color and image-like output. It asserts fixture shape and repeated bytes, not
   speed; the workspace batteries skip this ignored measurement too.
+- The transcript benchmarks from `.agents/validation.md`, in release. They assert that each conversation is what it is
+  meant to be, not a speed; the workspace batteries skip these ignored measurements too.
 - The recorded portable brick-test helper suite from `.agents/validation.md`, including parallel boot and shutdown,
   per-guest inference forwarding, signed-out Codex configuration and relay teardown,
   quiet inventory checks, ASIF startup probe ordering, Skydive historical selection, disk reservations and headless

@@ -458,6 +458,7 @@ use super::links::{self, LinkTarget, RowLinks, TranscriptLinks};
 use super::pan::{TableId, Wheel};
 use super::slash::{self, Entry, Run, Shown, Slash};
 use super::table::Align;
+use super::tally::{self, Stage};
 use super::transcript::{
     Block, Layout, Mark, Operation, Row, RowText, Span, Summary, TableRows, Timing, Tone,
     Transcript, detail_rows, layout_lines, tool_word,
@@ -1720,6 +1721,7 @@ impl RowPlaces {
     /// Take the rows' places from the layout just computed, given where in the window the scrolled content would start
     /// at offset zero.
     fn read(&self, origin: Pixels, window: &mut Window) {
+        tally::count(Stage::PlacesRead, self.ids.borrow().len());
         let was = self.top(0);
         *self.places.borrow_mut() = self
             .ids
@@ -1784,6 +1786,7 @@ impl gpui::Element for PlacedRow {
         window: &mut Window,
         cx: &mut App,
     ) -> (gpui::LayoutId, ()) {
+        tally::count(Stage::RowsLaidOut, 1);
         let id = self.child.request_layout(window, cx);
         self.ids.borrow_mut().push(id);
         (id, ())
@@ -1797,6 +1800,7 @@ impl gpui::Element for PlacedRow {
         window: &mut Window,
         cx: &mut App,
     ) {
+        tally::count(Stage::RowsPrepainted, 1);
         self.child.prepaint(window, cx);
     }
     fn paint(
@@ -1809,6 +1813,7 @@ impl gpui::Element for PlacedRow {
         window: &mut Window,
         cx: &mut App,
     ) {
+        tally::count(Stage::RowsPainted, 1);
         self.child.paint(window, cx);
     }
 }
@@ -3024,6 +3029,12 @@ impl DirectAgentView {
     #[cfg(test)]
     pub(crate) fn scroll_max(&self) -> Pixels {
         self.scroll.max_offset().y
+    }
+
+    /// The part of the window the transcript is seen through, for tests. An optimized build records no debug bounds.
+    #[cfg(test)]
+    pub(super) fn scroll_view(&self) -> gpui::Bounds<Pixels> {
+        self.scroll.bounds()
     }
 
     /// The text size the surface draws at, for tests.
@@ -6205,7 +6216,11 @@ impl DirectAgentView {
                 let kept = (old_rows.get(index) == Some(row))
                     .then(|| old_sentences.get_mut(index).and_then(Option::take))
                     .flatten();
-                kept.unwrap_or_else(|| row_sentence(index, row))
+                tally::count(Stage::RowsCompared, 1);
+                kept.unwrap_or_else(|| {
+                    tally::count(Stage::SentencesMade, 1);
+                    row_sentence(index, row)
+                })
             })
             .collect();
         self.cache = Some(RowCache {
@@ -7041,6 +7056,8 @@ impl DirectAgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (AnyElement, RowLinks) {
+        tally::count(Stage::RowsBuilt, 1);
+        tally::count(Stage::ProbesMade, 1);
         let (sentence, _) = &texts[0];
         let probe = TextProbe::default();
         let underline = self.links.underlined(index, cx);
@@ -7481,6 +7498,7 @@ impl DirectAgentView {
             let mark = focus::Mark::take(cx);
             focus::focus_control(&self.transcript_stop, &mark, window, cx);
         }
+        tally::count(Stage::TablesVisited, grids.len());
         let moved = self.tables.columns_moved(&grids);
         if !moved.is_empty() {
             let pointer = window.mouse_position();
@@ -7533,6 +7551,7 @@ impl DirectAgentView {
         let head = self.places.row(row(first, window, cx)).into_any_element();
         let body = (first + 1..grid.rows.end)
             .map(|index| {
+                tally::count(Stage::BodyRowsBuilt, 1);
                 let child = row(index, window, cx);
                 self.places.row(child).into_any_element()
             })
@@ -7716,6 +7735,10 @@ impl DirectAgentView {
     ) -> (AnyElement, RowLinks) {
         let row = &cache.rows[index];
         let RowSentence { texts, targets } = &cache.sentences[index];
+        tally::count(Stage::RowsVisited, 1);
+        tally::count(Stage::RowsBuilt, 1);
+        tally::count(Stage::CellsBuilt, texts.len());
+        tally::count(Stage::ProbesMade, texts.len());
         let id = row_id("direct-agent-table-row", row);
         let nth = index - grid.rows.start;
         let heading = nth == 0;
@@ -9299,6 +9322,7 @@ impl DirectAgentView {
             })
         });
         if self.following {
+            tally::count(Stage::ScrollsSet, 1);
             self.scroll.scroll_to_bottom();
             self.seen_end = self.appended(rows);
         }
@@ -9397,6 +9421,7 @@ fn chip_name(path: &str) -> String {
 impl Render for DirectAgentView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         render_count::record("direct-agent", cx);
+        tally::begin_pass();
         if self.focus_in.is_none() {
             self.focus_in = Some(cx.on_focus(&self.focus, window, Self::forward_focus));
             self._uploaded = Some(cx.subscribe_in(
@@ -9520,6 +9545,7 @@ impl Render for DirectAgentView {
                 let index = row_links.len();
                 let timing = row.timing.and_then(|time| {
                     let text = self.time_shown(time)?;
+                    tally::count(Stage::TimesShown, 1);
                     match time {
                         Timing::Reply(_) | Timing::Settled(_) => {
                             cadence.get_or_insert(Cadence::Ages);
@@ -9543,6 +9569,7 @@ impl Render for DirectAgentView {
                 if let Some(grid) = grids.next_if(|grid| grid.rows.start == index) {
                     rows.push(self.table(grid, cache, timing, &mut row_links, window, cx));
                 } else {
+                    tally::count(Stage::RowsVisited, 1);
                     let sentence = &cache.sentences[index];
                     let (child, links) = self.row(index, row, sentence, timing, window, cx);
                     rows.push(self.places.row(child).into_any_element());
@@ -9738,6 +9765,7 @@ impl Render for DirectAgentView {
                             if grown != px(0.) {
                                 shown.shift();
                             }
+                            tally::count(Stage::ScrollsSet, 1);
                             let y = offset.y - (top - anchor.top) + grown;
                             scroll.set_offset(point(offset.x, y));
                         }

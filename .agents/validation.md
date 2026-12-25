@@ -608,6 +608,12 @@ systemd or SSH substrate ran.
   (`-E 'binary(memory)'`, release, Linux; its numbers print only with `--no-capture`, which the recorder's generic mode
   accepts), and `write_missing_golden_fixtures`, which writes the fixtures of a new golden script and never overwrites
   one.
+- `python3 scripts/record-test-run.py --kind development --selection 'transcript benchmarks' --concurrency 'one test at a time' -- cargo nextest run -p farhelm-gui --lib --release --run-ignored only -E 'test(/rendering::benchmark_/)' --no-capture`
+  — the ignored benchmarks of the direct-agent transcript (`src/direct_agent/tests/rendering.rs`): long conversations,
+  replies and tables attached, redrawn, scrolled, resized, typed below and added to with the real text system. Each
+  prints a Markdown table with the median and 95th percentile of the CPU time, how much work each stage did, and its
+  peak memory (Linux). They assert no time. Compare on the same machine. Run them when changing how the transcript is
+  laid out or drawn; the counts that must hold on every machine are in ordinary tests of the same file.
 - `python3 scripts/record-test-run.py --kind development --selection 'snapshot encoder benchmark' --concurrency 'one test; fixtures sequential' -- cargo nextest run -p farhelm-terminal-emulator --release --run-ignored only -E 'binary(encode_speed)' --no-capture`
   — the ignored snapshot encoder benchmark (`tests/encode_speed.rs`): typical, true-color and image-like output at 200
   columns, 60 screen rows and 12,000 history lines, measured in sequence. Each reports five encodes' median and spread,

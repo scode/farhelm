@@ -141,6 +141,7 @@ use farhelm_proto::direct_agent::{
 use super::pan::TableId;
 use super::question::value_text;
 use super::table::{self, Align};
+use super::tally::{self, Stage};
 
 mod work;
 
@@ -740,6 +741,7 @@ impl SinceDraw {
         // The headings of the work around the previous item, then and now.
         let mut above = (None, None);
         for (old, new) in self.0.iter().zip(next.0.iter()) {
+            tally::count(Stage::ItemsMatched, 1);
             let joined = above.0.is_some()
                 && above.0 != old.outer_heading
                 && above.1.is_some()
@@ -2007,6 +2009,7 @@ impl Transcript {
 
     /// Build the rows and their positions together. Hidden notices remain boundaries even when they draw nothing.
     pub(super) fn layout(&self) -> Layout {
+        tally::count(Stage::ItemsRead, self.items.len());
         let mut laid = Laid::default();
         laid.positions.reserve(self.items.len());
         if self.earlier_omitted {
@@ -3014,6 +3017,7 @@ fn reply_into(
     occurrence: u64,
     tables: &mut Tables,
 ) -> bool {
+    tally::count(Stage::ReplyBytesParsed, text.len());
     let found = table::find(text, end == ReplyEnd::Over);
     let mut coming = found.tables.iter().peekable();
     let mut blocks = ReplyBlocks::default();

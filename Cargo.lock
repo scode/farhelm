@@ -1978,6 +1978,7 @@ dependencies = [
  "gpui_renderer_wgpu",
  "icu_segmenter",
  "image",
+ "rustix",
  "serde",
  "serde_json",
  "tracing",

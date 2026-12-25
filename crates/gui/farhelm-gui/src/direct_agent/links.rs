@@ -61,6 +61,7 @@ use gpui::{
     Point, SharedString, Styled, Subscription, WeakEntity, Window, div, px,
 };
 
+use super::tally::{self, Stage};
 use super::view::DirectAgentView;
 use crate::actions::THIS_PLATFORM;
 use crate::focus::Mark;
@@ -1100,6 +1101,7 @@ impl TranscriptLinks {
             return;
         }
         let found = (0..self.rows.len()).find_map(|row| {
+            tally::count(Stage::LinkRowsScanned, 1);
             self.link_at(row, pointer).map(|(link, target)| Hover {
                 row,
                 link,
