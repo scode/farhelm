@@ -2139,14 +2139,6 @@ consequences.
   `replay_complete` (`farhelm-helm-client/src/fake/terminal.rs:307`) emits a second or late end-of-replay event that the
   real stream drops, and `parity.rs` never sends one.
 
-- [`podman-prepared-create-wrong-claim-untested.md`](podman-prepared-create-wrong-claim-untested.md) — Test gap:
-  `pending_login_and_selected_facts_are_admitted_atomically_before_send` (`store/podman.rs:1140`) tries only a host with
-  no claim, so accepting a claim for the wrong account would pass.
-
-- [`container-second-create-test-cannot-fail.md`](container-second-create-test-cannot-fail.md) — Test gap:
-  `lost_session_create_records_login_and_refuses_an_automatic_second_run` (`podman/tests.rs:530`) retries with `None`,
-  which fails anyway, so it passes without the settle-window refusal it names.
-
 - [`agent-host-remove-rename-rules-disagree.md`](agent-host-remove-rename-rules-disagree.md) — Spec text: `R-ZC715` and
   `R-4H358`'s summary refuse an agent's host remove when any shown field changed, while `R-4H358`'s detail, `R-N4JZD`
   and the code let it go ahead after a rename.

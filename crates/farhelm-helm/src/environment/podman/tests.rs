@@ -487,6 +487,9 @@ async fn interrupted_helper_send_retains_name_and_revalidates_collision_labels()
 /// The selected login and install facts become durable before run. A lost
 /// reply can be retried without creating a second container or selecting a
 /// newer checkpoint; recent absence retains the original pending outcome.
+/// The early retry brings the prepared image, as every create the app sends
+/// does. Without an image it would be refused for that instead, and the test
+/// would pass even if nothing held back a second create.
 #[farhelm_testtrace::test]
 async fn lost_session_create_records_login_and_refuses_an_automatic_second_run() {
     let (_directory, provider, commands, place) = fixture().await;
@@ -558,11 +561,29 @@ async fn lost_session_create_records_login_and_refuses_an_automatic_second_run()
             .unwrap(),
         Some(facts)
     );
+    let guard = provider
+        .0
+        .builds
+        .lock_podman_use("dev", place)
+        .await
+        .unwrap();
+    let refusal = provider
+        .create(
+            &row.environment_binding().unwrap(),
+            Some(PreparedArtifact::Podman(PreparedContainer {
+                image: image.clone(),
+                guard,
+            })),
+            &Progress,
+        )
+        .await
+        .err()
+        .expect("the first create may still be running");
     assert!(
-        provider
-            .create(&row.environment_binding().unwrap(), None, &Progress)
-            .await
-            .is_err()
+        refusal
+            .to_string()
+            .contains("an unanswered container create may still be running"),
+        "{refusal:#}"
     );
     // A retry past the uncertainty window can see absence at the original
     // endpoint. Move the alias only as the scoped create starts.
