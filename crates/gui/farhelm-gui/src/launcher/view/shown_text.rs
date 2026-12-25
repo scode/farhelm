@@ -1,14 +1,16 @@
 //! How the launcher's text fields show a value holding characters that change how text reads (a direction override, a
 //! zero-width space, a selector outside an emoji; [`farhelm_proto::text::shown_chars`]): with each such character
-//! spelled `<U+XXXX>`. The wrapper prefix, initial prompt, Custom flags, command line, resume command and Clone's
-//! copied folder and name go through here. The closed model field's display does the same (`model_field`).
+//! spelled `<U+XXXX>`. The wrapper prefix, initial prompt, Custom flags, command line, resume command, folder, and the
+//! session name that Clone and Replace with copy go through here. The closed model field's display does the same
+//! (`model_field`).
 //!
 //! Why: these values often come from somewhere other than the user's typing (a session's stored launch, which may
-//! have come from another host or an agent, a remembered prefix, a template), and a field showing them raw could hide or
-//! reverse what the words say. The draft always holds the raw text, so an untouched value is sent byte for byte; only
-//! the field shows the spelling, set by the launcher (`sync_fields`), which raises no edit. Ported from the old launcher
-//! at reference commit `24bc0580`. One rule per field (`Input::spelling`) decides both how it shows its value and how an
-//! edit is read back, so no field can decode an edit and then show the result raw. Here's the TLDR of the three kinds:
+//! have come from another host or an agent, a host's launch history, a remembered prefix, a template), and a field
+//! showing them raw could hide or reverse what the words say. The draft always holds the raw text, so an untouched
+//! value is sent byte for byte; only the field shows the spelling, set by the launcher (`sync_fields`), which raises no
+//! edit. Ported from the old launcher at reference commit `24bc0580`. One rule per field (`Input::spelling`) decides
+//! both how it shows its value and how an edit is read back, so no field can decode an edit and then show the result
+//! raw. Here's the TLDR of the three kinds:
 //!
 //! - **Read-only, with a Clear button**, where editing the spelling would turn the escape text into new launch words:
 //!   the wrapper prefix in any mode, judged on whatever the field holds, typed text included; the initial prompt,
@@ -16,13 +18,17 @@
 //!   stored command line and resume command while they still hold the stored value. Clear ends that for the rest of
 //!   the opening, so retyping the stored command leaves the field editable, as the old field stayed after its first
 //!   edit.
-//! - **Editable and spelled out** while the value holds a hidden character: Custom flags in every mode, the command line
-//!   and resume command (Restart with's once cleared), and Clone's folder and session name, a managed Clone's numbered
-//!   name included. An edit turns each complete spelling back into its character before the draft sees it, so typing
-//!   beside a spelling never turns it into literal text (in a command, its `<` and `>` would be Bash redirections). A
-//!   spelling the user types by hand stands for the same character, which the maintainer accepted on 2026-11-18; so a
-//!   copied value holding the literal text `<U+200B>` becomes that character once its field is edited.
-//! - **Raw**, shown and taken as typed: the conversation id, and the folder and name outside Clone.
+//! - **Editable and spelled out** while the value holds a hidden character: Custom flags and the folder in every mode
+//!   (Replace with and Restart with hold their folder and draw it as text), the command line and resume command (Restart
+//!   with's once cleared), and the session name of Clone, a managed Clone's numbered name included, and of Replace with.
+//!   An edit turns each complete spelling back into its character before the draft sees it, so typing beside a spelling
+//!   never turns it into literal text (in a command, its `<` and `>` would be Bash redirections). A spelling the user
+//!   types by hand stands for the same character, which the maintainer accepted on 2026-11-18 for the fields that were
+//!   editable then, and on 2026-12-24 for New's folder and Replace with's name; so a copied value holding the literal
+//!   text `<U+200B>` becomes that character once its field is edited.
+//! - **Raw**, shown and taken as typed: the conversation id, and New's session name (Restart with draws no name field).
+//!   A template can still set a hidden character in that name unseen: any, if it was saved before R-MHSFN's check, and
+//!   otherwise one that the check allows, such as a variation selector.
 //!
 //! An editable spelling escapes only the hidden characters, and the decoder accepts only exactly the spelling the app
 //! writes, so `<U+0041>`, `<U+200b>` or `<U+0200B>` stay as typed. It takes `<U+FE0F>` for the emoji selector whatever
@@ -162,10 +168,10 @@ impl Input {
     /// Keep the display, edit decoding and resync on the same field policy.
     fn spelling(self, draft: &LaunchDraft, opened: &Opened) -> Spelling {
         match self {
-            Self::Folder | Self::Name if matches!(draft.mode, Mode::Clone { .. }) => {
+            Self::Name if matches!(draft.mode, Mode::Clone { .. } | Mode::ReplaceWith { .. }) => {
                 Spelling::Editable
             }
-            Self::Flags => Spelling::Editable,
+            Self::Folder | Self::Flags => Spelling::Editable,
             Self::Command if opened.command.as_deref() == Some(&draft.command.command) => {
                 Spelling::Lock { multiline: false }
             }
@@ -175,7 +181,7 @@ impl Input {
             Self::Command | Self::Resume => Spelling::Editable,
             Self::Wrapper => Spelling::Lock { multiline: false },
             Self::Prompt => Spelling::Lock { multiline: true },
-            Self::Folder | Self::Name | Self::Conversation => Spelling::Raw,
+            Self::Name | Self::Conversation => Spelling::Raw,
         }
     }
 

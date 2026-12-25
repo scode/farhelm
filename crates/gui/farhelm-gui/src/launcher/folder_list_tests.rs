@@ -284,6 +284,24 @@ fn focusing_the_folder_lists_recent_folders_and_resets(cx: &mut TestAppContext) 
     );
 }
 
+/// A recent folder with a hidden character is picked as it is and shown spelled out in the field, as its row was. Why:
+/// the row and the field must name the same folder, the one the launch will use (R-07RYQ, R-YQCPT).
+#[gpui::test]
+fn a_picked_folder_with_a_hidden_character_is_spelled_out(cx: &mut TestAppContext) {
+    let (_helm, cx) = launcher_with_history(cx, &["/src/\u{202e}new"]);
+    focus_folder(cx);
+    assert_eq!(
+        name_of(cx, "launcher-folder-0").as_deref(),
+        Some("/src/<U+202E>new")
+    );
+    test_support::click(cx, "launcher-folder-0");
+    assert_eq!(draft(cx).folder.value(), "/src/\u{202e}new");
+    assert_eq!(
+        read(cx, |launcher, _, cx| launcher.folder.text(cx).to_string()),
+        "/src/<U+202E>new"
+    );
+}
+
 /// Group headings do no picking. Clicking one leaves the folder field and its list alone, and a cut row still
 /// offers the full path on hover.
 #[gpui::test]
