@@ -1742,10 +1742,6 @@ consequences.
   (`session_list/pin_drag.rs:994`) cancels a grip drag without arming the held-key guard, so a held Escape's repeats go
   on to clear every mark.
 
-- [`local-host-named-two-ways.md`](local-host-named-two-ways.md) — Restart with (`launcher/view.rs:2141`), the wait
-  line, Rename, the unavailable card and the quick switcher draw the helm's raw 'this machine' instead of
-  `identity::named`, and a switcher search for `local` misses local hosts.
-
 - [`environment-sessions-show-internal-resource-name.md`](environment-sessions-show-internal-resource-name.md) — The
   quick switcher (`session_list/quick_switcher.rs:1587`), Rename (`rename.rs:708`) and the restart wait line
   (`outcome.rs:377`) show an environment's internal resource name instead of '\<recipe> sandbox' (`R-9V9W1`, `R-G5AX6`).

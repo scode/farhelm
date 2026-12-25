@@ -32,6 +32,7 @@ use super::view_tests::{
     launch_help, name_of, shown_refusal,
 };
 use super::yolo_tests::refuse_for_yolo;
+use crate::hosts::identity::LOCAL_NAME;
 use crate::layers;
 use crate::local_state;
 use crate::operations::{OpKey, Operations, Work};
@@ -775,6 +776,36 @@ fn restart_with_stops_a_working_agent_with_consent(cx: &mut TestAppContext) {
         cx.update(|_, cx| outcome::waited_seconds("a", Work::Restart, cx)),
         Some(2)
     );
+}
+
+/// R-TNNA4: the main action names the machine it will start the agent on, and every other mode names the local one
+/// "Local (this machine)". Specified: Restart with of a session on the local host has that name in the action's
+/// accessible name; on a remote host that calls itself `this machine`, the action keeps that name.
+#[gpui::test]
+fn restart_with_names_the_local_host_as_the_other_modes_do(cx: &mut TestAppContext) {
+    for (local, on) in [
+        (true, " · Local (this machine) · "),
+        (false, " · this machine · "),
+    ] {
+        let mut app = cx.new_app();
+        let mut hosts = fixture_hosts(&[0, 8]);
+        // Position 0 is the fixture's local host 1, position 8 its connected SSH host 9, which a runs on.
+        hosts.entries[1].value["name"] = json!(LOCAL_NAME);
+        if local {
+            hosts.entries[1].value["kind"] = json!("local");
+            hosts.entries.remove(0);
+            hosts.meta = crate::test_support::meta(&["9"]);
+        }
+        let (mut helm, cx) = window_on(&mut app, Some("a"), hosts, Vec::new());
+        let a = session("a").host(9).host_name(LOCAL_NAME);
+        let mut changes = change(listing_meta(&["a", "b", "c", "d"], 5, false), &[a], &[]);
+        changes.upsert[0].value["host_identity"] = json!("identity9");
+        helm.push(changes);
+        settle(cx);
+        assert!(restart_with(cx, "a"), "Restart with opened");
+        let action = name_of(cx, "launcher-launch").unwrap_or_default();
+        assert!(action.contains(on), "{action}");
+    }
 }
 
 /// An idle agent is stopped without asking, by the supervisor's own rule, so the action reads plain "Restart" and the

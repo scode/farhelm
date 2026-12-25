@@ -79253,3 +79253,26 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   lines, tests included.
 - Execution: Fixed as decided. Change `npnsrqzp`, bookmark `plan/launcher-environments-explain/08-restart-with-marks`,
   [#6598](https://github.com/scode/farhelm/pull/6598/changes).
+
+## local-host-named-two-ways.md
+
+- Outcome: `fix code`
+- Assessment: Farhelm calls the computer it runs on "Local (this machine)" in some places and "this machine" in others,
+  such as when renaming or restarting a session. If you search for "local" in the quick switcher, its sessions are not
+  found by that name. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The helm names an
+  unaliased local host "this machine" (crates/farhelm-helm/src/aggregate.rs about :134), and hosts/identity.rs about
+  :107 `named` turns that into "Local (this machine)". The raw name is used in launcher/view.rs `target()` (about
+  :2150), session_list/outcome.rs about :380, session_list/rename.rs about :707, session_pane/unavailable.rs `notice`
+  (documented as keeping the old wording) and quick_switcher.rs:350 and 1587-1602, where the search matches only the raw
+  name. session_list/bulk.rs:357 uses the full name. The skipped rows in session_list/bulk_environment.rs:140 belong to
+  trailing-bulk-env-skipped-rows-raw-host-name.md. R-Y12FT: other surfaces "keep the display name"; R-TNNA4, R-0380F and
+  R-KBCWJ also bear on it. Not verified: Which name approval cards show. Bucket: `other`. `other` is right: naming only.
+  Fix it together with trailing-bulk-env-skipped-rows-raw-host-name.md.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: Use the shared name in each of these places and let the quick switcher's search match it. About
+  110 lines, tests included.
+- Execution: Fixed as decided. Change `qswkuqsy`, bookmark `plan/launcher-environments-explain/09-one-local-name`,
+  [#6599](https://github.com/scode/farhelm/pull/6599/changes).

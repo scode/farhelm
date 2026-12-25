@@ -526,7 +526,8 @@ ordinary explanation, including partial failure of the source's removal.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_replace_says_after_two_seconds_how_long_it_has_waited,
-test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::the_cards_replace_shows_its_wait_and_refusal_in_the_card
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::the_cards_replace_shows_its_wait_and_refusal_in_the_card,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::the_wait_line_names_the_local_host_as_the_rest_of_the_app_does
 
 ### R-VXX1F: Replace with changes what runs in place
 

@@ -30,6 +30,7 @@ use super::tests::{
     open_main, painted_frame as texts, scroll_list, selected, sent, session,
 };
 use crate::focus::Mark;
+use crate::hosts::identity::LOCAL_NAME;
 use crate::main_view::MainView;
 use crate::operations::{HelmMarker, OpKey, Work};
 use crate::test_support::{focused_id, frame, started, terminal_focused};
@@ -744,7 +745,7 @@ fn a_stops_reply_alone_frees_its_sessions_clone(cx: &mut TestAppContext) {
 /// seconds, updated about once a second. The status disappears on the reply." The old `LaunchProgress` showed nothing
 /// before two whole seconds, so a quick reply adds no height to the row. Time is the executor's clock, moved by the
 /// test. Specified: with a's Replace confirmed and unanswered, nothing shows 1.9 seconds in; at two seconds the row says
-/// "Replacing on buildbox…" (the row's host, as the helm names it) and "2 s", then "3 s" and "4 s" a second apart, while
+/// "Replacing on buildbox…" (the row's host by its display name) and "2 s", then "3 s" and "4 s" a second apart, while
 /// a's Stop in its menu is unavailable; once the helm refuses, the line is gone and the refusal shows instead.
 #[gpui::test]
 fn a_replace_says_after_two_seconds_how_long_it_has_waited(cx: &mut TestAppContext) {
@@ -781,6 +782,34 @@ fn a_replace_says_after_two_seconds_how_long_it_has_waited(cx: &mut TestAppConte
         label_of(cx, "session-outcome-a").as_deref(),
         Some("Replace: the host refused this operation")
     );
+}
+
+/// R-4WWSV and R-TNNA4: the wait line names the session's host, and the local one must have the same name here as in the
+/// session's own details, or the user could take it for another machine. Specified: a Replace of a that has waited two
+/// seconds says "Replacing on Local (this machine)…" on the local host, and "Replacing on this machine…" on a remote
+/// host that calls itself that.
+#[gpui::test]
+fn the_wait_line_names_the_local_host_as_the_rest_of_the_app_does(cx: &mut TestAppContext) {
+    use super::host_rail::tests::{hosts, local, remote};
+    for (host, line) in [
+        (1, "Replacing on Local (this machine)…"),
+        (3, "Replacing on this machine…"),
+    ] {
+        let mut app = cx.new_app();
+        let a = session("a").host(host).host_name(LOCAL_NAME);
+        let mut fleet = snapshot(&[(a, 0)], false);
+        fleet.push(hosts(&[local(), remote(3, LOCAL_NAME)]));
+        let (mut fake, cx) = open_main(&mut app, fleet);
+        pending(&mut fake);
+        choose(cx, "session-menu-a", "session-menu-replace");
+        test_support::click(cx, "prompt-confirm");
+        assert_eq!(pending(&mut fake).len(), 1, "one Replace was sent");
+        test_support::advance(cx, PROGRESS_SHOWS_AFTER);
+        assert_eq!(
+            label_of(cx, "session-replace-progress-label-a").as_deref(),
+            Some(line)
+        );
+    }
 }
 
 /// R-Y9ZAR: pending Stop batches do not delay automatic selection, and only Deletes hold it back; a

@@ -57,7 +57,8 @@ use gpui::{
 use super::availability::{Availability, SessionAction, SessionAvailability};
 use super::{environment, menu};
 use crate::components::{Button, HoverHelp, spinner_icon};
-use crate::host_text::{HostSentence, HostText};
+use crate::host_text::HostSentence;
+use crate::hosts::identity;
 use crate::operations::{Failure, OpKey, Tone, Work};
 use crate::theme::{self, metrics};
 use crate::{session, ticker};
@@ -352,11 +353,11 @@ fn waiting(work: Work) -> Option<(&'static str, &'static str)> {
 }
 
 /// The line a Restart or Replace (`work`) of `row`, filed under `key`, shows once it has waited two seconds: the spinner
-/// at `step`, "<Restarting|Replacing> on <host>…" with the host as the helm names it (escaped, as its own element;
-/// "this host" when the helm names none, as in the old app), then the whole seconds, all in `ink`. The old
-/// `.launch-progress`, at 12 pixels, the spinner in the text's color. `surface` prefixes its element ids
-/// (`<surface>-<replace|restart>-progress-<key>`, and `…-progress-label-<key>` for the label), so the row's line and the
-/// header's can be told apart while both show one wait. No padding: the surface places it. `None` while there is
+/// at `step`, "<Restarting|Replacing> on <host>…" with the host's display name ([`identity::row_host_name`]; escaped, as
+/// its own element; "this host" when the helm names none, as in the old app), then the whole seconds, all in `ink`. The
+/// old `.launch-progress`, at 12 pixels, the spinner in the text's color. `surface` prefixes its element ids
+/// (`<surface>-<replace|restart>-progress-<key>`, and `…-progress-label-<key>` for the label), so the row's line and
+/// the header's can be told apart while both show one wait. No padding: the surface places it. `None` while there is
 /// nothing to show.
 ///
 /// `announce` makes the line a status that assistive technology announces, named by its label. Only one copy of a wait
@@ -382,10 +383,11 @@ pub(crate) fn wait_line(
         "{surface}-{noun}-progress-label-{key}"
     )))
     .text(format!("{verb} on "));
-    label = if row.host_name.is_empty() {
-        label.text("this host")
-    } else {
-        label.host(&HostText::from_host(row.host_name.as_str()))
+    let store = session::current_store(cx);
+    let collections = store.as_ref().map(|store| store.read(cx).collections());
+    label = match identity::row_host_name(row, collections) {
+        Some(host) => label.host(&host),
+        None => label.text("this host"),
     };
     let label = label.text("…");
     let name = label.accessible_name();
