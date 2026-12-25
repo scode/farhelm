@@ -160,7 +160,7 @@ index 6d33975..0d5ab3b 100644
          .unwrap();
      }
 diff --git a/src/interactive.rs b/src/interactive.rs
-index 054c0a6..4af87bc 100644
+index 054c0a6..3916d5d 100644
 --- a/src/interactive.rs
 +++ b/src/interactive.rs
 @@ -1,6 +1,6 @@
@@ -218,15 +218,23 @@ index 054c0a6..4af87bc 100644
      /// The keystroke that was released.
      pub keystroke: Keystroke,
  }
-@@ -57,9 +87,27 @@ impl InputEvent for KeyUpEvent {
+@@ -57,9 +87,35 @@ impl InputEvent for KeyUpEvent {
  }
  impl KeyEvent for KeyUpEvent {}
  
-+/// The macOS input method took a key before GPUI could dispatch it.
-+/// A listener tracking a lone modifier needs to know another key was
-+/// pressed, but the key and any text it produced belong to the IME.
++/// An input method took a key before GPUI could dispatch it.
++/// A listener tracking a lone modifier or the user's latest input needs to
++/// know another key was pressed, but the key and its text belong to the IME.
++///
++/// macOS sends one per key. Wayland reports text, not keys, so there it stands
++/// for composition text or a commit longer than one byte, and can come without
++/// a key press. A one-byte commit arrives as a [`KeyDownEvent`] instead.
 +#[derive(Clone, Debug)]
-+pub struct ImeConsumedKeyEvent;
++pub struct ImeConsumedKeyEvent {
++    /// Whether this is an auto-repeat of a held key. Always false on Wayland,
++    /// which doesn't say.
++    pub is_held: bool,
++}
 +
 +impl Sealed for ImeConsumedKeyEvent {}
 +impl InputEvent for ImeConsumedKeyEvent {
@@ -246,7 +254,7 @@ index 054c0a6..4af87bc 100644
      /// The new state of the modifier keys
      pub modifiers: Modifiers,
      /// The new state of the capslock key
-@@ -794,6 +842,8 @@ pub enum PlatformInput {
+@@ -794,6 +850,8 @@ pub enum PlatformInput {
      KeyDown(KeyDownEvent),
      /// A key was released.
      KeyUp(KeyUpEvent),
@@ -255,7 +263,7 @@ index 054c0a6..4af87bc 100644
      /// The keyboard modifiers were changed.
      ModifiersChanged(ModifiersChangedEvent),
      /// The mouse was pressed.
-@@ -828,6 +878,7 @@ impl PlatformInput {
+@@ -828,6 +886,7 @@ impl PlatformInput {
          match self {
              PlatformInput::KeyDown { .. } => None,
              PlatformInput::KeyUp { .. } => None,
@@ -263,7 +271,7 @@ index 054c0a6..4af87bc 100644
              PlatformInput::ModifiersChanged { .. } => None,
              PlatformInput::MouseDown(event) => Some(event),
              PlatformInput::MouseUp(event) => Some(event),
-@@ -848,6 +899,7 @@ impl PlatformInput {
+@@ -848,6 +907,7 @@ impl PlatformInput {
          match self {
              PlatformInput::KeyDown(event) => Some(event),
              PlatformInput::KeyUp(event) => Some(event),
@@ -271,7 +279,7 @@ index 054c0a6..4af87bc 100644
              PlatformInput::ModifiersChanged(event) => Some(event),
              PlatformInput::MouseDown(_) => None,
              PlatformInput::MouseUp(_) => None,
-@@ -870,6 +922,7 @@ impl PlatformInput {
+@@ -870,6 +930,7 @@ impl PlatformInput {
          match self {
              PlatformInput::KeyDown(_) => "key_down",
              PlatformInput::KeyUp(_) => "key_up",
@@ -435,7 +443,7 @@ index f6352bb..338d972 100644
              window
 diff --git a/tests/native_key_metadata.rs b/tests/native_key_metadata.rs
 new file mode 100644
-index 0000000..53e3f6e
+index 0000000..3583124
 --- /dev/null
 +++ b/tests/native_key_metadata.rs
 @@ -0,0 +1,330 @@
@@ -756,7 +764,7 @@ index 0000000..53e3f6e
 +        cx.intercept_keystrokes(move |_, _, _| count.set(count.get() + 1))
 +    });
 +    cx.simulate_modifiers_change(Modifiers::alt());
-+    cx.simulate_event(gpui::ImeConsumedKeyEvent);
++    cx.simulate_event(gpui::ImeConsumedKeyEvent { is_held: false });
 +    view.read_with(cx, |view, _| {
 +        assert_eq!(view.ime_consumed.get(), 1);
 +        assert!(view.downs.borrow().is_empty());

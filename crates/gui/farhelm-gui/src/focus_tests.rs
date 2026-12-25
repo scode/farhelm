@@ -1596,6 +1596,10 @@ fn enter_and_space_activate_a_focused_button_and_a_held_key_does_not(cx: &mut Te
 /// A result that finishes later must respect each fresh tap or click, including a second one on the same control.
 /// Held repeats, scrolling and pointer movement leave the original mark valid (R-8E0C9).
 ///
+/// A key an input method takes counts the same way, though it is no key-down to GPUI, and its held repeats don't. Without
+/// it, a launch that finished while the user wrote Japanese to another agent switched sessions in the middle of the
+/// sentence.
+///
 /// "Any key press" includes the keys a binding handles, which GPUI never shows an ordinary key listener: Farhelm's own
 /// Tab, Shift+Tab and Escape, and the editing keys GPUI Kit's text input binds (Backspace, the arrows). A user who
 /// Tabs on, closes a dialog or edits a field after starting a launch has moved on, and the launch's result must not
@@ -1666,6 +1670,17 @@ fn what_counts_as_the_user_moving_on(cx: &mut TestAppContext) {
         prefer_character_input: false,
     });
     assert!(!moved(cx, &after_key), "a held key is a repeat");
+
+    cx.simulate_event(gpui::ImeConsumedKeyEvent { is_held: true });
+    assert!(
+        !moved(cx, &after_key),
+        "so is a held key the input method takes"
+    );
+    cx.simulate_event(gpui::ImeConsumedKeyEvent { is_held: false });
+    assert!(
+        moved(cx, &after_key),
+        "a fresh key the input method takes counts"
+    );
 
     let before_click = mark(cx);
     cx.simulate_event(MouseDownEvent {
@@ -1904,7 +1919,7 @@ fn a_key_the_input_method_takes_ends_the_closing_guard(cx: &mut TestAppContext) 
     held(cx, "enter");
     assert!(typed.borrow().is_empty(), "the premise: the guard is up");
 
-    cx.simulate_event(gpui::ImeConsumedKeyEvent);
+    cx.simulate_event(gpui::ImeConsumedKeyEvent { is_held: false });
     held(cx, "enter");
     assert_eq!(*typed.borrow(), ["enter held"]);
 }
@@ -2397,8 +2412,8 @@ fn a_key_held_from_elsewhere_never_edits_a_text_field(cx: &mut TestAppContext) {
 /// before focus moved, a user who holds Backspace to clear a composition and the text before it would see the deleting
 /// stop halfway.
 ///
-/// Specified: Enter is pressed on a button, focus moves to a text field reading `ab`, and an input method takes a key
-/// there. The repeats of a Backspace that follow delete from the field.
+/// Specified: Enter is pressed on a button, focus moves to a text field reading `ab`, and an input method takes a held
+/// repeat of Backspace there. The repeats that follow delete from the field.
 #[gpui::test]
 fn backspace_held_through_a_composition_goes_on_deleting(cx: &mut TestAppContext) {
     let cx = open(cx, |_, _| div().into_any_element());
@@ -2426,7 +2441,7 @@ fn backspace_held_through_a_composition_goes_on_deleting(cx: &mut TestAppContext
     held(cx, "backspace");
     assert_eq!(text(cx), "ab", "the premise: the guard is up");
 
-    cx.simulate_event(gpui::ImeConsumedKeyEvent);
+    cx.simulate_event(gpui::ImeConsumedKeyEvent { is_held: true });
     held(cx, "backspace");
     assert_eq!(text(cx), "a", "the first repeat after the input method's");
     held(cx, "backspace");

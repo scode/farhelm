@@ -9,9 +9,11 @@
 //!   motion and switching apps leave it alone. Key presses are counted where GPUI shows
 //!   every keystroke before any binding runs (the actions module's keystroke interceptor, which hands each key-down to
 //!   [`note_press`] before anything else): a key that a binding handles, Farhelm's own Tab and Escape or GPUI Kit's
-//!   editing keys in a text input, never reaches an ordinary key listener, and R-X3YRT counts every key press. The same
-//!   interceptor stops a repeat of a key press that closed a layer before any binding sees it, and it is not counted,
-//!   although focus has moved since ([`Closing`] says which presses repeat it). A fresh Enter goes through as ordinary input.
+//!   editing keys in a text input, never reaches an ordinary key listener, and R-X3YRT counts every key press. A key an
+//!   input method takes never becomes a keystroke, so the root counts it instead ([`note_ime_press`]), unless it is a
+//!   held repeat. The same interceptor stops a repeat of a key press that closed a layer before any binding sees it,
+//!   and it is not counted, although focus has moved since ([`Closing`] says which presses repeat it). A fresh Enter
+//!   goes through as ordinary input.
 //!   Any other move of focus while a key is down (a session chosen from its row, a pressed button that goes away, a
 //!   shell tab that exits) ends that key's repeats too, with no guard at the move itself: each press records what held
 //!   focus as it began, and the interceptor asks [`key_held_from_elsewhere`] (R-TJPYT). Work
@@ -206,6 +208,7 @@ fn default_rules() -> Rules {
 /// the click being completed began.
 #[derive(Default)]
 struct MovedOn {
+    /// Goes up with each fresh key press, key an input method took and click ([`has_moved_on`]).
     count: u64,
     /// The last fresh key press (not a held repeat) and when it arrived, until a click: what closed a layer that
     /// closes now, for [`Closing`]. Kept past the key's own handling, because a close can run later in the same
@@ -357,8 +360,8 @@ impl Mark {
     }
 }
 
-/// Whether the user pressed a key or clicked inside Farhelm since `mark` was taken. Once they have, a result may not
-/// move focus, open anything or switch sessions; it shows up where it belongs instead.
+/// Whether the user pressed a key, typed through an input method or clicked inside Farhelm since `mark` was taken. Once
+/// they have, a result may not move focus, open anything or switch sessions; it shows up where it belongs instead.
 pub fn has_moved_on(mark: &Mark, cx: &App) -> bool {
     Mark::take(cx) != *mark
 }
@@ -456,14 +459,22 @@ fn note_click(button: MouseButton, focused: Option<FocusHandle>, cx: &mut App) {
     moved.held = false;
 }
 
-/// An input method took a key, so it never reaches [`note_press`]. Record that it was pressed where focus is, or the
-/// record would still name wherever an earlier key was pressed. Backspace held through the end of a composition starts
-/// in the input method and goes on as ordinary repeats, which [`key_held_from_elsewhere`] would then swallow. Like any
-/// other key it also ends the repeats of a press that closed a layer ([`Closing`]). The event doesn't say whether the key
-/// was held, but a repeat the input method takes has typed already.
-fn note_ime_press(window: &Window, cx: &mut App) {
+/// An input method took a key, so it never reaches [`note_press`]. Unless it is a held repeat (`held`), it advances the
+/// count: someone writing through an input method has moved on like anyone else who types (R-8E0C9).
+///
+/// Record that it was pressed where focus is, or the record would still name wherever an earlier key was pressed.
+/// Backspace held through the end of a composition starts in the input method and goes on as ordinary repeats, which
+/// [`key_held_from_elsewhere`] would then swallow. Like any other key it also ends the repeats of a press that closed a
+/// layer ([`Closing`]). Both hold for a held repeat too, since a repeat the input method takes has typed already.
+///
+/// On Wayland this stands for text, not a key, and `held` is always false (R-X3YRT).
+fn note_ime_press(held: bool, window: &Window, cx: &mut App) {
     let focused = window.focused(cx);
     if let Some(moved) = installed_mut::<MovedOn>(cx) {
+        if !held {
+            moved.count += 1;
+        }
+        moved.releasing = false;
         moved.closing = None;
         moved.press_began = focused.map(|handle| handle.downgrade());
     }
@@ -1122,8 +1133,8 @@ pub fn root(element: Div, attachment: &Attachment) -> Div {
         // Its release still belongs to the window that started recording.
         .capture_key_up(actions::voice_key_up)
         .on_modifiers_changed(actions::voice_modifiers)
-        .capture_ime_consumed_key(|_, window, cx| {
-            note_ime_press(window, cx);
+        .capture_ime_consumed_key(|event, window, cx| {
+            note_ime_press(event.is_held, window, cx);
             actions::cancel_modifier_combo(window, cx);
         })
         // A press that no control took (the page's empty space) leaves nothing focused, as a click on a web page's

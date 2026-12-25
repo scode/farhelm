@@ -101,7 +101,7 @@ fn only_a_clean_modifier_release_binds_its_side(cx: &mut TestAppContext) {
         ..Default::default()
     };
     cx.simulate_event(option(true));
-    cx.simulate_event(gpui::ImeConsumedKeyEvent);
+    cx.simulate_event(gpui::ImeConsumedKeyEvent { is_held: false });
     cx.simulate_event(option(false));
     settle(cx);
     assert!(sent(&mut helm).is_empty());

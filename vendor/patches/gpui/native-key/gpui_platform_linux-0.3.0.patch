@@ -121,7 +121,7 @@ index f5d8bcc..bcef968 100644
      #[test]
      fn rejects_null_xkb_context() {
 diff --git a/src/linux/wayland/client.rs b/src/linux/wayland/client.rs
-index 8b509e8..9abe86d 100644
+index 8b509e8..e23ef40 100644
 --- a/src/linux/wayland/client.rs
 +++ b/src/linux/wayland/client.rs
 @@ -90,8 +90,8 @@ use super::{
@@ -185,6 +185,41 @@ index 8b509e8..9abe86d 100644
                              keystroke: Keystroke {
                                  modifiers: Modifiers::default(),
                                  key: commit_text.clone(),
+@@ -2323,6 +2331,9 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WaylandClientStatePtr {
+                             prefer_character_input: false,
+                         }));
+                     } else {
++                        if !commit_text.is_empty() {
++                            note_ime_text(&window);
++                        }
+                         window.handle_ime(ImeInput::InsertText(commit_text));
+                     }
+                 }
+@@ -2348,6 +2359,9 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WaylandClientStatePtr {
+                 if let Some(text) = state.ime_pre_edit.take() {
+                     let range = state.ime_pre_edit_range.take();
+                     drop(state);
++                    if !text.is_empty() {
++                        note_ime_text(&window);
++                    }
+                     window.handle_ime(ImeInput::SetMarkedText(text, range));
+                     if let Some(area) = window.get_ime_area() {
+                         let mut state = client.borrow_mut();
+@@ -2370,6 +2384,14 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WaylandClientStatePtr {
+     }
+ }
+ 
++/// Tell the window that the input method took a key, before the text it produced goes in. The protocol reports the
++/// text alone, so this can't tell a held key's repeats, or text sent again without a key press, from a fresh key.
++fn note_ime_text(window: &WaylandWindowStatePtr) {
++    window.handle_input(PlatformInput::ImeConsumedKey(gpui::ImeConsumedKeyEvent {
++        is_held: false,
++    }));
++}
++
+ fn utf8_byte_range_to_utf16_range(
+     text: &str,
+     cursor_begin: i32,
 diff --git a/src/linux/x11/client.rs b/src/linux/x11/client.rs
 index 044fee8..f79a7d9 100644
 --- a/src/linux/x11/client.rs

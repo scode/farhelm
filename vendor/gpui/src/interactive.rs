@@ -88,11 +88,19 @@ impl InputEvent for KeyUpEvent {
 }
 impl KeyEvent for KeyUpEvent {}
 
-/// The macOS input method took a key before GPUI could dispatch it.
-/// A listener tracking a lone modifier needs to know another key was
-/// pressed, but the key and any text it produced belong to the IME.
+/// An input method took a key before GPUI could dispatch it.
+/// A listener tracking a lone modifier or the user's latest input needs to
+/// know another key was pressed, but the key and its text belong to the IME.
+///
+/// macOS sends one per key. Wayland reports text, not keys, so there it stands
+/// for composition text or a commit longer than one byte, and can come without
+/// a key press. A one-byte commit arrives as a [`KeyDownEvent`] instead.
 #[derive(Clone, Debug)]
-pub struct ImeConsumedKeyEvent;
+pub struct ImeConsumedKeyEvent {
+    /// Whether this is an auto-repeat of a held key. Always false on Wayland,
+    /// which doesn't say.
+    pub is_held: bool,
+}
 
 impl Sealed for ImeConsumedKeyEvent {}
 impl InputEvent for ImeConsumedKeyEvent {

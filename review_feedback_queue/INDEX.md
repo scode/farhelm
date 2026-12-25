@@ -455,10 +455,6 @@ consequences.
   close New session's folder, model, host or branch list goes on to close the dialog and discards the draft, a typed
   prompt included (`layers.rs:1704`; `R-X7RG1`).
 
-- [`input-method-typing-not-counted-as-moving-on.md`](input-method-typing-not-counted-as-moving-on.md) — Typing
-  Japanese, Chinese or Korean doesn't count as moving on, so a finishing launch or new terminal switches the view and
-  the rest goes to another agent (`focus.rs:348`; `R-8E0C9`).
-
 - [`delete-notice-band-drops-left-behind-paths.md`](delete-notice-band-drops-left-behind-paths.md) — An unread 'checkout
   was not archived' notice is lost when the window's connection to the helm resets, and is kept nowhere else
   (`session_list/delete_notice.rs`; `R-74JV4` allows it today; borderline `high`/`other`).

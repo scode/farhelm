@@ -3100,7 +3100,9 @@ extern "C" fn handle_key_event(
                 } else if handled == Bool::YES {
                     // The modifier may come up before this key does. Tell
                     // gesture listeners now, without offering the key to bindings.
-                    run_callback(PlatformInput::ImeConsumedKey(gpui::ImeConsumedKeyEvent));
+                    run_callback(PlatformInput::ImeConsumedKey(gpui::ImeConsumedKeyEvent {
+                        is_held: key_down_event.is_held,
+                    }));
                     return Bool::YES;
                 }
 

@@ -1463,6 +1463,12 @@ retired: R-976QA
   the keyboard sent focus home to the terminal, so the next Tab or Enter went to the agent. Focus goes to Copy ID and
   not to an answer, where a second Enter would answer, nor to a new focus stop on the card itself; source: the triage
   outcome `choosing-waiting-request-sends-focus-to-terminal.md` and the `approval-cards-tell-everything` plan.
+- 2026-12-25 (R-8E0C9, R-REG31, R-R42A3): typing through an input method now counts as moving on, as the maintainer
+  decided on 2026-12-24 under "Your last choice wins": a launch that finished while someone wrote Japanese to another
+  agent used to switch sessions in the middle of the sentence. R-8E0C9 keeps its wording, since it already said any key
+  press. Linux reports an input method's text and not its keys, so R-R42A3 lists what it can't tell apart, the early end
+  of R-REG31's guard among it, as a known gap and not as accepted; source: triage outcome
+  `input-method-typing-not-counted-as-moving-on.md`, plan `keyboards-type-their-letters`.
 
 ## Input that arrives before the screen catches up
 

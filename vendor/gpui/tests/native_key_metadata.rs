@@ -316,7 +316,7 @@ fn ime_consumption_interrupts_a_modifier_tap_without_a_keystroke(cx: &mut TestAp
         cx.intercept_keystrokes(move |_, _, _| count.set(count.get() + 1))
     });
     cx.simulate_modifiers_change(Modifiers::alt());
-    cx.simulate_event(gpui::ImeConsumedKeyEvent);
+    cx.simulate_event(gpui::ImeConsumedKeyEvent { is_held: false });
     view.read_with(cx, |view, _| {
         assert_eq!(view.ime_consumed.get(), 1);
         assert!(view.downs.borrow().is_empty());

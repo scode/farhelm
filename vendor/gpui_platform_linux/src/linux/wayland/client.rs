@@ -2374,6 +2374,9 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WaylandClientStatePtr {
                             prefer_character_input: false,
                         }));
                     } else {
+                        if !commit_text.is_empty() {
+                            note_ime_text(&window);
+                        }
                         window.handle_ime(ImeInput::InsertText(commit_text));
                     }
                 }
@@ -2399,6 +2402,9 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WaylandClientStatePtr {
                 if let Some(text) = state.ime_pre_edit.take() {
                     let range = state.ime_pre_edit_range.take();
                     drop(state);
+                    if !text.is_empty() {
+                        note_ime_text(&window);
+                    }
                     window.handle_ime(ImeInput::SetMarkedText(text, range));
                     if let Some(area) = window.get_ime_area() {
                         let mut state = client.borrow_mut();
@@ -2419,6 +2425,14 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WaylandClientStatePtr {
             _ => {}
         }
     }
+}
+
+/// Tell the window that the input method took a key, before the text it produced goes in. The protocol reports the
+/// text alone, so this can't tell a held key's repeats, or text sent again without a key press, from a fresh key.
+fn note_ime_text(window: &WaylandWindowStatePtr) {
+    window.handle_input(PlatformInput::ImeConsumedKey(gpui::ImeConsumedKeyEvent {
+        is_held: false,
+    }));
 }
 
 fn utf8_byte_range_to_utf16_range(

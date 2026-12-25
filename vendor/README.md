@@ -1317,7 +1317,7 @@ Here's what each layer changes and why, in application order. Sizes are `git app
 | ------------------------ | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
 | `bridge`                 | gpui 480 / 4, gpui_platform_linux 30 / 1, gpui_renderer_wgpu 149 / 102, gpui-agent 22 / 1 | Hooks the automation bridge reads; window screenshots       |
 | `gpui-agent`             | gpui-agent 96 / 83 and a lockfile refresh                                                 | Build the bridge against these gpui 0.3.0 trees             |
-| `native-key`             | gpui 465 / 11, gpui_platform_linux 120 / 6, gpui_platform_macos 109 / 25                  | Physical key identity and the original Shift on key events  |
+| `native-key`             | gpui 473 / 11, gpui_platform_linux 134 / 6, gpui_platform_macos 111 / 25                  | Physical key identity and the original Shift on key events  |
 | `attachment-clipboard`   | gpui 131 / 0, gpui_platform_linux 614 / 18, gpui_platform_macos 113 / 0                   | Text-first and files-first async paste; no blocking read    |
 | `activation-token`       | gpui 46 / 0, gpui_platform_linux 9 / 0                                                    | Activate a window with another client's Wayland token       |
 | `no-kde-blur`            | gpui_platform_linux 4 / 36                                                                | Drop the KDE-blur fallback and its LGPL-bundling crate      |
@@ -1365,11 +1365,13 @@ renderer keeps that mode with its pipelines and applies it to every frame it dra
   virtual keycode on macOS `ModifiersChangedEvent` so a shortcut can distinguish Right Option from Left Option. The
   duplicate event check compares the full AppKit flags as well as the logical modifiers, because pressing both keys in
   succession leaves the logical Option flag set; the check is a function of its own, with a unit test in the macOS tree.
-  Linux and synthetic modifier changes carry no keycode. When the macOS input method consumes a key before GPUI sees it,
-  `capture_ime_consumed_key` reports that a key interrupted the gesture. The notification carries no text and runs no
-  bindings. A command returned to GPUI still dispatches its original key once. The new fields on `KeyDownEvent`,
-  `KeyUpEvent` and `ModifiersChangedEvent` mean the unpatched `gpui_platform_windows` and `gpui_platform_web` crates
-  would not compile against this layer. Neither is a Farhelm target.
+  Linux and synthetic modifier changes carry no keycode. When an input method consumes a key before GPUI sees it,
+  `capture_ime_consumed_key` reports it, so that the key ends a lone-modifier gesture and counts as the user's input.
+  The notification says whether the key was a held repeat, carries no text and runs no bindings. macOS sends it for each
+  such key, and a command returned to GPUI still dispatches its original key once. Wayland reports text and not keys, so
+  there the client sends it, never as held, before composition text and before a commit longer than one byte. The new
+  fields on `KeyDownEvent`, `KeyUpEvent` and `ModifiersChangedEvent` mean the unpatched `gpui_platform_windows` and
+  `gpui_platform_web` crates would not compile against this layer. Neither is a Farhelm target.
 - **attachment-clipboard.** Two async clipboard reads, one per kind of paste. `read_from_clipboard_payload_async`, a
   `Platform` method the layer adds for a paste that can attach files or an image (the terminal's), gives local files
   first priority on Wayland and macOS, then images, then text; elsewhere it is the text read. On Wayland, a URI list
@@ -1615,8 +1617,8 @@ paste picks files, images and text. It is marked `#[ignore]` because it needs th
 desktop session; run it there by adding `-- --ignored attachment_clipboard_payload_priority`. The command changes the
 tree's `Cargo.lock` and leaves a `target/` in it, so undo both afterwards, or run it on a copy of `vendor/`.
 
-These have no test anywhere: the repeat flag native-key keeps on a forwarded macOS key-down, and its report of a key the
-macOS input method consumed. Both need real AppKit events.
+These have no test anywhere: the repeat flag native-key keeps on a forwarded macOS key-down, and its report of a key an
+input method consumed, on macOS and on Wayland. The first two need real AppKit events, the last a compositor.
 
 gpui's own library tests (`--lib`) do not compile from the tree here, because the published crate leaves out two fonts
 they include from the repository's `assets/fonts/`. To run them, copy the tree to `<scratch>/vendor/gpui` and that
