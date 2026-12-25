@@ -27,7 +27,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [pending] `tests-helm-connections.md` — Make twelve tests of the app's and hosts' connections catch the faults they were written for. (after `config-transfer-is-safe.md`, `ssh-sign-in-completes.md`, `containers-leave-nothing-behind.md`)
 - [in-flight 6574a0] `tests-agent-requests.md` — Add tests that notice when agents' farhelm commands reach, show or approve the wrong thing.
 - [in-flight ee68e1] `voice-stops-and-sends.md` — Make dictation do what the screen says when a key joins, the agent ends, you clear a chat, or the mic won't close. (after `keep-dictated-speech.md`)
-- [pending] `keyboards-type-their-letters.md` — Make accent keys, Compose, Alt and Ctrl shortcuts, dictation keys and input methods work on every keyboard layout.
+- [in-flight 3fc99d] `keyboards-type-their-letters.md` — Make accent keys, Compose, Alt and Ctrl shortcuts, dictation keys and input methods work on every keyboard layout.
 - [pending] `terminal-scrolls-and-draws.md` — Make terminal scrolling, redrawing and deleting correct, and let wrapped Hebrew and Arabic text read from top to bottom.
 - [pending] `tests-real-agents.md` — Make the opt-in checks against real agents report what happened, and stop them typing into vendor questions.
 - [pending] `tests-installer-and-app.md` — Repair nine tests of app updates, the installer, uninstall and What's new, with no change to the app.
