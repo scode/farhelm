@@ -564,7 +564,13 @@ async fn recipe_deletion_cancels_preparation_and_cleans_both_roles() {
 }
 
 /// Cancellation cannot drop create while Tensorlake has already committed the
-/// resource. The pending marker remains until its ID is durably recorded.
+/// resource. The pending marker remains until its ID is durably recorded, and
+/// until then the recipe's deletion waits and calls nothing. With only the
+/// marker it would have to look the sandbox up by name, and could do that
+/// before the sandbox exists.
+///
+/// Two things hold the deletion back, the wait for the preparation task and
+/// the recipe's source lock, and this test sees only both of them together.
 #[farhelm_testtrace::test(start_paused = true)]
 async fn delete_waits_for_preparer_create_and_durable_record() {
     let (f, preparer, frozen) = preparation_fixture().await;
@@ -588,8 +594,9 @@ async fn delete_waits_for_preparer_create_and_durable_record() {
         .unwrap()
         .cancel
         .subscribe();
+    let before = f.api.ops();
     let builds = Arc::clone(&f.builds);
-    let deletion = tokio::spawn(async move { builds.clean_for_delete(RECIPE).await.map(drop) });
+    let mut deletion = tokio::spawn(async move { builds.clean_for_delete(RECIPE).await.map(drop) });
     tokio::time::timeout(
         Duration::from_secs(5),
         cancellation.wait_for(|cancelled| *cancelled),
@@ -597,10 +604,18 @@ async fn delete_waits_for_preparer_create_and_durable_record() {
     .await
     .unwrap()
     .unwrap();
-    assert!(
-        !deletion.is_finished(),
-        "create is still held after cancellation"
+    // The paused clock moves only once nothing else can run, so this expires
+    // when the deletion has gone as far as it can.
+    tokio::time::timeout(Duration::from_secs(5), &mut deletion)
+        .await
+        .expect_err("the deletion waits for the held create");
+    assert_eq!(f.api.ops(), before, "the deletion must not act yet");
+    let waiting_state = f.state().await;
+    assert_eq!(
+        waiting_state.prepare_pending_create_at,
+        state.prepare_pending_create_at
     );
+    assert!(waiting_state.preparer_sandbox_id.is_none());
     f.api.hold_create.send_replace(false);
     deletion.await.unwrap().unwrap();
     assert!(waiting.await.unwrap().is_err());
