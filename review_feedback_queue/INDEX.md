@@ -2902,10 +2902,6 @@ consequences.
   shows "Nothing was sent" (`feedback.rs:817`), also after a timeout or lost connection, when the message and contact
   may already have been delivered.
 
-- [`second-base-name-inherits-number.md`](second-base-name-inherits-number.md) — `replay` (`templates/apply.rs:691`)
-  changes the base name but keeps the checkout's number (`launcher/draft.rs:192`), so a free `fix` launches as `fix-2`
-  with a false "(fix is taken)" (`R-YT3JS`, `R-DAS1X`).
-
 - [`refused-template-undo-hidden-by-old-message.md`](refused-template-undo-hidden-by-old-message.md) — `TemplatesDialog`
   draws the editor's status over its own (`templates/dialog.rs:1477`), so a refused Undo of a deletion stays hidden
   behind an earlier refused save (`R-0GZCQ`).

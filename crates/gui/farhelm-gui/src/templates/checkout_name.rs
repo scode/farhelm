@@ -10,7 +10,8 @@
 //!
 //! Everything is read from the launcher's draft while drawing: whether the name is a template's base
 //! ([`LaunchDraft::name_kind`], which typing clears), and whether the numbering moved past it (the checkout's
-//! `naming`, which advances only on a preview the helm answered as taken and restarts on a host or repository change).
+//! `naming`, which advances only on a preview the helm answered as taken and restarts for another host, repository or
+//! base name).
 //! The launcher draws these parts in its name row; the resolved name itself is the field's own text.
 
 use gpui::{
