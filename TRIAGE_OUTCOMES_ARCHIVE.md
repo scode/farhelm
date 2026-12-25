@@ -81399,3 +81399,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   `plan/trash-counts-and-warnings/03-unconfirmed-delete-settles`,
   [#6673](https://github.com/scode/farhelm/pull/6673/changes). The finding stays queued, narrowed to its later notes
   on the words of such a warning, which this decision doesn't cover.
+
+## delete-all-repeats-running-trash-removals.md
+
+- Outcome: `fix spec+code`
+- Assessment: You empty Trash and open it again while a large folder is still being removed. It offers Delete all for
+  that same folder and warns that its work will be lost. If the removal finishes before you confirm, Trash says that the
+  checkout could not be deleted, and that message stays until you restart the app. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. listing.rs `batch` puts every listed checkout in, with no look at
+  `removing`; `entry_target` just above does refuse such a row. An accepted row stays listed until a later listing
+  (R-548ED). The host treats an id still in its queue as already accepted (trash_remover.rs `select`), but answers an id
+  with no record left with a refusal (checkout_trash.rs:678-689), which record_outcome keeps for good. Not verified: The
+  timing (a removal finishing between the last recheck and the confirmation) was not observed. Bucket: `other`. other is
+  right: those folders were already accepted for deletion.
+- Decision: One question settled 22 findings: "Should what's on screen catch up once the situation it describes is
+  over?" The maintainer chose "Fix them all" on 2026-12-24: A message is tied to what it is about and goes away with it.
+  For this finding that means `fix spec+code`. Rules to change: R-ADFJ2.
+- Completion criteria: Leave checkouts already being removed out of the bulk delete and its count, and offer no Delete
+  all when nothing else is listed. About 50 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `ztszvyym`, bookmark
+  `plan/trash-counts-and-warnings/04-delete-all-skips-removing`,
+  [#6674](https://github.com/scode/farhelm/pull/6674/changes).

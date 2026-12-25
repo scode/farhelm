@@ -259,9 +259,76 @@ fn delete_all_batches_every_reachable_host_and_waits_on_any_unsettled_one() {
     }
 }
 
-/// Why this matters: Delete all's question closes by itself on this answer, so anything short of proof that its targets
-/// are gone must keep it open (R-2805S). Specified, for a question about `a` on one host: `a` unchecked or being
-/// removed, a failed read, an unread host and an unreadable registry prove nothing; a host no longer registered does.
+/// Why this matters: a checkout the host is already removing needs no second delete. Sending it again counted it twice
+/// in the question, and once its removal finished the host refused it, which Trash then showed as a failure (R-ADFJ2).
+/// Specified: of a checkout being removed, one whose removal failed and an ordinary one, a host's batch holds the last
+/// two, with their count and their size (complete, although the one left out was never measured). A host that is only
+/// removing has no batch and doesn't hold up Delete all for the others, also while its own key is busy; when nothing
+/// else is listed anywhere there is no Delete all. The batch limit still counts what is being removed.
+#[test]
+fn bulk_deletes_leave_out_what_is_already_being_removed() {
+    let mut removing = archive("r", None);
+    removing.removing = true;
+    let mut stuck = archive("s", Some(4));
+    stuck.stuck = Some(CheckoutTrashStuck {
+        reason: "permission denied".into(),
+        at: 1,
+    });
+    let host = |id, checkouts| {
+        let listing = CheckoutTrashListing {
+            checkouts,
+            reports_retired: true,
+            ..CheckoutTrashListing::default()
+        };
+        shown(id, "build-box", listing)
+    };
+    let mixed = host(1, vec![removing.clone(), stuck, archive("a", Some(2))]);
+    let Some(batch) = mixed.batch() else {
+        panic!("two checkouts can be deleted");
+    };
+    assert_eq!(batch.target.ids, ["s", "a"]);
+    assert_eq!(
+        batch.totals,
+        Totals {
+            count: 2,
+            unchecked: 0,
+            bytes: 6,
+            partial: false
+        }
+    );
+
+    let mut only_removing = host(2, vec![removing.clone()]);
+    assert_eq!(only_removing.batch(), None);
+    let all = |hosts: Vec<HostSnapshot>| {
+        let snapshot = Snapshot {
+            hosts_known: true,
+            hosts,
+            ..Snapshot::default()
+        };
+        snapshot.global_batches()
+    };
+    assert_eq!(all(vec![only_removing.clone()]), None, "nothing to take");
+    for busy in [false, true] {
+        only_removing.busy = busy;
+        assert_eq!(
+            all(vec![mixed.clone(), only_removing.clone()]),
+            Some(vec![batch.clone()]),
+            "busy: {busy}"
+        );
+    }
+
+    let mut full = vec![archive("a", None)];
+    full.extend((0..MAX_SELECTION).map(|at| ArchivedCheckout {
+        id: format!("r-{at}"),
+        ..removing.clone()
+    }));
+    assert_eq!(host(1, full).batch(), None, "over the batch limit");
+}
+
+/// Why this matters: a Trash question closes by itself on this answer, so anything short of proof that its targets are
+/// gone must keep it open (R-2805S). Specified, for a question about `a` on one host: `a` unchecked or
+/// being removed, a diagnostic about the whole host, a failed read, an unread host, a disconnected one and an unreadable
+/// registry prove nothing; a settled listing with only another checkout does, and so does a host no longer registered.
 #[test]
 fn targets_are_gone_only_on_proof() {
     let gone = |hosts_known, hosts| {
@@ -276,26 +343,47 @@ fn targets_are_gone_only_on_proof() {
             ids: vec!["a".into()],
         }])
     };
-    let empty = shown(1, "build-box", CheckoutTrashListing::default());
-    assert!(gone(true, vec![empty.clone()]), "an empty listing");
+    let listing = |checkouts, issues| CheckoutTrashListing {
+        checkouts,
+        issues,
+        ..CheckoutTrashListing::default()
+    };
+    let other = shown(
+        1,
+        "build-box",
+        listing(vec![archive("b", None)], Vec::new()),
+    );
+    assert!(gone(true, vec![other.clone()]), "only another checkout");
     assert!(gone(true, Vec::new()), "the host left");
-    assert!(!gone(false, Vec::new()), "the registry is unreadable");
-    let mut issue = CheckoutTrashListing::default();
-    issue.issues.push(unchecked("a"));
-    assert!(!gone(true, vec![shown(1, "build-box", issue)]), "unchecked");
-    let mut busy = CheckoutTrashListing::default();
-    busy.checkouts.push(archive("a", None));
-    busy.checkouts[0].removing = true;
-    assert!(!gone(true, vec![shown(1, "build-box", busy)]), "removing");
-    let failed = Some(Err(HostText::from_host("timed out")));
-    // A failed read; a read out over the last answer; disconnected.
-    for (at, listing) in [failed, empty.listing.clone(), None]
-        .into_iter()
-        .enumerate()
-    {
-        let mut host = empty.clone();
-        (host.connected, host.listing, host.pending) = (at < 2, listing, at > 0);
-        assert!(!gone(true, vec![host]), "case {at}");
+    assert!(!gone(false, vec![other.clone()]), "no readable registry");
+    let mut removing = archive("a", None);
+    removing.removing = true;
+    for kept in [
+        listing(vec![removing], Vec::new()),
+        listing(Vec::new(), vec![unchecked("a")]),
+        listing(Vec::new(), vec![unchecked("")]),
+    ] {
+        assert!(
+            !gone(true, vec![shown(1, "build-box", kept.clone())]),
+            "{kept:?}"
+        );
+    }
+    let failed = HostSnapshot {
+        listing: Some(Err(HostText::from_host("timed out"))),
+        ..other.clone()
+    };
+    let reading = HostSnapshot {
+        pending: true,
+        ..other.clone()
+    };
+    let disconnected = HostSnapshot {
+        connected: false,
+        listing: None,
+        pending: true,
+        ..other
+    };
+    for host in [failed, reading, disconnected] {
+        assert!(!gone(true, vec![host.clone()]), "{host:?}");
     }
 }
 

@@ -1102,6 +1102,81 @@ fn the_delete_all_question_goes_once_every_host_has_lost_its_targets(cx: &mut Te
     assert!(deletes(&take(&mut helm)).is_empty());
 }
 
+/// Read `build-box` again, as after a change to its trash (`at` is its new epoch), and answer with `checkouts`, which
+/// include one being removed.
+fn relist_removing(helm: &mut FakeHelm, at: u64, checkouts: &[Value], cx: &mut VisualTestContext) {
+    push_hosts(helm, &[local(), epoch(remote(), at), down()]);
+    test_support::settle(cx);
+    answer_reads(helm, |_| listing(checkouts, true));
+    test_support::settle(cx);
+}
+
+/// A checkout as [`checkout`] has it, which the host is already removing.
+fn being_removed(id: &str, bytes: Option<u64>) -> Value {
+    let mut entry = checkout(id, bytes);
+    entry["removing"] = json!(true);
+    entry
+}
+
+/// Why this matters: the question must name exactly what confirming it deletes, and a checkout already being removed
+/// needs no second delete (R-ADFJ2), while one whose removal starts under the question was confirmed as asked and stays
+/// (R-3Q9K1). Specified, with one of build-box's two checkouts being removed: its card still counts two; its question
+/// names one; a listing that shows that one being removed as well leaves the question and its words alone, though the
+/// button that asked is unavailable by then; confirming sends the one ID.
+#[gpui::test]
+fn a_hosts_question_covers_only_what_is_not_already_being_removed(cx: &mut TestAppContext) {
+    let (mut helm, _, cx) = opened(cx);
+    let going = being_removed("c", Some(1024));
+    let left = checkout("d", Some(4096));
+    relist_removing(&mut helm, 1, &[going.clone(), left], cx);
+    let nodes = frame(cx);
+    assert_eq!(
+        label(&nodes, "trash-host-totals-2"),
+        "2 checkouts · 5.0 KiB"
+    );
+    assert!(pressable(&nodes, "trash-host-delete-2"));
+
+    test_support::click(cx, "trash-host-delete-2");
+    let asked = "Delete 1 trashed checkout (4.0 KiB) on build-box?";
+    assert_eq!(label(&frame(cx), "trash-confirm-checkouts"), asked);
+    let also_going = being_removed("d", Some(4096));
+    relist_removing(&mut helm, 2, &[going, also_going], cx);
+    let nodes = frame(cx);
+    assert_eq!(label(&nodes, "trash-confirm-checkouts"), asked);
+    assert!(!pressable(&nodes, "trash-host-delete-2"), "nothing to ask");
+
+    test_support::click(cx, "prompt-confirm");
+    assert_eq!(
+        deletes(&take(&mut helm)),
+        [(
+            2,
+            json!({ "host": 2, "expected_incarnation": 1, "ids": ["d"] })
+        )]
+    );
+}
+
+/// Why this matters: a checkout that the question left out can outlast the ones it named, so an empty listing is not
+/// what tells that the question has lost its subject (R-2805S), and a stale question would hold the other hosts'
+/// Deletes. Specified, with one of build-box's two checkouts being removed and its question open: the question goes
+/// when a listing holds only the one being removed; build-box's card stays, the local host's Delete can be pressed
+/// again after the settle pause, and nothing was deleted.
+#[gpui::test]
+fn a_hosts_question_goes_once_only_checkouts_it_left_out_remain(cx: &mut TestAppContext) {
+    let (mut helm, _, cx) = opened(cx);
+    let going = being_removed("c", Some(1024));
+    relist_removing(&mut helm, 1, &[going.clone(), checkout("d", None)], cx);
+    test_support::click(cx, "trash-host-delete-2");
+    assert!(test_support::drawn(cx, "prompt-confirm"), "the premise");
+
+    relist_removing(&mut helm, 2, &[going], cx);
+    assert!(!test_support::drawn(cx, "prompt-confirm"));
+    test_support::advance(cx, SETTLE);
+    let nodes = frame(cx);
+    assert!(node(&nodes, "trash-entry-delete-2-c").is_some());
+    assert!(pressable(&nodes, "trash-entry-delete-1-a"));
+    assert!(deletes(&take(&mut helm)).is_empty());
+}
+
 /// Why this matters: a host's question can go away by itself, when another client empties that host's trash or removes
 /// the host. Focus then moves to another control without the user asking, and an entry's Delete asks nothing, so an
 /// Enter meant for the question must not find focus there (R-1AA63). Specified, under the macOS click rule with focus
