@@ -2493,10 +2493,6 @@ consequences.
   (`terminal/disclosure.rs:289`) does not occlude, so the click that dismisses a failed download or refused link also
   opens a printed address, or toggles a transcript heading, hidden under it (`R-G9KB0`).
 
-- [`tunnel-open-holds-command-lane.md`](tunnel-open-holds-command-lane.md) — `open_from`
-  (`farhelm-helm/src/tunnels.rs:469`) awaits the synchronous browser launch with no time limit on the ordered lane, so
-  later commands wait and a launch over 30 s resets the window (`R-FECK4`, `R-JC44E`).
-
 - [`reset-upload-report-rules-conflict.md`](reset-upload-report-rules-conflict.md) — `hand_over()`
   (`terminal/attachments.rs:1073`) carries cut-off uploads across a reset and reports each, as `R-6YTCT` requires, while
   `R-2N7QS` and `R-EYM56` allow only the generic notice.

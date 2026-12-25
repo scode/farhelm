@@ -6703,27 +6703,6 @@
   it with attachment-message-click-opens-link.md. About 80 lines, tests included.
 - Execution: planned in `plans/queue/terminal-links-open-whole.md`
 
-## tunnel-open-holds-command-lane.md
-
-- Outcome: `fix code`
-- Assessment: In the desktop app you open a tunneled web page. Until the system has handed the page to your browser,
-  your other clicks in Farhelm wait. If that takes over 30 seconds, the app drops and reopens its connection. Confirmed.
-  Checked on main (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-helm/src/tunnels.rs:469-473 waits
-  for the native opener without a limit. The desktop app passes webbrowser::open (farhelm-desktop/src/lib.rs, about
-  713), and webbrowser 1.2.4 uses a synchronous call on macOS. TunnelOpen runs on the ordered lane (operations.rs:273),
-  and the client watchdog is 30 seconds (farhelm-helm-client/src/channel.rs:75). The test at tunnels.rs:1325 already
-  assumes that the opener can block. The short wait is the likely effect; the 30-second reset should be very rare. Not
-  verified: How long the macOS call blocks in practice, for example while a browser starts. Bucket: `other`. Other fits
-  unless a slow browser start is shown to reset the connection regularly.
-- Decision: One question settled 29 findings: "Should one slow, failed or oversized thing be kept from breaking or
-  blocking everything around it?" The maintainer chose "Fix all" on 2026-12-24: Farhelm retries a failed check before
-  giving up, does slow work without holding up other actions, and refuses an oversized request instead of dropping the
-  connection. Whatever it does to be faster falls back to the slower way when it fails. For this finding that means
-  `fix code`.
-- Completion criteria: Put a time limit on the opener wait, or reply once the tunnel is listening and report an opener
-  failure separately. About 40 lines, tests included.
-- Execution: planned in `plans/queue/host-commands-do-not-wait.md`
-
 ## reset-upload-report-rules-conflict.md
 
 - Outcome: `fix spec`

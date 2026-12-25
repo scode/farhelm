@@ -74,6 +74,9 @@ pub(crate) struct TunnelInfo {
 }
 
 /// The native opener accepted this rewritten URL; destination loading is separate.
+///
+/// Only a success carries this. An opener that failed, or did not accept the
+/// URL within [`OPENER_LIMIT`], is an error although the tunnel stays open.
 #[derive(Serialize)]
 pub(crate) struct OpenedTunnel {
     pub(crate) tunnel: TunnelInfo,
@@ -332,7 +335,8 @@ async fn accept_loop(
 }
 
 /// Validate and publish under current consent, then dispatch outside the mutation gate.
-/// Opener failure retains a still-live listener for retry; revocation may close it meanwhile.
+/// An opener that fails, or has not accepted the URL within [`OPENER_LIMIT`], leaves a still-live
+/// listener for retry; revocation may close it meanwhile.
 pub(crate) async fn open_url(
     state: &Arc<AppState>,
     session: &SessionKey,
@@ -354,6 +358,15 @@ pub(crate) async fn open_agent_url(
     let key = SessionKey::new(origin.host, session);
     open_from(state, &key, raw, Some(origin)).await
 }
+
+/// How long opening a tunneled page waits for the native opener to accept it.
+///
+/// The opener is the operating system's, and it can block while a browser
+/// starts or hangs. Opens from the window are ordered commands, whose replies
+/// must be bounded (R-FECK4): an unbounded wait would hold up every later one
+/// and end as a lost connection to the helm (R-E830M). A normal start takes
+/// much less than this. The refusal in [`open_from`] names the number.
+const OPENER_LIMIT: Duration = Duration::from_secs(10);
 
 /// A terminal gesture authorizes its selected session; an agent grant is host-scoped.
 /// Both paths otherwise share the same consent, publication and opener lifecycle.
@@ -468,8 +481,20 @@ async fn open_from(
     };
     let url = rewrite_url(raw, info.local_port)?;
     let opening_url = url.clone();
-    tokio::task::spawn_blocking(move || opener(&opening_url))
-        .await?
+    let opening = tokio::task::spawn_blocking(move || opener(&opening_url));
+    // A blocking task cannot be cancelled: past the limit the opener runs on
+    // detached, so the page may still appear. The refusal says so. It doesn't
+    // say that the tunnel is open, because it may have been closed during the
+    // wait.
+    tokio::time::timeout(OPENER_LIMIT, opening)
+        .await
+        .map_err(|_| {
+            refusal(
+                ErrorKind::Timeout,
+                "The default browser didn't open the link within 10 seconds. Timing out doesn't \
+                 close the tunnel, and the page may still appear.",
+            )
+        })??
         .map_err(|_| anyhow::anyhow!("the default browser could not open the tunneled link"))?;
     Ok(OpenedTunnel { tunnel: info, url })
 }
@@ -537,7 +562,8 @@ pub(crate) struct OpenReq {
     url: String,
 }
 
-/// Open returns only after native dispatch accepted the rewritten URL.
+/// Open succeeds only after native dispatch accepted the rewritten URL. An opener that has not
+/// accepted it within [`OPENER_LIMIT`] is answered as a timeout, with the tunnel left open.
 pub(crate) async fn open_tunnel(
     State(state): State<Arc<AppState>>,
     Path(session): Path<String>,
@@ -1368,6 +1394,73 @@ mod tests {
         let _reclaimed = TcpListener::bind((Ipv4Addr::LOCALHOST, tunnel.local_port))
             .await
             .unwrap();
+    }
+
+    /// Spec: an opener that has not accepted the page within its limit makes
+    /// the open fail as a timeout, whose words say that this doesn't close the
+    /// tunnel and that the page may still appear. The tunnel stays listed.
+    ///
+    /// Why: a browser that hangs while it starts must not hold up the window's
+    /// later commands (R-FECK4) or cost it its connection to the helm
+    /// (R-E830M).
+    #[farhelm_testtrace::test]
+    async fn an_opener_that_blocks_is_given_up_and_the_tunnel_stays_open() {
+        let (entered_tx, entered_rx) = oneshot::channel();
+        let entered = Mutex::new(Some(entered_tx));
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let release = Mutex::new(release_rx);
+        let (harness, _) = remote(
+            Arc::new(move |_| {
+                let _ = entered.lock().unwrap().take().unwrap().send(());
+                release.lock().unwrap().recv().unwrap();
+                Ok(())
+            }),
+            Some("installation".into()),
+        )
+        .await;
+        consent(&harness, json!(true)).await;
+        let occupied = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let raw = format!(
+            "http://localhost:{}/",
+            occupied.local_addr().unwrap().port()
+        );
+        let state = Arc::clone(&harness.state);
+        let key = remote_key(&harness);
+        let mut opening = tokio::spawn(async move { open_url(&state, &key, &raw).await });
+        tokio::time::timeout(Duration::from_secs(10), entered_rx)
+            .await
+            .expect("native opener must be reached")
+            .unwrap();
+        // The paused clock moves only by the advances below: the runtime does
+        // not skip ahead while a blocking task, here the opener, still runs.
+        tokio::time::pause();
+        // The open's timer already runs: on this single-threaded runtime it was
+        // armed in the same poll that handed the opener to its thread.
+        tokio::time::advance(OPENER_LIMIT - Duration::from_secs(1)).await;
+        // Let the open run after the advance; a finished one shows as such.
+        tokio::task::yield_now().await;
+        let early = opening.is_finished();
+        tokio::time::advance(Duration::from_secs(2)).await;
+        tokio::time::resume();
+        let answered = tokio::time::timeout(Duration::from_secs(10), &mut opening).await;
+        // Always release the blocking fixture, even if an assertion below fails.
+        release_tx.send(()).unwrap();
+        assert!(!early, "the open must wait out the opener's limit");
+        let error = answered
+            .expect("the open must answer while the opener still blocks")
+            .unwrap()
+            .err()
+            .expect("an opener past its limit is a failed open");
+        let refusal = error
+            .downcast_ref::<SupervisorError>()
+            .expect("a typed refusal");
+        assert_eq!(refusal.kind(), ErrorKind::Timeout);
+        assert_eq!(
+            refusal.to_string(),
+            "The default browser didn't open the link within 10 seconds. Timing out doesn't close \
+             the tunnel, and the page may still appear."
+        );
+        assert_eq!(harness.state.tunnels.list(&remote_key(&harness)).len(), 1);
     }
 
     /// Listener lifetime outlasts host connectivity, even without a durable session cache.
