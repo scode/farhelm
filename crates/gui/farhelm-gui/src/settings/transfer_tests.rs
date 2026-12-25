@@ -488,6 +488,94 @@ fn an_opt_in_unchecked_right_before_export_shows_what_the_export_carries(cx: &mu
     assert!(include_credentials && include_ssh_host_tunnels);
 }
 
+/// R-DT3YT and R-TS3VJ: Export must act on choices the user can see. Coming back to the page with the same choices must
+/// not count what was on screen before they left, or a key meant for the page they came from could open the Save panel.
+/// Specified: with the tunnels box checked and shown, leave for another page and come back, or leave for search results
+/// and come back through the one for Export, which puts focus on it. Draw without presenting: a click on the spot of
+/// Export, or Enter on it, opens no panel. Once that frame is presented, a click there does.
+#[gpui::test]
+fn export_waits_until_a_page_returned_to_is_on_screen(cx: &mut TestAppContext) {
+    use crate::test_support::{center, click_before_redraw, show_next_frame};
+    let (_fake, cx) = open_transfer(cx);
+    click(cx, TUNNELS_ID);
+    settle(cx);
+    let at = center(cx, EXPORT_ID);
+    assert!(
+        shows_whole(cx, EXPORT_ID, DIALOG_BODY),
+        "the premise: Export is on screen without scrolling"
+    );
+    let settings = cx.update(|_, cx| {
+        crate::layers::last_opened::<super::SettingsDialog>(cx).expect("Settings is open")
+    });
+    for searching in [false, true] {
+        // Export goes by the last frame shown, so the choices it could wrongly reuse have to have been in one.
+        show_next_frame(cx);
+        assert_eq!(
+            super::tests::switch_on(cx, TUNNELS_ID),
+            Some(true),
+            "the premise: the box is checked and shown (searching: {searching})"
+        );
+        settings.update_in(cx, |settings, window, cx| {
+            if searching {
+                settings.search.set_query("tunnel", window, cx);
+            } else {
+                settings.show(Section::Sessions, window, cx);
+            }
+            cx.notify();
+        });
+        show_next_frame(cx);
+        assert!(
+            !frame(cx)
+                .iter()
+                .any(|node| node.element_id.as_deref() == Some(EXPORT_ID)),
+            "the premise: the page is gone (searching: {searching})"
+        );
+        cx.update(|window, cx| {
+            settings.update(cx, |settings, cx| {
+                if searching {
+                    let export = super::Target::Transfer(super::transfer::Control::Export);
+                    settings.open_search_target(Section::Transfer, export, window, cx);
+                } else {
+                    settings.show(Section::Transfer, window, cx);
+                }
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+            if !searching {
+                click_before_redraw(at, window, cx);
+            }
+        });
+        if searching {
+            assert_eq!(
+                focused_id(cx).as_deref(),
+                Some(EXPORT_ID),
+                "the premise: the search result put focus on Export"
+            );
+            // Not `keys`, which would show the frame first.
+            cx.simulate_keystrokes("enter");
+        }
+        settle(cx);
+        assert!(
+            !cx.did_prompt_for_new_path(),
+            "no Save panel before the page is presented (searching: {searching})"
+        );
+        show_next_frame(cx);
+        assert_eq!(
+            center(cx, EXPORT_ID),
+            at,
+            "the premise: the click spot is Export (searching: {searching})"
+        );
+        click(cx, EXPORT_ID);
+        settle(cx);
+        assert!(
+            cx.did_prompt_for_new_path(),
+            "Export works again (searching: {searching})"
+        );
+        cx.simulate_new_path_selection(|_| None);
+        settle(cx);
+    }
+}
+
 /// R-4EZSC and R-NR1D5: a close asked while the export is out must wait for it, or closing would drop the request and
 /// the user would never learn whether the file was written. Specified: with an export in flight, Escape leaves Settings
 /// open; once the export answers, Settings closes on its own.

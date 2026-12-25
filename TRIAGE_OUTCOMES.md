@@ -371,26 +371,6 @@
   keeps its own value for when that is off. About 30 lines, tests included.
 - Execution: planned in `plans/queue/host-settings-keep-edits.md`
 
-## trailing-transfer-export-frame-not-cleared.md
-
-- Outcome: `fix code`
-- Assessment: In Settings you tick Include credentials on the export page, go to another page, then come back. If you
-  press Export in the instant before the page is drawn again, the save window opens with credentials still included,
-  although you have not yet seen the ticked box this time. You ticked it yourself moments earlier, and you can still
-  cancel the save window. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The Export
-  button's snapshot is captured at settings/transfer.rs:1216, and ActionFrame::capture reuses the earlier, already shown
-  one when the options are equal (prompt.rs:1254-1260). Settings clears its two other snapshots when their pages are not
-  drawn (settings.rs:2163-2172), with a comment naming exactly this hazard, but never the export one. Options last only
-  for one opening of Settings (transfer.rs:181-182), so the choice reused is always one made and seen in the same
-  opening. Not verified: Not run. Bucket: `high`. `other` fits better: nothing leaves the machine without a further
-  choice in the save window, and the choice is the user's own.
-- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
-  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
-  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
-- Completion criteria: Clear the export page's snapshot whenever that page is not the one drawn, as the neighboring two
-  are cleared, with a test. About 35 lines, tests included.
-- Execution: planned in `plans/queue/config-transfer-is-safe.md`
-
 ## trailing-single-stop-suspend-moved-on-silent-drop.md
 
 - Outcome: `fix code`
