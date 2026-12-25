@@ -3238,10 +3238,6 @@ consequences.
   (`direct_agent/transcript.rs:92`) puts the text's whole length into "[N bytes cut]", so a label one byte over its
   limit claims about 1025 bytes were cut.
 
-- [`shell-tab-upload-during-restart-says-no-session.md`](shell-tab-upload-during-restart-says-no-session.md) —
-  `handle_begin_upload` (`service/handlers.rs:2760`) refuses a file dropped into a shell tab during Restart with 'no
-  such session', though the session exists and waiting for the restart would have worked.
-
 - [`checkout-dispatch-test-wrong-refusal.md`](checkout-dispatch-test-wrong-refusal.md) — Test gap:
   `github_checkout_dispatch_paths_preserve_authority_and_require_configuration` (`service/handlers.rs:8130`) is refused
   for a stale name, not a missing root, and never asserts that no checkout is left.

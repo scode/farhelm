@@ -10276,24 +10276,6 @@
   also stays closer to right when text is cut twice. About 30 lines, tests included.
 - Execution: planned in `plans/queue/tests-direct-agent.md`
 
-## shell-tab-upload-during-restart-says-no-session.md
-
-- Outcome: `fix code`
-- Assessment: You restart an agent and, while it restarts, drop a file into one of the session's shell tabs. Farhelm
-  says there is no such session, though it is right there. Trying again a moment later works. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. `handle_begin_upload` (handlers.rs:2744) looks the session up and
-  answers not found (around 2786-2797). Restart takes the session out of that map while it works (core.rs:14158-14212)
-  and keeps it in a separate list of restarting sessions that this handler does not check. A later upload step does wait
-  for the restart (uploads.rs:876). Not verified: Not run; how long the window lasts was not measured. Bucket: `other`.
-  `other` fits: a wrong message; the file is untouched and a retry works.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: When the session is in the restarting list, wait for the restart or answer that the session is
-  restarting. Add a test. About 30 lines, tests included.
-- Execution: planned in `plans/queue/hosts-reconnect-with-reasons.md`
-
 ## checkout-dispatch-test-wrong-refusal.md
 
 - Outcome: `fix code`

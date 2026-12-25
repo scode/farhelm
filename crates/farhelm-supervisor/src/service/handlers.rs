@@ -2795,18 +2795,31 @@ async fn handle_begin_upload(
     // otherwise only reclaimed once the task it points at has been
     // observed to finish (`prune_finished_uploads`), which is
     // eventual rather than immediate.
-    let entry = sup.sessions.lock().await.get(&session_id).cloned();
-    let Some(entry) = entry else {
-        reply_error(
-            tx,
-            req_id,
+    //
+    // A session being restarted is known too, although it is off the map
+    // until its new run is up: the row the restart holds for it stands in.
+    // The transfer then waits for the restart, which holds the same claim,
+    // and looks the session up again. If the restart ended with the session
+    // gone, that lookup refuses.
+    let admission = {
+        let sessions = sup.sessions.lock().await;
+        let restarting = sup
+            .restarting_rows
+            .lock()
+            .expect("restarting-rows mutex poisoned");
+        sessions
+            .get(&session_id)
+            .map(|entry| &entry.info)
+            .or_else(|| restarting.get(&session_id))
+            .map(|info| require_active_launch(&info.launch))
+    }
+    .unwrap_or_else(|| {
+        Err(RequestError::new(
             ErrorKind::NotFound,
             format!("no such session: {}", truncate_for_error(&session_id)),
-        )
-        .await;
-        return;
-    };
-    if let Err(error) = require_active_launch(&entry.info.launch) {
+        ))
+    });
+    if let Err(error) = admission {
         reply_error(tx, req_id, error.kind, error.message).await;
         return;
     }
@@ -4386,6 +4399,163 @@ mod tests {
             .wait()
             .expect("the failed premise must leave Child able to reap");
         assert!(!status.success(), "the fixture was deliberately killed");
+    }
+
+    /// Read the next message queued for the client, for the upload tests
+    /// below.
+    async fn next_control(frames: &mut mpsc::Receiver<Frame>) -> ControlMsg {
+        let frame = tokio::time::timeout(Duration::from_secs(30), frames.recv())
+            .await
+            .expect("a message within the wait")
+            .expect("the queue is open");
+        parse_control(&frame).expect("a control message")
+    }
+
+    /// Why: a file dropped on one of a session's shell tabs while the agent
+    /// was being restarted was refused with "no such session", though the
+    /// session was right there: a Restart takes it off the supervisor's map
+    /// until the new run is up.
+    ///
+    /// Specified: with a Restart held inside that window, an upload that
+    /// begins is accepted and starts nothing yet. Once the Restart finishes,
+    /// the same upload starts, and its commit publishes the file.
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
+    async fn an_upload_begun_during_a_restart_waits_for_it_and_commits() {
+        use super::super::core::RestartWindowGate;
+        use super::super::core::tests::create_resumable_session;
+
+        let (reached_tx, reached_rx) = oneshot::channel::<()>();
+        let (release_tx, release_rx) = oneshot::channel::<()>();
+        let ends = Arc::new(std::sync::Mutex::new(Some((reached_tx, release_rx))));
+        let gate: RestartWindowGate = Arc::new(move || {
+            let ends = ends.lock().expect("gate mutex").take();
+            Box::pin(async move {
+                if let Some((reached, release)) = ends {
+                    let _ = reached.send(());
+                    let _ = release.await;
+                }
+            })
+        });
+        let mut seams = host_seams();
+        seams.faults.restart_window_gate = Some(gate);
+        let state = StateDir::new();
+        let sup = Supervisor::new_with_seams(
+            state.path(),
+            dummy_exe(),
+            SupervisorTimeouts::default(),
+            seams,
+        )
+        .await
+        .expect("supervisor");
+        let id = create_resumable_session(&sup, "/tmp", "sleep 300").await.id;
+        let mut restart = tokio::spawn({
+            let (sup, id) = (Arc::clone(&sup), id.clone());
+            async move { sup.restart_session(&id, true, None, None).await }
+        });
+        tokio::time::timeout(Duration::from_secs(30), async {
+            tokio::select! {
+                reached = reached_rx => reached.expect("the window gate reports arrival"),
+                done = &mut restart => panic!("the restart ended before its window: {done:?}"),
+            }
+        })
+        .await
+        .expect("the restart reaches its window");
+        assert!(
+            !sup.sessions.lock().await.contains_key(&id),
+            "premise: the session is off the map inside the window"
+        );
+        let claims = sup.lifecycle_locks.claims_for_test(&id);
+
+        let (tx, mut replies) = mpsc::channel::<Frame>(4);
+        let (priority, mut started) = mpsc::channel::<Frame>(4);
+        let mut channels = ConnectionChannels::default();
+        handle_begin_upload(
+            &sup,
+            &tx,
+            &priority,
+            &mut channels,
+            1,
+            id.clone(),
+            5,
+            "notes.txt".to_string(),
+            0,
+        )
+        .await;
+        assert!(
+            channels.upload(5).is_some_and(UploadRoute::is_live) && replies.is_empty(),
+            "the upload is accepted: {:?}",
+            replies.try_recv()
+        );
+        // Without this, an upload whose task has not run yet would pass for
+        // one that waits.
+        tokio::time::timeout(
+            Duration::from_secs(30),
+            sup.lifecycle_locks.claims_reached_for_test(&id, claims + 1),
+        )
+        .await
+        .expect("the upload asks for the claim the restart holds");
+        assert!(started.is_empty(), "it waits for the restart");
+
+        release_tx.send(()).expect("release the restart window");
+        tokio::time::timeout(Duration::from_secs(30), restart)
+            .await
+            .expect("the restart finishes once released")
+            .expect("the restart task")
+            .expect("the restart succeeds");
+        let reply = next_control(&mut started).await;
+        assert!(
+            matches!(reply, ControlMsg::UploadStarted { req_id: 1, .. }),
+            "{reply:?}"
+        );
+        handle_commit_upload(&tx, channels.upload_mut(5), 2, 5).await;
+        let reply = next_control(&mut started).await;
+        let ControlMsg::UploadCommitted { req_id: 2, path } = reply else {
+            panic!("the upload commits: {reply:?}");
+        };
+        assert!(
+            std::path::Path::new(&path).is_file(),
+            "the file is published at {path}"
+        );
+    }
+
+    /// Why: letting an upload wait for a Restart must not turn every
+    /// unknown session into a wait. A Delete holds the same lifecycle claim,
+    /// and an upload parked on it would leave the client without an answer
+    /// and its channel taken.
+    ///
+    /// Specified: while another operation holds the lifecycle claim of a
+    /// session that is neither on the map nor being restarted, as a Delete
+    /// does once it has taken the session off, an upload is refused at once
+    /// as "no such session", and its channel stays free.
+    #[farhelm_testtrace::test]
+    async fn an_upload_to_a_session_being_deleted_is_refused_at_once() {
+        let state = StateDir::new();
+        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+            .await
+            .expect("supervisor");
+        let _claim = sup.lifecycle_locks.claim("gone").await;
+        let (tx, mut replies) = mpsc::channel::<Frame>(4);
+        let (priority, _started) = mpsc::channel::<Frame>(4);
+        let mut channels = ConnectionChannels::default();
+        handle_begin_upload(
+            &sup,
+            &tx,
+            &priority,
+            &mut channels,
+            1,
+            "gone".to_string(),
+            5,
+            "notes.txt".to_string(),
+            0,
+        )
+        .await;
+        let reply = next_control(&mut replies).await;
+        assert!(
+            matches!(&reply, ControlMsg::Error { req_id: 1, kind: ErrorKind::NotFound, message, .. }
+                if message.contains("no such session")),
+            "{reply:?}"
+        );
+        assert!(channels.can_begin_stream(5), "the channel stays free");
     }
 
     /// Records cancellation of a synthetic browse future. The timeout test
