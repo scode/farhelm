@@ -681,3 +681,70 @@ The edits follow. "Approved" means that the maintainer approved the wording on 2
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-25 (claim 776578).
+
+### What is done
+
+This plan is about sessions in Farhelm's chat view, shown as Antigravity (Farhelm). Before, a permission request could
+show less than the agent was asking for, or leave the session waiting forever, and a session could run with another
+conversation, model, effort or mode than you chose without saying so. On 2026-12-24 you decided how each of the twelve
+problems behind this should be settled, and the plan follows those decisions. You now see the whole action and every
+answer, or the request is cancelled and Farhelm says why, and a session runs with what you chose or tells you that it
+doesn't.
+
+All of it is built, in seven draft pull requests: [#6247](https://github.com/scode/farhelm/pull/6247/changes),
+[#6249](https://github.com/scode/farhelm/pull/6249/changes),
+[#6250](https://github.com/scode/farhelm/pull/6250/changes),
+[#6251](https://github.com/scode/farhelm/pull/6251/changes),
+[#6270](https://github.com/scode/farhelm/pull/6270/changes), [#6272](https://github.com/scode/farhelm/pull/6272/changes)
+and [#6276](https://github.com/scode/farhelm/pull/6276/changes). The tests pass, and the code reviews and the
+spec-compliance review are finished. The delivery report is written.
+
+### What is missing
+
+Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
+reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed out
+on the machine this plan ran on, and signing in needs your account. So nobody has reviewed the wording of these new
+messages. All of them appear in the conversation of an Antigravity (Farhelm) session. Words in square brackets vary.
+
+- Warning, when a message from the agent can't be read: "ignored a damaged message from the agent".
+- Warning, when a request has more than 64 answers: "the agent asked for permission with more choices than Farhelm
+  shows; the request was cancelled".
+- Warning, when an answer is too long to show whole: "the agent asked for permission with a choice whose wording is
+  longer than Farhelm shows; the request was cancelled".
+- Warning after an update, about a request that was already waiting: "an earlier version of Farhelm saved a waiting
+  permission request whose details may be incomplete or outdated, so Farhelm no longer shows them, and the request can
+  only be refused". If the request offers no way to refuse, "; the request offers no choice that refuses, so any answer
+  cancels it" replaces ", and the request can only be refused".
+- Error, when a Restart lands in another conversation: "Restart could not continue conversation [ID]: the agent opened
+  conversation [other ID] instead, and Farhelm sent it nothing. Restart never continues in another conversation, so the
+  session did not start; Replace starts the session over". The part about the other conversation is new, and the
+  sentence after it changed.
+- Error, when a start that names a conversation lands in another one: "Could not continue conversation [ID]: the agent
+  opened conversation [other ID] instead, and Farhelm sent it nothing. A start that names a conversation never continues
+  in another one, so the session did not start; Replace starts the session over". If a first prompt was typed, it adds
+  "and the initial prompt was not sent" after "did not start". The same parts are new or changed.
+- Error, when the agent speaks another protocol version: "the agent answered with protocol version [version], but
+  Farhelm supports only version 1, so the session did not start and no prompt was sent; it needs another version of the
+  agent or of Farhelm". When a conversation was asked for, it says "conversation [ID] was not opened" instead of "the
+  session did not start".
+
+One older warning now also appears in more cases, unchanged: "The agent accepted the request for mode [mode] but didn't
+confirm which mode is active."
+
+### The question
+
+How should the wording review be settled?
+
+1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer.** An earlier plan
+   that stopped for the same reason was settled this way, on the machine of the agent that lands the plans. The next
+   agent to take this plan applies the findings and delivers. This needs nothing from you as long as that machine is
+   still signed in. Otherwise it costs you one sign-in to Antigravity, on that machine or on the one this plan ran on.
+2. **Accept the wording as it is above, for this plan only.** The next agent delivers without the review, and the report
+   says so. The risk is limited to clumsy wording in a few rare messages, which can be changed later.
+
+Recommendation: the first. If no machine is signed in and that can't change for a while, the second is reasonable,
+because these fixes stop approvals that show less than the agent asked, and shouldn't wait long for wording.
