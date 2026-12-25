@@ -1380,8 +1380,7 @@ fn checkout_bytes_lower_bound(
 
 /// Freeze client-controlled launch fields before mode compilation consumes
 /// selectors or normalizes titles. Dimensions and the lookup key do not shape
-/// the durable create. Replacement wraps this encoding with its source id so
-/// the same key cannot accidentally reconcile another replacement operation.
+/// the durable create.
 ///
 /// Version 2 since launch kinds (protocol 39), whose body carries `command`
 /// where version 1 carried `invocation`, `agent_kind` and

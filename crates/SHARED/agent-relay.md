@@ -1,6 +1,6 @@
 +++
 participants = ["crates/farhelm/src/agent","crates/farhelm-supervisor/src/service","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/sessions","crates/farhelm-supervisor/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/service/core","crates/farhelm-helm"]
-parts = ["agent-cli-core","agent-cli-approvals","agent-cli-launch","agent-cli-environments","sessions-delete","session-identity","session-creation"]
+parts = ["agent-cli-core","agent-cli-approvals","agent-cli-launch","agent-cli-environments","sessions-delete","session-identity","session-creation","open-url-and-tunnels","notifications-alerts"]
 +++
 
 # The agent relay
@@ -19,8 +19,8 @@ agent-cli parts.
   upward to the helm as `AgentRequest`, answered by `AgentResponse`.
 - R-N9EVV: The supervisor authenticates the per-session credential; the helm accepts the forwarded session id and
   host-by-connection claim without re-verifying.
-- R-V4HZN: The helm learns about sessions by drain; there is no supervisor-edge push channel apart from agent requests
-  and the content-free change hint.
+- R-V4HZN: The helm learns about sessions by drain; there is no supervisor-edge push channel apart from agent requests,
+  tunnel acceptances and the content-free change hint.
 - R-FVFYT: The supervisor sends an agent request to the owning helm's newest admitted upward link (R-96PYD).
 - R-96PYD: Agent requests route to the newest upward link admitted for the owning helm; an old half-open link may
   linger.
@@ -32,8 +32,8 @@ agent-cli parts.
 
 **Failure kinds**
 
-- R-8K281: `ErrorKind::Unavailable` means nothing holds the request, so a retry is free (cases and the mutating-verb
-  exception in detail).
+- R-8K281: `ErrorKind::Unavailable` means nothing holds the request, so a retry is free (cases, the mutating-verb
+  exception and the accepted second opening of a link in detail).
 - R-56C4C: A `Timeout` for an expired relay budget means only that the request was queued and no answer came within that
   budget; the message must not claim delivery (other `Timeout` endings in detail).
 - R-JMKA8: No per-frame transmission receipt exists, so a queued-but-unsent request reads as `Timeout` (accepted gap).
@@ -77,7 +77,7 @@ agent-cli parts.
 **Outcome unknown**
 
 - R-66SF7: A connection lost after a mutating request was queued is reported as `Timeout` with a look-before-retrying
-  remedy; a listing keeps `Unavailable`.
+  remedy; a non-mutating request (a listing, a link request, a notify) keeps `Unavailable`.
 - R-MBTTZ: Once a mutation is handed on, only the expected success or a peer-authored refusal speaks plainly; every
   other ending is outcome-unknown (list in detail).
 - R-XKS48: When the helm cannot enqueue a refusal of an agent answer to a target supervisor, it closes that connection
@@ -146,7 +146,9 @@ enforced_by: test:crates/farhelm/tests/e2e/agent_relay.rs::a_peer_may_not_ask_as
 ### R-V4HZN: Nothing else travels upward unprompted
 
 The helm learns about sessions by drain, so protocol 10's "no supervisor-edge push channel" holds for everything except
-agent requests and the change hint (`SessionsChanged`, protocol 33), which carries no session data.
+agent requests, tunnel acceptances (`TcpTunnelAccepted`: only the helm can pick the destination of a connection accepted
+on the host, R-37Z8X) and the change hint (`SessionsChanged`, protocol 33), which carries no session data. An event on a
+channel the helm opened, such as `Detached`, is not a push in this sense.
 
 enforced_by: review
 
@@ -196,7 +198,10 @@ could not be delivered onto that connection at all, or the helm itself is not in
 shutting down, or serving a connection with no fleet behind it). A target host's supervisor also answers with it when it
 refuses before doing anything because every management slot is taken or, for a Restart or a new create, because a Linux
 host's systemd user manager is not usable. The helm passes that on. For a mutating verb, a connection lost after the
-request was queued is `Timeout` instead (R-66SF7).
+request was queued is `Timeout` instead (R-66SF7). A link request is non-mutating (R-RNE2D), so it is `Unavailable` even
+when the connection is lost after the page opened, and a retry can open the page a second time. Accepted: a page opened
+twice loses nothing. A notify's retry can likewise send the blocked alert again, because every report sends one
+(`CONTRACT/notifications-alerts.md`, R-0880Z).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/agent_relay.rs::a_request_with_no_helm_link_is_refused_as_no_helm_connected,
@@ -375,7 +380,7 @@ Beyond R-RJET0 (`agent notify` tells the user the asking session is blocked): `f
 change fence.
 
 Why: an agent blocked on its own change still waiting for an approval card can report it, and a retry after a lost
-answer only refreshes the same mark.
+answer refreshes the same mark, at worst repeating the alert (`CONTRACT/notifications-alerts.md`, R-0880Z).
 
 enforced_by: test:crates/farhelm-proto/src/lib.rs::notify_takes_no_fence_asks_nobody_and_keeps_its_wire_tags
 
@@ -406,11 +411,15 @@ test:crates/farhelm-helm/src/agent_requests.rs::full_self_targets_cannot_enter_d
 A connection lost after the request was queued is reported to a mutating caller as `Timeout` ("delivered, outcome
 unknown") rather than `Unavailable` ("never delivered, retry freely"), with a remedy that says to look at the session
 before retrying: the change may already have taken effect, and the retry-safe kind would be an invitation to apply it
-twice. A listing keeps `Unavailable`, having nothing to double-apply.
+twice. A listing keeps `Unavailable`, having nothing to double-apply. So do a notify, whose repeat refreshes the same
+mark (R-QDESX) but can send the blocked alert again (`CONTRACT/notifications-alerts.md`, R-0880Z), and a link request
+(R-RNE2D), although its retry can open the page a second time, which is accepted (R-8K281).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/agent_relay.rs::a_connection_lost_after_queueing_is_unknown_only_for_a_mutation,
-test:crates/farhelm/tests/agent_cli.rs::a_supervisor_dying_after_reading_a_mutation_says_the_outcome_is_unknown
+test:crates/farhelm/tests/agent_cli.rs::a_supervisor_dying_after_reading_a_mutation_says_the_outcome_is_unknown,
+test:crates/farhelm-proto/src/lib.rs::browser_requests_wait_without_mutating_session_state,
+test:crates/farhelm-proto/src/lib.rs::notify_takes_no_fence_asks_nobody_and_keeps_its_wire_tags
 
 ### R-MBTTZ: The phase rule
 
@@ -498,12 +507,13 @@ test:crates/farhelm-supervisor/src/service/handlers.rs::dispatch_refuses_an_inva
 ### R-MT5QX: Checks before relaying a create
 
 The doorway (`validate_agent_verb`) refuses a create that names `--host` on a spawn, since a spawn always creates on its
-own host. It holds template names to the bounds above, and a `--conversation` value to a non-empty literal of at most
-4096 printable ASCII characters, with no space, quote or backslash, that no harness could read as an option (a leading
-dash) and Farhelm could not read as one of its placeholders or captured-restart locators (`pi:`, `omp:`, `codex:`,
-`grok:`, `claude:`). The helm applies the 128-byte limit to values that are not session files (R-Q5V18). Neither checks
-that such a conversation exists. The host name is bounded on its own (R-N51DP), as is the intent key, which must be
-non-empty and at most 512 bytes. The launch flags' JSON must fit the 64 KiB create cap.
+own host. It holds a create to at most 64 template names, each at most 128 bytes and without control characters, and a
+`--conversation` value to a non-empty literal of at most 4096 printable ASCII characters, with no space, quote or
+backslash, that no harness could read as an option (a leading dash) and Farhelm could not read as one of its
+placeholders or captured-restart locators (`pi:`, `omp:`, `codex:`, `grok:`, `claude:`). The helm applies the 128-byte
+limit to values that are not session files (R-Q5V18). Neither checks that such a conversation exists. The host name is
+bounded on its own (R-N51DP), as is the intent key, which must be non-empty and at most 512 bytes. The launch flags'
+JSON must fit the 64 KiB create cap.
 
 The supervisor checks inheritance separately. With `--inherit-agent`, it refuses a spawn from a legacy session
 (R-EY4Z6). Without `--inherit-agent`, it refuses a spawn if the CLI filled in `SpawnPlacement::inherited_launch`.

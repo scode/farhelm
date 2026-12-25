@@ -23,6 +23,9 @@ or removing a cited rule; nothing here is a current rule.
 
 ## Agent relay
 
+- 2026-12-24 (R-8K281, R-66SF7): the maintainer accepted that a link request whose answer is lost after the page opened
+  still reads as never delivered, so a retry can open the page a second time. A page opened twice loses nothing. Source:
+  triage outcome `open-url-lost-answer-says-retry-free.md`, plan `rules-terminal-and-agents`.
 - 2026-12-24 (R-9972H): the maintainer decided that every untrue message gets the smallest correction that makes it
   true. A create whose answer was lost after it was sent therefore gets the host timeout's status on the REST surface,
   so that the launcher stops saying "Not launched." about it. Until then REST answered every lost answer alike, on the

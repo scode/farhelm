@@ -103,8 +103,9 @@ The merged list and the viewer marks are the session list module's.
   other replies keep their JSON shapes.
 - R-P28Q5: The helm routes each trash request to one connected supervisor after checking host incarnation, and keeps no
   archive listing cache.
-- R-58387: A create retried under a known intent key reconciles its original snapshot before reading current
-  configuration or compiling the launch; a replacement's identity also binds its source session and keeps its veto.
+- R-58387: A managed-checkout create retried under a known intent key reconciles its original snapshot before reading
+  current configuration or compiling the launch, except that an agent's retry is checked first (detail); other keyed
+  creates are judged by what they resolve to now (R-WS66A).
 - R-Z29RZ: The helm's fresh-create request identity is `github_create_request_v2`, so a lost-reply fresh-checkout retry
   across the launch-kinds upgrade is refused as a different request.
 
@@ -363,16 +364,17 @@ The incarnation checked is the observed host incarnation, before dispatch.
 enforced_by:
 test:crates/farhelm-helm/src/sessions_tests.rs::checkout_trash_routes_pass_host_results_and_fence_stale_deletion
 
-### R-58387: Retries reconcile their original snapshot
+### R-58387: Managed-checkout retries reconcile their original snapshot
 
-Beyond R-M0BRM (configuration changes affect new attempts, not an accepted attempt or its retries): a known key is
-looked up before anything that could have changed since the first attempt, so current settings can neither refuse nor
-reshape a retry of an accepted create. A replacement's identity additionally names the session it replaces, and its
-retry keeps the replacement's veto (R-FG7RX): a reply naming the source itself is refused before anything is recorded.
+Beyond R-M0BRM (configuration changes affect new attempts, not an accepted attempt or its retries): a managed-checkout
+create's known key is looked up before anything that could have changed since the first attempt, so current settings can
+neither refuse nor reshape a retry of an accepted create. An agent's retry is the exception: its request must first
+still resolve (R-WAKXR) and today's launch pass the YOLO rule (R-ND66R), and an interrupted attempt's original launch is
+checked again before it goes on (R-811C1). Any other keyed create compiles its launch from what the request resolves to
+now before the supervisor sees the key, so its retry can be refused (R-9XRNS, R-WS66A, R-WAKXR).
 
 enforced_by:
 test:crates/farhelm-helm/src/sessions_tests.rs::fresh_rest_reconciliation_precedes_mutable_resolution_and_binds_installation,
-test:crates/farhelm-helm/src/sessions_tests.rs::a_create_reply_that_replays_the_source_id_is_refused_before_any_delete,
 review
 
 ### R-Z29RZ: The fresh-create request identity

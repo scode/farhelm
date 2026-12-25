@@ -893,23 +893,6 @@
   missing dependencies and agent parts to the manifest, and correct the parent module's summary. No code change.
 - Execution: planned in `plans/queue/rules-reach-their-code.md`
 
-## trailing-r-mt5qx-dropped-template-name-bounds.md
-
-- Outcome: `fix spec`
-- Assessment: The written behavior says template names are held to "the bounds above", but no bounds are given. A reader
-  could not tell how long a name may be or how many are allowed, and might change the limits by mistake. Confirmed.
-  Checked on main (`230cbcdb1`) by reading the code, not reproduced. crates/SHARED/agent-relay.md, R-MT5QX detail, says
-  "It holds template names to the bounds above" and its summary promises exact bounds in the detail, but none are
-  stated. The code uses 64 templates (handlers.rs:4272), 128 for a name's length (farhelm-proto/src/launcher.rs:532) and
-  no control characters. Bucket: `other`. `other` fits: the code enforces the limits; only the text is missing.
-- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
-  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
-  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
-  For this finding that means `fix spec`. Rules to change: R-MT5QX.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. State the
-  count, length and character limits in the rule's detail. No code change.
-- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
-
 ## trailing-r-yrx91-dropped-github-token-4096-bound.md
 
 - Outcome: `fix spec`
@@ -2787,25 +2770,6 @@
   tests included.
 - Execution: planned in `plans/queue/tests-gui-sessions.md`
 
-## open-url-lost-answer-says-retry-free.md
-
-- Outcome: `fix spec`
-- Assessment: An agent asks Farhelm to open a link on your computer, and the connection drops just as it opens. The
-  agent is told that nothing happened and to retry, so the same page may open a second time. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. farhelm-proto lib.rs:2810-2812 lists opening a link as a request
-  that changes nothing. agent_relay.rs:350, 481 and 528-540 therefore report a lost answer as 'unavailable', and the
-  helm's client.rs:2790-2850 replaces even a successful answer with 'the host connection was replaced; retry'. R-8K281
-  says 'Unavailable means a retry is free', with an exception only for changing requests. R-66SF7's reason is that there
-  is nothing to double-apply, which is not true of opening a link. R-RNE2D classes it as non-changing on purpose.
-  Bucket: `other`. other is right.
-- Decision: One question settled 18 findings: "Is this behavior fine, so that Farhelm's written rules should just say
-  so?" The maintainer chose "Change two in the app, accept the rest" on 2026-12-24: The unread mark survives a restart
-  (about 80 lines), and files saved on a Mac get the normal warning for downloads (about 40 lines). The other 16 are
-  written into the rules, with the reason. For this finding that means `fix spec`. Rules to change: R-8K281, R-66SF7.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. State in
-  R-8K281 and R-66SF7 that a link opened twice after a lost answer is accepted. No code change.
-- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
-
 ## tailscale-mode-skips-match-host-blocks.md
 
 - Outcome: `fix spec`
@@ -2967,26 +2931,6 @@
   states the behavior.
 - Execution: planned in `plans/queue/replies-match-session-changes.md`
 
-## keyed-retry-rule-promises-too-much.md
-
-- Outcome: `fix spec`
-- Assessment: A reader would believe that repeating any create request always finds the original session, even after
-  settings have changed. For ordinary sessions a repeat can be refused or resolved with the new settings first, so a
-  script author could rely on something that does not hold. Confirmed. Checked on main (`230cbcdb1`) by reading the
-  code, not reproduced. crates/farhelm-helm/src/sessions/CONTRACT.md:349 (R-58387) says every keyed retry reconciles
-  before reading configuration. In crates/farhelm-helm/src/sessions.rs only managed checkouts do that first (~2600); an
-  ordinary create compiles its launch before the supervisor sees the key (~1900). R-9XRNS, R-WS66A, R-WAKXR and R-ND66R
-  describe the narrower behavior. The rule's second half fails too: the request identity is computed only at 1361 and
-  1897, neither for Replace, although its comment (1379-1382) says replacement wraps it. The app sends no key (R-2DHS2,
-  R-B403W). Bucket: `other`. 'other' fits: text only.
-- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
-  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
-  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
-  For this finding that means `fix spec`. Rules to change: R-58387.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Limit the
-  rule to managed checkouts, drop the replacement identity sentence, and correct the comment. No code change.
-- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
-
 ## agent-creates-evict-recent-setups.md
 
 - Outcome: `fix spec+code`
@@ -3109,24 +3053,6 @@
 - Completion criteria: Refuse links over the existing 4096-byte limit in the supervisor before relaying them. Add a
   test. About 25 lines, tests included.
 - Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
-
-## upward-message-rule-omits-tunnels.md
-
-- Outcome: `fix spec`
-- Assessment: Nothing goes wrong for you. Two written lists say which messages a machine may send to the app on its own,
-  and each leaves one out. Someone relying on them could mishandle the missing message. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. R-V4HZN (crates/SHARED/agent-relay.md:22, 145-150) doesn't list
-  TcpTunnelAccepted, which crates/farhelm-supervisor/src/service/tcp_relays.rs:184 sends and R-37Z8X describes. The
-  module documentation at crates/farhelm-proto/src/lib.rs:291-295 omits SessionsChanged. Bucket: `other`. `other` is
-  right: text only.
-- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
-  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
-  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
-  For this finding that means `fix spec`. Rules to change: R-V4HZN.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add the
-  missing message to each list, or make the documentation point at the rule instead of repeating the list. No code
-  change.
-- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## agent-create-recipe-refusal-names-no-flag.md
 
