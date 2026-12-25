@@ -81546,3 +81546,106 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   terminal host module to both dependency lists. No code change.
 - Execution: Fixed as decided. Change `lrwyuqrkzror`, bookmark `plan/rules-reach-their-code/01-supervisor-manifests`,
   [#6691](https://github.com/scode/farhelm/pull/6691/changes).
+
+## trailing-5366-manifests-omit-direct-depends-edges.md
+
+- Outcome: `fix spec`
+- Assessment: Reviewers are pointed to the rules for a change by a list each module keeps. Two modules leave out others
+  they use, so a reviewer could miss a rule about restarts or notifications and let a mistake through. Partly correct.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. Partly fixed since: `service/capture` gained its
+  missing entries (bac075629, #5546), `procs` gained farhelm-proto (0f8b60bce, #5834), and `host_launch` gained
+  farhelm-proto (402b93498, #5489). Still missing: `host_launch` omits crates/farhelm-proto/src/launch (used at
+  host_launch.rs:419, 491 and host_restart.rs:101), `procs` omits the same module for its conversation types, and the
+  GUI `layers` module omits crates/farhelm-proto (notices_bell.rs:51, rail_notices.rs:48) and session_list
+  (notices_bell.rs:67, rail_notices.rs:66, sounds/owner.rs:45). Bucket: `other`. `other` fits: it affects reviews, not
+  the product.
+- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
+  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
+  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
+  For this finding that means `fix spec`.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add the
+  remaining dependency entries to the three module manifests. No code change.
+- Execution: Fixed as decided. Change `twxvwuvsuqqz`, bookmark `plan/rules-reach-their-code/02-other-manifests`,
+  [#6692](https://github.com/scode/farhelm/pull/6692/changes).
+
+## trailing-launcher-split-underdeclares-and-breaks-routing.md
+
+- Outcome: `fix spec`
+- Assessment: Nobody using Farhelm sees this. Someone changing how sessions are launched, or how templates are edited,
+  could be given an incomplete reading list and miss a rule their change affects. Partly correct. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. Most of the finding is fixed on main: hosts, session_list and
+  session_pane now depend on launcher/launch (session_list also on launcher/recents), launcher/search depends on launch,
+  model and recents and names R-G9KB0, and launcher/launch implements helm-connection and pins R-07RYQ. Remaining:
+  launcher/launch/CONTRACT.md's depends omits launcher/recents (R-AQDRR says the refusal is checked in
+  launcher/request.rs) and its implements omits session-identity; templates/CONTRACT.md's depends omits launcher/launch
+  although templates/dispatch.rs:70 and templates/editor.rs:84 import launcher::request::Recipes. Paths under
+  crates/gui/farhelm-gui/src/. scripts/spec-for check reported 0 errors, so the check does not catch these. Bucket:
+  `other`. `other` is right: no user effect.
+- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
+  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
+  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
+  that means `fix spec`.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add the
+  missing entries to the two module listings. No code change.
+- Execution: Fixed as decided. Change `twxvwuvsuqqz`, bookmark `plan/rules-reach-their-code/02-other-manifests`,
+  [#6692](https://github.com/scode/farhelm/pull/6692/changes).
+
+## trailing-service-core-vendor-manifest-underdeclares.md
+
+- Outcome: `fix spec`
+- Assessment: The code that handles each kind of agent does not declare that it sends notifications or covers two of the
+  agents. A reviewer could miss the rules on notifications or on those agents and let a mistake through. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. service/core/vendor/CONTRACT.md declares
+  dependencies on proto, agent_kind, procs, service/capture and store only. The code also uses service::notifications
+  (codex.rs:51, 275; grok.rs:10, 69; omp.rs:19; positional.rs:37-87) and launch types (grok.rs:70). positional.rs around
+  67-88 holds the Antigravity and custom agent policies, but neither agent's part is listed. The
+  service/core/CONTRACT.md summary still describes per-agent admission as living there. Bucket: `other`. `other` fits:
+  it affects reviews, not the product.
+- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
+  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
+  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
+  For this finding that means `fix spec`.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add the
+  missing dependencies and agent parts to the manifest, and correct the parent module's summary. No code change.
+- Execution: Fixed as decided. Change `twxvwuvsuqqz`, bookmark `plan/rules-reach-their-code/02-other-manifests`,
+  [#6692](https://github.com/scode/farhelm/pull/6692/changes).
+
+## trailing-prompt-contract-manifest-overdeclare.md
+
+- Outcome: `fix spec`
+- Assessment: Nobody using Farhelm sees this. Someone changing the confirmation dialogs is told to read everything about
+  terminal tabs although only a rule or so applies, which hides the text that matters. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. prompt/CONTRACT.md's implements includes terminal-tabs, and its
+  implements_rules is ["R-2PHC8"]. R-M0DN7 is cited three times across prompt.rs and its CONTRACT.
+  .agents/spec-compliance-review.md:250 recommends naming individual rules when only one to three apply. Paths under
+  crates/gui/farhelm-gui/src/ unless named otherwise. Not verified: I did not check every other rule the module cites
+  for membership in the terminal-tabs part. Bucket: `other`. `other` is right: no user effect.
+- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
+  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
+  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
+  For this finding that means `fix spec`.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Replace the
+  whole-area claim with the individual rule. No code change.
+- Execution: Fixed as decided. R-HGHZ2 is pinned beside R-M0DN7, since a rule of the prompt has come to cite it. Change
+  `twxvwuvsuqqz`, bookmark `plan/rules-reach-their-code/02-other-manifests`,
+  [#6692](https://github.com/scode/farhelm/pull/6692/changes).
+
+## trailing-proto-direct-agent-manifest-omits-r-mc1dx.md
+
+- Outcome: `fix spec`
+- Assessment: If someone later raised the ten-minute limit on dictated recordings, Farhelm's own rule lookup would not
+  list one of the places that enforce it. That place could be missed, and longer recordings would then be refused.
+  Nothing is wrong today, because both limits are ten minutes. Confirmed. Checked on main (`230cbcdb1`) by reading the
+  code, not reproduced. crates/farhelm-proto/src/direct_agent/CONTRACT.md:1-4 lists `implements` without
+  `voice-dictation` and has no `implements_rules`. R-Q6JN1 there bounds a recording at 600,000 ms, the same ten minutes
+  as R-MC1DX. Three other manifests pin R-MC1DX: gui direct_agent, gui terminal and farhelm-desktop.
+  `.agents/spec-compliance-review.md`, "Manifest honesty", asks for exactly this pin when a module can break a rule of a
+  part it does not own. Bucket: `other`. `other` is right: no effect on users.
+- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
+  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
+  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
+  For this finding that means `fix spec`.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add
+  `implements_rules = ["R-MC1DX"]` to that manifest and run the spec check. No code change.
+- Execution: Fixed as decided. Change `twxvwuvsuqqz`, bookmark `plan/rules-reach-their-code/02-other-manifests`,
+  [#6692](https://github.com/scode/farhelm/pull/6692/changes).
