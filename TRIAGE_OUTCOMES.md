@@ -4997,23 +4997,6 @@
   an option name, and extend the existing test. About 30 lines, tests included.
 - Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
 
-## mac-forwarder-test-checks-legacy-hooks-only.md
-
-- Outcome: `fix code`
-- Assessment: Nothing is wrong today. On a Mac, agents must report through a stable copy of Farhelm's program; a future
-  change that broke this in real launches could pass the test. Confirmed. Checked on main (`230cbcdb1`) by reading the
-  code, not reproduced. core.rs:29413-29480 calls a helper that exists only for tests (core.rs:16136). Real launches go
-  through core.rs:16159-16178, which passes the program path on its own line, so a mistake there would not be seen.
-  R-ND8DR cites this test. Not verified: Whether a Mac end-to-end test elsewhere would catch the mistake. Bucket:
-  `other`. other is right.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Call the function real launches use from the test. A full create in the test is the larger
-  alternative. About 20 lines, tests included.
-- Execution: planned in `plans/queue/tests-supervisor-stops.md`
-
 ## restart-races-conversation-switch.md
 
 - Outcome: `fix spec`
@@ -5165,27 +5148,6 @@
 - Completion criteria: Wait for a frame at each width, as the sibling test does. About 10 lines, tests included.
 - Execution: planned in `plans/queue/tests-supervisor-stops.md`
 
-## process-reader-tests-cannot-fail.md
-
-- Outcome: `fix code`
-- Assessment: Nothing is wrong today. A future mistake in how Farhelm refuses an over-long command line on Linux, which
-  it reads to tell which agent a report came from, could go unnoticed. Partly correct. Checked on main (`230cbcdb1`) by
-  reading the code, not reproduced. All three points hold for the tests named. procs.rs:2360-2367 asserts only that the
-  first entry is not empty. The last assertion near procs.rs:2158 is always true, because the test has already found its
-  own row. The Linux size and termination refusals (procs.rs:1113-1131) have no test in this module; only the macOS
-  parser does. Corrected: other tests do compare the live reader's exact contents. core.rs:20157-20162 checks a child's
-  last two arguments, and the macOS-only test at procs.rs:2235 checks all of a child's arguments. A reader returning the
-  wrong region would therefore fail elsewhere, so only the Linux refusals are really unguarded. Not verified: The
-  callers in hosts/stop.rs and hosts/process.rs were seen only as call sites. Bucket: `other`. other is right.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Compare the live read with the test's own arguments, drop the always-true assertion, and test the
-  Linux byte handling at and just over the limit. The last part may need the byte handling split into its own function.
-  About 30 lines, tests included.
-- Execution: planned in `plans/queue/tests-supervisor-stops.md`
-
 ## grok-build-parent-correction-untested.md
 
 - Outcome: `fix spec`
@@ -5210,44 +5172,6 @@
   backend to the current Grok's fixture and test the switch. The test would rest on an unverified process tree until
   someone records a real one. No code change.
 - Execution: planned in `plans/queue/rules-terminal-and-agents.md`
-
-## oversized-report-test-ignores-size-limit.md
-
-- Outcome: `fix code`
-- Assessment: Agents leave small notes on disk that tell Farhelm which conversation to resume. Farhelm refuses oversized
-  ones to protect itself. If that limit were removed by accident, the test meant to catch it would still pass.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. hook_report.rs,
-  reading_rebounds_the_file_and_its_evidence, writes MAX_REPORT_FILE_BYTES + 1 spaces and asserts only is_err(). Spaces
-  are not JSON, so read_report fails at the parse even without the size check.
-  an_oversized_ancestry_is_cut_to_fit_the_file covers only the writer. The check itself is present and right. Bucket:
-  `other`. other is right for a test gap.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Write a valid report followed by spaces: at the limit it must read, one byte past it must be
-  refused for its size. About 12 lines, tests included.
-- Execution: planned in `plans/queue/tests-supervisor-stops.md`
-
-## report-format-pin-omits-optional-fields.md
-
-- Outcome: `fix code`
-- Assessment: While Farhelm updates, an older and a newer version exchange small notes about which conversation an agent
-  is in. If a later change renamed one of three fields the test leaves out, notes written during an update could lose
-  details, and Restart might not learn the newest conversation. Confirmed. Checked on main (`230cbcdb1`) by reading the
-  code, not reproduced. hook_report.rs: transcript_path, agent_id and ancestry_ended are left out of the file when
-  empty, and default to empty on reading (struct at about line 143-161). The fixture report() leaves all three empty, so
-  the pinned JSON in the_report_file_shape_is_pinned never contains them, while its doc says that the shape 'under one
-  version never drifts' and R-HP63B and R-1Q22S cite it. The other uses of these names in hook.rs are vendor payloads or
-  Rust fields, not the file's JSON. Not verified: That no end-to-end test writes such a file by hand was checked by
-  search only. Bucket: `other`. other is right for a test gap.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Give the pinned fixture a value for each of the three fields, and read the same JSON back. About
-  12 lines, tests included.
-- Execution: planned in `plans/queue/tests-supervisor-stops.md`
 
 ## wide-character-over-erased-half-vanishes.md
 

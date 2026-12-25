@@ -1228,18 +1228,27 @@ mod imp {
             .map(|path| path.as_os_str().as_bytes().to_vec())
     }
 
-    /// The bounded `/proc/<pid>/cmdline` split: NUL-separated argv with
-    /// the trailing NUL the kernel always writes consumed, capped at
-    /// [`super::MAX_ARGV_BYTES_PER_PROCESS`]. Over-budget, truncated
-    /// (no terminating NUL), or unreadable reads are `None` — missing
-    /// evidence, not a walk failure.
+    /// The process's command line from `/proc/<pid>/cmdline`, as
+    /// [`argv_from_cmdline`] reads it. An unreadable one is `None` as well —
+    /// missing evidence, not a walk failure.
     pub(super) fn read_process_argv(pid: u32) -> Option<Vec<Vec<u8>>> {
-        use std::io::Read;
-        let mut limited = std::fs::File::open(format!("/proc/{pid}/cmdline"))
-            .ok()?
-            .take((super::MAX_ARGV_BYTES_PER_PROCESS + 1) as u64);
+        argv_from_cmdline(std::fs::File::open(format!("/proc/{pid}/cmdline")).ok()?)
+    }
+
+    /// The bounded read and split of a `cmdline` file: NUL-separated argv
+    /// with the trailing NUL the kernel always writes consumed. `None` when
+    /// it is over [`super::MAX_ARGV_BYTES_PER_PROCESS`] or cut off (no
+    /// terminating NUL): a readable prefix is never passed off as the whole
+    /// command line (R-3M9FH). The read asks for one byte past the budget,
+    /// because a prefix of exactly the budget can end in a NUL and look
+    /// complete. Takes any reader so that tests can give it exact bytes.
+    fn argv_from_cmdline(cmdline: impl std::io::Read) -> Option<Vec<Vec<u8>>> {
+        use std::io::Read as _;
         let mut buf = Vec::new();
-        limited.read_to_end(&mut buf).ok()?;
+        cmdline
+            .take((super::MAX_ARGV_BYTES_PER_PROCESS + 1) as u64)
+            .read_to_end(&mut buf)
+            .ok()?;
         if buf.len() > super::MAX_ARGV_BYTES_PER_PROCESS || !buf.ends_with(b"\0") {
             return None;
         }
@@ -1258,6 +1267,32 @@ mod imp {
     mod tests {
         use super::*;
         use std::collections::{HashMap, HashSet};
+
+        /// A command line over the per-process budget, or without its final
+        /// NUL, is refused; one of exactly the budget is returned whole.
+        ///
+        /// Why: which agent a conversation report came from is decided from
+        /// command lines, and a prefix taken for a whole one could match an
+        /// agent that the full one doesn't name (R-3M9FH). The longer of the
+        /// two over the budget has an argument that ends exactly at it, where
+        /// a read of no more than the budget would look complete. The macOS
+        /// parser's refusals have a test of their own.
+        #[farhelm_testtrace::test]
+        fn cmdline_bytes_over_budget_or_unterminated_are_refused() {
+            let sized = |bytes: usize| {
+                let mut buf = b"agent\0".to_vec();
+                buf.resize(bytes - 1, b'x');
+                buf.push(0);
+                buf
+            };
+            let limit = super::super::MAX_ARGV_BYTES_PER_PROCESS;
+            let argv = argv_from_cmdline(&*sized(limit)).expect("exactly the budget");
+            assert_eq!(argv, [b"agent".to_vec(), vec![b'x'; limit - 7]]);
+            assert_eq!(argv_from_cmdline(&*sized(limit + 1)), None, "over budget");
+            let longer = [sized(limit), b"more\0".to_vec()].concat();
+            assert_eq!(argv_from_cmdline(&*longer), None, "an argument past it");
+            assert_eq!(argv_from_cmdline(&b"agent\0--fl"[..]), None, "cut off");
+        }
 
         /// `parse_stat`'s whole reason to exist: a `comm` field containing
         /// spaces AND a stray closing paren must not fool the last-`)` search
@@ -2302,7 +2337,7 @@ mod tests {
     #[farhelm_testtrace::test]
     fn snapshot_and_single_reads_agree_about_this_process() {
         let me = std::process::id();
-        let (stats, soft_errors) = snapshot().expect("this host's process table must be readable");
+        let (stats, _) = snapshot().expect("this host's process table must be readable");
         let &(ppid, starttime) = stats
             .get(&me)
             .expect("the walk must contain the process performing it");
@@ -2315,10 +2350,6 @@ mod tests {
             "both reads must derive start time identically, or every signal is skipped"
         );
         assert_eq!(state, ProcessState::Running);
-        assert!(
-            soft_errors.is_empty() || !stats.is_empty(),
-            "soft errors must never come at the cost of an empty table: {soft_errors:?}"
-        );
     }
 
     /// A pid that cannot exist is `Ok(None)` — gone — and never an error.
@@ -2507,9 +2538,9 @@ mod tests {
         );
     }
 
-    /// The live argv reader returns this test process's own command line
-    /// with its executable first — the reader's end-to-end claim on
-    /// whichever platform it runs.
+    /// The live argv reader returns exactly this test process's own command
+    /// line, every argument and nothing else — the reader's end-to-end claim
+    /// on whichever platform it runs.
     ///
     /// Why this test matters: the synthetic parser tests above pin the
     /// format, but only a live read proves the platform fetch feeds the
@@ -2520,10 +2551,10 @@ mod tests {
     fn a_process_argv_read_returns_the_live_command_line() {
         let me = std::process::id();
         let argv = read_process_argv(me).expect("a live same-uid process must expose argv");
-        assert!(
-            !argv.is_empty() && !argv[0].is_empty(),
-            "argv[0] must name the running image"
-        );
+        let own: Vec<Vec<u8>> = std::env::args_os()
+            .map(std::os::unix::ffi::OsStringExt::into_vec)
+            .collect();
+        assert_eq!(argv, own);
     }
 
     /// Anchoring the live test process's collected ancestry at the process

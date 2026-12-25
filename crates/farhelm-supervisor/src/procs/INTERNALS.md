@@ -28,6 +28,7 @@ directory of Bun and Node processes, whose relative entry spelling OMP attributi
 enforced_by: test:crates/farhelm-supervisor/src/procs.rs::only_a_host_keeps_its_link_when_its_image_cannot_be_read,
 test:crates/farhelm-supervisor/src/procs.rs::collection_starts_at_the_live_reporter_and_climbs,
 test:crates/farhelm-supervisor/src/procs.rs::procargs2_argv_parsing_refuses_truncation_and_over_budget_reads,
+test:crates/farhelm-supervisor/src/procs.rs::cmdline_bytes_over_budget_or_unterminated_are_refused,
 test:crates/farhelm-supervisor/src/procs.rs::the_omp_corridor_reads_the_recorded_working_directory, review
 
 ### R-E424H: Where collection stops, and the re-read

@@ -30023,6 +30023,8 @@ exit 1
     /// Pinned on the values sessions actually receive: the hook command
     /// line, a reporter variable, the `PATH` entry and the shim's window
     /// command, and the Running record naming the version once it serves.
+    /// The first two come from `with_farhelm_args`, the function every
+    /// launch goes through, because it passes the program path itself.
     #[farhelm_testtrace::test]
     async fn a_supervisor_in_the_versioned_layout_hands_sessions_the_forwarder() {
         let state = StateDir::new();
@@ -30052,26 +30054,32 @@ exit 1
         assert!(window.contains(program.to_str().unwrap()), "{window}");
         assert!(!window.contains(forwarder.to_str().unwrap()), "{window}");
         assert_eq!(sup.session_bin_dir(), contents.join("MacOS"));
-        let (goose_argv, goose_hooked) = sup.with_hook_argv(
-            vec!["goose".to_string()],
-            &hook_snapshot(AgentKind::Goose),
-            None,
-            "session-1",
+        let launched = |agent: &str, kind| {
+            let (argv, env, hooked, ..) = sup.with_farhelm_args(
+                vec![
+                    agent.to_string(),
+                    crate::agent_kind::FARHELM_ARGS_PLACEHOLDER.to_string(),
+                ],
+                FarhelmArgsMode::Expand(crate::agent_kind::LaunchPhase::Start, None),
+                &hook_snapshot(kind),
+                None,
+                None,
+                &Supervisor::socket_path(&sup.state_dir),
+                "session-1",
+                None,
+                0,
+                &crate::agent_kind::ConfigOverrides::NONE,
+            );
+            assert!(hooked, "fixture: the {agent} launch must be hooked");
+            (argv, env)
+        };
+        let (_, goose_env) = launched("goose", AgentKind::Goose);
+        let reporter = (
+            crate::launch::GOOSE_REPORTER_EXE_ENV_VAR.to_string(),
+            forwarder.display().to_string(),
         );
-        assert!(goose_hooked, "fixture: the Goose launch must be hooked");
-        let reporter = format!(
-            "{}={}",
-            crate::launch::GOOSE_REPORTER_EXE_ENV_VAR,
-            forwarder.display()
-        );
-        assert!(goose_argv.contains(&reporter), "{goose_argv:?}");
-        let (argv, hooked) = sup.with_hook_argv(
-            vec!["claude".to_string()],
-            &hook_snapshot(AgentKind::Claude),
-            None,
-            "session-1",
-        );
-        assert!(hooked, "fixture: the Claude launch must be hooked");
+        assert!(goose_env.contains(&reporter), "{goose_env:?}");
+        let (argv, _) = launched("claude", AgentKind::Claude);
         let joined = argv.join(" ");
         assert!(joined.contains(forwarder.to_str().unwrap()), "{joined}");
         assert!(!joined.contains(program.to_str().unwrap()), "{joined}");

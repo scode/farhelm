@@ -2189,10 +2189,6 @@ consequences.
   (`agent_launch.rs:92`) has no entry for `host` or `folder`, so a mistyped `--recipe` or a non-home `--cwd` is refused
   with a garbled 'a flag ...' message, against `R-64YSH`.
 
-- [`mac-forwarder-test-checks-legacy-hooks-only.md`](mac-forwarder-test-checks-legacy-hooks-only.md) — Test gap:
-  `a_supervisor_in_the_versioned_layout_hands_sessions_the_forwarder` (`service/core.rs:29049`) checks hook commands
-  only through a test-only legacy function, so new launches naming a removable version folder would pass (`R-ND8DR`).
-
 - [`restart-races-conversation-switch.md`](restart-races-conversation-switch.md) — A conversation switch while Restart
   stops a terminal agent (`service/core.rs:13302`) can leave the agent stopped, the Restart refused and, for an unsaved
   Codex or Grok conversation, no Restart on offer (`R-BPTZ2` covers part).
@@ -2221,21 +2217,9 @@ consequences.
   `a_resize_drag_resets_history_once_it_settles` (`grid_stream/tests.rs:638`), cited by R-7MX1P, can finish its eight
   resizes within one or two sender cycles, so it likely passes without the settle rule.
 
-- [`process-reader-tests-cannot-fail.md`](process-reader-tests-cannot-fail.md) — Test gap: `procs.rs:2362` accepts any
-  non-empty argv, `procs.rs:2159` asserts something always true, and Linux's over-budget and unterminated argv refusals
-  (`procs.rs:1113`) have no test in that module.
-
 - [`grok-build-parent-correction-untested.md`](grok-build-parent-correction-untested.md) — Test gap:
   `grok_parent_corrects_a_child_first_selection` (`hook_identity.rs:3616`) and its unit test cover only the retired Grok
   type, so nothing tests `R-5JY58`'s correction for Grok Build 2.x.
-
-- [`oversized-report-test-ignores-size-limit.md`](oversized-report-test-ignores-size-limit.md) — Test gap:
-  `reading_rebounds_the_file_and_its_evidence` (`hook_report.rs:1123`) uses a file of spaces, which fails as invalid
-  JSON whatever its size, so removing the size check would pass.
-
-- [`report-format-pin-omits-optional-fields.md`](report-format-pin-omits-optional-fields.md) — Test gap:
-  `the_report_file_shape_is_pinned` (`hook_report.rs:1017`) never sets `transcript_path`, `agent_id` or
-  `ancestry_ended`, so renaming one passes and older reports would silently lose it (`R-HP63B`, `R-1Q22S`).
 
 - [`wide-character-over-erased-half-vanishes.md`](wide-character-over-erased-half-vanishes.md) — `write_at_cursor`
   (`vendor/alacritty_terminal/src/term/mod.rs:1303`) blanks a wide character or widened emoji just written over the
