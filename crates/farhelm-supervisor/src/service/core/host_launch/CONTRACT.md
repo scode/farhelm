@@ -152,7 +152,8 @@ create is unwound, and how the next start converges after a crash are in this mo
   and reports unconfirmed cleanup. For either kind of Restart, record pending cleanup only for a proven deletion with a
   recorded replacement Linux scope. A failed lookup proves no deletion. Given both conditions, record it if the
   process-tree sweep fails or, for a failed terminal start only, if the host or launcher could not be confirmed ended,
-  even when a sweep from the pinned child succeeded. Keep any replacement launch record with the obligation.
+  even when a sweep from the pinned child succeeded. Keep any replacement launch record with the obligation. A directly
+  integrated agent's Restart cleans up less for a deleted row (accepted gap in detail).
 
 **Accepted gaps**
 
@@ -548,13 +549,25 @@ swept.
 
 During a failed terminal start, a launcher that could still start a host makes an empty scope inconclusive. The sweep
 still runs when the new host's child was pinned, and the obligation stays. At terminal confirmation the sweep comes
-first, so a host that fails to end after a successful sweep adds no obligation. A directly integrated agent's failed
-start still gets a sweep even if the launcher could still start a host. A successful sweep in that case leaves the
-outcome ambiguous without adding an obligation (R-BQ832).
+first, so a host that fails to end after a successful sweep adds no obligation.
+
+Accepted gap: a directly integrated agent's Restart cleans up less for a deleted row. A failed start whose sweep
+succeeds adds no obligation, even if the new agent host could not be confirmed ended or the launcher could still start
+one, so the Restart leaves behind an agent left or started there, and a later supervisor start does not end a host that
+still runs. A failed start that keeps the replacement (R-C0AHZ) also lists the deleted session again. At confirmation
+the Restart ends only the new agent host and leaves the old one running. It does no sweep, reports no failure to end the
+new host and adds no obligation.
+
+Why accepted: a Restart holds the session's lifecycle claim until it finishes, and Delete waits for that claim. A create
+that fails or is refused can delete its row without the claim, but never one a Restart has opened a generation on: a
+create in progress is not a session Restart can find, and a refused retry deletes only a row whose launch generation is
+still zero. A Restart opens a new generation before it starts anything. So no known path deletes the row once the
+replacement can start.
 
 enforced_by: test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_that_loses_to_delete_ends_both_hosts,
 test:crates/farhelm-supervisor/src/service/core/host_restart.rs::a_failed_replacement_keeps_scope_cleanup_when_its_row_is_deleted,
-test:crates/farhelm-supervisor/src/service/core/host_restart.rs::a_deleted_sessions_failed_replacement_ends_its_agent_and_keeps_its_scope_cleanup
+test:crates/farhelm-supervisor/src/service/core/host_restart.rs::a_deleted_sessions_failed_replacement_ends_its_agent_and_keeps_its_scope_cleanup,
+review
 
 ### R-SBF9G: An unconfirmed replacement that died
 

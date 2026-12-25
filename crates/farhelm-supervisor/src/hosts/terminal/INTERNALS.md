@@ -98,7 +98,7 @@ enforced_by: test:crates/farhelm-supervisor/src/hosts/terminal/tests.rs::answers
 The child's pid is a kill root only while the process under that pid still has the start identity pinned at adoption
 (between two `Info` replies that both say it runs; a pid is not reused before the host reaps it), re-read each time a
 root is asked for. The host need not still report the child alive: a child that outlived a host killed outright is
-rooted the same way (`crates/farhelm-supervisor/src/hosts/CONTRACT.md`, R-KQHJK;
+rooted the same way (`crates/farhelm-supervisor/src/hosts/terminal/CONTRACT.md`, R-KQHJK;
 `crates/farhelm-supervisor/src/service/sweep/INTERNALS.md`, R-E9QT5).
 
 enforced_by: test:crates/farhelm-supervisor/src/hosts/terminal/tests.rs::the_childs_exit_ends_its_root_and_is_announced,
