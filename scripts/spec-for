@@ -152,9 +152,10 @@ listed too, since one of them may be why. They are unmarked, except the main rea
 its tier, its mapping or its pinned rules, which is marked whatever its age. A reason of the interdiff marked
 "(base mapping)" is one the head mapping no longer gives for the files changed since `<prev>`; the rest of the change
 may still give it. Spurious `depends on changed <module>` entries caused solely by a front-matter-only CONTRACT touch
-since `<prev>` are excluded, as are module specs pulled in solely by `[[bookkeeping]]` paths (they stay in the listing
-without marking spec routing as expanded). Newly routed entries are marked `(newly routed since <prev>)`, listed in
-JSON as `newly_routed`, and summarized in a top note so callers can tell mechanically whether routing expanded.
+since `<prev>` are excluded, as are module specs pulled in, or made heavier, solely by `[[bookkeeping]]` paths (they
+stay in the listing without marking spec routing as expanded). Newly routed entries are marked
+`(newly routed since <prev>)`, listed in JSON as `newly_routed`, and summarized in a top note so callers can tell
+mechanically whether routing expanded.
 
 Budgets and summary caps
 ------------------------
@@ -1836,6 +1837,13 @@ class Entry:
     # the file binds does not depend on which listing came first. Meaningful only until step 11 has run: `merge_base`
     # rewrites reasons without maintaining it, and nothing reads it after that.
     nonbinding: set[str] = dataclasses.field(default_factory=set)
+    # The heaviest spec tier that anything but an owner reached only through `[[bookkeeping]]` paths asked for, or None
+    # when only such owners did. Those owners list their own files at `SUMMARY`, so `tier` alone cannot tell whether a
+    # note file or a changed rule made a file heavier, which `--since` has to know. Meaningful for the tiers of
+    # `_SPEC_TIER_RANK` alone: a nested legacy spec does not record what brought in the module file that binds it. Kept
+    # by `Listing.add` and `merge_base`, read from their results by `resolve_diff_since` (which does not maintain it in
+    # the delta it builds), and not in the JSON.
+    routed_tier: str | None = None
 
     def binding_reason(self) -> str | None:
         """The first reason this file was listed for that binds its module's nested legacy spec, if any."""
@@ -1921,6 +1929,9 @@ class Listing:
     def __init__(self, mapping: Mapping):
         self.mapping = mapping
         self.entries: dict[str, Entry] = {}
+        # Set by `resolve` while it lists what an owner reached only through `[[bookkeeping]]` paths brings along, so
+        # that those requests do not count towards `Entry.routed_tier`.
+        self.bookkeeping_only = False
 
     def add(
         self, path: str, reason: str, tier: str, via: str | None = None, binds_legacy: bool = True,
@@ -1935,8 +1946,10 @@ class Listing:
         does not bind the file's nested legacy spec (see `Entry.nonbinding`).
         """
         pinned = tuple(dict.fromkeys(pinned_rules)) if tier == INDEX else ()
+        routed_tier = None if self.bookkeeping_only else tier
         if path in self.entries:
             existing = self.entries[path]
+            existing.routed_tier = heavier_tier(existing.routed_tier, routed_tier)
             spec = self.mapping.specs.get(path)
             if _SPEC_TIER_RANK.get(tier, 0) > _SPEC_TIER_RANK.get(existing.tier, 0):
                 existing.tier = tier
@@ -1997,7 +2010,7 @@ class Listing:
         self.entries[path] = Entry(
             path, reason, tier, size, summary, via=via, detail_bytes=details, summary_text=sum_text,
             index_bytes=idx_bytes, index_text=idx_text, pinned_rules=pinned, every_shard=every_shard,
-            nonbinding=set() if binds_legacy else {reason},
+            nonbinding=set() if binds_legacy else {reason}, routed_tier=routed_tier,
         )
 
     def contract(self, module: str, reason: str, via: str | None, tier: str = SUMMARY) -> None:
@@ -2252,6 +2265,7 @@ def resolve(
     history_modules: list[str] = ["."]
     for owner in owners:
         module = mapping.modules[owner]
+        listing.bookkeeping_only = owner not in full_owners
         # The root is every module's ancestor: its INTERNALS is already listed in full by step 1, and its CONTRACT
         # is never listed wholesale (Listing.contract refuses it), so neither needs a special case here.
         for ancestor in ancestors(mapping, owner):
@@ -2261,7 +2275,7 @@ def resolve(
         listing.contract(owner, "owner", owner)
         listing.internals(owner, "owner", owner)
         history_modules.append(owner)
-        if owner not in full_owners:
+        if listing.bookkeeping_only:
             continue
         for dependency in module.depends:
             listing.contract(dependency, f"dependency of {owner}", owner, tier=INDEX)
@@ -2292,6 +2306,7 @@ def resolve(
             if owner in participants:
                 listing.add(shared, f"shared contract of {owner}", SUMMARY, owner)
                 history_modules.append(nearest_module(mapping, shared) or ".")
+    listing.bookkeeping_only = False
 
     # A docs page describes product parts, so editing it must be checked against them; the website manifest's
     # `[[docs]]` map is read in this direction too, not only for the blast radius of a changed part.
@@ -2589,6 +2604,11 @@ def widen_index(kept: Entry, other: Entry, head_spec: SpecFile | None) -> Entry:
     )
 
 
+def heavier_tier(first: str | None, second: str | None) -> str | None:
+    """The heavier of two spec tiers, where None stands for "not asked for" and is lighter than any."""
+    return max(first, second, key=lambda tier: _SPEC_TIER_RANK.get(tier, 0))
+
+
 def merge_base(head: Resolution, base: Resolution, head_mapping: Mapping | None = None) -> Resolution:
     """Union a head resolution with a base resolution, marking base-only entries.
 
@@ -2623,6 +2643,8 @@ def merge_base(head: Resolution, base: Resolution, head_mapping: Mapping | None 
             entries[position[entry.path]] = dataclasses.replace(entry, mapping="base", also=also)
         else:
             kept = entries[position[entry.path]]
+            kept = dataclasses.replace(kept, routed_tier=heavier_tier(kept.routed_tier, entry.routed_tier))
+            entries[position[entry.path]] = kept
             extra = marked((entry.reason, *entry.also), (kept.reason, *kept.also))
             also = kept.also + [r for r in extra if r not in kept.also] if extra else kept.also
             if _SPEC_TIER_RANK.get(entry.tier, 0) > _SPEC_TIER_RANK.get(kept.tier, 0):
@@ -3362,10 +3384,16 @@ def resolve_diff_since(
         # An owner reached only via `[[bookkeeping]]` paths (such as `releasing/changelog.d/` or
         # `website/docs-notes.d/`) still keeps its own CONTRACT/INTERNALS in the delta listing, but adding a
         # bookkeeping file after `<prev>` must not falsely expand `newly_routed` or block Tier 0/1a deferral.
+        # A changed rule can ask for more of a file under the reason it already had, which no new reason shows; so the
+        # file must also not have become heavier than before by what else asks for it (`Entry.routed_tier`).
         is_bookkeeping_only_expansion = (
             bool(new_reasons)
             and not is_remapped
             and not is_pin_widened
+            and not (
+                prev_entry is not None
+                and _SPEC_TIER_RANK.get(entry.routed_tier, 0) > _SPEC_TIER_RANK.get(prev_entry.tier, 0)
+            )
             and all(is_bookkeeping_owner_reason(entry.path, r) for r in new_reasons)
         )
         is_newly_routed = (

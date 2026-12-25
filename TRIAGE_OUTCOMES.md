@@ -2061,30 +2061,6 @@
   versions back in the hint. No code change.
 - Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
-## trailing-spec-for-since-bookkeeping-suppresses-escalation.md
-
-- Outcome: `fix code`
-- Assessment: No effect on someone using Farhelm. After a review, one follow-up edit both adds a small note file and
-  changes a rule that another part depends on. The tool then reports that nothing new needs review, and the re-check can
-  be postponed to the final review of the whole change. Confirmed. Checked on main (`230cbcdb1`) by reading the code,
-  not reproduced. scripts/spec-for: resolve() uses the same reason text whether the affected module is listed in brief
-  or in full (2325-2334, 2360-2369, 2374-2383). In resolve_diff_since, is_bookkeeping_only_expansion (3354-3359) looks
-  only at new reason texts and excludes remapping and pin growth but not escalation, so with "owner" as the only new
-  reason is_newly_routed is false (3360-3363) even though is_escalated is true. The existing test
-  (scripts/test-spec-for.py:4934) covers the bookkeeping-only case, not the mixed one. Softened: the module's contract
-  is still in the follow-up's reading list, only the "newly routed" marker is missing;
-  .agents/spec-compliance-review.md:486-498 uses that marker to decide on postponing, and the final full review still
-  covers the edit. Not verified: Traced in source, not run on a fixture. Bucket: `other`. `other` is right: maintainer
-  tooling with a later review as backstop.
-- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
-  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
-  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
-  that means `fix code`.
-- Completion criteria: Record on each entry the highest tier that non-bookkeeping reasons gave it, and treat an entry as
-  bookkeeping-only only if that tier did not rise. Simply excluding every escalation would bring back the false alarm
-  the current test guards against. About 60 lines, tests included.
-- Execution: planned in `plans/queue/tools-spec-lookup.md`
-
 ## trailing-r-9a5tq-rewrite-and-r-bq832-miscitation.md
 
 - Outcome: `fix spec`
