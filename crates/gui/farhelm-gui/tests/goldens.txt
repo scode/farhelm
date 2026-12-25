@@ -606,8 +606,8 @@ linux/settings-credential-editor--dark.png 921d84e32a329962a515dba20759ea5f62d8d
 linux/settings-credential-editor--light.png f391c6b02b053fb4e5b6a40f5139c4849982f27c
 linux/settings-credentials--dark.png 23ccab7ae400ada9a265a59a95ca0346adc65792
 linux/settings-credentials--light.png 3e4c166eeb8bca9a270a9f770ac2c3e8837ff7c1
-linux/settings-credentials-key-conflict--dark.png f5fb9ddbfaf5dd67c58decf21c450caec08430bd
-linux/settings-credentials-key-conflict--light.png 7273ca0472617df4df018aade72eed9b039e3a7f
+linux/settings-credentials-key-conflict--dark.png 9e9b0cb2dccda3ae249132112ad03ef328e364fb
+linux/settings-credentials-key-conflict--light.png 6e44b6606b9689e4a801ef7e95bf75b7e05deaa9
 linux/settings-custom-agent--dark.png 92fd818832299b0302e48eccd25dceb5622e8a39
 linux/settings-custom-agent--light.png b5ad355a007aabd0f4700be25751e07382d7b7d1
 linux/settings-custom-agent-busy-save--dark.png d2229373215bf57e48a9d02c0eea8f8ae1c72043

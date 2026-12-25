@@ -120,16 +120,31 @@ impl EditState {
 }
 
 /// Stage the visible result of a rejected close after the earlier key write settles. The interaction tests drive the
-/// close and receipt ordering. This fixture uses the real masked input and conflict reveal to pin the resulting view.
+/// close and receipt ordering. This fixture uses the real masked inputs and conflict reveal to pin the resulting view. The
+/// message needs two typed keys that differ, so it makes the Tensorlake page's form too, by showing that page once.
+/// Call it until it returns `Some`: a form takes text only once the account has been read.
 #[cfg(test)]
 pub(crate) fn stage_settled_key_conflict(window: &mut Window, cx: &mut App) -> Option<()> {
     let dialog = layers::last_opened::<SettingsDialog>(cx)?;
-    let key = dialog.read(cx).credentials.as_ref()?.read(cx).key();
-    if key.read(cx).typed_key().is_none() {
-        key.read(cx)
-            .replacement_input_for_golden(cx)?
-            .edit_for_golden("fixture-replacement-key", window, cx);
+    let here = dialog.read(cx).credentials.as_ref()?.read(cx).key();
+    let Some(section) = dialog.read(cx).tensorlake_section.clone() else {
+        dialog.update(cx, |dialog, cx| {
+            dialog.show(Section::Tensorlake, window, cx);
+            dialog.show(Section::Credentials, window, cx);
+        });
         return None;
+    };
+    let there = section.read(cx).key();
+    for (key, typed) in [
+        (here, "fixture-replacement-key"),
+        (there, "fixture-other-key"),
+    ] {
+        if key.read(cx).typed_key().is_none() {
+            key.read(cx)
+                .replacement_input_for_golden(cx)?
+                .edit_for_golden(typed, window, cx);
+            return None;
+        }
     }
     dialog.update(cx, |dialog, cx| dialog.reveal_key_conflict(window, cx));
     Some(())
@@ -1071,7 +1086,8 @@ impl SettingsDialog {
         ))
     }
 
-    fn keys_disagree(&self, cx: &App) -> bool {
+    /// Whether both Tensorlake key forms hold a typed key and the two differ.
+    pub(super) fn keys_disagree(&self, cx: &App) -> bool {
         self.key_drafts(cx)
             .is_some_and(|(lake, credentials)| lake != credentials)
     }

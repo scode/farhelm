@@ -879,7 +879,9 @@ pub(crate) struct SettingsDialog {
     /// Wakes a waiting close when a preference save that no Settings form owns settles
     /// ([`SettingsDialog::operations_changed`]).
     _operations: Option<Subscription>,
-    /// A close Save cannot pick one of two different replacement keys for the same account.
+    /// A close Save was refused because it cannot pick one of two different replacement keys for the same account.
+    /// Credentials says so only while the two typed keys still differ: the flag alone would keep the message after one
+    /// of them was emptied or made the same.
     key_conflict: bool,
     /// The field lives with the dialog. Searching temporarily replaces the right pane and keeps its section state.
     search: Search,
@@ -2014,7 +2016,7 @@ impl SettingsDialog {
                 vec![card::rows(rows, cx).into_any_element()]
             }
             Section::Credentials => {
-                let conflict = self.key_conflict.then(|| {
+                let conflict = (self.key_conflict && self.keys_disagree(cx)).then(|| {
                     let message = "You entered two different Tensorlake keys. Save the one you want to use, \
                                    or discard the extra change if the right key is already saved.";
                     choices::outcome_line(
