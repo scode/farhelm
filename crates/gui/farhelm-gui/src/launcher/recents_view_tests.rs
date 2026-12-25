@@ -93,7 +93,7 @@ fn strip_shown(cx: &mut VisualTestContext) -> bool {
 }
 
 /// The YOLO Codex setup and the default Claude one, both in `/tmp`.
-pub(super) fn two_setups() -> Value {
+pub(crate) fn two_setups() -> Value {
     history(vec![
         launched(
             "/tmp",

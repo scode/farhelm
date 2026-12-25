@@ -95,7 +95,7 @@ mod pending_tests;
 #[cfg(test)]
 mod recents_tests;
 #[cfg(test)]
-mod recents_view_tests;
+pub(crate) mod recents_view_tests;
 #[cfg(test)]
 pub(crate) use recents_view_tests::custom_flag_setups;
 #[cfg(test)]

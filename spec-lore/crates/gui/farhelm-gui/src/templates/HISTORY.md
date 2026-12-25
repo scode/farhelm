@@ -72,6 +72,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   form as it stood, with nothing said about the lost template. It follows from the maintainer's decision of the same
   date that the last choice wins (R-4VP47); source: triage outcome `waiting-template-dropped-by-launch.md`, worked out
   by plan `launch-answers-tell-the-truth`.
+- 2026-12-24 (R-TZDNA): the user's own edit drops every batch waiting for the catalog, where the batches used to be
+  applied over it. All of them go, since later templates build on earlier ones. Holding the form's fields until the
+  catalog answered was rejected, because it would take focus and typed text away from the user. It follows from the same
+  decision (R-4VP47); source: triage outcome `waiting-template-overwrites-later-choices.md`, worked out by plan
+  `launch-answers-tell-the-truth`.
 
 ## Retired old-app rules
 

@@ -55,8 +55,8 @@ launcher-composer part, launch templates and quick launch in the templates-quick
 
 - R-5QZ93: The helm remembers bounded recent agent-launch setups and folders per target-install identity; a retargeted
   row cannot expose old history.
-- R-Q6GC6: A recent row fills every saved choice and destination; Enter on its highlight from the empty field launches;
-  a query result only fills.
+- R-Q6GC6: A recent row fills every saved choice and destination; Enter on its highlight from the empty field launches,
+  unless filling the form drops a waiting template (R-4VP47); a query result only fills.
 - R-BMT37: Folder search uses the bounded history, never a recursive walk; browsing asks the supervisor for one bounded
   directory level.
 - R-CHJ9S: The Recent group appears in launcher results only when it has matches for the current filter.
@@ -311,10 +311,12 @@ test:crates/farhelm-helm/src/store.rs::create_history_evicts_by_creation_sequenc
 ### R-Q6GC6: Using a recent setup
 
 A recent row fills every saved choice and destination. Clicking it fills the form. When the empty command field's
-keyboard highlight is on that row, Enter also launches it through the ordinary Launch path. A query result for a recent
-setup fills the form without launching.
+keyboard highlight is on that row, Enter also launches it through the ordinary Launch path. If filling the form drops a
+waiting template, that Enter launches nothing (R-4VP47). A query result for a recent setup fills the form without
+launching.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/recents_view_tests.rs::a_click_fills_and_enter_launches,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::enter_on_a_recent_setup_that_drops_a_template_launches_nothing,
 test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::a_recent_setup_from_search_fills_and_launches_nothing
 
 ### R-BMT37: No recursive folder search

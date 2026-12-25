@@ -53,10 +53,10 @@ use gpui::{
     Window, div, px,
 };
 
-use super::Launcher;
 use super::field_list::{Drawn, FieldList, step};
 use super::host_name_with_phase;
 use super::recents::{RecentRefusal, RecentSurface, recent_hover, wrapper_tail};
+use super::{Launcher, TEMPLATE_DROPPED};
 use crate::assets::{Icon, TERMINAL_FONT};
 use crate::components::{
     HoverHelp, OptionRow, Role, ScrollBox, Vertical, chips_and_words, command_field,
@@ -844,7 +844,7 @@ impl Launcher {
                 palette,
             )),
         };
-        let notices = self.command_notices(palette);
+        let notices = self.command_notices(palette, window);
         let detail = (guidance.is_some() || notices.is_some()).then(|| {
             div()
                 .flex()
@@ -859,20 +859,28 @@ impl Launcher {
 
     /// Show command notices by the field even when the form below has scrolled away from its start. A refusal
     /// can name many competing templates, so the notice can scroll on its own without displacing the form or footer.
-    fn command_notices(&self, palette: &theme::Palette) -> Option<AnyElement> {
-        let note = match &self.note {
-            Some(super::Note::Refusal(sentence)) => Some(
-                div()
-                    .id("launcher-note")
-                    .debug_selector(|| "launcher-note".into())
-                    .role(Role::Status)
-                    .aria_label(sentence.accessible_name())
-                    .text_size(metrics::TEXT_SM)
-                    .text_color(theme::color(palette.warn))
-                    .child(sentence.clone()),
-            ),
+    ///
+    /// Drawing the line about a dropped template is what lets the next press launch, once this frame is on screen
+    /// ([`Launcher::template_drop_unread`]).
+    fn command_notices(&mut self, palette: &theme::Palette, window: &Window) -> Option<AnyElement> {
+        let sentence = match &self.note {
+            Some(super::Note::Refusal(sentence)) => Some(sentence.clone()),
+            Some(super::Note::TemplateDropped) => {
+                self.template_dropped_frame.capture((), (), window);
+                Some(HostSentence::new("launcher-note-template-dropped").text(TEMPLATE_DROPPED))
+            }
             Some(super::Note::Banner(_) | super::Note::WakeRefusal(_)) | None => None,
         };
+        let note = sentence.map(|sentence| {
+            div()
+                .id("launcher-note")
+                .debug_selector(|| "launcher-note".into())
+                .role(Role::Status)
+                .aria_label(sentence.accessible_name())
+                .text_size(metrics::TEXT_SM)
+                .text_color(theme::color(palette.warn))
+                .child(sentence)
+        });
         let refusal = self.search_box.refusal.clone().map(|words| {
             div()
                 .id("launcher-search-refusal")

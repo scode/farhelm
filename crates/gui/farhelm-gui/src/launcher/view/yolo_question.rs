@@ -312,6 +312,14 @@ impl Launcher {
                             return;
                         }
                         launcher.draft.choose_permissions(Some(LaunchPermission::Guarded));
+                        // The answer is an edit too, and an edit that drops a template launches nothing: the user has
+                        // to see first that the template is gone (R-4VP47).
+                        if !launcher.waiting_batches.is_empty() {
+                            launcher.changed(cx);
+                            if launcher.template_drop_unread() {
+                                return;
+                            }
+                        }
                         // Changing permission invalidates a managed checkout's preview.
                         let _ = launcher.submit_or_wait_for_preview(
                             None, ask.source.unwrap_or_default(), mark, window, cx,
