@@ -5261,6 +5261,17 @@ class PinnedRulesAndScopedBlastRadiusTest(unittest.TestCase):
         )
         return files
 
+    def _pinning_files(self) -> dict[str, str]:
+        """The two-rule sessions part with `crates/pin_a` pinning its first rule and `crates/pin_b` its second."""
+        files = self._two_rule_sessions_files()
+        for name, rule_id in (("pin_a", "R-1SE55"), ("pin_b", "R-2SE55")):
+            files[f"crates/{name}/CONTRACT.md"] = spec(
+                name, None, f'summary = "Pins a rule."\nimplements_rules = ["{rule_id}"]'
+            )
+            files[f"crates/{name}/INTERNALS.md"] = spec(f"{name} internals")
+            files[f"crates/{name}/src/lib.rs"] = "// v1\n"
+        return files
+
     def test_implements_rules_routes_pinned_summaries_and_widens_cleanly(self):
         """Pinning individual root-part rules pulls only those rules' summary lines, unioning across pinning modules
         and widening to full index or SUMMARY whenever another reason requests the whole part.
@@ -5667,6 +5678,203 @@ class PinnedRulesAndScopedBlastRadiusTest(unittest.TestCase):
         self.assertIn("crates/helm/src/lib.rs (owned by crates/helm) cites rules of part sessions", err)
         self.assertNotIn("crates/proto/src/lib.rs", err)
         self.assertIn("1 other warnings name none of crates/helm/CONTRACT.md", err)
+
+    def test_since_marks_a_file_that_only_needs_heavier_reading(self):
+        """A follow-up that turns a module from "scan the titles" into "read the summary" marks that module's own line.
+
+        Why: the reviewer works from the lines. The note at the top named the module as newly routed, but its entry
+        looked like one the earlier review had covered, because its reason had not changed. Spec: with `crates/citing`
+        implementing sessions and citing only its first rule, a review of an edit to the second rule and a follow-up
+        editing the first gives its CONTRACT the same reason at a heavier tier, and that reason carries
+        `(newly routed since <prev>)` in the JSON entry and in the listing.
+        """
+        repo = GitRepo(self)
+        files = self._two_rule_sessions_files()
+        files["crates/citing/CONTRACT.md"] = spec(
+            "Citing", {"R-9C1TE": "Implements R-1SE55 directly."}, 'summary = "Citing."\nimplements = ["sessions"]',
+        )
+        files["crates/citing/INTERNALS.md"] = spec("Citing internals")
+        repo.write(files)
+        base = repo.commit("base")
+        part = files["CONTRACT/sessions.md"].replace("Expiry detail.", "Expiry detail, revised.")
+        repo.write({"CONTRACT/sessions.md": part})
+        prev = repo.commit("edit the rule it does not cite")
+        _, out, _ = repo.cli("--json", "--diff", f"{base}..{prev}")
+        before = {e["path"]: e for e in json.loads(out)["entries"]}["crates/citing/CONTRACT.md"]
+        repo.write({"CONTRACT/sessions.md": part.replace("Reconnect detail.", "Reconnect detail, revised.")})
+        head = repo.commit("edit the rule it cites")
+
+        code, out, err = repo.cli("--json", "--diff", f"{base}..{head}", "--since", prev)
+        self.assertEqual(code, 0, err)
+        after = {e["path"]: e for e in json.loads(out)["entries"]}["crates/citing/CONTRACT.md"]
+        self.assertEqual((before["tier"], after["tier"]), ("index", "summary"))
+        marked = f"{before['reason']} (newly routed since {prev[:12]})"
+        self.assertEqual(after["reason"], marked)
+        self.assertEqual(after["also_reasons"], [])
+        code, listing, err = repo.cli("--diff", f"{base}..{head}", "--since", prev)
+        self.assertEqual(code, 0, err)
+        self.assertTrue(
+            any("crates/citing/CONTRACT.md" in line and marked in line for line in listing.splitlines()), listing
+        )
+
+    def test_since_lists_every_pinned_rule_the_whole_change_needs(self):
+        """A follow-up that gives a part a new reason lists every rule of it the whole change pins, not just its own.
+
+        Why: the follow-up's own files can pin fewer rules than the whole change. Listing only those told the reviewer
+        of the new reason nothing about the rule it was for. Spec: after a review of edits under both pinning modules,
+        a follow-up edits `crates/pin_a` (first rule) and makes `crates/ntfy` pin the second rule in its manifest. The
+        sessions part is listed with both rules, in `pinned_rules` and in its text.
+        """
+        repo = GitRepo(self)
+        files = self._pinning_files()
+        repo.write(files)
+        base = repo.commit("base")
+        repo.write({"crates/pin_a/src/lib.rs": "// v2\n", "crates/pin_b/src/lib.rs": "// v2\n"})
+        prev = repo.commit("edit both")
+        code, out, err = repo.cli("--json", "--diff", f"{base}..{prev}")
+        self.assertEqual(code, 0, err)
+        reviewed = {e["path"]: e for e in json.loads(out)["entries"]}["CONTRACT/sessions.md"]
+        self.assertEqual(sorted(reviewed["pinned_rules"]), ["R-1SE55", "R-2SE55"], "premise: reviewed with both")
+        repo.write({
+            "crates/pin_a/src/lib.rs": "// v3\n",
+            "crates/ntfy/CONTRACT.md": files["crates/ntfy/CONTRACT.md"].replace(
+                'implements = ["alerts"]', 'implements = ["alerts"]\nimplements_rules = ["R-2SE55"]'
+            ),
+        })
+        head = repo.commit("edit one, pin the other rule elsewhere")
+        code, out, err = repo.cli("--json", "crates/pin_a/src/lib.rs")
+        self.assertEqual(code, 0, err)
+        alone = {e["path"]: e for e in json.loads(out)["entries"]}["CONTRACT/sessions.md"]
+        self.assertEqual(alone["pinned_rules"], ["R-1SE55"], "premise: the edited code alone pins one")
+        since = ("--json", "--diff", f"{base}..{head}", "--since", prev)
+        code, out, err = repo.cli(*since)
+        self.assertEqual(code, 0, err)
+        part = {e["path"]: e for e in json.loads(out)["entries"]}["CONTRACT/sessions.md"]
+        self.assertEqual(sorted(part["pinned_rules"]), ["R-1SE55", "R-2SE55"])
+        code, out, err = repo.cli("--index", *since)
+        self.assertEqual(code, 0, err)
+        text = {e["path"]: e for e in json.loads(out)["entries"]}["CONTRACT/sessions.md"]["index_text"]
+        self.assertIn("- R-1SE55: ", text)
+        self.assertIn("- R-2SE55: ", text)
+        self.assertTrue(
+            any("crates/ntfy" in r and "(newly routed since " in r for r in (part["reason"], *part["also_reasons"])),
+            part,
+        )
+
+    def test_since_gives_each_reason_once(self):
+        """A follow-up that pins more rules of a part than the review saw lists each reason once, marked if it is new.
+
+        Why: the follow-up's own listing and the comparison with the reviewed change both produce the reasons, one
+        unmarked and one marked. Showing both makes a new reason look like an old one as well. Spec: after a review of
+        an edit under `crates/pin_a`, a follow-up that edits both pinning modules lists the sessions part with one
+        reason per module and no other, and the one of `crates/pin_b` is marked.
+        """
+        repo = GitRepo(self)
+        repo.write(self._pinning_files())
+        base = repo.commit("base")
+        repo.write({"crates/pin_a/src/lib.rs": "// v2\n"})
+        prev = repo.commit("edit one")
+        repo.write({"crates/pin_a/src/lib.rs": "// v3\n", "crates/pin_b/src/lib.rs": "// v2\n"})
+        head = repo.commit("edit both")
+        code, out, err = repo.cli("--json", "--diff", f"{base}..{head}", "--since", prev)
+        self.assertEqual(code, 0, err)
+        part = {e["path"]: e for e in json.loads(out)["entries"]}["CONTRACT/sessions.md"]
+        reasons = [part["reason"], *part["also_reasons"]]
+        self.assertEqual(len([r for r in reasons if "crates/pin_a" in r]), 1, reasons)
+        of_b = [r for r in reasons if "crates/pin_b" in r]
+        self.assertEqual(len(of_b), 1, reasons)
+        self.assertTrue(of_b[0].endswith(f" (newly routed since {prev[:12]})"), reasons)
+        self.assertEqual(len(reasons), 2, reasons)
+
+    def test_since_shows_the_manifest_as_the_follow_up_left_it(self):
+        """A follow-up that moves a file away from a module and edits that module's manifest shows the new manifest.
+
+        Why: the file still leads to the module that claimed it before, through the older mapping, and that listing
+        came first and kept its text. The reviewer of the manifest edit then read the manifest without the edit. Spec:
+        a follow-up edits a file `crates/ntfy` claims, drops the claim and adds an `implements` entry. The module's
+        CONTRACT is listed from the head mapping with the new manifest. Its reasons are the manifest edit and "owner",
+        once: the manifest edit alone makes the module an owner at head, so "(base mapping)" would be untrue.
+        """
+        repo = GitRepo(self)
+        files = base_files()
+        repo.write(files)
+        base = repo.commit("base")
+        repo.write({"crates/proto/src/lib.rs": "pub struct Frame(u8);\n"})
+        prev = repo.commit("unrelated edit")
+        repo.write({
+            "crates/helm/src/ntfy.rs": "// ntfy v2\n",
+            "crates/ntfy/CONTRACT.md": spec("Ntfy", None, 'summary = "Alerts."\nimplements = ["alerts", "sessions"]'),
+        })
+        head = repo.commit("move the file, edit the manifest")
+        since = ("--json", "--diff", f"{base}..{head}", "--since", prev)
+        code, out, err = repo.cli("--summaries", *since)
+        self.assertEqual(code, 0, err)
+        shown = {e["path"]: e for e in json.loads(out)["entries"]}["crates/ntfy/CONTRACT.md"]
+        self.assertEqual(shown["mapping"], "head")
+        self.assertIn("implements: alerts, sessions\n", shown["summary_text"])
+        code, out, err = repo.cli(*since)
+        self.assertEqual(code, 0, err)
+        contract = {e["path"]: e for e in json.loads(out)["entries"]}["crates/ntfy/CONTRACT.md"]
+        reasons = [contract["reason"], *contract["also_reasons"]]
+        self.assertEqual(
+            reasons, [f"manifest edited since {prev[:12]}", f"owner (newly routed since {prev[:12]})"]
+        )
+
+    def test_since_marks_a_reason_only_the_older_mapping_gives(self):
+        """A dependency that a follow-up drops stays among the reasons, marked as coming from the older mapping.
+
+        Why: the edit that drops it must still be checked against the module it no longer names, and the reader has to
+        be able to tell that the reason is gone. The mark is easy to lose here, because the dropped dependency listed
+        the file first and something else then asks for more of it. Spec: a follow-up edits code of `crates/helm`,
+        drops its dependency on `crates/proto`, and edits proto's manifest. Proto's CONTRACT is listed from the head
+        mapping with its summary, and "dependency of crates/helm" is there once, marked `(base mapping)`.
+        """
+        repo = GitRepo(self)
+        files = base_files()
+        repo.write(files)
+        base = repo.commit("base")
+        repo.write({"website/docs/sessions.mdx": "# Sessions, edited\n"})
+        prev = repo.commit("unrelated edit")
+        repo.write({
+            "crates/helm/src/lib.rs": "// helm v2\n",
+            "crates/helm/CONTRACT.md": files["crates/helm/CONTRACT.md"].replace('depends = ["crates/proto"]\n', ""),
+            "crates/proto/CONTRACT.md": files["crates/proto/CONTRACT.md"].replace("Wire.", "The wire."),
+        })
+        head = repo.commit("drop the dependency, edit both modules")
+        code, out, err = repo.cli("--json", "--diff", f"{base}..{head}", "--since", prev)
+        self.assertEqual(code, 0, err)
+        contract = {e["path"]: e for e in json.loads(out)["entries"]}["crates/proto/CONTRACT.md"]
+        self.assertEqual((contract["mapping"], contract["tier"]), ("head", "summary"))
+        of_helm = [r for r in (contract["reason"], *contract["also_reasons"]) if "dependency of crates/helm" in r]
+        self.assertEqual(of_helm, [f"dependency of crates/helm (base mapping) (newly routed since {prev[:12]})"])
+
+    def test_widening_pins_keeps_the_text_of_a_rule_missing_at_head(self):
+        """Two pinned listings of a part merge to the rules of both, also when one of those rules is gone at head.
+
+        Why: this is the one place both kinds of diff listing merge pins, and a part's text at head cannot supply a
+        deleted rule. The command line does not lead here today (deleting a rule changes the part, which is then
+        listed with its summary), so only this test covers it. Spec: the merged entry pins both rules, shows the rule
+        head has with head's text and the deleted one with the text of the entry that pins it, whichever of the two
+        entries is kept, and counts both in its first line.
+        """
+        files = self._pinning_files()
+        old = mapping_of(files)
+        files["CONTRACT/sessions.md"] = spec(
+            "Sessions", {"R-1SE55": "Sessions survive everything.", "R-3SE55": "Sessions have names."}
+        )
+        head_spec = mapping_of(files).specs["CONTRACT/sessions.md"]
+        first = entry(sf.resolve(old, ["crates/pin_a/src/lib.rs"]), "CONTRACT/sessions.md")
+        gone = entry(sf.resolve(old, ["crates/pin_b/src/lib.rs"]), "CONTRACT/sessions.md")
+        for kept, other in ((first, gone), (gone, first)):
+            with self.subTest(kept=kept.pinned_rules):
+                merged = sf.widen_index(kept, other, head_spec)
+                self.assertEqual(set(merged.pinned_rules), {"R-1SE55", "R-2SE55"})
+                lines = merged.index_text.splitlines()
+                self.assertIn("(pinned: 2 of ", lines[0])
+                self.assertIn("- R-1SE55: Sessions survive everything.", lines)
+                self.assertIn("- R-2SE55: Sessions expire after idle timeout.", lines)
+                self.assertNotIn("R-3SE55", merged.index_text)
+                self.assertEqual(merged.index_bytes, len(merged.index_text.encode()))
 
 
 if __name__ == "__main__":
