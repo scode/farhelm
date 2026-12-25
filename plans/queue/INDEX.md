@@ -7,7 +7,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [held] `accept-six-edge-cases.md` — Record four accepted edge cases in the rules, with no change in behavior.
 - [landing 76f5f4] `bulk-actions-cover-what-you-see.md` — Make actions on several sessions cover every session you confirmed, and say so when one is skipped or refused. (after `always-ask-before-hidden-loss.md`)
 - [in-flight 1cc9dd] `replaced-key-keeps-sandboxes.md` — Keep track of every cloud sandbox through API key changes and failed checks, and correct advice that can't work. (after `deletes-spare-what-you-use.md`, `sandbox-setup-recovers.md`)
-- [pending] `launch-answers-tell-the-truth.md` — Make a launch use the model and template chosen last, and say truthfully when it fails, is dropped or may still start. (after `menus-act-on-what-you-chose.md`)
+- [in-flight aefcb4] `launch-answers-tell-the-truth.md` — Make a launch use the model and template chosen last, and say truthfully when it fails, is dropped or may still start. (after `menus-act-on-what-you-chose.md`)
 - [complete] `tab-closes-ask-and-report.md` — Keep terminal tabs usable beside the recovery card, ask once before closing one, and always show why a close failed. (after `always-ask-before-hidden-loss.md`)
 - [complete] `templates-apply-what-they-show.md` — Make templates apply and launch what they show, warn when a set of them raises permissions, and let a stopped rename be finished.
 - [complete] `direct-composer-keys.md` — Keep pasted text editable, make copying only copy in an agent's message box, and bring back lost hover help. (after `folders-stay-with-their-machine.md`)
