@@ -137,7 +137,7 @@ checkouts, sessions-delete and checkouts-trash parts; the rules here add the sup
 - R-YAZMV: The preparation shim may consume a complete spare only when the spec's private `keep_spare` field is true;
   the field defaults to false and is omitted when false.
 - R-E3XBD: A usable spare claim prints `Farhelm: updating a checkout prepared earlier from GitHub.` and fetches with
-  `--prune --prune-tags`, following the remote HEAD.
+  `--force --prune --prune-tags`, following the remote HEAD.
 - R-8DTSD: A take is refused unless the tracking branch survived pruning, matches the remote HEAD and is a descendant of
   the spare's HEAD.
 - R-GEQ3K: Git below 2.17, or version output Farhelm does not recognize, uses the ordinary clone; 2.17 is the take's
@@ -364,10 +364,14 @@ enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_private_fl
 ### R-E3XBD: Updating a claimed spare
 
 Beyond R-EPYQH: the fetch is
-`git -c gc.auto=0 -c maintenance.auto=false -c remote.<remote>.followRemoteHEAD=always fetch --prune --prune-tags <remote>`.
+`git -c gc.auto=0 -c maintenance.auto=false -c remote.<remote>.followRemoteHEAD=always fetch --force --prune --prune-tags <remote>`.
 The remote HEAD key is passed on every take-capable Git.
 
-enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_updates_refs_filters_and_hooks_in_final_folder
+Why `--force`: without it Git 2.20 and later refuses to move an existing tag and the fetch fails, while an ordinary
+clone gets the tag where upstream has it now.
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_updates_refs_filters_and_hooks_in_final_folder,
+test:crates/farhelm-supervisor/src/launch.rs::spare_take_unchanged_avoids_cache_and_preserves_identity
 
 ### R-8DTSD: When an upstream change refuses a take
 

@@ -97,6 +97,11 @@ pub(super) fn take_with_rename(
             "-c",
             &format!("remote.{remote}.followRemoteHEAD=always"),
             "fetch",
+            // An ordinary clone gets a tag where upstream has it now. Without
+            // this, Git fails the fetch when upstream moved a tag since the
+            // spare was built (R-E3XBD), and a failed fetch ends the launch
+            // (R-9ZF76).
+            "--force",
             "--prune",
             "--prune-tags",
             &remote,
