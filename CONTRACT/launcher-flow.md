@@ -87,17 +87,18 @@ launcher-composer part, launch templates and quick launch in the templates-quick
 **While a launch is pending**
 
 - R-S5F31: A submitted launch hides the launcher while pending; the user can work elsewhere, but that launcher stays
-  busy and takes no second launch.
+  busy, and neither it nor a waiting form opened meanwhile (R-G2CDR) sends a second launch.
 - R-0762X: Launches and host-registry changes exclude each other; Suspend and Resume are not host-registry changes.
 - R-ETMN8: The window disables and refuses Suspend, Resume and Stop and suspend on a host its pending launcher
   submission targets or is waking. Plain Replace and Restart do not block them.
-- R-X9EF2: Launches on other hosts and host changes elsewhere proceed during a pending launch; same-host launches follow
-  availability and the lifecycle lock.
+- R-X9EF2: Launches on other hosts that the launcher does not send (an agent's, a plain Replace or Restart), and host
+  changes elsewhere, proceed during a pending launch; same-host launches follow availability and the lifecycle lock.
 - R-04C7G: Required confirmations remain modal until the launch is submitted.
 - R-1ZYR9: A failed launch or follow-up question restores the same launcher and draft if the user has not moved on;
   otherwise a notice offers it.
-- R-G2CDR: While a notice offering a failed or questioned launch is unopened, New and Clone stay available and bring
-  back that waiting launcher with its draft and error instead of a fresh one.
+- R-G2CDR: A failed or questioned launch waiting for the user comes back, with its draft and error, through its notice
+  or, whenever that action is available, through the same action on the same session (New, Clone, Replace with, Restart
+  with); any other action opens a fresh form and keeps the waiting one.
 - R-80E9X: Switching to a session on another host does not change a submitted launch's destination.
 - R-AVZ5E: The acted-on session's progress, actions, terminal attachment and row outcome settle as soon as the reply
   arrives.
@@ -399,11 +400,13 @@ test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::new_beside_an_open_envi
 
 This includes Restart with and Replace with. While the request is pending the user can switch sessions, type in their
 terminals and act on other sessions. The same launcher cannot accept a second launch or be replaced with another draft.
+Nor can a waiting form opened meanwhile launch (R-G2CDR).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::launching_sends_one_create_and_hides_the_launcher,
 test:crates/gui/farhelm-gui/src/launcher/pending_tests.rs::the_window_keeps_working_while_a_create_is_out,
-test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::new_waits_for_a_pending_launch_and_then_brings_back_its_refusal
+test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::new_waits_for_a_pending_launch_and_then_brings_back_its_refusal,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_waiting_form_cannot_launch_over_a_busy_one
 
 ### R-0762X: Launches and host-registry changes exclude each other
 
@@ -427,6 +430,8 @@ test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_launch_elsewhere_d
 
 ### R-X9EF2: Other hosts proceed
 
+The launcher itself sends one launch at a time, whatever the host (R-S5F31).
+
 enforced_by: test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_launch_elsewhere_does_not_hold_suspend,
 review
 
@@ -445,18 +450,32 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_refused_launch_brings_the_launcher_back_with_the_helms_words,
 test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_refusal_the_user_moved_on_from_waits_behind_a_notice
 
-### R-G2CDR: An unopened launch notice comes back through New and Clone
+### R-G2CDR: An unopened launch notice comes back
 
-A failed or questioned launch the user moved on from waits behind a notice (R-1ZYR9). While the notice is unopened, New
-and Clone are not refused: each brings back the waiting launcher with its draft and error instead of opening a fresh
-draft. A launcher a template prepared out of sight also waits behind the notice (R-680DB), and the Cmd+J list does not
-open while the launcher slot holds such an unseen launcher (R-BSNBS).
+A failed or questioned launch the user moved on from waits behind a notice (R-1ZYR9). A waiting form does not make any
+of the four actions unavailable: the same action on the same session brings it back; anything else opens a fresh form,
+and every waiting form is kept until it is opened or the connection to the helm resets. While another launch is busy
+(R-S5F31) or a host change is in flight (R-0762X), the four actions are unavailable and only the notice brings a form
+back, which cannot launch until that ends. A notice opens the newest form behind it, and dismissing it keeps the forms.
+A launcher a template prepared out of sight also waits behind the notice, as a New form (R-680DB). R-BSNBS says when the
+Cmd+J list stays closed.
 
-Why: a fresh draft would replace the waiting launch before the user has seen its error.
+Why: a fresh draft for the same session and action would hide the error the user has not seen, and another session's
+form could replace the wrong session.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::new_waits_for_a_pending_launch_and_then_brings_back_its_refusal,
 test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::clone_brings_back_a_refused_launch_waiting_behind_its_notice,
+test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::a_waiting_new_form_comes_back_only_through_new,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_never_opens_another_sessions_waiting_form,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::two_refused_forms_can_both_be_reached,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::open_launcher_takes_the_newest_waiting_form_first,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::two_kinds_of_launch_notice_each_open_their_own_form,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_dismissed_replace_with_form_stays_and_blocks_nothing,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_waiting_form_cannot_launch_over_a_busy_one,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_waiting_forms_yolo_answer_does_not_launch_over_a_busy_one,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_reset_drops_every_waiting_form,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_waiting_restart_with_comes_back_only_through_restart_with,
 review
 
 ### R-80E9X: The destination is captured at submission

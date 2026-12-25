@@ -111,7 +111,7 @@ pub(in crate::launcher) fn start(
     let source = match &draft.mode {
         Mode::ReplaceWith { source } => Some(source.clone()),
         Mode::RestartWith(restart) => Some(restart.source.clone()),
-        Mode::New | Mode::Clone => None,
+        Mode::New | Mode::Clone { .. } => None,
     };
     hold(
         Some(Held {

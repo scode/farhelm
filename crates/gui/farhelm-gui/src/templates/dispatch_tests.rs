@@ -1186,7 +1186,7 @@ fn unavailable_templates_refuse_a_press_on_the_page(cx: &mut TestAppContext) {
     );
 }
 
-/// R-Y78T9: "A hidden quick-launch launcher consumes the chord without applying it". A refused quick launch the
+/// On the page a template press does nothing while a New form waits for the user (R-QC80N). A refused quick launch the
 /// user moved on from waits behind its notice; a press then must neither start another launch nor drop that one.
 /// Specified: `go` launched by the chord, a key pressed, then the helm's refusal: nothing opens and the notice offers
 /// the launcher; another chord sends nothing and opens nothing, and the notice stays.
@@ -2075,7 +2075,7 @@ fn a_held_named_quick_launch_shows_its_pill(
         cx.update(|_, cx| notices::posted(cx).contains(&Notice::LaunchNotStarted)),
         "the notice offers the launcher"
     );
-    test_support::click(cx, "notice-open-launcher");
+    test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
     assert!(any_open(cx), "Open launcher brought it back");
     assert_eq!(
         refusal(cx).as_deref(),

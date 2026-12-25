@@ -759,7 +759,7 @@ fn clone_seeds_an_agent_launch_verbatim() {
     stored.permission_flags = Some(vec!["--a".into(), "b c".into()]);
     stored.wrapper_prefix = Some(vec!["nice".into(), "-n".into(), "5".into()]);
     let draft = LaunchDraft::clone_of(&session(agent_launch(stored, true)), Some(4));
-    assert_eq!(draft.mode, Mode::Clone);
+    assert!(matches!(draft.mode, Mode::Clone { .. }));
     assert_eq!(draft.tab, Tab::Agent);
     assert_eq!(draft.host, Some(4));
     assert_eq!(draft.agent.harness, Some(LaunchHarness::Codex));

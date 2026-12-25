@@ -85,7 +85,7 @@ const SEARCH_LABEL: &str = "Choose an agent, host, folder, model or session name
 pub(super) const fn command_title(mode: &Mode) -> &'static str {
     match mode {
         Mode::New => "New session",
-        Mode::Clone => "Clone session",
+        Mode::Clone { .. } => "Clone session",
         Mode::ReplaceWith { .. } => "Replace session",
         Mode::RestartWith(_) => "Restart session",
     }
@@ -832,7 +832,7 @@ impl Launcher {
             )
             .into_any_element();
         let guidance = match &self.draft.mode {
-            Mode::New | Mode::Clone => empty.then(|| self.command_hints(palette, cx)),
+            Mode::New | Mode::Clone { .. } => empty.then(|| self.command_hints(palette, cx)),
             Mode::ReplaceWith { .. } => Some(command_summary(
                 "Start a new session, then delete the current one",
                 palette,

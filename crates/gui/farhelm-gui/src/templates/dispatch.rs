@@ -15,9 +15,9 @@
 //!   to its draft and leaves Launch to the user. On the page it launches or opens New. Under any other layer that takes
 //!   the keyboard, a dialog or a menu with focus, it does nothing (R-SNQ66: "visible dialogs other than the launcher
 //!   keep the keyboard"); a list that never takes focus, as the launcher's Host and Folder lists, does not stop it,
-//!   which is the old app's rule too (its shortcuts yielded only to a modal dialog). And while the launcher is busy (a
-//!   quick launch being prepared, a launch pending, a refused launch waiting behind its notice, a host change in
-//!   flight) it is taken and changes nothing.
+//!   which is the old app's rule too (its shortcuts yielded only to a modal dialog). And on the page, while the
+//!   launcher is busy (a quick launch being prepared, a launch pending, a New form waiting for the user, a host change
+//!   in flight), it is taken and changes nothing.
 //! - **Resolving.** Each reference becomes the template the store holds under that name now. On the page, a ⚡ or number
 //!   key with nothing usable bound opens Templates with its hint, and a name the store no longer has opens New with a
 //!   refusal saying so; in the launcher both are refusals shown there, and nothing opens. While the helm reports its
@@ -301,9 +301,8 @@ fn apply_in_launcher(
 /// not apply says why in [`apply::apply`]'s words alone, changing nothing.
 ///
 /// Like [`dispatch`] it does nothing while a dialog or menu holds the keyboard or the launcher is busy (a launch
-/// pending, a quick launch being prepared, a refused launch waiting behind its notice, a host change in flight), as the
-/// switcher's New row does then; so the switcher closes itself first and calls this from the handler of the user's
-/// pick.
+/// pending, a quick launch being prepared, a New form waiting for the user, a host change in flight); so the switcher
+/// closes itself first and calls this from the handler of the user's pick.
 pub fn pick_from_switcher(name: &str, window: &mut Window, cx: &mut App) {
     if !on_page(window, cx) {
         return;
@@ -318,8 +317,8 @@ pub fn pick_from_switcher(name: &str, window: &mut Window, cx: &mut App) {
             return;
         }
     };
-    // `on_page` above is all that keeps a pick off a refused launch waiting behind its notice: `open_with` would bring
-    // that one back instead of opening this draft.
+    // `on_page` above is all that keeps a pick off a New form waiting for the user: `open_with` would bring that one
+    // back instead of opening this draft.
     if !entry::open_with(draft, None, window, cx) {
         return;
     }

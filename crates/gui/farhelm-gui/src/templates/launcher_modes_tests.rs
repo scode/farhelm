@@ -169,7 +169,10 @@ fn a_number_key_applies_to_clones_draft(cx: &mut TestAppContext) {
     number_key(cx, 1);
     assert!(launches(&mut helm, cx).is_empty(), "nothing was launched");
     assert_eq!(name_value(cx), "applied by shortcut");
-    assert!(matches!(draft(cx).mode, Mode::Clone), "still Clone's draft");
+    assert!(
+        matches!(draft(cx).mode, Mode::Clone { .. }),
+        "still Clone's draft"
+    );
     assert!(any_open(cx), "Launch is left to the user");
     assert!(search_focused(cx), "focus stays in the search box");
     assert_eq!(search_text(cx), "q", "and so does the query");

@@ -16,11 +16,11 @@
 //! page's one operation token was held, and the spec keeps a pending launch among what disables it (R-S5F31; R-VM3S6:
 //! "Cmd+N ... unless a modal is open or New is disabled"). It is refused too while one of this window's host-registry
 //! changes is in flight (R-0762X: "Launches and host-registry changes exclude each other";
-//! `crate::hosts::host_change_in_flight` says which work counts), as the old token's host changes disabled it. A
-//! refused launch waiting behind its notice is different: New brings that launcher back, with its draft and refusal,
-//! rather than starting a fresh one, as the old app did (its New revealed a returned launcher). R-G2CDR leaves open
-//! whether that notice keeps New refused until it is opened; bringing the draft back answers it without refusing
-//! anything.
+//! `crate::hosts::host_change_in_flight` says which work counts), as the old token's host changes disabled it. A form
+//! waiting for the user after its launch was refused is different, and refuses nothing. The same action on the same
+//! session brings it back, with its draft and refusal, because a fresh form would hide an error the user has not seen.
+//! Any other action opens a fresh form and leaves the waiting one where it is (R-G2CDR). It used to bring back whatever
+//! waited, so "Replace with…" on one session could open another session's form and delete that other session.
 //!
 //! New's prefill takes the open session's host and folder, else the helm's own host with `~` standing in until that
 //! host's launch history names its folder; the host picker re-seeds an untouched folder from the same per-host default
@@ -51,7 +51,9 @@ use farhelm_proto::{
 use gpui::{App, Entity, Window};
 
 use super::custom_registration::CustomRegistration;
-use super::draft::{FolderDefault, Install, LaunchDraft, harness_label, remembered_permission};
+use super::draft::{
+    FolderDefault, Install, LaunchDraft, Mode, harness_label, remembered_permission,
+};
 use super::launch;
 use super::view::yolo_question::{self, GuardedAction, replace_owner};
 use super::view::{Launcher, Note, Shown, open, open_noted};
@@ -80,29 +82,28 @@ pub fn new_available(cx: &mut App) -> bool {
     !launch::busy(cx) && !crate::hosts::host_change_in_flight(cx)
 }
 
-/// Whether a quick launch may start now: as [`new_available`], and not while a refused launch waits behind its notice
-/// either. That launcher is hidden, and R-Y78T9 has a hidden launcher take a quick launch's chord without applying it
-/// ("A hidden quick-launch launcher consumes the chord without applying it"); the old app's shortcuts did nothing while
-/// its returned launcher stayed mounted behind the notice. New differs because it can bring that launcher back, which a
-/// shortcut that starts a launch unseen cannot.
+/// Whether a quick launch may start now: as [`new_available`], and not while a New form waits for the user either
+/// (R-QC80N, R-BSNBS). The old app's shortcuts did nothing while its returned launcher stayed mounted behind the
+/// notice. New differs because it can bring that form back, which a shortcut that starts a launch unseen cannot. A
+/// waiting Clone, Replace with or Restart with form does not count.
 pub fn quick_launch_available(cx: &mut App) -> bool {
-    !launch::holding(cx) && !crate::hosts::host_change_in_flight(cx)
+    !launch::blocks_quick_launch(cx) && !crate::hosts::host_change_in_flight(cx)
 }
 
-/// Open New in `window` with New's prefill and, beside an open environment session, that environment's recipe and
-/// place (see the module docs), or bring back a refused launch waiting behind its notice. Call it from the handler of
-/// the user's action. Refused, returning `false`, while New is unavailable ([`new_available`]), while a dialog or menu
-/// is open (a trigger inside one closes it first, as the quick switcher's row does), or with no UI session. While a
-/// host change is in flight, the notice's Open launcher still brings a waiting launcher back (its Launch is refused
-/// meanwhile, so that changes nothing), and New does not.
+/// Open New in `window` with New's prefill and, beside an open environment session, that environment's recipe and place
+/// (see the module docs), or bring back a New form waiting for the user. Call it from the handler of the user's action.
+/// Refused, returning `false`, while New is unavailable ([`new_available`]), while a dialog or menu is open (a trigger
+/// inside one closes it first, as the quick switcher's row does), or with no UI session. While a host change is in
+/// flight or a launch the launcher sent is pending, a notice's Open launcher still brings a waiting form back (its
+/// Launch is refused meanwhile, so that changes nothing), and New does not.
 pub fn open_new(window: &mut Window, cx: &mut App) -> bool {
     new_beside_open_session(cx).is_some_and(|draft| open_with(draft, None, window, cx))
 }
 
 /// [`open_new`] with the session name set to `name`, as the quick switcher's "New session named X" row opens it
 /// (R-NS099: "Picking "New session named X" opens New with that name, the default launch target and directory, and
-/// remembered permission defaults"). The name is a hand edit, as if typed into the Name field. A refused launch waiting
-/// behind its notice comes back as it was, keeping its own name, as the old switcher's row brought it back.
+/// remembered permission defaults"). The name is a hand edit, as if typed into the Name field. A New form waiting for
+/// the user comes back as it was, keeping its own name, as the old switcher's row brought it back.
 pub fn open_new_named(name: &str, window: &mut Window, cx: &mut App) -> bool {
     new_beside_open_session(cx).is_some_and(|mut draft| {
         draft.edit_name(name.to_owned());
@@ -129,8 +130,8 @@ fn new_beside_open_session(cx: &App) -> Option<LaunchDraft> {
 /// opening New takes ([`open_new`], [`open_new_named`], and a quick launch that did not start directly, which opens it
 /// with its templates applied and a banner or a refusal). Call it from the handler of the user's action. Refused,
 /// returning `false`, as [`open_new`] is: while New is unavailable ([`new_available`]), while a dialog or menu is
-/// open, or with no UI session; and a refused launch waiting behind its notice comes back instead, as it was, so a
-/// launch the user has not seen the end of is never replaced by a fresh draft.
+/// open, or with no UI session; and a New form waiting for the user comes back instead, as it was, so a launch the
+/// user has not seen the end of is never hidden by a fresh draft.
 pub fn open_with(
     draft: LaunchDraft,
     note: Option<Note>,
@@ -140,7 +141,7 @@ pub fn open_with(
     if layers::focus_layer_open(window, cx) || !new_available(cx) {
         return false;
     }
-    if launch::open_waiting(window, cx) {
+    if launch::open_returned(|mode| *mode == Mode::New, window, cx) {
         return true;
     }
     let mark = Mark::take(cx);
@@ -174,8 +175,7 @@ pub(crate) fn open_launcher(window: &Window, cx: &App) -> Option<Entity<Launcher
 /// while the open environment seeds a fresh recipe only when the user opens New. See
 /// `CONTRACT/templates-quick-launch.md`, and `crate::templates::dispatch` for applying the template and dispatching.
 /// Read from the store alone, so it is ready at once. `None` without a UI session. Unlike [`open_new`] it never brings
-/// back a refused launch waiting behind its notice and checks nothing about whether New may open; the caller decides
-/// that.
+/// back a waiting form and checks nothing about whether New may open; the caller decides that.
 pub fn new_prefill(cx: &App) -> Option<LaunchDraft> {
     let store = session::current_store(cx)?;
     Some(new_draft(
@@ -207,9 +207,9 @@ pub fn new_prefill(cx: &App) -> Option<LaunchDraft> {
 /// stays the session's then, as R-4M5QD has it ("other clones keep the directory"); like any prefilled
 /// folder it is untouched, so picking another host re-seeds it as in New.
 ///
-/// A refused launch waiting behind its notice comes back instead, with its draft and refusal, as New brings it back:
-/// that refusal arrived after the user had moved on, so they have not seen it yet, and replacing its draft would lose
-/// it unseen. Clone of the session works again once that launcher is closed, or once its launch has had its reply.
+/// A Clone of this same session that waits for the user comes back instead, with its draft and refusal (R-G2CDR): the
+/// refusal arrived after the user had moved on, so they have not seen it yet. Any other waiting form is left where it
+/// is, and this opens beside it.
 ///
 /// A session in a managed checkout is cloned onto a new managed checkout of its repository, named `<title>-clone`;
 /// choosing Folder brings back its folder and title ([`LaunchDraft::clone_of`]).
@@ -217,7 +217,11 @@ pub fn open_clone(session: &str, window: &mut Window, cx: &mut App) -> bool {
     if layers::focus_layer_open(window, cx) || !new_available(cx) {
         return false;
     }
-    if launch::open_waiting(window, cx) {
+    if launch::open_returned(
+        |mode| matches!(mode, Mode::Clone { source } if source == session),
+        window,
+        cx,
+    ) {
         return true;
     }
     let Some(store) = session::current_store(cx) else {
@@ -255,8 +259,9 @@ pub fn open_clone(session: &str, window: &mut Window, cx: &mut App) -> bool {
 /// session's host, folder (its existing directory, even for a managed checkout), title and stored launch, whose launch
 /// creates the new session and then deletes the source, with plain Replace's contract (R-FZD2N). Call
 /// it from the handler of the user's action (the row menu's or the session header's "Replace with…"). Refused, returning
-/// `false`, exactly as [`open_clone`] is, and it likewise brings back a refused launch waiting behind its notice
-/// instead.
+/// `false`, exactly as [`open_clone`] is, and it likewise brings back this session's own Replace with form if one waits
+/// for the user. It never brings back another's: this form's Launch deletes the session it was opened for, so opening
+/// the wrong one costs the user the wrong session.
 ///
 /// The host is the source's own row, held: the helm refuses a Replace with on another host, Clone being the way to move
 /// hosts, so there is no fallback and no note. The folder is held the same way: Replace with replaces what runs in the
@@ -269,7 +274,11 @@ pub fn open_replace_with(session: &str, window: &mut Window, cx: &mut App) -> bo
     if layers::focus_layer_open(window, cx) || !new_available(cx) {
         return false;
     }
-    if launch::open_waiting(window, cx) {
+    if launch::open_returned(
+        |mode| matches!(mode, Mode::ReplaceWith { source } if source == session),
+        window,
+        cx,
+    ) {
         return true;
     }
     let Some(store) = session::current_store(cx) else {
@@ -292,8 +301,8 @@ pub fn open_replace_with(session: &str, window: &mut Window, cx: &mut App) -> bo
 /// current settings with its launch kind, agent type, host, folder, name and initial prompt held, whose main action
 /// restarts the session with the edited settings, resuming its own or a named conversation (R-XF9CS).
 /// Call it from the handler of the user's action (the session header's Restart menu). Refused, returning `false`, as
-/// [`open_clone`] is, and also while [`restart_with_unavailable`] names a reason; like New, it brings back a refused
-/// launch waiting behind its notice instead.
+/// [`open_clone`] is, and also while [`restart_with_unavailable`] names a reason; it brings back this session's own
+/// Restart with form if one waits for the user.
 ///
 /// Its main action reads "Stop and restart" while the session's agent reads working, and a press is then the consent to
 /// stop it; the session's row and header show the request while it waits, as for a plain Restart, and a success opens
@@ -302,7 +311,11 @@ pub fn open_restart_with(session: &str, window: &mut Window, cx: &mut App) -> bo
     if layers::focus_layer_open(window, cx) || !new_available(cx) {
         return false;
     }
-    if launch::open_waiting(window, cx) {
+    if launch::open_returned(
+        |mode| matches!(mode, Mode::RestartWith(restart) if restart.source == session),
+        window,
+        cx,
+    ) {
         return true;
     }
     let Some(store) = session::current_store(cx) else {

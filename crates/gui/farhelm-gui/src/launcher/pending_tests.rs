@@ -171,10 +171,10 @@ fn a_yolo_question_the_user_moved_on_from_waits_and_its_answer_resends_the_draft
         "nothing opened over what the user went on to"
     );
     assert_eq!(
-        name_of(cx, "notice-open-launcher").as_deref(),
+        name_of(cx, "notice-open-launcher-LaunchNotStarted").as_deref(),
         Some("Open launcher")
     );
-    test_support::click(cx, "notice-open-launcher");
+    test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
     assert_eq!(
         name_of(cx, "prompt-confirm").as_deref(),
         Some("Start YOLO session anyway"),
@@ -313,7 +313,7 @@ fn a_refused_launch_leaves_the_keyboard_in_rename(cx: &mut TestAppContext) {
     assert!(rename_focused(cx), "the refusal leaves focus in Rename");
     assert!(!launcher_drawn(cx));
     test_support::click(cx, "rename-cancel");
-    test_support::click(cx, "notice-open-launcher");
+    test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
     assert_eq!(
         shown_refusal(cx).as_deref(),
         Some("Not launched. Rename overlap refused")

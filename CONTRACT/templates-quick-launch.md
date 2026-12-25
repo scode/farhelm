@@ -227,12 +227,15 @@ test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::the_incomplete_bann
 
 This applies while the session launcher is the only visible dialog. A refusal changes nothing from that press and does
 not discard a later press. A missing mark or failed read shows its refusal where `tl:` does, without opening Templates.
-During a launch or while saving a template, the chord is consumed without changing the draft. A hidden quick-launch
-launcher consumes the chord without applying it.
+While saving a template, the chord is consumed without changing the draft. On the page it is consumed without changing
+any draft while a launch the launcher sent is pending, a quick launch is prepared out of sight, a New form waits for the
+user or a host change is in flight (R-QC80N). A waiting form opened from its notice meanwhile (R-G2CDR) still takes it.
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::presses_apply_to_the_open_launcher_in_order,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_missing_mark_or_failed_read_refuses_in_the_launcher,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_press_waits_while_a_refused_launch_waits_behind_its_notice,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_press_after_a_shortcut_refusal_shows_its_own_reason,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::the_template_chord_changes_a_waiting_form_while_a_launch_is_out,
 review
 
 ### R-ESBSE: Focus when a shortcut applies a template
@@ -418,8 +421,9 @@ Sequences compose templates without changing the single-chord shortcuts. Text fi
 their normal Cut or text-direction key. In the launcher's own text fields the prefix starts a sequence only when no text
 is selected; with a selection it keeps that normal Cut or text-direction key. A focused terminal counts as the terminal,
 not as a text field, and accepts the prefix; a directly integrated agent's prompt editor is a text field and keeps its
-key. The prefix arms nothing while a dialog other than the launcher holds the keyboard or the launcher is busy with a
-launch or a host change (R-66PF9), or while Save as template's panel is open (R-B589R).
+key. The prefix arms nothing while a dialog other than the launcher holds the keyboard, on the page while a quick launch
+is being prepared, a launch the launcher sent or a host change is under way, or a New form waits for the user (R-66PF9),
+or while Save as template's panel is open (R-B589R).
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::a_text_field_keeps_the_prefix,
 test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::the_prefix_from_a_terminal_arms_a_sequence_that_takes_every_key

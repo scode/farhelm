@@ -67,10 +67,6 @@ consequences.
   (`direct_agent/view.rs:1972`) drops an arrow pick when Ctrl+C saves the draft, so the agent's `/clear` recalled with
   Up runs Farhelm's and discards queued prompts (`R-F8PMQ` may accept it).
 
-- [`replace-with-opens-other-sessions-launch.md`](replace-with-opens-other-sessions-launch.md) — open_replace_with and
-  open_restart_with (launcher/entry.rs:271, 304) bring back any waiting launch before looking at the chosen session, so
-  Replace with on B can open A's dialog, unnamed, and delete A (R-VXX1F; R-G2CDR covers only New and Clone).
-
 - [`screen-reader-press-hits-control-on-top.md`](screen-reader-press-hits-control-on-top.md) — A screen reader's press
   is replayed as a click at the control's center, so for a covered or scrolled-away control it can allow an agent's
   request or delete a trashed folder (`vendor/gpui/src/window.rs:8329`; overlaps calculated).
@@ -394,8 +390,8 @@ consequences.
   installation, so a launch after the host is adopted onto another machine is not refused (R-N5PTQ, R-YX48Z).
 
 - [`dismissed-launch-notice-blocks-quick-launch.md`](dismissed-launch-notice-blocks-quick-launch.md) — The launch
-  notice's Dismiss (main_view.rs:634) withdraws only the banner; the launcher stays held, so quick-launch chords and
-  Cmd+J do nothing without a word until New or a similar action brings the old launch back.
+  notice's Dismiss (main_view.rs) withdraws only the banner; a failed New form stays held, so quick-launch chords and
+  Cmd+J do nothing without a word until New brings it back.
 
 - [`waiting-template-dropped-by-launch.md`](waiting-template-dropped-by-launch.md) — A template picked while the model
   catalog loads only waits in a queue (launcher/view.rs:1172) that nothing shows and Launch clears, so the session

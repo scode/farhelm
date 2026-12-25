@@ -1851,3 +1851,53 @@ fn a_direct_agents_clone_and_replace_with_warn_right_under_the_agent_choice(
         );
     }
 }
+
+/// Restart with keeps the session and Replace with deletes it, so one's waiting form must not answer for the other even
+/// on the same session (R-G2CDR). Nor may the second launch take the first form's refusal away: both requests run on
+/// the same session, and the app's record of a session's requests keeps one failure. Specified: with a's refused
+/// Restart with waiting, Replace with of a opens a Replace with form with no refusal; with that one refused as well,
+/// each action brings back its own form with its own refusal, Restart with's with its edit.
+#[gpui::test]
+fn a_waiting_restart_with_comes_back_only_through_restart_with(cx: &mut TestAppContext) {
+    let (mut helm, cx) = ready_to_restart(cx);
+    let restart = pressed(&mut helm, cx);
+    keys(cx, "x");
+    helm.reply(restart.id, 409, Some(json!("a was refused")));
+    settle(cx);
+    assert!(!any_open(cx), "the premise: the refused form waits");
+
+    assert!(cx.update(|window, cx| super::entry::open_replace_with("a", window, cx)));
+    settle(cx);
+    let replacing = Mode::ReplaceWith { source: "a".into() };
+    assert_eq!(draft(cx).mode, replacing);
+    assert_eq!(shown_refusal(cx), None);
+    // The fake helm takes replies in order, so the form's own reads are answered before the Replace goes out.
+    assert!(restarts(&mut helm, cx).is_empty());
+    test_support::click(cx, "launcher-launch");
+    let sent = helm.commands();
+    let replace = sent
+        .iter()
+        .find(|command| command.path == "/api/sessions/a/replace")
+        .expect("the Replace was sent");
+    keys(cx, "x");
+    helm.reply(replace.id, 409, Some(json!("the replace was refused")));
+    settle(cx);
+    assert!(!any_open(cx), "the premise: both forms wait");
+
+    assert!(restart_with(cx, "a"));
+    let returned = draft(cx);
+    assert!(matches!(returned.mode, Mode::RestartWith(_)));
+    assert_eq!(returned.agent.effort, Some(LaunchEffort::Medium));
+    assert!(
+        shown_refusal(cx).is_some_and(|words| words.ends_with("a was refused")),
+        "with its refusal"
+    );
+    keys(cx, "escape");
+    assert!(cx.update(|window, cx| super::entry::open_replace_with("a", window, cx)));
+    settle(cx);
+    assert_eq!(draft(cx).mode, replacing);
+    assert_eq!(
+        shown_refusal(cx).as_deref(),
+        Some("Not launched. the replace was refused")
+    );
+}

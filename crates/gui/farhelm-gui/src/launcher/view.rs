@@ -62,7 +62,7 @@ use farhelm_proto::{
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity,
-    FontWeight, Global, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    EntityId, FontWeight, Global, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity,
     Window, div, px, svg,
 };
@@ -87,6 +87,7 @@ use crate::hosts::identity::{display_name, phase};
 use crate::layers::{self, Dialog, DialogPlacement, LayerId, MainAction};
 use crate::operations::OpKey;
 use crate::prompt::{ActionFrame, ShownAction};
+use crate::session_list::menu::LAUNCH_PENDING;
 use crate::session_list::replace;
 use crate::store::HelmStore;
 use crate::templates::checkout_name;
@@ -195,8 +196,6 @@ pub(in crate::launcher) fn open_noted(
     read_catalog(launcher.downgrade(), cx);
     placement::check_container_hosts(cx);
     placement::read_account(launcher.downgrade(), cx);
-    #[cfg(test)]
-    layers::record_opened(&launcher, cx);
     Some(layer)
 }
 
@@ -273,6 +272,9 @@ pub(super) fn show(
         launcher: launcher.downgrade(),
         container,
     });
+    // Here rather than in `open`: several launchers can be alive at once, and the tests mean the one brought back.
+    #[cfg(test)]
+    layers::record_opened(launcher, cx);
     Some(layer)
 }
 
@@ -333,8 +335,9 @@ pub enum Prepared {
 ///
 /// The catalog read is the launcher's own, and the template rules need it (a model-only template picks the one agent
 /// type that offers its model; a model the chosen agent type does not offer is refused). While it runs, the slot holds
-/// the launcher as being prepared, so New, the other shortcuts and the sequence prefix treat the launcher as busy.
-/// The launcher stays marked as a quick launch never shown ([`Launcher::quick_launch_unseen`]) until it is first drawn.
+/// the launcher as being prepared, so New and, on the page, the other shortcuts and the sequence prefix treat the
+/// launcher as busy. The launcher stays marked as a quick launch never shown ([`Launcher::quick_launch_unseen`]) until
+/// it is first drawn.
 /// `mark` is the press: the launch's completion counts from it ("Quick launches use their dispatch as that answer"),
 /// and a launcher shown after the user moved on waits behind a notice instead. A read that fails leaves the catalog
 /// unread, as it does for a launcher opened by hand, and preparation goes on; a read that cannot be sent at all empties
@@ -352,7 +355,8 @@ pub enum Prepared {
 ///
 /// Refused, returning `false`, without a UI session, while a dialog or menu holds the keyboard (an open launcher is
 /// not in the slot, so a second one would go live beside it), or while a quick launch may not start
-/// (`super::entry::quick_launch_available`: the slot holds a launcher already, or a host change is in flight).
+/// (`super::entry::quick_launch_available`: the launcher is busy, a New form waits for the user, or a host change is in
+/// flight).
 pub fn prepare_unseen(
     draft: LaunchDraft,
     mark: Mark,
@@ -652,6 +656,8 @@ struct YoloCheckout {
 /// The open launcher. See the module docs.
 pub(crate) struct Launcher {
     pub(super) draft: LaunchDraft,
+    /// This launcher's own entity, to tell its launch in the slot from another's (`launch::another_busy`).
+    id: EntityId,
     source_frame: ActionFrame<SourceAction>,
     /// Counts applied template batches in Replace with and Restart with so [`Self::shown_consent`] can reject
     /// an older handler even if two batches ended with the same template.
@@ -682,10 +688,8 @@ pub(crate) struct Launcher {
     /// beside it. A stale permanent YOLO answer sets it too, since it stands for a press that could not go ahead
     /// (`yolo_question`).
     pressed: bool,
-    /// This launcher's last launch, once the helm refused it: its key, under which the operation store keeps the
-    /// refusal's words (read from the store when drawing, never copied here), and whether the reply says the create may
-    /// still happen, which the store does not keep. Shown beside the main action until the draft changes or Launch is
-    /// pressed again (`launch`).
+    /// This launcher's last launch, once the helm refused it: why, and what else its reply said. Shown beside the main
+    /// action until the draft changes or Launch is pressed again (`launch`).
     refused: Option<launch::RefusedLaunch>,
     pub(super) folder: TextInputState,
     pub(super) name: TextInputState,
@@ -1023,6 +1027,7 @@ impl Launcher {
         let checkout = checkout::CheckoutState::new(&repository, window, cx);
         Launcher {
             draft,
+            id: cx.entity_id(),
             store: store.clone(),
             catalog: None,
             catalog_error: None,
@@ -1090,7 +1095,9 @@ impl Launcher {
     fn start_focus(&self, cx: &App) -> gpui::FocusHandle {
         match self.draft.mode {
             Mode::RestartWith(_) => self.cancel_focus.clone(),
-            Mode::New | Mode::Clone | Mode::ReplaceWith { .. } => self.search.focus_handle(cx),
+            Mode::New | Mode::Clone { .. } | Mode::ReplaceWith { .. } => {
+                self.search.focus_handle(cx)
+            }
         }
     }
 
@@ -1265,8 +1272,8 @@ impl Launcher {
         }
     }
 
-    /// The helm refused this launcher's launch (`refused`): show the refusal the operation store keeps under its key
-    /// beside the main action when the launcher is next drawn.
+    /// The helm refused this launcher's launch (`refused`): show why beside the main action when the launcher is next
+    /// drawn.
     pub(super) fn refused(&mut self, refused: launch::RefusedLaunch, cx: &mut Context<Self>) {
         self.pressed = false;
         // A managed checkout's create the helm proves it never accepted takes a new preview (`checkout`).
@@ -1275,15 +1282,9 @@ impl Launcher {
         cx.notify();
     }
 
-    /// The helm's words refusing this launcher's last launch, as the operation store keeps them, while they are shown.
-    fn refusal_words(&self, cx: &App) -> Option<HostText> {
-        let refused = self.refused.as_ref()?;
-        let operations = session::current_operations(cx)?;
-        operations
-            .read(cx)
-            .failure(&refused.key)
-            .filter(|failure| failure.work == refused.work)
-            .map(|failure| failure.message.clone())
+    /// The words refusing this launcher's last launch, while they are shown.
+    fn refusal_words(&self) -> Option<&HostText> {
+        self.refused.as_ref().map(|refused| &refused.words)
     }
 
     /// Put the text fields the draft can change on its own back in step with it (after Reset choices, or a template
@@ -1376,7 +1377,9 @@ impl Launcher {
     }
 
     /// Why the draft cannot launch now, if it cannot. A host change in flight comes before every other reason, in every
-    /// mode: the draft may be complete, and it is the window, not the draft, that is not ready.
+    /// mode: the draft may be complete, and it is the window, not the draft, that is not ready. Another launch that is
+    /// still pending comes next for the same reason. Only a form opened from its notice can meet that one, since
+    /// nothing else opens the launcher meanwhile.
     ///
     /// Restart with also refuses while the model field holds a model not yet applied (typed into its open list, or
     /// said under it as not applicable), after the host's own reasons and before the draft's others, as the old
@@ -1384,6 +1387,9 @@ impl Launcher {
     fn refusal(&self, cx: &App) -> Option<Refusal> {
         if crate::hosts::host_change_in_flight(cx) {
             return Some(launch::HOST_CHANGE_IN_FLIGHT.into());
+        }
+        if launch::another_busy(self.id, cx) {
+            return Some(LAUNCH_PENDING.into());
         }
         if self.source_busy(cx) {
             return Some(SOURCE_BUSY.into());
@@ -1448,7 +1454,7 @@ impl Launcher {
         let source = match &self.draft.mode {
             Mode::ReplaceWith { source } => source,
             Mode::RestartWith(restart) => &restart.source,
-            Mode::New | Mode::Clone => return false,
+            Mode::New | Mode::Clone { .. } => return false,
         };
         session::current_operations(cx).is_some_and(|operations| {
             operations
@@ -1624,13 +1630,13 @@ impl Launcher {
         } else {
             match &self.draft.mode {
                 // A new environment's launch goes to its own route (`LaunchDraft::environment_body`).
-                Mode::New | Mode::Clone if self.draft.target.is_some() => {
+                Mode::New | Mode::Clone { .. } if self.draft.target.is_some() => {
                     self.draft.environment_body(target).map(|mut body| {
                         body.request.confirm_yolo = confirm_yolo;
                         Request::Environment(body)
                     })
                 }
-                Mode::New | Mode::Clone => self.draft.create_body(target).map(|mut body| {
+                Mode::New | Mode::Clone { .. } => self.draft.create_body(target).map(|mut body| {
                     body.confirm_yolo = confirm_yolo;
                     Request::Create(body)
                 }),
@@ -2112,7 +2118,7 @@ impl Launcher {
             Mode::RestartWith(_) if self.source_working(cx) => "Stop and restart",
             Mode::RestartWith(_) => "Restart",
             Mode::ReplaceWith { .. } => "Replace",
-            Mode::New | Mode::Clone => "Launch",
+            Mode::New | Mode::Clone { .. } => "Launch",
         }
     }
 
@@ -2155,7 +2161,7 @@ impl Launcher {
             Mode::RestartWith(restart) => collections
                 .get::<SessionRow>(&restart.source)
                 .map(|row| HostText::from_host(row.host_name.as_str())),
-            Mode::New | Mode::Clone | Mode::ReplaceWith { .. } => None,
+            Mode::New | Mode::Clone { .. } | Mode::ReplaceWith { .. } => None,
         };
         let registered = self.chosen_host(cx).map(host_name_with_phase);
         // A new environment is named as the old footer named it, "new <recipe> container on <host>".
@@ -3153,7 +3159,7 @@ impl Render for Launcher {
                 "Open Settings to fix this. Your draft stays here.",
             )
         });
-        let alert = match (reason, &self.refusal_words(cx)) {
+        let alert = match (reason, self.refusal_words()) {
             (Some(reason), _) => Some(reason.after(format!("{lead} "))),
             // The helm's timeout reply is not a refusal: the create may still happen, and its words say so.
             // Words complete as they stand are shown without the lead too: an environment create's failed run, which
@@ -3307,7 +3313,7 @@ impl Render for Launcher {
                 Mode::ReplaceWith { .. } => {
                     "Start this session, then delete the old one and its state"
                 }
-                Mode::New | Mode::Clone => "Start the session",
+                Mode::New | Mode::Clone { .. } => "Start the session",
             }),
         };
         answers.push(

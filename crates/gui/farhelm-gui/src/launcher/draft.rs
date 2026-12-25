@@ -76,7 +76,11 @@ pub enum Tab {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Mode {
     New,
-    Clone,
+    /// Clone: a create prefilled from `source`, which it leaves alone. The source is kept only so that a form waiting
+    /// for the user comes back to a Clone of the same session (R-G2CDR); nothing it sends names it.
+    Clone {
+        source: String,
+    },
     /// Replace with: a create on the source's own host and in its own folder or checkout, then the source's delete. It
     /// changes only what runs there (agent or command, model, effort, permissions, wrapper, prompt, title); Clone is
     /// how a session moves to another folder, repository or host (R-8885F).
@@ -565,7 +569,13 @@ impl LaunchDraft {
     /// association over launch provenance"). The source's folder and title are seeded as for any Clone, so choosing
     /// Folder brings them back. Seeded, not chosen: nothing is touched.
     pub fn clone_of(session: &SessionInfo, host: Option<i64>) -> LaunchDraft {
-        let mut draft = LaunchDraft::seeded(Mode::Clone, session, host);
+        let mut draft = LaunchDraft::seeded(
+            Mode::Clone {
+                source: session.id.clone(),
+            },
+            session,
+            host,
+        );
         draft.seed_launch(&session.launch);
         match clone_repository(session) {
             Some(Some(repo)) => {
@@ -760,7 +770,7 @@ impl LaunchDraft {
     /// to set a held field even when it names the current value (R-THAT6).
     pub fn holds(&self, field: Field) -> bool {
         match &self.mode {
-            Mode::New | Mode::Clone => false,
+            Mode::New | Mode::Clone { .. } => false,
             Mode::ReplaceWith { .. } => matches!(field, Field::Host | Field::Destination),
             Mode::RestartWith(_) => true,
         }
@@ -1386,7 +1396,7 @@ impl LaunchDraft {
         }
         // Callers ask only while a checkout is chosen, which only New and Clone can have (Replace with and Restart with
         // hold their destination), so Clone is the one mode whose copied title is ignored here.
-        if matches!(self.mode, Mode::Clone) && !self.name.is_touched() {
+        if matches!(self.mode, Mode::Clone { .. }) && !self.name.is_touched() {
             return String::new();
         }
         self.name.value().clone()

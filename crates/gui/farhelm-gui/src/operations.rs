@@ -469,9 +469,9 @@ impl OpKey {
     }
 
     /// A fresh key for a launch, sent before any session exists for it. Every call gives a key no other call in this
-    /// run of the app gives, so a launch never shares its key with an earlier one still in flight (R-X9EF2 lets
-    /// other launches proceed during a pending one) or with a stale key a view held across a reset. Keep the key
-    /// for as long as the launch's busy state or refusal is shown.
+    /// run of the app gives, so a launch never shares its key with an earlier one the helm may still be working on,
+    /// or with a stale key a view held across a reset. Keep the key for as long as the launch's busy state or refusal is
+    /// shown.
     pub fn new_launch() -> OpKey {
         OpKey(Key::Launch(next_number()))
     }

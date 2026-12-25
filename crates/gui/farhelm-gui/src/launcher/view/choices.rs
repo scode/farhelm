@@ -213,7 +213,7 @@ impl Launcher {
                 }
                 RestartBaseline::Command(_) => None,
             },
-            Mode::New | Mode::Clone | Mode::ReplaceWith { .. } => None,
+            Mode::New | Mode::Clone { .. } | Mode::ReplaceWith { .. } => None,
         };
         let rank = |effort: &LaunchEffort| EFFORT_ORDER.iter().position(|e| e == effort);
         for kept in [agent.effort, stored].into_iter().flatten() {

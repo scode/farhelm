@@ -1863,7 +1863,7 @@ fn a_folder_set_before_opening_a_refused_quick_launch_counts(cx: &mut TestAppCon
     answer_settings_reads(&mut helm, cx);
     assert!(!test_support::any_open(cx), "the premise: Settings closed");
 
-    test_support::click(cx, "notice-open-launcher");
+    test_support::click(cx, "notice-open-launcher-LaunchNotStarted");
     let reads = sent(&mut helm, cx);
     assert_eq!(to(&reads, "/api/launch-history?host=1").len(), 1);
     for command in reads {
