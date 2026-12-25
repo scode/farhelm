@@ -5,9 +5,10 @@ Reviewed commit: a81241ccde7526f6b3020e5624c9e9c6accffef9
 ## TLDR
 
 A user looking at a sandbox session opens New and applies their project template, which sets a folder. Nothing is
-applied, and the message says that "its folder a new environment starts in its home directory". The user chose no
-sandbox: New had preselected one because a sandbox session was open. The same template works in New beside an ordinary
-session, and its shortcut works with New closed. The result depends on which session happened to be open.
+applied, and the message says that "its folder must be the literal '~', since a new sandbox or container starts in its
+home folder". The user chose no sandbox: New had preselected one because a sandbox session was open. The same template
+works in New beside an ordinary session, and its shortcut works with New closed. The result depends on which session
+happened to be open.
 
 ## Details
 
@@ -22,7 +23,6 @@ with a sandbox session selected and a template that holds only a folder.
 
 Confidence: confirmed from source, not run. Suggested bucket: other; the user can change Runs on once they understand
 the cause. Possible cover: R-WF938 specifies the preselection and R-43XN2 that a recipe with another folder does not
-apply. Neither mentions an environment the user did not choose. The broken sentence itself is
-`template-refusals-garbled-and-unnamed.md`.
+apply. Neither mentions an environment the user did not choose.
 
 Source: the whole-product user-experience review of the commit above; source analysis only.

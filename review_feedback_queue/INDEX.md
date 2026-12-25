@@ -1356,10 +1356,6 @@ consequences.
   (`service/handlers.rs:3921`) does not bound `OpenUrl`, and `HelmLink::upcall` never checks the frame size, so a
   request near 8 MiB drops the whole host connection.
 
-- [`agent-create-recipe-refusal-names-no-flag.md`](agent-create-recipe-refusal-names-no-flag.md) — `flag_for`
-  (`agent_launch.rs:92`) has no entry for `host` or `folder`, so a mistyped `--recipe` or a non-home `--cwd` is refused
-  with a garbled 'a flag ...' message, against `R-64YSH`.
-
 - [`closed-run-carry-test-never-closes.md`](closed-run-carry-test-never-closes.md) — Test gap:
   `a_restart_carries_the_prompts_still_held` (`direct_agent/runtime/tests.rs:3559`) never closes the run, and no test
   covers an event after the close or a clear that changes conversation during a Restart.
@@ -5194,8 +5190,8 @@ consequences.
   the keys instead of starting a second.
 
 - [`template-refusals-garbled-and-unnamed.md`](template-refusals-garbled-and-unnamed.md) — When a template cannot be
-  applied, the message is often broken English with internal words ("its folder a new environment starts in its home
-  directory") and names no host, recipe or remedy.
+  applied, the message is often broken English with internal words ("its YOLO answer custom agents always run in YOLO
+  mode") and names no host, recipe or remedy.
 
 - [`sequence-mistakes-unmarked-and-uncorrectable.md`](sequence-mistakes-unmarked-and-uncorrectable.md) — In a template
   sequence a mistyped name looks like a valid template, Backspace never removes a queued entry, and Enter then throws

@@ -632,27 +632,6 @@
   test. About 25 lines, tests included.
 - Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
 
-## agent-create-recipe-refusal-names-no-flag.md
-
-- Outcome: `fix code`
-- Assessment: An agent asks for a session in a new sandbox but mistypes the sandbox recipe's name, or asks for a folder
-  other than home. The refusal says only 'a flag names a recipe that is unavailable here' or 'a flag a new environment
-  starts in its home directory', so the agent has to guess what to correct. Confirmed. Checked on main (`230cbcdb1`) by
-  reading the code, not reproduced. flag_for falls back to 'a flag' and has no entry for 'host' or 'folder'
-  (crates/farhelm-helm/src/agent_launch.rs:92-106), which are the fields apply_template uses for an unknown recipe or
-  place and a non-home folder (crates/farhelm-proto/src/launcher.rs, step 5). Still current after b3c7bad9c: the check
-  it added deliberately lets an unknown recipe through to 'the ordinary refusal from template application'
-  (crates/farhelm-helm/src/agent_requests.rs:4550-4559). refusals_name_the_template_or_flag_at_fault tests only --model.
-  Not verified: The exact messages were not observed running. Bucket: `other`. other is right: nothing is launched and
-  only the message is unclear.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Map the folder to --cwd and the placement to --recipe, reword the folder reason so it reads after
-  an option name, and extend the existing test. About 30 lines, tests included.
-- Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
-
 ## closed-run-carry-test-never-closes.md
 
 - Outcome: `fix code`

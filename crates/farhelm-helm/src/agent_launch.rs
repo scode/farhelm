@@ -89,6 +89,11 @@ pub(crate) fn template_host_row<'v>(views: &'v [HostView], identity: &str) -> Op
 
 /// The flag a launcher field is set by, for refusals of the flags
 /// themselves: the field words are `apply_template`'s.
+///
+/// "host" is what `apply_template` calls every placement, a recipe target
+/// included. Here it can only be the recipe: `--host` never travels in the
+/// flags' own fields, and an unusable `--container-host` is refused before
+/// the flags are applied.
 fn flag_for(field: &str) -> &'static str {
     match field {
         "model" => "--model",
@@ -101,6 +106,8 @@ fn flag_for(field: &str) -> &'static str {
         "command" => "--command",
         "YOLO answer" => "--yolo/--no-yolo",
         "resume command" => "--resume-command",
+        "folder" => "--cwd",
+        "host" => "--recipe",
         _ => "a flag",
     }
 }
@@ -975,9 +982,10 @@ mod tests {
 
     /// Spec: an unknown template name is refused naming it; a template that
     /// does not apply is refused naming the template and the field; a flag
-    /// that does not apply is refused naming the flag; a spawn whose
-    /// destination is a fresh GitHub checkout is refused, as is a template
-    /// that sets a host on a spawn.
+    /// that does not apply is refused naming the flag, in a sentence that
+    /// reads on from it, a recipe's folder and an unknown recipe included; a
+    /// spawn whose destination is a fresh GitHub checkout is refused, as is a
+    /// template that sets a host on a spawn.
     ///
     /// Why: these are `CONTRACT/agent-cli-launch.md`'s CLI refusals. Each names what to change,
     /// because the caller is an agent that can only act on the message.
@@ -1037,6 +1045,39 @@ mod tests {
         assert!(
             flag.starts_with("--model applies to an agent launch"),
             "{flag}"
+        );
+
+        let in_recipe = |recipe: &str, destination| {
+            let refusal = resolve_placed(
+                &stored,
+                &[],
+                &TemplateFields {
+                    target: Some(farhelm_proto::LaunchTarget::Environment {
+                        recipe: recipe.to_string(),
+                        place: farhelm_proto::Place::TensorlakeAccount,
+                    }),
+                    destination,
+                    ..Default::default()
+                },
+                &Placement {
+                    known_hosts: &[],
+                    known_recipes: &["dev".to_string()],
+                    known_places: &[farhelm_proto::Place::TensorlakeAccount],
+                    custom_agents: &[],
+                },
+                false,
+            );
+            message(refusal.unwrap_err())
+        };
+        let away_from_home = in_recipe("dev", folder("/w"));
+        assert!(
+            away_from_home.starts_with("--cwd must be the literal '~'"),
+            "{away_from_home}"
+        );
+        let unknown_recipe = in_recipe("nope", None);
+        assert!(
+            unknown_recipe.starts_with("--recipe names a recipe"),
+            "{unknown_recipe}"
         );
 
         let checkout = resolve(
