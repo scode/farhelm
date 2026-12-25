@@ -286,6 +286,16 @@ class OwnershipTests(unittest.TestCase):
         self.control.ready.assert_any_call('remote-mac', 120)
         self.control.ready.assert_any_call('mac', 120)
 
+    def test_dead_peer_refuses_before_any_boot(self):
+        """Booting the graphical Mac for a pair that can't work takes the operator's focus for nothing."""
+        self.control.start = Mock()
+        self.control.ready = Mock()
+        self.control.state = Mock(return_value={'State': 'stopped'})
+        with self.assertRaisesRegex(Refused, 'no longer running'):
+            self.control.start_pair(('mac', 'remote-mac'), already_started=('remote-mac',))
+        self.control.start.assert_not_called()
+        self.control.ready.assert_not_called()
+
     def test_pair_shutdown_overlaps_and_preserves_disks_on_failure(self):
         """A failed shutdown fences deletion of both guests until reconciliation."""
         together = threading.Barrier(2, timeout=5)

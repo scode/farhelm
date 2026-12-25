@@ -249,7 +249,9 @@ def serve(run):
                     for child in children:
                         child.poll()
                     run.pause(0.25)
-        except Exception as error:
+        except BaseException as error:
+            # Ctrl-C included. A pool left recorded as running would look
+            # as if it still had an owner.
             with run.locked():
                 run.data['pool'] = 'failed'
                 run.save()

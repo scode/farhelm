@@ -3,7 +3,7 @@
 import fcntl
 from pathlib import Path
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import brick_pool
 import test_skydive_run
@@ -154,6 +154,21 @@ class Pool(unittest.TestCase):
         self.assertEqual(set(self.inputs.call_args.args[1]), {INSTALLER, REMOTE_MAC_PASS})
         supervise.assert_called_once_with([self.model.children[2], self.model.children[4]])
         self.assertTrue(all(child.poll() == 0 for child in self.model.children))
+
+    def test_interrupted_pool_is_recorded_as_failed(self):
+        """Ctrl-C ends the pool like any error. A saved `running` would claim an owner that is gone."""
+        run = self.run_state
+        with run.locked():
+            run.limit_scope('p0-only')
+        run.pause = Mock(side_effect=KeyboardInterrupt)
+        with patch('brick_test.supervise') as supervise, self.assertRaises(KeyboardInterrupt):
+            brick_pool.serve(run)
+        run.pause.assert_called_once()
+        supervise.assert_called_once_with([])
+        with run.locked():
+            self.assertEqual(run.data['pool'], 'failed')
+            brick_pool.drain(run)
+        self.assertEqual(self.model.states, self.bases)
 
     def test_lost_peer_owner_blocks_activation(self):
         """A running peer and its saved identity alone cannot replace the pool's live lease."""

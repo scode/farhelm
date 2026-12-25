@@ -298,17 +298,19 @@ into the historical journal. GUI screenshots remain a separate required check.
         """Under locked(), overlap independent boots and recheck any warm peer.
 
         The caller keeps the warm peer's original owner alive. Only the
-        primary Mac can open a window, and it always starts here.
+        primary Mac can open a window, and it always starts here. A dead peer
+        refuses before that, so it can't cost a graphical boot that takes the
+        operator's focus for nothing.
         """
         if 'mac' in already_started or not set(already_started).issubset(roles):
             raise Refused('only a peer of this pair can already be running')
+        for role in already_started:
+            if self.state(role)['State'] != 'running':
+                raise Refused('prepared peer is no longer running')
 
         def boot(role):
             """Both paths must prove guest readiness before SSH pairing."""
-            if role in already_started:
-                if self.state(role)['State'] != 'running':
-                    raise Refused('prepared peer is no longer running')
-            else:
+            if role not in already_started:
                 self.start(role, headless=headless or role != 'mac')
             self.ready(role, 120)
 

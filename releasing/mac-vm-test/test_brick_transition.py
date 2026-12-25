@@ -182,14 +182,41 @@ class Transition(unittest.TestCase):
         self.assertEqual((self.flow.directory / '.tester-owner.lock').read_text(), '')
 
     def test_deleted_pair_keeps_the_blocker(self):
-        """Unreached supervisors after a failed restart have no receipts to lose."""
+        """Unreached supervisors after a failed restart have no receipts to lose.
+
+        The pair can stay up for hours while it's investigated, so the
+        blocker has to show before deletion too. A pair that can still reach
+        the check, or hasn't had its turn, must not look blocked.
+        """
         with self.flow.locked():
             entry = self.flow.selected(INSTALLER)
-            entry['phase'] = 'deleted'
+
+            def supervisor():
+                """Return the table's row for a check nothing ever reached."""
+                table = brick_transition.progress(self.flow, self.flow.report())
+                return next(line for line in table.splitlines() if 'local-supervisor-upgrade' in line)
+
+            for phase in ('pending', 'preparing', 'ready'):
+                entry['phase'] = phase
+                self.assertIn('| Not yet run |', supervisor())
+            entry['phase'] = 'failed'
+            entry['preparation_error'] = 'Refused'
+            self.assertIn('Could not run | preparation failed', supervisor())
+            del entry['preparation_error']
+            entry['phase'] = 'ready'
+            entry['automation_failure'] = dict(check_id='old-fixture', kind='harness-failure', status='could-not-run',
+                                               detail='tool error')
+            self.assertIn('Could not run | not reached, stopped at old-fixture', supervisor())
+            del entry['automation_failure']
+            entry['tasks'].append(dict(monitor=dict(interrupted_step='bell')))
+            self.assertIn('Could not run | a guest action was left unfinished', supervisor())
+            entry['tasks'].pop()
             entry['results']['old-sessions'] = dict(status='could-not-run', detail='no old session', sha256={})
+            self.assertIn('| Not yet run |', supervisor())
             entry['results']['update-relaunch'] = dict(status='fail', detail='restart failed')
-            table = brick_transition.progress(self.flow, self.flow.report())
-            self.assertIn('local-supervisor-upgrade | Could not run | not reached, stopped at update-relaunch', table)
+            for phase in ('ready', 'failed', 'deleted'):
+                entry['phase'] = phase
+                self.assertIn('Could not run | not reached, stopped at update-relaunch', supervisor())
 
     def test_progress_distinguishes_scope_from_chain_skips(self):
         """Report the recorded cause of a blocked check even when other work was excluded by request."""

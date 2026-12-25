@@ -1660,16 +1660,6 @@ consequences.
   Maintainer drift test: `Wire::record` (`crates/farhelm/tests/e2e/real_agent_capture/drift/acp_base.rs:119`) still
   requires deprecated `session/new` `modes.availableModes` instead of `configOptions` entry `mode` (`R-3CZP5`).
 
-- [`trailing-brick-pool-serve-catches-exception.md`](trailing-brick-pool-serve-catches-exception.md) — Maintainer
-  tooling: `brick_pool.serve` (`releasing/mac-vm-test/brick_pool.py:253`) catches `Exception` instead of
-  `BaseException`, leaving `workflow.json` reporting `pool: "running"` without a journal decision or stderr notice when
-  interrupted.
-
-- [`trailing-dead-warmed-peer-boots-mac-guest.md`](trailing-dead-warmed-peer-boots-mac-guest.md) — Maintainer tooling:
-  `control.py:start_pair` (`releasing/mac-vm-test/control.py:306-314`) checks warmed peer liveness inside `_parallel`
-  alongside `start('mac')`, while `brick_pool.serve` ignores exited children, spawning and booting a doomed graphical
-  Mac VM before refusing activation.
-
 - [`trailing-tensorlake-cleanup-rebuild-drops-storage-error.md`](trailing-tensorlake-cleanup-rebuild-drops-storage-error.md)
   — `Tensorlake::clean_recipe` and `Tensorlake::rebuild_recipe` (`tensorlake/hosts.rs:167-189`) drop
   `CleanupRefusal::Storage(_error)` and `StartRefusal::Storage(_)` without logging via `tracing::warn!`.
@@ -1688,17 +1678,6 @@ consequences.
   Hidden launcher retains `self.recipe_builds.pulse` (`launcher/view/recipe_build.rs:162-166`,
   `launcher/view.rs:1704-1710,3426-3428`) while `LaunchSlot::held` keeps the entity alive during a pending launch or
   behind `Notice::LaunchNotStarted`, keeping the animation timer awake off-screen (`R-YHQG8`).
-
-- [`trailing-window-geometry-zoom-regression-downgraded.md`](trailing-window-geometry-zoom-regression-downgraded.md) —
-  Maintainer tooling: `require_frame_changes()` (`releasing/mac-vm-test/window_geometry.py:200-207`) breaks as
-  `NoGestureEffect` on `same(zoomed, restored, rectangle)` before checking whether `zoomed` enlarged over `before`,
-  downgrading a non-enlarging zoom regression when restore stays put, and its `break` leaves `states[4..6]` unchecked
-  for shrinking or bogus resizing.
-
-- [`trailing-brick-transition-progress-undeleted-failed.md`](trailing-brick-transition-progress-undeleted-failed.md) —
-  Maintainer tooling: `brick_transition.progress` (`releasing/mac-vm-test/brick_transition.py:143-155`) short-circuits
-  on `entry['phase'] != 'deleted'`, reporting unreachable checks on failed or stopped undeleted pairs as `Not yet run`
-  instead of `Could not run` with the stopping cause.
 
 - [`trailing-gui-hand-writes-build-snapshot-json.md`](trailing-gui-hand-writes-build-snapshot-json.md) — `build_command`
   (`settings/recipes/build.rs:48`) hand-writes `serde_json::json!({ "only_missing": true })` instead of serializing

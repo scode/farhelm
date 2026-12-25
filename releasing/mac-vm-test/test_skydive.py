@@ -289,6 +289,18 @@ class OperatorImport(unittest.TestCase):
                 self.assertIn('no effect', problem)
             self.assertIn('frame19', skydive.reconcile(run, 'fresh', toggles)[1])
 
+        # With no working double-click at all, Finder's silence is no
+        # excuse. The operator's blocked mark can't hide the failure.
+        stuck = json.loads(json.dumps(steps))
+        frames = stuck[-1]['facts']['frames']
+        for number, step in enumerate(stuck[-16:], 4):
+            step['facts']['frame'] = frames[number-1] = frames[2]
+            for sample in step['facts']['samples']:
+                sample['frame'] = frames[2]
+        stuck[-1]['ok'] = False
+        with patch.dict(entry['pending_task'], reply=dict(checks={'window-drag': row})):
+            self.assertIn('did not enlarge', skydive.reconcile(run, 'fresh', stuck)[1]['frame19'])
+
     def guest(self, run, pair, action):
         """Stand in for Tart transport. Each assignment gets its own on-disk guest sequence."""
         entry = run.selected(pair)

@@ -9,7 +9,8 @@ import copy
 import unittest
 
 from test_guest_tester import PNG
-from window_geometry import calibrate, image_metadata, require_samples, require_window_trace, select_frame, settle
+from window_geometry import (NoGestureEffect, calibrate, image_metadata, require_frame_changes, require_samples,
+                             require_window_trace, select_frame, settle)
 
 
 def observation():
@@ -141,6 +142,36 @@ class WindowGeometryTests(unittest.TestCase):
                     require_window_trace(rows)
         with self.assertRaisesRegex(RuntimeError, 'ten native'):
             require_window_trace(trace()[:-1])
+
+    def test_zoom_has_to_work_before_a_toggle_counts_as_missed(self):
+        """One lost double-click is a delivery problem, but a window that can't zoom and return is a broken title bar.
+
+        `NoGestureEffect` lets the operator's account downgrade the result, so it must not cover a window that never
+        zooms, or one where only the sidebar's bar or only the main row still does.
+        """
+        frames = [row['observation']['frame'] for row in trace()]
+        ordinary, enlarged = frames[2:4]
+        shrunk = dict(ordinary, width=ordinary['width'] / 2)
+        shifted = dict(ordinary, x=ordinary['x'] + 20)
+
+        def check(*toggles):
+            """Follow the drags with these four frames and stationary controls, and return the verdict's error."""
+            with self.assertRaises(RuntimeError) as caught:
+                require_frame_changes([*frames[:3], *toggles, toggles[-1]])
+            return caught.exception
+
+        for toggles in ((shrunk,) * 4, (shifted,) * 4, (ordinary,) * 4, (enlarged,) * 4,
+                        (ordinary, enlarged, enlarged, enlarged), (enlarged, shrunk, enlarged, ordinary),
+                        (enlarged, ordinary, ordinary, ordinary), (ordinary, ordinary, enlarged, ordinary),
+                        (enlarged, ordinary, dict(enlarged, width=enlarged['width'] + 9), ordinary)):
+            with self.subTest(toggles=toggles):
+                error = check(*toggles)
+                self.assertNotIsInstance(error, NoGestureEffect)
+                self.assertIn('did not enlarge and restore', str(error))
+        for missed in ((ordinary, enlarged, ordinary, enlarged), (enlarged, enlarged, ordinary, enlarged),
+                       (enlarged, ordinary, ordinary, enlarged), (enlarged, ordinary, enlarged, enlarged)):
+            with self.subTest(missed=missed):
+                self.assertIsInstance(check(*missed), NoGestureEffect)
 
     def test_control_motion_cannot_be_hidden_by_a_later_restoration(self):
         """Every frame-only control observation matters, even when the next screenshot shows the prior frame again."""
