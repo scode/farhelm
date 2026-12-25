@@ -189,6 +189,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   the user switches to a managed checkout and back, and approved the wording. Until then the launcher dropped the tie
   there on purpose. Source: triage outcome `checkout-detour-drops-folder-machine-check.md`, plan
   `folders-stay-with-their-machine`.
+- 2026-12-24 (R-EJQPF, R-YX48Z, R-505C2, R-8X97J): the maintainer accepted that a Clone's own folder and one picked with
+  Browse or typed are not tied to the machine they came from, because accepting a new machine keeps the entry one
+  logical host. Once New is open, its default host follows the entry too; source: triage outcome
+  `clone-and-browse-folders-not-tied-to-machine.md`.
 - 2026-12-24 (R-39HEM): the maintainer decided that automatic updates leave a host alone after a failed Uninstall until
   the user starts something there. Keeping that only in memory, so that a restart forgets it, was the plan's choice
   between the two the outcome allows. Source: triage outcome `automatic-update-reverses-failed-uninstall.md`, plan

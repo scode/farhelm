@@ -1814,8 +1814,8 @@ async fn forget_session(state: &AppState, claim: &manager::SessionClaim, session
 /// `crate::precondition`'s marker) unless the host is still on it. Absent
 /// means no claim, which is every pre-existing caller.
 ///
-/// The guard protects the chosen TARGET: a retarget or adoption between
-/// rendering and submit would otherwise launch the right bundle on the wrong
+/// The guard protects the chosen TARGET: a retarget or adoption after the
+/// caller built this body would otherwise launch the right bundle on the wrong
 /// installation. See [`crate::precondition`].
 ///
 /// ## The reply is bounded, the create is not

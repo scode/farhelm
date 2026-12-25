@@ -3,7 +3,7 @@ summary = "The merged multi-host session list and helm-local viewer marks: whole
 depends = ["crates/farhelm-helm/src/environment","crates/farhelm-helm/src/store","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/sessions","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api"]
 wire_depends = ["crates/farhelm-supervisor/src/service/status"]
 implements = ["session-list","session-status-row","destructive-consent","notifications-notices","hosts-ui","session-identity","host-operation-waits","environments-containers","hosts-connection","notifications-alerts"]
-implements_rules = ["R-J62NK","R-AM9XZ","R-655AB","R-K3WPG","R-6BT3F","R-CZ0W6","R-4MQ7F","R-D30DP"]
+implements_rules = ["R-J62NK","R-AM9XZ","R-655AB","R-K3WPG","R-6BT3F","R-CZ0W6","R-4MQ7F","R-D30DP","R-8X97J"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/aggregate.rs"
@@ -119,8 +119,8 @@ to a supervisor.
 
 **What a row carries**
 
-- R-4B1P8: Session listing and detail rows carry `host_identity`; the install-bound create default holds only while the
-  row reports the identity snapshotted at selection.
+- R-4B1P8: Session listing and detail rows carry `host_identity`; when New opens, the install-bound create default holds
+  only if the open session's row carries the identity its host entry records.
 - R-KYGQ4: `host_identity` is serialized even when null; only a row predating the field degrades to row-id-only
   comparison.
 - R-K13E4: For identity-less hosts the default check passes as `null == null`; a host frozen in identity mismatch is
@@ -347,9 +347,10 @@ enforced_by: test:crates/farhelm-helm/src/aggregate.rs::the_default_view_reports
 
 Beyond R-505C2 (the New dialog's default host and recent setups stay tied to the install the user saw): the default
 rests on a denormalized copy of the recorded identity. Every listing and detail row carries `host_identity`, the
-registry's value for the row's host. The UI snapshots it together with the host id at selection time. The identity is
-used, not the client-side fingerprint or the connection token, because only it changes exactly when the install does: an
-address-only retarget or a reconnect must not evict the default.
+registry's value for the row's host. When New opens, the GUI compares the open session's row with its host entry. The
+identity is used, not the client-side fingerprint or the connection token, because only it changes exactly when the
+install does: an address-only retarget or a reconnect must not evict the default. The check is made when New opens;
+after that New keeps its host entry (accepted, R-505C2).
 
 Why: only the identity changes exactly when the install does.
 

@@ -47,9 +47,10 @@ launcher-composer part, launch templates and quick launch in the templates-quick
   folder.
 - R-EJQPF: A folder taken from a host's history, or set by a template that also names its host, stays bound to that
   installation; if the host row now names another installation, Launch refuses it with a fixed message until the host or
-  folder is chosen again.
+  folder is chosen again. A Clone's own folder and one picked with Browse or typed are bound to nothing (accepted, in
+  detail).
 - R-YX48Z: The helm itself refuses only a missing folder; a path existing on two installations may hold different work,
-  which is why the launcher binds folders to installations.
+  which is why the launcher binds some folders to installations (R-EJQPF).
 - R-YAFBF: The create form provides a directory picker and completer against the target host's filesystem.
 
 **Recent setups and folders**
@@ -298,6 +299,13 @@ different machine or Farhelm setup than the one that folder came from. Choose th
 launching.", said under the host too, until the user chooses the host or a folder again. New's folder, while untouched,
 is instead decided again for the new installation.
 
+Accepted: some folders in New and Clone are bound to nothing: a Clone's own folder, one picked with Browse or typed, and
+one from a template that names no host. Replace with and Restart with keep their session's folder and act only on that
+session. If the host's entry comes to mean another machine while the launcher is open with such a folder, or while a
+refused launch waits to be pressed again, because the user changed its destination or accepted a new identity (R-NEN0F),
+Launch starts the agent at the same path on the new machine, if that folder exists there (R-YX48Z), and says nothing
+about where the folder came from. Why: accepting a new machine keeps the entry one logical host (R-MXNY1).
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::a_recent_setups_folder_refuses_launch_on_a_retargeted_host,
 test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::a_saved_folder_from_search_refuses_launch_on_a_retargeted_host,
@@ -309,7 +317,8 @@ test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_templates_folder_is_
 ### R-YX48Z: Why folders are bound to installations
 
 A path that exists on both installations may hold different work, and the helm refuses only a missing one. The
-installation binding of R-EJQPF is what guards against launching into the other installation's same-named path.
+installation binding of R-EJQPF is what guards against launching into the other installation's same-named path. Folders
+that rule leaves unbound have no such guard (accepted there).
 
 enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::create_in_missing_directory_errors, review
 
@@ -418,6 +427,8 @@ test:crates/gui/farhelm-gui/src/launcher/folder_check_tests.rs::checks_are_seria
 "The host of the currently open session" means the install the user was looking at, not merely its registry row id: a
 row retargeted or adopted onto a different install after the session was selected falls back to the helm's own host
 rather than silently aiming the create at the successor. The comparison uses the registry's recorded install identity.
+It is made when New opens. After that New keeps its host entry, also onto a new identity and when a refused launch is
+pressed again (accepted, R-505C2).
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::new_opens_beside_the_open_session,
 test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::new_without_an_open_session_starts_on_the_helms_own_host,

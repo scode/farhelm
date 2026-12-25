@@ -459,30 +459,6 @@
   first. About 35 lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/slash-menu-keeps-the-pick.md`
 
-## clone-and-browse-folders-not-tied-to-machine.md
-
-- Outcome: `fix spec`
-- Assessment: You clone a session, or pick a folder with Browse, and the launch is refused because the host's connection
-  dropped. Before trying again you accept that the host entry now means a different machine. Pressing Launch again
-  starts the agent in the same-named folder there, without the warning you would get for a folder from the host's
-  history. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. launcher/draft.rs:638-660
-  (seeded) sets folder_install None for a Clone, and edit_folder (1286-1297), which Browse uses (view/browse.rs,
-  take_browsed) as do templates (templates/apply.rs, about 689), clears it. folder_moved (1216) then returns false.
-  entry.rs, open_clone, compares the machine only once, at opening. request.rs:762 and 895 send the connection read at
-  the press, so the helm agrees. open_waiting (launch.rs:1282-1299) shows the same draft again without rechecking. The
-  field's doc (draft.rs:417-426) shows that leaving these folders unbound is deliberate. R-EJQPF lists history folders
-  and New's folder only, and R-YX48Z gives the reason for the binding. Not verified: Read from source, not run. Bucket:
-  `high`. `high` as recorded. It would be `highest` only if a possible agent run in the wrong folder counts as lost
-  work, which is not established.
-- Decision: One question settled 18 findings: "Is this behavior fine, so that Farhelm's written rules should just say
-  so?" The maintainer chose "Change two in the app, accept the rest" on 2026-12-24: The unread mark survives a restart
-  (about 80 lines), and files saved on a Mac get the normal warning for downloads (about 40 lines). The other 16 are
-  written into the rules, with the reason. For this finding that means `fix spec`. Rules to change: R-EJQPF.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. State in the
-  rule that only folders from a host's history are tied to the machine they came from, and why: accepting a new machine
-  keeps the entry one logical host. No code change.
-- Execution: planned in `plans/queue/rules-sessions-and-launching.md`
-
 ## trash-recheck-disables-buttons-and-moves-focus.md
 
 - Outcome: `fix code`
@@ -1018,23 +994,6 @@
 - Completion criteria: Show the menu hint only when a row is highlighted, and otherwise only 'Esc closes'; one test.
   About 15 lines, tests included.
 - Execution: planned in `plans/queue/slash-menu-keeps-the-pick.md`
-
-## trailing-r-ejqpf-pick-vs-choose.md
-
-- Outcome: `fix spec`
-- Assessment: The product description quotes the message about a host that now reaches a different machine with the word
-  "Pick", while the app says "Choose". A reader comparing the two would think one is a mistake. Confirmed. Checked on
-  main (`230cbcdb1`) by reading the code, not reproduced. R-EJQPF quotes "Pick the host or folder again before
-  launching." launcher/draft.rs:479 has "... Choose the host or folder again before launching.", asserted in
-  launcher/folder_default_tests.rs. The app's wording came with the plain-language rewrite, commit 6add9ae0f
-  (2026-12-16). The finding cites draft.rs:467; the line is now 479. Bucket: `other`. `other` is right: no user effect.
-- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
-  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
-  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
-  For this finding that means `fix spec`. Rules to change: R-EJQPF.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Change
-  "Pick" to "Choose" in the rule's quotation. No code change.
-- Execution: planned in `plans/queue/rules-sessions-and-launching.md`
 
 ## trailing-r-9a5tq-rewrite-and-r-bq832-miscitation.md
 
