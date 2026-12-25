@@ -62047,3 +62047,3698 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   by a test. The rule states the behavior.
 - Execution: Fixed as decided. Change `znysxpsz`, bookmark `plan/warnings-name-the-loss/04-warn-unchecked-uninstall`,
   [#6148](https://github.com/scode/farhelm/pull/6148/changes).
+
+## trailing-direct-agent-top-link-overlay-collision.md
+
+- Outcome: `discard`
+- Assessment: In a very short pane where a long permission request leaves almost no room for the conversation, a link or
+  tunnel error at the top can run into the request below it. The button for new lines can cover the notice's Dismiss
+  button. Making the pane taller or answering the request clears it. Partly correct. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. Still true: the notices are placed over the top of the transcript
+  (crates/gui/farhelm-gui/src/direct_agent/view.rs, about 9567-9579) in an area that does not clip its content and is
+  guaranteed only 44 pixels (.when(reserve, ...) near :10129; MENU_MIN_ROOM in slash.rs:161). The new-lines button is
+  drawn after them at the bottom right (:9749) and blocks the mouse behind it, and the prompt area is drawn after both.
+  Corrected: the upload strip is no longer an overlay. It is now a row of its own below the transcript, so it no longer
+  covers the notice, though it takes room from the same area. Not verified: Actual overlap at the minimum height was
+  derived from the layout code, not rendered. Bucket: `high`. other fits: it is a cosmetic collision in an extreme
+  layout.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-adopted-unconfirmed-direct-agent-loses-host.md
+
+- Outcome: `discard`
+- Assessment: If Farhelm fails to save that an agent has started, for example because its database was busy, the session
+  can keep running without a saved link to that agent. If the agent then ends and Farhelm restarts more than once, its
+  last status and final conversation view can be lost. Partly correct. Checked on main (`230cbcdb1`) by reading the
+  code, not reproduced. Already fixed: the recorded error losing the agent's address.
+  crates/farhelm-supervisor/src/service/status.rs:964 and service/handlers.rs:1079 and 1147 now use
+  entry.recorded_address() (service/core.rs:4822), which covers direct agents (commit c8d7b25e6). Still true: an adopted
+  agent whose session is still recorded as launching reports Unknown and records no observation once its terminal is
+  dead (service/status.rs); a comment there gives a deliberate reason, that the terminal may belong to an earlier
+  launch. Stop's store changes carry no address either (Transition::address in store.rs covers only ConfirmRunning,
+  RediscoveredExit and SentinelError). A later reload skips a kept entry (service/core.rs, about 7573-7596). The same
+  gap exists for an ordinary Restart whose confirming write fails (host_restart.rs:333-392; direct_agents.rs, near
+  3870). Not verified: The full sequence of a failed write, the agent's exit and two reloads was read from source, not
+  run. Bucket: `high`. other fits better for the remainder.
+- Decision: One question settled 25 findings: "Can these very rare cases stay as they are, although the result would
+  matter?" The maintainer chose "Fix the 13 where Farhelm would act wrongly or leave you stuck, leave the rest" on
+  2026-12-24: Fixes the cases where Farhelm acts on a machine or service it didn't check, weakens an approval, leaves an
+  agent running unseen, or loses your words or a control you need. Leaves lost notices after a double failure, very
+  narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
+  harmless twice in November. For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-deferred-catchup-early-publish.md
+
+- Outcome: `discard`
+- Assessment: Farhelm on a host restarts while an agent in the Farhelm interface is sending thousands of requests that
+  nobody answers. When Farhelm reconnects, it shows the session as connected before it has read everything the agent
+  wrote. For a short time you could miss a waiting question, or a Restart could reopen the conversation you had just
+  cleared. Partly correct. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The catch-up loop ends
+  early when output is deferred and the state is then published as connected
+  (crates/farhelm-supervisor/src/direct_agent/runtime.rs:4190-4230). Input is refused while deferred (runtime.rs:1551),
+  but once reading resumes nothing checks that the core has caught up before taking input (3284-3317). Reaching this
+  needs about 4,070 unwritten messages, or 2 MiB of them (R-PS4ZX), written by the agent while no supervisor is reading.
+  Corrections: R-K32D7 states this exception and its reason, and the reason is not false as claimed, since it speaks of
+  what the session had already acted on, and no earlier supervisor read further either. Only a published runtime can
+  send the messages it waits on, so 'finish catching up first' does not work without restructuring. The summary line
+  does point to the exception with '(detail)'. Not verified: No agent is known to send unhandled requests in such
+  numbers. Bucket: `high`. other fits better: no realistic route is shown, and no user work is lost beyond a cleared
+  conversation coming back.
+- Decision: One question settled 18 findings: "Can Farhelm ignore agent behavior that no agent has been seen to show?"
+  The maintainer chose "Fix the two that could mislead you, drop the rest" on 2026-12-24: Refuse an agent that speaks
+  another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
+  December 21 decision for those two. For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-dropped-line-info-end-off-by-one.md
+
+- Outcome: `discard`
+- Assessment: You use /clear in the Farhelm interface, and Farhelm on that host restarts before the request reaches the
+  agent. If the agent's very next message is an answer larger than 4 MB, Farhelm ignores it and goes on waiting. New
+  prompts queue up unsent until you stop the agent and restart the session. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. The end reported at adoption is the position of the next byte (R-BEYC2), so a line
+  starting exactly there came later. The start of a dropped line is compared with <=
+  (crates/farhelm-supervisor/src/direct_agent/runtime.rs:393-401, 1071, 1205-1211), which is right only for a gap's
+  exclusive end (1187). So an over-long answer starting exactly at that position counts as written before the request,
+  and the clear waits forever (acp.rs:5420-5427). The comment at runtime.rs:313-323 repeats the mistake. For an idle
+  agent that exact position is the normal one, so given the other conditions it is not a coincidence. Existing tests
+  cover the gap boundary only (runtime/tests.rs:5618). Not verified: No agent is known to answer /clear with more than 4
+  MB. Bucket: `high`. other fits better: two very unlikely conditions together, and Stop and Restart get out of it.
+- Decision: One question settled 18 findings: "Can Farhelm ignore agent behavior that no agent has been seen to show?"
+  The maintainer chose "Fix the two that could mislead you, drop the rest" on 2026-12-24: Refuse an agent that speaks
+  another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
+  December 21 decision for those two. For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-post-gap-overlong-stdout-silently-dropped.md
+
+- Outcome: `discard`
+- Assessment: An agent in the Farhelm interface writes so much that Farhelm loses some of its output, and its next
+  message is larger than 4 MB. Farhelm drops that message without the usual warning. If it was the answer to starting or
+  clearing the conversation, the session keeps waiting until you restart it. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. A gap marks the current line as skipped
+  (crates/farhelm-supervisor/src/direct_agent/runtime.rs:1183-1191). While it is skipped, the length check is off
+  (511-513), and an over-long line is cleared without being reported (455-468, 481-492). R-2G0T3 says that a line
+  dropped for passing 4 MiB is handled as a gap with a warning. Correction to the scope: the gap itself already ran the
+  recovery, so only something that started waiting after the gap can hang (a /clear, a prompt's answer, or a start whose
+  noisy preparation caused the gap). One flag stands for both 'after a gap' and 'rest of an over-long line', and it is
+  stored in the checkpoint. Not verified: No agent is known to answer with more than 4 MB. Bucket: `high`. other fits
+  better: no agent is known to do this, and Restart gets out of it.
+- Decision: One question settled 18 findings: "Can Farhelm ignore agent behavior that no agent has been seen to show?"
+  The maintainer chose "Fix the two that could mislead you, drop the rest" on 2026-12-24: Refuse an agent that speaks
+  another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
+  December 21 decision for those two. For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-reopened-choice-menu-unhighlighted.md
+
+- Outcome: `discard`
+- Assessment: The user completes an agent's command whose name looks like one of Farhelm's own setting choices, and the
+  agent withdraws that command before it is sent. When the menu reopens with Farhelm's choices, no row is highlighted,
+  so the user has to pick one with the arrow keys. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. When the menu is open over a completed command, the highlight is set to that command's row whatever the
+  menu lists (crates/gui/farhelm-gui/src/direct_agent/view.rs:4963-4967). slash_shown (:5073) finds no such row among
+  Farhelm's choices and leaves the highlight empty. The test
+  a_withdrawn_agent_command_named_like_a_choice_lets_the_menu_show_the_choice (tests.rs:22286) checks the rows but not
+  the highlight. It needs an agent command with a space in its name, such as "model pro", withdrawn mid-draft. Not
+  verified: Whether any supported agent advertises such a command; none is known. Bucket: `high`. other fits.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-direct-agent-role-label-missing-aria-value.md
+
+- Outcome: `discard`
+- Assessment: A screen reader user opens a session in the Farhelm interface while it is still connecting. The connecting
+  message can be found by moving to it, but may not be announced when it appears. Partly correct. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. The connecting message has a status role and a label but no value
+  and no live setting (crates/gui/farhelm-gui/src/direct_agent/view.rs:9594-9600), and its test
+  (direct_agent/tests.rs:27237) checks only role and label. Corrected: the text is exposed to assistive technology, as
+  R-R6TZG requires, so it is not hidden. Only an announcement on arrival may be missing. The ended message follows the
+  same pattern. Not verified: What a real screen reader says here; only trying one can settle it. Bucket: `high`. other
+  fits.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## refused-permission-answer-locks-ask-bar.md
+
+- Outcome: `discard`
+- Assessment: In Farhelm's chat view you answer an agent's permission question while the agent is so backed up that
+  Farhelm cannot pass it anything. A warning appears, but the question stays and none of its buttons or keys work any
+  more. You can answer only after switching to another session and back, or by stopping the turn once the agent takes
+  input again. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. Current main. answer() sets
+  answering (direct_agent/view.rs:4343-4358). ask_ready then refuses (4492). It clears only on PermissionResolved for
+  that ID (3191-3195), a new attachment (3669) or another request waiting first (3915-3920). The supervisor refuses any
+  input but a retraction while output is deferred or no step fits (direct_agent/runtime.rs:1552, 927-931), and
+  service/direct_stream.rs:151 sends that refusal as a plain warning naming no request. Prompts and question forms
+  already have named refusals (142-150). R-PS4ZX confirms that viewers stay attached when output resumes, so nothing
+  clears the lock. Not verified: Whether a real agent ever backs its input up this far (4096 messages or 2 MiB) while a
+  request waits. Not run. Bucket: `high`. `other` fits better: the trigger is not shown to occur in real use, the effect
+  is recoverable, and nothing is lost.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## update-ignores-xdg-state-folder.md
+
+- Outcome: `discard`
+- Assessment: Someone set up Farhelm on a machine by hand and keeps its data in a non-standard folder through a system
+  setting. You add that machine and later update it from the app. The update sets up a service on the standard folder
+  instead, so the host stops answering or keeps running the old version. The data stays on disk. Confirmed. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. The probe passes a folder only if one was requested
+  (crates/farhelm-helm/src/provisioning/backend.rs:1886-1902), and the peer otherwise uses its own XDG_STATE_HOME
+  default (crates/farhelm-common/src/lib.rs:60-83). The row stays without a folder, so the plan falls back to
+  ~/.local/state/farhelm (provisioning/plan.rs:703-709, 1136-1138). Hosts set up from the app always record their folder
+  and can't reach this. The test that should catch it uses a fake that always returns a folder. Not verified: That the
+  setting is present in the host's non-interactive SSH environment, which the route needs. The end state was not
+  observed. Bucket: `high`. `other` fits better given the hand-made setup and the earlier ruling.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## pi-omp-restart-lost-on-read-failure.md
+
+- Outcome: `discard`
+- Assessment: You restart a Pi or OMP session at a moment when its saved conversation cannot be read, for example
+  because the host has too many files open. Farhelm withdraws the offer to resume for good instead of asking you to try
+  again. The conversation file is untouched and the running agent is not stopped. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-supervisor/src/service/core.rs:8433-8464 treats
+  every read error like a missing conversation and then saves the reduced offer. Codex first checks whether the error is
+  temporary (service/core/vendor/codex.rs:26-35, helper at core.rs:6105). R-816JY says "an I/O read failure refuses that
+  Restart with a retry message and preserves Resume", with only Claude excepted, while R-ATR1C, R-A4311 and R-EXQ3H say
+  a failed check withdraws the offer. Bucket: `high`. `other` fits better, as in the earlier triage of the same defect.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-grok-drift-omits-delimited-custom.md
+
+- Outcome: `discard`
+- Assessment: You can end your own permission flags with "--". Farhelm then has to keep its own options in front of it,
+  or a restart would not reopen the conversation. The live check for this runs only with Antigravity, so another agent
+  changing how it treats "--" could go unnoticed. Partly correct. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. delimited_custom lists only Antigravity
+  (crates/farhelm/tests/e2e/real_agent_capture/drift/permission_modes.rs:193-205). Since the review, #6005 (a1c0e09ca,
+  2026-12-22) applied the ordering to every agent that offers custom flags (R-72T7N) and rewrote the comment to say
+  "Only Antigravity has such a live case, although every agent that offers Custom ends its options there". Grok is
+  therefore no longer a special omission, and the limit is stated, though without a reason. Compiler tests pin the
+  order, including grok_build_custom_delimiter_never_turns_the_selector_into_prompt_text. Not verified: Whether the real
+  Grok accepts a trailing "--" with nothing after it. Bucket: `other`. `other` is right: the harm stays in opt-in
+  maintainer tooling.
+- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
+  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
+  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
+  that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-bulk-queued-and-hidden-row-env-checks.md
+
+- Outcome: `discard`
+- Assessment: You start many sessions at once and a host becomes unavailable while some are still waiting their turn.
+  Those starts are still tried and refused, with a less specific explanation than a single start would give you.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. session_list/bulk.rs advance (about
+  1255-1300) rechecks several conditions before each queued item but not the start refusal. changed_since_press
+  (about 770) compares the host, whether it is startable and the kind of start only. For a session no longer in the
+  list, bulk_start falls back to the refusal recorded when the question was drawn. The helm still refuses the request,
+  so nothing wrong runs. Paths under crates/gui/farhelm-gui/src/. Not verified: The finding says the shared hold check
+  does not cover suspended or stopped hosts; I did not read all of that check. Bucket: `other`. `other` is right: no
+  wrong action is taken.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-settle-closed-output-fires-while-deferred.md
+
+- Outcome: `discard`
+- Assessment: An agent ends normally while Farhelm is far behind in passing it messages. Farhelm can give up waiting too
+  early and show the session as failed instead of ended, saying that some messages were not delivered. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. While Farhelm postpones reading the agent's output,
+  it ignores the exit record (direct_agent/runtime.rs:1235), but the five-second timer for an agent that closed its
+  output keeps running: settle_closed_output (runtime.rs:1361) and closed_output_pending (runtime.rs:1399) do not look
+  at the postponement. It needs a backlog so large that no further message fits, a closed output, lost error output in
+  between (on_gap, runtime.rs:1157) and the agent's input blocked for five seconds. output_is_over (runtime.rs:897) does
+  not prevent it, since it needs an exit or an earlier error. Not verified: Whether this combination can occur with a
+  real agent; settling it would need a running test. Bucket: `other`. `other` is right: a wrong status, no lost files.
+- Decision: One question settled 18 findings: "Can Farhelm ignore agent behavior that no agent has been seen to show?"
+  The maintainer chose "Fix the two that could mislead you, drop the rest" on 2026-12-24: Refuse an agent that speaks
+  another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
+  December 21 decision for those two. For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-parked-direct-agent-keeps-text-size-active.md
+
+- Outcome: `discard`
+- Assessment: You send a prompt to an agent in the Farhelm interface, switch to a session that shows no terminal (an
+  interrupted one, say) while that prompt is still on its way, and press the terminal text size shortcut. Nothing
+  changes on screen, but the size of all your terminals has changed. Confirmed. Checked on main (`230cbcdb1`) by reading
+  the code, not reproduced. main_view.rs:395-404 lets the shortcut act when text_size::any_terminal_open is true, which
+  only asks whether any enrolled surface is still alive (text_size.rs:140-147). SessionPane::park (session_pane.rs:673
+  on) keeps a direct agent's whole set alive off screen while it holds submitted work, so it counts. step
+  (text_size.rs:151) then saves the shared preference. The existing tests cover an open terminal and none at all, not a
+  parked one (header_tests.rs:4197, 4220). Not verified: Not run. Bucket: `other`. other is right, at its low end.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-clear-repeats-false-lost-input-warnings.md
+
+- Outcome: `discard`
+- Assessment: You use the Farhelm interface and have a message waiting behind the agent's work. The message is released
+  just as Farhelm loses its connection to the agent, and Farhelm reconnects and sends it anyway, but the chat says it
+  may not have been delivered and to send it again. If you do, the agent gets the same instruction twice. A similar
+  false warning can appear about a permission answer you never gave. Confirmed. Checked on main (`230cbcdb1`) by reading
+  the code, not reproduced. runtime.rs:1586-1592 (unrecorded_user_messages) counts every message with recorded == false
+  and a user kind; warn_about_lost_input (1639-1678) adds one warning for each and keeps copies for a fresh /clear
+  transcript (1852). queued_prompts_missing_from (1602-1621) compares only the two queues, so a prompt that left the old
+  queue but is still in the restored one is warned about and also sent. Automatic cancellations use the user kind
+  PermissionAnswer: acp.rs:3566, 3985 and 5916, with is_users at driver.rs:167-176. Forms already avoid this, because
+  refuse_form takes the kind from its caller (acp.rs:5926-5933). The code comment accepts only one false case, a
+  checkpoint whose acceptance never arrived (runtime.rs:1583-1585). The extension's ordinary-reconnect route is the same
+  code. The window is from the release until the next checkpoint is accepted; a message is not sent before that
+  checkpoint, so the window is short. Not verified: How often a healthy local connection is lost inside that window.
+  Nothing was run. Bucket: `other`. other is right: a misleading warning, and nothing is lost.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-acp-restore-skips-filtered-option-bounds.md
+
+- Outcome: `discard`
+- Assessment: When Farhelm reconnects to a running chat session, it reads that session's saved state. If the state had
+  been forged or damaged so that a waiting permission request held a huge number of hidden answers, Farhelm would accept
+  it and use more memory. No version of Farhelm saves such a state, so a user would not meet this. Confirmed. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. direct_agent/acp.rs:1495 (restore) sizes and validates waiting
+  requests through permission_request (acp.rs:6011), which leaves out approving options when a request is refusal-only
+  (acp.rs:6025). The loop at acp.rs:1764-1774 then checks every stored option, but only its agent ID and kind, not the
+  count, Farhelm's own ID or the label. The only shipped writer is on_request, which always keeps at most 64 options and
+  cuts labels (acp.rs:4139-4149), so the bad state needs a corrupt or hand-made checkpoint. The whole checkpoint is
+  still bounded by its own size limits. Bucket: `other`. `other` is right: no user effect.
+- Decision: One question settled 12 findings: "Should these internal loose ends be tidied, although nothing goes wrong
+  today?" The maintainer chose "Fix the six small ones, drop the rest" on 2026-12-24: Each needs up to about 25 lines.
+  For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-xtask-records-sync-file-to-dir-replacement.md
+
+- Outcome: `discard`
+- Assessment: No effect on someone using Farhelm. An agent deletes a file from the shared work logs while another agent
+  replaces that same file with a folder of the same name. The first agent's next update of the logs fails with a git
+  error, and running it again works. Partly correct. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  xtask/src/records/clone.rs: for a locally deleted file, matches() (853-900) treats the remote folder as absent, so the
+  path is taken as already up to date, while the folder's contents also make it a conflict (sync, 419-475). set_aside
+  then restores the old file and stage_remote_entry (957-978) stages the folder as if it were a file. Replayed the same
+  git commands in a scratch repo with git 2.43. Corrected: git does not refuse the folder entry; it accepts it and
+  writes a wrong index entry (`a/foobar` for `a/foo/bar`). The merge then fails with "Untracked working tree file
+  'a/foo' would be removed by merge". The next sync goes through its ordinary conflict path and succeeds with the right
+  files; a harmless stray index entry is left, and pushes do not use that index as their base. Also corrected: a file
+  that was edited rather than deleted takes the ordinary conflict path and works. Not verified: Replayed as separate git
+  commands, not through the tool. Any git version other than 2.43. Bucket: `other`. `other` is right; it is less serious
+  than filed because a retry recovers.
+- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
+  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
+  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
+  that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-spec-for-since-drops-added-then-removed-obligations.md
+
+- Outcome: `discard`
+- Assessment: Nobody using the app sees this. If a change under review adds a reading requirement and a later revision
+  removes it, the reviewer's helper does not mention that it disappeared. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. scripts/spec-for, resolve_diff_since (from about 3110) builds the newly routed list
+  only from the head revision's entries (loop around 3340-3390). An entry present at the previously reviewed revision
+  and gone at head is never compared, and edits only to a manifest's front matter are reported only through the
+  front-matter listing. Not verified: Not reproduced by running the helper on a made-up change. Bucket: `other`. `other`
+  is right, at its low end.
+- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
+  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
+  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
+  that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-acp-meta-unbounded-checkpoint-budget.md
+
+- Outcome: `discard`
+- Assessment: You use Farhelm's own chat with an agent. If the agent advertised many megabytes of model or setting
+  choices, Farhelm could fail to save the session's state and stop serving that chat, saying it hit a bug. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. direct_agent/acp.rs:5700 (save) writes the
+  advertised settings and the agent's plan whole. config_options (acp.rs:6385) and collect_choices (acp.rs:6504) cap
+  counts at 64 and labels at 1 KiB, but nothing caps the total. checkpoint.rs:339 (encode) sheds only the set-aside and
+  visible transcript when over the 12 MiB budget (checkpoint.rs:142). With the largest allowed partial line (4 MiB,
+  checkpoint.rs:149) and unwritten input (2 MiB, checkpoint.rs:165) on top, the result can pass the host's limit, and
+  publish_checkpoint (runtime.rs:4547) then ends the runtime as unusable. By reading, it takes several megabytes of
+  settings at the caps together with the other parts near theirs. Not verified: The byte totals come from reading the
+  limits; no oversized checkpoint was built. No agent is known to advertise anything near this much. Bucket: `other`.
+  `other` is right; the harm is large for that session, but the trigger is unrealistic.
+- Decision: One question settled 18 findings: "Can Farhelm ignore agent behavior that no agent has been seen to show?"
+  The maintainer chose "Fix the two that could mislead you, drop the rest" on 2026-12-24: Refuse an agent that speaks
+  another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
+  December 21 decision for those two. For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-checkpoint-launch-plan-unbounded.md
+
+- Outcome: `discard`
+- Assessment: When Farhelm reconnects to a running chat session, it reads the settings the session was started with. If
+  they had been forged with an enormous first message, Farhelm would accept it and could send it to the agent. No
+  version of Farhelm saves such settings, so a user would not meet this. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. decode_plan (direct_agent/checkpoint.rs:451-479) checks the shape of the settings
+  and the exact model and effort IDs, but not the size of the first prompt, the folder or the added instructions. opened
+  then queues that prompt. Prompts in other restored steps are held to a 64 KiB limit. Creating a session already limits
+  the prompt (R-34SJ0), so only a corrupt or hand-made checkpoint gets here, and its total size is still bounded.
+  Bucket: `other`. `other` is right: no user effect.
+- Decision: One question settled 12 findings: "Should these internal loose ends be tidied, although nothing goes wrong
+  today?" The maintainer chose "Fix the six small ones, drop the rest" on 2026-12-24: Each needs up to about 25 lines.
+  For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-codex-home-probe-hangs-on-error.md
+
+- Outcome: `discard`
+- Assessment: You start a Codex session with a profile, and Codex answers Farhelm's question about its folder with an
+  error. Farhelm keeps waiting for a better answer for 30 seconds and then says Codex did not answer, although it did.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. launch.rs:1819 sets the 30 s deadline.
+  launch.rs:1892-1945 keeps the program's input open until an answer is recognized, and launch.rs:1991-2008 skips a
+  reply that is an error or has no usable absolute path, so a program that stays running is waited for in full. The
+  outcome is then reported as unanswered ('it did not answer within 30 seconds'). The tests from about launch.rs:9892
+  use stand-ins that exit, so they miss it. Corrected: the failure type has been renamed since the review. Not verified:
+  Whether any supported Codex version really answers with an error or without a path. R-T7RS3 records the path as
+  verified on 0.177.4, minimum 0.172.0. Bucket: `other`. other is right: a delay and wrong wording, on an unobserved
+  trigger.
+- Decision: One question settled 18 findings: "Can Farhelm ignore agent behavior that no agent has been seen to show?"
+  The maintainer chose "Fix the two that could mislead you, drop the rest" on 2026-12-24: Refuse an agent that speaks
+  another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
+  December 21 decision for those two. For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-codex-row-gone-cleanup-strands-profile-record.md
+
+- Outcome: `discard`
+- Assessment: If deleting a Codex session's small settings file fails at the wrong moment, a tiny record of it stays on
+  disk for good. You would not notice anything. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. `remove_profile_best_effort` (launch_artifacts.rs:502) keeps the record when the file cannot be removed.
+  It is also used where the session is already gone (431, 555, and core.rs:12864), so nothing returns for it, and the
+  folder sweep skips these records (966). R-1C96D wants the record removed on Delete regardless. Not verified: Not run;
+  it needs a file removal to fail. Bucket: `other`. `other` fits; it is at the bottom of it.
+- Decision: One question settled 12 findings: "Should these internal loose ends be tidied, although nothing goes wrong
+  today?" The maintainer chose "Fix the six small ones, drop the rest" on 2026-12-24: Each needs up to about 25 lines.
+  For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-config-import-blocker-dup-id.md
+
+- Outcome: `discard`
+- Assessment: The report says that when two sandboxes, containers or busy hosts share a name, a screen reader would miss
+  one of the reasons a settings import is blocked. Farhelm does not let two hosts share a name, so this should not come
+  up. Incorrect. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The mechanism is real:
+  settings/transfer.rs:1086-1096 builds the id from the name, and vendor/gpui/src/window/a11y.rs:414-421 drops a
+  duplicate node (and asserts in debug builds). The premise is wrong: the database column has no unique constraint, but
+  the code refuses duplicate names (farhelm-helm/src/store.rs:2828-2869 new_entry_conflict; update_alias and check_alias
+  about 9792-9879), as R-SD8RV and R-S6C8B require. Each host or recipe gives one blocker (store/config_bundle.rs about
+  3162-3205; config_routes.rs:206-233). Generated sandbox names end in a random suffix
+  (provisioning/tensorlake_add.rs:146-164). One narrow gap: registering a new environment checks its destination but not
+  whether its generated name equals an existing alias (environment/mod.rs:258-263, store/podman.rs:692-693). That takes
+  an alias that matches a random name in advance. Not verified: How session container names are generated was not
+  traced; the test fixtures use a `farhelm-sess-` prefix. Bucket: `other`. `other` is as high as it could be; the
+  premise does not hold.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-delete-skips-live-direct-host-without-record.md
+
+- Outcome: `discard`
+- Assessment: If an agent's saved launch file has gone missing, deleting its session ends the agent but can leave a
+  small Farhelm helper process running until Farhelm next starts. You would not normally notice. Partly correct. Checked
+  on main (`230cbcdb1`) by reading the code, not reproduced. Delete builds its list of direct agent hosts only from
+  saved launch records (session_hosts.rs around 412-585), then closes the connection and ends only those (teardown.rs
+  around 665-671). The agent itself is still swept through its pinned process (teardown.rs around 454-462), so only the
+  idle host process remains, and startup cleanup reclaims it. Not verified: How a record could go missing in ordinary
+  use was not established. Not run. Bucket: `other`. `other` fits: the agent is ended and no work is lost.
+- Decision: One question settled 25 findings: "Can these very rare cases stay as they are, although the result would
+  matter?" The maintainer chose "Fix the 13 where Farhelm would act wrongly or leave you stuck, leave the rest" on
+  2026-12-24: Fixes the cases where Farhelm acts on a machine or service it didn't check, weakens an approval, leaves an
+  agent running unseen, or loses your words or a control you need. Leaves lost notices after a double failure, very
+  narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
+  harmless twice in November. For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-direct-lines-feed-overlong-whole-json.md
+
+- Outcome: `discard`
+- Assessment: An agent in the Farhelm interface writes one message of more than 4 MiB. Farhelm says it ignored it, as it
+  should, but keeps holding pieces of the rest until the message ends. You would not notice anything: a real message's
+  tail can never pass for a message of its own. Partly correct. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. runtime.rs:441-497 (Lines::feed): after an overlong line sets skipping, later pieces are collected again
+  up to 4 MiB and checked with is_whole_json_object at the newline. Correction: the claimed consequence, taking the tail
+  for a protocol message, cannot happen for protocol output. The comment at runtime.rs:422-429 gives the reason, and I
+  checked it: a proper suffix of one JSON object ends in an unmatched brace or an unterminated string. Only non-JSON
+  output that ends in an object could pass, and the driver treats that as a stray message. The buffering is documented
+  on the skipping field (415-419). A saved partial line is held to the same 4 MiB as any other unfinished line, so the
+  checkpoint budget is not exceeded by it. Not verified: Nothing was run. Bucket: `other`. other is right, and even that
+  is generous.
+- Decision: One question settled 12 findings: "Should these internal loose ends be tidied, although nothing goes wrong
+  today?" The maintainer chose "Fix the six small ones, drop the rest" on 2026-12-24: Each needs up to about 25 lines.
+  For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-host-creds-done-stale-reload.md
+
+- Outcome: `discard`
+- Assessment: You save which credentials a machine gets, and someone changes them elsewhere at the same moment. The form
+  can keep showing the older choice, and saving again would put it back. Partly correct. Checked on main (`230cbcdb1`)
+  by reading the code, not reproduced. crates/gui/farhelm-gui/src/hosts/settings/credentials.rs:695 (`settled`): the
+  success arm reloads from the reply without catching up with newer pushed data. Correction: the helm reads the host
+  after waiting for delivery (crates/farhelm-helm/src/hosts.rs around :938-950), so the window is only from that read
+  until the reply is sent (ui_channel.rs around :1107-1125), and it needs a second writer. Adopting a new host identity
+  changes the identity and freezes the form. Not verified: Not run. I did not search every way a second writer could
+  arise. Bucket: `other`.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-host-creds-error-resurrects.md
+
+- Outcome: `discard`
+- Assessment: A machine's credentials choice is refused, you pick another, and the error goes away. If you go back to
+  the first choice, the old error returns before you try to save, usually still true. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. crates/gui/farhelm-gui/src/hosts/settings/credentials.rs:761
+  (`error`) hides the reason by comparing the current choices with the refused ones and never clears it, so returning to
+  the same choices shows it again. The module's doc comment says a change "takes it away", while the field's own comment
+  describes the pairing as deliberate. Not verified: Not run. Bucket: `other`.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-host-process-test-pre-exec-alloc.md
+
+- Outcome: `discard`
+- Assessment: Nobody using the app sees this. If one automated check finds its setup already wrong, it could in theory
+  hang instead of reporting the problem. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/agent-host/tests/host_process.rs about 447-458: `io::Error::other` allocates inside `pre_exec`, under a comment
+  that says only async-signal-safe calls are made. It is reached only when descriptor 64 or 65 is already open. The
+  crate's tests run one process per test or on one thread (R-1JM4B), so the hang needs an unusual run as well. Not
+  verified: No hang has been observed. Bucket: `other`. `other` is right, at its low end.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-launcher-recent-footer-missing-live-value.md
+
+- Outcome: `discard`
+- Assessment: If you use a screen reader and move through recent setups in the launcher, the extra line below the
+  results with custom flags and wrapper is not announced as it changes. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. launcher/view/search.rs:1306-1312 draws the footer as plain text with no role. The
+  row's own accessible name already carries the setup including its flags (launcher/recents.rs:436 onward), so a screen
+  reader user can still get the words from the row. Not verified: Not tried with a screen reader. Bucket: `other`.
+  `other` fits.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-open-tab-refuses-connecting-after-claim.md
+
+- Outcome: `discard`
+- Assessment: You open a terminal tab just as the session's agent is reconnecting. Instead of waiting a moment, Farhelm
+  says it is still connecting and asks you to try again shortly; trying again works. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. core.rs:15517-15543 waits for the connection before taking the
+  session's lock. It then checks again under the lock without waiting, which its comment states as a choice, and refuses
+  near core.rs:15592-15597 if a new connection attempt has begun in between. R-HHQBD says that 'the open waits for its
+  answer, up to one connection attempt's deadline'. Not verified: How often a reconnect falls in that window. Not run.
+  Bucket: `other`. other is right.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-settings-secret-error-resurrection.md
+
+- Outcome: `discard`
+- Assessment: Saving a credential or key fails with an error. You change the secret and the error goes, but if you put
+  the first secret back, the old error reappears before you have tried again. Confirmed. Checked on main (`230cbcdb1`)
+  by reading the code, not reproduced. settings/credentials/editor.rs keeps the error with the text it was about and
+  shows it whenever the current text is equal; tensorlake_key.rs:313 and outcome() (about :371) do the same. The code
+  comment describes the comparison as deliberate ('Shown while the secret is unchanged'). Name edits do clear the error
+  outright. The kept copy of the secret stays in the app's own memory. Bucket: `other`. other is right; no secret leaves
+  the app.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-spec-for-strip-cfg-test-parsing.md
+
+- Outcome: `discard`
+- Assessment: No effect on users. An advisory check that warns about undocumented links between parts of the code can
+  skip shipped code or read test code as shipped, so a maintainer may miss a hint or get a wrong one. Confirmed. Checked
+  on main (`230cbcdb1`) by reading the code, not reproduced. scripts/spec-for, about lines 4664-4740: the end of an item
+  is taken as its first balanced brace pair, every '<' counts as nesting, and an inner test attribute anywhere drops the
+  whole file. The match-arm shape the finding describes does occur in scope.rs (566, 1019, 1144, 1223, 1370). The check
+  is advisory and exits 0. No file with a nested inner test attribute turned up in my search. Not verified: Whether any
+  current file is actually mis-scanned with a different result. Not run. Bucket: `other`. other is right.
+- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
+  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
+  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
+  that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-stopped-host-auto-start-after-release-await.md
+
+- Outcome: `discard`
+- Assessment: The report says Farhelm could start a stopped container after a slow wait, against a newer user choice.
+  For containers that wait finishes immediately, so users do not see this. Incorrect. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. Only containers start automatically, and release_shared_connections returns at once
+  for them: crates/farhelm-helm/src/transport.rs:443-450 returns early because a container has no ssh access of its own
+  (store.rs:1476-1481, :1671-1676). Sandboxes do wait there but are resumed only by hand. The wait is also bounded at 2
+  x 5 s against a 15 s hold (transport.rs:495, manager.rs:4408), and the start itself takes the lifecycle lock or is
+  refused as busy. The code now sits at manager.rs about :5366-5450. Bucket: `other`. No longer a finding.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-supervisor-transcript-push-pins-past-overbudget.md
+
+- Outcome: `discard`
+- Assessment: An agent in the Farhelm interface prints more than 128 KiB of startup output in a few dozen huge lines and
+  then loads a very long old conversation. One of the startup lines may disappear while a shorter one after it stays.
+  Partly correct. Checked on main (`230cbcdb1`) by reading the code, not reproduced. transcript.rs:821-833 (push) checks
+  each new startup notice against the budget on its own, so a short one after a refused long one is still kept, while
+  pinned_notices (906-928) stops at the first that does not fit. trim (842-873) then removes the unkept one first.
+  Correction: the drop is not entirely unannounced, because trim sets omitted and viewers are told that earlier history
+  is missing, though not where. Reaching 128 KiB takes at least 32 plain lines of 4 KiB each, since a line is held to 4
+  KiB and 40 lines are shown (runtime.rs), or heavy use of control characters. The conversation must also pass 2 MiB or
+  8192 events. Bucket: `other`. other is right.
+- Decision: One question settled 18 findings: "Can Farhelm ignore agent behavior that no agent has been seen to show?"
+  The maintainer chose "Fix the two that could mislead you, drop the rest" on 2026-12-24: Refuse an agent that speaks
+  another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
+  December 21 decision for those two. For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-templates-close-macos-add-menu-focus.md
+
+- Outcome: `discard`
+- Assessment: On a Mac, you have a template with unsaved changes and its menu for adding a field open, and you close the
+  dialog. When you choose Keep editing, the keyboard may not return to where you were in the editor. The unsaved changes
+  are kept. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. templates/dialog.rs:370-388
+  dismiss forgets the add menu (editor.rs:361) before the unsaved-changes question is asked. ask_leave (568-622) then
+  records the menu's item, which is no longer drawn, as the place to return to. focus.rs documents ReturnTo::Always: a
+  control that is no longer drawn falls back to what held focus before, or to recovery. Not verified: Where focus
+  finally lands; needs a Mac. Bucket: `other`. `other` fits: focus only, no lost edits.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-transcript-links-left-stale-dismissed-bounds.md
+
+- Outcome: `discard`
+- Assessment: You put away a link's preview with Escape, then a card appears over the spot where the preview was while
+  your pointer rests there. When the card goes away, clicking the link is refused until you move the mouse off it.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/gui/farhelm-gui/src/direct_agent/links.rs `left()` tests the display's last drawn bounds without checking that
+  it was dismissed. Correction to the finding: commit 35cb161c9 (2026-12-24, #6071) knowingly documents this in the NOTE
+  on `left()` and stopped blaming the window for web links; tests.rs:15842
+  `a_hold_begun_by_a_card_over_a_dismissed_display_does_not_blame_the_window` pins that. A file link's words still
+  suggest enlarging the window. Not verified: Read from source, not run. Bucket: `other`. other is right: safe refusal,
+  self-clearing.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-resent-typed-prompt-upgraded-to-command.md
+
+- Outcome: `discard`
+- Assessment: You type a message that starts with an agent command whose name contains odd escaped characters, bring it
+  back and send it again. If the agent then withdraws that command, a later recall can give you slightly changed text.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/gui/farhelm-gui/src/direct_agent/slash.rs `Completed::sent_name` (about 1226) returns a name whenever it is
+  advertised, also for a record that only marks typed text; view.rs about 4044 sends with it, and `read_back`
+  (about 4846) then treats the prompt as a completed command and escapes `<U+`. R-3K9DF says a prompt that went out as
+  typed holds no name Farhelm wrote and comes back exactly as it went. The name must literally contain `<U+...>`, which
+  no agent we know of advertises. Not verified: Whether any shipped agent ever advertises such a command name; none was
+  found. Bucket: `other`. other is right: no known way to reach it.
+- Decision: One question settled 18 findings: "Can Farhelm ignore agent behavior that no agent has been seen to show?"
+  The maintainer chose "Fix the two that could mislead you, drop the rest" on 2026-12-24: Refuse an agent that speaks
+  another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
+  December 21 decision for those two. For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-slash-menu-hide-missing-redraw.md
+
+- Outcome: `discard`
+- Assessment: You have the command menu open in an agent's message box and it has to hide because there is no longer
+  room. The line describing the menu's keys can stay for a moment after the menu is gone. Partly correct. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. layers.rs, PlacedPopover::prepaint (about 2990-3003) marks the
+  menu hidden without scheduling a redraw, as claimed. Corrected: the hint now lives in
+  direct_agent/view/prompt_strip.rs:655-672, is worded "Enter runs · Tab completes · Esc closes", and shows only when
+  the agent advertises no settings and nothing is queued. Its comment deliberately accepts that the hint follows on the
+  next frame. The claimed indefinite staleness looks overstated: running work redraws every second, and a focused
+  message box's caret blinks every 500 ms by default and notifies its view (gpui-base 1.1.0 input/base/state.rs:1066,
+  blink_cursor.rs:5,69-72). Enter follows the live state, so only the hint is wrong. The existing hint test
+  (direct_agent/tests.rs, about 12823) forces a redraw. Paths under crates/gui/farhelm-gui/src/ unless named otherwise.
+  Not verified: That the caret's blink redraws the hint in the running app was read from source, not observed. Bucket:
+  `other`. `other` is right: brief and cosmetic.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-direct-agent-pre-veil-inert-clicks.md
+
+- Outcome: `discard`
+- Assessment: In the instant before Farhelm greys out a chat, a click on a file's remove button, the new-lines button or
+  the reconnect button still works. Each does exactly what you clicked. Partly correct. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. Still without an inert check in crates/gui/farhelm-gui/src/direct_agent/view.rs:
+  remove_chip (5936), show_newest (6976, 9775), the reconnect banner (9410) and card (9450). Corrected: the tool
+  drawer's heading is now guarded (about view.rs:7225), as are the line control and the table scrollbar. Bucket:
+  `other`.
+- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
+  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
+  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `discard`. This
+  is the one that the council would leave alone.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-hardcoded-provider-wording-outside-env-ui.md
+
+- Outcome: `discard`
+- Assessment: Nothing is wrong on screen today. Many screens say 'sandbox or container' in their own text, so adding a
+  third kind of environment would mean finding and changing each of them. Partly correct. Checked on main (`230cbcdb1`)
+  by reading the code, not reproduced. Still outside the shared wording file, all under crates/gui/farhelm-gui/src:
+  launcher/destination_rows.rs:172, launcher/view/checkout.rs:87, launcher/view/search.rs:1052, notices.rs:93,
+  settings/recipes.rs:114, settings/recipes/editor.rs:1049, settings/transfer.rs:688, session_list/bulk.rs:1553,
+  session_pane/details.rs:467, approvals/model.rs:244 and others. Corrected: two cited cases are gone, the session
+  menu's Stop and Suspend text and 'Container is stopped' (now environment_ui.rs:1478-1492). Bucket: `other`.
+- Decision: One question settled 12 findings: "Should these internal loose ends be tidied, although nothing goes wrong
+  today?" The maintainer chose "Fix the six small ones, drop the rest" on 2026-12-24: Each needs up to about 25 lines.
+  For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-split-body-page-pane-collapses-short-window.md
+
+- Outcome: `discard`
+- Assessment: If Farhelm's window is much shorter than the size it normally allows, a Settings page can shrink until its
+  content can't be seen or scrolled to. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  components/dialog.rs:58 gives the body a minimum height of 36 px, and settings/frame.rs puts a fixed page heading over
+  a pane that may shrink to zero, so the heading uses the minimum up. R-FDMZZ and R-GN61V promise that the whole card
+  scrolls instead. The app's minimum window is 720x560 (R-A373P), and it doesn't happen at that size. Not verified:
+  Actual heights; derived from the layout code, not measured. Bucket: `other`. other is right.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-agent-host-out-of-descriptors-macos-rlim-infinity.md
+
+- Outcome: `discard`
+- Assessment: Nobody using the app sees this. On a Mac set to allow unlimited open files, one automated check could fail
+  while cleaning up after itself, which would look like a product fault and waste time. Unresolved. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. crates/agent-host/src/host.rs:3605-3675: the test lowers the soft
+  open-file limit and its Drop asserts that restoring the old value succeeds. CI runs this suite on macOS
+  (.github/workflows/ci.yml, `macOS agent host tests`, around 143-148).
+  crates/farhelm-supervisor/src/open_files.rs:17-20 says macOS documents accepting at most OPEN_MAX (10240) even under
+  an unlimited hard limit, which supports the premise. The same file's test (95-96) calls 256 the usual macOS start, so
+  an unlimited soft limit is not the normal case. Not verified: Whether macOS really refuses to restore an unlimited
+  soft limit, and whether any machine that runs this test starts with one. Only a run on such a Mac could settle it.
+  Bucket: `other`. `other` is right.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-browse-after-escape-keeps-dismissed-pick.md
+
+- Outcome: `discard`
+- Assessment: The report says that pressing Escape to close the command menu and then Up quickly keeps the choice you
+  dismissed. Farhelm redraws between the two keys and forgets the choice then, so this does not happen. Incorrect.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. Closing the menu notifies the layer stack
+  (crates/gui/farhelm-gui/src/layers.rs:1690-1702). The interface library draws a changed window before it handles the
+  next key (vendor/gpui/src/window.rs:7249-7252), and the chat view is not cached, so its render notices the Escape and
+  drops the pick (about direct_agent/view.rs:9850) before Up reaches browse (view.rs:4883-4918). The reviewer's premise
+  that the view need not redraw is wrong. Not verified: Follows from source; not run. Bucket: `other`.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-podman-manager-probe-drops-inline-context.md
+
+- Outcome: `discard`
+- Assessment: When one step of checking a container host times out, the short message says only that a command timed
+  out, not which part of the check failed. The full message has the explanation. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-helm/src/environment/podman_probe.rs: run
+  (:1727-1760) writes the short text as '{reason} - ...', but manager_read_failure (:1911-1922) goes through
+  check_failure (:1634-1639), which rewrites cause and message and leaves the short text, so the bare 'container host
+  command timed out' remains. The desktop app shows the short text (crates/gui/farhelm-gui, container host view about
+  :1048-1056). Bucket: `other`. Fits `other`, at the low end.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-hosts-panel-failure-target-stays-armed.md
+
+- Outcome: `discard`
+- Assessment: If you open the details of a host's connection error and the host then recovers, a later error on that
+  host can show its details without you asking. What it shows is true; it is only opened for you. Confirmed. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. crates/gui/farhelm-gui/src/hosts.rs:316-333 keeps the opened
+  target, a host id plus incarnation (`failure_target`), after the failure clears. crates/farhelm-helm/src/manager.rs
+  around :7450-7475 changes the incarnation only on a client change or a new version skew, so a later failure can match
+  the old target. Leaving the Hosts panel ends it. Not verified: Not run. Bucket: `other`.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-close-guard-missing-observer.md
+
+- Outcome: `discard`
+- Assessment: The finding says a tab's close button could look disabled longer than it is, after a tab closes and
+  another slides under the mouse. That does not happen: the tab bar redraws when the button becomes usable again.
+  Incorrect. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The tab strip reads the guard while
+  drawing (crates/gui/farhelm-gui/src/terminal/set.rs ~1925). GPUI records everything read during a draw
+  (vendor/gpui/src/app/entity_map.rs; app.rs ~1619-1647), so a notify on the guard (app.rs ~3500-3537) finds the window
+  and schedules a redraw (window.rs:181-206). No shipped view is cached (cache.rs is used only by tests), so the whole
+  strip redraws. The same mechanism was in the GPUI version at the reviewed commit 274581c84 (window.rs there, lines
+  1496 and 3227-3257), so the finding was wrong then too. Not verified: Not run; read from source. Bucket: `other`. No
+  bucket fits: the finding is wrong.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-overbudget-osc8-edit-keeps-link-equal.md
+
+- Outcome: `discard`
+- Assessment: A program shows a link whose text is thousands of characters long and changes that text while you hold the
+  mouse button on it. The click still opens the link. It goes to the destination the hover already showed, next to a
+  note that the text couldn't be checked. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  link_disclosure.rs resolve_osc: over 128 rows or 8,192 units the label is empty, the reading absent and the
+  hidden-text flag false, so two readings with other text but the same id, address and ranges are equal, and the release
+  handler's comparison (attached.rs, 'still.as_ref() != Some(&press.link)') lets the click through. verdict() then shows
+  only the incomplete warning, without text, plus the real target. Any change of address cancels the click. Not
+  verified: Not run. Bucket: `other`. other is right, at the low end: no harm is shown.
+- Decision: One question settled 18 findings: "Can Farhelm ignore agent behavior that no agent has been seen to show?"
+  The maintainer chose "Fix the two that could mislead you, drop the rest" on 2026-12-24: Refuse an agent that speaks
+  another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
+  December 21 decision for those two. For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-tailscale-status-failure-drops-timeout-cause.md
+
+- Outcome: `discard`
+- Assessment: If Tailscale answers with something unreadable and then hangs, Farhelm still says that it timed out. Only
+  an extra technical detail about the timeout is missing. Confirmed. Checked on main (`230cbcdb1`) by reading the code,
+  not reproduced. crates/farhelm-helm/src/ssh/tailscale.rs ~479-509 (status_failure) does not attach the underlying
+  cause when there is an exit status, unreadable standard output and other output. The message shown to the user still
+  states the timeout, so what is lost is the attached cause. Not verified: Whether any real Tailscale version produces
+  this combination. Bucket: `other`. 'other' fits; near the bottom.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-tensorlake-unanswered-reason-dropped-prespawn.md
+
+- Outcome: `discard`
+- Assessment: If the sandbox service does not answer and the local ssh program also fails to start, the detailed
+  connection log misses the first reason. The main error still shows it. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. crates/farhelm-helm/src/manager.rs: the arm for an unanswered status check (about
+  :5975-5990) adds the reason only to the error text, and the diagnostic block built when ssh never started (about
+  :5735-5757) is left unchanged. Bucket: `other`. Below `other` in effect.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-retry-observed-suspending-flips-connecting.md
+
+- Outcome: `discard`
+- Assessment: The report says pressing Retry while a sandbox is suspending makes it briefly show as connecting and
+  resets its time. It does not: the state and time stay as they were. Incorrect. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. The Retry route (crates/farhelm-helm/src/hosts.rs about :1934-1938) calls retry_now,
+  which is nudge_now(host, false, None) (manager.rs:3736-3738), so it does not open a fresh connecting window. The
+  suspending arm passes that false on, and connect_phase publishes Connecting only when it is true (about :5510). The
+  reviewed commit 587dbc49 had the same call. The variant that opens a window is used only by resume and by setup. Not
+  verified: No test pins this for Retry; the nearest (manager.rs about :18117) only probes again. Bucket: `other`. No
+  longer a finding.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-owned-elsewhere-suspending-spurious-resume.md
+
+- Outcome: `discard`
+- Assessment: If a sandbox that another Farhelm manages is just being suspended, your Hosts panel can offer Resume for
+  it, although nothing needs resuming yet. The offer goes back to Suspend once the suspension has finished. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. crates/gui/farhelm-gui/src/hosts/offers.rs around
+  :404-441 and `button` in lifecycle.rs offer it for this state, added by 587dbc49c (#5815). Correction: the tooltip now
+  reads "Resume this sandbox and continue its running processes" (environment_ui.rs around :1522).
+  crates/farhelm-helm/src/manager.rs around :6019-6026 clears the observation when the suspension ends, and the menu
+  then offers Suspend again. Not verified: Not run. Bucket: `other`.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-host-collision-omits-unaliased-environments.md
+
+- Outcome: `discard`
+- Assessment: A user has a sandbox without a custom name and adds a computer with the same name as that sandbox. Both
+  appear under one name in the list, and an agent asked to use that name is told it is ambiguous. Confirmed. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-helm/src/store.rs:2894 (alias_collision)
+  compares only explicit aliases and the local computer's name, and 2828 (new_entry_conflict) likewise. A Podman
+  environment is registered without an alias (store/podman.rs:693) and is then displayed by its environment name
+  (aggregate.rs). Renaming an existing entry does compare all displayed names. In agent_requests.rs, resolving a name
+  refuses when it is ambiguous, tells the user to rename, and ignores session-owned environments, so nothing is sent to
+  the wrong computer. R-SD8RV and R-4V6T5 govern this. Not verified: Not executed. Bucket: `other`. 'other' fits: no
+  action goes to the wrong computer.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-menu-header-clamp-splits-escape.md
+
+- Outcome: `discard`
+- Assessment: You use a screen reader, and a host or session name is over 60 characters long with an invisible character
+  right at the cutoff. The menu's spoken name ends in a stray "<" or "<U" instead of ending cleanly before it.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. components/menu_header.rs
+  `clamp_sentence` looks for "<U+" inside the already cut text, so an escape starting at character 62 or 63 of 64 isn't
+  recognized. The test covers only position 60. By the same reasoning position 61 works, since the whole "<U+" then
+  fits. The cut name is used only as an accessible name. Bucket: `other`. `other` is right, at its very low end.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-bulk-env-reword-moves-gone-target-to-others.md
+
+- Outcome: `discard`
+- Assessment: While a bulk question about stopping or suspending is open, one of the marked sessions is deleted
+  elsewhere. The reworded question can list it among other sessions that will be affected, although it no longer exists.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. session_list/bulk_environment.rs,
+  Disclosure::new (about 635-657) builds the other affected sessions from the earlier reading minus the still-selected
+  ones, and checked (about 233-265) drops sessions proven gone, so a gone one moves to the others. The comment describes
+  this on purpose for a session excluded from the action, where it is right; it does not consider a deleted one.
+  R-G7ACS: "For environments retain fetched activity". The error only warns too much. Paths under
+  crates/gui/farhelm-gui/src/. Not verified: Not reproduced. Bucket: `other`. `other` is right: it errs on the safe
+  side.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-direct-agent-refolded-read-splits-group.md
+
+- Outcome: `discard`
+- Assessment: Farhelm folds several file reads into one line. If you open one of them while it runs and close it again,
+  it can stay on its own line, with the reads before and after shown as separate groups. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. crates/gui/farhelm-gui/src/direct_agent/transcript.rs `toggle`
+  (about 1890) records the call's own fold without touching the group's choices, so the slots conflict and
+  `SlotFolds::stretch` splits them; `rebuild` carries that over. R-F20D9 lists what breaks a group (an intervening item,
+  a refused call, a manually opened call), and this is none of them. But R-W4Y0S says to split at conflicting choices,
+  and `a_late_finish_respects_conflicting_group_and_individual_folds` (4727) pins "2 reads, read c, 2 reads". Not
+  verified: Read from source, not run. Bucket: `other`. other is right: cosmetic.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-settings-voice-unavailable-placeholder-saves.md
+
+- Outcome: `discard`
+- Assessment: Your chosen microphone is unplugged and Settings lists it as unavailable. Choosing that entry saves the
+  same choice again and, during a recording, tries the missing microphone again. Your setting does not change.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. components/select.rs:289 on_pick reports
+  every explicit pick, and the retained entry for a missing device is not marked unavailable. settings/voice.rs:309
+  passes the pick to save_choice, and settings.rs:1510 (not 1447, as the finding says) then calls
+  voice::controller::switch. The on_pick doc explains the repeat report: "A microphone can become available again
+  without the preference ever changing." Not verified: What a retry of the missing device looks like on a Mac during a
+  recording. Bucket: `other`. `other` fits: a redundant save only.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-settings-voice-stacks-stale-refusal.md
+
+- Outcome: `discard`
+- Assessment: Farhelm refuses to save your voice shortcut or intro text and says why. You then type something invalid,
+  and both the old refusal and the new problem are shown, so it is unclear which one applies now. Confirmed. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. settings/voice.rs about 248-262 draws the invalid message and
+  shortcut.refusal() independently; about 477-493 does the same for the intro text. drafts::save clears a refusal only
+  when a new save starts (drafts.rs about 200). settings/file_types.rs has the same pattern. Bucket: `other`. `other`
+  fits: cosmetic and very rare.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-settings-voice-rebind-arms-without-focus.md
+
+- Outcome: `discard`
+- Assessment: On a Mac, an approval card has the keyboard while Settings is open and you click to change the voice
+  shortcut. Settings says it is waiting for the new shortcut, but your keys do not reach it. Clicking the control again
+  recovers. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. settings/voice.rs:107-162
+  rebind starts the capture and then asks for focus. The focus request is refused when the layer does not hold focus
+  (focus.rs:849-873), and the capture stays on because the listeners that end it need focus. Not verified: Read from
+  source only; needs a Mac to observe. Bucket: `other`. `other` fits: no lost work, easy recovery.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-acp-contentless-permission-omits-tool-start-time.md
+
+- Outcome: `discard`
+- Assessment: The agent asks permission for a command before it has announced the command itself. After you allow it,
+  that command's row shows no running time while it runs and no duration when it ends, unlike other commands. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. A request about an unknown call that brings no
+  content or paths is remembered as a call without a visible start (direct_agent/acp.rs, end of on_request,
+  remember_call at 4201). The agent's later start then finds a call that already exists and is treated as a repeat, so
+  it gets no start time (start_tool, acp.rs:4688-4722). If that first report already says the call is complete, it gets
+  a finish time without a start. The view needs both, so it shows no time. Not verified: Whether Antigravity ever asks
+  before announcing a call. No recorded session was found that settles it. Bucket: `other`. `other` is right: cosmetic.
+- Decision: One question settled 18 findings: "Can Farhelm ignore agent behavior that no agent has been seen to show?"
+  The maintainer chose "Fix the two that could mislead you, drop the rest" on 2026-12-24: Refuse an agent that speaks
+  another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
+  December 21 decision for those two. For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-acp-catchup-superseded-turn-omits-finish-time.md
+
+- Outcome: `discard`
+- Assessment: You send two messages while a chat session is still reopening its conversation. The second replaces the
+  first at once, and the first turn's header shows no time instead of zero seconds. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. end_turn takes the finish time from the time of the current event
+  (direct_agent/acp.rs:3552). That time is absent for the reply that finishes loading a conversation and while Farhelm
+  catches up on earlier output. Two messages released in that step make the second end the first with no finish time.
+  Correction: opening a new conversation is not affected, because its reply does carry a time. Bucket: `other`. `other`
+  is right: cosmetic.
+- Decision: One question settled 18 findings: "Can Farhelm ignore agent behavior that no agent has been seen to show?"
+  The maintainer chose "Fix the two that could mislead you, drop the rest" on 2026-12-24: Refuse an agent that speaks
+  another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
+  December 21 decision for those two. For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-acp-confirmed-withdrawn-bypass-skips-yolo.md
+
+- Outcome: `discard`
+- Assessment: You switch a chat session to a mode in which the agent stops asking for permission. If the agent confirms
+  the switch but no longer lists that mode, and only its display name showed what it does, Farhelm does not mark the
+  session as running without questions. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  When the reply states a current mode, the evidence from the user's own request is dropped
+  (direct_agent/acp.rs:2722-2725). reported_mode then replaces the mode list before mode_changed looks the mode up
+  (acp.rs:2915-2917), so a mode missing from the new list is judged by its ID alone. The same reply without a current
+  mode does set the mark (test both_mode_inputs_latch_on_unrestricted_switches, acp/tests.rs, case "withdrawn"). Not
+  verified: No agent is known to confirm a mode while dropping it from its list. Antigravity's own never-ask choice was
+  not checked for a telling ID. Bucket: `other`. `other` is right: no permission is granted by it, only a mark is
+  missing.
+- Decision: One question settled 18 findings: "Can Farhelm ignore agent behavior that no agent has been seen to show?"
+  The maintainer chose "Fix the two that could mislead you, drop the rest" on 2026-12-24: Refuse an agent that speaks
+  another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
+  December 21 decision for those two. For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-voice-modified-escape-focus-layer.md
+
+- Outcome: `discard`
+- Assessment: On a Mac you dictate by holding Right Option, open the microphone menu with the mouse and press Escape
+  while still holding. The recording is discarded as it should be, but the menu stays open until you press Escape again
+  without the Option key. Partly correct. Checked on main (`230cbcdb1`) by reading the code, not reproduced. actions.rs
+  `voice_cancellation` discards the hold, then returns false for any Escape while a focus-taking layer is open, before
+  recording the key as consumed. The next guard, `voice_key_down`, does check `!modifiers.modified()`. Dismiss is bound
+  to plain Escape only, so Option+Escape closes nothing. The test `voice_menu_escape_disqualifies_a_hold`
+  (session_pane/tests.rs:3309) sends plain Escape while the modifier is down, which a Mac wouldn't deliver. Corrected:
+  "leaking the keystroke to whatever is focused" is overstated. Focus is in the open menu, which has no use for that
+  chord, so I found nothing it reaches. Not verified: What macOS delivers for Escape with a held Option key, and whether
+  any layer reacts to the modified key. Bucket: `other`. `other` is right, at its low end.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-recipe-delete-local-timestamps-api-key.md
+
+- Outcome: `discard`
+- Assessment: A Tensorlake build is interrupted before it creates anything, and you later remove your API key. Deleting
+  the recipe is then refused until you save a key again, although nothing exists at Tensorlake to clean up. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. clean_tensorlake
+  (crates/farhelm-helm/src/tensorlake/build.rs:1387-1396) requires a key whenever tensorlake_needs_cleanup
+  (environment/recipes.rs, about 362-374) is true, and that includes the local start times. Corrected: R-ST7V9 is not
+  literally broken, because R-25N6W counts a build start as needing cleanup. Saving a key unblocks the delete. Bucket:
+  `other`. Other fits.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-shared-prepare-poisons-larger-disk-waiters.md
+
+- Outcome: `discard`
+- Assessment: Two sessions start from the same Tensorlake recipe at once, one with too small a disk. Both wait for the
+  same preparation, which fails because of the small one, so the session with enough disk fails too. Starting it again
+  works. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/farhelm-helm/src/tensorlake/build.rs: start_preparation joins by recipe name (about 1585-1600), the disk check
+  in create_preparer is at 1958, the failure is stored in last_prepare_failure (about 1745-1758), and every waiter fails
+  on it (about 1560). Bucket: `other`. Other fits.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-slash-command-folds-prefix-into-recording.md
+
+- Outcome: `discard`
+- Assessment: If your custom voice instruction starts with a slash command and you extend that command from the menu,
+  the sent message may show your part folded away with the recording's instructions. The agent still gets the whole
+  message, and you can unfold it. Partly correct. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  follow_instructions (crates/gui/farhelm-gui/src/direct_agent/view.rs:1820-1847) keeps the marked range when the new
+  text extends the old. send_prompt (from view.rs:4110), complete_slash (view.rs:5516-5568) and the fill step in
+  run_slash never clear it. Corrected: this needs a customized instruction that starts with a slash and stayed in the
+  draft, and it only affects how the message is displayed. Bucket: `other`.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-waiting-prompt-constant-recording-element-id.md
+
+- Outcome: `discard`
+- Assessment: Nothing changes for a user. Several waiting voice messages do use the same inner label, but each sits
+  inside a row with its own name, so they are not mixed up. Incorrect. Checked on main (`230cbcdb1`) by reading the
+  code, not reproduced. crates/gui/farhelm-gui/src/direct_agent/view.rs:9004-9045: the inner element named 'recording'
+  is drawn inside a parent with a per-prompt id, and the interface library scopes an element's identity by its parents'
+  ids, so there is no collision. Not verified: Follows from source; not run. Bucket: `other`.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-transcript-links-folded-at-not-cleared.md
+
+- Outcome: `discard`
+- Assessment: You click to fold something in the conversation and a link lands under your pointer, which Farhelm
+  deliberately ignores until you move. If you move out of the conversation and return to exactly the same point, the
+  link still ignores you until the mouse moves again. Partly correct. Checked on main (`230cbcdb1`) by reading the code,
+  not reproduced. crates/gui/farhelm-gui/src/direct_agent/links.rs clears `folded_at` only in `moved_over_row` (position
+  differs) and `repainted`; not in `moved`, `left`, `went_inert` or `drawn`. Correction: it matters only on return to
+  the identical pixel, a repaint with the pointer elsewhere over the transcript also clears it, and the next movement
+  fixes it. Keeping the hold through an inert spell with an unmoved pointer agrees with R-NFHM0, which holds the link
+  "until the pointer moves". Not verified: Read from source, not run. Bucket: `other`. other is right: hardly
+  noticeable.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-folded-zero-output-command-stat-width.md
+
+- Outcome: `discard`
+- Assessment: With enlarged text in a narrow chat, a folded command that printed nothing may show its result label, such
+  as 'exit unknown', cut off. The same label is given more room when the command printed something. Confirmed. Checked
+  on main (`230cbcdb1`) by reading the code, not reproduced. folded_title
+  (crates/gui/farhelm-gui/src/direct_agent/view.rs:6789-6835) gives the label up to 60% of the row only if it contains
+  the separator between output size and status. A bare status (transcript.rs:2518, tested at transcript.rs:4259) is
+  capped at 45%. At the default text size and the smallest window it still fits unless the duration is enormous. Not
+  verified: The width at which it is cut was estimated from source, not measured on screen. Bucket: `other`.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-launcher-finished-builds-ignores-account-refusal.md
+
+- Outcome: `discard`
+- Assessment: A sandbox recipe finishes building while your Tensorlake account setup is incomplete. The launcher says
+  the build is ready, although a launch would still be refused until the account is fixed. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. finished_builds (launcher/view/recipe_build.rs:318) uses
+  recipe_pickable (environment_ui.rs:939), which leaves the account out; the check that includes it is recipe_refusal
+  (environment_ui.rs:925). The launcher's setup line (launcher/view/placement.rs:381) already names the missing account
+  step at the same time. Bucket: `other`. `other` fits.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-snapshot-build-button-disables-in-flight.md
+
+- Outcome: `discard`
+- Assessment: You start a snapshot build from the keyboard and something changes that makes a build unavailable just as
+  the request is on its way. The button goes grey and the keyboard position moves elsewhere. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. settings/recipes/build.rs (about :287) uses .disabled(!self.enabled
+  && !running).busy(in_flight || running), so a request on its way doesn't keep the button from being disabled as a
+  running build does. Bucket: `other`. other is right. Cheap to take along with
+  container-delete-drops-keyboard-focus.md.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-launcher-unreadable-places-fabricates-no-snapshot.md
+
+- Outcome: `discard`
+- Assessment: The launcher cannot read the status of your sandbox recipes. It then shows them as not built or the
+  account as unavailable, although it does not know either. Confirmed. Checked on main (`230cbcdb1`) by reading the
+  code, not reproduced. missing_builds (launcher/view/recipe_build.rs:130) handles an unreadable status like a complete
+  list without the recipe. The shared status text (settings/recipes/build.rs, about 146-176) then adds that the
+  Tensorlake account is unavailable. The settings page guards against this (settings/recipes/places.rs, about 235); the
+  launcher does not. The launcher also shows "Couldn't refresh recipe build status, so this may be out of date", which
+  softens it. Bucket: `other`. `other` fits.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-output-gap-does-not-end-sending.md
+
+- Outcome: `discard`
+- Assessment: If part of the agent's output is lost just after you send a message, the chat may keep saying Sending for
+  a moment. Your message really is on its way, and the word goes away as soon as the agent answers or the message is
+  refused. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. output (about
+  crates/gui/farhelm-gui/src/direct_agent/view.rs:3165) ends the state only for the older lost-output notice, not for
+  the newer gap event the host sends (crates/farhelm-supervisor/src/direct_agent/runtime.rs:1192). The state is about
+  the user's own message, which is still outstanding. Bucket: `other`.
+- Decision: One question settled 18 findings: "Can Farhelm ignore agent behavior that no agent has been seen to show?"
+  The maintainer chose "Fix the two that could mislead you, drop the rest" on 2026-12-24: Refuse an agent that speaks
+  another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
+  December 21 decision for those two. For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-pinned-heading-threshold-jump.md
+
+- Outcome: `discard`
+- Assessment: While you scroll through a long tool result, its heading stays at the top unless it is taller than a
+  quarter of the view. At almost exactly a quarter, two parts of Farhelm can disagree, and the text sits off by the
+  heading's height until you scroll or resize. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. Two separate tests of the same limit: crates/gui/farhelm-gui/src/direct_agent/grid.rs:585 (limit defined
+  at grid.rs:54) uses the drawn height, and view.rs:9696-9712 uses the recorded row height. The half-pixel tolerance
+  applies only afterwards, so rounding can split them. Not verified: Needs a fractional screen scale and an almost exact
+  1:4 height; only running it could show the jump. Bucket: `other`.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-status-lines-read-twice.md
+
+- Outcome: `discard`
+- Assessment: If you use a screen reader, some status and error lines in the launcher may be read out twice, once for
+  the line and once for the text drawn inside it. Partly correct. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. Corrected path: vendor/gpui/src/elements/div.rs:3783-3792 copies a label's name to its value (commit
+  7e4f52660, #6000). place_note (launcher/view/placement.rs:254) and refusal_alert (launcher/view.rs:3415) set a role
+  and a name and also draw the sentence as text without marking it as named by its parent. setup_line (placement.rs:381)
+  does mark it, and host_text.rs (about 480) says the mark exists to avoid this. That commit's message says making
+  labels audible also makes duplicates audible. Not verified: Nobody has listened with VoiceOver or Orca, so whether
+  these are spoken twice is not known. I did not check every place the finding lists. The finding says the earlier work
+  left this on purpose; I found no record of that. Bucket: `other`. `other` fits: the text is available, at worst
+  repeated.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-records-retries-outlast-a-minute.md
+
+- Outcome: `discard`
+- Assessment: No effect on someone using Farhelm. When the service that stores the agents' work logs hangs instead of
+  answering, the maintainer's tool keeps trying for several minutes where its documentation says about one. The
+  maintainer hears of a real outage later. Partly correct. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. xtask/src/records/retry.rs:9 and .agents/agent-records.md:96-97 say about a minute in all, but only the
+  waits are bounded (1+2+4+8+16+30 = 61 s, up to about 91 s with jitter). Token minting (backup.rs:194-229) has a 60 s
+  timeout per attempt and retries every transport error, so 7 attempts take 8 to 8.5 minutes. A git read is repeated
+  likewise (git.rs:280-293), and a push runs a sync with fresh retries before each send (clone.rs:256-260, 588-607), so
+  those budgets add up. Corrected: only the `backup` command mints a token (backup.rs:97) and it holds no slot's lock,
+  so the 8-minute case does not make a slot's other commands wait; only the git case does. Stalls of five minutes are
+  already not repeated (retry.rs, is_transient). Not verified: How long a real outage of the service takes to fail each
+  git attempt. Bucket: `other`. `other` is right: a delay in maintainer tooling.
+- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
+  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
+  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
+  that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-bulk-replace-refused-host-generic-error.md
+
+- Outcome: `discard`
+- Assessment: You replace several sessions at once, and one is held by a helper process this version cannot control.
+  Farhelm says it could not verify the session and to try again, which will not help, instead of giving the real reason.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. core.rs:14807-14876: a reconnecting
+  session gets specific text, but one whose agent state is unknown for any other reason gets the generic 'Check the
+  session list and try again'. The specific refusals in direct_agents.rs:648-682 have no variant for replacing. Such
+  rows can still be picked (farhelm-proto lib.rs:1556), though R-HEN3Y normally leaves them out unless confirmations are
+  skipped. Not verified: Not run. Bucket: `other`. other is right.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-retired-run-single-change-test-gap.md
+
+- Outcome: `discard`
+- Assessment: When a chat session's agent process disappears, Farhelm updates its status in one step. If a later change
+  split that into two, the session list could show outdated details of the ended session for an instant, and the test
+  meant to catch it would still pass. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  runtime/tests.rs:2761-2799 subscribes, retires, asserts has_changed and compares the last value; a watch channel keeps
+  only the latest value, so two updates pass. a_reader_woken_by_a_gone_host_never_finds_its_run (2832) looks at the
+  run's presence at the wake, not at the published status. The code is right: retire() makes one send_modify
+  (runtime.rs:3786-3808). Bucket: `other`. other is right for a test gap over correct code.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-lost-refusals-count-toward-queue-limit.md
+
+- Outcome: `discard`
+- Assessment: If the host refuses a large burst of messages at once and some of its answers never arrive, Farhelm counts
+  those messages as still waiting. It then tells you too many are waiting and will not send another, until you
+  reconnect. What you typed stays in the box. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. takes_prompt_now (crates/gui/farhelm-gui/src/direct_agent/view.rs:3817) and queue_would_refuse
+  (view.rs:3858-3895) count every message still marked as on its way. The host can hold 16 undelivered refusals
+  (crates/farhelm-supervisor/src/service/direct_stream.rs:85), so more than that must be outstanding at once. Bucket:
+  `other`.
+- Decision: One question settled 18 findings: "Can Farhelm ignore agent behavior that no agent has been seen to show?"
+  The maintainer chose "Fix the two that could mislead you, drop the rest" on 2026-12-24: Refuse an agent that speaks
+  another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
+  December 21 decision for those two. For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-mapped-loopback-link-opens-mac-server.md
+
+- Outcome: `discard`
+- Assessment: In the Mac app, a program on a remote host prints a link to its own local server, spelled in an unusual
+  long form. Clicking it opens whatever runs on that port of your Mac, without the usual warning that this is the wrong
+  machine. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. links.rs loopback_port checks
+  IPv6 addresses with is_loopback or is_unspecified only, so ::ffff:127.0.0.1 is not loopback; its doc comment and the
+  test at tests/links.rs:1264 exclude it on purpose. The link then counts as an ordinary web address (R-47Y29 borrows
+  R-RN9SB's list). The helm refuses to tunnel such addresses on purpose (farhelm-helm tunnels.rs classify_url), but
+  treats them as local when judging agents' links (browser.rs, to_ipv4_mapped). Not verified: That Mac browsers connect
+  this spelling to the Mac's own server. No program is known to print it. Bucket: `other`. other fits: the wrong page
+  may open and no loss is shown.
+- Decision: One question settled 25 findings: "Can these very rare cases stay as they are, although the result would
+  matter?" The maintainer chose "Fix the 13 where Farhelm would act wrongly or leave you stuck, leave the rest" on
+  2026-12-24: Fixes the cases where Farhelm acts on a machine or service it didn't check, weakens an approval, leaves an
+  agent running unseen, or loses your words or a control you need. Leaves lost notices after a double failure, very
+  narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
+  harmless twice in November. For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trailing-antigravity-prompt-after-bare-delimiter.md
+
+- Outcome: `discard`
+- Assessment: You add your own command-line options ending in a bare double dash and also give a first prompt. The agent
+  may take the prompt's option as plain text, so your first message arrives garbled or not at all. Confirmed. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. core.rs, about 16378-16386, always adds the prompt last.
+  farhelm-proto launch.rs:380-402 adds it as an option for Antigravity and OpenCode, and after a second double dash for
+  Codex, Claude, Muse, OMP, Grok and Cursor. Nothing refuses the combination (session_launch.rs:290-310; the launcher's
+  request.rs:608-615). R-EC7RJ allows such custom options, and R-72T7N notes that the prompt goes last. So the placement
+  affects every agent with custom options, not only Antigravity. Not verified: How each agent's own command line treats
+  the result; for the double-dash agents the residue may be harmless. Bucket: `other`. other is right.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## mac-older-mtime-disowns-checkout.md
+
+- Outcome: `discard`
+- Assessment: On a Mac, a tool such as an archive or sync program sets your checkout folder's date to an older one.
+  Farhelm may then no longer recognize the folder as its own, refuse to restart a session whose setup was interrupted,
+  and leave the folder behind when you delete the session. The files stay where they are. Unresolved. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. same_directory (crates/farhelm-supervisor/src/working_copies.rs
+  ~581-600) needs the recorded creation time to be equal, and any difference counts as another folder. On a Mac the
+  value is the filesystem's birth time. Recovery then refuses with "allocated checkout identity no longer matches"
+  (crates/farhelm-supervisor/src/service/core.rs:10976). That refusal is in the recovery of an interrupted preparation,
+  so I could not confirm the finding's broader claim about ordinary restarts. Not verified: Whether macOS moves a
+  folder's birth time back when an older modification time is set. Needs a Mac: compare `stat -f %B` before and after
+  `touch -t 200001010000` on a folder. Bucket: `other`. `other` fits while unverified. If a Mac check confirms it,
+  `high` could fit, not `highest`, because no files are lost.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## unmounted-root-forgets-spare-location.md
+
+- Outcome: `discard`
+- Assessment: Your checkouts folder is on a separate drive that isn't mounted while Farhelm tidies up the checkouts it
+  keeps ready. Farhelm decides that they are gone and forgets them. When the drive is back, the old copy takes up space
+  there, and Farhelm may fail to prepare a new one for that repository. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. open_namespace (crates/farhelm-supervisor/src/spare_checkouts.rs, about 470-505)
+  opens the root without checking its identity, and a missing folder means absent. sweep_namespace then reports that
+  nothing is left and sweep_locations deletes the record. After a remount, prepare refuses with "occupied spare has no
+  recorded identity". R-9D0NT allows forgetting only what is positively absent, and an empty mount point isn't that. Not
+  verified: Not run. Bucket: `other`. `other` is right: no work is lost, since ready checkouts hold nothing of the
+  user's.
+- Decision: One question settled 25 findings: "Can these very rare cases stay as they are, although the result would
+  matter?" The maintainer chose "Fix the 13 where Farhelm would act wrongly or leave you stuck, leave the rest" on
+  2026-12-24: Fixes the cases where Farhelm acts on a machine or service it didn't check, weakens an approval, leaves an
+  agent running unseen, or loses your words or a control you need. Leaves lost notices after a double failure, very
+  narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
+  harmless twice in November. For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## bulk-trash-failure-test-uses-own-helper.md
+
+- Outcome: `discard`
+- Assessment: When someone empties the trash and Farhelm can't clear the record of one folder, it must say so and carry
+  on with the rest. The test for that gets its report from test-only code, so losing the real report would go unnoticed.
+  The product reads as correct. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  checkout_trash.rs: `bookkeeping_failure_is_reported_without_losing_batch_results` calls `delete_with`, which is
+  `#[cfg(test)]`. It runs the background removal itself, takes the id out of `removed` and pushes the issue that the
+  test counts. In the shipped `delete_with_timing`, the branches for a failed `member_count` or `forget_retired` are not
+  reached by this test. R-VE242 cites it. The matched words come from the shipped `remove_retired_with`, but their
+  arrival in the batch does not. Not verified: Tests in other modules were not searched. Bucket: `other`. `other` is
+  right: only a test is weak.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## supervisor-stop-discards-ready-spare.md
+
+- Outcome: `discard`
+- Assessment: Farhelm is finishing a ready checkout just as its background service stops, for example for an update. It
+  throws the finished checkout away instead of keeping it, so your next new session for that repository starts more
+  slowly. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. In
+  crates/farhelm-supervisor/src/service/spare_builder.rs, keep_ready is false once the stop signal is set, and the code
+  then discards the ready checkout. Dropping the handle (161-172) also clears the wanted list. R-348NA and R-9D6XX list
+  the reasons to discard one, and a stop isn't among them. Not verified: Whether the discard really gets to run before
+  the process exits wasn't observed. Bucket: `other`. `other` is right: one slower start, nothing lost.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## long-final-message-drops-stop-hook-report.md
+
+- Outcome: `discard`
+- Assessment: An agent finishes a turn with an extremely long final message. Farhelm ignores the agent's end-of-turn
+  report because it is too large. In Codex, right after you cleared a conversation, Farhelm could then keep the earlier
+  conversation as the one to resume. Partly correct. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/farhelm/src/hook.rs:175 limits a report to 64 KiB, and read_payload treats a larger one as unusable, so nothing
+  is sent. The Claude end-of-turn fixture carries the last message. For Codex,
+  crates/farhelm-supervisor/src/agent_kind/codex.rs (~160-235) uses the end-of-turn report to confirm a pending clear,
+  so losing it could delay the change. The next shorter turn would confirm it. Not verified: Whether Codex's end-of-turn
+  report carries the message at all, and what happens when a restart falls in that window. Nothing was run. Bucket:
+  `other`. `other` fits. If Codex is shown to send the message, resuming the wrong conversation would make it `high` or
+  above.
+- Decision: One question settled 18 findings: "Can Farhelm ignore agent behavior that no agent has been seen to show?"
+  The maintainer chose "Fix the two that could mislead you, drop the rest" on 2026-12-24: Refuse an agent that speaks
+  another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
+  December 21 decision for those two. For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trace-metadata-size-test-is-tautology.md
+
+- Outcome: `discard`
+- Assessment: This affects only Farhelm's own test diagnostics. The test finds the limit by asking the code and then
+  checks one less than that, so a wrong size calculation would pass and a diagnostic header could later fail to be
+  written. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The test in
+  crates/farhelm-testtrace/src/persistence.rs (~1137-1166) searches for the smallest accepted budget and then asserts
+  that one byte less is refused, which is true for any threshold. It never writes the largest header at that budget.
+  Bucket: `other`. `other` is right: test tooling only.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## full-trace-storage-fails-log-checking-tests.md
+
+- Outcome: `discard`
+- Assessment: This affects only people running Farhelm's tests. When the folder for saved diagnostics fills up, tests
+  that check log messages fail even though every message was seen, which looks like a product bug. Confirmed. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. is_complete in crates/farhelm-testtrace/src/lib.rs (~522-533)
+  also counts losses that affect only the copy on disk, and snapshot() and matching() refuse when it is false. Failing
+  to open or write the disk copy sets those counters (~1079-1087, ~1426). Not verified: Not observed in practice: the
+  reviewer's 757 runs used at most 82 of 128 slots. Bucket: `other`. `other` is right: test tooling only.
+- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
+  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
+  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
+  that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## host-add-approval-contact-test-gap.md
+
+- Outcome: `discard`
+- Assessment: When a user approves an agent's request to add a machine, the approval itself should contact nothing; the
+  app's normal add flow does that next. This is right today. If approval began contacting the machine by itself, the
+  test that promises otherwise would still pass. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. agent_listing_real_stack.rs:305-309 claims 'Approval itself does not contact/install a host', but 389-402
+  only compares the host list, and user@approved.invalid can't resolve, so a failed contact would leave the same list.
+  host_add_validates_edits_and_has_one_receipted_winner (agent_requests.rs:18176-18259) also only counts hosts.
+  probe_owned (provisioning/service.rs:1106) is what contacts a machine. The user has just approved this address, and
+  the app contacts it next. Not verified: That no other test counts contacts rests on a search. No mutation was run.
+  Bucket: `other`. other is right: test gap with little at stake.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## empty-chunk-flood-test-paced.md
+
+- Outcome: `discard`
+- Assessment: Farhelm gives up on an upload that stops making progress, even if empty messages keep arriving. That works
+  today. A change that let a constant flood of empty messages hold an upload open forever would not be caught, though no
+  Farhelm app is known to send such a flood. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. an_empty_chunk_flood_does_not_defeat_the_stall_timeout (attachment_uploads.rs:2039-2100) sends one empty
+  chunk every 50 ms, so the transfer is normally idle when the 300 ms deadline passes and the order of the select
+  branches (uploads.rs:489-521) doesn't matter. The test does catch empty chunks counting as progress, which is what an
+  earlier fix added. No unit test of the ordering was found. Not verified: No mutation was run. No shipped sender of an
+  empty-chunk flood was found or searched for exhaustively. Bucket: `other`. other is right: test gap over correct code.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## oversize-upload-test-ignores-writes.md
+
+- Outcome: `discard`
+- Assessment: Farhelm refuses upload data beyond the size announced before saving any of it. That works today. If a
+  later change saved the extra piece first and then gave up, the test would still pass, though the leftover file would
+  be deleted anyway. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  an_upload_past_its_declared_size_is_aborted_before_the_bytes_land (attachment_uploads.rs:508-532) checks the abort,
+  its reason and an empty folder. It uses the default file system stand-in and reads through next_outcome, which skips
+  acks. The check sits before the write (uploads.rs:547-568). If it moved after the write, at most one extra chunk would
+  be written before the abort removes the staging file. Not verified: No mutation was run. Bucket: `other`. other is
+  right: test gap with little at stake.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## delete-upload-wait-untested.md
+
+- Outcome: `discard`
+- Assessment: Deleting a session stops its running uploads and waits for them before removing their folder. That works
+  today. If the waiting were lost, the test would still pass, though no harm to users from that was found. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  a_delete_cancels_and_waits_for_every_upload_of_its_session (attachment_uploads.rs:2141-2183) reads both aborts after
+  Delete returned, with 20 seconds each, so it can't show that Delete waited. The signal and the wait are separate loops
+  in abort_session_uploads (uploads.rs:1418-1450). That function's doc says the wait doesn't join abandoned disk
+  operations, so Delete already tolerates a late write. Not verified: That nothing goes wrong for a user without the
+  wait rests on reading. No mutation was run. Bucket: `other`. other is right: test gap with no established harm.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## codex-compact-assertion-runs-early.md
+
+- Outcome: `discard`
+- Assessment: Farhelm users are not affected. One step of a test claims to show that a session stays resumable after a
+  rejected report, but checks before the rejection has happened. An earlier step of the same test already shows it
+  properly. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. codex_identity.rs:1460-1473
+  waits only for the fixture's CODEX-COMPACT marker. The hook only saves a report, and nothing in this step applies it,
+  so the offer read there is simply unchanged. The earlier gated step waits for the refusal with assert_hook_reply_since
+  and then asserts Resume (about 1376-1392). The early check can't fail falsely, because the offer is Resume before and
+  after. Bucket: `other`. other is right, at the very low end.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## codex-drift-single-enter-lost.md
+
+- Outcome: `discard`
+- Assessment: This affects only the maintainer's live checks of new agent versions. Codex can ignore Enter for a few
+  seconds after it starts. One check presses it again; others press it once, and a lost key would show up as a
+  three-minute wait and a misleading failure. Partly correct. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. send_prompt presses Enter once (crates/farhelm/tests/e2e/real_agent_capture/drift/mod.rs:1048-1068), as do
+  submit in capture_timing_hooks.rs, seed in conversation_rotation.rs and check_custom_restart. Session::submit retries,
+  and its comment records that Codex 0.175.0 "drops an Enter sent in that window" (screen_status.rs:597-620). The
+  missing retry is confirmed. That these checks press Enter inside the window is not: they wait for the footer's context
+  segment, and the suite's comments record runs with 0.175.0. Not verified: Whether the window is still open once the
+  footer is drawn. Only live runs could show it. Bucket: `other`. `other` is right: the harm stays in opt-in maintainer
+  tooling.
+- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
+  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
+  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
+  that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## killed-test-leaves-supervisor.md
+
+- Outcome: `discard`
+- Assessment: Farhelm users are not affected. If a maintainer's test process is killed outright, for example because
+  memory ran out, the Farhelm background service it started keeps running idle on that machine until someone ends it or
+  the machine reboots. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  spawn_supervisor_process (harness.rs:695-721), host_processes.rs:105-121 and supervisor_stop.rs:104-126 and 293-304
+  rely on kill_on_drop, which needs the test process to run destructors. --exit-on-stdin-close exists and is used only
+  by the tether case (supervisor_stop.rs:109-113). The dead-run sweep (crates/farhelm-teststate/src/lib.rs:492-513) ends
+  terminal and agent hosts and removes the folder, but looks for no supervisor. The usual kill, the test runner's, hits
+  the whole process group (.config/nextest.toml) and so reaches the child. Not verified: Not reproduced. The finding's
+  note that an outer Farhelm session would clean it up was not checked. Bucket: `other`. other is right: confined to
+  maintainer tooling.
+- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
+  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
+  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
+  that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## ordered-wait-test-in-order-only.md
+
+- Outcome: `discard`
+- Assessment: Farhelm users are not affected. Many tests use a helper that waits for one piece of text and then another
+  after it. If the helper stopped caring about the order, its own test would still pass, and other tests might start
+  failing now and then. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  wait_for_after_matches_across_chunk_boundaries (crates/farhelm/tests/e2e/harness.rs, near 3454) feeds only 'first'
+  then 'then'. The timeout test beside it uses a source with no data. The helper's doc (near 2289) explains why the
+  order matters. Bucket: `other`. other is right, at the low end.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## restart-stop-tab-fence-untested.md
+
+- Outcome: `discard`
+- Assessment: When Farhelm shuts down while a session is restarting, it disconnects that session's extra terminals, and
+  a second step makes sure they don't come back connected. Both work today. If the second step were lost, the tests
+  wouldn't notice, but the first step already does the job in ordinary shutdowns. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. stop_during_a_restart_closes_its_host_tab (host_relaunches.rs, from
+  about 401) waits until the stop has closed the tab's runtime and only then releases the Restart, so the closing check
+  holds without fence_republished_tabs (host_handover.rs:494-503; current calls at core.rs:14398 and 14700, moved since
+  the reviewed commit). The stop finds the tab through restarting_tabs (host_handover.rs:308 and 439).
+  readoption_republication_wakes_a_tab_after_the_restart_window (tests/host_terminals.rs:3692) checks only the fence's
+  wake when no stop has begun. Not verified: No mutation was run. Bucket: `other`. other is right, at the low end.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## argv-witness-drops-empty-arguments.md
+
+- Outcome: `discard`
+- Assessment: If Farhelm passed an agent an extra empty argument, the agent might take it as an empty first message. It
+  does not do so. The end-to-end tests that compare the whole command line would miss it, though tests of the individual
+  steps would probably catch it. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  decode_generation_argv drops every empty word after splitting (crates/farhelm/tests/e2e/structured_launches.rs, the
+  `.filter(|word| !word.is_empty())` step), although the wrapper reports empty arguments faithfully. All callers of
+  observed_argv share this, including the exact comparison in launch_saved_cursor. The reviewer names two unit tests of
+  the separate steps: farhelm_args_expand_at_the_placeholder_per_kind_phase_and_setting and
+  original_bytes_survive_and_values_are_not_rescanned. Not verified: I did not read those two unit tests, and the search
+  for an assembled-path check was the reviewer's. Bucket: `other`. `other` is right: only a test is affected and the
+  shipped code reads correct. Low end.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## extra-slash-hides-link-login-details.md
+
+- Outcome: `discard`
+- Assessment: A malicious program shows a link that starts with a well-known site's name, although the real site comes
+  later, after an @ sign. Farhelm should warn about that spelling, but doesn't when the text has three slashes instead
+  of two. The hover still shows the real destination with its host emphasized. Confirmed. Checked on main (`230cbcdb1`)
+  by reading the code, not reproduced. scan.rs scheme() sets the authority right after '://', while its sibling http()
+  skips any run of slashes 'as the URL parser reads it'. For https:///paypal.com@evil.test/x, accept() ends an empty
+  authority at the third slash, so it records neither login details nor folding. compare.rs then parses the text, the
+  URL parser skips the slash, and it equals a target spelled with the same login part. Only that always-warn case is
+  lost: if text and target differ as addresses, the plain mismatch still warns. Not verified: Not run. Bucket: `other`.
+  other fits: the hover shows the real host.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## backslash-path-matches-any-page.md
+
+- Outcome: `discard`
+- Assessment: A link's text names one page of a site, written with a backslash, but the link goes to another page of the
+  same site. Hovering it gives no warning about the difference, but shows the real destination. Confirmed. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. scan.rs accept() counts only ':', '/', '?', '#' and '@' as
+  making the text more than a site name, although the same function ends the site at a backslash. host_only stays true,
+  so compare.rs compares hosts only. A label that also has a forward slash is compared in full. Not verified: Not run.
+  Bucket: `other`. other is right: same site, real target shown.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## site-name-joined-to-next-row-words.md
+
+- Outcome: `discard`
+- Assessment: A program shows a two-line link: a site name on the first line and ordinary words on the second, going to
+  a different site. Hovering it gives no warning about the mismatch, but shows the real destination. Confirmed. Checked
+  on main (`230cbcdb1`) by reading the code, not reproduced. link_disclosure.rs separates() looks only at what follows
+  the line break. 'Login here' has no address, so the lines are joined to 'paypal.comLogin here', whose last label is no
+  known ending, and nothing is found. judge_complete() makes a second reading only after a mismatch, so the reading with
+  the lines apart is never tried. An address with https:// on the first line still warns. Not verified: Not run. I took
+  from the finding that a line feed keeps the link open under one identity. Bucket: `other`. other fits: the hover shows
+  the real host.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## joined-rows-silence-mismatch-warning.md
+
+- Outcome: `discard`
+- Assessment: A malicious program shows a two-line link whose second line names a well-known site while the link goes
+  elsewhere. Farhelm notices, but drops the warning if the first line ends in a slash, because the two lines run
+  together look like a file path. The hover still shows the real destination. Confirmed. Checked on main (`230cbcdb1`)
+  by reading the code, not reproduced. link_disclosure.rs judge_complete() cancels a mismatch when the joined reading's
+  first_mismatch is None, and link_claims.rs documents that None as 'every address names the destination, or there are
+  none'. 'Sign in/' above 'paypal.com' joins to 'in/paypal.com', where '/' stops a site name from starting
+  (host_may_start), so there is none. The code follows R-6P3VV's words ('warns only when both readings mismatch'), so a
+  fix changes the rule. Not verified: Not run. Bucket: `other`. other fits: the hover shows the real host.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## hyphen-after-site-name-hides-it.md
+
+- Outcome: `discard`
+- Assessment: A link's text names a well-known site with a hyphen directly after it, but the link goes elsewhere.
+  Hovering it gives no warning, though it shows the real destination. With a hyphen directly before the name, an honest
+  link warns instead. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. scan.rs NAME takes
+  '-' as part of a label with no rule about its ends. For 'paypal.com-' the last label is 'com-', which endings.rs
+  neither knows as bare nor as real, so qualify() refuses and nothing is compared. '-github.com' does qualify, but its
+  host is '-github.com', which differs from github.com. With a scheme or www. in front, the address is still found. Not
+  verified: Not run. Bucket: `other`. other fits: the hover shows the real host.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## cjk-text-touching-site-name-misjudged.md
+
+- Outcome: `discard`
+- Assessment: In Chinese or Japanese, link text often has no space around a site name. With words directly before
+  'github.com', an honest link warns that it goes elsewhere; with words directly after a site name, a link that does go
+  elsewhere gives no warning. The hover shows the real destination either way. Confirmed. Checked on main (`230cbcdb1`)
+  by reading the code, not reproduced. scan.rs NAME takes letters of every script. With words after, the last label is
+  'com' plus those words, which is no known ending and, not being Latin, Greek or Cyrillic, no look-alike either, so
+  nothing is found. With words before, the ending 'com' qualifies but the host includes the words and differs. scheme()
+  handles exactly this for addresses that start with https:// ('those scripts don't put a space before a URL'); bare
+  names have no such rule. Not verified: Not run. How often programs print such link text. Bucket: `other`. other fits:
+  a false alarm, or a missed warning with the real host shown.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## all-lookalike-site-name-not-in-accepted-misses.md
+
+- Outcome: `discard`
+- Assessment: A malicious program writes a well-known site's name entirely in foreign letters that look like English
+  ones, on a link that goes elsewhere. Hovering it gives no warning about the mismatch, but shows the real destination.
+  Farhelm's rules don't admit this gap. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  scan.rs lookalike_ending() requires an ASCII letter somewhere in the name; its comment calls the case an 'Accepted
+  gap', so that abbreviations in Russian or Greek prose don't warn. R-4880G says a host counts when its ending 'looks
+  like one with a non-ASCII letter', without that condition, and R-6KVKF's list lacks it. A path after the name does not
+  help, contrary to the comment: qualify() then needs a real ending. Bucket: `other`. other fits: the hover shows the
+  real host.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## control-character-hides-site-name.md
+
+- Outcome: `discard`
+- Assessment: If someone has taken over one of your remote hosts, they could make a link read like a well-known site
+  while it goes elsewhere, and hovering it gives no warning about the mismatch. The hover still shows the real
+  destination. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. fold.rs removes only format
+  characters and marks, so a control character stays and ends the name (scan.rs NAME). terminal.rs shape() filters
+  control characters out before drawing, so nothing shows. Run::validate (farhelm-proto grid.rs) accepts any text in a
+  non-ASCII cell. The shipped emulator does not store control characters this way (a zero-width or printable character
+  is needed), so only an altered supervisor can send it; R-BN9KY treats remote supervisor messages as untrusted. Not
+  verified: Not run. I took the claim about the vendored parser's handling of DEL from the finding. Bucket: `other`.
+  other fits: the hover shows the real host and no harm beyond a missed warning is shown.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## hangul-filler-hides-site-name.md
+
+- Outcome: `discard`
+- Assessment: A malicious program shows a link that reads like a well-known site but goes elsewhere. With an invisible
+  character inside the name, hovering it gives no warning about the mismatch. The hover still shows the real
+  destination. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. link_claims.rs separates()
+  treats U+1160 (and other Hangul fillers) as whitespace, so 'paypal', U+1160, '.com' is cut into two harmless words.
+  The emulator stores a zero-width character with the cell before it (vendored term/mod.rs, 'Handle zero-width
+  characters') and grid_output.rs sends it with that cell, so no gap shows. Treating fillers as separators is a
+  deliberate, commented choice, although the comment's reason for leaving U+FEFF out applies to U+1160 too. Not
+  verified: That nothing is drawn for the character on screen: I read the clipping in terminal.rs but did not check the
+  font libraries, and nothing was run. Bucket: `other`. other fits: the hover shows the real host. It would be highest
+  only if a missed warning counted as a security flaw, which the earlier ruling did not do.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## email-with-question-mark-warns-as-login.md
+
+- Outcome: `discard`
+- Assessment: A program shows a harmless web link whose text asks about an email address, such as 'Ask
+  alice@example.com?'. Hovering it warns that the address puts login details before the real site. Confirmed. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. scan.rs suppressed() does not treat an email as harmless when
+  '/', '?' or '#' follows, without looking past the '?'. The '@' anchor then accepts it because example.com counts by
+  itself; trimming drops the '?', but the '@' stays, and compare.rs never matches a form with login details. The label
+  is judged only on web links, not on email links. No test has a trailing '?'. Not verified: Not run. Bucket: `other`.
+  other is right: a false alarm on a correct link.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## colon-after-site-name-warns.md
+
+- Outcome: `discard`
+- Assessment: A program shows a link such as 'Repos on github.com:' that really goes to a page on github.com. Hovering
+  it warns that the text mentions a different address, although nothing is wrong. The same happens with a question mark,
+  but not with a comma or full stop. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  scan.rs accept() sets 'structured' for any ':' or '?' in the untrimmed text and derives host_only from it; compare.rs
+  matches() uses that one flag for the trimmed form too, so 'github.com' is compared as a whole address with the target
+  page and differs. The question mark is deliberate: link_claims.rs says 'Judged on the raw form on purpose', and
+  tests.rs pins 'github.com?' as a mismatch. The trailing colon is mentioned nowhere and pinned nowhere (only
+  github.com:443, which has a port). Not verified: Not run. How often programs use such link text. Bucket: `other`.
+  other is right: a false alarm on a correct link.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## apostrophe-after-site-name-warns.md
+
+- Outcome: `discard`
+- Assessment: A program shows a link reading 'GitHub.com's issue tracker' that goes to github.com. Hovering it warns
+  that the text mentions a different address. A bracket or dash directly after the site name does the same. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. scan.rs accept() runs a site name to the end of its
+  word unless a terminator or an unbalanced closing bracket comes first. An ASCII apostrophe, an opening bracket, '&',
+  an em dash or an arrow is only dropped at the very end, so the host becomes "github.com's" and compare.rs reports a
+  mismatch. A typographic apostrophe ends the address (non-ASCII quotes are terminators), so that spelling is quiet.
+  R-4880G says an address counts when 'glued to punctuation'. Not verified: Not run. How often programs print such link
+  text. Bucket: `other`. other is right: a false alarm on a correct link.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## code-names-count-as-sites.md
+
+- Outcome: `discard`
+- Assessment: An agent links a code name such as 'user.id' to its documentation page. Hovering it warns that the text
+  mentions a different address, because .id is also a country ending. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. endings.rs: every two-letter ending in tlds.txt counts bare unless it is in
+  EXCLUDED, and ID, IS, IT, TO, AT, BY, BE, AS, US, NO, MY, BR, CF, TK and TT are in the list and not excluded.
+  qualify() then accepts 'user.id' with nothing after it, and it mismatches any other host. R-FGVP1 says 'dotted code
+  names do not count as addresses'; R-4880G says that 'most two-letter country endings' count and 'The full list of
+  common endings is the code's', so the choice of endings is left open. Links to files are not affected (only web links
+  are judged). Not verified: How often agents link such names. Bucket: `other`. other is right: a false alarm on a
+  correct link.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## thai-vowel-host-warns-as-disguised.md
+
+- Outcome: `discard`
+- Assessment: A program shows a link whose text is a Thai site address containing the everyday vowel 'am', and it goes
+  to exactly that address. Hovering it still warns that the address uses look-alike or invisible characters. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. fold.rs Folded::new marks a cluster as changed when
+  its NFKC-based form differs from the NFC form of the original; U+0E33 decomposes under NFKC and not under NFC, so any
+  host typed with it counts as disguised, and compare.rs matches() refuses a disguised form whatever it names. The
+  module text says marks are kept so that a Thai host does not 'look changed', so this is unintended. The test
+  honest_marks_do_not_disguise_a_host has only a Devanagari host (tests.rs:1006). A host copied from its already
+  converted form (the two-character spelling) is not affected. Not verified: Not run; the Unicode data is from the
+  finding and my own knowledge. How many sites have such a name. Bucket: `other`. other is right: a false alarm on a
+  correct link.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## cjk-text-after-url-warns.md
+
+- Outcome: `discard`
+- Assessment: A program shows a link whose text is a web address, a Chinese comma and more words, and it goes to exactly
+  that address. Hovering it warns that the text mentions a different address, or even that it uses look-alike
+  characters. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. scan.rs terminator() leaves
+  out CJK punctuation on purpose, so that a look-alike dot stays visible to the disguise check. The comma and what
+  follows therefore stay in the path (mismatch), or in the host, where the folded comma marks it as disguised.
+  decoration() drops such punctuation only at the very end. Tests cover only the comma or full stop at the end of the
+  label (example_labels_get_these_verdicts, trailing_punctuation_that_folds_does_not_make_a_mismatch_disguised). Not
+  verified: Not run. How often link text holds both an address and such prose. Bucket: `other`. other is right: a false
+  alarm on a correct link.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## zero-width-letter-hides-site-name.md
+
+- Outcome: `discard`
+- Assessment: A malicious program adds a Korean letter that doesn't show on screen to a well-known site's name, on a
+  link that goes elsewhere. Hovering it gives no warning about the mismatch, but shows the real destination. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. The letter is category Lo, so fold.rs keeps it and
+  scan.rs NAME takes it into the last label. That label is neither a known ending nor, being Hangul, a look-alike one
+  (lookalike_letter covers Latin, Greek and Cyrillic), so qualify() refuses even with a path. The vendored emulator
+  stores a zero-width character with the previous cell and attaches such a letter as Hangul only after a Hangul base
+  (term/mod.rs 1240-1262, 1532-1548), so no cell shows for it. Not verified: That nothing is drawn for the letter: I
+  read the clipping in terminal.rs, but took the font libraries' behavior from the finding. Not run. Bucket: `other`.
+  other fits: the hover shows the real host.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## selection-off-by-rows-during-scroll.md
+
+- Outcome: `discard`
+- Assessment: Someone selects text in a terminal while the agent is printing. If they let go of the mouse in the instant
+  between two halves of a screen update, the clipboard gets lines from a few rows higher than the highlighted ones, and
+  nothing says so. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  farhelm-grid-model/src/lib.rs: a History message sets `history_next` at once, `screen_base()` returns it, and the rows
+  move only when the Frame applies its shift. grid_stream.rs `cycle` sends history, rows and frame as separate messages.
+  attached.rs: the delivery loop takes at most 8 events that are already there and then yields, so a mouse release can
+  run in between. `end_selection` reads `selected_text()` from the live model (terminal.rs), and `line_at_row` uses the
+  live `screen_base()` for presses. No guard was found on either path. Not verified: Not executed. How long the gap
+  lasts was not measured; the messages are sent back to back, so it is probably milliseconds or less unless the stream
+  is paused or congested. Bucket: `other`. `other` is right: clipboard contents can be copied again.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## program-broken-address-opens-first-row.md
+
+- Outcome: `discard`
+- Assessment: A program in the terminal breaks a long web address onto a second row by itself. You click the underlined
+  first row, and your browser opens a shortened address that is wrong or missing. The rest, on the next row, isn't a
+  link. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. links.rs `url_window`
+  (crates/gui/farhelm-grid-model/src/links.rs, `wraps_after` checks) only adds rows the terminal itself wrapped;
+  `row_links` then offers the match ending at the row's edge as a complete link, with nothing recording that it touched
+  the edge. File paths (R-1TGWM) and program hyperlinks (R-4F29C) both handle a program-made break; printed addresses
+  don't. R-2VP7A's reason for showing no destination is that 'what is shown is what opens', which holds only for the
+  underlined part. The code in this crate is unchanged since the reviewed commit. Not verified: That a supported agent
+  prints a long address this way without attaching a hyperlink; the finding says so too, and I found no captured
+  example. Bucket: `other`. `other` is right: a wrong page may open, but nothing is lost.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## selection-slides-during-scrollback-resend.md
+
+- Outcome: `discard`
+- Assessment: You resize a terminal with a long scrollback and quickly select text on its screen. While Farhelm is still
+  reloading the scrollback, the highlight slides away from your text, and letting go copies old lines instead.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The screen's first row is numbered after
+  the newest scrollback line received (lib.rs:485). A reset is followed by the scrollback oldest first, at most 1024
+  lines or about 256 KiB per cycle (grid_stream.rs LIVE_HISTORY_LINES, LIVE_HISTORY_BYTES; read_within), so each later
+  piece raises the screen's numbers while the same screen stays shown: while lines are owed the frame carries no shift
+  ('scrolled' is 0 unless nothing is owed). Later pieces are ordinary appends, on which the view keeps the selection
+  (terminal.rs sync), and it does not drop out because the older lines exist. The doc comment on screen_base covers only
+  the attach, where a placeholder hides it. Not verified: How long the window is. From the constants it is about 0.1 s
+  at the least for a full scrollback, and seconds for heavily colored text or a slow link. Not measured or run. Bucket:
+  `other`. other fits; high would need the window to be long in ordinary use, which nobody measured.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## approval-refused-as-host-drops-shows-nothing.md
+
+- Outcome: `discard`
+- Assessment: You press Always allow, or Tunnel and open, on an agent's request just as that host's connection drops.
+  Farhelm refuses the answer, but the card vanishes as it does after a success. You believe the host may now act without
+  asking, or wait for a page that never opens. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. farhelm-helm/src/approvals.rs answers 409 with ORIGIN_GONE_REFUSAL when the asking connection is no longer
+  live (the check in the Always allow arm, and inside `eligible` for Tunnel and open), and the waiting loop ends the
+  request for the same reason. approvals/answers.rs `settle` posts a notice only for 410; the refusal stays on the
+  request's key, which only `Region::card` draws, and only for a request still in the list. answers_tests.rs
+  `a_refusal_racing_the_requests_removal_is_not_a_late_answer` pins exactly this, no notice and a stored failure, and
+  doesn't notice that nothing shows it. Nothing is granted. Bucket: `other`. `other` is right; the failure is on the
+  safe side.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## approval-card-draws-every-prompt-line.md
+
+- Outcome: `discard`
+- Assessment: An agent asks to start a session with a first message of tens of thousands of mostly empty lines. While
+  its approval card is up, Farhelm redraws all of those lines over and over and may become sluggish until you answer.
+  Partly correct. Checked on main (`230cbcdb1`) by reading the code, not reproduced. approvals/card.rs `long_text`
+  splits the text on line breaks and builds one element per line in an ordinary scroll box, with no limit and no virtual
+  list, and the region is redrawn with the window. The size limit is bytes only (64 KiB), so about 65,000 empty lines
+  pass. The per-frame work is confirmed; the slowdown is an inference nobody measured. The queued plan
+  `approvals-show-hidden-text.md` reworks this box and in its last step makes each line a richer element, which would
+  add to the cost. Not verified: How long such a frame takes. Only drawing a card with about 65,000 lines in a release
+  build settles it. Bucket: `other`. `other` is right unless a measurement shows a real freeze, which would make it
+  `high`.
+- Decision: One question settled 18 findings: "Can Farhelm ignore agent behavior that no agent has been seen to show?"
+  The maintainer chose "Fix the two that could mislead you, drop the rest" on 2026-12-24: Refuse an agent that speaks
+  another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
+  December 21 decision for those two. For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## approval-cards-cover-tabs-of-unlisted-session.md
+
+- Outcome: `discard`
+- Assessment: On a host with more than 500 sessions you have an old one open that no longer fits in the list. When an
+  agent asks for approval, the card covers that session's title row and tabs instead of sitting below them, until you
+  answer. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. approvals/region.rs
+  `session_open` requires the selected session's row in the store; without it the region is placed at the pane's top.
+  session_pane.rs mounts the pane from its own state and keeps tracking the terminal area whether or not the row exists.
+  The card can still be answered. Not verified: Not run; that the row is removed when the listing is cut rests on the
+  finding's citation of R-CTQCG. Bucket: `other`. `other` is right, at its low end.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## some-menus-ignore-home-and-end.md
+
+- Outcome: `discard`
+- Assessment: In a session's menu, Home jumps to the first command and End to the last. In a host's menu, the Help menu,
+  the update menu and the Templates number-key menu the same keys do nothing, so you use the arrows. Confirmed. Checked
+  on main (`230cbcdb1`) by reading the code, not reproduced. actions.rs:522-523 bind only Up and Down for menus;
+  `home_end_keys` (components/menu_keys.rs:55) is added by hand in session_list (order.rs, marking.rs, menu.rs twice),
+  session_pane/header.rs and components/submenu.rs. hosts/menu.rs:639, help_menu.rs:441, update_readout/view.rs:639 and
+  templates/dialog.rs:1287 have the menu role and never add it. Not verified: Whether the rule is meant for every menu.
+  Bucket: `other`. `other` is right.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## permission-click-lost-as-warning-expires.md
+
+- Outcome: `discard`
+- Assessment: A template raises the permission level and a temporary red warning appears. If it disappears between
+  pressing and releasing the mouse on a permission option, the click does nothing. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. launcher/view/escalation.rs:291-314 returns a plain wrapper without
+  a warning and an animated wrapper with its own id while one shows. vendor/gpui/src/elements/animation.rs:411 confirms
+  the animation contributes an id, so the option's identity changes when the warning ends. The pressed state lives in
+  per-identity element state (vendor/gpui/src/elements/div.rs:3110-3178), so the release finds no press. The warning
+  band also takes room in the dialog, so the layout can shift. Not verified: Not reproduced. Bucket: `other`. `other`
+  fits: a retry works.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## prompt-mid-code-block-breaks-rendering.md
+
+- Outcome: `discard`
+- Assessment: You send a follow-up while the agent is writing a code block. If the agent finishes the block after your
+  message, the rest of the code shows as ordinary text and the text after it shows as code. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-supervisor/src/direct_agent/acp.rs `send_prompt`
+  (3400) records the old turn's end, the prompt and a new turn, so later text starts a new reply.
+  crates/gui/farhelm-gui/src/direct_agent/transcript.rs reads each reply with fresh fence state, so the closing fence is
+  taken as an opening one. Recorded history has the same order, so reopening does not repair it. Not verified: Whether
+  the shipped agent continues an interrupted block after taking the new message; only a real session can show it.
+  Bucket: `other`. other is right: display only.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## old-save-error-returns-on-new-hook-hint.md
+
+- Outcome: `discard`
+- Assessment: Pressing Don't show again on the conversation-tracking hint fails once. When the hint later returns for
+  the same session, it still shows that old error, although you have not pressed anything. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. hook_band.rs: dismiss writes the error and clears it only at the
+  next press; follow (about 66-83) retires hidden entries but not the error, and draw filters by session only. A
+  connection reset does clear it (PerSession). This is the same defect the maintainer closed twice. Bucket: `other`.
+  'other' is right: a harmless stale line.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## family-word-ignored-after-failed-catalog.md
+
+- Outcome: `discard`
+- Assessment: The launcher could not load the model list. You type a short model name such as a family word and press
+  Enter, and nothing happens. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. model_enter
+  (launcher/view/model_field.rs:185) returns early whenever there is no model list and does not tell a failed load from
+  one still running. The field does show "Couldn't load model list" with a Retry button, so the user has a cause and a
+  way out. Bucket: `other`. `other` fits.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## first-connection-after-wake-called-different-machine.md
+
+- Outcome: `discard`
+- Assessment: You launch on a sleeping host that Farhelm has never connected to. It wakes and connects for the first
+  time, and the launch stops with a message that the host now connects to a different machine. Choosing the host again
+  and launching works. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  launcher/launch/wake.rs `follow` fails when `Install::of(host)` differs from the one at the press, and that value
+  includes the recorded identity, so none to first identity counts as different. `begin_host_wake`
+  (launcher/view.rs:3464) does not require an identity, and wake_tests.rs about :361 confirms that "A sleeping
+  identity-less host can wake from a fresh launch". The same comparison settles a waiting folder. Not verified: How
+  often a sleeping host without a recorded identity exists in practice. Bucket: `other`. `other` is right: the launch
+  fails safely and can be repeated.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## new-environment-launch-ends-silently.md
+
+- Outcome: `discard`
+- Assessment: You launch a session in a new sandbox. If the app fails one quick read just after it starts, the progress
+  message disappears, the session does not open, and nothing says that it started. It is in the session list. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. launcher/launch.rs: `read_session` (:1034) turns a
+  failed or empty read into none, `completed` (:1075) still settles the launch as done, and `opened` (:1153) logs and
+  returns before opening the session or reporting it started. The module docs (about :41) describe the silent ending as
+  intended. R-KYPFG: the pill "says Started “name” whenever nothing navigates". Not verified: How often that single
+  local read fails; I expect almost never. Bucket: `other`. `other` is right: the session is running and listed.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## template-pick-swallowed-during-yolo-save.md
+
+- Outcome: `discard`
+- Assessment: You answer the YOLO question and, while it is being saved, pick a template from the search box. The search
+  box empties as if it worked, but the template is not applied and nothing says so. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. take_search_row (launcher/view/search.rs:441, about 443-465) clears
+  the query first, then calls apply_batch (launcher/view.rs:1167), which returns silently while the YOLO save is out.
+  The launch being saved goes ahead without the template. Not verified: Not reproduced; the window is the length of one
+  local save. Bucket: `other`. `other` fits.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## tunnel-pill-fresh-press-test-cannot-fail.md
+
+- Outcome: `discard`
+- Assessment: Farhelm ignores a held-down key so that closing one tunnel does not also act on the next thing. The test
+  meant to protect this uses a key press that is never ignored, so breaking the protection would go unnoticed there.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. layers_tests.rs:2898 presses x. focus.rs
+  note_closing records fresh presses only for Escape, and Closing::repeated_by swallows a fresh press only in that case,
+  so the test's press passes either way. The comment at layers.rs close_taking (about 1714-1719) gives the same outdated
+  reason. Paths under crates/gui/farhelm-gui/src/. Not verified: I did not run the test with the protection removed.
+  Bucket: `other`. `other` is right: test quality only.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## replace-failure-lost-after-source-left.md
+
+- Outcome: `discard`
+- Assessment: You replace a session. The new one starts, but the connection to the host breaks just as the old one is
+  being removed, so Farhelm can't tell whether that worked and says to check. If the old session has already left the
+  list by then, that message appears nowhere and the new session simply opens. Confirmed. Checked on main (`230cbcdb1`)
+  by reading the code, not reproduced. lifecycle_tests.rs,
+  `a_replace_refused_after_its_source_went_lets_the_selection_move_on` asserts the words are 'painted nowhere'; its docs
+  justify that only by 'the parity file's deviations'. The helm words the unknown outcome in sessions.rs
+  `finish_replacement` (non-definite arm). R-4WWSV: 'A refusal keeps its ordinary explanation, including partial failure
+  of the source's removal'. In the tested sequence the list itself already shows the old session gone and the new one
+  present, which answers the question the message raises. Not verified: Whether the old session can leave the list for
+  another reason while it still exists. Bucket: `other`. `other` is right: an explanation is lost, not work.
+- Decision: One question settled 25 findings: "Can these very rare cases stay as they are, although the result would
+  matter?" The maintainer chose "Fix the 13 where Farhelm would act wrongly or leave you stuck, leave the rest" on
+  2026-12-24: Fixes the cases where Farhelm acts on a machine or service it didn't check, weakens an approval, leaves an
+  agent running unseen, or loses your words or a control you need. Leaves lost notices after a double failure, very
+  narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
+  harmless twice in November. For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## covered-problem-replays-arrival-cue.md
+
+- Outcome: `discard`
+- Assessment: When Farhelm opens, a host has two problems and only the first is shown. Once you clear that one, the
+  second is highlighted as if it had just happened, though it was there all along. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. session_list/attention.rs, Memory::new_cues (about 405-455): the
+  first snapshot records only the problems on drawn rows; hidden ones are used just to prune the memory. sign_in.rs:67
+  returns one question per host, so others stay hidden behind it. R-H9CKS: "Problems already present in the first
+  snapshot ... do not replay the cue". The existing test (attention/tests.rs:57) uses only a visible problem. Corrected:
+  ownership problems return early in crates/farhelm-helm/src/manager.rs:5779, which narrows the combinations. Paths
+  under crates/gui/farhelm-gui/src/ unless named otherwise. Not verified: Not reproduced; how often two such problems
+  coincide at startup is a judgement. Bucket: `other`. `other` is right: cosmetic.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## narrow-sidebar-retired-row-hides-title.md
+
+- Outcome: `discard`
+- Assessment: You drag the sidebar to nearly its narrowest. Sessions of the old, retired container kind then all read
+  only "Retired container", with the words running over the agent's icon, so you cannot tell them apart without
+  hovering. A session that is suspending also loses its title for that moment. Partly correct. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. row.rs:663-698: the retired prefix never shrinks or wraps, and its
+  box has no clipping, so the title gets what is left, possibly nothing. The progress words before the title are also
+  fixed in width (row.rs, 'progress_title(...).flex_none()'). The narrowest sidebar is 296
+  (farhelm-proto/src/ui_channel.rs:1013). The function's doc intends the title to give way to the prefix; overlapping
+  the icon is not mentioned. The layout reading holds; the pixel sums are the reviewer's. Not verified: The computed
+  widths, and so whether the prefix really covers the icon. Only a rendered frame settles it. Bucket: `other`. 'other'
+  is right: cosmetic.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## filtered-list-keeps-deleted-agent-view-parked.md
+
+- Outcome: `discard`
+- Assessment: You filter the session list and delete a session in the Farhelm interface that still had a message on its
+  way. You see nothing wrong, but the app keeps the deleted session's hidden view and tries to reconnect it about every
+  30 seconds until you clear the filter or the connection resets. Confirmed. Checked on main (`230cbcdb1`) by reading
+  the code, not reproduced. The list accepts three proofs that a session is gone (session_list.rs, settle: 'let gone').
+  SessionPane::park and prune_parked (session_pane.rs, about 675-745) use only listing_proves_gone, which is false while
+  the list is filtered or cut (session.rs:302-310). parks_on_switch (direct_agent/view.rs:2715) keeps the set while work
+  is unsettled. Later attaches are refused with a code that means retry (farhelm-helm-client/src/terminal.rs:604,
+  detach_stops), and probes repeat every 30 seconds without end (reconnect.rs:71-81). Not verified: What the supervisor
+  and helm send for a deleted session was taken from the finding. Not run. Bucket: `other`. 'other' is right: background
+  waste only. trailing-parked-direct-agent-stops-pruning.md has the same symptom from another cause; decide them
+  together.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## unpin-under-hold-disables-lower-pins.md
+
+- Outcome: `discard`
+- Assessment: You unpin your top pinned session while the mouse pointer rests over the list. For up to five seconds, or
+  until the pointer leaves the list, the other pinned sessions can't be dragged and their Move up and Move down are
+  missing. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. pins.rs:128-149 `neighbors`
+  collects pins with `take_while`, so the first row that is no longer pinned ends the run while the held order keeps it
+  in place; every pin below gets no entry, hence no grip and no Move items. Its doc comment describes this ('or a pin
+  below a gap'). hold.rs treats those pins as original pins still. The rules take the actions only from newly pinned
+  rows (R-GDDGH, R-BBVS2). Not verified: Not run. Bucket: `other`. `other` is right.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## drag-outline-stale-when-list-shifts.md
+
+- Outcome: `discard`
+- Assessment: On Linux, you drag a session and scroll the list with the mouse wheel without moving the pointer. The
+  highlight stays on the old group, but letting go moves the session to whatever is under the pointer now. You can see
+  where it landed and drag it back. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  pin_drag.rs `pin_drag_frame` (1059-1083) refreshes the possible targets but not the dragged session's current one; the
+  outline draws from the stored target (`highlighted`). `resample_sweep_after_layout` handles only marking sweeps, and
+  `pin_drag_released` re-samples and sends the new target. The module docs say macOS repeats the last move every 16 ms
+  while the button is held, which refreshes the outline there. Not verified: Not run; that Linux behaves as described is
+  from the source. Bucket: `other`. `other` is right.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## resolved-notice-grey-untested.md
+
+- Outcome: `discard`
+- Assessment: Notifications that need nothing more from you are drawn in grey. For a late notice that a session was
+  deleted, grey is the only sign. If a change drew it like an open problem, no test would notice. Confirmed. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. rail_notices/tests.rs (about 247) asserts the word "Resolved"
+  and no Retry, but not the colour. No desktop test builds a late-deletion notice: LateDelete appears in this crate only
+  at rail_notices.rs:731. Those entries have no "Resolved" word (detail_entry). A search of the goldens found no
+  resolved notice. Paths under crates/gui/farhelm-gui/src/. Bucket: `other`. `other` is right: a missing test over
+  cosmetic behaviour.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## restart-mark-hides-new-missing-terminal.md
+
+- Outcome: `discard`
+- Assessment: After a reboot you restart an interrupted session, and its new terminal dies almost at once. The pane
+  keeps saying it is reconnecting and never explains that the terminal is gone. Restart and Replace at the top still
+  work. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. card.rs: restart_finished stores
+  only the session's key. While the key is kept the card is hidden, and forget_settled drops it only when the row has no
+  reason for a card or is gone. A row that goes straight from interrupted to missing terminal always has a reason, so
+  the mark stays and hides the new one. Recoverable detaches keep the stream retrying
+  (farhelm-helm-client/src/terminal.rs:604). Not verified: Whether a listing can really go straight from interrupted to
+  missing terminal after a successful Restart, and how often. The state logic is confirmed; the route is likely, not
+  shown. Bucket: `other`. 'other' is right: nothing is lost.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## trust-hint-gone-after-failed-read.md
+
+- Outcome: `discard`
+- Assessment: An agent asks whether you trust a folder, and Farhelm shows a hint that a setting can answer this for you.
+  If Farhelm's background check of that setting fails once, the hint disappears or never appears for as long as that
+  question is on screen. You can still answer the question itself. Confirmed. Checked on main (`230cbcdb1`) by reading
+  the code, not reproduced. trust_band.rs, read (about 258-275): a failed answer makes trust unknown, which hides the
+  band. session_pane.rs:1095-1098 runs the 30-second repeat only while the band shows. follow reads only when the
+  session or agent changes; the other triggers are closing Settings and Don't show again. So nothing retries during that
+  question. Not verified: What makes the local helm refuse this read, and how often. Bucket: `other`. 'other' is right:
+  informational hint only.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## discard-during-recipe-close-save.md
+
+- Outcome: `discard`
+- Assessment: You close Settings and choose to save, while a question about leaving the recipe is still open, and then
+  answer Discard. The recipe may be saved anyway, and if the save is refused you see the recipe list with no reason.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. settings/recipes/editor/leaving.rs,
+  ask_leave (about :196): the Discard answer leaves without checking whether a save is out, although the module doc says
+  the question is never asked over one. The close loop in settings/editing.rs can start the save under the open
+  question. A later refusal goes to an editor no longer shown. Not verified: Whether the two questions can be reached by
+  pointer in that order; read from the code only. Bucket: `other`. other is right: only edits the user chose to discard
+  are affected.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## close-save-drops-undelivered-credential-report.md
+
+- Outcome: `discard`
+- Assessment: You close Settings and save several edits at once. A replaced credential doesn't reach a host, and then
+  another page's save is refused. Settings shows only the refusal, and closing again never tells you the credential
+  missed that host. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. settings/editing.rs
+  keeps the delivery warning in the running close loop (:917-922), which is dropped when a later save is refused
+  (:923-935). Credentials are saved before custom agents, so the order occurs. The next close starts from a new
+  baseline. R-MBG7X: 'A credential replacement that missed hosts while Settings was closing keeps it open on the
+  Credentials overview'. The host itself still shows a warning colour. Bucket: `other`. other is right: the credential
+  is saved and the host shows the problem.
+- Decision: One question settled 25 findings: "Can these very rare cases stay as they are, although the result would
+  matter?" The maintainer chose "Fix the 13 where Farhelm would act wrongly or leave you stuck, leave the rest" on
+  2026-12-24: Fixes the cases where Farhelm acts on a machine or service it didn't check, weakens an approval, leaves an
+  agent running unseen, or loses your words or a control you need. Leaves lost notices after a double failure, very
+  narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
+  harmless twice in November. For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## container-question-outlives-container.md
+
+- Outcome: `discard`
+- Assessment: In Settings you press Delete on a leftover container and then Refresh while the question waits. If the
+  container was removed elsewhere meanwhile, it leaves the list but the question stays, and it blocks importing a
+  configuration until you answer. Cancel clears it. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. settings/containers.rs, read_leftovers replaces the rows without looking at the open question, ask opens
+  it with nothing to follow, and refresh is refused only while a Delete is out. delete_active counts the open question,
+  which holds a closing save and an import (R-818J3). The caveat about skipped hosts also holds: podman.rs:1051-1064
+  lists only places seen running, so a missing row does not prove the container gone; a place that fails makes the whole
+  listing fail instead (try_join_all). Not verified: A row can also vanish because the container came back into use by a
+  session. For a container recorded on a host, whether confirming then still deletes it through ordinary host removal
+  was not checked. For one without a host, podman.rs (delete_leftover) answers done if it is gone and refuses if a host
+  or recipe now records it. Bucket: `other`. 'other' is right, unless the unchecked case (a container back in use)
+  proves real, which would be a data-loss question.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## reopen-erases-recipe-deletion-message.md
+
+- Outcome: `discard`
+- Assessment: You delete a recipe while its snapshot is building, and Farhelm says the deletion is slow and carries on.
+  If you close and reopen Settings while the build is still winding down, that message is gone. Confirmed. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. settings/recipes.rs (about :505) starts with an empty set of
+  building recipes on each opening. settle_refusals (recipes/build.rs, about :412-430) then takes a build that was
+  already running for one that just started and drops the recipe's message. The doc says only builds started while
+  Settings was closed should do that. The launcher starts from what is building now. The deletion itself is unaffected.
+  Bucket: `other`. other is right.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## shortcut-filled-form-hides-its-template.md
+
+- Outcome: `discard`
+- Assessment: You press a quick-launch key for a template that leaves some choices open. New session opens with fields
+  already filled in, but does not name the template they came from, as it does when you choose the template inside the
+  form. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. templates/dispatch.rs about
+  423-441 drops the applied template's name on this path, while the paths at 283 and 347 keep it. The value passed to
+  the form has no field for it (launcher/view.rs about 316-324). Bucket: `other`. `other` fits: a missing label.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## rename-of-deleted-template-reports-failure.md
+
+- Outcome: `discard`
+- Assessment: You rename a template that was meanwhile deleted in another window. The new name is saved, but the editor
+  says no template has that name and looks as if nothing worked. Reopening the template list shows the renamed template.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. templates/editor.rs:980 rename_from
+  always ends by deleting the old name. The helm answers that no template has that name
+  (farhelm-helm/src/templates.rs:158-172), and settled (919) then stops without finish_save (968). Delete, by contrast,
+  does check the stored template first. Bucket: `other`. `other` fits: misleading but recoverable.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## button-release-lost-while-inert.md
+
+- Outcome: `discard`
+- Assessment: You are holding a mouse button in a program that uses the mouse when Farhelm covers the terminal, and you
+  let go while it is covered. The program still thinks the button is down until your next click. Confirmed. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. report_released in
+  crates/gui/farhelm-gui/src/terminal/attached.rs ~3983 forgets the held button before mouse_report drops the report, so
+  report_moved later has nothing to release. stream_changed resets the state on a reconnect. The docs on set_inert say
+  on purpose that "a real release while inert is dropped like other input"; R-WHJ9X says only "dimmed and inert". Not
+  verified: How specific programs react to a missing release. Bucket: `other`. Other fits, at its bottom.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## close-all-stops-while-tunnel-opens.md
+
+- Outcome: `discard`
+- Assessment: You Cmd-click a localhost link and, while its tunnel is still opening, press Close all in the list of
+  tunnels. None is closed. The message names only the first tunnel, as if the problem were with that one, and does not
+  mention the others, which stay open. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  Tunnels::close guards only on a close already running. close_next's error branch drops the rest of the queue and ends
+  with a single line for the first listener; its comment says the rest would fail the same way. The list disables its
+  buttons only while closing (TunnelList::render, `.busy(closing)` and `.disabled(closing)`). The rows stay in the list
+  and a second press works once the open has ended. Not verified: How long an open usually takes (the helm waits for the
+  browser to launch). Not run. Bucket: `other`. other is right.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## failed-tab-close-leaves-dead-pane.md
+
+- Outcome: `discard`
+- Assessment: The same shell tab is open in two windows and you close it in one, but the host fails to finish closing
+  it. The other window keeps showing the tab as if it still worked, though it no longer responds and nothing explains
+  why. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/farhelm-supervisor/src/service/core/host_tabs.rs:1103-1152 detaches viewers before ending the tab's host
+  process, and on an error keeps the tab listed (mark_end_failed; finished() ~215). chrome.rs:169-172 shows no message
+  for a closed tab because it expects the tab to go. Only the window that asked gets the error (set.rs ~2891). The
+  shell's own processes were already ended by then. R-A84PB assumes the tab goes; R-W9PAV keeps it and retries. Not
+  verified: What attaching to such a tab again would show. Bucket: `other`. Other fits, at its bottom.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## stacked-host-template-keeps-environment-home.md
+
+- Outcome: `discard`
+- Assessment: An agent asks for a session using two saved templates: one for a new sandbox, then one for an ordinary
+  machine. Nobody chose a folder, yet the session starts in that machine's home folder instead of being refused. A
+  folder set by an earlier template is silently replaced by the home folder too. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. apply_template sets the destination to '~' whenever it applies a
+  recipe or target and no repository is set, and a later host template clears only recipe and target
+  (crates/farhelm-proto/src/launcher.rs, step 5). resolve_with then takes any non-empty folder, so its '--cwd or --gh is
+  required' refusal is skipped (crates/farhelm-helm/src/agent_launch.rs:283-300). With an explicit --host the templates'
+  placement is dropped first (agent_launch.rs:210-216), so the same box template does get the refusal. R-WVAEC and
+  R-RWJSJ say a required field may be omitted only when a template sets it. The nearest test,
+  recipe_template_placement_is_exclusive_and_never_reuses_an_old_folder, returns to a host without checking the folder.
+  Not verified: Not run. The app's own handling was checked only through the finding. Bucket: `other`. other is right. A
+  host that lets agents act without asking shows no card, but no loss was shown.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## large-paste-delays-ping-drops-connection.md
+
+- Outcome: `discard`
+- Assessment: You paste several megabytes of text into a session on a machine behind a slow connection while the program
+  there prints nothing. After about half a minute the app decides the connection is dead, shows the reconnect card, and
+  the paste usually never arrives. Nothing says so, but the text is still on your clipboard. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. The helm's inbound task awaits send_grid_input for each message
+  before it reads the next, so a ping behind paste bytes waits (crates/farhelm-helm/src/terminal.rs:664-703). The queue
+  to the host is 64 messages (crates/farhelm-helm/src/client.rs:173), about 2 MiB of 32 KiB parts. The client's watchdog
+  is 30 s with a ping every 5 s (crates/farhelm-helm-client/src/channel.rs:75-76) and ends the socket in serve; output
+  restarts its clock. R-FV73M: a paste whose last part never arrives is dropped whole. Not verified: How much the
+  loopback socket buffers hold, and how often the old socket's bytes still complete the paste. Settling it needs a run
+  over a throttled link. Bucket: `other`. other is right: clipboard contents are not user-owned work.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## import-version-warning-ignores-schema.md
+
+- Outcome: `discard`
+- Assessment: You run unreleased builds of Farhelm and import settings exported from an older one. All unreleased builds
+  carry the same version, so you get no warning that the file comes from a different build. Released versions are not
+  affected. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The check compares only the
+  version text at crates/farhelm-helm/src/store/config_bundle.rs:870, config_routes.rs (about 318) and
+  crates/farhelm-proto/src/gui_api/config_bundle.rs:154. load_bundle (about 1613) migrates an older schema without a
+  word; a newer schema is always refused. Main and development builds all read 0.0.0-unreleased (Cargo.toml:91,
+  scripts/devbuild-mac.sh:12). Bucket: `other`. Other fits.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## container-build-blames-tensorlake-key.md
+
+- Outcome: `discard`
+- Assessment: You build a container on your own machine, and access to that machine is lost partway through. Farhelm
+  says that Tensorlake refused your key, a cloud service you may never have used. The message stays in Settings until
+  the next build. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. wait_sandbox_ssh
+  (crates/farhelm-helm/src/provisioning/tensorlake_backend.rs:57-89) answers any refused key with Tensorlake's message,
+  whatever the target. The container build uses it through prepare_user_manager (environment/podman/build.rs:177-199,
+  called at about 261 and 498) and saves the text as the last failure (about 405). Not verified: Not reproduced. Earlier
+  steps already reached the same machine, so access has to be lost during the build. Bucket: `other`. `other` is right:
+  a wrong message only.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## user-container-listed-as-farhelm-leftover.md
+
+- Outcome: `discard`
+- Assessment: If you start your own container from an image that was saved from one of Farhelm's containers, Farhelm
+  lists it among its leftovers. Confirming deletion there permanently removes your container; the question does show its
+  name first. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/farhelm-helm/src/environment/podman.rs: run labels containers with helm, role and recipe (:645-661); commit
+  adds only the artifact label (about :729), so the image keeps the others; list_owned accepts by helm and role label
+  (about :1770-1810); delete_leftover (:1000-1040) rechecks the same labels and never the name. The confirmation in
+  crates/gui/farhelm-gui/src/settings/containers.rs (about :300-320) names the container and says everything in it is
+  permanently removed. Not verified: That Podman passes labels from a committed image to a new container was not run; it
+  is Podman's documented behaviour as I know it. Bucket: `other`. Looks like `highest` on its face (permanent loss of a
+  user's container), softened by the named confirmation and the 2026-11-18 ruling.
+- Decision: One question settled 25 findings: "Can these very rare cases stay as they are, although the result would
+  matter?" The maintainer chose "Fix the 13 where Farhelm would act wrongly or leave you stuck, leave the rest" on
+  2026-12-24: Fixes the cases where Farhelm acts on a machine or service it didn't check, weakens an approval, leaves an
+  agent running unseen, or loses your words or a control you need. Leaves lost notices after a double failure, very
+  narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
+  harmless twice in November. For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## leftover-container-listed-twice.md
+
+- Outcome: `discard`
+- Assessment: If you added the same machine as a container host under two addresses, a leftover container on it can be
+  listed twice. Deleting either row removes the one container, and the list then corrects itself. Confirmed. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-helm/src/environment/podman.rs:1058-1061 and
+  :1087-1121 collect rows per place with no comparison by container ID for containers no session records.
+  podman_probe.rs:1090-1101 counts a place as observed even when it was refused as a duplicate, and :1445-1500 keep the
+  successful result. The test at podman/tests.rs:2207-2266 has the same ID on two entries and asserts two rows; the
+  second-route test (about :1360-1420) covers only recorded containers. Bucket: `other`. Fits `other`.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## host-list-contract-test-omits-phases.md
+
+- Outcome: `discard`
+- Assessment: The app and helm must agree on how each host state is sent. A change to the details sent for a stopped or
+  deleting host could go unnoticed by the test meant to catch it. Partly correct. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. crates/farhelm-helm/src/http_contract_tests.rs:131 onward builds 9 of the 14 states
+  in crates/farhelm-proto/src/ui_channel.rs:1382; SignInNeeded, OwnedElsewhere, EnvironmentChanging, Stopped and
+  Deleting are missing. Correction: other tests in crates/farhelm-helm/src/hosts.rs pin the JSON of owned-elsewhere and
+  changing hosts (:2183-2204, :2211-2233), and :2034-2114 pins every state's name. Only the detail fields of Stopped and
+  Deleting are really unpinned; SignInNeeded has none. Bucket: `other`. Fits `other`, at the low end.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## actor-crash-while-connected-untested.md
+
+- Outcome: `discard`
+- Assessment: If Farhelm's handling of a connected host crashes, the host must stop showing as connected. If that
+  cleanup broke, the host could look connected while nothing worked, and no test would notice. Confirmed. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. The cleanup is in the supervising task
+  (crates/farhelm-helm/src/manager.rs about :2553-2577). The crash test (:16585-16626) panics on the first dial (:9826),
+  before any connection exists. The deleted-row test (:15506) is cleaned up by the normal exit path (about :6907-6914).
+  The only crash hook, panic_on_dial, cannot fire while connected. R-VHDXM states the promise. Bucket: `other`. Fits
+  `other`.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## restart-reply-clears-new-blocked-report.md
+
+- Outcome: `discard`
+- Assessment: A user restarts a session and the agent asks for help almost at once. Farhelm can clear that new request
+  together with the old one, so the session does not show as blocked and no phone alert is sent. Confirmed. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-helm/src/sessions.rs ~3775 clears the blocked
+  mark after the restart answer arrives, without checking whether the mark is newer than the restart. manager.rs
+  ~6928-6967 (clear_finished_blocks) reads the current marks against an older listing and has the same ordering problem.
+  attention.rs then also withdraws the pending phone alert. The mark does not come back by itself. Not verified: Whether
+  a real agent ever reports being blocked before the restart answer is processed. Not executed. Bucket: `other`. 'other'
+  fits; a lost alert would matter more if it were shown to happen.
+- Decision: One question settled 25 findings: "Can these very rare cases stay as they are, although the result would
+  matter?" The maintainer chose "Fix the 13 where Farhelm would act wrongly or leave you stuck, leave the rest" on
+  2026-12-24: Fixes the cases where Farhelm acts on a machine or service it didn't check, weakens an approval, leaves an
+  agent running unseen, or loses your words or a control you need. Leaves lost notices after a double failure, very
+  narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
+  harmless twice in November. For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## container-second-stop-not-auto-started.md
+
+- Outcome: `discard`
+- Assessment: If a restarted container answers but Farhelm cannot use it, for example because its version differs, and
+  it then stops again, Farhelm does not restart it. It shows as stopped with no reason until you press Resume.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-helm/src/manager.rs: the
+  attempt is reset only on Connected (about :5100) and Suspended (about :5344); the version, ownership, mismatch and
+  duplicate outcomes do not reset it. The comment at StoppedEpisode (:4237-4246) shows this is a choice: 'Only
+  Connected/Suspended prove the resource ran again'. An answer from the container's supervisor proves it too. Bucket:
+  `other`. Fits `other`, at the low end; cheap to include if the busy-host item is fixed.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## linger-timeout-fails-update.md
+
+- Outcome: `discard`
+- Assessment: Farhelm is updating a Linux host whose login service has stopped responding. An optional step, which lets
+  Farhelm start at boot, hangs for 30 seconds, and then the whole update fails. The host keeps running the old version,
+  although the new files are already in place. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. enable_linger (crates/farhelm-helm/src/provisioning/backend.rs:3400-3425) returns the timeout error of
+  run_shell (COMMAND_TIMEOUT, 30 s, backend.rs:22) before linger_failure_outcome (4109-4125) can degrade the step. That
+  function's comment (4097-4108) says any failure of the remote command itself should degrade, precisely to avoid
+  leaving the host on the old version. In plan.rs (about 829-843) the step comes before the restart. Not verified:
+  Whether loginctl can really hang past 30 s. Its system bus calls normally give up after about 25 s with an error,
+  which Farhelm already handles correctly. That is general knowledge, not tested. Bucket: `other`. `other` is right: the
+  update fails visibly and can be repeated.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## host-owner-name-forges-log-lines.md
+
+- Outcome: `discard`
+- Assessment: The claim was that a hostile host could write fake lines into Farhelm's log through the name of its owner.
+  It can't: Farhelm rejects any such name that isn't exactly four plain letters or digits. Incorrect. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. The premise is wrong. The handshake
+  (crates/farhelm-proto/src/io.rs:546-553) runs check_helm_tag on the refusal's tag, and that accepts only four
+  lowercase ASCII letters or digits (573-582), before the setup probe sees the refusal. Answers in another protocol
+  version become a version mismatch with no owner name. The check came with 30948bf9a (2026-11-19, #4187), before the
+  reviewed commit 4e37eb7d, so it already existed at review time. Bucket: `other`. No bucket applies, since the finding
+  is wrong. Had it been right, forged log lines from an untrusted host would have been a security question.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## uninstall-accepts-unresolvable-unit-path.md
+
+- Outcome: `discard`
+- Assessment: On a Linux host, someone moved or deleted the file that defines Farhelm's background service while the
+  service kept running. Uninstall should refuse, because it can't tell which service it is about to remove. Instead it
+  carries on. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/farhelm-helm/src/provisioning/service.rs:2687-2700 compares the loaded unit file with the planned one only when
+  the loaded path could be resolved (fragment.canonical.is_some(), 2688). backend.rs:3889-3901 leaves that empty when
+  readlink fails. R-ESM6M and R-CKS3J ask for a refusal on a mismatch. Not verified: No harmful outcome was established.
+  Reaching the state takes a manual change on the host. Bucket: `other`. `other` is right: no loss was shown.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## staged-payload-race-test-not-forced.md
+
+- Outcome: `discard`
+- Assessment: Two host setups started together may both prepare the same files, and both must succeed. The test starts
+  them together but cannot make them collide, so a fault in the collision handling would only sometimes show. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  directory_payloads_concurrent_first_use_both_succeed (crates/farhelm-helm/src/provisioning.rs about :17457-17536)
+  lines both up on a barrier only at the start. The branch for the one that arrives second is the AlreadyExists arm in
+  provisioning/payloads.rs:455-476, with nothing to hold a caller there. Not verified: How often the test happens to
+  reach that branch. Bucket: `other`. Fits `other`, at the low end.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## address-change-spends-automatic-update.md
+
+- Outcome: `discard`
+- Assessment: You edit a host's address at the moment Farhelm is about to update that host by itself. The automatic
+  update is dropped and counted as failed, so Farhelm doesn't try again until it reconnects or restarts. The host still
+  shows that an update is available, and you can click Update yourself. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. refused() in crates/farhelm-helm/src/provisioning/automatic.rs:401-419 exempts only
+  Busy and SshRouteChanged. After waiting for the provisioning lock, launch_claimed_run can return
+  HostStoreError::StaleAttempt or SshModeChanged (service.rs:2881-2884), which are recorded against the host's current
+  connection. The address edit (hosts.rs:1155-1237) holds that lock through its write and cleanup, so the wait is
+  possible. Not verified: The timing was read from source, never observed; how long the window lasts is unknown. Bucket:
+  `other`. `other` is right: nothing is lost and a manual update works.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## host-state-refusal-test-covers-six-states.md
+
+- Outcome: `discard`
+- Assessment: Farhelm refuses session actions on a computer that is not connected and says why. Five of those reasons
+  are covered by no test, so a wrong or confusing explanation for one of them could go unnoticed. Confirmed. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-helm/src/sessions_tests.rs ~10062-10148 covers
+  6 of the 13 non-connected states, and its completeness guard only counts its own list. Suspended and Stopped have
+  their own tests below it. I found no refusal test for SignInNeeded, OwnedElsewhere, IdentityUnverified,
+  EnvironmentChanging or Deleting. The production match (sessions.rs ~884-960) lists every state, so a new state cannot
+  be forgotten there. R-85V5V cites a sibling test. Not verified: The absence of other tests rests on searches of the
+  refusal text's callers and the session tests, not on a coverage run. Bucket: `other`. 'other' fits: test only.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## bindings-table-migration-test-masked.md
+
+- Outcome: `discard`
+- Assessment: No user is affected. A test says an old upgrade step no longer creates an unused table, but a later step
+  removes that table anyway, so the test would pass even if the old step came back. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-helm/src/store.rs:21645-21700: the second leg
+  rewinds to schema 38 and runs the whole ladder. The 41 to 42 step at store.rs:4892 runs DROP TABLE IF EXISTS
+  agent_create_bindings, so the final count is 0 whatever step 38 to 39 does. The test does prove that the drop
+  tolerates an absent table. Bucket: `other`. Other fits.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## joined-failed-rebuild-fails-host-setup.md
+
+- Outcome: `discard`
+- Assessment: You set up a Tensorlake host while its recipe is being rebuilt. If the rebuild fails, setup fails too,
+  although the previous snapshot is still usable. Running setup again succeeds. Confirmed. Checked on main (`230cbcdb1`)
+  by reading the code, not reproduced. crates/farhelm-helm/src/tensorlake/build.rs (about 612-628) returns the last
+  failure before looking at the kept snapshot. R-ZT96Z: "A failed build leaves the previous snapshot in use". However,
+  R-1GZ1N has setup join a running build, and the Podman rule R-7PZG8 says it "fails if the joined job fails", so
+  failing along with a joined build looks deliberate for containers. Bucket: `other`. Other fits.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## held-resume-dial-test-cannot-fail.md
+
+- Outcome: `discard`
+- Assessment: While a sandbox resumes, Farhelm must not try to connect early. One test claims to check this but would
+  pass anyway, because a still-suspended sandbox is never contacted. Confirmed. Checked on main (`230cbcdb1`) by reading
+  the code, not reproduced. crates/farhelm-helm/src/tensorlake/hosts_tests.rs about :2945-2990 compares dial counts
+  right after Retry while the fake sandbox is still suspended, and R-7KD19 prevents a dial in that state regardless of
+  the hold. The shared hold is covered for real by a_held_connection_dials_nothing_until_released in manager.rs. Bucket:
+  `other`. Fits `other`, at the low end.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## deleted-recipe-rollback-untested.md
+
+- Outcome: `discard`
+- Assessment: You add a cloud sandbox host at the very moment someone deletes the recipe it uses. Farhelm should then
+  remove the half-added host. If that broke, a useless host entry would stay in your list, and no test would notice.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. start_tensorlake_add
+  (crates/farhelm-helm/src/provisioning/tensorlake_add.rs) refuses at its first recipe read (about 1062-1067), before
+  the host is registered. The test (tensorlake_add_tests.rs:4350-4409) deletes the recipe before that, so the second
+  check and its rollback (about 1089-1106) are never reached, although the test's description says they are. Bucket:
+  `other`. `other` is right: the rollback code itself looks correct.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## failed-connection-read-bound-test-too-weak.md
+
+- Outcome: `discard`
+- Assessment: Farhelm is meant to stop reading from a connection that has failed. The test for this would still pass if
+  a later change broke that limit, so a background process could do needless reading unnoticed. Confirmed. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. Read the test at crates/terminal-host/src/host.rs:3865,
+  close_client (727-747) and receive (1191-1216). Current behavior is right; the test's setup does not distinguish the
+  bounded read from an unbounded one. This is the same finding as the earlier
+  failed-client-close-test-lacks-writer-premise.md. Bucket: `other`. The bucket fits, no user effect.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## terminal-host-late-discard-acknowledgement.md
+
+- Outcome: `discard`
+- Assessment: A program in a session exits while a lot of its output is still being delivered and more typing arrives.
+  The background process may not confirm at once that the typing was discarded. You would not see anything different,
+  because the program is already gone. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/terminal-host/src/host.rs:388-407: write_input, which discards input once the terminal is closed (about line
+  581), runs before the last pass over buffered messages, and nothing then wakes the loop. It needs more than the 256
+  KiB high-water mark unsent and then drained by one write. crates/terminal-host/SPEC.md:420-421 says later input is
+  'discarded and acknowledged as discarded', with no time limit. The agent host resolves such input at once (its
+  accept_input, host.rs about 746). Not verified: Whether the required drain in a single write happens in practice,
+  which needs a reader running at the same moment. Bucket: `other`. The bucket fits, no lost work since the program has
+  already exited.
+- Decision: One question settled 12 findings: "Should these internal loose ends be tidied, although nothing goes wrong
+  today?" The maintainer chose "Fix the six small ones, drop the rest" on 2026-12-24: Each needs up to about 25 lines.
+  For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## input-ack-order-assertion-cannot-fail.md
+
+- Outcome: `discard`
+- Assessment: Farhelm tracks which of your keystrokes a terminal has received. One check in a test of that is true
+  whatever happens, so someone reading the test would think it proves more than it does. Other checks in the same test
+  catch a real mistake. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/farhelm/tests/terminal_host_client.rs, inputs_are_acknowledged_in_order: the prefix check uses
+  InputCounts::resolved, which is written + discarded >= ticket.end
+  (crates/farhelm-supervisor/src/hosts/client.rs:397-399); ticket ends increase, so the result is a prefix for any
+  counts. InputWindow::acknowledge (client.rs:600-629) already rejects counts that go backwards, exceed what was sent or
+  end inside an input, and the test's unwrap would report that. Delivery order is really checked through cat's output.
+  Bucket: `other`. other is right; nothing is left unprotected.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## refused-termination-check-on-stopped-host.md
+
+- Outcome: `discard`
+- Assessment: When Farhelm has to force a stuck terminal to end, it first makes sure that it has the right process. One
+  test's check of that would miss a wrongly sent signal, because the process is paused at that moment. Two other tests
+  do catch it. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/farhelm/tests/terminal_host_client.rs:319-360: the host is under SIGSTOP when the two refused terminations are
+  made, and is_ours() (97-99) only looks at existence and the command line. A SIGTERM would stay pending until the later
+  real termination sends SIGCONT. The returned values are really checked. process.rs:767
+  a_process_naming_another_socket_is_not_signalled and :795 another_start_identity_is_already_gone cover the same two
+  refusals on running stand-ins; R-BY6RJ lists all three. terminate_within (process.rs:445-457) verifies before its
+  first signal. Bucket: `other`. other is right; the behavior is covered elsewhere.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## installer-reports-ready-after-app-moved.md
+
+- Outcome: `discard`
+- Assessment: You run the installer in Terminal and, in the few seconds it works, drag Farhelm out of your Applications
+  folder. The installer updates the app where it now is and says Farhelm is ready, but the Terminal command points at
+  the old place and does not work. Moving the app back or running the installer again repairs it. Confirmed. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. installation/install.rs, Context::run: after update() it calls
+  place_link, which builds the target from the fixed app path (1092-1094) and never checks that the updated app is still
+  there; then it reports success and scripts/install.sh:1270 prints 'is ready'. update() works through opened folders
+  and so follows the moved app (R-792JG). R-0SAFR: never 'reporting a result that did not happen'.
+  the_update_follows_the_app_it_checked_when_finder_moves_it checks only the moved app and the newcomer. An update
+  started by the app is judged by the Installed record instead (R-YSM2V). Not verified: Not run on a Mac. Bucket:
+  `other`. other is right: nothing is lost and a rerun repairs it.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## installer-app-management-advice-unreachable.md
+
+- Outcome: `discard`
+- Assessment: macOS can stop a terminal program from changing apps. If it did that to a Farhelm update, the installer
+  would only tell you to run it again, which fails the same way. The hint naming the permission to grant sits in a part
+  that current installs never reach. Nobody has seen macOS block such an update. Unresolved. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. The only current mention is the move-aside error in rebuild()
+  (installation/install.rs, about line 1009). It needs an existing app, and check_upgrade_floor refuses every existing
+  app that would be rebuilt, so shipped runs cannot reach it. update() reports write errors through Context::fail, whose
+  advice is 'Re-run the installer to retry.' Searches of releasing/, scripts/, lore/, docs/, website/src and packaging/
+  found the permission only in the frozen v0.27.0 installer fixture. Not verified: Whether macOS denies these writes to
+  a Farhelm bundle from a terminal without the permission. A run on a Mac would settle it. Bucket: `other`. other is
+  right. If a Mac run shows that updates are blocked, high would fit.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## recipe-package-trailing-hyphen-removes.md
+
+- Outcome: `discard`
+- Assessment: Someone listing packages for a sandbox image leaves a stray hyphen at the end of a name. Farhelm accepts
+  it, and the build removes that package and everything that depends on it. The build can succeed and leave an image
+  without the software. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. recipes.rs
+  `package_word_is_valid` allows `-` anywhere after the first character of the name, and in the architecture and
+  version. build_script.rs `packages` quotes the words and passes them to `apt-get -y install`. The apt-get manual says
+  that a name with a hyphen appended is removed. A read-only simulation with apt 2.8.4 (`apt-get -s install 'bzip2-'`)
+  planned to remove bzip2, dpkg-dev and build-essential; `bzip2:amd64-` did the same. For `name=version-` apt looked for
+  the version without the hyphen, which suggests that it strips it there too; that version was not available, so a
+  removal was not shown. Not verified: No image was built, and other apt versions were not tried. Bucket: `other`.
+  `other` is right: the damage stays in an image that can be rebuilt.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## recipe-package-dotted-name-as-pattern.md
+
+- Outcome: `discard`
+- Assessment: Someone lists a package with a dot in its name for a sandbox image, but that name doesn't exist. Instead
+  of stopping, the build may treat it as a search pattern and install whatever matches. The image then holds packages
+  they never asked for. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. recipes.rs
+  `package_word_is_valid` allows dots, and build_script.rs `packages` passes the names to `apt-get -y install` without
+  looking them up. The apt-get manual documents the pattern fallback. A read-only simulation with apt 2.8.4 confirmed
+  that it is active: `php8.3-my`, which doesn't exist, planned to install php8.3-mysql, and `ruby3.` planned ruby3.2 and
+  more. Narrower than the finding suggests: its own example, a wrong version number, mostly fails properly.
+  `python3.99`, `libssl1.1`, `openjdk-1.8` and `lua5.5` were all refused, because nothing matched. Not verified: The apt
+  version in each base image was not checked. Bucket: `other`. `other` is right: the damage stays in an image that can
+  be rebuilt.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## placeholder-in-test-brackets-refused.md
+
+- Outcome: `discard`
+- Assessment: Someone writes a custom launch command that first checks the folder with a shell test in square brackets,
+  using Farhelm's folder placeholder inside the brackets. Farhelm refuses to save or launch it and tells them to write
+  the placeholder unquoted as its own word, which they already did. Confirmed. Checked on main (`230cbcdb1`) by reading
+  the code, not reproduced. command_shell.rs `is_argument` accepts a marker only as an `argument` field of a `command`
+  or `heredoc_redirect`, or as a command name. The grammar in use (tree-sitter-bash 0.25.1, grammar.js:200-209 and
+  439-451) parses `[ ]` and `[[ ]]` as `test_command` holding expressions, and a for list as the `value` field. The
+  count comparison in `validate_command_placeholders` then returns `placement_error`, whose only text is "write {marker}
+  unquoted as its own word". The refused list in `quoted_glued_escaped_and_nonargument_markers_are_refused` has neither
+  form. R-14MQV asks only for an unquoted Bash word that is a whole word of the literal split, which these are. Not
+  verified: Not executed; the parse shape was read from the grammar source. Bucket: `other`. `other` is right: a safe
+  refusal with an easy workaround.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## claude-trust-edit-overwrites-in-place-save.md
+
+- Outcome: `discard`
+- Assessment: Farhelm marks a folder as trusted in Claude's settings file. If another program, such as a text editor,
+  saves that same file in the same moment without replacing it, that save is lost. Partly correct. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. claude/trust.rs: the edit reads the file, writes a copy, then
+  compares only the device and inode before renaming, so a save in place is not noticed. A save that replaces the file
+  is refused. R-RBSN0 accepts that "Claude's own unlocked exit save can race it and lose an update", but names only
+  Claude. The mechanism is confirmed; no other program that saves this file in place was shown. The time between read
+  and rename is normally a few milliseconds; four seconds is the upper limit. Not verified: Whether any program really
+  saves this file in place at such a moment. Bucket: `other`. `other` is right while no such program is shown. A shown
+  one would make it `highest`, because the user's settings could be lost.
+- Decision: One question settled 25 findings: "Can these very rare cases stay as they are, although the result would
+  matter?" The maintainer chose "Fix the 13 where Farhelm would act wrongly or leave you stuck, leave the rest" on
+  2026-12-24: Fixes the cases where Farhelm acts on a machine or service it didn't check, weakens an approval, leaves an
+  agent running unseen, or loses your words or a control you need. Leaves lost notices after a double failure, very
+  narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
+  harmless twice in November. For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## legacy-codex-hooks-table-not-recognized.md
+
+- Outcome: `discard`
+- Assessment: Someone restarts a Codex session created by a much older Farhelm whose command contains their own hooks,
+  written in one particular way. Farhelm doesn't notice them and adds its own, so theirs may stop running. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. codex.rs `steers_hook_tables` matches only values
+  starting with `hooks.` or `features.hooks`, so `-c hooks={...}` is missed. muse.rs `hook_refusal` matches both
+  `hooks=` and `hooks.`. The test's list has only dotted spellings. R-KRQ5X says that injection is skipped for a command
+  already steering Codex's hooks. Only sessions from before launch kinds reach this code (R-K84W7). Not verified: How
+  Codex merges the two settings, so whether the user's hooks really stop. Bucket: `other`. `other` is right: at most a
+  hook doesn't run for one old session.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## large-upload-final-flush-times-out.md
+
+- Outcome: `discard`
+- Assessment: You attach a very large file to a session on a machine with a slow disk. The upload reaches the end and is
+  then reported as failed, although the complete file may be there, and trying again may leave a second copy. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-common/src/files.rs: write_chunk
+  (about 609) never flushes, and publishing does one fsync of the whole file (about 655).
+  crates/farhelm-supervisor/src/service/uploads.rs:1219-1224 applies the per-step disk bound, 30 seconds at
+  service/core.rs:302, whose comment assumes an fsync takes milliseconds. The message does say that a complete
+  attachment may remain and that retrying may create another copy. R-EH4TX, R-254X4, R-2N1JJ and R-DCCV6 are nearby but
+  do not accept this case. Not verified: Whether any real machine takes over 30 seconds for the final flush; that needs
+  a run on a slow disk. Bucket: `other`. `other` is right.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## tunnel-drops-early-server-response.md
+
+- Outcome: `discard`
+- Assessment: Through a Farhelm tunnel you send a large upload to a development server, which rejects it early and
+  closes the connection. Your browser or tool may show a broken connection instead of the server's own error, such as
+  'too large' or 'not signed in'. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. On the
+  supervisor a failed write to the service ends both directions through try_join!
+  (crates/farhelm-supervisor/src/service/tcp_relays.rs:351-395), and the end is then sent with a reason. On the helm
+  that end is applied at once (crates/farhelm-helm/src/client.rs, TcpRelayEnded), TcpRelayState::next returns the
+  failure before draining received bytes (crates/farhelm-proto/src/tcp_relay.rs:63-88), and the bridge also stops on
+  state.failed() (client/tcp_relays.rs:460-519). Bytes already received but not yet written locally are dropped. R-X1Z12
+  defines draining only for an orderly end and says 'a failure cancels both pumps'. Not verified: How often the end
+  overtakes the answer, and what a direct connection would do in the same case; it can lose the answer to a reset too.
+  It needs a test server that answers early and closes, compared with a direct connection. Bucket: `other`. other is
+  right: a misleading error on a request that had failed anyway.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## renamed-interrupted-create-refuses-its-retry.md
+
+- Outcome: `discard`
+- Assessment: Creating a session is interrupted, you rename the unfinished entry, and the create is then retried.
+  Farhelm refuses the retry as a different request and may remove the entry; you have to create the session again.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. core.rs, about 10725-10750, compares the
+  retry's title with the stored title, which a rename changes (core.rs:15361; store.rs:6025). The refusal path
+  (core.rs:11445-11513; store.rs:7088) removes a never-started row. R-WS66A compares against what the first attempt
+  resolved to, not a later rename. The agent never started, so no agent work is lost. Not verified: Not reproduced.
+  Bucket: `other`. other is right.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## checkout-plan-read-failure-hides-session.md
+
+- Outcome: `discard`
+- Assessment: You create a session with its own checkout, and Farhelm fails to read its own storage at one moment. The
+  create fails and the half-made session does not appear in the list until Farhelm's service on that host restarts.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. core.rs, about 12137-12144, returns the
+  read error directly, while the neighboring failures first publish the kept session or undo the create. The row is
+  therefore stored but not listed. The read comes right after a successful write to the same local database. No checkout
+  has been made at that point. Not verified: That this read ever fails in practice. The failure was not reproduced.
+  Bucket: `other`. other is right.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## missing-socket-file-judged-gone.md
+
+- Outcome: `discard`
+- Assessment: Something other than Farhelm deletes the small file through which Farhelm reaches a running shell tab, and
+  the connection then breaks. Farhelm takes the tab for ended and cleans it up, which stops the shell and whatever runs
+  in it. No way for this to happen in normal use is known. Confirmed. Checked on main (`230cbcdb1`) by reading the code,
+  not reproduced. service/core/host_tabs.rs, probe_readopted_tab: a scan that does not list the socket plus NotFound
+  gives a gone tab with no process search, while the client makes that search (hosts/client.rs, confirm_with_process).
+  finished() and reap_due() (host_tabs.rs:214-237) then let the automatic close run, and end_launch_host
+  (host_launch.rs:736-772) signals the adopted process, which is still alive. The same shortcut is in by_named_socket
+  and host_may_remain (host_handover.rs). For an agent's terminal the retry keeps the handle (R-DK22X).
+  readoption_keeps_a_tabs_adopted_process_through_a_failed_retry_then_gone (host_terminals.rs:3772) shows the gone state
+  and that Delete refuses there, but not the automatic close. Not verified: No shipped step that deletes a live
+  terminal's file was found, by the reviewers or by me; I did not search every script. Nothing was run. Bucket: `other`.
+  other is right while no route is known. A shipped or ordinary way for the file to disappear would make it highest.
+- Decision: One question settled 25 findings: "Can these very rare cases stay as they are, although the result would
+  matter?" The maintainer chose "Fix the 13 where Farhelm would act wrongly or leave you stuck, leave the rest" on
+  2026-12-24: Fixes the cases where Farhelm acts on a machine or service it didn't check, weakens an approval, leaves an
+  agent running unseen, or loses your words or a control you need. Leaves lost notices after a double failure, very
+  narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
+  harmless twice in November. For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## superseded-model-pick-not-saved.md
+
+- Outcome: `discard`
+- Assessment: You pick a model in a chat session and quickly pick another before the agent has answered. If the agent
+  accepts the first and refuses the second, the session runs on the first model, but a later Restart goes back to the
+  model it was launched with. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. An answer
+  counts as accepted, and is saved for Restart, only when no later change of the same setting is waiting
+  (direct_agent/acp.rs:3779, setting_superseded at 2820). When the later change is then refused, nothing saves the
+  first. The app sends each pick without waiting for the previous answer
+  (crates/gui/farhelm-gui/src/direct_agent/view.rs, run_slash at about line 5283). The test
+  only_explicit_accepted_changes_override_the_launch (acp/tests.rs, about line 10570) expects exactly this, so the
+  behavior is deliberate as far as R-A6JEC goes. Not verified: How often an agent refuses a listed model. Bucket:
+  `other`. `other` is right.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## typing-contention-test-sees-only-busy.md
+
+- Outcome: `discard`
+- Assessment: A test should prove that typing stays responsive while Farhelm does slow work. The slow requests are
+  turned away as busy before they start, so a change that makes typing freeze behind them could go unnoticed. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. The test at handlers.rs:11128 holds every admission
+  permit, so each request is answered busy (connection.rs around 1211) before the wait it should exercise. The slots are
+  freed only during release (10966, 11000). Another test at 6239 frees admission on purpose to avoid this. Not verified:
+  Not run. Bucket: `other`. `other` fits: the product is not known to be wrong.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## attach-size-wait-untested.md
+
+- Outcome: `discard`
+- Assessment: When you open a terminal, Farhelm waits for it to take your window's size before showing it. No test
+  covers that, so a change could make terminals flash at the wrong size and nobody would notice. Confirmed. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. Every unit test attach passes no size
+  (grid_stream/tests.rs:134, 1634); the only caller that passes one is production (handlers.rs:2186). The end-to-end
+  test a_host_agent_attaches_as_a_grid attaches at 80x24 and checks only the greeting. The behavior is required by
+  R-M37BD. Not verified: Not every end-to-end test was read, so indirect coverage is possible. Bucket: `other`. `other`
+  fits: the product is not known to be wrong.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## grok-prerelease-version-refused.md
+
+- Outcome: `discard`
+- Assessment: You install a preview build of Grok 2 and start or restart a session. Farhelm refuses and says it needs
+  Grok 2, although that is what you have. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  launch.rs:2227-2248 accepts exactly three numeric parts, so a version such as 2.1.0-beta.1 is refused. R-XQKAZ's
+  summary says to refuse unless the version starts with '2.', which such a version does. Part of the strictness is
+  deliberate: the test near launch.rs:5910 refuses '2.1.1unknown', '2.1.' and '2.x.1'. Not verified: Whether Grok ships
+  builds that report such versions. Bucket: `other`. other is right.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## nested-agent-overwrites-waiting-switch.md
+
+- Outcome: `discard`
+- Assessment: Farhelm's background process is down, for example because the Mac app is closed. In a Grok session you
+  start a new conversation, and that Grok then runs another Grok. When Farhelm is back, Restart returns you to the old
+  conversation. Both conversations still exist in Grok itself. Confirmed. Checked on main (`230cbcdb1`) by reading the
+  code, not reproduced. write_report (hook_report.rs:326) renames into a slot chosen only from the vendor and the event;
+  conversation_report_slot (agent_kind/mod.rs:2861-2880) gives a Codex or Grok SessionStart one selection slot. Who
+  wrote the report is judged only when it is read. Correction: the finding says that TODO.md has an entry for the Grok
+  half. That entry was removed on 2026-12-23 (034c221d0, #6062). It also described the window while Farhelm runs, about
+  two seconds. The Codex half needs the user's own hook setup, because Farhelm adds its hooks to the one launch it
+  builds. Not verified: Whether a later event from the first Grok would correct the session; the finding says that it
+  would not. Bucket: `other`. other is right: Restart picks the older conversation, and both survive.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## create-retry-resets-notification-numbers.md
+
+- Outcome: `discard`
+- Assessment: Farhelm crashes while a session is being created, just after it notified you about that session, and you
+  dismiss the notification. When the creation is retried, the session's next notification is taken for the one you
+  dismissed and never appears. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  restart_pending_launch (crates/farhelm-supervisor/src/store.rs:4795) deletes and reinserts the session row, and the
+  trigger at 1948 deletes its notifications. The next one is numbered from the highest that is left plus one (7213), so
+  numbering starts over. The helm hides every notification numbered at or below the dismissed one
+  (apply_notification_marks in its aggregate.rs). R-X3CFR promises "a per-session sequence number that only grows". The
+  one early notification found is the skipped setup command's, recorded in host_launch.rs at about 687. Not verified:
+  That a crash can land exactly there was read from the source, not produced. Bucket: `other`. `other` is right: very
+  rare and small.
+- Decision: One question settled 25 findings: "Can these very rare cases stay as they are, although the result would
+  matter?" The maintainer chose "Fix the 13 where Farhelm would act wrongly or leave you stuck, leave the rest" on
+  2026-12-24: Fixes the cases where Farhelm acts on a machine or service it didn't check, weakens an approval, leaves an
+  agent running unseen, or loses your words or a control you need. Leaves lost notices after a double failure, very
+  narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
+  harmless twice in November. For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## rebooted-session-refused-without-manager.md
+
+- Outcome: `discard`
+- Assessment: A Linux host reboots and its per-user service manager no longer works. Sessions from before the reboot
+  cannot be stopped or deleted, although nothing of theirs can still be running. Partly correct. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. core.rs:7366-7367 records that the boot has ended, but core.rs:7961
+  still marks the session as having a recorded scope, and Delete uses it (core.rs:15213-15224). teardown.rs, about
+  534-568, then refuses while the manager is unusable; without a recorded scope it would proceed. Stop does the same
+  (handlers.rs:1227-1251). Corrected: the error is now a different one from the one the finding names, and Restart is
+  refused by design on such a host, so only Stop and Delete are at issue. R-CEY1Z calls a host without a working manager
+  'a broken host, like one with a full disk'. Not verified: Whether any supported setup has a working manager before a
+  reboot and not after. Not run. Bucket: `other`. other is right; high only if a supported installation loses its
+  manager across a reboot, which I could not establish.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## failed-delete-drops-podman-warning.md
+
+- Outcome: `discard`
+- Assessment: You delete a session whose agent started Podman containers. Farhelm can't confirm that they stopped, and
+  then the delete itself fails for another reason. You see only the second problem and never hear about the containers.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. finish_teardown_steps in
+  crates/farhelm-supervisor/src/service/teardown.rs reads the container notice only after the terminal and agent
+  processes have ended (about line 760). The error returns before that point drop it. R-WJ1HG says Delete warns in its
+  reply unless it destroys the environment. Not verified: Whether a retried delete would find the same containers and
+  warn then was not established. Bucket: `other`. `other` is right: a very rare lost warning.
+- Decision: One question settled 25 findings: "Can these very rare cases stay as they are, although the result would
+  matter?" The maintainer chose "Fix the 13 where Farhelm would act wrongly or leave you stuck, leave the rest" on
+  2026-12-24: Fixes the cases where Farhelm acts on a machine or service it didn't check, weakens an approval, leaves an
+  agent running unseen, or loses your words or a control you need. Leaves lost notices after a double failure, very
+  narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
+  harmless twice in November. For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## cursor-report-ignores-origin-mode.md
+
+- Outcome: `discard`
+- Assessment: A program that limits scrolling to part of the screen can also count rows from the top of that part. If it
+  then asks where the cursor is, Farhelm answers with the row on the whole screen, so the program may draw in the wrong
+  place. Common agents and shells are not known to do this. Confirmed. Checked on main (`230cbcdb1`) by reading the
+  code, not reproduced. The vendored device_status (vendor/alacritty_terminal/src/term/mod.rs ~1814-1828) reports the
+  absolute row, while goto (1636-1655) adds the scroll region's start when origin mode is on. The two therefore
+  disagree. crates/farhelm-terminal-emulator/src/queries.rs (~390-402) passes the answer on unchanged. The
+  accepted-divergence list (R-CAP7W, R-PT2FR) does not mention it, and tests/queries.rs covers only ordinary positions.
+  Not verified: That xterm reports the relative row is general knowledge; I did not check it. No real program that
+  depends on this was identified. Bucket: `other`. `other` is right: a rare terminal mode with a drawing glitch.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## restart-joins-old-line-to-new-output.md
+
+- Outcome: `discard`
+- Assessment: You restart a session whose earlier output ended in a long line that filled the width. The first line of
+  the new run is treated as a continuation of the old one, so copying it or widening the window glues the two together.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The restart history painter keeps the
+  wrap flag on the last old row (crates/farhelm-terminal-emulator/src/snapshot/v1/paint.rs paint_history ~404-441, wrap
+  handling ~1199), and history_seed_until in snapshot/mod.rs does not clear it. The grid model's break check
+  (has_screen_break_after, ~520) covers only the alternate screen, and growing the width joins rows on that flag.
+  Restart seeds come from restart_seed in host_restart.rs (~464). R-N0G1M and R-TK73X describe the boundary between
+  runs. Not verified: Not run; established by reading. Bucket: `other`. `other` is right: cosmetic, no text is lost.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## newline-mode-reported-but-ignored.md
+
+- Outcome: `discard`
+- Assessment: A program can ask the terminal to return to the first column at every line feed. Farhelm says the mode is
+  on but does not do it, so such a program's output would run diagonally across the screen. Common agents and shells are
+  not known to use this mode. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. mode_state
+  (crates/farhelm-terminal-emulator/src/queries.rs ~280) reports the mode, and the docs (~127) say alacritty "implements
+  the mode". The parser calls linefeed for LF, VT and FF (vendor/vte/src/ansi.rs:1354), and the vendored newline()
+  (term/mod.rs:1953), the only function that honors the mode, is called only from alacritty's own tests. Not verified:
+  Not run. No real program that depends on this was identified. Bucket: `other`. `other` is right: a rare terminal mode
+  with a drawing glitch.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## named-color-test-iterates-its-own-table.md
+
+- Outcome: `discard`
+- Assessment: Farhelm saves terminal colors so a session looks the same after a reconnect. If a library update added a
+  color that Farhelm forgot, the test would still pass and saving a screen with that color would crash instead.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. every_named_color_round_trips loops over
+  NAMED_COLORS (crates/farhelm-terminal-emulator/src/snapshot/v1/wire.rs 51-81), the same table the code uses.
+  named_slot panics through expect when a color is missing. The table has 29 entries and the vendored enum
+  (vendor/vte/src/ansi.rs 1064-1120) has the same 29, so nothing is missing today. Bucket: `other`. `other` is right: a
+  test gap with correct product behavior.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## malformed-snapshot-cases-refused-too-early.md
+
+- Outcome: `discard`
+- Assessment: Farhelm should refuse a damaged saved terminal screen instead of loading it. Five tests meant for specific
+  kinds of damage are refused earlier for being too short, so if one of those specific checks were removed, no test
+  would notice. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The reader refuses a count
+  whose entries cannot fit the remaining bytes (minimum 22 and 28 bytes,
+  crates/farhelm-terminal-emulator/src/snapshot/v1/mod.rs:151-153, used at 454 and 469). The five cases in
+  tests/snapshot.rs (~799-870) supply less than that, so they hit this check. The wrap-flag case and
+  every_flag_has_a_bit cover neighboring checks only. Not verified: Not run. Bucket: `other`. `other` is right: a test
+  gap with correct product behavior.
+- Decision: One question settled 39 findings: "Can these be dropped as wrong, or as already decided?" The maintainer
+  picked no option and wrote "Go with the council." on 2026-12-24. The council's opinion was the option "Drop them all,
+  and add one sentence so the link ones stop coming back". For this finding that means `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## lost-host-drops-unfinished-screen-update.md
+
+- Outcome: `discard`
+- Assessment: The process that holds one of your terminals is killed in the middle of a screen update. The terminal's
+  last picture is the one from just before that update, so at most a fraction of a second of output is missing from a
+  terminal that has ended anyway. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  hosts/terminal.rs:3164-3188: both ways out of the loop run settle_encoding and finish (4511-4526), and neither draws
+  an open update. The draws are at 3301 (the deadline), 3665, 4053, 4076 (exit) and 4129 (replay end). reconnect
+  (4223-4300) sets the final state without one. After an ordinary exit on_exited draws it. R-K1786 and R-HWSRK list the
+  draws and do not mention a lost host. Not verified: Nothing was run. Bucket: `other`. other is right.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).
+
+## resizes-end-history-trimmed-notice-early.md
+
+- Outcome: `discard`
+- Assessment: After a recovery that dropped some old scrollback, Farhelm marks the history as trimmed. If you then
+  resize the window many times, the mark can go away although the history is still missing its older part. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. trim_remaining
+  (crates/farhelm-terminal-emulator/src/emulator.rs:327-336) counts lines scrolled into history. The vendored grid
+  counts lines pushed there by shrinking the screen, and growing it pulls them back without reducing the count
+  (vendor/alacritty_terminal grid/resize.rs shrink_lines 81-101). The vendored documentation (grid/mod.rs:183-190) tells
+  the embedder to treat a resize as a change of shape. It takes on the order of hundreds of shrink-and-grow cycles after
+  a trimmed recovery. Not verified: Not run. Bucket: `other`. `other` is right: cosmetic and very rare.
+- Decision: One question settled 90 findings: "Can these rare and harmless glitches be dropped?" The maintainer chose
+  "Drop them all" on 2026-12-24: Remove all of them from the queue without a change. For this finding that means
+  `discard`.
+- Completion criteria: Remove the feedback file and its index entry. No change to code or rules.
+- Execution: Dropped as decided. Change `yulxnrqy`, bookmark `plan/drop-settled-findings/01-remove-findings`,
+  [#6162](https://github.com/scode/farhelm/pull/6162/changes).

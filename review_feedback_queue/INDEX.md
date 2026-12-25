@@ -252,27 +252,14 @@ consequences.
   `grok` while replacing or cloning an old Grok session enters `Scope::Model`, hides Grok Build 2.x, and shows "No model
   matches" (borderline `high`/`other`).
 
-- [`trailing-direct-agent-top-link-overlay-collision.md`](trailing-direct-agent-top-link-overlay-collision.md) — In
-  `DirectAgentView::render`, `body` has no `.overflow_hidden()` and paints `link_message`/`tunnel_notice` before `pill`
-  and `strip` while `ask_bar` has no opaque background, causing downward overflow behind permission text and
-  pointer/visual collision over Dismiss at 44 px height (borderline `high`/`other`).
-
 - [`trailing-parked-direct-agent-stops-pruning.md`](trailing-parked-direct-agent-stops-pruning.md) — `card::Follow`
   (`session_pane/card.rs:361`) watches only `local_state::selected(cx)`, so after any normal store push on the active
   session, parked direct-agent sets are no longer pruned when deleted, retired, or entering recovery (borderline
   `high`/`other`).
 
-- [`trailing-adopted-unconfirmed-direct-agent-loses-host.md`](trailing-adopted-unconfirmed-direct-agent-loses-host.md) —
-  When `ConfirmRunning` fails for an adopted unconfirmed direct agent (`service/status.rs:297`), the session stays
-  `Unknown` after exit and loses its host address on Stop or launch errors.
-
 - [`trailing-config-import-modeless-open-panel.md`](trailing-config-import-modeless-open-panel.md) — Interacting with
   Settings while the modeless Open file panel is up can open the import question over another section or Close prompt,
   leave the visible page blank, and hide the import outcome/warning.
-
-- [`trailing-deferred-catchup-early-publish.md`](trailing-deferred-catchup-early-publish.md) — Deferred catch-up
-  publishes an uncaught-up direct-agent core as Connected without the removed replaying guard, and R-K32D7's exception
-  rationale is false.
 
 - [`trailing-direct-agent-scroller-missing-hover-modality.md`](trailing-direct-agent-scroller-missing-hover-modality.md)
   — Direct-agent transcript scroller omits InputModalityIndependent hover mode, so any key press drops hover, breaks
@@ -294,20 +281,6 @@ consequences.
   — `escape_frame` omits `self.connection` and clears on `stream_changed()` / `reconnecting()` / `inert`, letting Escape
   retract an unseen prompt after supervisor-restart ID reuse or cancel an unseen turn behind covering overlays
   (borderline `high`/`other`; the tab-switch and park half is fixed).
-
-- [`trailing-dropped-line-info-end-off-by-one.md`](trailing-dropped-line-info-end-off-by-one.md) — Off-by-one in
-  `Core::dropped_line` passes inclusive `line_start` to `unsent_through` (`<= Info::end`), misclassifying an overlong
-  (>4 MiB) reply starting at `Info::end` as predating an adopted unwritten `/clear` and leaving `/clear` wedged.
-
-- [`trailing-post-gap-overlong-stdout-silently-dropped.md`](trailing-post-gap-overlong-stdout-silently-dropped.md) — An
-  overlong (>4 MiB) stdout reply arriving as the first line after a journal gap (`stdout.skipping == true`) bypasses
-  `Lines::overflows` and `Lines::feed` dropping, dropping silently with no warning or recovery and wedging startup or
-  `/clear`.
-
-- [`trailing-reopened-choice-menu-unhighlighted.md`](trailing-reopened-choice-menu-unhighlighted.md) — When the choice
-  menu reopens over a withdrawn Tab-completed choice-named agent command (`#5649`), `composer_changed` assigns the agent
-  row ID to `highlighted`, leaving no choice highlighted and breaking Tab and non-exact-filter Enter (borderline
-  `high`/`other`).
 
 - [`trailing-stale-report-file-terminal-less-spin-loop.md`](trailing-stale-report-file-terminal-less-spin-loop.md) —
   Removing `TerminalKind::Tmux => Conflict` in `owned_terminal_anchor` (`core.rs:17454-17471`) returns
@@ -370,10 +343,6 @@ consequences.
   checks drawn bounds rather than shown frames and checks only full clipping, letting a fast double Enter/Space (or
   End/PageDown + Enter) or a 1 px partially visible button confirm a billed sandbox before it is shown (`R-TS3VJ`,
   `R-G9KB0`; borderline `high`/`other`, elevated from reviewer's `other`).
-
-- [`trailing-direct-agent-role-label-missing-aria-value.md`](trailing-direct-agent-role-label-missing-aria-value.md) —
-  The direct-agent pane's connecting placeholder (`CONNECTING_ID`, `Role::Status`) has no value and no live setting, so
-  nothing announces it (`R-R6TZG`; borderline `high`/`other`).
 
 - [`trailing-snapshot-build-buttons-missing-action-frame.md`](trailing-snapshot-build-buttons-missing-action-frame.md) —
   `SnapshotBuild::button` in Settings → Recipes (`settings/recipes/places.rs:285-292`, `build.rs:253-339`) and Launcher
@@ -463,10 +432,6 @@ consequences.
 - [`one-line-code-fence-hides-reply-text.md`](one-line-code-fence-hides-reply-text.md) — `ReplyBlocks::read`
   (`direct_agent/transcript.rs:2676`) takes any line starting with three backticks as a fence, so a one-line fenced
   command vanishes from the reply and later text is drawn as code (`R-Z6HX9`).
-
-- [`refused-permission-answer-locks-ask-bar.md`](refused-permission-answer-locks-ask-bar.md) — `DirectAgentView::answer`
-  (`direct_agent/view.rs:4156`) stays set after the host refuses a permission answer, so the ask bar is dead until the
-  view reattaches while the agent keeps waiting.
 
 - [`exact-command-name-loses-to-longer-one.md`](exact-command-name-loses-to-longer-one.md) — `default_highlight`
   (`direct_agent/slash.rs:426`) prefers an exact name only for choices, so typing `/review` in full and Enter runs
@@ -669,10 +634,6 @@ consequences.
   the recorded identity when no supervisor answers (`provisioning/service.rs:2091`, `3522`), so it can install Farhelm
   on another machine now behind the destination before failing with the identity message.
 
-- [`update-ignores-xdg-state-folder.md`](update-ignores-xdg-state-folder.md) — Discovery never learns a supervisor's
-  real data folder (`provisioning/backend.rs:2966`), so Update of a host using `XDG_STATE_HOME` sets up its service on
-  `~/.local/state/farhelm` and the host stops answering or stays old (`R-PHV9M`).
-
 - [`update-downgrades-stopped-host.md`](update-downgrades-stopped-host.md) — With no supervisor answering, Update and
   Update all (`provisioning/service.rs:2091`) skip the version, schema, upgrade-floor and owner checks, so an older
   build can replace a newer one that then cannot open its database (`R-V0PFN`).
@@ -724,10 +685,6 @@ consequences.
 - [`delete-waits-for-agent-environment-launch.md`](delete-waits-for-agent-environment-launch.md) — A user's Delete or
   Replace waits without limit on the session's request fence (`service/handlers.rs:1371`), so an allowed sandbox or
   container launch its agent asked for can hold it for 30 minutes while the agent keeps working.
-
-- [`pi-omp-restart-lost-on-read-failure.md`](pi-omp-restart-lost-on-read-failure.md) — A read error on a Pi or OMP
-  session file at Restart permanently withdraws Resume (`service/core.rs:8282`), where `R-816JY` says to refuse, ask for
-  a retry and keep it, as Codex and Grok do; the Pi and OMP rules disagree with it.
 
 - [`claude-remapped-home-restart-starts-fresh.md`](claude-remapped-home-restart-starts-fresh.md) — If a wrapper gives
   Claude a different view of its home, Restart can't see the saved transcript, silently starts a new conversation and
@@ -810,11 +767,6 @@ consequences.
   making `requires_grok_build` false so neither `shim_grok_version_ok` nor `grok_restart_version_ok` ever runs against
   the real `grok` binary.
 
-- [`trailing-grok-drift-omits-delimited-custom.md`](trailing-grok-drift-omits-delimited-custom.md) — Test gap:
-  `drift/permission_modes.rs:195` puts `GrokBuild` in the `None` arm of `delimited_custom` without exercising or
-  documenting `--` handling added by `R-EC7RJ`/`R-72T7N` (`likely`; live `grok` bare trailing `--` acceptance
-  unverified).
-
 - [`trailing-grok-require-offered-leaks-cli-flag.md`](trailing-grok-require-offered-leaks-cli-flag.md) —
   `LaunchHarness::require_offered` hardcodes "For Grok Build 2.x use --agent grok-build." and is rendered verbatim
   across seven desktop GUI launcher and template error/tooltip surfaces.
@@ -828,28 +780,10 @@ consequences.
   `grok_restart_version_ok` runs `-l -i -c` through `grok_version_output`'s 4096-byte stdout cap, so interactive rc
   banners over 4 KiB trip `OutputOverCap` and refuse Restart on hosts where Create succeeded.
 
-- [`trailing-bulk-queued-and-hidden-row-env-checks.md`](trailing-bulk-queued-and-hidden-row-env-checks.md) —
-  `Queued::changed_since_press` and `advance` in `session_list/bulk.rs` omit `start_refusal` / `environment.frozen()`
-  checks for queued targets, and `bulk_start` resolves environments via `environment::of_key` instead of `target.host`,
-  missing hidden rows.
-
 - [`trailing-manifests-omit-grok-and-delete-consent.md`](trailing-manifests-omit-grok-and-delete-consent.md) — Spec
   routing: `session_list/CONTRACT.md` omits `harness-grok`, `sessions-restart`, and `crates/farhelm-proto/src/launch`
   after adding `R-BW23J`, `hosts/CONTRACT.md` omits `destructive-consent`, and it, `hosts/terminal/CONTRACT.md` and
   `host_handover/CONTRACT.md` omit `sessions-delete`, after adding no-tabs Delete rules.
-
-- [`trailing-settle-closed-output-fires-while-deferred.md`](trailing-settle-closed-output-fires-while-deferred.md) —
-  `Core::settle_closed_output` (`direct_agent/runtime.rs:989`) fires while `self.deferred == true`, marking a cleanly
-  exited agent as `Error` and wiping unwritten intents.
-
-- [`trailing-parked-direct-agent-keeps-text-size-active.md`](trailing-parked-direct-agent-keeps-text-size-active.md) — A
-  parked direct-agent `TerminalSet` keeps `text_size::any_terminal_open` (`terminal/text_size.rs:140`) returning `true`
-  on sessions that have no open terminal or direct-agent view shown.
-
-- [`trailing-clear-repeats-false-lost-input-warnings.md`](trailing-clear-repeats-false-lost-input-warnings.md) —
-  `Core::repeat_recovery_warnings` (`direct_agent/runtime.rs:1108-1185`) repeats false lost-prompt and
-  lost-permission-answer warnings into a fresh `/clear` transcript for already-checkpointed or driver-synthesized
-  intents.
 
 - [`trailing-failed-run-delete-hides-undeletable-host.md`](trailing-failed-run-delete-hides-undeletable-host.md) —
   `undeletable_direct_host` is unreachable after `check_failed_run` in `DeleteGuard::FailedRun`
@@ -858,10 +792,6 @@ consequences.
 - [`trailing-host-launch-manifest-omits-destructive-consent.md`](trailing-host-launch-manifest-omits-destructive-consent.md)
   — Spec manifest: `crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md:4` omits `destructive-consent`
   from `implements` despite owning `R-BB0YW`.
-
-- [`trailing-acp-restore-skips-filtered-option-bounds.md`](trailing-acp-restore-skips-filtered-option-bounds.md) —
-  `AcpDriver::restore` (`direct_agent/acp.rs:1117`) skips option count, label, ID, and byte-budget checks for
-  filtered-out approving options when `details` is `None`, and re-checkpointing carries them into format 3.
 
 - [`trailing-fit-event-omits-json-envelope-headroom.md`](trailing-fit-event-omits-json-envelope-headroom.md) —
   `fit_event` (`direct_agent/transcript.rs`) chunks thought, notice and prompt text at `MAX_EVENT_BYTES / 6` without
@@ -880,14 +810,6 @@ consequences.
 - [`trailing-discarded-refresh-sets-refresh-health-ok.md`](trailing-discarded-refresh-sets-refresh-health-ok.md) — A
   discarded first or post-failure host refresh (`seed_epoch` mismatch in `manager.rs`) still publishes
   `RefreshHealth::Ok`, letting `seen_mark_time` (`session_mute.rs:56`) vouch for unfetched pre-outage activity.
-
-- [`trailing-xtask-records-sync-file-to-dir-replacement.md`](trailing-xtask-records-sync-file-to-dir-replacement.md) —
-  Maintainer tooling: `xtask/src/records/clone.rs:772` fails during `records sync` when a locally deleted or edited file
-  was replaced by a directory on the remote.
-
-- [`trailing-spec-for-since-drops-added-then-removed-obligations.md`](trailing-spec-for-since-drops-added-then-removed-obligations.md)
-  — Maintainer tooling: `scripts/spec-for:3265` (`--diff --since`) silently drops removed manifest obligations that were
-  added in `base..prev` and removed in `prev..head`.
 
 - [`trailing-spec-for-since-omits-newly-routed-tag-on-escalation.md`](trailing-spec-for-since-omits-newly-routed-tag-on-escalation.md)
   — Maintainer tooling: `scripts/spec-for:3311` (`--diff --since`) omits the `(newly routed since <prev>)` reason tag
@@ -983,32 +905,14 @@ consequences.
   — Spec manifests: `#5461` omitted `hosts/terminal` from `depends` in `grid/CONTRACT.md` (`grid_stream.rs`) and
   `agent_kind/CONTRACT.md` (`agent_screen.rs`), breaking terminal-runtime contract routing.
 
-- [`trailing-acp-meta-unbounded-checkpoint-budget.md`](trailing-acp-meta-unbounded-checkpoint-budget.md) —
-  AcpState::meta (and restored plan) has no byte budget live or on restore, letting large advertised settings push
-  checkpoints past CHECKPOINT_BUDGET (wiping transcript) or MAX_CHECKPOINT (bricking the runtime).
-
 - [`trailing-boat-tests-renew-toctou-usable-members.md`](trailing-boat-tests-renew-toctou-usable-members.md) —
   boat-tests.ts runRenew does not re-check usable members under the second pool lock.
 
 - [`trailing-bounded-cmd-ended-skips-kill-group.md`](trailing-bounded-cmd-ended-skips-kill-group.md) —
   run_until_answered leaves same-group descendants running when the probe exits without answering.
 
-- [`trailing-checkpoint-launch-plan-unbounded.md`](trailing-checkpoint-launch-plan-unbounded.md) — Checkpoint restore
-  bounds StartupStep::Prompt to 64 KiB but leaves LaunchPlan fields (initial_prompt, cwd, system_prompt_append)
-  completely unbounded.
-
-- [`trailing-codex-home-probe-hangs-on-error.md`](trailing-codex-home-probe-hangs-on-error.md) — Home probe hangs for
-  full 30s timeout and misreports TimedOut when app-server answers id 0 without a usable codexHome.
-
-- [`trailing-codex-row-gone-cleanup-strands-profile-record.md`](trailing-codex-row-gone-cleanup-strands-profile-record.md)
-  — Row-gone cleanup paths call remove_profile_best_effort, permanently stranding .codex-profile records in
-  state_dir/launch on transient unlink errors.
-
 - [`trailing-config-export-wrong-read-error-msg.md`](trailing-config-export-wrong-read-error-msg.md) — Export write
   failures and non-UTF-8 destination refusals report 'the file could not be read'.
-
-- [`trailing-config-import-blocker-dup-id.md`](trailing-config-import-blocker-dup-id.md) — Duplicate ElementId in import
-  blocker list panics debug builds and drops a11y nodes in release builds.
 
 - [`trailing-config-replaced-stale-refusals.md`](trailing-config-replaced-stale-refusals.md) —
   `SettingsDialog::configuration_replaced` leaves stale switch/radio and `idle_auto_suspend` (`#5840`) refusals and
@@ -1022,15 +926,9 @@ consequences.
 - [`trailing-custom-agent-discard-while-busy.md`](trailing-custom-agent-discard-while-busy.md) — Custom agent footer
   Discard runs restore() while a save or delete is in flight.
 
-- [`trailing-delete-skips-live-direct-host-without-record.md`](trailing-delete-skips-live-direct-host-without-record.md)
-  — Delete skips ending entry.direct's live agent host when no .host launch record matches its socket.
-
 - [`trailing-direct-agent-second-click-refused-file-silent.md`](trailing-direct-agent-second-click-refused-file-silent.md)
   — A second stationary click on a covered or clipped file link in a direct-agent transcript clears the refusal and
   stays silent instead of refusing again.
-
-- [`trailing-direct-lines-feed-overlong-whole-json.md`](trailing-direct-lines-feed-overlong-whole-json.md) — Lines::feed
-  re-buffers and can accept trailing JSON objects from discarded overlong stdout lines.
 
 - [`trailing-drift-codex-home-login-shell-escape.md`](trailing-drift-codex-home-login-shell-escape.md) — Private-home
   Codex drift cases regress CODEX_HOME isolation when login-shell startup files export CODEX_HOME.
@@ -1038,19 +936,6 @@ consequences.
 - [`trailing-e2e-codex-tests-leak-real-codex-home.md`](trailing-e2e-codex-tests-leak-real-codex-home.md) — Ordinary E2E
   Codex tests using harness() leak orphaned profile files into real CODEX_HOME when login-shell startup files export
   CODEX_HOME.
-
-- [`trailing-host-creds-done-stale-reload.md`](trailing-host-creds-done-stale-reload.md) — Host credentials
-  Outcome::Done reloads from the reply body without catching up to a newer store push.
-
-- [`trailing-host-creds-error-resurrects.md`](trailing-host-creds-error-resurrects.md) — Host credentials refusal error
-  is only hidden by filter and resurrects on edit-back or later store push.
-
-- [`trailing-host-process-test-pre-exec-alloc.md`](trailing-host-process-test-pre-exec-alloc.md) — pre_exec closure in
-  host_process test allocates via io::Error::other, violating async-signal-safety.
-
-- [`trailing-launcher-recent-footer-missing-live-value.md`](trailing-launcher-recent-footer-missing-live-value.md) — The
-  headings "Custom approval flags" and "Wrapper prefix" in the recent setup footer have no role, so a screen reader gets
-  the values without them.
 
 - [`trailing-launcher-reset-choices-missing-busy-guard.md`](trailing-launcher-reset-choices-missing-busy-guard.md) —
   Launcher::reset_choices lacks the busy guard for in-flight YOLO/hook writes on pre-redraw clicks.
@@ -1066,10 +951,6 @@ consequences.
 - [`trailing-model-enter-empty-leaves-stale-row-error.md`](trailing-model-enter-empty-leaves-stale-row-error.md) —
   Pressing Enter on an empty model field after #5504's stale-row refusal closes the list while leaving STALE_ROW stuck
   under the field.
-
-- [`trailing-open-tab-refuses-connecting-after-claim.md`](trailing-open-tab-refuses-connecting-after-claim.md) —
-  open_tab can immediately refuse a connecting direct-agent runtime without waiting when a Restart or reconnect switches
-  the runtime after the pre-claim wait.
 
 - [`trailing-prompt-contract-manifest-overdeclare.md`](trailing-prompt-contract-manifest-overdeclare.md) — Manifest
   over-declaration: prompt/CONTRACT.md adds whole-part `terminal-tabs` to `implements` instead of
@@ -1095,31 +976,8 @@ consequences.
 - [`trailing-rename-body-no-scroll-stop.md`](trailing-rename-body-no-scroll-stop.md) — Rename dialog's scrollable body
   (escaped current title / unavailability / refusal) has no keyboard scroll stop.
 
-- [`trailing-settings-secret-error-resurrection.md`](trailing-settings-secret-error-resurrection.md) — Credential editor
-  (and sibling TensorlakeKey) filter refusal errors at render time by secret string equality instead of edit revision,
-  resurrecting dismissed errors and retaining an extra copy of the secret.
-
 - [`trailing-spec-for-check16-bare-basename-false-positive.md`](trailing-spec-for-check16-bare-basename-false-positive.md)
   — spec-for Check 16 bare-basename fallback misattributes runtime/external filenames to unrelated repo files.
-
-- [`trailing-spec-for-strip-cfg-test-parsing.md`](trailing-spec-for-strip-cfg-test-parsing.md) — spec-for Check 17
-  strip_cfg_test mishandles struct-pattern match arms, `<` operators, and nested `#![cfg(test)]`.
-
-- [`trailing-stopped-host-auto-start-after-release-await.md`](trailing-stopped-host-auto-start-after-release-await.md) —
-  `AttemptOutcome::Stopped` (`manager.rs:5072-5104`) spawns automatic `change_with_manager(..., true)` after
-  `release_shared_connections(&row).await` without checking `taken_nudge` or `incarnation` (`likely`, side lead from
-  `DR6`).
-
-- [`trailing-supervisor-transcript-push-pins-past-overbudget.md`](trailing-supervisor-transcript-push-pins-past-overbudget.md)
-  — Transcript::push pins later small startup notices past an over-budget notice, punching a hole during trim.
-
-- [`trailing-templates-close-macos-add-menu-focus.md`](trailing-templates-close-macos-add-menu-focus.md) — Clicking
-  Templates Close on macOS while focus is in the inline "+ Add field" menu returns focus to the dialog container on Keep
-  editing/Escape.
-
-- [`trailing-transcript-links-left-stale-dismissed-bounds.md`](trailing-transcript-links-left-stale-dismissed-bounds.md)
-  — TranscriptLinks::left checks stale drawn bounds of a dismissed disclosure without checking whether its layer is
-  open, mistaking another overlay for a self-covering display.
 
 - [`trailing-tunnel-consent-refusal-missing-aria-value.md`](trailing-tunnel-consent-refusal-missing-aria-value.md) — The
   reason a tunnel consent save was refused is readable but no longer an alert, so nothing announces it (R-R6TZG).
@@ -1133,25 +991,10 @@ consequences.
   that note when another prompt was cut off. With an earlier note up, the prompt is only counted and its text never
   shown.
 
-- [`trailing-resent-typed-prompt-upgraded-to-command.md`](trailing-resent-typed-prompt-upgraded-to-command.md) —
-  `Completed::sent_name` does not distinguish `first_word`/`fallback` prompt guards from actual command completions,
-  upgrading resent recalled typed prompts matching an advertised literal `<U+` command to `Sent::Command` and escaping
-  `<U+` on next recall.
-
 - [`trailing-status-line-hints-highlighted-row-when-none.md`](trailing-status-line-hints-highlighted-row-when-none.md) —
   `status_line_element` displays `"Enter runs the highlighted row · Tab completes it · Esc closes the menu"` whenever
   the slash menu is open, even when no row is highlighted (empty menu, withdrawn pick, or `#5641` omitting the sole
   advertised setting).
-
-- [`trailing-slash-menu-hide-missing-redraw.md`](trailing-slash-menu-hide-missing-redraw.md) — Hiding an open slash menu
-  below `MENU_MIN_ROOM` during `PlacedPopover::prepaint` schedules no follow-up `DirectAgentView` redraw, leaving
-  status-line key hints (`R-P8XKC`) and `#5614`'s moved-default `"Choose again"` note (`R-51AQN`) stuck on screen
-  indefinitely in an idle session.
-
-- [`trailing-direct-agent-pre-veil-inert-clicks.md`](trailing-direct-agent-pre-veil-inert-clicks.md) — Pre-veil click
-  handlers in `DirectAgentView` (drawer fold toggle, `remove_chip` including `#5660`'s `closed_chips()`, new-lines pill,
-  and reconnect banner/card clicks) omit `view.inert`, letting clicks on the last pre-scrim frame mutate draft state,
-  drawer folds, scroll jump, or trigger reconnect while inert.
 
 - [`trailing-direct-agent-async-text-paste-closed.md`](trailing-direct-agent-async-text-paste-closed.md) —
   `DirectAgentView::composer_pasted` calls `target.paste_via_kit` without checking `self.closed().is_some()` (or
@@ -1162,11 +1005,6 @@ consequences.
   tooling: 15 scenes in `docs/gpui/screenshot-scenes.json` still wait (`--text`/`--gone`) on pre-`#5669` strings across
   launcher/templates, Containers settings, session list/sort menus, Add host, host menu, host settings, and host
   remove/uninstall.
-
-- [`trailing-hardcoded-provider-wording-outside-env-ui.md`](trailing-hardcoded-provider-wording-outside-env-ui.md) —
-  Shared UI modules (launcher, Settings, notices, session list/pane, and `hosts/identity/phase.rs`) hardcode "sandbox or
-  container", "Tensorlake, Podman, or both", and "Container is stopped" outside `environment_ui.rs`
-  (`R-C2J4H`/`R-48XTJ`).
 
 - [`trailing-r-ejqpf-pick-vs-choose.md`](trailing-r-ejqpf-pick-vs-choose.md) — Spec text:
   `CONTRACT/launcher-flow.md:243` (`R-EJQPF`) quotes "Pick the host or folder again" while `launcher/draft.rs:467`
@@ -1233,10 +1071,6 @@ consequences.
   from its `ActionFrame` `Offer`, letting an unpresented Discard fire after identity arrival/change + save refusal
   (`R-G9KB0`/`R-2JC9M`/`R-VJ0D4`).
 
-- [`trailing-split-body-page-pane-collapses-short-window.md`](trailing-split-body-page-pane-collapses-short-window.md) —
-  `settings/frame.rs:242` (`page_pane`) puts a fixed 58 px heading band inside `DialogFrame::split_body`'s 36 px
-  `BODY_MIN_HEIGHT` floor, collapsing the scrollable body to 0 px below `MIN_WINDOW_SIZE` (`R-FDMZZ`/`R-GN61V`).
-
 - [`trailing-host-settings-connection-sidebar-omits-unsaved-dot.md`](trailing-host-settings-connection-sidebar-omits-unsaved-dot.md)
   — `HostSettingsDialog::page_edited` (`hosts/settings.rs:1609-1620`) unconditionally returns `false` for
   `Page::Connection` despite `#5705` keeping off-screen saving/refused Destination/Alias drafts in the close guard
@@ -1245,11 +1079,6 @@ consequences.
 - [`trailing-overview-pillar-svg-advertises-retired-cursor.md`](trailing-overview-pillar-svg-advertises-retired-cursor.md)
   — `website/scripts/render-svgs.mjs:238-240` (rewritten in `#5672`) and its rendered `pillars-{dark,light}.svg` still
   advertise built-in integration for retired Cursor (`R-WQSFF`).
-
-- [`trailing-agent-host-out-of-descriptors-macos-rlim-infinity.md`](trailing-agent-host-out-of-descriptors-macos-rlim-infinity.md)
-  — Test portability (`likely`, unverified on macOS): `OutOfDescriptors::drop`
-  (`crates/agent-host/src/host.rs:3654-3670`) unconditionally restores `self.old` via `setrlimit(RLIMIT_NOFILE)`, which
-  macOS `setrlimit(2)` documents rejecting with `EINVAL` when `rlim_cur == RLIM_INFINITY`.
 
 - [`trailing-spec-for-since-bookkeeping-suppresses-escalation.md`](trailing-spec-for-since-bookkeeping-suppresses-escalation.md)
   — Maintainer tooling: `scripts/spec-for:3350-3363` (`is_bookkeeping_only_expansion`) suppresses a real
@@ -1273,11 +1102,6 @@ consequences.
   text: `#5732` rewrote `R-9A5TQ` (`service/core/host_launch/CONTRACT.md:148-152,516-528`) to narrow direct-agent
   deleted-row cleanup to match code without a recorded decision and cited `R-BQ832` for an exemption `R-BQ832` does not
   state.
-
-- [`trailing-browse-after-escape-keeps-dismissed-pick.md`](trailing-browse-after-escape-keeps-dismissed-pick.md) —
-  `DirectAgentView::browse` (`direct_agent/view.rs:3634-3655`) calls `slash.close()` before `render()` reconciles
-  `Closed::ByUser` when pressing Up after Escape without an intervening view redraw, leaving the dismissed slash pick in
-  `PromptDrafts` across remounts.
 
 - [`trailing-todo-picker-read-efforts-unfenced-status.md`](trailing-todo-picker-read-efforts-unfenced-status.md) —
   Maintainer tooling: `read_efforts` (`scripts/todo-picker.py:224`) scans whole effort briefs unfenced for `^Status: `,
@@ -1310,57 +1134,13 @@ consequences.
   `check_master` `explain_missing`, discarding stdout and `ssh -O check` diagnostics for
   `SharedConnection::Provisioning`.
 
-- [`trailing-podman-manager-probe-drops-inline-context.md`](trailing-podman-manager-probe-drops-inline-context.md) —
-  `manager_read_failure` (`environment/podman_probe.rs:1917-1955`) leaves `CommandFailure.inline` untouched on timeout
-  or spawn failure, dropping `"could not read the systemd user manager environment"` from the GUI inline reason.
-
 - [`trailing-cleanup-temporary-failure-drops-safe-refusal.md`](trailing-cleanup-temporary-failure-drops-safe-refusal.md)
   — `cleanup_temporary_failure` (`provisioning/backend.rs:1756-1769`) constructs `BackendFailure::new` with
   `safe_refusal: None`, dropping `SessionLimitRefusal` when temp cleanup also fails on a full SSH master.
 
-- [`trailing-hosts-panel-failure-target-stays-armed.md`](trailing-hosts-panel-failure-target-stays-armed.md) —
-  `HostsPanel::follow_runs` (`hosts.rs:316-330`) keeps `failure_target` armed after a host settles into non-Connected
-  states on the same incarnation, auto-expanding an unrelated later failure with Details off.
-
-- [`trailing-close-guard-missing-observer.md`](trailing-close-guard-missing-observer.md) — `CloseGuard`'s `Entity<bool>`
-  (`terminal/set.rs:307-313,1594`) has no observer, so `CloseGuard::release`'s `cx.notify()` schedules no tab-strip
-  redraw.
-
-- [`trailing-overbudget-osc8-edit-keeps-link-equal.md`](trailing-overbudget-osc8-edit-keeps-link-equal.md) — Over-budget
-  OSC 8 link text edits between press and release keep `TerminalLink` equal (`link_disclosure.rs:314-346`,
-  `attached.rs:2629`; retained after `DR2` `DISAGREE`; possible cover `R-7ED6A`/`R-WESKB`/`R-ZS6G6`/`R-BTRYC`).
-
-- [`trailing-tailscale-status-failure-drops-timeout-cause.md`](trailing-tailscale-status-failure-drops-timeout-cause.md)
-  — `tailscale::status_failure` (`ssh/tailscale.rs:479-509`) skips `with_cause(&reason)` when a wrapper exits with
-  non-empty output while a descendant holds a pipe open until `STATUS_TIMEOUT`.
-
-- [`trailing-tensorlake-unanswered-reason-dropped-prespawn.md`](trailing-tensorlake-unanswered-reason-dropped-prespawn.md)
-  — `HostActor::attempt` (`manager.rs:5768-5782`) appends an unanswered Tensorlake status reason only to `error`,
-  omitting it from `ConnectionFailure::detail` when fallback dial fails pre-spawn with `CommandFailure`.
-
 - [`trailing-recovery-card-omits-suspend-button.md`](trailing-recovery-card-omits-suspend-button.md) — Recovery card
   (`session_pane/card.rs:444`) renders `outcome::pane_line` without `outcome::recovery`, omitting the post-Stop Suspend
   recovery button when `header_lines` defers to the recovery card (`R-CCZG5`, `R-VFSWX`).
-
-- [`trailing-retry-observed-suspending-flips-connecting.md`](trailing-retry-observed-suspending-flips-connecting.md) —
-  Retry on an observed-`Suspending` host (`farhelm-helm/src/manager.rs:5489-5505,5300-5323`) transiently publishes
-  `HostState::Connecting` (re-enabling competing actions against `R-Y79SG`) and resets `observed_at`.
-
-- [`trailing-owned-elsewhere-suspending-spurious-resume.md`](trailing-owned-elsewhere-suspending-spurious-resume.md) —
-  `HostStateView::OwnedElsewhere { suspending_observed_at: Some(_) }` (`hosts/offers.rs:435-439`) maps to a spurious
-  disabled inline Resume button in Hosts and flips back to enabled Suspend once Suspended.
-
-- [`trailing-host-collision-omits-unaliased-environments.md`](trailing-host-collision-omits-unaliased-environments.md) —
-  `alias_collision` and `new_entry_conflict` (`farhelm-helm/src/store.rs:2754-2860`; `R-4V6T5`) omit unaliased
-  environment display names (`tensorlake_sandbox`), allowing duplicate registry display names (`R-SD8RV`).
-
-- [`trailing-menu-header-clamp-splits-escape.md`](trailing-menu-header-clamp-splits-escape.md) —
-  `MenuHeader::clamp_sentence` (`components/menu_header.rs:108-119`) checks `kept.rfind("<U+")` on `&name[..cut]`,
-  splitting `<U+XXXX>` escapes starting at offset 62 or 63 of the 64-char budget.
-
-- [`trailing-bulk-env-reword-moves-gone-target-to-others.md`](trailing-bulk-env-reword-moves-gone-target-to-others.md) —
-  Rewording an open bulk environment question (`session_list/bulk_environment.rs:635-657`) moves an authoritatively
-  deleted or host-changed target into "Other sessions that freeze until Resume" and triggers false active-work warnings.
 
 - [`trailing-marked-bar-env-buttons-disabled-drops-focus.md`](trailing-marked-bar-env-buttons-disabled-drops-focus.md) —
   Marked-bar environment buttons (`session_list/marking.rs:593`) pass `.disabled(disabled)` instead of `.busy(disabled)`
@@ -1397,11 +1177,6 @@ consequences.
   `captured_conversation` on both remote sessions while `require_readded` (`skydive_commands.py:322-327`) does, causing
   a late failure after Remove/re-add.
 
-- [`trailing-direct-agent-refolded-read-splits-group.md`](trailing-direct-agent-refolded-read-splits-group.md) — Opening
-  and re-folding a member of an expanded direct-agent read/search group (`direct_agent/transcript.rs:1185-1225`) leaves
-  a stale `self.groups` choice that permanently splits the re-folded item out as a lone row beside the collapsed group
-  (`R-F20D9`).
-
 - [`trailing-voice-host-text-drops-bidi-isolation.md`](trailing-voice-host-text-drops-bidi-isolation.md) —
   `voice/controller.rs:177,661-664` and `voice/overlay.rs:331-344,363-375,454,475-483` flatten `HostText` via
   `HostSentence::accessible_name()` into plain strings concatenated with app prose, dropping LRI/PDI BiDi isolation in
@@ -1416,36 +1191,9 @@ consequences.
   `DirectAgentView` `/clear` (`direct_agent/view.rs:4238-4269,4488-4559`) empties the editor without bumping
   `voice_generation`, letting pre-`/clear` voice uploads auto-submit into the new conversation or cleared queue.
 
-- [`trailing-settings-voice-unavailable-placeholder-saves.md`](trailing-settings-voice-unavailable-placeholder-saves.md)
-  — Clicking the `"Saved microphone unavailable"` retained placeholder in Settings -> Voice (`settings/voice.rs:296`)
-  fires `Select::on_pick`, saving the missing UID and retrying the disconnected device during paused recording.
-
-- [`trailing-settings-voice-stacks-stale-refusal.md`](trailing-settings-voice-stacks-stale-refusal.md) — Settings ->
-  Voice shortcut and preamble (`settings/voice.rs:248,477`) stack an older helm `Draft::refusal()` beneath a newer local
-  validation error.
-
-- [`trailing-settings-voice-rebind-arms-without-focus.md`](trailing-settings-voice-rebind-arms-without-focus.md) —
-  `SettingsDialog::rebind` (`settings/voice.rs:146`) arms global key capture without verifying `focus_in_layer` moved
-  focus, breaking lone-modifier rebind and blur-cancel on macOS when an approval card over Settings holds focus.
-
-- [`trailing-acp-contentless-permission-omits-tool-start-time.md`](trailing-acp-contentless-permission-omits-tool-start-time.md)
-  — `AcpDriver::on_request` (`direct_agent/acp.rs:3625-3630`) pre-inserts a running `CallRef` on content-less permission
-  requests, making the first `start_tool` look repeated (`started_at_ms: None`) and emitting `finished_at_ms` when first
-  reported complete (`R-3WY57`, `R-MG4R6`).
-
-- [`trailing-acp-catchup-superseded-turn-omits-finish-time.md`](trailing-acp-catchup-superseded-turn-omits-finish-time.md)
-  — `AcpDriver::end_turn` (`direct_agent/acp.rs:3063-3069`) reads `out.event_time` instead of `now_ms` on
-  `TurnEnd::Superseded`, omitting `finished_at_ms` when a live turn started during `session/load` completion or journal
-  catch-up is immediately superseded (`R-6A50T`).
-
 - [`trailing-acp-bare-mode-reply-omits-warning.md`](trailing-acp-bare-mode-reply-omits-warning.md) — `None if is_mode`
   in `Call::SetConfig` (`direct_agent/acp.rs:3421`) emits no warning when a user mode switch gets a bare `{}` reply
   omitting `configOptions` (`R-A6JEC`, `R-0GZCQ`).
-
-- [`trailing-acp-confirmed-withdrawn-bypass-skips-yolo.md`](trailing-acp-confirmed-withdrawn-bypass-skips-yolo.md) —
-  `AcpDriver::reported_config_options` (`direct_agent/acp.rs:2380`) discards send-time `requested_mode.unrestricted`
-  when `currentValue` is present, failing to latch YOLO on a confirmed switch to a withdrawn bypass-labeled mode while
-  an unconfirmed reply latches it.
 
 - [`trailing-acp-drift-test-requires-deprecated-modes.md`](trailing-acp-drift-test-requires-deprecated-modes.md) —
   Maintainer drift test: `Wire::record` (`crates/farhelm/tests/e2e/real_agent_capture/drift/acp_base.rs:119`) still
@@ -1461,16 +1209,6 @@ consequences.
   alongside `start('mac')`, while `brick_pool.serve` ignores exited children, spawning and booting a doomed graphical
   Mac VM before refusing activation.
 
-- [`trailing-voice-modified-escape-focus-layer.md`](trailing-voice-modified-escape-focus-layer.md) —
-  `voice_cancellation` (`actions.rs:789-792`) checks `key == "escape"` without `!modifiers.modified()` when
-  `focus_layer_open` is true, cancelling the hold without consuming modified Escape (`alt-escape`, etc.) or its repeats
-  and without closing the layer (`R-6VHWT`).
-
-- [`trailing-recipe-delete-local-timestamps-api-key.md`](trailing-recipe-delete-local-timestamps-api-key.md) —
-  `RecipeBuilds::clean_tensorlake` (`tensorlake/build.rs:1317-1324`) demands a Tensorlake API key whenever
-  `tensorlake_needs_cleanup()` is true, including when only local interrupted `build_started_at`/`prepare_started_at`
-  timestamps remain with zero remote Tensorlake resources and zero API calls needed (`R-ST7V9`, `R-GR406`).
-
 - [`trailing-tensorlake-cleanup-rebuild-drops-storage-error.md`](trailing-tensorlake-cleanup-rebuild-drops-storage-error.md)
   — `Tensorlake::clean_recipe` and `Tensorlake::rebuild_recipe` (`tensorlake/hosts.rs:167-189`) drop
   `CleanupRefusal::Storage(_error)` and `StartRefusal::Storage(_)` without logging via `tracing::warn!`.
@@ -1480,33 +1218,13 @@ consequences.
   whenever `supported` is true without checking `unavailable_reason.is_none()`, displaying launch-renewal promises on
   unavailable or removed container host rows in Settings → Recipes.
 
-- [`trailing-shared-prepare-poisons-larger-disk-waiters.md`](trailing-shared-prepare-poisons-larger-disk-waiters.md) —
-  `RecipeBuilds::create_preparer` (`tensorlake/build.rs:1882-1892`) persists per-caller disk-limit refusals
-  (`source.disk_gb > ctx.size.disk_gb`) into shared `state.last_prepare_failure` and fails concurrent larger-disk
-  launches that joined `registry.preparing`.
-
 - [`trailing-proto-direct-agent-manifest-omits-r-mc1dx.md`](trailing-proto-direct-agent-manifest-omits-r-mc1dx.md) —
   Spec manifest: `crates/farhelm-proto/src/direct_agent/CONTRACT.md` omits `implements_rules = ["R-MC1DX"]` despite
   enforcing the 10-minute (`600_000` ms) voice recording cap (`DIRECT_AGENT_MAX_RECORDING_MS`).
 
-- [`trailing-slash-command-folds-prefix-into-recording.md`](trailing-slash-command-folds-prefix-into-recording.md) —
-  Choosing an advertised slash command (`send_prompt`), Tab-completing (`complete_slash`), or running `Run::Fill`
-  (`direct_agent/view.rs:3268-3275,4343-4353,4534-4556`) while a slash-prefixed voice preamble is in the draft keeps its
-  prefix `instruction` range via `follow_instructions`, folding part of the command into the voice recording drawer
-  (`R-MQKCY`, `R-04EA0`).
-
 - [`trailing-prompt-parts-misses-crlf-after-instruction.md`](trailing-prompt-parts-misses-crlf-after-instruction.md) —
   `prompt_parts` (`direct_agent/transcript.rs:2051-2055`) strips `'\n'` but not `"\r\n"` after a folded voice
   instruction, adding a spurious blank leading prompt row on CRLF text.
-
-- [`trailing-waiting-prompt-constant-recording-element-id.md`](trailing-waiting-prompt-constant-recording-element-id.md)
-  — `DirectAgentView::waiting_prompt` (`direct_agent/view.rs:6909`) constructs `HostSentence::new("recording")` with a
-  constant `ElementId`, colliding across simultaneous queued or sending voice-only prompts (`R-SAMRN`).
-
-- [`trailing-transcript-links-folded-at-not-cleared.md`](trailing-transcript-links-folded-at-not-cleared.md) —
-  `TranscriptLinks::folded_at` (`direct_agent/links.rs:835-925`) is not cleared in `moved()`, `left()`, `went_inert()`,
-  or empty `drawn()`, keeping revealed links unclickable and tooltips hidden after leaving a toggled row (`R-Z6HX9`,
-  `R-NFHM0`).
 
 - [`trailing-inline-markdown-unclosed-link-whitespace-break.md`](trailing-inline-markdown-unclosed-link-whitespace-break.md)
   — `transcript::inline` (`direct_agent/transcript.rs:2292-2304`) executes `break;` after narrowing an unclosed
@@ -1528,12 +1246,6 @@ consequences.
   `launcher/view.rs:1704-1710,3426-3428`) while `LaunchSlot::held` keeps the entity alive during a pending launch or
   behind `Notice::LaunchNotStarted`, keeping the animation timer awake off-screen (`R-YHQG8`).
 
-- [`trailing-folded-zero-output-command-stat-width.md`](trailing-folded-zero-output-command-stat-width.md) —
-  `DirectAgentView::folded_title` (`direct_agent/view.rs:5683-5699,7075`) gates the 60% status-width floor on
-  `rsplit_once(" · ")`, capping status-only folded stats (zero-output `"exit unknown"`, output-less `"cancelled"` /
-  `"running"` / `"failed"` tools, and `waiting_prompt` `"sending…"`) at 45%, truncating them early and dropping
-  `TextProbe` title links (`R-F20D9`).
-
 - [`trailing-window-geometry-zoom-regression-downgraded.md`](trailing-window-geometry-zoom-regression-downgraded.md) —
   Maintainer tooling: `require_frame_changes()` (`releasing/mac-vm-test/window_geometry.py:200-207`) breaks as
   `NoGestureEffect` on `same(zoomed, restored, rectangle)` before checking whether `zoomed` enlarged over `before`,
@@ -1545,16 +1257,6 @@ consequences.
   on `entry['phase'] != 'deleted'`, reporting unreachable checks on failed or stopped undeleted pairs as `Not yet run`
   instead of `Could not run` with the stopping cause.
 
-- [`trailing-launcher-finished-builds-ignores-account-refusal.md`](trailing-launcher-finished-builds-ignores-account-refusal.md)
-  — `Launcher::finished_builds` (`launcher/view/recipe_build.rs:265-282`) filters with `provider.recipe_pickable`
-  instead of `provider.recipe_refusal(recipe, account)`, displaying `"Snapshot built for <name>. Choose it in Recipe."`
-  even when missing/unreadable account prerequisites disable the recipe (`R-X40DV`).
-
-- [`trailing-snapshot-build-button-disables-in-flight.md`](trailing-snapshot-build-button-disables-in-flight.md) —
-  `SnapshotBuild::button` (`settings/recipes/build.rs:286-287`) sets `.disabled(!self.enabled && !running)` without
-  `&& !in_flight`, disabling the button and dropping keyboard focus / Tab stop if availability drops while a build POST
-  is in flight (`R-7P3DR`).
-
 - [`trailing-gui-hand-writes-build-snapshot-json.md`](trailing-gui-hand-writes-build-snapshot-json.md) — `build_command`
   (`settings/recipes/build.rs:48`) hand-writes `serde_json::json!({ "only_missing": true })` instead of serializing
   shared `farhelm_proto::recipes::BuildSnapshot` (`R-5MTN3`, `R-MV2BV`).
@@ -1562,17 +1264,6 @@ consequences.
 - [`trailing-progress-pill-line-clamp-missing-ellipsis.md`](trailing-progress-pill-line-clamp-missing-ellipsis.md) —
   `ProgressPill` (`launcher/pill.rs:70-71,256`) draws step messages with `host_text::element(now).line_clamp(2)` without
   `.text_ellipsis()`, hard-clipping messages longer than two lines with no ellipsis.
-
-- [`trailing-launcher-unreadable-places-fabricates-no-snapshot.md`](trailing-launcher-unreadable-places-fabricates-no-snapshot.md)
-  — `Launcher::recipe_builds` (`launcher/view/recipe_build.rs:144-162`) omits Settings' `!stale || account.is_some()`
-  guard on `RecipePlaces::Unreadable`, fabricating `"Tensorlake · No snapshot yet"` and
-  `"The Tensorlake account is unavailable."` when the initial places read fails with no retained rows (`R-KJ5VF`,
-  `R-BVTTT`).
-
-- [`trailing-output-gap-does-not-end-sending.md`](trailing-output-gap-does-not-end-sending.md) —
-  `DirectAgentView::output` ends `Sending` only on `NoticeKind::OutputLost`, not on `DirectAgentOutput::OutputGap`,
-  while `acp.rs` emits the notice only when a turn is open, keeping `Sending` spinning across idle output gaps
-  (`R-P2FZ3`, `R-F20D9`).
 
 - [`trailing-restart-with-wakes-host-shown-connected.md`](trailing-restart-with-wakes-host-shown-connected.md) —
   `SourceAction` (`launcher/view.rs:627`) omits the wake offer, so Restart with or Replace with pressed just as a
@@ -1615,21 +1306,9 @@ consequences.
   `Tables::columns_moved` (`direct_agent/grid.rs:368`) compares column widths but not the pan, so a link that a wider
   pane slides under a still pointer can be clicked at once, against `R-NFHM0` and `R-Z6HX9`.
 
-- [`trailing-pinned-heading-threshold-jump.md`](trailing-pinned-heading-threshold-jump.md) — Whether table titles are
-  pinned is decided twice from differently rounded heights (`direct_agent/view.rs:8691`), so on a fractional scale a
-  heading of exactly a quarter of the view can make the transcript jump on each redraw.
-
 - [`trailing-sideways-swipe-test-cannot-scroll.md`](trailing-sideways-swipe-test-cannot-scroll.md) — Test gap:
   `a_sideways_swipe_pans_one_table` (`direct_agent/tests/tables.rs:168`) asserts that the transcript stays put, but its
   content seems to fit on screen, so the check cannot fail (sizes estimated, not measured).
-
-- [`trailing-status-lines-read-twice.md`](trailing-status-lines-read-twice.md) — Since #6000, about 20 status, alert and
-  note lines (such as `launcher/view/placement.rs:289`) expose the same sentence twice to screen readers; the plan chose
-  this for status regions on purpose, and nobody has listened to it.
-
-- [`trailing-records-retries-outlast-a-minute.md`](trailing-records-retries-outlast-a-minute.md) — Maintainer tooling:
-  the records retries (`xtask/src/records/backup.rs:216`, `retry.rs`) bound only the waits, so a server that hangs keeps
-  a command, and its slot's lock, busy for 8 minutes or more instead of about one.
 
 - [`trailing-raw-input-approval-spec-conflict.md`](trailing-raw-input-approval-spec-conflict.md) — `R-2G0T3` accepts
   approvals that don't show parameters found only in `rawInput` or `_meta`, but the governing product rule `R-N40W8`
@@ -1638,22 +1317,6 @@ consequences.
 - [`trailing-refused-host-unknown-product-spec-conflict.md`](trailing-refused-host-unknown-product-spec-conflict.md) — A
   session whose agent host is refused for good now lists as Unknown even after a recorded exit, but `R-CZ0W6` and
   `R-4MQ7F` still promise the known status is kept.
-
-- [`trailing-bulk-replace-refused-host-generic-error.md`](trailing-bulk-replace-refused-host-generic-error.md) —
-  `check_bulk_replace` answers a permanently refused agent host with "couldn't verify … try again"
-  (`service/core.rs:14654`), which never helps, while Stop, Restart and Delete name the cause and the way out.
-
-- [`trailing-retired-run-single-change-test-gap.md`](trailing-retired-run-single-change-test-gap.md) —
-  `retiring_a_run_publishes_its_final_status_with_the_link` (`direct_agent/runtime/tests.rs:2760`) would also pass if
-  the gone link and the final status arrived in two changes.
-
-- [`trailing-lost-refusals-count-toward-queue-limit.md`](trailing-lost-refusals-count-toward-queue-limit.md) — Large
-  prompts whose refusals were dropped stay in flight and count in `queue_would_refuse` (`direct_agent/view.rs:3387`), so
-  the app refuses a prompt an idle agent would take, contradicting `R-A70GF`.
-
-- [`trailing-mapped-loopback-link-opens-mac-server.md`](trailing-mapped-loopback-link-opens-mac-server.md) —
-  `loopback_port` (`farhelm-grid-model/src/links.rs:120`) does not count `[::ffff:127.0.0.1]` as loopback, so a remote
-  session's link in that form opens on the Mac with no wrong-machine warning.
 
 - [`trailing-linux-remote-loopback-link-unwarned.md`](trailing-linux-remote-loopback-link-unwarned.md) —
   `Tunnels::destination` opens every loopback link directly off a Mac (`terminal/tunnels.rs:569`), also for remote
@@ -1666,11 +1329,6 @@ consequences.
 - [`trailing-launcher-search-farhelm-picks-antigravity.md`](trailing-launcher-search-farhelm-picks-antigravity.md) —
   Since the rename to "Antigravity (Farhelm)", launcher searches such as `helm` or `farhelm` preselect that agent ahead
   of matching folders and hide the session-name row (`launcher/search.rs:510`).
-
-- [`trailing-antigravity-prompt-after-bare-delimiter.md`](trailing-antigravity-prompt-after-bare-delimiter.md) —
-  `prepare_launch` appends `--prompt-interactive=` after the user's own `--` (`service/core.rs:16113`), so an
-  Antigravity session with a bare `--` in Custom flags likely doesn't get its first message (vendor handling
-  unverified).
 
 - [`trailing-restart-resends-custom-operands.md`](trailing-restart-resends-custom-operands.md) — Resume commands now
   carry the user's words after `--` (`launches.rs:707`), so each Restart likely submits them again, and Muse's resume
@@ -1688,29 +1346,13 @@ consequences.
   Delete's not-archived notice (`service/teardown.rs:1273`) says the checkout may be in the archive folder when Farhelm
   refused before moving anything, for example because `.farhelm-trash` is a symlink or cannot be created.
 
-- [`mac-older-mtime-disowns-checkout.md`](mac-older-mtime-disowns-checkout.md) — `same_directory`
-  (`working_copies.rs:593`) requires an unchanged creation time, which macOS may move back when an older modification
-  time is set, so Restart and archiving are refused for good (APFS behavior unverified).
-
 - [`environment-delete-false-trash-failure.md`](environment-delete-false-trash-failure.md) — An environment Delete that
   discards its checkout (`service/teardown.rs:947`) never marks its journal-to-queue window, so a trash listing at that
   moment records a false cleanup failure and a bell notice.
 
-- [`unmounted-root-forgets-spare-location.md`](unmounted-root-forgets-spare-location.md) — `open_namespace`
-  (`spare_checkouts.rs:505`) takes an unmounted checkout root's empty mount point as proof that the spare is gone, so
-  the record is dropped and a full clone stays on the disk for good.
-
 - [`undeletable-spare-blocks-preparation.md`](undeletable-spare-blocks-preparation.md) — One spare that cannot be
   removed (over 32 folders deep, or with a mount inside) makes `sweep_namespace` (`spare_checkouts.rs:557`) fail every
   time, which ends spare preparation and cache cleanup for that repository.
-
-- [`bulk-trash-failure-test-uses-own-helper.md`](bulk-trash-failure-test-uses-own-helper.md) — Test gap:
-  `bookkeeping_failure_is_reported_without_losing_batch_results` (`checkout_trash.rs:1973`) counts an issue that its
-  `#[cfg(test)]` helper pushes, so the shipped reporting R-VE242 describes is unchecked.
-
-- [`supervisor-stop-discards-ready-spare.md`](supervisor-stop-discards-ready-spare.md) — A supervisor stop during a
-  cache-only background attempt makes `keep_ready` false (`service/spare_builder.rs:407`), so a finished, wanted ready
-  checkout is deleted and the next launch does a full clone.
 
 - [`spare-record-limit-test-uses-invalid-json.md`](spare-record-limit-test-uses-invalid-json.md) — Test gap:
   `oversized_record_and_incomplete_namespace_scan_fail_closed` (`spare_checkouts.rs:1336`) pads the record with NUL
@@ -1748,10 +1390,6 @@ consequences.
   (`agent_instructions.rs:255`) lists the commands that wait for approval without `open-url`, so an agent can run it
   with a short timeout and be cut off while the user's card is still up (`R-RS4TZ`).
 
-- [`long-final-message-drops-stop-hook-report.md`](long-final-message-drops-stop-hook-report.md) — `hook.rs:175` refuses
-  hook payloads over 64 KiB, so a turn that ends with a very long message loses its Stop report; after a Codex `/clear`
-  that likely leaves Restart unavailable until a shorter turn ends.
-
 - [`mac-hook-prints-error-during-uninstall.md`](mac-hook-prints-error-during-uninstall.md) — While a version is held for
   uninstall, the Mac forwarder in `scripts/install.sh` prints a line and exits 127 for agent hooks, though `R-6XA7Y`
   promises silence and status 0; `R-7340V` and `R-YMYVG` contradict it.
@@ -1767,14 +1405,6 @@ consequences.
 - [`two-stream-flood-test-writes-too-little.md`](two-stream-flood-test-writes-too-little.md) — Test gap:
   `bounds_stdout_and_stderr_floods` (`farhelm-teststate/src/process.rs:769`) writes 20,000 bytes per stream, below a
   pipe's 64 KiB, so a runner that reads one stream to its end first would pass.
-
-- [`trace-metadata-size-test-is-tautology.md`](trace-metadata-size-test-is-tautology.md) — Test gap:
-  `persistent_metadata_validation_covers_the_longest_final_variants` (`farhelm-testtrace/src/persistence.rs:1137`)
-  asserts something true by construction, so a variant missing from the size check goes unnoticed.
-
-- [`full-trace-storage-fails-log-checking-tests.md`](full-trace-storage-fails-log-checking-tests.md) — Maintainer
-  tooling: `LossCounters::is_complete` (`farhelm-testtrace/src/lib.rs:523`) counts disk-only losses, so full trace slots
-  or rotated trace files fail log-checking tests whose in-memory log is complete.
 
 - [`launch-test-helpers-leave-trace-slots.md`](launch-test-helpers-leave-trace-slots.md) — Maintainer tooling: helper
   copies re-executed by supervisor launch tests (`launch.rs:5435`, `:5661`) never finish their trace session, using
@@ -1832,17 +1462,9 @@ consequences.
   (`agent_listing_real_stack.rs:1712`, `agent_requests.rs:7129`) ask from the local, first-listed host, so always
   marking the first row would pass.
 
-- [`host-add-approval-contact-test-gap.md`](host-add-approval-contact-test-gap.md) — Test gap:
-  `agent_listing_real_stack.rs:393` only checks that an unreachable address stays unlisted, so a helm that began
-  contacting the host on approval alone would pass.
-
 - [`upload-slot-test-never-fills-connection.md`](upload-slot-test-never-fills-connection.md) — Test gap:
   `a_commit_frees_neither_the_channel_nor_the_slot_until_the_transfer_ends` (`attachment_uploads.rs:1911`) opens one
   transfer and never tries a ninth, so freeing the slot at commit would pass.
-
-- [`empty-chunk-flood-test-paced.md`](empty-chunk-flood-test-paced.md) — Test gap:
-  `an_empty_chunk_flood_does_not_defeat_the_stall_timeout` (`attachment_uploads.rs:2027`) waits 50 ms between chunks, so
-  reordering the select that protects the deadline would pass.
 
 - [`upload-abort-log-untested.md`](upload-abort-log-untested.md) — Test gap:
   `the_transfer_trail_carries_identifiers_and_byte_counts` (`attachment_uploads.rs:2371`) triggers a failed commit, not
@@ -1855,18 +1477,6 @@ consequences.
 - [`codex-nested-pending-clear-test-gap.md`](codex-nested-pending-clear-test-gap.md) — Test gap: while a cleared Codex
   conversation is pending, `codex_identity.rs:1181` sends a nested report that is invalid anyway and never compares the
   binding, so a takeover would pass.
-
-- [`oversize-upload-test-ignores-writes.md`](oversize-upload-test-ignores-writes.md) — Test gap:
-  `an_upload_past_its_declared_size_is_aborted_before_the_bytes_land` (`attachment_uploads.rs:506`) checks neither
-  writes nor acks, so writing first and aborting after would pass.
-
-- [`delete-upload-wait-untested.md`](delete-upload-wait-untested.md) — Test gap:
-  `a_delete_cancels_and_waits_for_every_upload_of_its_session` (`attachment_uploads.rs:2138`) would pass if Delete
-  signalled the uploads and did not wait for them.
-
-- [`codex-compact-assertion-runs-early.md`](codex-compact-assertion-runs-early.md) — Test: the compact step at
-  `codex_identity.rs:1469` does not wait for the refusal it is about; an earlier step of the same test (1337-1391)
-  already proves the property, so the assertion is redundant.
 
 - [`download-abort-untested.md`](download-abort-untested.md) — Test gap:
   `paused_download_allows_control_and_abort_allows_a_fresh_read` (`file_downloads.rs:118`) only shows that a second
@@ -1886,10 +1496,6 @@ consequences.
 - [`codex-retirement-notice-read-as-composer.md`](codex-retirement-notice-read-as-composer.md) — Maintainer tooling: the
   Codex cue list (`drift/mod.rs:226`) counts the model retirement notice as ready, so most cases type into it, or one
   mode passes, instead of reporting COULD NOT RUN.
-
-- [`codex-drift-single-enter-lost.md`](codex-drift-single-enter-lost.md) — Maintainer tooling: `send_prompt`
-  (`drift/mod.rs:1065`) sends one Enter, while `screen_status.rs` records that Codex 0.175.0 drops an Enter in its first
-  seconds, so a check can fail with no drift.
 
 - [`drift-stops-agent-mid-turn.md`](drift-stops-agent-mid-turn.md) — Maintainer tooling: the rotation,
   named-conversation, initial-prompt and permission-mode cases skip `wait_until_settled` before Stop
@@ -1915,14 +1521,6 @@ consequences.
   reworded `/model` menu reads as Idle, `Session::submit` (`drift/screen_status.rs:740`) presses Enter up to five more
   times, picking a model and hiding the misread menu.
 
-- [`killed-test-leaves-supervisor.md`](killed-test-leaves-supervisor.md) — Maintainer tooling:
-  `spawn_supervisor_process` (`e2e/harness.rs:696`) relies on `kill_on_drop`, so a test killed with SIGKILL leaks its
-  `supervisor run`, and the dead-run sweep never ends it.
-
-- [`ordered-wait-test-in-order-only.md`](ordered-wait-test-in-order-only.md) — Test gap:
-  `wait_for_after_matches_across_chunk_boundaries` (`e2e/harness.rs:3454`) feeds only the right order, so a helper that
-  ignored order would pass and callers could type before the prompt is up.
-
 - [`mouse-mode-forwarding-untested.md`](mouse-mode-forwarding-untested.md) — Test gap: the mapping in `terminal_state`
   (`grid_output.rs:541`) could swap mouse modes or always send Off unnoticed; the `mouse-modes` fixture written for it
   is unused.
@@ -1933,10 +1531,6 @@ consequences.
 - [`restart-seed-wait-untested.md`](restart-seed-wait-untested.md) — Test gap: `R-E956A` cites two tests
   (`host_relaunches.rs:1786` and a direct `history_seed` call), but neither depends on the wait in `restart_seed`, nor
   on its five-second bound.
-
-- [`restart-stop-tab-fence-untested.md`](restart-stop-tab-fence-untested.md) — Test gap: both tests `R-Z1G1R` cites
-  (`host_relaunches.rs:401`) finish the stop before releasing the Restart, so removing `fence_republished_tabs` would
-  pass.
 
 - [`delete-unreadable-host-record-untested.md`](delete-unreadable-host-record-untested.md) — Test gap: `R-M9NRD` says
   Delete must refuse on an unreadable launch record, but its tests cover only decoding and direct agents, not the
@@ -1986,10 +1580,6 @@ consequences.
   `assert_restart_with_refused` (`restart_with_resume.rs:588`) never checks process, status or generation, though
   `R-8J5JV` cites it for refusing "before anything is stopped".
 
-- [`argv-witness-drops-empty-arguments.md`](argv-witness-drops-empty-arguments.md) — Test gap: `decode_generation_argv`
-  (`structured_launches.rs:838`) filters out empty words, so an empty argument added to an agent's launch passes every
-  exact comparison; unit tests cover the steps.
-
 - [`reboot-retry-identity-unchecked.md`](reboot-retry-identity-unchecked.md) — Test gap: `create_idempotency.rs:868`
   checks only that one live session exists, so a retry that replaced the listed session, and lost a name the user gave
   it, would pass.
@@ -2025,58 +1615,6 @@ consequences.
   `local_file_uri` (gpui_platform_linux `clipboard.rs:577`) rejects `[ ] ^ |` in file addresses, so files copied in
   COSMIC Files with such names are left out of a paste silently; dropping them works.
 
-- [`extra-slash-hides-link-login-details.md`](extra-slash-hides-link-login-details.md) — `Scanner::scheme`
-  (`link_claims/scan.rs:388`) reads an empty site when `https:` is followed by three slashes, so a label such as
-  `https:///paypal.com@evil.test/x` gets none of the warnings `R-S42ZX` always promises.
-
-- [`backslash-path-matches-any-page.md`](backslash-path-matches-any-page.md) — `accept()` (`link_claims/scan.rs:735`)
-  does not count `\` as the start of a path, so link text such as `github.com\good-org` is taken as a bare site name and
-  matches any page there without a warning (`R-38NZE`).
-
-- [`site-name-joined-to-next-row-words.md`](site-name-joined-to-next-row-words.md) — `separates()`
-  (`link_disclosure.rs:633`) joins a row holding only `paypal.com` to `Login here` below it, so the link text names no
-  site and a link elsewhere gets no warning (`R-4880G` and `R-6P3VV` conflict).
-
-- [`joined-rows-silence-mismatch-warning.md`](joined-rows-silence-mismatch-warning.md) — `judge_complete`
-  (`link_disclosure.rs:598`) drops a mismatch when the joined rows mention no address at all, so `Sign in/` above
-  `paypal.com` silences the warning for a link that goes elsewhere (`R-6P3VV`).
-
-- [`hyphen-after-site-name-hides-it.md`](hyphen-after-site-name-hides-it.md) — `NAME` (`link_claims/scan.rs:42`) takes a
-  trailing hyphen into the host, so `paypal.com-` or `paypal.com--Sign` names no site and gets no warning, while a
-  leading hyphen (`-github.com`) warns falsely (`R-4880G`).
-
-- [`cjk-text-touching-site-name-misjudged.md`](cjk-text-touching-site-name-misjudged.md) — `NAME`
-  (`link_claims/scan.rs:42`) takes Japanese or Chinese letters into a bare host, so `paypal.com` followed by such text
-  gets no warning, and honest text before `github.com` warns falsely (`R-4880G`).
-
-- [`all-lookalike-site-name-not-in-accepted-misses.md`](all-lookalike-site-name-not-in-accepted-misses.md) —
-  `lookalike_ending` (`link_claims/scan.rs:285`) needs one ASCII letter, so a site name spelled entirely in look-alike
-  Cyrillic or Greek gets no warning; the code calls this accepted, but `R-6KVKF` doesn't list it.
-
-- [`control-character-hides-site-name.md`](control-character-hides-site-name.md) — The link check keeps control
-  characters (`link_claims/fold.rs:100`) that the screen drops, so a compromised supervisor can show `paypal.com` in
-  link text without a warning; ordinary programs can't do this.
-
-- [`hangul-filler-hides-site-name.md`](hangul-filler-hides-site-name.md) — `separates()` (`link_claims.rs:212`) treats
-  the invisible Hangul filler U+1160 as a space, so a link that shows `paypal.com` on screen reads as two harmless words
-  and gets no warning (`R-S42ZX`).
-
-- [`email-with-question-mark-warns-as-login.md`](email-with-question-mark-warns-as-login.md) — `suppressed()`
-  (`link_claims/scan.rs:267`) takes any `?` after an email address as proof of login details, so honest link text such
-  as `Ask alice@example.com?` gets the login-details warning (`R-FGVP1`).
-
-- [`colon-after-site-name-warns.md`](colon-after-site-name-warns.md) — `accept()` (`link_claims/scan.rs:735`) stops
-  treating `github.com:` or `github.com?` as a bare site name, so honest link text such as `Repos on github.com:` warns
-  about a page on that site (`R-38NZE`).
-
-- [`apostrophe-after-site-name-warns.md`](apostrophe-after-site-name-warns.md) — A bare address runs on through `'`,
-  `(`, `[`, `&` and dashes (`link_claims/scan.rs:786`), so honest link text such as `GitHub.com's issue tracker` or
-  `GitHub.com(docs)` warns about its own site (`R-4880G`).
-
-- [`code-names-count-as-sites.md`](code-names-count-as-sites.md) — `EXCLUDED` (`link_claims/endings.rs:40`) leaves out
-  endings such as `id`, `is`, `it`, `to` and `br`, so links labelled `user.id`, `expect.to` or `app.js.br` warn that
-  they name another address (`R-FGVP1`).
-
 - [`cleared-scrollback-moves-selection.md`](cleared-scrollback-moves-selection.md) — After `CSI 3 J`, or an attach with
   no scrollback, the client numbers the screen from 0 (`farhelm-grid-model/src/lib.rs:485`), so the first scroll moves
   or drops a selection and copying takes the wrong text.
@@ -2084,18 +1622,6 @@ consequences.
 - [`dot-lookalikes-missing-from-table.md`](dot-lookalikes-missing-from-table.md) — `lookalike()`
   (`link_claims/fold.rs:55`) knows four characters that look like a full stop but not others such as U+A4F8, so a site
   name written with one of them names no address and gets no warning (`R-S42ZX`).
-
-- [`thai-vowel-host-warns-as-disguised.md`](thai-vowel-host-warns-as-disguised.md) — `Folded::new`
-  (`link_claims/fold.rs:119`) counts the Thai vowel U+0E33 and Lao U+0EB3 as disguises, so a link whose text is exactly
-  its own Thai or Lao address always warns about look-alike characters (`R-S42ZX`).
-
-- [`cjk-text-after-url-warns.md`](cjk-text-after-url-warns.md) — The link check ends an address only at a space
-  (`link_claims/scan.rs:782`), so a URL followed by a Chinese comma and more words warns on an honest link, and for a
-  bare site even claims look-alike characters.
-
-- [`zero-width-letter-hides-site-name.md`](zero-width-letter-hides-site-name.md) — The link check keeps zero-width
-  letters such as U+1161 (`link_claims/fold.rs:94`) that the terminal clips away, so text that shows `paypal.com` has an
-  unknown ending and gets no warning (`R-S42ZX`).
 
 - [`long-wrapped-address-opens-cut-short.md`](long-wrapped-address-opens-cut-short.md) — `url_window`
   (`farhelm-grid-model/src/links.rs:525`) reads about 2,048 characters either way, so a longer wrapped address opens as
@@ -2113,21 +1639,9 @@ consequences.
   (`farhelm-grid-model/src/links.rs:21`) ends a printed address at `(`, `)`, `!`, `*` or `'`, so clicking a Wikipedia
   address such as `.../Rust_(programming_language)` opens `.../Rust_` instead.
 
-- [`selection-off-by-rows-during-scroll.md`](selection-off-by-rows-during-scroll.md) — New history advances row numbers
-  before its frame moves the rows (`farhelm-grid-model/src/lib.rs:376`), so a selection that starts or ends in that gap
-  silently copies lines a few rows off.
-
 - [`bold-markdown-address-keeps-asterisk.md`](bold-markdown-address-keeps-asterisk.md) — The last character class of
   `URLS` (`farhelm-grid-model/src/links.rs:23`) allows `*`, so clicking `**https://example.test/a**` opens `.../a*`, and
   a bold `http://localhost:5173` is not a link.
-
-- [`program-broken-address-opens-first-row.md`](program-broken-address-opens-first-row.md) — `url_window`
-  (`farhelm-grid-model/src/links.rs:525`) joins only rows the terminal wrapped, so an address a program breaks across
-  rows itself is offered, and opens, as just its first row.
-
-- [`selection-slides-during-scrollback-resend.md`](selection-slides-during-scrollback-resend.md) — While scrollback is
-  resent after a resize, each piece renumbers the screen (`farhelm-grid-model/src/lib.rs:485`), so a selection made on
-  the screen slides onto old lines and copying takes those.
 
 - [`mac-ctrl-option-enter-not-sent.md`](mac-ctrl-option-enter-not-sent.md) — On macOS the Ctrl+Alt text rule
   (`farhelm-input-mapping/src/keys.rs:175`) also catches named keys, so Ctrl+Option+Enter and Ctrl+Option+Tab are not
@@ -2145,14 +1659,6 @@ consequences.
   (`farhelm-input-mapping/src/pointer.rs:214`) takes one line as one notch, but GPUI on Linux sends three lines per
   notch, so the wheel moves history 150 pixels instead of 50 and Alt+wheel 750.
 
-- [`approval-refused-as-host-drops-shows-nothing.md`](approval-refused-as-host-drops-shows-nothing.md) — Always allow or
-  Tunnel and open pressed as the asking host disconnects is refused with a 409, but the card vanishes as if it had
-  worked (`approvals/answers.rs:199`; `R-0GZCQ`).
-
-- [`approval-card-draws-every-prompt-line.md`](approval-card-draws-every-prompt-line.md) — An agent's prompt of up to
-  about 65,000 line breaks makes its approval card lay out one element per line on every frame (`approvals/card.rs:668`;
-  slowdown not measured).
-
 - [`agent-host-remove-card-words-differ.md`](agent-host-remove-card-words-differ.md) — An agent's host remove card words
   the consequence differently from the app's Remove question, although `R-H5QRN` says it repeats that question's words
   (`approvals/model.rs:1209`).
@@ -2160,10 +1666,6 @@ consequences.
 - [`stale-tunnel-busy-line-hides-refusal.md`](stale-tunnel-busy-line-hides-refusal.md) — After a second Tunnel and open
   press, the card keeps saying that another tunnel action is in progress, and that line hides the reason if the card's
   own answer is then refused (`approvals/region.rs:310`; `R-0GZCQ`).
-
-- [`approval-cards-cover-tabs-of-unlisted-session.md`](approval-cards-cover-tabs-of-unlisted-session.md) — On a host
-  with over 500 sessions, an open session that falls off the listing gets approval cards over its header and tabs
-  instead of below them (`approvals/region.rs:623`; `R-PMH0P`).
 
 - [`approval-refusal-reason-below-fold.md`](approval-refusal-reason-below-fold.md) — On a tall approval card a refused
   answer's reason is drawn at the end of the scrolling body, out of sight, and nothing scrolls to it
@@ -2200,10 +1702,6 @@ consequences.
 - [`unavailable-controls-read-as-available.md`](unavailable-controls-read-as-available.md) — No shared control marks
   itself disabled for assistive technology, so greyed-out buttons, menu items, checkboxes and selects read as usable
   (`components/menu_item.rs:278`, `button.rs:1137`, `select.rs:534`).
-
-- [`some-menus-ignore-home-and-end.md`](some-menus-ignore-home-and-end.md) — Home and End work in session menus but not
-  in the host, Help, update and template number-key menus, which don't add the shared handler
-  (`components/menu_keys.rs:55`; `R-TB8SP`).
 
 - [`menu-help-never-reaches-screen-readers.md`](menu-help-never-reaches-screen-readers.md) — Menu items don't expose
   their hover help, so a screen reader isn't told why a host's Suspend or Resume is off, or that Adopt clears its
@@ -2245,10 +1743,6 @@ consequences.
   Copy key) with nothing selected acts like Ctrl+C in a direct agent's editor: it clears the draft or interrupts the
   turn (`components/text_input.rs:1378`; `R-DBDAA`).
 
-- [`permission-click-lost-as-warning-expires.md`](permission-click-lost-as-warning-expires.md) — When the launcher's red
-  permission warning times out between press and release, the permission choice's click is dropped and the form jumps up
-  (`launcher/view/escalation.rs:291`).
-
 - [`permission-warning-ending-moves-focus.md`](permission-warning-ending-moves-focus.md) — When the launcher's red
   permission warning appears or goes, the focused permission choice loses focus, and a template shortcut then sends
   focus to the search box (`launcher/view/escalation.rs:291`; `R-ESBSE`).
@@ -2285,10 +1779,6 @@ consequences.
   (`crates/farhelm-supervisor/src/direct_agent/acp.rs:5113`) cancels running calls only with a turn open, so a call
   started between turns still reads `running` after the agent ended (route `likely`).
 
-- [`prompt-mid-code-block-breaks-rendering.md`](prompt-mid-code-block-breaks-rendering.md) — Text the agent finishes
-  after a mid-turn prompt starts a new reply (`direct_agent/transcript.rs:1032`) that has forgotten the open code block,
-  so code reads as prose and the next answer as code (`likely`).
-
 - [`double-backtick-code-loses-backticks.md`](double-backtick-code-loses-backticks.md) — `transcript::inline`
   (`direct_agent/transcript.rs:2985`) pairs backticks singly, so code in double backticks loses the backticks inside it
   and a shown or copied command changes meaning.
@@ -2324,10 +1814,6 @@ consequences.
 - [`flags-block-and-divider-ring-not-pictured.md`](flags-block-and-divider-ring-not-pictured.md) — Test gap:
   `CustomFlags` (`components/custom_flags.rs:26`) and the divider's focus ring (`components/divider.rs:229`) have no
   golden, although `R-ZXHK1` says every component has one.
-
-- [`old-save-error-returns-on-new-hook-hint.md`](old-save-error-returns-on-new-hook-hint.md) — `HookBand::follow`
-  (`session_pane/hook_band.rs:79`) keeps a failed Don't show again error after the hint it belonged to ended, so a later
-  hint for that session shows it, announced as an alert.
 
 - [`host-retry-can-send-deletion.md`](host-retry-can-send-deletion.md) — `remedies::retry` (`hosts/remedies.rs:180`)
   picks reconnect or delete-again from live state at the press, so Retry on a sandbox or container can send the one the
@@ -2453,21 +1939,9 @@ consequences.
   (launcher/view/model_field.rs:73) is cleared only inside the field, so choosing the agent it names, a search pick, a
   template or Reset leaves a false line, and Restart with stays refused.
 
-- [`family-word-ignored-after-failed-catalog.md`](family-word-ignored-after-failed-catalog.md) — model_enter
-  (launcher/view/model_field.rs:189) waits for the catalog on a family word without checking that the read failed, so
-  Enter on 'opus' does nothing and says nothing until Retry (R-0GZCQ).
-
-- [`first-connection-after-wake-called-different-machine.md`](first-connection-after-wake-called-different-machine.md) —
-  A launch wake compares the host's recorded identity before and after (launcher/launch/wake.rs:324), so a sandbox
-  connecting for the first time (None to Some) is refused as a different machine.
-
 - [`busy-wake-minute-limit-untested.md`](busy-wake-minute-limit-untested.md) — Test gap:
   a_busy_wake_retries_then_fails_on_a_new_suspension (launcher/wake_tests.rs:801) sends one busy reply, so neither the
   one-minute limit nor a Resume finishing elsewhere is tested (R-6J06Y, R-4EK5D).
-
-- [`new-environment-launch-ends-silently.md`](new-environment-launch-ends-silently.md) — When the single session read
-  after a new container or sandbox launch fails (launcher/launch.rs:1161), the pill vanishes with nothing opened and no
-  Started pill, against R-KYPFG.
 
 - [`launch-without-setup-does-nothing-silently.md`](launch-without-setup-does-nothing-silently.md) — continue_launch
   (launcher/view/hook_question.rs:373) clears the Restart setup question and sets no message when the draft can't
@@ -2488,10 +1962,6 @@ consequences.
 - [`permission-undo-leaves-folder-list-filtered.md`](permission-undo-leaves-folder-list-filtered.md) — undo_escalation
   (launcher/view/escalation.rs:171) restores the folder but not the dropdown's filtering flag, so the recent folders
   stay filtered by the untouched prefill (R-ZW3TV); a template's folder has the same effect.
-
-- [`template-pick-swallowed-during-yolo-save.md`](template-pick-swallowed-during-yolo-save.md) — take_search_row clears
-  the query (launcher/view/search.rs:459) before apply_batch silently refuses during the YOLO host write, so a template
-  pick looks applied but isn't (R-0GZCQ; R-MC5FK covers only the hold).
 
 - [`neon-search-agent-choice-untested.md`](neon-search-agent-choice-untested.md) — Test gap: R-5N5HH cites
   launcher/search_tests.rs:167 for `neon` picking Antigravity (TUI) with no agent chosen, but no test there searches a
@@ -2549,10 +2019,6 @@ consequences.
   transcript, a line's hover help stops appearing once the pointer has crossed a link in it, as does a wide table
   arrow's after panning to its end and back (`direct_agent/view.rs:7114`; `R-7WYCK`).
 
-- [`tunnel-pill-fresh-press-test-cannot-fail.md`](tunnel-pill-fresh-press-test-cannot-fail.md) — Test gap:
-  `an_ordinary_close_from_the_pill_keeps_a_fresh_press` presses x, but only a fresh Escape is ever swallowed, so it
-  passes without the guard it names (`layers_tests.rs:2898`).
-
 - [`recovery-preference-moved-on-test-cannot-fail.md`](recovery-preference-moved-on-test-cannot-fail.md) — Test gap:
   `a_recovery_preference_is_refused_once_the_user_moved_on` draws a frame that ends the preference first, so it passes
   without the `has_moved_on` check (`focus_tests.rs:3327`; `R-RW94D`).
@@ -2575,10 +2041,6 @@ consequences.
 - [`replace-yolo-answer-launches-changed-settings.md`](replace-yolo-answer-launches-changed-settings.md) — A plain
   Replace's YOLO answers (`session_list/replace_yolo.rs:212`) resend with consent whatever launch the source has by
   then, for example after a Restart with that outlived its 20 s reply; only the guarded answer checks.
-
-- [`replace-failure-lost-after-source-left.md`](replace-failure-lost-after-source-left.md) — A Replace refusal is filed
-  only on the source's row, so once the source left the list its 'removal unknown, check it' message is never shown;
-  `lifecycle_tests.rs:1001` pins the silence no rule accepts.
 
 - [`new-terminal-during-yolo-question-drops-replace.md`](new-terminal-during-yolo-question-drops-replace.md) — New
   terminal (`terminal/set.rs:2072`) ignores the inline YOLO question that `R-DEXZZ` says must block it; answering while
@@ -2620,10 +2082,6 @@ consequences.
   text and test gap: `R-JPHQX` (`CONTRACT/hosts-ui.md:673`) lists 'Unrecognized', which no longer exists, and omits
   'Managed by another Farhelm', which the attention list shows and no test there covers.
 
-- [`covered-problem-replays-arrival-cue.md`](covered-problem-replays-arrival-cue.md) — `Memory::new_cues`
-  (`session_list/attention.rs:409`) seeds its baseline only from drawn rows, so a host problem covered by a sign-in
-  question at connect replays the arrival cue later (`R-H9CKS`).
-
 - [`cut-session-list-wording-differs-from-spec.md`](cut-session-list-wording-differs-from-spec.md) — Spec text:
   `R-39S32` (`CONTRACT/session-list.md:1222`) and `R-CTQCG` promise 'could not read to the end' for a cut list, but
   since #5669 the app says 'list truncated' (`session_list.rs:1497`).
@@ -2636,10 +2094,6 @@ consequences.
   `a_long_title_directory_and_error_stay_inside_the_row_at_the_narrowest_sidebar` (`session_list/row_tests.rs:690`)
   compares clipped bounds, so it passes even when a long title pushes the age out.
 
-- [`narrow-sidebar-retired-row-hides-title.md`](narrow-sidebar-retired-row-hides-title.md) — `title_element`
-  (`session_list/row.rs:663`) lets its fixed prefix overflow, so near the minimum sidebar width a retired row hides its
-  title and covers the agent mark, and 'Suspending…' pushes the age aside (computed, not rendered).
-
 - [`manual-unread-erased-by-app-restart.md`](manual-unread-erased-by-app-restart.md) — The memory that keeps a manual
   Mark unread (`session_list.rs:428`) starts empty after an app restart or window reset, so the reopened session is
   marked read again (`R-S6QD9`, `R-91S3P`); two tests pin the reset half.
@@ -2648,21 +2102,9 @@ consequences.
   `each_host_state_names_its_cause` (`session_list/row_tests.rs:409`) omits both sign-in states, `OwnedElsewhere` and
   the open-question override in `status::stale_cause`.
 
-- [`filtered-list-keeps-deleted-agent-view-parked.md`](filtered-list-keeps-deleted-agent-view-parked.md) —
-  `SessionPane::park` and `prune_parked` (`session_pane.rs:685`) accept only a complete, unfiltered listing as proof, so
-  under a filter a deleted session's parked agent view stays and retries about every 30 s (`R-CZFGC`).
-
 - [`held-escape-after-drag-clears-marks.md`](held-escape-after-drag-clears-marks.md) — `catch_escape`
   (`session_list/pin_drag.rs:994`) cancels a grip drag without arming the held-key guard, so a held Escape's repeats go
   on to clear every mark.
-
-- [`unpin-under-hold-disables-lower-pins.md`](unpin-under-hold-disables-lower-pins.md) — `neighbors`
-  (`session_list/pins.rs:128`) stops at the first row that left the pinned band, so unpinning one session under the
-  order hold takes the grip and Move items from every pin below it.
-
-- [`drag-outline-stale-when-list-shifts.md`](drag-outline-stale-when-list-shifts.md) — `pin_drag_frame`
-  (`session_list/pin_drag.rs:1059`) does not re-sample a lifted grip drag after the list scrolls or shifts, so on Linux
-  the outline shows one destination and the drop lands on another.
 
 - [`sweep-header-growth-changes-marked-range.md`](sweep-header-growth-changes-marked-range.md) — A Shift sweep is
   re-sampled only when the listed keys change (`session_list.rs:1018`), not when the marked bar pushes rows down, so on
@@ -2735,10 +2177,6 @@ consequences.
   list labels each entry's full time 'Last activity \<time>' (`notices_bell.rs:636`), although it is when the
   notification was recorded; a test pins the wrong words.
 
-- [`resolved-notice-grey-untested.md`](resolved-notice-grey-untested.md) — Test gap: nothing checks that resolved
-  notices are grey in the sidebar's notifications panel (`rail_notices/tests.rs:237`), and no test draws a late Delete's
-  notice, where grey is the only sign.
-
 - [`notifications-panel-not-keyboard-scrollable.md`](notifications-panel-not-keyboard-scrollable.md) — The sidebar's
   notifications panel (`rail_notices.rs:597`) has no scroll keys, so a keyboard user can't reach notices without a
   button; closing still marks them read (`R-W4PPP`; `R-R42A3` names only the session bell).
@@ -2775,10 +2213,6 @@ consequences.
   configuration import adds its reason below the dialog's fold, so nothing visible changes, yet the answers work again
   (`prompt.rs:1180`; `R-45WFZ`; heights estimated).
 
-- [`restart-mark-hides-new-missing-terminal.md`](restart-mark-hides-new-missing-terminal.md) — `restart_finished`
-  (`session_pane/card.rs:206`) marks only the session, not the reason it answers, so a terminal lost before the next
-  listing stays hidden behind a reconnecting card instead of the recovery card.
-
 - [`restart-with-keeps-recovery-card.md`](restart-with-keeps-recovery-card.md) — The launcher's Restart with…
   (`launcher/launch.rs:830`) never calls `restart_finished`, so the recovery card stays up after a successful restart
   until the host's next listing; a plain Restart clears it at once.
@@ -2786,10 +2220,6 @@ consequences.
 - [`unavailable-card-claims-session-running.md`](unavailable-card-claims-session-running.md) — The unreachable-host card
   (`session_pane/unavailable.rs:296`) says "The session is still running there" for ended or interrupted sessions,
   deleted or missing sandboxes and standalone hosts being deleted.
-
-- [`trust-hint-gone-after-failed-read.md`](trust-hint-gone-after-failed-read.md) — One failed trust read removes the
-  folder-trust hint while the question stays up: `trust_band.rs:267` drops the answer, and the 30-second re-read runs
-  only while the hint is drawn.
 
 - [`deletion-failed-card-names-missing-retry.md`](deletion-failed-card-names-missing-retry.md) — After a sandbox or
   container Delete fails, the session's card (`session_pane/unavailable.rs:293`) reuses the Hosts text "Choose Retry",
@@ -2843,10 +2273,6 @@ consequences.
   (`settings/INTERNALS.md:60`) says closing waits for every editor Delete, while `R-NR1D5` and the code exempt a
   recipe's; neither says what happens to its unsaved edits.
 
-- [`discard-during-recipe-close-save.md`](discard-during-recipe-close-save.md) — Discard in the recipe's leave question
-  (`recipes/editor/leaving.rs:196`) doesn't check for a closing Save already storing the recipe, so it is stored anyway
-  and a refusal is shown nowhere.
-
 - [`refused-page-save-steals-page-and-focus.md`](refused-page-save-steals-page-and-focus.md) — `edit_finished`
   (`settings/editing.rs:932`) shows the failed page after a refused footer Save even when the user has moved to another
   page and is typing, moving focus and clearing search (`R-V4P1S`).
@@ -2866,16 +2292,8 @@ consequences.
   switch is locked during a save or Send test (`settings/tests.rs:6301`, `:6579`) click it without scrolling it into
   view, so they probably cannot fail.
 
-- [`close-save-drops-undelivered-credential-report.md`](close-save-drops-undelivered-credential-report.md) — When a
-  closing Save delivers a credential to only some hosts and the next save is refused, `edit_finished`
-  (`settings/editing.rs:910`) forgets the delivery report, and the next close never shows it (`R-MBG7X`).
-
 - [`credential-delete-says-saving.md`](credential-delete-says-saving.md) — The credential editor's footer
   (`settings/credentials/editor.rs:411`) says "Saving…" while a Delete is running.
-
-- [`container-question-outlives-container.md`](container-question-outlives-container.md) — `Containers::read_leftovers`
-  (`settings/containers.rs:265`) replaces the list without closing a Delete question about a container that is gone; the
-  question keeps holding a close and blocking an import (`R-2805S`).
 
 - [`undelivered-credential-wording-drift.md`](undelivered-credential-wording-drift.md) — Spec text: `R-GS2BM` quotes
   "Saved; not delivered to \<host>: \<reason>", but Settings (`settings/credentials.rs:658`) shows "Saved, but couldn't
@@ -2892,10 +2310,6 @@ consequences.
 - [`container-recipe-told-to-rebuild-snapshot.md`](container-recipe-told-to-rebuild-snapshot.md) — `snapshot_status`
   (`settings/recipes.rs:347`) says to rebuild the Tensorlake snapshot of a recipe switched to a container image,
   although the same row says that base can't run there and offers no rebuild.
-
-- [`reopen-erases-recipe-deletion-message.md`](reopen-erases-recipe-deletion-message.md) — `settle_refusals`
-  (`settings/recipes/build.rs:412`) treats builds already running as new when Settings reopens, so a recipe's "deletion
-  carries on" message is erased while its build winds down (`R-KF51V`).
 
 - [`recipe-line-hides-running-preparation.md`](recipe-line-hides-running-preparation.md) — While a stale container image
   is being prepared again, Settings (`recipes/places.rs:331`) and New container (`launcher/view/placement.rs:265`) still
@@ -2989,10 +2403,6 @@ consequences.
   refused-shortcut tests (`templates/dispatch_tests.rs:570`, `:1365`, `:2406`) check only the folder, which the refused
   template never sets, so a partly applied template would pass (`R-2CBD0`).
 
-- [`shortcut-filled-form-hides-its-template.md`](shortcut-filled-form-hides-its-template.md) — `on_the_page`
-  (`templates/dispatch.rs:423`) drops `applied.template`, so New opened by a template shortcut never shows "From a
-  template" or marks the row, unlike every other fill (`R-7Y3X4`).
-
 - [`second-shortcut-press-test-cannot-fail.md`](second-shortcut-press-test-cannot-fail.md) — Test gap:
   `presses_during_a_preparation_wait_…` (`templates/dispatch_tests.rs:1125`) checks only that nothing is open yet, which
   holds whether or not a second preparation started.
@@ -3000,10 +2410,6 @@ consequences.
 - [`launch-sends-template-applied-after-frame.md`](launch-sends-template-applied-after-frame.md) — `apply_now` raises
   `template_revision` only in Restart with and Replace with (`launcher/view.rs:1208`), so in New and Clone a Launch
   press can send a waiting template that applied after the drawn frame (`R-DT3YT`).
-
-- [`rename-of-deleted-template-reports-failure.md`](rename-of-deleted-template-reports-failure.md) — `rename_from`
-  (`templates/editor.rs:980`) always deletes the old name last, so renaming a template already deleted elsewhere stores
-  the new one, reports "no template has that name" and refuses a second Save as taken.
 
 - [`template-editor-saves-invalid-repository.md`](template-editor-saves-invalid-repository.md) — `Draft::refusal`
   (`templates/fields.rs:534`) does not parse a template's repository, so a pasted GitHub URL saves and every use of the
@@ -3085,10 +2491,6 @@ consequences.
   `alt_click` and then `link_released` opens the link (`terminal/attached.rs:2424`), so one Option/Alt-click on a link
   both moves the program's cursor and opens the browser.
 
-- [`button-release-lost-while-inert.md`](button-release-lost-while-inert.md) — `report_released`
-  (`terminal/attached.rs:3983`) clears the held-button bit before `mouse_report` drops the report of an inert or
-  not-live terminal, so the recovery never sends it and the program stays mid-drag.
-
 - [`attachment-failure-strip-unbounded.md`](attachment-failure-strip-unbounded.md) — `attachments::strip`
   (`terminal/attachments.rs:317`) has no height limit, scrolling or dismiss control, so a large failed drop covers the
   terminal and clips its oldest failures (`R-EDBS2`); the direct agent's strip is capped.
@@ -3104,10 +2506,6 @@ consequences.
 - [`top-message-click-acts-underneath.md`](top-message-click-acts-underneath.md) — `message_line`
   (`terminal/disclosure.rs:289`) does not occlude, so the click that dismisses a failed download or refused link also
   opens a printed address, or toggles a transcript heading, hidden under it (`R-G9KB0`).
-
-- [`close-all-stops-while-tunnel-opens.md`](close-all-stops-while-tunnel-opens.md) — `close_next`
-  (`terminal/tunnels.rs:742`) drops the rest of the queue when an open holds the operation key, so Close all closes
-  nothing and names only the first tunnel, against `R-SGXW9`.
 
 - [`non-utf-file-name-altered-on-upload.md`](non-utf-file-name-altered-on-upload.md) — `Attachments::attach`
   (`terminal/attachments.rs:858`) takes the name with `to_string_lossy()`, so a file with a non-UTF-8 name uploads under
@@ -3157,10 +2555,6 @@ consequences.
   the drag-copy notice (`terminal/attached.rs:3627`), just when the user tries to copy; `R-5QGED` says it shows on every
   such drag, `R-35JH4` causes the refusal.
 
-- [`failed-tab-close-leaves-dead-pane.md`](failed-tab-close-leaves-dead-pane.md) — `chrome::status_line`
-  (`terminal/chrome.rs:169`) stays silent for a closed tab that `R-W9PAV` keeps listed after a failed close, so its pane
-  looks live but ignores typing and offers no Reconnect (`R-A84PB`).
-
 - [`confined-agent-template-edit-untested.md`](confined-agent-template-edit-untested.md) — Test gap:
   `confined_agents_reach_only_their_own_environment` (`agent_requests.rs:16460`) says every template verb is refused but
   never sends `TemplateEdit`, whose only gate is one arm at line 529.
@@ -3175,10 +2569,6 @@ consequences.
 
 - [`approved-request-origin-recheck-untested.md`](approved-request-origin-recheck-untested.md) — Test gap: neither test
   `R-XC261` cites reaches the origin recheck in `approved()` (`agent_requests.rs:3199`), so removing it would pass.
-
-- [`stacked-host-template-keeps-environment-home.md`](stacked-host-template-keeps-environment-home.md) —
-  `apply_template` (`farhelm-proto/src/launcher.rs:1301`, `:1337`) keeps a sandbox template's implied `~` when a later
-  host template replaces it, so an agent's create starts in the home folder instead of being refused.
 
 - [`agent-template-listing-shortcuts-untested.md`](agent-template-listing-shortcuts-untested.md) — Test gap:
   `agent_template_shortcut_only_edit_and_listing` (`agent_requests.rs:15597`) lists only after clearing the mark and
@@ -3224,10 +2614,6 @@ consequences.
   `other` detach reason only at debug (`farhelm-helm-client/src/terminal.rs:880`), so a terminal that stays unreadable
   until the host's service restarts shows an endless reconnect card that blames the network.
 
-- [`large-paste-delays-ping-drops-connection.md`](large-paste-delays-ping-drops-connection.md) — The helm reads a ping
-  only after it has forwarded the paste bytes ahead of it (`farhelm-helm/src/terminal.rs`), so a multi-megabyte paste
-  over a slow link trips the client's 30 s watchdog and is usually lost silently.
-
 - [`upload-starves-session-attach-on-slow-uplink.md`](upload-starves-session-attach-on-slow-uplink.md) — An attach waits
   behind up to a few MiB of upload data on the host's one connection, and the client gives up after 5 s
   (`farhelm-helm-client/src/terminal.rs:810`), so no session on that host opens until the upload ends.
@@ -3264,10 +2650,6 @@ consequences.
   plain `VACUUM` (`store/config_bundle.rs:976`), which spills copies over about 2 MB, saved secrets included, to
   SQLite's default temporary directory, against `R-JVDBW`.
 
-- [`import-version-warning-ignores-schema.md`](import-version-warning-ignores-schema.md) — The other-version check
-  compares only the version string (`store/config_bundle.rs:867`), so an older-schema file from another
-  `0.0.0-unreleased` build is migrated and imported without the warning.
-
 - [`import-column-order-untested.md`](import-column-order-untested.md) — Test gap: the import binds grants, switches and
   35 preferences by position (`store/config_bundle.rs` near 3248), and the grant test only sums the five permissions, so
   a swap would pass.
@@ -3288,17 +2670,9 @@ consequences.
   `an_import_refuses_a_bundle_other_than_the_confirmed_one` (`store/config_bundle.rs:5659`) uses a valid file, so it
   would also pass if the digest were compared only after unpacking (`R-XQSR9`).
 
-- [`container-build-blames-tensorlake-key.md`](container-build-blames-tensorlake-key.md) — A container recipe build
-  whose own SSH login is refused partway reports `AUTH_REFUSED_MESSAGE` (`tensorlake_backend.rs:68`), telling the user
-  to register Farhelm's key with Tensorlake, which is not involved.
-
 - [`recipe-accepts-farhelm-software-image-base.md`](recipe-accepts-farhelm-software-image-base.md) — `pull_base`
   (`podman/build.rs:1128`) refuses only `prepared` images as a recipe base, so another recipe's `software` image is
   accepted and later deleted as superseded, breaking the next rebuild.
-
-- [`user-container-listed-as-farhelm-leftover.md`](user-container-listed-as-farhelm-leftover.md) — `list_owned`
-  (`environment/podman.rs:1792`) trusts labels that a container inherits from a Farhelm-built image, so the user's own
-  container appears under 'Containers not on this helm' with Delete.
 
 - [`container-recipe-ready-after-edit.md`](container-recipe-ready-after-edit.md) — After a recipe's base or packages
   change, `place_view` (`environment/build.rs:552`) still says Ready for container hosts and new sessions run the old
@@ -3307,10 +2681,6 @@ consequences.
 - [`unreachable-host-hides-all-leftover-containers.md`](unreachable-host-hides-all-leftover-containers.md) — One
   unreachable container host with a container entry makes `leftovers` (`environment/podman.rs:1074`) fail as a whole,
   without naming the host, so leftovers on healthy hosts cannot be listed or deleted.
-
-- [`leftover-container-listed-twice.md`](leftover-container-listed-twice.md) — `leftovers`
-  (`environment/podman.rs:1087`) does not merge results by container, so a leftover on a machine that two host entries
-  reach shows as two identical rows in Settings -> Containers.
 
 - [`container-second-create-test-cannot-fail.md`](container-second-create-test-cannot-fail.md) — Test gap:
   `lost_session_create_records_login_and_refuses_an_automatic_second_run` (`podman/tests.rs:530`) retries with `None`,
@@ -3348,10 +2718,6 @@ consequences.
   sets no macOS quarantine attribute, so opening a file saved from a host shows no download prompt; `R-4NRBB` states
   this as deliberate but gives no reason.
 
-- [`host-list-contract-test-omits-phases.md`](host-list-contract-test-omits-phases.md) — Test gap: `host_list_body`
-  (`http_contract_tests.rs:131`) claims one host per connection phase but omits `SignInNeeded`, `OwnedElsewhere`,
-  `EnvironmentChanging`, `Stopped`, `Deleting` and every `connection_failure`.
-
 - [`ssh-sign-in-collections-round-trip-untested.md`](ssh-sign-in-collections-round-trip-untested.md) — Test gap:
   `every_pushed_collection_round_trips_through_its_proto_type` (`ui_channel_tests.rs:3698`) omits `SshQuestions` and
   `SshSignInCompletions`, and no channel test pushes a sign-in completion.
@@ -3364,21 +2730,9 @@ consequences.
   `the_status_pair_is_coherent_across_a_transition` (`manager.rs:16720`) runs on a paused single-threaded clock, so the
   split read or publish it names (`R-VDBMV`) can never be sampled.
 
-- [`actor-crash-while-connected-untested.md`](actor-crash-while-connected-untested.md) — Test gap: both tests `R-VHDXM`
-  cites (`manager.rs:16585`, `:15506`) have no live client when the actor ends, so removing the withdrawal at
-  `manager.rs:2561` would pass.
-
-- [`restart-reply-clears-new-blocked-report.md`](restart-reply-clears-new-blocked-report.md) — Restart's reply
-  (`sessions.rs:3788`) and an older session list (`manager.rs:6928`) clear a blocked mark without checking its age, so a
-  report made as the session starts is lost with its alert.
-
 - [`container-auto-start-spent-on-busy-host.md`](container-auto-start-spent-on-busy-host.md) — The Stopped arm
   (`manager.rs:5412`) marks the automatic start as attempted before `lifecycle.rs:29` can refuse it as `HostBusy`, so a
   container that stops during an update is never started (`R-3B3G0`).
-
-- [`container-second-stop-not-auto-started.md`](container-second-stop-not-auto-started.md) — `StoppedEpisode.attempted`
-  (`manager.rs:5100`) resets only on Connected or Suspended, so a version-skewed container that was started once stays
-  stopped after its next stop, with no reason shown (`R-3B3G0`).
 
 - [`no-further-dial-tests-look-too-early.md`](no-further-dial-tests-look-too-early.md) — Test gap: seven dial-count
   checks (such as `manager.rs:12441`) and two automatic-start checks yield once after advancing the clock, before a
@@ -3435,14 +2789,6 @@ consequences.
   `child_capture_bounds_output_and_reaps_timeouts` (`provisioning.rs:9922`) promises that a timed-out or oversized
   command is killed and reaped but asserts only the error text, so removing the kill would pass.
 
-- [`linger-timeout-fails-update.md`](linger-timeout-fails-update.md) — A timeout of the optional
-  `loginctl enable-linger` step is an error, not a degraded step (`provisioning/backend.rs:3408`), so a host whose login
-  manager hangs keeps its old supervisor with the new files installed (hang unverified).
-
-- [`host-owner-name-forges-log-lines.md`](host-owner-name-forges-log-lines.md) — `owner_refusal`
-  (`provisioning/service.rs:554`) copies the owner name a host reports into refusals unescaped, and the automatic
-  updater logs them, so a name with line breaks forges helm log lines (`R-GZX6D`, `R-JY959`).
-
 - [`uninstall-leaves-host-tunnels-listening.md`](uninstall-leaves-host-tunnels-listening.md) — Uninstall's last step
   (`provisioning/service.rs:4063`) forgets the host without closing its sessions' tunnels, as Remove does, so a dead
   port keeps listening on the user's Mac with no control left to close it (`R-790N1`).
@@ -3450,10 +2796,6 @@ consequences.
 - [`release-download-outlasts-ssh-sign-in.md`](release-download-outlasts-ssh-sign-in.md) — Setup and Update sign in,
   then download the release (`provisioning/service.rs:3867`); if that outlasts the 60 s shared connection, the first
   step cannot ask again and the run fails right after the user answered.
-
-- [`uninstall-accepts-unresolvable-unit-path.md`](uninstall-accepts-unresolvable-unit-path.md) — Uninstall compares the
-  loaded service file with the planned one only when its path resolves (`provisioning/service.rs:2701`), so a service
-  loaded from an unresolvable foreign path is stopped as Farhelm's own (`R-ESM6M`).
 
 - [`helm-errors-quoted-as-host-stderr.md`](helm-errors-quoted-as-host-stderr.md) — Attach timeouts, identity refusals
   and local file errors are passed as host stderr (`provisioning/service.rs:4129`, `backend.rs:1797`), so Farhelm's own
@@ -3487,10 +2829,6 @@ consequences.
   remote leg of `real_provisioning_case` (`provisioning.rs:15612`) treats a Completed run as proof of an update, but
   skipped upload and install steps also end Completed, so an update that changes nothing passes.
 
-- [`staged-payload-race-test-not-forced.md`](staged-payload-race-test-not-forced.md) — Test gap:
-  `directory_payloads_concurrent_first_use_both_succeed` (`provisioning.rs:17463`) releases two tasks together but does
-  not force the lookup-before-create race, so the old bug could pass.
-
 - [`unit-guard-failure-cleanup-untested.md`](unit-guard-failure-cleanup-untested.md) — Test gap:
   `teardown_guard_runs_on_failure` (`provisioning.rs:15880`) calls the clean-up before its planted failure, so it passes
   even if clean-up on failure does nothing and test supervisors are left running.
@@ -3498,10 +2836,6 @@ consequences.
 - [`staging-sweep-hard-link-test-too-fresh.md`](staging-sweep-hard-link-test-too-fresh.md) — Test gap:
   `directory_payloads_sweeps_only_idle_farhelm_staging_files` (`provisioning.rs:16489`) plants a fresh hard link and
   symlink, which the age check keeps, so the shared-file rule could be removed unnoticed.
-
-- [`address-change-spends-automatic-update.md`](address-change-spends-automatic-update.md) — `refused`
-  (`provisioning/automatic.rs:401`) counts an automatic update dropped because the host's address changed as a failed
-  attempt at the new address, so that host is not updated automatically until it reconnects.
 
 - [`step-progress-test-ignores-feed.md`](step-progress-test-ignores-feed.md) — Test gap:
   `per_step_progress_and_feed_transitions_are_observable` (`provisioning.rs:14242`) is satisfied by the run's admission,
@@ -3526,10 +2860,6 @@ consequences.
 - [`late-stop-drops-unclosed-tab-notice.md`](late-stop-drops-unclosed-tab-notice.md) — `log_late_failure`
   (`sessions.rs:4089`) returns on success, so a Stop that finishes after 20 seconds loses its notice about tabs it could
   not close; it is neither shown nor logged (`R-PHXYW`).
-
-- [`host-state-refusal-test-covers-six-states.md`](host-state-refusal-test-covers-six-states.md) — Test gap:
-  `refusal_text_names_every_non_connected_state` (`sessions_tests.rs:10089`) compares its own list's length with 6, so
-  five host states have no refusal test and a new one would not fail it.
 
 - [`keyed-retry-rule-promises-too-much.md`](keyed-retry-rule-promises-too-much.md) — Spec text: `R-58387` says current
   settings can't refuse a keyed retry (true only for managed checkouts; see `R-WS66A`) and that a replacement's identity
@@ -3559,17 +2889,9 @@ consequences.
   `schema_check_rejects_a_malformed_row_shape` (`store.rs:23245`) inserts a second local row, which the one-local-row
   index refuses even without the CHECK the test names.
 
-- [`bindings-table-migration-test-masked.md`](bindings-table-migration-test-masked.md) — Test gap:
-  `migrating_to_v42_drops_the_agent_create_bindings_table` (`store.rs:21652`) checks the table after step 41 to 42 drops
-  it, so step 38 to 39 creating it again would pass.
-
 - [`aliased-host-add-refused-for-destination.md`](aliased-host-add-refused-for-destination.md) —
   `register_probed_ssh_host_with_mode` (`store.rs:8831`) checks a new host's destination against other hosts' names even
   when it has its own alias, refusing it after contact and setup (`R-4V6T5`).
-
-- [`joined-failed-rebuild-fails-host-setup.md`](joined-failed-rebuild-fails-host-setup.md) — `ensure_snapshot`
-  (`tensorlake/build.rs:616`) returns a joined rebuild's failure before looking at the snapshot that was kept, so Add
-  host fails although running setup again works at once.
 
 - [`record-before-delete-tests-miss-order.md`](record-before-delete-tests-miss-order.md) — Test gap: three tests named
   for recording an ID before a destructive Tensorlake call (`build_tests.rs:961`, `:2037`, `hosts_tests.rs:700`) check
@@ -3586,10 +2908,6 @@ consequences.
 - [`leftover-cleanup-error-names-missing-host.md`](leftover-cleanup-error-names-missing-host.md) — A leftover sandbox
   cleanup that fails while waiting for termination (`tensorlake/orphans.rs:292`) reuses host-removal wording and says to
   remove a host the user does not have, instead of Retry cleanup.
-
-- [`held-resume-dial-test-cannot-fail.md`](held-resume-dial-test-cannot-fail.md) — Test gap:
-  `lifecycle_resume_holds_its_direction_until_the_api_finishes` (`tensorlake/hosts_tests.rs:2980`) counts dials before
-  the actor can run, so it passes even if Retry ignores the hold.
 
 - [`one-failed-poll-reports-resume-failed.md`](one-failed-poll-reports-resume-failed.md) — After Tensorlake accepts a
   Resume or Suspend, one failed status read (`tensorlake/lifecycle.rs:276`) reports it as failed and returns the waiting
@@ -3615,25 +2933,13 @@ consequences.
   kept connection hold (`tensorlake_add.rs:1204`) still shows 'Unreachable, retrying' and 'Farhelm is setting up this
   Tensorlake sandbox', and Retry reports success but does nothing.
 
-- [`deleted-recipe-rollback-untested.md`](deleted-recipe-rollback-untested.md) — Test gap: the
-  recipe-deleted-during-Create-sandbox test (`tensorlake_add_tests.rs:4350`) stops at an earlier check, so the recheck
-  after registration and its rollback could be removed unnoticed.
-
 - [`dropped-connection-reported-as-copied-farhelm.md`](dropped-connection-reported-as-copied-farhelm.md) —
   `check_copied_state` (`tensorlake_backend.rs:202`) reports a dropped SSH connection as 'already contains Farhelm
   supervisor state', telling the user to replace an image that is fine.
 
-- [`failed-connection-read-bound-test-too-weak.md`](failed-connection-read-bound-test-too-weak.md) — Test gap:
-  `the_last_reading_of_a_failed_connection_is_bounded` (`terminal-host/src/host.rs:3865`) checks only that the client
-  was dropped, so it would normally pass with no read limit in `close_client`.
-
 - [`host-flush-deadline-wakeup-untested.md`](host-flush-deadline-wakeup-untested.md) — Test gap: no test covers
   `flush_deadline` in `poll_timeout` (`terminal-host/src/host.rs:426`, `agent-host/src/host.rs:553`); the tests of that
   limit force the deadline or run in a mode that wakes every 20 ms.
-
-- [`terminal-host-late-discard-acknowledgement.md`](terminal-host-late-discard-acknowledgement.md) — `Host::step`
-  (`terminal-host/src/host.rs:407`) can take in input for a closed pty after its last write pass, so its discard
-  acknowledgement waits for an unrelated wakeup; the agent host already avoids this.
 
 - [`memory-pressure-kill-can-end-all-sessions.md`](memory-pressure-kill-can-end-all-sessions.md) — On Linux all terminal
   and agent hosts share the supervisor's control group (`units/farhelm-supervisor.service.in:9`), so one systemd-oomd
@@ -3651,14 +2957,6 @@ consequences.
   `terminal-host/tests/protocol_codec.rs:579,670` claim every refusal, but no test covers the tag, snapshot, dimension
   and host-field limits or the edges of the journal cap.
 
-- [`input-ack-order-assertion-cannot-fail.md`](input-ack-order-assertion-cannot-fail.md) — Test gap: the "inputs
-  resolved out of order" assertion in `inputs_are_acknowledged_in_order` (`farhelm/tests/terminal_host_client.rs:652`)
-  is true for any counts, so it cannot fail.
-
-- [`refused-termination-check-on-stopped-host.md`](refused-termination-check-on-stopped-host.md) — Test gap:
-  `a_stopped_host_times_out_and_is_terminated_...` (`farhelm/tests/terminal_host_client.rs:350`) looks for a stray
-  signal while the host is stopped, where a SIGTERM stays pending and unseen (`R-BY6RJ`).
-
 - [`agent-input-order-tests-use-one-letter.md`](agent-input-order-tests-use-one-letter.md) — Test gap:
   `accepted_input_outlives_its_connection` (`agent-host/src/host.rs:2795`, `tests/host_lifecycle.rs:119`) sends
   identical bytes, so resuming a partial write from the wrong place passes (`R-2EFTN`).
@@ -3675,10 +2973,6 @@ consequences.
   `the_test_state_sweep_ends_agent_hosts` (`farhelm/tests/agent_host_entry.rs:315`) asserts the process is gone when the
   sweep returns, but the sweep waits only for the socket file to go.
 
-- [`installer-reports-ready-after-app-moved.md`](installer-reports-ready-after-app-moved.md) — After `update()` follows
-  an app moved during a Terminal run, `run()` (`installation/install.rs:351`) places the link by path and reports
-  success although `~/Applications` holds no updated app (`R-0SAFR`).
-
 - [`stale-installer-lock-cleanup-untested.md`](stale-installer-lock-cleanup-untested.md) — Test gap:
   `locks_held_by_others_refuse_before_anything_changes` (`installation/install/tests.rs:864`) never creates a marked
   lock folder, and the one test that does can skip itself (`R-3WG6J`, `R-1172X`).
@@ -3694,10 +2988,6 @@ consequences.
 - [`installer-follows-linked-applications-folder.md`](installer-follows-linked-applications-folder.md) — Spec text:
   `R-792JG` says the installer opens `~/Applications` without following links, but `lock_installation`
   (`installation/mod.rs:197`) opens it by path without `NOFOLLOW` (no harm found).
-
-- [`installer-app-management-advice-unreachable.md`](installer-app-management-advice-unreachable.md) — The App
-  Management advice (`installation/install.rs:1009`) is only on the unreachable rebuild path; a blocked update would say
-  just "Re-run the installer" (that macOS blocks it is unverified; `R-0GZCQ`).
 
 - [`version-lock-busy-retry-untested.md`](version-lock-busy-retry-untested.md) — Test gap:
   `the_helper_asks_for_a_retry_when_the_version_is_gone` (`version_lock.rs:430`) claims the held-version case (status
@@ -3771,14 +3061,6 @@ consequences.
   (`farhelm-proto/src/voice.rs:15`) leaves out Undo and Redo, so Cmd+Z can be saved for dictation and then starts the
   microphone in the prompt editor, against `R-AM5N4`.
 
-- [`recipe-package-trailing-hyphen-removes.md`](recipe-package-trailing-hyphen-removes.md) — `package_word_is_valid`
-  (`recipes.rs:743`) accepts a trailing hyphen, which apt-get reads as 'remove this package', so a typo such as
-  `python3-` can build an image that silently lacks software.
-
-- [`recipe-package-dotted-name-as-pattern.md`](recipe-package-dotted-name-as-pattern.md) — Recipe builds pass package
-  names straight to apt-get (`tensorlake/build_script.rs:148`), which treats an unknown name with a dot as a search
-  pattern and installs every match instead of failing.
-
 - [`permission-wire-word-test-skips-two.md`](permission-wire-word-test-skips-two.md) — Test gap:
   `permission_wire_words_match_serde` (`farhelm-proto/src/launch.rs:2068`) claims every permission but checks only four,
   leaving out Guarded and Custom.
@@ -3799,10 +3081,6 @@ consequences.
   (`farhelm-proto/src/conversation.rs:45`) applies the 128-byte limit for bare IDs to Pi and OMP session file paths, and
   the refusal names neither length nor the ASCII-only rule.
 
-- [`placeholder-in-test-brackets-refused.md`](placeholder-in-test-brackets-refused.md) — `is_argument`
-  (`command_shell.rs:289`) does not count words of `[ ]`, `[[ ]]` or a `for` list as arguments, so a correctly placed
-  `{cwd}` there is refused with 'write {cwd} unquoted as its own word'.
-
 - [`wrapper-words-count-toward-resume-limit.md`](wrapper-words-count-toward-resume-limit.md) — The 64-element limit on
   resume commands (`session_launch.rs:872`) also counts wrapper words, so a saved wrapper of about 60 to 256 words makes
   every launch of a resumable agent fail with an unrelated message.
@@ -3818,14 +3096,6 @@ consequences.
 - [`codex-custom-flags-repeat-farhelm-flags.md`](codex-custom-flags-repeat-farhelm-flags.md) — `validate_custom_options`
   (`launches.rs:800`) reserves only `-p`/`--profile` for Codex, though Farhelm also passes `--no-daemon` and
   `--dangerously-bypass-hook-trust`; a user's copy likely fails the launch (Codex's handling unverified).
-
-- [`claude-trust-edit-overwrites-in-place-save.md`](claude-trust-edit-overwrites-in-place-save.md) — The Claude trust
-  edit (`agent_kind/claude/trust.rs:333`) compares only device and inode before its rename, so an unlocked in-place save
-  by another program is lost; `R-RBSN0` accepts this only for Claude's own exit save.
-
-- [`legacy-codex-hooks-table-not-recognized.md`](legacy-codex-hooks-table-not-recognized.md) — `steers_hook_tables`
-  (`agent_kind/codex.rs:311`) misses `-c hooks={...}`, so a legacy Codex Restart still appends Farhelm's hooks against
-  `R-KRQ5X`; the test claims every spelling but lists only dotted keys.
 
 - [`omp-offer-test-passes-on-version-gate.md`](omp-offer-test-passes-on-version-gate.md) — Test gap:
   `locator_round_trips_hostile_paths_and_controls_the_offer` (`agent_kind/mod.rs:4876`) checks OMP offers at ownership
@@ -3848,17 +3118,9 @@ consequences.
   `reconciliation_removes_orphans_and_quarantined_directories` (`attachments.rs:760`) quarantines its only orphan before
   reconciling, so the orphan branch never runs (an e2e test does cover it).
 
-- [`large-upload-final-flush-times-out.md`](large-upload-final-flush-times-out.md) — `commit_upload`
-  (`service/uploads.rs:1219`) flushes the whole file in one step bounded at 30 s, so a multi-gigabyte upload to a slow
-  disk can fail every time and leave a full copy per attempt.
-
 - [`upload-tests-miss-their-property.md`](upload-tests-miss-their-property.md) — Test gap: three tests in
   `e2e/attachment_uploads.rs` (`:507`, `:1914`, `:2141`) do not observe that overrun bytes are never written, that a
   commit keeps its slot, or that Delete waits for every upload.
-
-- [`tunnel-drops-early-server-response.md`](tunnel-drops-early-server-response.md) — `bridge()`
-  (`service/tcp_relays.rs:352`) ends the relay on a failed write, and the helm then drops response bytes it has not
-  written yet, so an early HTTP error can show as a reset (frequency unverified).
 
 - [`download-refusal-shows-code-word.md`](download-refusal-shows-code-word.md) — `start()` (`service/downloads.rs:223`)
   formats the file status with `{:?}`, so a file that changed between hover and click gives 'Download failed: file is
@@ -3880,10 +3142,6 @@ consequences.
   gap: `a_stored_wrapper_prefix_over_the_limits_still_restarts` (`service/core.rs:20252`) publishes a plain unwrapped
   session in memory, so it would pass even if Restart applied the new wrapper limits.
 
-- [`renamed-interrupted-create-refuses-its-retry.md`](renamed-interrupted-create-refuses-its-retry.md) — After a
-  supervisor crash mid-create, renaming the unstarted session makes the agent's identical keyed retry refuse with a
-  false reason, spend its key and remove the session (`validate_retry`, `service/core.rs:10556`).
-
 - [`unknown-ownership-version-test-cannot-fail.md`](unknown-ownership-version-test-cannot-fail.md) — Test gap:
   `an_unknown_provenance_version_is_preserved_with_no_resume` (`service/core.rs:25170`) seeds a token that is not
   resumable at any version, so removing the version gate `R-YNEAA` requires would still pass.
@@ -3899,10 +3157,6 @@ consequences.
 - [`create-fingerprint-test-pins-one-form.md`](create-fingerprint-test-pins-one-form.md) — Test gap:
   `the_persisted_fingerprint_encoding_is_pinned` (`service/core.rs`) checks literals for the plain and named-start forms
   but not for the prompt form, so changing that encoding, which `R-W1XCE` freezes, could pass.
-
-- [`checkout-plan-read-failure-hides-session.md`](checkout-plan-read-failure-hides-session.md) — If reading the checkout
-  plan fails right after a managed-checkout create is saved, `launch_reserved` returns without publishing the session
-  (`service/core.rs:11976`), hiding it until a retry or a supervisor restart.
 
 - [`codex-report-dropped-on-transcript-read-error.md`](codex-report-dropped-on-transcript-read-error.md) — A passing
   read error on a Codex transcript while its conversation report is applied (`vendor/codex.rs:216`) deletes the report,
@@ -3933,10 +3187,6 @@ consequences.
   `unwind_failed_host_relaunch` (`service/core/host_restart.rs:797`) ends the new host without pinning its agent, so
   without systemd containment an unmarked agent that ignores hangup survives; no shipped agent was shown to do both.
 
-- [`missing-socket-file-judged-gone.md`](missing-socket-file-judged-gone.md) — Tab re-adoption, reload and the
-  spare-claim check judge a terminal gone on a missing socket file alone (`service/core/host_tabs.rs:1292`), against
-  `R-HQRVS`; automatic cleanup then ends a live shell (no shipped removal was found).
-
 - [`agent-protocol-version-not-checked.md`](agent-protocol-version-not-checked.md) — `on_response` opens the session
   without reading the `protocolVersion` the agent answered (`direct_agent/acp.rs:3509`), so an incompatible agent is
   driven as version 1 instead of refused (`R-EF0DR`; no such agent shown).
@@ -3944,10 +3194,6 @@ consequences.
 - [`permission-after-turn-hides-reported-action.md`](permission-after-turn-hides-reported-action.md) —
   `cancel_running_calls` at the turn's end drops each call's kept action (`direct_agent/acp.rs:3436`), so a later
   permission request about such a call can show only its summary with Allow (`highest` if an agent sends one).
-
-- [`superseded-model-pick-not-saved.md`](superseded-model-pick-not-saved.md) — When a second `/model` or `/effort` pick
-  is refused after the agent took the first, neither saves the pair (`direct_agent/acp.rs:3674`), so Restart silently
-  reverts; `R-QHC43` and `R-A6JEC` disagree.
 
 - [`permission-choices-cut-or-left-out.md`](permission-choices-cut-or-left-out.md) — `on_request` cuts option labels at
   1 KiB and drops options past 64 without a notice (`direct_agent/acp.rs:4004`), although `R-N40W8` promises exact
@@ -3972,10 +3218,6 @@ consequences.
 - [`long-stderr-line-dropped-from-error.md`](long-stderr-line-dropped-from-error.md) — `on_output`
   (`direct_agent/runtime.rs:999`) discards an agent stderr line over 4 KiB whole and silently, so a failed start's Error
   quotes an older line or nothing (`R-8SQ2T`).
-
-- [`typing-contention-test-sees-only-busy.md`](typing-contention-test-sees-only-busy.md) — Test gap:
-  `declared_nonblocking_requests_process_the_following_frame_under_contention` (`service/handlers.rs:11128`) holds all
-  management slots, so rename, tab, browse and trash requests are refused before the locks it tests.
 
 - [`shell-tab-upload-during-restart-says-no-session.md`](shell-tab-upload-during-restart-says-no-session.md) —
   `handle_begin_upload` (`service/handlers.rs:2760`) refuses a file dropped into a shell tab during Restart with 'no
@@ -4004,14 +3246,6 @@ consequences.
 - [`half-paste-tests-cancel-before-pump.md`](half-paste-tests-cancel-before-pump.md) — Test gap: both tests R-FV73M
   cites for unfinished pastes (`grid_stream/tests.rs:1091`) cancel the input pump before it first runs, so they would
   pass even if paste parts were written one by one.
-
-- [`attach-size-wait-untested.md`](attach-size-wait-untested.md) — Test gap: neither test R-M37BD cites reaches
-  `await_attach_size` (`service/grid_stream.rs:505`): the unit test passes no size, and the e2e test attaches at the
-  size the host already has.
-
-- [`grok-prerelease-version-refused.md`](grok-prerelease-version-refused.md) — `is_grok_build_2` (`launch.rs:2227`)
-  accepts only plain `2.x.y`, so `2.1.0-beta.1` or `2.1` is refused at start and Restart, while `R-XQKAZ` refuses only
-  versions not starting with `2.` (vendor prereleases unconfirmed).
 
 - [`grok-restart-refused-by-slow-shell.md`](grok-restart-refused-by-slow-shell.md) — `grok_version_output`
   (`launch.rs:2252`) gives login-shell startup, `grok --version` and end of output one 5-second deadline, so slow or
@@ -4049,10 +3283,6 @@ consequences.
   `the_report_file_shape_is_pinned` (`hook_report.rs:1017`) never sets `transcript_path`, `agent_id` or
   `ancestry_ended`, so renaming one passes and older reports would silently lose it (`R-HP63B`, `R-1Q22S`).
 
-- [`nested-agent-overwrites-waiting-switch.md`](nested-agent-overwrites-waiting-switch.md) — A nested Grok or Codex's
-  report replaces the session agent's waiting one in the same slot (`hook_report.rs:321`) and is then refused, so
-  Restart resumes the conversation the user left (`R-H7ARM` may accept it; `TODO.md` has the Grok half).
-
 - [`slash-command-triggers-silent-hook-warning.md`](slash-command-triggers-silent-hook-warning.md) — `submits_a_line`
   counts any Enter (`service/capture.rs:262`), so in Codex, Muse or Antigravity a first line that is a slash command
   raises a false silent-hook warning a minute later (`R-C7QWK`, `R-JWRWJ` need the same change).
@@ -4064,10 +3294,6 @@ consequences.
 - [`session-outcome-policy-test-not-exhaustive.md`](session-outcome-policy-test-not-exhaustive.md) — Test gap:
   `transition_policy_covers_every_state_and_transition` (`supervisor/src/store.rs:8248`) claims to be exhaustive but is
   a hand-written list missing 12 of 36 pairs, and a new variant would still compile.
-
-- [`create-retry-resets-notification-numbers.md`](create-retry-resets-notification-numbers.md) —
-  `restart_pending_launch` (`supervisor/src/store.rs:4767`) deletes the session's notifications, so numbering restarts
-  at 1 while the helm keeps its read and cleared marks, hiding the next warning (`R-X3CFR`; needs a crash).
 
 - [`seal-test-misses-empty-metadata.md`](seal-test-misses-empty-metadata.md) — Test gap: the seal test
   (`supervisor/src/store.rs:9016`) claims to cover a missing `supervisor_meta` row, but its two inserts create the row
@@ -4101,17 +3327,9 @@ consequences.
   `session_notifications_cap_once_per_launch_and_follow_the_session` (`supervisor/src/store.rs:13716`) refuses only
   `generation + 1`, never an older launch, though its doc promises the latter.
 
-- [`rebooted-session-refused-without-manager.md`](rebooted-session-refused-without-manager.md) — Delete and Stop still
-  demand proof that a pre-reboot launch's systemd scope is gone (`service/teardown.rs:505`), so they refuse while the
-  user manager is unusable, although the reboot ended the scope.
-
 - [`refused-archive-trust-test-reads-early.md`](refused-archive-trust-test-reads-early.md) — Test gap:
   `claude_trust_survives_a_refused_archive` (`service/teardown.rs:2444`) reads `.claude.json` without waiting for the
   background trust worker, so the regression it guards against (R-TG45F) can pass.
-
-- [`failed-delete-drops-podman-warning.md`](failed-delete-drops-podman-warning.md) — `finish_teardown_steps`
-  (`service/teardown.rs:730`) reads the Podman warning only for a successful reply, so a Delete that fails after the
-  sweep drops it and the retry cannot find the container again (R-WJ1HG).
 
 - [`failed-delete-tells-upload-session-deleted.md`](failed-delete-tells-upload-session-deleted.md) — Delete cancels
   uploads with 'the session was deleted' (`service/teardown.rs:593`) before steps that can still refuse, so after a
@@ -4133,21 +3351,9 @@ consequences.
   (`vendor/alacritty_terminal/src/term/mod.rs:1303`) blanks a wide character or widened emoji just written over the
   orphaned right half of an erased one (`R-CAP7W`, not on `R-PT2FR`'s list).
 
-- [`cursor-report-ignores-origin-mode.md`](cursor-report-ignores-origin-mode.md) — `device_status`
-  (`farhelm-terminal-emulator/src/queries.rs:390`) answers the cursor position with an absolute row under origin mode,
-  while addressing is relative to the scroll region (`R-C4TV8`).
-
-- [`restart-joins-old-line-to-new-output.md`](restart-joins-old-line-to-new-output.md) — `paint_history`
-  (`snapshot/v1/paint.rs:404`) keeps the wrap flag on the newest history row of a Restart seed, so copying, link
-  detection and widening join it to the new run's first line (`R-N0G1M`).
-
 - [`screen-text-tab-over-styled-blanks.md`](screen-text-tab-over-styled-blanks.md) — `is_blank`
   (`farhelm-terminal-emulator/src/screen.rs:122`) treats a space with a link or underline color as not blank, so a tab
   over it prints as spaces in the screen text (`R-DRWQE`; no known effect).
-
-- [`newline-mode-reported-but-ignored.md`](newline-mode-reported-but-ignored.md) — `mode_state`
-  (`farhelm-terminal-emulator/src/queries.rs:280`) reports newline mode (`CSI 20 h`) as set, but nothing in the vendored
-  parser acts on it, so output staircases (`R-C4TV8`, `R-CAP7W`).
 
 - [`clipboard-write-naming-two-selections-lost.md`](clipboard-write-naming-two-selections-lost.md) — The vendored parser
   reads only the first letter of an OSC 52 target (`vendor/vte/src/ansi.rs:1553`), so a write to `pc` or `sc` never
@@ -4157,14 +3363,6 @@ consequences.
   (`snapshot/v1/wire.rs:609`) accepts control characters, letters as combining marks and impossible flag combinations,
   although `R-2YXHK` allows only cells that live output can make.
 
-- [`named-color-test-iterates-its-own-table.md`](named-color-test-iterates-its-own-table.md) — Test gap:
-  `every_named_color_round_trips` (`snapshot/v1/wire.rs:811`) loops over the hand-written table it guards, so a color
-  missing from the table, which would panic the encoder, goes unnoticed.
-
-- [`malformed-snapshot-cases-refused-too-early.md`](malformed-snapshot-cases-refused-too-early.md) — Test gap: five
-  cases of `malformed_v1_blobs_are_refused` (`farhelm-terminal-emulator/tests/snapshot.rs:799`) are refused by the
-  record-count check, never by the color, character, flag or boolean check they name.
-
 - [`snapshot-fuzz-omits-emoji-and-jamo-input.md`](snapshot-fuzz-omits-emoji-and-jamo-input.md) — Test gap: the operation
   list in `farhelm-terminal-emulator/tests/snapshot_fuzz.rs:26` has no emoji selector or jamo continuation, the patched
   inputs that edit neighboring cells directly (`R-4QTDA`).
@@ -4173,10 +3371,6 @@ consequences.
   (`vendor/alacritty_terminal/src/term/mod.rs:1304`) treats a wide lead cut off in the last column as a spacer and
   blanks the unrelated character to its left (`R-CAP7W`).
 
-- [`lost-host-drops-unfinished-screen-update.md`](lost-host-drops-unfinished-screen-update.md) — `Runtime::run`
-  (`farhelm-supervisor/src/hosts/terminal.rs:3115`) ends without `flush_sync` when the terminal host is lost, so output
-  held in an open synchronized update is never drawn (`R-K1786`).
-
 - [`insert-mode-blanks-character-before-cursor.md`](insert-mode-blanks-character-before-cursor.md) — In insert mode
   `Term::input` (`vendor/alacritty_terminal/src/term/mod.rs:1572`) rotates a stale wide-character spacer to the cursor,
   so the write that follows blanks the character on its left (`R-CAP7W`).
@@ -4184,10 +3378,6 @@ consequences.
 - [`delete-characters-overrun-erases-left.md`](delete-characters-overrun-erases-left.md) — `delete_chars`
   (`vendor/alacritty_terminal/src/term/mod.rs:2043`) limits the count to the full width, not to what remains right of
   the cursor, so an over-large `CSI P` also blanks text left of it (`R-CAP7W`).
-
-- [`resizes-end-history-trimmed-notice-early.md`](resizes-end-history-trimmed-notice-early.md) — `trim_remaining`
-  (`farhelm-terminal-emulator/src/emulator.rs:330`) counts lines that a resize scrolls as new output, so repeated height
-  changes end the history-trimmed mark early (`R-H5R7V`).
 
 - [`failed-chat-delete-ends-unreadable-tab.md`](failed-chat-delete-ends-unreadable-tab.md) — `still_alive_for_delete`
   (`service/core.rs:15018`) lets a failed chat's Delete or Replace go ahead over an unreadable shell tab when the row

@@ -16156,9 +16156,9 @@ fn points_across(area: gpui::Bounds<gpui::Pixels>) -> Vec<gpui::Point<gpui::Pixe
 }
 
 /// Why: a display put away with Escape leaves its last bounds behind, and the transcript takes a card drawn over a
-/// pointer there for the display itself, so it holds the link back as if the display had been too large
-/// (`review_feedback_queue/trailing-transcript-links-left-stale-dismissed-bounds.md`). Until that is fixed, the hold must
-/// at least not advise a larger window: the display fitted (R-7RPY1).
+/// pointer there for the display itself, so it holds the link back as if the display had been too large. The NOTE on
+/// `TranscriptLinks::left` (`links.rs`) explains the leftover. The hold must not advise a larger window, because the
+/// display fitted (R-7RPY1).
 ///
 /// Spec: on a Mac, with tunnel consent given, a remote loopback address that wraps over several lines shows its display
 /// in full, over some of those lines, and Escape puts it away. The pointer moves along the address to a point where the
