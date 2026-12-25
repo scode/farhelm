@@ -23,7 +23,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight aa29d0] `tools-spec-lookup.md` — Make the tool that lists the rules for a change stop missing or hiding some of them, with no change to the app.
 - [in-flight 13671d] `tests-restart-and-launch.md` — Repair eleven tests and test tools for restarts, launches and pastes, with no change to the app.
 - [in-flight 1cd393] `tests-protocol-and-hosts.md` — Make the tests of typing, long agent messages, stopping agents and connection messages catch the mistakes they claim to.
-- [pending] `tests-end-to-end.md` — Make whole-system tests of uploads, tabs, take-overs, Stop and Delete catch the mistakes they are named after.
+- [in-flight c696d5] `tests-end-to-end.md` — Make whole-system tests of uploads, tabs, take-overs, Stop and Delete catch the mistakes they are named after.
 - [pending] `tests-supervisor-store.md` — Repair 15 tests so that mistakes in saved session data or in what Restart brings back are caught before a release.
 - [pending] `tests-supervisor-sessions.md` — Make thirteen tests of creating, restarting, stopping and deleting sessions fail when that behavior breaks.
 - [pending] `tests-supervisor-stops.md` — Make the tests of uploads, Delete, cleanup and conversation reports on a host catch the mistakes they are named after. (after `restored-backup-keeps-newer-work.md`, `tests-supervisor-sessions.md`)
