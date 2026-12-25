@@ -67644,3 +67644,33 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   the behavior.
 - Execution: Fixed as decided. Change `otxxnusxvlky`, bookmark `plan/keep-dictated-speech/04-quick-switch`,
   [#6244](https://github.com/scode/farhelm/pull/6244/changes).
+
+## trailing-adoption-discards-pin-child-info.md
+
+- Outcome: `fix code`
+- Assessment: You send a prompt to an agent in the Farhelm interface, and Farhelm on that host restarts or reconnects
+  just as the agent is reading it. Farhelm can then fail to notice that the message arrived, and later tell you that it
+  was not delivered, so you may send the same work twice. If the agent stopped reading its input at that moment, you get
+  no warning, and a running /clear stays stuck. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. Identifying the agent's process asks the host for its state again
+  (crates/farhelm-supervisor/src/hosts/terminal.rs:2810-2841), and each answer can mark earlier input as settled
+  (hosts/agent_client.rs:172-176, 358-370). serve() throws that newer state away for a running agent
+  (direct_agent/runtime.rs:4061-4062) and settles its messages against the older one (4170). Later checks run only while
+  the input is not settled (4283-4284), so those messages stay unsettled on this connection until a later input is
+  acknowledged. If the agent ends first, each user message gets 'was not delivered' (1461-1477). resume_deferred_output
+  settles from its own newest answer and is not affected. The window is normally milliseconds, up to about 200 ms. Not
+  verified: Not run; a test needs a scripted host. Bucket: `high`. other fits better on likelihood (a window of
+  milliseconds during a reconnect); the consequence alone would justify high. What settles it: R-650Q4
+  (crates/farhelm-supervisor/src/direct_agent/CONTRACT.md): 'A new runtime settles the record against the positions the
+  host reports: a message wholly written is done; one the host never accepted is sent again; one the host accepted but
+  has not yet written is waited on, not sent again, unless the agent's stdin has closed, which loses it with a notice.'
+  The host reports the newer positions before the runtime settles, and the code discards them. The fix is to use them.
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Use the newest state returned while identifying the process, instead of only its exit, when
+  settling the messages. About 60 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests
+  and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings
+  the item back to the maintainer.
+- Execution: Fixed as decided. Change `xuvswlpnxmrt`, bookmark
+  `plan/direct-history-survives-restart/01-settle-from-newest-state`,
+  [#6258](https://github.com/scode/farhelm/pull/6258/changes).

@@ -9777,6 +9777,10 @@ enum OnRead {
     /// Go for good, having sent this checkpoint and none of the output its
     /// `Info` says follows: a host that dies while a client catches up.
     SendCheckpointAndDie(Vec<u8>),
+    /// Send this checkpoint and go on, accepting every later one: a host a
+    /// runtime follows. Each connection's first `Info` gets the first of
+    /// these answers, and every later one the second.
+    Follow(Vec<u8>, [Info; 2]),
 }
 
 impl StandInAgentHost {
@@ -9825,7 +9829,7 @@ impl StandInAgentHost {
         let muted = Arc::clone(&mute);
         let path = socket.to_path_buf();
         let end = match on_read {
-            OnRead::HangUp => 0,
+            OnRead::HangUp | OnRead::Follow(..) => 0,
             OnRead::SendCheckpointAndDie(_) => 1,
         };
         let task = tokio::spawn(async move {
@@ -9837,17 +9841,33 @@ impl StandInAgentHost {
                 let seen = Arc::clone(&seen);
                 let muted = Arc::clone(&muted);
                 tokio::spawn(async move {
+                    let (mut asked, mut seq) = (0, 1);
                     let mut buf = Vec::new();
                     loop {
                         let message = read_client_frame(&mut stream, &mut buf).await;
                         if message.is_some() && muted.load(std::sync::atomic::Ordering::SeqCst) {
                             continue;
                         }
-                        let reply = match message {
-                            Some(ClientMessage::Hello { .. }) => {
+                        let reply = match (message, &on_read) {
+                            (Some(ClientMessage::Info), OnRead::Follow(_, infos)) => {
+                                asked += 1;
+                                HostMessage::InfoReply(infos[usize::from(asked > 1)].clone())
+                            }
+                            (Some(ClientMessage::Read(offset)), OnRead::Follow(blob, _)) => {
+                                let blob = blob.clone();
+                                HostMessage::CheckpointRecord { seq, offset, blob }
+                            }
+                            (
+                                Some(ClientMessage::Checkpoint { offset, .. }),
+                                OnRead::Follow(..),
+                            ) => {
+                                seq += 1;
+                                HostMessage::CheckpointAccepted { seq, offset }
+                            }
+                            (Some(ClientMessage::Hello { .. }), _) => {
                                 HostMessage::Welcome { version: 1 }
                             }
-                            Some(ClientMessage::Info) => HostMessage::InfoReply(Info {
+                            (Some(ClientMessage::Info), _) => HostMessage::InfoReply(Info {
                                 host_pid: std::process::id(),
                                 child_pid,
                                 child_exit: None,
@@ -9860,7 +9880,7 @@ impl StandInAgentHost {
                                 stdin: StdinState::Open,
                                 tag: tag.clone(),
                             }),
-                            Some(ClientMessage::Read(_)) => {
+                            (Some(ClientMessage::Read(_)), _) => {
                                 if let OnRead::SendCheckpointAndDie(blob) = on_read {
                                     std::fs::remove_file(&path).expect("take the socket away");
                                     let record = HostMessage::CheckpointRecord {
@@ -9872,7 +9892,7 @@ impl StandInAgentHost {
                                 }
                                 return;
                             }
-                            Some(ClientMessage::Shutdown) => {
+                            (Some(ClientMessage::Shutdown), _) => {
                                 seen.store(true, std::sync::atomic::Ordering::SeqCst);
                                 let _ = stream.write_all(&encode_host(&HostMessage::Goodbye)).await;
                                 return;
@@ -9936,6 +9956,68 @@ async fn a_host_whose_running_child_cannot_be_pinned_is_not_adopted() {
     assert_eq!(handle.pinned_child_root(), Ok(None));
     handle.close();
     stand_in.task.abort();
+}
+
+/// Why: the host can finish writing a message, or find the agent's stdin
+/// closed, while an adoption pins its child. The connection then counts its
+/// input as settled and never asks again, so a runtime that settles its
+/// record from the older answer would call a message the agent read
+/// undelivered, or leave a lost `/clear` waiting for good (R-650Q4, R-BWGME).
+///
+/// Specified: against a host whose first `Info` says a message is accepted
+/// and not written, an adoption leaves no warning about a prompt that every
+/// later `Info` calls written, and a lost `/clear`'s two warnings when they
+/// say stdin closed. Both are read once the agent has ended.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_settled_during_the_child_pin_is_settled_by_the_adoption() {
+    let prompt = crate::direct_agent::acp::tests::prompt("read");
+    let clear = DirectAgentInput::NewConversation;
+    let lost: &[&str] = &[
+        "A request to clear the conversation was not delivered: the agent stopped reading its input",
+        "The conversation was not cleared: the agent stopped reading its input",
+    ];
+    for (input, stdin, expected) in [
+        (prompt, StdinState::Open, &[][..]),
+        (clear, StdinState::Closed, lost),
+    ] {
+        let mut core = idle_with_history();
+        core.on_input(input, 5).expect("an idle session takes it");
+        assert!(core.assign(1_000));
+        let stored = checkpoint::encode(core.checkpoint_body());
+        let (start, bytes) = core.next_unsent().expect("the message");
+        let (at, end) = (core.offset(), start + bytes.len() as u64);
+        let all_written = stdin == StdinState::Open;
+        let written = if all_written { end } else { start };
+
+        let dir = farhelm_teststate::tempdir().expect("state directory");
+        let agents = crate::hosts::ensure_agents_dir(dir.path()).expect("the agent directory");
+        let socket = crate::hosts::HostName::random()
+            .expect("a host name")
+            .socket_in(&agents);
+        let config = config_at(socket.clone(), KnownRun::default());
+        let info = |written, stdin| Info {
+            child_pid: std::process::id(),
+            checkpoint_seq: 1,
+            checkpoint_offset: at,
+            end: at,
+            tag: config.tag.encode().expect("a tag"),
+            ..crate::direct_agent::checkpoint::tests::info(end, written, stdin)
+        };
+        let infos = [info(start, StdinState::Open), info(written, stdin)];
+        let on_read = OnRead::Follow(stored, infos);
+        let stand_in = StandInAgentHost::answering(&socket, Vec::new(), 0, on_read);
+        let handle = DirectAgentHandle::start(config);
+        until(&handle, "the adoption", |s| s.link == Link::Connected).await;
+        let warned = with_core(&handle, |core| {
+            core.on_exited(ChildExit::Code(0), 9);
+            warnings(&core.transcript_events())
+        });
+        assert_eq!(warned, expected, "stdin {stdin:?}");
+        handle.close();
+        stand_in.task.abort();
+        // Or the directory's cleanup takes the stand-in for a live host.
+        std::fs::remove_file(&socket).expect("remove the stand-in's socket");
+    }
 }
 
 // ---- Reading a host's run once ---------------------------------------------------
