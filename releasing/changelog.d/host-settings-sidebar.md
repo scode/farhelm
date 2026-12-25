@@ -12,4 +12,5 @@ The plan's maintainer note says no release note is needed; this fragment is here
 leaves one. Switching sections keeps unsaved choices and saves in progress, but an open Destination or Alias field with
 nothing being saved is cancelled when you leave Connection. A dot in the sidebar marks each section with unsaved
 changes, Connection included. The question's Discard closes Host settings and drops those changes, but does not cancel a
-save that was already sent. The docs pages' screenshots of Host settings still show the old layout until a docs refresh.
+save that was already sent. A press on Discard in Credentials does nothing until the
+button has been on screen. The docs pages' screenshots of Host settings still show the old layout until a docs refresh.

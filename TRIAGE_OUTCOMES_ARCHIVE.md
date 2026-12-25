@@ -72415,3 +72415,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   that the host connected for the first time and the settings must be reopened. About 60 lines, tests included.
 - Execution: Fixed as decided. Change `qxxutylw`, bookmark `plan/host-settings-keep-edits/03-first-contact-words`,
   [#6417](https://github.com/scode/farhelm/pull/6417/changes).
+
+## trailing-host-credentials-save-frame-omits-discard-offer.md
+
+- Outcome: `fix code`
+- Assessment: You save a host's credential choices while the host connects for the first time. As the save ends, a
+  Discard button appears, and a click made just before you could see it can throw away your unsaved choices in the form.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. hosts/settings/credentials.rs:212
+  `save_frame: ActionFrame<HostCredentialsView, bool>`; `footer_answers` captures only the draft and the busy flag,
+  while Discard is drawn only when not saving. After a first-contact identity change the busy flag stays true, so
+  `ActionFrame::capture` (prompt.rs:1243-1280) reuses the snapshot already shown and the new Discard counts as
+  presented. The tunnels page has the guard and a test,
+  `tunnel_discard_waits_for_presentation_after_an_identity_refusal`. Not verified: Not reproduced; it follows from
+  reading the capture logic. Bucket: `other`. `other` is right: only choices in an open form are at stake, not stored
+  credentials.
+- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
+  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
+  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
+- Completion criteria: Include whether Discard is offered in the captured offer, as the tunnels page does, and add the
+  matching test. About 50 lines, tests included.
+- Execution: Fixed as decided. Change `rurxmluv`, bookmark `plan/host-settings-keep-edits/04-credentials-discard-frame`,
+  [#6418](https://github.com/scode/farhelm/pull/6418/changes).

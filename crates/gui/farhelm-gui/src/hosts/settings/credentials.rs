@@ -220,8 +220,8 @@ pub(crate) struct HostCredentialsSection {
     /// even if the original identity comes back.
     identity_changed: bool,
     /// A push can change an untouched choice between drawing Save and handling the press. The snapshot covers the
-    /// whole replacement and whether Save was available (R-G9KB0).
-    save_frame: ActionFrame<HostCredentialsView, bool>,
+    /// whole replacement, whether Discard was offered and whether Save was busy (R-G9KB0).
+    save_frame: ActionFrame<HostCredentialsView, (bool, bool)>,
     /// The credential catalog's names for the pickers, read once as the section opens.
     catalog: Catalog,
     /// The GitHub token's catalog name, empty for None.
@@ -341,7 +341,7 @@ impl HostCredentialsSection {
     }
 
     /// The footer's Discard and Save while the Credentials page is shown and [`Self::edited`], or `None` with nothing
-    /// to offer. Both carry the selection this frame shows and whether Save was available, captured for the window to
+    /// to offer. Both carry the selection this frame shows and which buttons it offers, captured for the window to
     /// present ([`ActionFrame`], R-G9KB0): a press acts only on that selection, so an edit or push since does nothing,
     /// and the ids are this page's own, so a press held across a page switch never lands on the other page's buttons.
     /// Discard is left out while a save is out, as Settings' footer leaves it out, since the drafts are what is being
@@ -362,7 +362,11 @@ impl HostCredentialsSection {
         }
         let drafted = self.drafted();
         let busy = !self.can_save(&drafted, cx);
-        let action = self.save_frame.capture(drafted, busy, window);
+        // A refusal after an identity change brings Discard back while Save stays busy, over the same selection. Only
+        // the first flag tells that frame from the one before it, so a press waits until the new button was shown.
+        let action = self
+            .save_frame
+            .capture(drafted, (!self.saving, busy), window);
         let mut answers = Vec::new();
         if !self.saving {
             let (weak, action, still_shown) =

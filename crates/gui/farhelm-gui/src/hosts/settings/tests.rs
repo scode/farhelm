@@ -2151,6 +2151,49 @@ fn a_save_refusal_keeps_the_instruction_to_reopen_after_first_contact(cx: &mut T
     assert_eq!(helm.commands(), [], "the stale draft still cannot be sent");
 }
 
+/// First contact during a save leaves Save busy on both sides of a refusal, so Discard's return is all that changes in
+/// the footer. A press that lands where it is about to appear, before that frame reaches the screen, was not aimed at
+/// it, and acting on it would throw away the user's choices (R-2JC9M).
+///
+/// Specified: `build-box` reports its first ID while a credentials save is out, and the save is then refused. A click at
+/// the new Discard before its frame is shown keeps every choice. The same click once it is shown puts the choices back
+/// as stored.
+#[gpui::test]
+fn credentials_discard_waits_for_presentation_after_an_identity_refusal(cx: &mut TestAppContext) {
+    use crate::test_support::{center, click_before_redraw, show_next_frame};
+    let (mut helm, cx) = open_build_box_with_catalog(cx);
+    make_chosen(cx);
+    let (id, _) = save_credentials(&mut helm, cx);
+    push_build_box(
+        &mut helm,
+        |host| host.identity = Some("first-contact".into()),
+        cx,
+    );
+    show_next_frame(cx);
+    assert!(
+        !drawn(cx, "host-credentials-discard"),
+        "the premise: no Discard while the save is out"
+    );
+    assert_eq!(save_state(cx), SAVE_BUSY, "the premise: Save is busy too");
+    helm.reply(id, 409, Some(json!("installation changed")));
+    settle(cx);
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert_eq!(
+        save_state(cx),
+        SAVE_BUSY,
+        "the premise: the refusal leaves Save busy, so only Discard changes"
+    );
+    let at = center(cx, "host-credentials-discard");
+    cx.update(|window, cx| click_before_redraw(at, window, cx));
+    settle(cx);
+    assert_eq!(drafted(cx), chosen(), "the press came too early to count");
+    show_next_frame(cx);
+    assert_eq!(center(cx, "host-credentials-discard"), at);
+    click(cx, "host-credentials-discard");
+    assert_eq!(drafted(cx), HostCredentialsView::default());
+    assert!(!drawn(cx, "host-credentials-discard"));
+}
+
 /// The save committed with no identity on record. First contact then records one, and the channel flushes that
 /// change before the reply. Even a stale form must report the result of this save (R-97RYH), and it must call the first
 /// contact what it is, not a replacement.

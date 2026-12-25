@@ -1626,11 +1626,6 @@ consequences.
   `hosts/identity/phase.rs:233-244` dropped `PROTOCOL_VERSION` from the same-protocol "Too new" hover (violating
   `R-15A3P`) and weakened its enforcing test (`phase/tests.rs:179-189`).
 
-- [`trailing-host-credentials-save-frame-omits-discard-offer.md`](trailing-host-credentials-save-frame-omits-discard-offer.md)
-  — `HostCredentialsSection::save_frame` (`hosts/settings/credentials.rs:212`) omits `!self.saving` (Discard presence)
-  from its `ActionFrame` `Offer`, letting an unpresented Discard fire after identity arrival/change + save refusal
-  (`R-G9KB0`/`R-2JC9M`/`R-VJ0D4`).
-
 - [`trailing-overview-pillar-svg-advertises-retired-cursor.md`](trailing-overview-pillar-svg-advertises-retired-cursor.md)
   — `website/scripts/render-svgs.mjs:238-240` (rewritten in `#5672`) and its rendered `pillars-{dark,light}.svg` still
   advertise built-in integration for retired Cursor (`R-WQSFF`).
