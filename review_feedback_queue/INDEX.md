@@ -3525,10 +3525,6 @@ consequences.
   (`agent_launch.rs:92`) has no entry for `host` or `folder`, so a mistyped `--recipe` or a non-home `--cwd` is refused
   with a garbled 'a flag ...' message, against `R-64YSH`.
 
-- [`template-resume-edit-keeps-yolo-answer.md`](template-resume-edit-keeps-yolo-answer.md) — `write_template_for_agent`
-  (`agent_requests.rs:3507`) asks for a YOLO answer only with a new `--command`, so an edit of only the resume command
-  keeps the old 'not YOLO' answer (`R-HC4R4`, `R-TFMRJ`).
-
 - [`yolo-provenance-switch-back-untested.md`](yolo-provenance-switch-back-untested.md) — Test gap: the only test
   `R-05AM3` names (`farhelm-proto/src/launcher.rs:1733`) never starts from YOLO and never switches back, so a silent
   return of YOLO could pass it.

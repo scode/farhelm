@@ -189,6 +189,12 @@ where a later entry describes one of those decisions at more length, it repeats 
   to, or says what it can't show", and approved this text. An agent's Delete card named the session and its saved
   history but not its managed checkout, whose folder can move to the trash; the app's own question said so. Source: the
   triage outcome `agent-delete-card-omits-checkout-trash.md` and the `approval-cards-tell-everything` plan.
+- 2026-12-24 (R-HC4R4, R-6W088, R-ZZXEG): the maintainer decided that "every question and card shows the whole action
+  and what it leads to, or says what it can't show", and approved these texts. A template edit that gave only a resume
+  command kept the stored YOLO answer, so an old "no" covered a command nobody gave it for, and later Restarts ran that
+  command without a question. Asked whether Farhelm may refuse the edit from an agent that learned from an earlier
+  release that it was allowed, the maintainer answered: "Yes, refuse it from them too". Source: the triage outcome
+  `template-resume-edit-keeps-yolo-answer.md` and the `approval-cards-tell-everything` plan.
 - 2026-12-24 (R-C8FF5, R-SJSYW): the maintainer decided that an uninstall Farhelm continues on a host it isn't connected
   to says that sessions there couldn't be checked and any still running will end. The rules had treated a stopped
   supervisor as proof that no session runs, but sessions outlive it, and the uninstall ended them without a word. The

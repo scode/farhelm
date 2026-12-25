@@ -2,6 +2,12 @@
 
 Read before changing or removing a cited rule; nothing here is a current rule.
 
+## Template writes
+
+- 2026-12-24 (R-CRWGR): the maintainer approved refusing an edit's resume command without a YOLO answer before any card
+  (R-HC4R4). Until then only `--command` needed one. Source: the triage outcome
+  `template-resume-edit-keeps-yolo-answer.md` and the `approval-cards-tell-everything` plan.
+
 ## Keyed agent creates
 
 - undated (R-0Z7AZ, R-1F0W7, R-1ZFG0, R-791W0, R-9XRNS, R-A0RYG, R-AWEB0, R-EXKJD, R-SCFE9, R-SGV7M, R-Y4BD2): helm

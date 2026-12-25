@@ -60,8 +60,9 @@ verbs write, and the dormant running-agent prompt path. What callers and agents 
 
 **Template writes**
 
-- R-CRWGR: Before any card, the helm refuses a template edit with nothing to change, a `--command` without a YOLO
-  assertion, and a write whose result would mix agent-launch and command-launch choices.
+- R-CRWGR: Before any card, the helm refuses a template edit with nothing to change, a `--command` or an edit's nonblank
+  `--resume-command` without a YOLO assertion, and a write whose result would mix agent-launch and command-launch
+  choices.
 - R-NA2KE: An approved agent template write or delete lands only on the template the card was built from; a change while
   the card waited is refused (agent path only).
 - R-VAWDN: On approval the store checks the named template and the whole ⚡/number-key snapshot from the card in one
@@ -239,13 +240,14 @@ enforced_by: review
 
 ### R-CRWGR: Template writes refused before the card
 
-Beyond R-HC4R4 (a command line in a template write needs `--yolo` or `--no-yolo`): the YOLO assertion is `--yolo` or
-`--no-yolo`.
+Beyond R-HC4R4 (a command line in a template write, or a nonblank resume command in an edit, needs `--yolo` or
+`--no-yolo`): the YOLO assertion is `--yolo` or `--no-yolo`.
 
 Why: a template mixing agent-launch and command-launch choices could never be applied by
 `farhelm_proto::launcher::apply_template`.
 
-enforced_by: review
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::template_writes_create_merge_and_delete,
+test:crates/farhelm-helm/src/agent_requests.rs::a_template_edits_resume_command_needs_its_own_yolo_answer, review
 
 ### R-NA2KE: Template writes land on what the card showed
 

@@ -5,10 +5,10 @@ Reviewed commit: a81241ccde7526f6b3020e5624c9e9c6accffef9
 ## TLDR
 
 The user has run a container session on a machine, and later asks an agent to remove that machine from Farhelm. The card
-says "Farhelm will forget this host. Its supervisor and sessions keep running". The user presses Allow and the card
-goes, but the host stays in the list. Farhelm never removes a host that still holds its containers or recipe images, and
-it knew that before asking. Only the agent gets the reason, and the agent cannot fix it, because deleting those
-containers and cleaning up recipes is left to the user.
+says "Farhelm will remove this host from your list. Its supervisor and sessions keep running". The user presses Allow
+and the card goes, but the host stays in the list. Farhelm never removes a host that still holds its containers or
+recipe images, and it knew that before asking. Only the agent gets the reason, and the agent cannot fix it, because
+deleting those containers and cleaning up recipes is left to the user.
 
 ## Details
 

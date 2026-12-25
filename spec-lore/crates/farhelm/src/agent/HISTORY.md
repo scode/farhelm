@@ -2,6 +2,14 @@
 
 Read before changing or removing a cited rule; nothing here is a current rule.
 
+## What agents were taught
+
+- 2026-12-24 (R-ZZXEG): the maintainer approved one more refusal of something agents were taught: a template edit with
+  `--resume-command` and no YOLO answer. Asked whether that may also refuse agents already running that learned the old
+  form, the maintainer answered: "Yes, refuse it from them too". The refusal names the flags, so the agent can repeat
+  the edit at once. Source: the triage outcome `template-resume-edit-keeps-yolo-answer.md` and the
+  `approval-cards-tell-everything` plan.
+
 ## Agent profiles
 
 - undated (R-7XW7R, R-YD6ZS): before agent profiles were removed, `--agent` took a profile name; it is now the agent

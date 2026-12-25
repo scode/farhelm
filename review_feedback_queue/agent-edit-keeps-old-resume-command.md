@@ -18,8 +18,8 @@ or `--no-yolo`, because keeping the old answer "would carry 'not YOLO' over to a
 command (set)" and the confirmation says only that the template was changed. The manual does not mention the pair.
 
 Fix: when an edit gives `--command` and the stored template has a resume command, require `--resume-command` or
-`--no-resume-command`, or say in the answer that the old one was kept. `template-resume-edit-keeps-yolo-answer.md`,
-planned in `approval-cards-tell-everything`, is the reverse case, where only the resume command changes.
+`--no-resume-command`, or say in the answer that the old one was kept. The reverse case, where only the resume command
+changes, is fixed: such an edit now needs `--yolo` or `--no-yolo` (R-HC4R4).
 
 Suggested bucket: `other`, because the card shows both commands and a second edit corrects it. It is close to `high`,
 since the wrong command runs without a message, long after the edit.

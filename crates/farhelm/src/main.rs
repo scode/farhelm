@@ -1156,7 +1156,8 @@ struct LaunchEditFlags {
     wrapper: Option<WrapperPrefix>,
     /// Make this a command launch interpreted by non-interactive Bash.
     /// Shell expansion and operators apply. A custom agent declaration counts as YOLO.
-    /// When writing a template, pair --command with --yolo or --no-yolo.
+    /// When writing a template, pair --command with --yolo or --no-yolo. That choice covers the
+    /// template's resume command too: use --yolo if either bypasses safety checks.
     #[arg(long, value_name = "CMD")]
     command: Option<String>,
     /// The command bypasses its approval/classifier/sandbox safety checks. Farhelm believes this
@@ -1168,6 +1169,8 @@ struct LaunchEditFlags {
     no_yolo: bool,
     /// Command that resumes a conversation, with {conversation} and
     /// {farhelm_args}; needs --agent. Without it, no Restart.
+    /// When editing a template, pair --resume-command with --yolo or --no-yolo. That choice
+    /// covers the template's command too: use --yolo if either bypasses safety checks.
     #[arg(long, value_name = "CMD")]
     resume_command: Option<String>,
     /// Drop a resume command a template set, so the session cannot be
