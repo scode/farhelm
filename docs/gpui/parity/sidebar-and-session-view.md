@@ -1443,8 +1443,9 @@ pick the sidebar's filters hide `a_pick_the_filters_hide_resets_both_and_a_shown
 `loading_keeps_the_new_row_from_the_keys_and_a_failed_read_leaves_it_usable`,
 `enter_on_the_new_row_opens_new_named_and_closing_it_returns_focus`,
 `a_click_on_the_new_row_opens_new_and_returns_from_the_hosts_panel` and
-`a_refused_new_closes_the_switcher_and_returns_focus`, and for the `tl:` templates section and the Quick launch row as
-the switcher draws and reaches them `a_tl_query_lists_templates_in_the_helms_order_without_waiting_for_the_read`,
+`a_new_pick_while_the_launcher_is_busy_stays_open_and_says_why`, and for the `tl:` templates section and the Quick
+launch row as the switcher draws and reaches them
+`a_tl_query_lists_templates_in_the_helms_order_without_waiting_for_the_read`,
 `a_failed_template_read_shows_its_reason_in_place_of_the_rows`,
 `enter_on_a_template_opens_new_with_it_applied_and_closing_returns_focus`,
 `a_click_on_a_template_opens_new_and_returns_from_the_hosts_panel`,

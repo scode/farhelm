@@ -1860,10 +1860,6 @@ consequences.
   (`session_list/pin_drag.rs:994`) cancels a grip drag without arming the held-key guard, so a held Escape's repeats go
   on to clear every mark.
 
-- [`switcher-launch-rows-silent-while-launcher-busy.md`](switcher-launch-rows-silent-while-launcher-busy.md) — The quick
-  switcher's New, template and Quick launch rows (`session_list/quick_switcher.rs:841`) look enabled while the launcher
-  is busy, but a pick closes the switcher and does nothing with no reason (`R-0GZCQ`).
-
 - [`local-host-named-two-ways.md`](local-host-named-two-ways.md) — Restart with (`launcher/view.rs:2141`), the wait
   line, Rename, the unavailable card and the quick switcher draw the helm's raw 'this machine' instead of
   `identity::named`, and a switcher search for `local` misses local hosts.

@@ -122,7 +122,7 @@ keyboard-focus part; the session list's own rows and filters are in the session-
 - R-5Z8ZW: Matching characters are marked at the first word-start occurrence, else the first unbroken one, else the
   leftmost scattered characters.
 - R-4F4BY: Arrow keys choose and Enter opens the selected session, even while a session action is pending; the first
-  match starts selected.
+  match starts selected, and a held Enter picks nothing, here or in the template list.
 - R-N0X7F: Opening a session hidden by the host choice or status filter resets both to All once the open is accepted; a
   refused pick or a visible pick leaves them.
 - R-3Q5QY: Escape, Close (×) or a click outside closes the quick switcher and restores the previous focus.
@@ -133,7 +133,8 @@ keyboard-focus part; the session list's own rows and filters are in the session-
 - R-S1SXV: With text typed, a pinned "New session named X" row follows the matches; it is selected when nothing matches,
   except while the session list is loading.
 - R-NS099: Picking "New session named X" opens New with that name, the default launch target and directory, and
-  remembered permission defaults.
+  remembered permission defaults; while New is unavailable, this row and the switcher's template and Quick launch rows
+  are too, and Enter on one keeps the switcher open with the reason (R-SETXJ).
 - R-3MAZA: A leading `tl:` (case-insensitive) replaces sessions and the New row with matching templates via the
   launcher's template search; `tl:` alone lists all, and a template changed elsewhere never moves the choice to another
   one (R-WN9TW).
@@ -568,10 +569,13 @@ test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_folder_i
 
 ### R-4F4BY: Choosing and opening
 
+A held Enter is an auto-repeating one. A refused pick leaves the dialog open, so a repeat could otherwise act on another
+row, or start a launch when the wait ends.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::the_arrows_move_the_selection_and_stop_at_both_ends,
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_pick_opens_the_session_remembers_it_and_focuses_its_terminal,
-review
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_held_enter_picks_nothing, review
 
 ### R-N0X7F: A pick hidden by the sidebar's filters
 
@@ -609,6 +613,7 @@ The default launch target and directory are the ones the session-creation part g
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::enter_on_the_new_row_opens_new_named_and_closing_it_returns_focus,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_new_pick_while_the_launcher_is_busy_stays_open_and_says_why,
 review
 
 ### R-3MAZA: Template search with `tl:`

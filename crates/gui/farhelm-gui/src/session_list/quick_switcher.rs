@@ -51,7 +51,7 @@
 //!   reply). A click picks it even then, as the old row's did. Picking it closes the switcher first, since New refuses
 //!   while any dialog is open, which returns focus to the switcher's opener; New then opens with that name
 //!   ([`super::open_new`]) and takes the opener as its own, so closing New returns focus to where it was before the
-//!   switcher opened. A refused New (a launch pending) leaves focus there and opens nothing, as the old switcher did.
+//!   switcher opened. While New is unavailable, so is the row ("While the launcher is busy", below).
 //! - **Picking.** A pick closes the switcher, then opens the session through the list's own [`selection::switch_to`],
 //!   the user's own switch, so it is selected, remembered with the helm (and, when it reads as waiting, the helm hears
 //!   the user attended to it) and its terminal takes focus, the already open session's included
@@ -88,6 +88,13 @@
 //!   opens Templates to mark one. A launch it started or a New it opened returns the list from the Hosts panel, as the
 //!   old switcher's did (its quick launch went through the list's `open_new`, which hid the panel); Templates opened to
 //!   mark one leaves the panel shown.
+//! - **While the launcher is busy.** A quick launch being prepared, a launch waiting for its reply and a host change in
+//!   flight each make New unavailable everywhere ([`menu::launcher_wait`]). The New, Quick launch and template rows are
+//!   then drawn unavailable too, in both modes, with that wait as their hover help, and a click on one does nothing.
+//!   Enter on one keeps the dialog open with its text and says the wait under the field
+//!   ([`QuickSwitcher::refuse_while_busy`]; R-SETXJ): closing would look as though the launch had started, and would
+//!   lose what was typed. Session rows stay usable. Because a refused Enter leaves the dialog open, an auto-repeat of a
+//!   held Enter picks nothing (R-4F4BY).
 //! - **Hints.** The empty field shows examples for the mode's commands. The footer keeps navigation, Enter and Escape
 //!   in view while the results scroll.
 //! - **The template list (Cmd+J).** The same dialog in its templates-only mode ([`Mode::Templates`]; R-2F5EB), as the
@@ -519,6 +526,14 @@ enum Read {
     Loaded(SessionList),
 }
 
+/// Why a pick was refused with the dialog left open ([`QuickSwitcher::refused`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Refused {
+    /// The launcher was busy. The words are the wait's own, read as each frame is drawn ([`menu::launcher_wait`]),
+    /// since one wait can give way to another.
+    LauncherBusy,
+}
+
 /// The golden pictures start at the loaded view. Opening and replying through
 /// the channel are covered by the switcher's interaction tests.
 #[cfg(test)]
@@ -565,6 +580,9 @@ pub(crate) struct QuickSwitcher {
     /// The template the Quick launch row last drew, by name, or `None` when it offered to mark one: what a pick of the
     /// row starts, by click or Enter. Latched on each frame, as [`QuickSwitcher::choice`] is.
     quick_name: Option<String>,
+    /// Why the last pick did nothing, said under the field until the user edits the query, presses an arrow or picks
+    /// again, or the reason is over. A refused pick leaves the dialog open, so without it the press would look lost.
+    refused: Option<Refused>,
     /// The results list's scroll position, which follows the selected row.
     scroll: ScrollHandle,
     /// The running pulse's ticks, held exactly while the window is active and a listed row pulses, and worked out at
@@ -594,7 +612,10 @@ impl QuickSwitcher {
         input.set_placeholder(placeholder, window, cx);
         let events = input.subscribe(window, cx, |switcher, event, window, cx| match event {
             TextInputEvent::Changed => switcher.edited(cx),
-            TextInputEvent::Submitted { .. } => switcher.pick_selected(window, cx),
+            TextInputEvent::Submitted { held: false } => switcher.pick_selected(window, cx),
+            // A refused pick leaves the dialog open, so the repeats of the same press would go on trying, and start a
+            // launch the moment the wait ended (R-4F4BY).
+            TextInputEvent::Submitted { held: true } => {}
         });
         // The list opens with nothing typed, so its first template is chosen, as after an edit.
         let choice = match mode {
@@ -613,6 +634,7 @@ impl QuickSwitcher {
             choice,
             arrowed: false,
             quick_name: None,
+            refused: None,
             scroll: ScrollHandle::new(),
             pulse: None,
             clock: None,
@@ -712,6 +734,7 @@ impl QuickSwitcher {
     /// exactly the query, else the first one listed, and shown. The choice among templates starts afresh even when they
     /// cannot be read now, so that none from an earlier query comes back with them.
     fn edited(&mut self, cx: &mut Context<Self>) {
+        self.refused = None;
         let rows = self.rows(cx);
         if rows.templates.is_some() {
             self.arrowed = false;
@@ -734,6 +757,10 @@ impl QuickSwitcher {
     /// Among templates the arrows move from the chosen template's row, or to the first row while the chosen template is
     /// not listed, and choose the template they arrive at by name.
     fn step(&mut self, direction: Vertical, cx: &mut Context<Self>) {
+        // An arrow answers a refusal even where it cannot move, as with one row.
+        if self.refused.take().is_some() {
+            cx.notify();
+        }
         let rows = self.rows(cx);
         let count = rows.reachable();
         if count == 0 {
@@ -789,10 +816,23 @@ impl QuickSwitcher {
         }
     }
 
+    /// Whether a pick that needs the launcher is refused because it is busy ([`menu::launcher_wait`], the condition
+    /// that disables New everywhere). Such a pick leaves the switcher open and says why ([`Refused::LauncherBusy`]);
+    /// one that may go ahead clears what an earlier pick left. Asked at the pick although the rows are drawn
+    /// unavailable: Enter still reaches a highlighted row, and a click can come before the frame that disables one.
+    ///
+    /// A New form waiting for the user does not count. A pick then goes ahead and brings that form back (R-G2CDR).
+    fn refuse_while_busy(&mut self, cx: &mut Context<Self>) -> bool {
+        let busy = menu::launcher_wait(cx).is_some();
+        self.refused = busy.then_some(Refused::LauncherBusy);
+        cx.notify();
+        busy
+    }
+
     /// Pick the template named `name`: close the switcher, then, in the templates section, open New with it applied, or
     /// in the template list quick launch it (the module docs say why in that order). A pick that opened New or started
-    /// a launch hides the Hosts panel, as the New row's does (a launch through the dispatcher, which hides it itself); a
-    /// refused one (New unavailable) opens nothing and leaves the panel as it was.
+    /// a launch hides the Hosts panel, as the New row's does (a launch through the dispatcher, which hides it itself).
+    /// While the launcher is busy the pick is refused and the switcher stays ([`QuickSwitcher::hand_off`]).
     fn pick_template(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         match self.mode {
             Mode::Sessions => self.hand_off(window, cx, |window, cx| {
@@ -816,7 +856,8 @@ impl QuickSwitcher {
 
     /// Close the switcher, then run `pick`, one of the templates area's switcher entry points, and when it showed New,
     /// return the list from the Hosts panel through its own hide path (R-84SW3: "All or a host avatar returns to
-    /// Sessions, as does an accepted quick-switcher pick or New handoff").
+    /// Sessions, as does an accepted quick-switcher pick or New handoff"). While the launcher is busy it does neither
+    /// and says why ([`QuickSwitcher::refuse_while_busy`]), since `pick` would do nothing after the switcher was gone.
     ///
     /// The entry points report nothing back, so New is read from what they leave ([`entry::open_launcher`]). A launch
     /// started out of sight needs nothing here: the dispatcher returns the list from the panel itself
@@ -828,6 +869,9 @@ impl QuickSwitcher {
         cx: &mut Context<Self>,
         pick: impl FnOnce(&mut Window, &mut App),
     ) {
+        if self.refuse_while_busy(cx) {
+            return;
+        }
         if let Some(layer) = self.layer.take() {
             layers::close(layer, window, cx);
         }
@@ -858,7 +902,8 @@ impl QuickSwitcher {
     }
 
     /// Pick the New row: close the switcher, then open New named with the trimmed query (the module docs say why in
-    /// that order, and where focus goes). Only reached while the New row shows ([`shows_new_row`]).
+    /// that order, and where focus goes). While the launcher is busy the switcher stays instead, with the name still
+    /// typed, and says why. Only reached while the New row shows ([`shows_new_row`]).
     fn pick_new(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let query = self.input.text(cx);
         let name = query.trim();
@@ -866,6 +911,9 @@ impl QuickSwitcher {
             shows_new_row(&query),
             "the New row is picked only while it shows"
         );
+        if self.refuse_while_busy(cx) {
+            return;
+        }
         if let Some(layer) = self.layer.take() {
             layers::close(layer, window, cx);
         }
@@ -911,6 +959,15 @@ impl Render for QuickSwitcher {
         }
         let selected = self.selection(&listed);
         let matches = &listed.matches;
+        // Read once, so that no two launch rows, nor the refusal, can disagree in one frame. When the wait is over its
+        // refusal goes for good: a later wait must not bring back the words for a press made before it.
+        let wait = menu::launcher_wait(cx);
+        if wait.is_none() {
+            self.refused = None;
+        }
+        let refusal = self.refused.and_then(|refused| match refused {
+            Refused::LauncherBusy => wait,
+        });
 
         let pulses = ticker::is_active(window, cx)
             && match &self.read {
@@ -992,7 +1049,8 @@ impl Render for QuickSwitcher {
                             let weak = weak.clone();
                             let name = row.name.clone();
                             let selected = selected == Some(Selected::Template(position));
-                            template_row(row, selected, self.mode, row_context.inner_width, palette)
+                            let inner_width = row_context.inner_width;
+                            template_row(row, selected, self.mode, wait, inner_width, palette)
                                 .on_click(move |_, window, cx| {
                                     let _ = weak.update(cx, |switcher, cx| {
                                         switcher.pick_template(&name, window, cx)
@@ -1061,6 +1119,7 @@ impl Render for QuickSwitcher {
             new_row(
                 query.trim(),
                 selected == Some(Selected::New),
+                wait,
                 palette,
                 move |_, window, cx| {
                     let _ = weak.update(cx, |switcher, cx| switcher.pick_new(window, cx));
@@ -1073,6 +1132,7 @@ impl Render for QuickSwitcher {
             quick_row(
                 template_rows::quick_launch_row_target(self.quick_name.as_deref()),
                 selected == Some(Selected::QuickLaunch),
+                wait,
                 palette,
             )
             .on_click(move |_, window, cx| {
@@ -1113,6 +1173,12 @@ impl Render for QuickSwitcher {
             .gap(BODY_GAP)
             .px(BODY_PAD)
             .py(px(10.))
+            .children(refusal.map(|words| {
+                alert(
+                    "quick-switcher-refusal",
+                    HostSentence::new("quick-switcher-refusal-text").text(words),
+                )
+            }))
             .child(heading)
             .children(state)
             .child(options)
@@ -1207,10 +1273,12 @@ impl Rows {
     }
 }
 
-/// Draw the name the pick will pass to New. The name remains host text, including when the row is selected.
+/// Draw the name the pick will pass to New. The name remains host text, including when the row is selected. `wait` is
+/// why the launcher cannot open now, if it cannot: the row is then unavailable and its help says so.
 fn new_row(
     name: &str,
     selected: bool,
+    wait: Option<&'static str>,
     palette: &Palette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
@@ -1222,10 +1290,11 @@ fn new_row(
     let row = OptionRow::new(
         NEW_ROW_ID,
         sentence.accessible_name(),
-        HoverHelp::tooltip(NEW_ROW_HELP),
+        HoverHelp::tooltip(wait.unwrap_or(NEW_ROW_HELP)),
         Role::ListBoxOption,
     )
     .selected(selected)
+    .disabled(wait.is_some())
     .on_click(on_click)
     .child(
         command_row_content(
@@ -1276,9 +1345,9 @@ fn announced(id: &'static str, role: Role, text: &'static str) -> AnyElement {
         .into_any_element()
 }
 
-/// A failed read's reason, announced as an alert as the old `role: "alert"` lines were: the session read's, or the
-/// template collection's ([`template_rows::rows`]' "Couldn't load templates:" sentence). The reason quotes a host, so it
-/// is a host sentence throughout.
+/// A line announced as an alert, as the old `role: "alert"` lines were: why the last pick was refused, or a failed
+/// read's reason, the session read's or the template collection's ([`template_rows::rows`]' "Couldn't load templates:"
+/// sentence). A read's reason quotes a host, so it is a host sentence throughout.
 fn alert(id: &'static str, sentence: HostSentence) -> AnyElement {
     div()
         .id(id)
@@ -1405,11 +1474,13 @@ fn footer_hints(mode: Mode, palette: &Palette) -> AnyElement {
 // ---- Command rows ---------------------------------------------------------------------------------------------------
 
 /// The two template lists share the leading mark and text. Only Cmd+J tries to launch on a pick. Its clues stay
-/// visible at the right edge even when a long summary needs an ellipsis.
+/// visible at the right edge even when a long summary needs an ellipsis. `wait` makes the row unavailable, as in
+/// [`new_row`].
 fn template_row(
     row: &TemplateRow,
     selected: bool,
     mode: Mode,
+    wait: Option<&'static str>,
     inner_width: Pixels,
     palette: &Palette,
 ) -> OptionRow {
@@ -1477,8 +1548,10 @@ fn template_row(
                 ),
         );
     }
-    OptionRow::new(id, label, HoverHelp::tooltip(help), Role::ListBoxOption)
+    let help = HoverHelp::tooltip(wait.unwrap_or(help));
+    OptionRow::new(id, label, help, Role::ListBoxOption)
         .selected(selected)
+        .disabled(wait.is_some())
         .child(contents)
 }
 
@@ -1508,8 +1581,14 @@ fn opens_new_tag(selected: bool, palette: &Palette) -> gpui::Div {
         .child("opens New")
 }
 
-/// Reserve the trailing width for the complete quick-launch shortcut, even when a template name truncates.
-fn quick_row(target: HostSentence, selected: bool, palette: &Palette) -> OptionRow {
+/// Reserve the trailing width for the complete quick-launch shortcut, even when a template name truncates. `wait` makes
+/// the row unavailable, as in [`new_row`].
+fn quick_row(
+    target: HostSentence,
+    selected: bool,
+    wait: Option<&'static str>,
+    palette: &Palette,
+) -> OptionRow {
     let quiet = row_ink(selected, palette, palette.fg_1);
     let label = target
         .clone()
@@ -1547,10 +1626,11 @@ fn quick_row(target: HostSentence, selected: bool, palette: &Palette) -> OptionR
     OptionRow::new(
         QUICK_ROW_ID,
         label,
-        HoverHelp::tooltip(QUICK_ROW_HELP),
+        HoverHelp::tooltip(wait.unwrap_or(QUICK_ROW_HELP)),
         Role::ListBoxOption,
     )
     .selected(selected)
+    .disabled(wait.is_some())
     .child(line)
 }
 

@@ -889,10 +889,10 @@ pub(crate) fn launch_wait(cx: &App) -> Option<&'static str> {
 
 /// Why the launcher cannot open now, if it cannot ([`entry::new_available`]): a host change in flight
 /// ([`launch_wait`]'s words), or a launch pending ([`LAUNCH_PENDING`]). This menu's Clone and Replace with…, the
-/// header's Clone, Restart with… and Replace with…, and the interrupted card's Replace with draw themselves unavailable
-/// with it as their hover help and description, as the plain choices say [`launch_wait`]'s, so a greyed launcher
-/// trigger always says why (R-46TP5: the greyed entries' "tooltips and accessible descriptions
-/// explain the specific reason").
+/// header's Clone, Restart with… and Replace with…, the interrupted card's Replace with, and the quick switcher's and
+/// template list's launch rows draw themselves unavailable with it as their hover help and description, as the plain
+/// choices say [`launch_wait`]'s, so a greyed launcher trigger always says why (R-46TP5: the greyed entries' "tooltips
+/// and accessible descriptions explain the specific reason").
 ///
 /// It takes `&mut App` because the launcher reads its pending launch through `session::PerSession::current`, which
 /// starts the state over when the UI session changed and so needs `&mut`. A surface that draws with `&App` reads this

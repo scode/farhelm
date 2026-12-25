@@ -490,8 +490,10 @@ when the Cmd+J list stays closed.
 A template shortcut, a template or the Quick launch row picked in the quick switcher, the sequence prefix or Cmd+J used
 on the page while a New form waits brings that form back as New does, whether or not its notice still shows. No template
 is applied, since it would overwrite the draft the error is about. While a launch is busy, a host change is in flight,
-or a dialog or menu is open, the press still does nothing (R-QC80N, R-BSNBS). A waiting Clone, Replace with or Restart
-with form does not hold these back.
+or a dialog or menu is open, a shortcut press still does nothing (R-QC80N, R-BSNBS). Enter on a template, the Quick
+launch row or the New session row in the quick switcher, or on a template in the template list, while a launch is busy
+or a host change is in flight leaves that list open and shows the reason (R-SETXJ). A waiting Clone, Replace with or
+Restart with form does not hold these back.
 
 Why: a fresh draft for the same session and action would hide the error the user has not seen, and another session's
 form could replace the wrong session.
@@ -500,6 +502,7 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::new_waits_for_a_pending_launch_and_then_brings_back_its_refusal,
 test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::clone_brings_back_a_refused_launch_waiting_behind_its_notice,
 test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::a_waiting_new_form_holds_quick_launches_until_it_is_back,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_new_pick_while_the_launcher_is_busy_stays_open_and_says_why,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_press_brings_back_a_waiting_new_form,
 test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::the_prefix_brings_back_a_waiting_new_form,
 test:crates/gui/farhelm-gui/src/templates/rows_tests.rs::a_switcher_pick_brings_back_a_waiting_new_form,

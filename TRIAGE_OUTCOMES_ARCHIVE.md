@@ -77808,3 +77808,30 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `tzwzqxsxtwvo`, bookmark
   `plan/launcher-lists-stay-steady/05-template-choice-by-name`,
   [#6572](https://github.com/scode/farhelm/pull/6572/changes).
+
+## switcher-launch-rows-silent-while-launcher-busy.md
+
+- Outcome: `fix spec+code`
+- Assessment: One session is still starting. You open the quick switcher, type a name for the next one and press Enter,
+  or pick a template. The switcher closes, nothing opens, the name you typed is gone and nothing says that you have to
+  wait. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. quick_switcher.rs `pick_new`
+  closes the switcher first, then calls `open_new`, which returns nothing when refused (session_list.rs:1420-1435).
+  `hand_off` does the same for templates and Quick launch, whose `dispatch` and `pick_from_switcher` return silently
+  when `on_page` is false (templates/dispatch.rs:118-130, 400-404). The rows draw no unavailable state.
+  launcher/entry.rs: New is refused while a launch is pending or a host change is in flight; quick launches also while a
+  refused form waits. The test `a_refused_new_closes_the_switcher_and_returns_focus` pins the silent close.
+  `plans/queue/menus-act-on-what-you-chose.md` changes when quick launches are blocked (R-BSNBS, R-QC80N) but not this
+  silence. Bucket: `other`. `other` fits; it is among the more noticeable ones in that bucket when sandbox launches take
+  long.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix spec+code`. In their feedback on the council's
+  opinion, which doesn't change the scope, they added: "The only reason not to fix any such things would be a
+  rarity/consequence versus extreme complexity tradeoff." Rules to change: R-SETXJ.
+- Completion criteria: Draw those rows as unavailable with the reason other New buttons already show ('Wait for the
+  pending launch to finish'), and leave the switcher open with the typed name on Enter. Do it after the queued plan that
+  changes the same conditions. About 100 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `ylwotokxzzzu`, bookmark
+  `plan/launcher-lists-stay-steady/06-unavailable-launch-rows`,
+  [#6575](https://github.com/scode/farhelm/pull/6575/changes).

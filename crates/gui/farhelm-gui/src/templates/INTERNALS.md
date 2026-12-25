@@ -72,8 +72,9 @@ in the root parts `templates` and `templates-quick-launch`.
 - R-NBMCM: A pick from the switcher's templates section opens New on its prefill at once and applies the template as a
   launcher press, never launching; a Launch press before it applies is refused (R-TZDNA). A waiting New form comes back
   instead (R-G2CDR).
-- R-SETXJ: Switcher section picks, the Quick launch row and Cmd+J picks act only once the switcher has closed; they do
-  nothing while the launcher is busy, and bring back a waiting New form instead of acting (R-G2CDR).
+- R-SETXJ: Switcher section picks, the Quick launch row and Cmd+J picks act only once the switcher has closed, and bring
+  back a waiting New form instead of acting (R-G2CDR); while the launcher is busy, their rows and the New session row
+  are unavailable with the reason, and Enter on one keeps the switcher open with its text and shows the reason.
 - R-9356G: A quick launch that starts from the page or shows New there also returns the sidebar from its Hosts panel to
   Sessions.
 - R-WN9TW: The Cmd+J list and the switcher's `tl:` section keep their choice as a template name, so a pushed change or a
@@ -399,10 +400,18 @@ test:rows_tests.rs::a_launch_right_after_a_pick_keeps_the_pick
 ### R-SETXJ: Switcher picks act once the switcher has closed
 
 All three (section pick, Quick launch row, Cmd+J pick) act only once the switcher has closed, since the page path
-refuses while a dialog holds the keyboard. They do nothing while the launcher is busy (R-QC80N), and bring back a
-waiting New form instead of acting (R-G2CDR).
+refuses while a dialog holds the keyboard; they bring back a waiting New form instead of acting (R-G2CDR). The launcher
+is busy while a quick launch is being prepared, a launch is pending or a host change is in flight, the condition that
+also disables New. Their rows and the New session row then show that wait as their reason, a click on one does nothing,
+and Enter on one leaves the switcher open with its text and shows the reason until the wait ends or the user types,
+moves the highlight or picks again.
 
-enforced_by: test:rows_tests.rs::a_switcher_pick_brings_back_a_waiting_new_form, review
+enforced_by: test:rows_tests.rs::a_switcher_pick_brings_back_a_waiting_new_form,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_new_pick_while_the_launcher_is_busy_stays_open_and_says_why,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::the_launch_rows_wait_for_a_launch_under_way,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_refused_quick_launch_leaves_the_sessions_usable,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/template_list_tests.rs::an_open_list_waits_while_the_launcher_is_busy,
+review
 
 ### R-9356G: A page quick launch returns the sidebar to Sessions
 
