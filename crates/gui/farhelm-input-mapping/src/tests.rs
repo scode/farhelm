@@ -707,6 +707,40 @@ fn option_altgr_dead_keys_and_preferred_character_use_commit_path() {
     );
 }
 
+/// A Mac accent key reports its accent as text, so only the flag keeps it from being typed before the letter it belongs
+/// to: `^` then `e` must give ê, not `^e`. Specified: `^` with its text and the flag goes to text input, alone and with
+/// Shift, and the same press without the flag, as a layout with a plain `^` key sends it, is still sent.
+#[test]
+fn a_mac_accent_key_goes_to_text_input() {
+    for shift in [false, true] {
+        let press = KeyDown {
+            native: Some(NativeKey {
+                identity: NativeIdentity::Mac(0x21),
+                shift,
+            }),
+            key_char: Some("^"),
+            ..event("^")
+        };
+        let accent = KeyDown {
+            prefer_character_input: true,
+            ..press
+        };
+        let mut state = Composition::default();
+        assert_eq!(
+            map_key(accent, Platform::Mac, &mut state, terminal()),
+            Decision::Text { cancel: false },
+            "shift {shift}"
+        );
+        assert!(
+            matches!(
+                map_key(press, Platform::Mac, &mut state, terminal()),
+                Decision::Send(GridInput::Key { .. })
+            ),
+            "shift {shift}: a plain ^ key"
+        );
+    }
+}
+
 /// Control and Shift+Enter must use actual supervisor bytes, independent of the
 /// fixture projection. Shift+Enter's two bytes stay in one encoded message.
 #[test]

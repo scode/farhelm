@@ -309,11 +309,12 @@ review
 Beyond R-APRGK: While armed, the actions module's key capture slot hands every key-down to the sequence ahead of the
 terminal, the bindings and the physical-key rows (`armed.rs`).
 
-- Keys that feed the model: a printable character with nothing but Shift held; a bare main-row digit, by physical key,
-  together with the character it prints; the number and ⚡ chords; Space; Tab; Backspace.
+- Keys that feed the model: a printable character with nothing but Shift held, a Mac accent key's own accent included; a
+  bare main-row digit, by physical key, together with the character it prints; the number and ⚡ chords; Space; Tab;
+  Backspace.
 - Escape and a second prefix cancel the sequence and are consumed.
-- Anything else, including a keypad digit and a key that types nothing (a dead key, a key mid-composition), cancels and
-  goes on to its normal target.
+- Anything else, including a keypad digit and a key that types nothing (a dead key on Linux, a key mid-composition),
+  cancels and goes on to its normal target.
 
 Held repeats of a sequence key are taken and add nothing.
 

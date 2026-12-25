@@ -149,7 +149,7 @@ pub(crate) unsafe fn platform_input_from_native(
                 native_key: Some(native_key(native_event)),
                 keystroke: parse_keystroke(native_event),
                 is_held: native_event.isARepeat(),
-                prefer_character_input: false,
+                prefer_character_input: is_accent_press(native_event),
             })),
             NSEventType::KeyUp => Some(PlatformInput::KeyUp(KeyUpEvent {
                 native_key: Some(native_key(native_event)),
@@ -359,6 +359,23 @@ fn native_key(native_event: &NSEvent) -> gpui::NativeKey {
     }
 }
 
+/// Whether this press is an accent key (a dead key) that the text input system should start a composition with.
+///
+/// The keystroke can't say so. It carries the accent as text (`^`, not nothing), which a binding or a quick-launch
+/// sequence may want, and which without this flag would be typed as it is.
+fn is_accent_press(native_event: &NSEvent) -> bool {
+    let modifiers = read_modifiers(native_event);
+    let layer = if modifiers.shift { SHIFT_MOD } else { NO_MOD };
+    let (_, dead) = translate_key(native_event.keyCode(), layer);
+    starts_composition(dead, &modifiers)
+}
+
+/// Only a dead key pressed alone or with Shift starts one here. With Ctrl, Cmd or Fn the press is a chord, and an accent
+/// typed with Option already goes to the text input system.
+fn starts_composition(dead: bool, modifiers: &Modifiers) -> bool {
+    dead && modifiers.is_subset_of(&Modifiers::shift())
+}
+
 pub(super) fn parse_keystroke(native_event: &NSEvent) -> Keystroke {
     let characters = unsafe {
         let characters: *mut AnyObject = msg_send![native_event, charactersIgnoringModifiers];
@@ -528,7 +545,13 @@ const CMD_MOD: u32 = 1;
 const SHIFT_MOD: u32 = 2;
 const OPTION_MOD: u32 = 8;
 
+/// The text a key types with these modifiers; for a dead key, the accent on its own.
 fn chars_for_modified_key(code: CGKeyCode, modifiers: u32) -> String {
+    translate_key(code, modifiers).0
+}
+
+/// [`chars_for_modified_key`]'s text, and whether the key is dead: it types nothing until the next key.
+fn translate_key(code: CGKeyCode, modifiers: u32) -> (String, bool) {
     // Values from: https://github.com/phracker/MacOSX-SDKs/blob/master/MacOSX10.6.sdk/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/HIToolbox.framework/Versions/A/Headers/Events.h#L126
     // shifted >> 8 for UCKeyTranslate
     const CG_SPACE_KEY: u16 = 49;
@@ -546,7 +569,7 @@ fn chars_for_modified_key(code: CGKeyCode, modifiers: u32) -> String {
 
     let keyboard = unsafe { TISCopyCurrentKeyboardLayoutInputSource() };
     if keyboard.is_null() {
-        return "".to_string();
+        return (String::new(), false);
     }
     let layout_data = unsafe {
         TISGetInputSourceProperty(keyboard, kTISPropertyUnicodeKeyLayoutData as *const c_void)
@@ -556,11 +579,11 @@ fn chars_for_modified_key(code: CGKeyCode, modifiers: u32) -> String {
         unsafe {
             let _: () = msg_send![keyboard, release];
         }
-        return "".to_string();
+        return (String::new(), false);
     }
     let keyboard_layout = unsafe { CFDataGetBytePtr(layout_data) };
 
-    unsafe {
+    let dead = unsafe {
         UCKeyTranslate(
             keyboard_layout as *const c_void,
             code,
@@ -573,7 +596,9 @@ fn chars_for_modified_key(code: CGKeyCode, modifiers: u32) -> String {
             &mut buffer_size as *mut usize,
             &mut buffer as *mut u16,
         );
-        if dead_key_state != 0 {
+        // Translating the space below clears the state.
+        let dead = dead_key_state != 0;
+        if dead {
             UCKeyTranslate(
                 keyboard_layout as *const c_void,
                 CG_SPACE_KEY,
@@ -588,6 +613,41 @@ fn chars_for_modified_key(code: CGKeyCode, modifiers: u32) -> String {
             );
         }
         let _: () = msg_send![keyboard, release];
+        dead
+    };
+    (
+        String::from_utf16(&buffer[..buffer_size]).unwrap_or_default(),
+        dead,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Why: marking too few presses types `^e` for ê, and marking too many takes chords such as Cmd+^ away from the
+    /// bindings.
+    ///
+    /// Specified: a dead key starts a composition alone and with Shift, and not with Option, Ctrl, Cmd or Fn, with or
+    /// without Shift; a key that isn't dead never does.
+    #[test]
+    fn a_dead_key_starts_a_composition_only_alone_or_with_shift() {
+        let shift = Modifiers::shift();
+        assert!(starts_composition(true, &Modifiers::none()));
+        assert!(starts_composition(true, &shift));
+        for chord in [
+            Modifiers::alt(),
+            Modifiers::control(),
+            Modifiers::command(),
+            Modifiers::function(),
+        ] {
+            assert!(!starts_composition(true, &chord), "{chord:?}");
+            assert!(
+                !starts_composition(true, &(chord | shift)),
+                "{chord:?} and Shift"
+            );
+        }
+        assert!(!starts_composition(false, &Modifiers::none()));
+        assert!(!starts_composition(false, &shift));
     }
-    String::from_utf16(&buffer[..buffer_size]).unwrap_or_default()
 }

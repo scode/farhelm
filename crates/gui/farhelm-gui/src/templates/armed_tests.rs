@@ -79,8 +79,8 @@ fn chords(platform: Platform) -> [&'static str; 3] {
 /// leaks into the terminal's program or silently drops typing. Specified, on both platforms: the number chord queues its
 /// digit and the ⚡ chord the mark, by the platform's modifiers; the prefix is the prefix; a bare digit is a number key
 /// carrying the character its layout prints (`é` on the key at 1's position); letters, Shift capitals and an astral
-/// character are characters; Space with or without Shift, plain Tab and plain Backspace are the model's; plain Enter
-/// resolves; Escape with any modifiers cancels.
+/// character are characters, and so is the accent of a Mac accent key; Space with or without Shift, plain Tab and plain
+/// Backspace are the model's; plain Enter resolves; Escape with any modifiers cancels.
 #[test]
 fn sequence_keys_are_sorted_as_the_old_classifier_did() {
     for platform in [Platform::Mac, Platform::Linux] {
@@ -119,6 +119,10 @@ fn sequence_keys_are_sorted_as_the_old_classifier_did() {
         }
         let crab = native(NativeKeyIdentity::Xkb("AD07".into()), "u", Some("🦀"));
         assert_eq!(sorted(&crab), Key::Input(Input::Character('🦀')));
+        // An accent key on a Mac is left to text input in a terminal, but a name such as `bob's` still needs its accent.
+        let mut accent = native(NativeKeyIdentity::Mac(0x27), "'", Some("'"));
+        accent.prefer_character_input = true;
+        assert_eq!(sorted(&accent), Key::Input(Input::Character('\'')));
         for space in ["space", "shift-space"] {
             assert_eq!(sorted(&typed(space)), Key::Input(Input::Space), "{space}");
         }

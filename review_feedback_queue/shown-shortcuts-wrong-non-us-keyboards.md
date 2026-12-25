@@ -37,7 +37,8 @@ layout positions are the standard German ones, and nothing was observed running.
 Possible cover: R-NV6YA, R-B0PDJ, R-T9ZRX, R-1SFYJ and R-XQ00Q specify matching by position. None accepts showing a
 character that is not on that key. R-1W0T8 (`CONTRACT/desktop-chrome-and-ui.md`) says each shortcut is shown in the form
 this client handles. `alt-symbols-wrong-on-non-us-layouts.md`, `alt-letters-dead-on-non-latin-layouts.md` and
-`mac-ascii-dead-keys-sent-uncomposed.md` concern what a terminal program receives.
+`mac-ascii-dead-keys-sent-uncomposed.md`, which the plan `keyboards-type-their-letters` fixed, were about what a
+terminal program receives.
 
 This comes from the whole-product user-experience review at the reviewed commit, by source reading. Nothing was built or
 run.
