@@ -52,8 +52,9 @@ const HOST_UNIDENTIFIED: &str =
     "This host isn't set up or verified yet, so it can't be saved in a template.";
 
 /// Why a new environment is not offered: a place without a recipe says nothing a later launch could start from. The
-/// provider supplies the noun, so the line says "sandbox" or "container" (R-C2J4H).
-fn without_recipe(target: &LaunchTarget) -> String {
+/// provider supplies the noun, so the line says "sandbox" or "container" (R-C2J4H). The template editor refuses such a
+/// template in the same words ([`Draft::refusal`](super::fields::Draft::refusal)).
+pub(super) fn without_recipe(target: &LaunchTarget) -> String {
     let noun = ProviderUi(target.provider()).noun();
     format!("Choose a recipe to save the new {noun} in the template.")
 }
@@ -74,8 +75,9 @@ impl Candidate {
     /// that fits.
     pub fn from_draft(draft: &LaunchDraft, hosts: &[HostView]) -> Candidate {
         let state = super::apply::snapshot(draft, hosts);
-        // A template's base name comes through the snapshot as its original text; a typed name has no kind, and is
-        // offered as a base name, whose kind is the field's absence.
+        // A base name comes through the snapshot as its original text, without the number a taken folder moved it to,
+        // be it a template's or the `<title>-clone` a Clone starts with. A name without a template's kind is offered as
+        // a base name, whose kind is the field's absence.
         let name = state.name.clone().filter(|name| !name.is_empty());
         let name_kind = name.as_ref().and(
             state

@@ -28,7 +28,7 @@ launcher-composer part, launch templates and quick launch in the templates-quick
 - R-RHA5A: Templates, Clone, quick launch and recent setups carry the recipe and place together; a missing recipe or
   removed place host makes that placement inapplicable.
 - R-JWW47: The template editor offers placement through Runs on without checking readiness; only a recipe whose base the
-  provider cannot run is disabled (details in detail).
+  provider cannot run is disabled, and a new environment cannot be saved without a recipe (details in detail).
 
 **The working directory**
 
@@ -200,14 +200,16 @@ review
 
 The template editor offers the placement choices through **Runs on**. It does not check readiness: a host with unusable
 Podman stays choosable with its reason, New sandbox always shows, a recipe without a built snapshot is offered, and only
-a recipe whose base the provider cannot run is disabled. In a template, New container starts on the first container
-host, not the last one used.
+a recipe whose base the provider cannot run is disabled. Saving New container or New sandbox with no recipe chosen is
+refused with the reason; whether the recipe is ready is still not checked. In a template, New container starts on the
+first container host, not the last one used.
 
 Why: a template only names a recipe and place for later launches, which check readiness themselves.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::entering_an_environment_chooses_its_first_recipe_and_place,
-review
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::retained_choices_and_an_unusable_only_host_stay_in_reach,
+test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::a_new_environment_needs_a_recipe_and_its_own_home, review
 
 ### R-JH3ZF: An existing directory, named absolutely
 

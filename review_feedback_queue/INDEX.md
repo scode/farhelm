@@ -3288,14 +3288,6 @@ consequences.
   `Field::refusal` (`templates/fields.rs:293`) lets a model stand on any non-shell agent, so a template switched to Grok
   Build saves and is refused at every use (`R-BKGDB`; `R-72V1B` may accept it).
 
-- [`template-editor-saves-missing-recipe.md`](template-editor-saves-missing-recipe.md) — `Draft::refusal`
-  (`templates/fields.rs:524`) never checks an environment's recipe, so a template left on "Choose a recipe" saves and
-  every use is refused as naming an unavailable recipe (`R-BKGDB`).
-
-- [`template-editor-saves-folder-with-new-environment.md`](template-editor-saves-folder-with-new-environment.md) —
-  `Field::refusal` (`templates/fields.rs:233`) never compares the folder with the environment, so a template with a new
-  sandbox or container and a non-home folder saves and is refused at every use (`R-43XN2`, `R-BKGDB`).
-
 - [`wrapper-refusal-test-matches-field-label.md`](wrapper-refusal-test-matches-field-label.md) — Test gap:
   `a_wrapper_prefix_that_does_not_parse_refuses_save` (`templates/editor_tests.rs:2324`) looks for "Wrapper prefix",
   which the field's label always paints, so any status text passes.
@@ -3303,10 +3295,6 @@ consequences.
 - [`template-name-with-slash-stuck.md`](template-name-with-slash-stuck.md) — No name check refuses `/` or `\`
   (`farhelm-proto/src/launcher.rs:714`), but the UI channel refuses paths that encode one, so the app can't save, rename
   away or delete such a template, which an agent or an import can create.
-
-- [`cloned-checkout-saves-numbered-base-name.md`](cloned-checkout-saves-numbered-base-name.md) — `from_draft`
-  (`templates/save.rs:52`) offers a Clone's numbered default name as a template's base name, so later sessions become
-  `fix-clone-2-2` (`R-XHRZ4`: a base is never the numbered name).
 
 - [`interrupted-template-rename-cannot-resume.md`](interrupted-template-rename-cannot-resume.md) — A template rename
   that stops after its first step (`templates/editor.rs:954`) can't be resumed, because Save refuses the name it just

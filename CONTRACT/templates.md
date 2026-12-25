@@ -88,8 +88,9 @@ template commands are in the agent CLI parts.
   by `-`.
 - R-F116A: Template Delete is immediate with about ten seconds of in-dialog undo (not Delete permanently); undo refuses
   if the name was taken; closing ends the undo.
-- R-NNAQK: A template failing current save rules shows "Delete permanently" with no undo; the label the user saw decides
-  whether undo is offered. Delete removes the named template at whatever revision is currently stored.
+- R-NNAQK: A stored template that fails the shared save check, so that Undo could not restore it, shows "Delete
+  permanently" with no undo; the label the user saw decides whether undo is offered. Delete removes the named template
+  at whatever revision is currently stored.
 
 **What a template save accepts**
 
@@ -287,6 +288,7 @@ reply.
 enforced_by:
 test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_template_name_keeps_its_kind_and_an_unidentified_host_is_omitted,
 test:crates/gui/farhelm-gui/src/templates/save_tests.rs::save_as_template_keeps_the_unnumbered_base_after_the_name_moved_on,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_clones_default_name_is_offered_without_its_number,
 test:crates/farhelm-helm/src/templates.rs::template_name_base_is_absent_in_reply_and_storage
 
 ### R-0ZDVS: What Save as template stores
@@ -377,7 +379,8 @@ test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::an_emoji_with_its_own
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_field_that_no_longer_fits_stays_and_refuses_saving,
-test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::incompatible_fields_refuse_saving_but_any_model_text_fits
+test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::incompatible_fields_refuse_saving_but_any_model_text_fits,
+test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::a_new_environment_needs_a_recipe_and_its_own_home
 
 ### R-1RSBF: Explicit saving
 
@@ -430,12 +433,13 @@ test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::undo_refuses_a_taken_n
 
 ### R-NNAQK: Delete permanently
 
-For a stored template that fails current save rules, the control says "Delete permanently" before deletion and no undo
-is offered. A click on "Delete permanently" never offers undo, and a click on plain "Delete" always does, even if the
-stored copy changed in between: a press never carries out a kind whose label the user did not see. Delete removes the
-named template at whatever revision is currently stored.
+For a stored template that fails the shared save check (R-95N90; the editor's own further refusals do not count), the
+control says "Delete permanently" before deletion and no undo is offered. A click on "Delete permanently" never offers
+undo, and a click on plain "Delete" always does, even if the stored copy changed in between: a press never carries out a
+kind whose label the user did not see. Delete removes the named template at whatever revision is currently stored.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::a_stored_template_only_the_editor_refuses_is_deleted_with_undo,
 test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::a_template_failing_save_rules_is_deleted_permanently,
 test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::the_label_the_user_saw_decides_the_undo
 

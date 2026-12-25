@@ -9,6 +9,9 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-24 (R-NNAQK): the maintainer approved the wording that only the shared save check decides between Delete and
+  "Delete permanently". The template editor's own further refusals do not count, because Undo can still restore such a
+  template. Source: the rule wording approved during planning of `folders-stay-with-their-machine`.
 - 2026-12-24 (R-YQCPT, R-3K9DF): the maintainer decided that New's folder and Replace with's session name keep showing
   hidden characters spelled out after an edit, as Clone's fields do, rather than only until the first edit. A spelling
   typed there by hand stands for that character. This extends the acceptance of 2026-11-18 to those fields. Source:

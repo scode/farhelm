@@ -66849,3 +66849,62 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   2026-12-24 (planning question `new-folder-after-edit`). Change `mzqmqxuq`, bookmark
   `plan/folders-stay-with-their-machine/06-hidden-characters`,
   [#6227](https://github.com/scode/farhelm/pull/6227/changes).
+
+## template-editor-saves-missing-recipe.md
+
+- Outcome: `fix code`
+- Assessment: You make a template that starts sessions in a new sandbox or container, before you have made any recipe
+  for one. The editor saves it with the recipe empty, and every launch from it is refused. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. launcher/destination_rows.rs about 88-125 offers the choice with an
+  empty recipe, templates/editor.rs:587 stores it, and Draft::refusal (fields.rs:502) does not check it. Launching
+  refuses it (farhelm-proto/src/launcher.rs:1330). Saving from New session already requires a recipe
+  (templates/save.rs:56, 160). Bucket: `other`. `other` fits: refused clearly later, nothing lost.
+- Decision: One question settled 8 findings: "Should Farhelm refuse to save something that can never work?" The
+  maintainer chose "Fix them all" on 2026-12-24: The editor refuses with the reason, or the limit goes away. Templates
+  that are already stuck can be deleted. For this finding that means `fix code`. In their feedback on the council's
+  opinion, which doesn't change the scope, they added: "Yeah, these are just basic UX issues, and unless there is
+  extreme complexity, we should just fix them."
+- Completion criteria: Refuse saving while the recipe is empty, with the words the other save path uses. About 25 lines,
+  tests included. One check before saving covers all four. (With `template-editor-saves-folder-with-new-environment.md`,
+  `template-editor-saves-invalid-repository.md`, `template-editor-saves-model-grok-build-refuses.md`.)
+- Execution: Fixed as decided. Change `tvorupqp`, bookmark `plan/folders-stay-with-their-machine/07-template-saves`,
+  [#6228](https://github.com/scode/farhelm/pull/6228/changes).
+
+## template-editor-saves-folder-with-new-environment.md
+
+- Outcome: `fix code`
+- Assessment: You change a template that names a folder so that it runs in a new sandbox or container. The editor keeps
+  the folder and saves, but launching from it is refused because a new environment always starts in its home folder.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. templates/editor.rs:587 choose_runs_on
+  leaves the destination alone. Launching refuses it (farhelm-proto/src/launcher.rs:1356). R-43XN2 calls the combination
+  inapplicable. New session resets the folder on the same choice (launcher/draft.rs:1474). Bucket: `other`. `other`
+  fits: refused clearly later, nothing lost.
+- Decision: One question settled 8 findings: "Should Farhelm refuse to save something that can never work?" The
+  maintainer chose "Fix them all" on 2026-12-24: The editor refuses with the reason, or the limit goes away. Templates
+  that are already stuck can be deleted. For this finding that means `fix code`. In their feedback on the council's
+  opinion, which doesn't change the scope, they added: "Yeah, these are just basic UX issues, and unless there is
+  extreme complexity, we should just fix them."
+- Completion criteria: Either refuse saving and point at the folder, which is what R-BKGDB describes, or reset the
+  folder when a new environment is chosen, as New session does. About 40 lines, tests included. One check before saving
+  covers all four. (With `template-editor-saves-invalid-repository.md`, `template-editor-saves-missing-recipe.md`,
+  `template-editor-saves-model-grok-build-refuses.md`.)
+- Execution: Fixed as decided. Change `tvorupqp`, bookmark `plan/folders-stay-with-their-machine/07-template-saves`,
+  [#6228](https://github.com/scode/farhelm/pull/6228/changes).
+
+## cloned-checkout-saves-numbered-base-name.md
+
+- Outcome: `fix code`
+- Assessment: You clone a session into a new checkout, Farhelm numbers the name because it is taken, and you save the
+  form as a template. The template can store the numbered name as its starting name, so later sessions are named
+  "fix-clone-2-2" instead of "fix-clone-2". Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. templates/apply.rs:162 falls back to draft.shown_name(), which is the numbered name for a clone
+  (launcher/draft.rs:1382-1386, 1397-1408, 1426). templates/save.rs:75 then offers it as the base name. The name starts
+  unticked, so you have to choose to include it. Still so after 86137a0aa changed save.rs. Bucket: `other`. `other`
+  fits: a visible name you can edit.
+- Decision: One question settled 21 findings: "Should Farhelm always use what you typed or chose last, and never take it
+  away?" The maintainer chose "Fix them all" on 2026-12-24: Your last choice wins, Launch waits for or includes what you
+  see being filled in, and focus and typed text stay where they are. For this finding that means `fix code`.
+- Completion criteria: Offer the unnumbered name for a clone's default name too, with a test. About 25 lines, tests
+  included.
+- Execution: Fixed as decided. Change `tvorupqp`, bookmark `plan/folders-stay-with-their-machine/07-template-saves`,
+  [#6228](https://github.com/scode/farhelm/pull/6228/changes).

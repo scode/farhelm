@@ -51,10 +51,10 @@
 //!   unsaved edits, named by [`duplicate_name`] over the stored names, as a new template that needs Save.
 //! - **Delete** (stored templates only) sends `DELETE /api/templates/{name}` at once, unsaved edits or not (R-F116A:
 //!   "Template Delete is immediate"). Its label is decided from the stored template when the footer is drawn: one that
-//!   fails today's save rules says "Delete permanently", since Undo restores through the ordinary save, which the helm
-//!   would refuse. The enabled button must have appeared for this editor, stored name and [`DeleteKind`] together
-//!   (R-95N90). On success the dialog drops the editor and offers Undo for ordinary deletions ([`Ended::Deleted`]).
-//!   A refusal goes in the status line.
+//!   fails the shared save check (R-NNAQK) says "Delete permanently", since Undo restores through the ordinary save,
+//!   which the helm would refuse. The enabled button must have appeared for this editor, stored name and
+//!   [`DeleteKind`] together (R-95N90). On success the dialog drops the editor and offers Undo for ordinary deletions
+//!   ([`Ended::Deleted`]). A refusal goes in the status line.
 
 use std::collections::HashMap;
 
@@ -182,9 +182,9 @@ pub(super) enum Ended {
 }
 
 /// Which Delete the footer offers for the stored template, decided when it is drawn: an ordinary one, which offers
-/// Undo, or "Delete permanently" for a stored template that fails today's save rules, whose Undo the helm would refuse.
-/// The label the user saw decides (R-NNAQK). A later edit of the same stored name can change the next label,
-/// but must never change the Undo promise of a press on this one.
+/// Undo, or "Delete permanently" for a stored template that fails the shared save check, whose Undo the helm would
+/// refuse. The editor's own further refusals do not count. The label the user saw decides (R-NNAQK). A later edit of
+/// the same stored name can change the next label, but must never change the Undo promise of a press on this one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DeleteKind {
     Restorable,
