@@ -182,6 +182,11 @@ def require_frame_changes(states):
     Callers establish their own provenance and ordering. The first seven
     frames span two drags and two zoom cycles. Every subsequent sample
     must retain the restored frame, even during a control interaction.
+
+    One double-click that changed nothing counts as a missed gesture,
+    because the other three then show the window enlarging and coming back.
+    With two or more, one of the title bar's two areas may not zoom at all.
+    That is a failure, whatever the operator says about delivery.
     """
     identity = {(row['window_id'], row['pid']) for row in states}
     if len(identity) != 1:
@@ -197,14 +202,16 @@ def require_frame_changes(states):
         unchanged |= same(before, after, rectangle)
         if not same(before, after, ('width', 'height')):
             raise RuntimeError('title-bar drag did not move the same-sized window')
-    for before, zoomed, restored in ((states[2], states[3], states[4]), (states[4], states[5], states[6])):
-        if same(before, zoomed, rectangle) or same(zoomed, restored, rectangle):
-            # Losing just one toggle reverses the meaning of every
-            # subsequent double-click. Stationary controls still count.
-            unchanged = True
-            break
-        if zoomed['width'] * zoomed['height'] <= before['width'] * before['height'] or not same(before, restored, rectangle):
-            raise RuntimeError('title-bar zoom did not enlarge and restore the prior frame')
+    # Losing just one toggle reverses the meaning of every later
+    # double-click, so don't expect a particular frame at each step. The
+    # window may only ever be in its ordinary frame or one larger one.
+    ordinary = states[2]
+    enlarged = next((row for row in states[3:7] if not same(row, ordinary, rectangle)), ordinary)
+    missed = sum(same(before, after, rectangle) for before, after in zip(states[2:6], states[3:7]))
+    if (enlarged['width'] * enlarged['height'] <= ordinary['width'] * ordinary['height'] or missed > 1
+            or any(not same(row, ordinary, rectangle) and not same(row, enlarged, rectangle) for row in states[3:7])):
+        raise RuntimeError('title-bar zoom did not enlarge and restore the prior frame')
+    unchanged |= missed == 1
     baseline = states[6]
     if any(not same(row, baseline, rectangle) for row in states[6:]):
         raise RuntimeError('a control interaction moved or resized the window')

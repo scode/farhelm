@@ -73060,3 +73060,76 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `mnmnsppt`, bookmark
   `plan/tools-release-checks/04-lost-staging`,
   [#6396](https://github.com/scode/farhelm/pull/6396/changes).
+
+## trailing-brick-pool-serve-catches-exception.md
+
+- Outcome: `fix code`
+- Assessment: The maintainer interrupts the tool that prepares Mac test machines for a release check. It can stop
+  without recording the failure, leaving a machine pair to sort out by hand. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. releasing/mac-vm-test/brick_pool.py:253 catches Exception, which misses an interrupt
+  or exit. Its siblings catch BaseException (control.py run_foreground and brick_transition.py). Bucket: `other`. The
+  bucket fits, maintainer tooling and rare.
+- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
+  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
+  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
+  that means `fix code`.
+- Completion criteria: Catch BaseException there, as the siblings do, and add one test. About 15 lines, tests included.
+- Execution: Fixed as decided. Change `nopxrvrr`, bookmark
+  `plan/tools-release-checks/05-pool-and-results`,
+  [#6401](https://github.com/scode/farhelm/pull/6401/changes).
+
+## trailing-dead-warmed-peer-boots-mac-guest.md
+
+- Outcome: `fix code`
+- Assessment: The maintainer starts a release test on a prepared pair whose Linux machine has died. The tool still boots
+  the Mac before it notices, wasting minutes before the pair has to be discarded. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. releasing/mac-vm-test/control.py start_pair checks each machine's
+  state inside the parallel boot, so the other machine is already starting. brick_pool.serve does not check whether its
+  child is still running, and use_reserve does not check that both are up. Bucket: `other`. The bucket fits, wasted time
+  only and rare.
+- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
+  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
+  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
+  that means `fix code`.
+- Completion criteria: Check the already-started machines before the parallel boot. Optionally have the pool notice a
+  dead child as well. About 20 lines, tests included.
+- Execution: Fixed as decided. Change `nopxrvrr`, bookmark
+  `plan/tools-release-checks/05-pool-and-results`,
+  [#6401](https://github.com/scode/farhelm/pull/6401/changes).
+
+## trailing-window-geometry-zoom-regression-downgraded.md
+
+- Outcome: `fix code`
+- Assessment: If a release broke the Mac window's zoom button, the release test could record that the check could not
+  run instead of that it failed. The maintainer might then overlook a real fault. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. releasing/mac-vm-test/window_geometry.py: the zoom loop stops when
+  the zoomed size equals the restored size, before the check that the window grew, and later toggles go unchecked. It is
+  downgraded only if the operator also marked the check blocked; otherwise it is still a failure. Bucket: `other`. The
+  bucket fits, very rare.
+- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
+  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
+  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
+  that means `fix code`.
+- Completion criteria: Treat no size change as a missed gesture only when the later toggles show zoom working, and
+  otherwise as a failure. Keep the existing missed-toggle test cases passing. About 25 lines, tests included.
+- Execution: Fixed as decided. Change `nopxrvrr`, bookmark
+  `plan/tools-release-checks/05-pool-and-results`,
+  [#6401](https://github.com/scode/farhelm/pull/6401/changes).
+
+## trailing-brick-transition-progress-undeleted-failed.md
+
+- Outcome: `fix code`
+- Assessment: The maintainer looks at a release test's progress after a machine pair failed but before it was deleted.
+  The table says the check has not run, instead of saying what blocked it. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. releasing/mac-vm-test/brick_transition.py about line 143 reports 'Not yet run' for
+  any pair whose phase is not deleted. test_deleted_pair_keeps_the_blocker covers only deleted pairs. The table corrects
+  itself once the pair is deleted; no release decision reads it. Bucket: `other`. The bucket fits, display only.
+- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
+  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
+  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
+  that means `fix code`.
+- Completion criteria: Show the recorded blocker for failed pairs too, and extend the existing test. About 30 lines,
+  tests included.
+- Execution: Fixed as decided. Change `nopxrvrr`, bookmark
+  `plan/tools-release-checks/05-pool-and-results`,
+  [#6401](https://github.com/scode/farhelm/pull/6401/changes).

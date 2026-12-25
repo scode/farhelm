@@ -705,9 +705,10 @@ omits `typeText` after observed partial delivery. Each turn receives its complet
 recipe-file browsing is not part of a test. Native readiness checks screenshots, clicks and exact text. The bonus
 `window-drag` checkpoint needs its own observed gesture effects. When a gesture has no effect in Farhelm, test it in
 Finder before assigning a product failure. Keep the unavailable window result and the native frame measurements if
-Finder also stays stationary. Status remains queryable while a turn runs; cleanup and another tester refuse an active
-attempt. If the controller disappears, reconcile the retained claim and guest process before cleanup; a stale claim is
-not permission to start a second tester.
+Finder also stays stationary, for a lost drag or a single missed double-click. In a complete measured trace, a window
+that doesn't zoom and return in at least three of the four double-clicks is a failure whatever Finder does. Status
+remains queryable while a turn runs; cleanup and another tester refuse an active attempt. If the controller disappears,
+reconcile the retained claim and guest process before cleanup; a stale claim is not permission to start a second tester.
 
 If that owner has disappeared, run `brick_test.py reconcile-tester "$test_run" <pass>`. A kernel-held owner lease
 refuses interference with a live coordinator. Reconciliation asks the exclusive guest executor to cancel and requires
@@ -957,10 +958,10 @@ many, then name the pair and checkpoint as each result comes in.
 
 Use **Passed**, **Failed**, **Intentional skip**, or **Not yet run** for the corresponding results. Give the reason for
 each intentional skip, including RC/dev discovery and checks outside a requested stop scope. Use **Could not run** for a
-blocked check and name the blocker. Leave its pending dependents **Not yet run**, and mark checks the coordinator
-recorded as skipped **Could not run**, with the reason it recorded as the blocker. Report each old session's P1 result
-once both `old-sessions` and its own check have settled. The table describes progress. The P0, P1, P2 and full verdicts
-still come from the retained evidence and the rules below.
+blocked check and name the blocker. Do the same for the checks it stopped, also while their pair is still up, and for
+checks the coordinator recorded as skipped, with the reason it recorded. Leave **Not yet run** for checks that can still
+run. Report each old session's P1 result once both `old-sessions` and its own check have settled. The table describes
+progress. The P0, P1, P2 and full verdicts still come from the retained evidence and the rules below.
 
 For Skydive, inspect the assignment's exported JSON, timeline and individual receipts before deletion. For native runs
 collect each named guest evidence directory with `control.py collect`. Inspect the exported tar and its members.

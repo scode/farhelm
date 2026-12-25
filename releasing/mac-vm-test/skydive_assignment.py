@@ -137,9 +137,11 @@ def window_steps():
         'F2 Drag empty sidebar top bar right and down. F3 Drag empty main top row left and up. Stay on screen, '
         'require movement with unchanged size. F4 Double-click empty sidebar bar to zoom. F5 Double-click '
         'again to restore. F6 Double-click empty main row to zoom. F7 Double-click again to restore. '
-        'If a required move or zoom has no effect, before marking it check delivery in guest '
-        'Finder before reporting failure (drag ordinary window title bar or double-click unselected folder '
-        'in icon view to navigate). Stop without marking. If Finder also fails report blocked.',
+        'If a required move has no effect, before marking it check delivery in guest Finder before reporting '
+        'failure (drag ordinary window title bar). Stop without marking. If Finder also fails report blocked. '
+        'If a double-click has no effect, never repeat it. Mark it anyway and go on, the measured frames decide. '
+        'After the last button check delivery in guest Finder (double-click unselected folder in icon view to '
+        'navigate). If Finder also fails report blocked.',
         'Require stationary frame throughout. Press and drag each control then release. F8 Agent tab. F9 Delete. '
         'F10 Click + for shell tab. Click and check selection of F11 agent, F12 shell, F13 agent. F14 Click delete '
         'and verify confirmation. F15 Cancel. F16 Close shell tab. F17 Drag settings gear. F18 Click gear, '

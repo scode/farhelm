@@ -140,7 +140,7 @@ def progress(run, report):
             row(priority, label, 'Could not run', blocked['detail'])
         elif not run.in_scope(priority):
             row(priority, label, 'Intentional skip', run.scope_label())
-        elif len(results) < len(keys) and entry['phase'] != 'deleted':
+        elif len(results) < len(keys) and entry['phase'] in ('pending', 'preparing'):
             row(priority, label, 'Not yet run')
         elif len(results) < len(keys):
             # The installer seeds P1 before P0 restarts. Losing that seed
@@ -150,8 +150,17 @@ def progress(run, report):
                 block = run.dead_end(entry['id'], missing)
             else:
                 block = run.order_block(entry['id'], missing, (priority,))
+            # A stopped pair can stay up for a long time while somebody
+            # investigates it. Name the blocker now, not once it's deleted.
+            # An unfinished guest action stops all later assignments too.
+            interrupted = run.interrupted_action(entry)
+            if not (block or interrupted or entry['phase'] in ('failed', 'deleted') or entry.get('preparation_error')
+                    or entry.get('automation_failure')):
+                row(priority, label, 'Not yet run')
+                return
             cause = block[1][1] if block and block[1] else entry.get('automation_failure', {}).get('check_id')
-            reason = 'preparation failed' if entry.get('preparation_error') else 'pair closed before check'
+            reason = ('preparation failed' if entry.get('preparation_error') else
+                      'a guest action was left unfinished' if interrupted else 'pair closed before check')
             row(priority, label, 'Could not run', f'not reached, stopped at {cause}' if cause else reason)
         else:
             row(priority, label, 'Could not run', 'missing or invalid evidence')
