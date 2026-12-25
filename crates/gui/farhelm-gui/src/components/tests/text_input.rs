@@ -1508,6 +1508,29 @@ fn composer(window: &mut Window, cx: &mut gpui::App) -> TextInputState {
     TextInputState::new_composer(1, window, cx)
 }
 
+/// Why this matters: an agent that closes gives up a paste by setting its message box's own text again, and a draft the
+/// user comes back to must be as they left it. Setting the text alone leaves one caret (R-F8PMQ).
+///
+/// Specified: a box with a caret and two selections, one made backwards, holds the same text and the same three,
+/// directions included, after `abandon_paste`.
+#[gpui::test]
+fn giving_up_a_paste_keeps_every_selection(cx: &mut TestAppContext) {
+    let (cx, state, _, _) = taking_field(cx, composer, THIS_PLATFORM);
+    select_block_below_an_empty_line(cx, &state);
+    cx.update(|window, cx| {
+        state.reverse_last_selection_for_test(cx);
+        let before = state.selections(cx);
+        assert_eq!(
+            before,
+            [(0..0, false), (1..3, false), (4..6, true)],
+            "the premise"
+        );
+        state.abandon_paste(window, cx);
+        assert_eq!(state.selections(cx), before);
+    });
+    assert_eq!(text_of(cx, &state), "\nab\ncd");
+}
+
 /// The same block in an agent's message box, where Ctrl+C cleared the draft instead of copying (R-DBDAA). Specified:
 /// Ctrl+C runs no interrupt, leaves the text and, where Kit binds it to Copy (not on a Mac), copies `ab` and `cd`.
 #[gpui::test]

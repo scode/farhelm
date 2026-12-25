@@ -497,6 +497,51 @@ impl PasteTarget {
         &self.selection
     }
 
+    /// Whether text for this paste would still land: the field is editable and focused, no input method is composing
+    /// in it, and nothing has edited it, moved its selection or superseded the paste since. An owner that is about to
+    /// close the field asks this first, to tell a paste the closing cuts off from one the user had already given up
+    /// (R-5W6NH).
+    pub(crate) fn holds(&self, window: &mut Window, cx: &mut App) -> bool {
+        let state = &self.state;
+        state.5.get() == self.revision
+            && !state.2.get()
+            && state.focus_handle(cx).is_focused(window)
+            && state.selected_range(cx) == self.selection
+            && !state.is_composing(window, cx)
+    }
+
+    /// Whether `other` is a copy of this target, taken for the same paste into the same field. The revision alone
+    /// tells: taking a target moves it, so no two pastes share one.
+    pub(crate) fn same_paste(&self, other: &PasteTarget) -> bool {
+        self.revision == other.revision
+    }
+
+    /// Whether the field this paste was made in holds focus.
+    #[cfg(test)]
+    pub(crate) fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        self.state.focus_handle(cx).is_focused(window)
+    }
+
+    /// Send the field a Paste as the user's key does, through the hook the last frame drew, with nothing drawn since.
+    #[cfg(test)]
+    pub(crate) fn press_paste_for_test(&self, window: &mut Window, cx: &mut App) {
+        self.state
+            .focus_handle(cx)
+            .dispatch_action(&input::Paste, window, cx);
+    }
+
+    /// Send the field Kit's own Paste past the owner's hook, whether or not the target holds, so that only Kit's
+    /// checks stand between the clipboard and the text.
+    #[cfg(test)]
+    pub(crate) fn paste_past_the_owner_for_test(&self, window: &mut Window, cx: &mut App) {
+        self.state.6.set(Some(self.state.5.get()));
+        self.press_paste_for_test(window, cx);
+        assert!(
+            self.state.6.take().is_none(),
+            "the premise: the Paste reached the field"
+        );
+    }
+
     /// Hand the paste back to Kit's own Paste, for text the owner leaves to the field, if the target still holds;
     /// answer whether Kit got it. Kit then pastes as it pastes anywhere (the module docs, "The composer"): one line per
     /// cursor when the counts match, line breaks as spaces in a single-line field, one edit that joins the undo history
@@ -522,12 +567,7 @@ impl PasteTarget {
     /// neither the interceptor nor Kit's handler, so the paste is then dropped and this answers `false`.
     pub(crate) fn paste_via_kit(&self, window: &mut Window, cx: &mut App) -> bool {
         let state = &self.state;
-        let holds = state.5.get() == self.revision
-            && !state.2.get()
-            && state.focus_handle(cx).is_focused(window)
-            && state.selected_range(cx) == self.selection
-            && !state.is_composing(window, cx);
-        if !holds {
+        if !self.holds(window, cx) {
             return false;
         }
         state.6.set(Some(self.revision));
@@ -723,13 +763,20 @@ impl TextInputState {
     /// Cut do: a block selected over several lines has one per line, and the active one, which
     /// [`Self::selected_range`] reports, can be the empty part of a line the block only crosses.
     pub(crate) fn selection_empty(&self, cx: &App) -> bool {
-        let selections = match &self.0 {
+        self.selections(cx)
+            .iter()
+            .all(|(range, _)| range.is_empty())
+    }
+
+    /// Every selection as a UTF-8 byte range of [`Self::text`] and whether it was made backwards, the active one first:
+    /// the shape Kit's `set_selections` takes back.
+    pub(crate) fn selections(&self, cx: &App) -> Vec<(std::ops::Range<usize>, bool)> {
+        match &self.0 {
             Field::Line(input) => input.read(cx).selections(),
             Field::Row(area) | Field::Area(area) | Field::Composer(area) => {
                 area.read(cx).selections()
             }
-        };
-        selections.iter().all(|(range, _)| range.is_empty())
+        }
     }
 
     /// The active selection as a UTF-8 byte range of [`Self::text`], empty at the caret. Read before an edit lands
@@ -755,6 +802,29 @@ impl TextInputState {
     /// hold back the session shortcuts and a direct agent's answer keys (R-VDCN9).
     pub(crate) fn is_composing(&self, window: &mut Window, cx: &mut App) -> bool {
         self.focus_handle(cx).is_focused(window) && self.holds_marked_text(window, cx)
+    }
+
+    /// Make sure that Kit lands no text it is still reading for this field, however long that read takes, for an owner
+    /// that closes the field. Read-only alone holds only until the field is editable again, and Kit's own target would
+    /// still fit then. Kit has no call that drops a waiting paste, so this sets the text the field already holds, which
+    /// moves the document revision Kit compares. Every cursor and selection stays; Undo starts afresh.
+    ///
+    /// A field that holds an input method's marked text is left alone, so that no text is set under the composition.
+    /// Marking that text has already moved the revision.
+    pub(crate) fn abandon_paste(&self, window: &mut Window, cx: &mut App) {
+        if self.holds_marked_text(window, cx) {
+            return;
+        }
+        let selections = self.selections(cx);
+        self.set_text(self.text(cx), window, cx);
+        match &self.0 {
+            Field::Line(input) => {
+                input.update(cx, |state, cx| state.set_selections(selections, cx))
+            }
+            Field::Row(area) | Field::Area(area) | Field::Composer(area) => {
+                area.update(cx, |state, cx| state.set_selections(selections, cx))
+            }
+        }
     }
 
     /// Whether the field holds marked text, focused or not: the half of [`Self::is_composing`] that Kit stores, until
@@ -940,6 +1010,18 @@ impl TextInputState {
         let ranges = ranges.iter().map(|range| (range.clone(), false)).collect();
         if let Field::Row(area) | Field::Area(area) | Field::Composer(area) = &self.0 {
             area.update(cx, |state, cx| state.set_selections(ranges, cx));
+        }
+    }
+
+    /// Turn the last selection of a multi-line field around, as if it had been made from its end.
+    #[cfg(test)]
+    pub(crate) fn reverse_last_selection_for_test(&self, cx: &mut App) {
+        let mut selections = self.selections(cx);
+        if let Some((_, reversed)) = selections.last_mut() {
+            *reversed = !*reversed;
+        }
+        if let Field::Row(area) | Field::Area(area) | Field::Composer(area) = &self.0 {
+            area.update(cx, |state, cx| state.set_selections(selections, cx));
         }
     }
 
