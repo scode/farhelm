@@ -69593,3 +69593,28 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   About 50 lines, tests included. The rule states the behavior.
 - Execution: Fixed as decided. Change `puwoqvvm`, bookmark `plan/approval-cards-tell-everything/03-refusal-in-view`,
   [#6300](https://github.com/scode/farhelm/pull/6300/changes).
+
+## agent-delete-card-omits-checkout-trash.md
+
+- Outcome: `fix spec+code`
+- Assessment: An agent asks to delete a session whose project folder Farhelm manages. The approval card speaks of the
+  session and its saved history, but not that the folder moves to the trash when this is its last session. The app's own
+  delete question does say so. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The card's
+  Delete facts are title, id, host and scope (crates/gui/farhelm-gui/src/approvals/model.rs:588-594); notes()
+  (:1202-1226) adds nothing for Delete, and the heading is "Delete a session and its saved history" (:254). The wire
+  type has no checkout field (crates/farhelm-proto/src/approvals.rs:82-90), although the helm has a fresh session record
+  in hand when it builds the card (crates/farhelm-helm/src/agent_requests.rs, about 3058-3100). The app's own question
+  warns with "The managed checkout stays while another session uses it. When its last session is deleted, its folder
+  moves to the trash; no files are deleted." (session_list/delete.rs:209). Bucket: `high`. Possibly highest, if an
+  unmentioned consequence on an approval counts as exceeding consent. The folder goes to the trash and no files are
+  deleted, so high is defensible.
+- Decision: One question settled 13 findings: "Should a question or approval always show everything you are agreeing
+  to?" The maintainer chose "Fix all" on 2026-12-24: Every question and card shows the whole action and what it leads
+  to, or says what it can't show. Where Farhelm no longer knows what was reported, it withdraws the request and says so.
+  For this finding that means `fix spec+code`. Rules to change: R-WEFWM.
+- Completion criteria: Send whether the session uses a managed checkout and show the app's existing sentence on the
+  card, with a wording for when an older helm does not say. About 100 lines, tests included. The rule states the
+  behavior.
+- Execution: Fixed as decided. Change `vvprwykq`, bookmark
+  `plan/approval-cards-tell-everything/04-delete-names-checkout`,
+  [#6306](https://github.com/scode/farhelm/pull/6306/changes).

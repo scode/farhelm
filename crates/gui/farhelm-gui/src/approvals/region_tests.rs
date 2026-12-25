@@ -611,6 +611,7 @@ fn every_kind() -> Vec<PendingApproval> {
         ApprovalAction::Delete {
             target: session("target"),
             guard: DeleteGuard::Unconditional,
+            managed_checkout: Some(true),
         },
         ApprovalAction::Restart {
             target: session("target"),

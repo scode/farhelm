@@ -301,6 +301,13 @@ pub enum ApprovalAction {
     Delete {
         target: ApprovalSession,
         guard: crate::DeleteGuard,
+        /// Whether the session uses a managed checkout, from the snapshot the
+        /// guard describes. The card then says what happens to the checkout
+        /// (R-WEFWM). Older helms omit it, and `None` is said on the card
+        /// rather than read as "no checkout". It informs the user only:
+        /// deletion is not held to it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        managed_checkout: Option<bool>,
     },
     /// `farhelm agent restart`: resumes the target's own conversation with its
     /// stored launch.
@@ -520,6 +527,41 @@ mod tests {
         .unwrap();
         assert!(matches!(future, super::ApprovalAction::Stop { target }
             if target.launch_kind == Some(ApprovalLaunchKind::Unknown)));
+    }
+
+    /// A Delete from a helm that predates the checkout field still decodes,
+    /// and reads as "not said" rather than as "no checkout": the card has to
+    /// tell the two apart (R-WEFWM). Both answers survive the round trip, and
+    /// an absent one is not written.
+    #[test]
+    fn a_deletes_managed_checkout_is_optional() {
+        use super::ApprovalAction;
+        use serde_json::json;
+
+        let mut wire = json!({
+            "kind": "delete",
+            "target": { "id": "target", "title": null, "host_name": null },
+            "guard": "nothing_alive",
+        });
+        let older: ApprovalAction = serde_json::from_value(wire.clone()).unwrap();
+        assert!(matches!(
+            older,
+            ApprovalAction::Delete {
+                managed_checkout: None,
+                ..
+            }
+        ));
+        assert_eq!(serde_json::to_value(older).unwrap(), wire);
+
+        for said in [true, false] {
+            wire["managed_checkout"] = json!(said);
+            let action: ApprovalAction = serde_json::from_value(wire.clone()).unwrap();
+            assert!(
+                matches!(action, ApprovalAction::Delete { managed_checkout, .. }
+                    if managed_checkout == Some(said))
+            );
+            assert_eq!(serde_json::to_value(action).unwrap(), wire);
+        }
     }
 
     /// Categorize the stored launch without guessing from a command line.

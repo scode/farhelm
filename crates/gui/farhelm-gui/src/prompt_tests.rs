@@ -29,6 +29,7 @@ use crate::host_text::tests::{SPOOFING_CORPUS, painted_words, paints_isolated};
 use crate::host_text::{HostSentence, HostText, Line};
 use crate::layers::{self, Anchor, Dialog, LayerId, Subject};
 use crate::prompt::{self, Answer, Presentation, Question};
+use crate::session_list::delete::MANAGED_CHECKOUT;
 use crate::test_support::{
     Thing, advance, any_open, bounds, button, center, check, click, click_again, focused,
     focused_id, frame, handle, is_open, keys, label, nudge_held_pointer, open, question, redraw,
@@ -1337,10 +1338,6 @@ fn delete_question(title: &str) -> Question<String> {
         .line(MANAGED_CHECKOUT)
         .keeps_focus_on_empty_click()
 }
-
-/// `session_list::delete::MANAGED_CHECKOUT`'s words, which that module keeps to itself.
-const MANAGED_CHECKOUT: &str = "The managed checkout stays while another session uses it. When its last session is \
-                                deleted, its folder moves to the trash; no files are deleted.";
 
 /// The text painted in `nodes` whose words (isolates aside) hold `words`, which must be there.
 fn painted_text(nodes: &[gpui::DriverNode], words: &str) -> gpui::DriverText {

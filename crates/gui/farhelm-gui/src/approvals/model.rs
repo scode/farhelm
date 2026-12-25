@@ -29,6 +29,7 @@ use crate::environment_ui::{AgentLaunchPlace, CreationSummary, ProviderUi};
 use crate::host_text::HostText;
 use crate::permission::words;
 use crate::permission::{self, Shield};
+use crate::session_list;
 
 // ---- The waiting list -----------------------------------------------------------------------------------------------
 
@@ -616,12 +617,24 @@ pub fn facts(action: &ApprovalAction) -> Vec<Fact> {
             ));
             facts.push(boxed("prompt", prompt));
         }
-        ApprovalAction::Delete { target, guard } => {
+        ApprovalAction::Delete {
+            target,
+            guard,
+            managed_checkout,
+        } => {
             session_facts(Role::Target, target, &mut facts);
             facts.push(Fact::Words(
                 "what deletion stops",
                 deletion_scope(*guard, target.launch_kind),
             ));
+            // The app's own Delete question says this in the same words (R-WEFWM). A fact rather than a note, because
+            // the notes don't reach a screen reader yet (R-R42A3) and this is part of what the user agrees to.
+            let checkout = match managed_checkout {
+                Some(true) => Some(session_list::delete::MANAGED_CHECKOUT),
+                Some(false) => None,
+                None => Some("this helm doesn't say whether the session uses one"),
+            };
+            facts.extend(checkout.map(|words| Fact::Words("managed checkout", words)));
         }
         ApprovalAction::Restart {
             target,

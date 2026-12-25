@@ -210,9 +210,11 @@ pub(crate) fn question(row: &SessionRow, frozen: Frozen) -> Question<Frozen> {
     }
 }
 
-/// What a Delete question says about a session in a managed checkout, the row's and the bulk question's alike
-/// (`super::bulk`).
-pub(super) const MANAGED_CHECKOUT: &str = "The managed checkout stays while another session uses it. When its last \
+/// What a Delete question says about a session in a managed checkout: the row's question, the bulk question
+/// (`super::bulk`) and the approval card for an agent's Delete (`approvals::model`) alike. It names both what
+/// happens while other sessions use the checkout and what happens with its last one, so it stays true however many
+/// sessions come and go while a question waits.
+pub(crate) const MANAGED_CHECKOUT: &str = "The managed checkout stays while another session uses it. When its last \
                                            session is deleted, its folder moves to the trash; no files are deleted.";
 
 // ---- Starting a Delete -----------------------------------------------------------------------------------------------
