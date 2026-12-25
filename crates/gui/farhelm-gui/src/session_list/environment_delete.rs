@@ -178,7 +178,8 @@ impl Asked {
 
     /// The lane's consequence in the provider's words: the session lane's both outcomes, or the whole lane's warning.
     /// It is the question's first line, a line of its own, and the bulk question's row for this session says this alone,
-    /// as the old bulk row did, with no resource name.
+    /// as the old bulk row did, with no resource name. Only the first of the sessions that share one whole-environment
+    /// Delete says it there; the others say that they go with it (`super::bulk`'s `consequences`).
     pub(super) fn lane_consequence(&self) -> &'static str {
         match self.lane {
             Lane::Session => self.ui.session_delete_consequence(),

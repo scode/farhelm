@@ -321,6 +321,7 @@ caveats. List skips separately with reasons and retained marks.
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::one_question_includes_quiet_hosts_and_skips,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_bulk_delete_question_lists_each_target_and_cancel_keeps_the_marks,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::an_unconnected_environments_marked_sessions_share_one_whole_delete,
 test:crates/gui/farhelm-gui/src/session_list/restart.rs::a_bulk_restart_row_says_whether_it_stops_the_agent,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::one_question_covers_a_press_that_would_close_tabs,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::with_confirmations_skipped_each_request_carries_the_drawn_rows_consent

@@ -2487,17 +2487,17 @@ fn a_connected_environments_marked_sessions_each_get_their_own_delete(cx: &mut T
 /// The old `sandbox_delete_question_coalesces_resources_without_shrinking_stop_consent` and `DialogCopy` tests: the helm
 /// cannot ask a suspended sandbox's Farhelm, so its marked sessions can only go with the whole sandbox, and the first
 /// whole Delete destroys the rest; a second request would only fail. The destructive scope must be in the question's
-/// title and answer, not only in a row. Specified, a and b running on a suspended sandbox: Delete asks "Delete marked
-/// sessions and whole environments?", answered "Delete sessions and environments", helped by "Delete each listed
-/// session, and each environment marked as deleted whole with everything in it", with a's row alone, stating the
-/// sandbox's whole-environment warning. Focus starts on Cancel because even unmarked sessions would be destroyed.
-/// Confirming sends a's `?delete_sandbox=true` and holds nothing for b. Once it is answered, nothing more is sent,
-/// b's row has no line, and both marks are gone.
+/// title and answer, not only in a row. Specified, a running and b ended on a suspended sandbox: Delete asks "Delete
+/// marked sessions and whole environments?", answered "Delete sessions and environments", and the answer's help says
+/// that sandboxes marked for full deletion go with everything inside them. Both have a row, so that the answer covers
+/// no session the question left out: a's states the sandbox's whole-environment warning, and b's its own name and
+/// status and that it goes with the sandbox. Focus starts on Cancel because even unmarked sessions would be destroyed.
+/// Confirming sends a's `?delete_sandbox=true` and holds nothing for b. Once it is answered, nothing more is sent, b's
+/// row has no line, and both marks are gone.
 #[gpui::test]
 fn an_unconnected_environments_marked_sessions_share_one_whole_delete(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Sandbox, suspended_at(0));
-    let (mut fake, cx) =
-        open_environment(cx, &[(session("a"), 0), (session("b"), 0)], false, &host);
+    let (mut fake, cx) = open_environment(cx, &[(session("a"), 0), (ended("b"), 0)], false, &host);
     toggle(cx, &["session-row-a", "session-row-b"]);
     test_support::click(cx, DELETE_ID);
     test_support::settle(cx);
@@ -2517,10 +2517,27 @@ fn an_unconnected_environments_marked_sessions_share_one_whole_delete(cx: &mut T
              everything inside them"
         )
     );
-    assert_eq!(question_rows(cx), ["a"], "one row for the one Delete");
+    assert_eq!(
+        question_rows(cx),
+        ["a", "b"],
+        "a row for each session that goes"
+    );
     assert_eq!(
         label_of(cx, "bulk-target-consequence-a").as_deref(),
         Some(sandbox().whole_delete_warning())
+    );
+    assert_eq!(
+        label_of(cx, "bulk-target-consequence-b").as_deref(),
+        Some(
+            "This session will be permanently deleted along with the entire sandbox and everything in it."
+        )
+    );
+    assert_eq!(status_words(cx, "a"), ["Running"]);
+    assert_eq!(status_words(cx, "b"), ["Exited (code 0)"]);
+    assert_eq!(
+        label_of(cx, "bulk-target-title-b").as_deref(),
+        Some("b"),
+        "b's row names it"
     );
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
 
