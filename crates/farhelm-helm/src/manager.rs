@@ -620,7 +620,8 @@ pub enum HostState {
     },
     /// The provider reports a stopped resource, distinct from suspended live
     /// processes. Where provider policy allows one automatic start, it runs
-    /// at once. Unanswered reads never re-arm a failed attempt.
+    /// at once, or at a later status check while another operation holds the
+    /// host. Unanswered reads never re-arm a failed attempt.
     Stopped { start_failed: Option<String> },
     /// The provider reports suspended processes or a failed resume. Nothing
     /// is dialed: a paused container blocks exec, and a suspended Tensorlake
@@ -4234,6 +4235,8 @@ struct HostActor {
 /// An actor episode owns at most one automatic attempt, never a timed retry loop.
 /// Dropping a JoinHandle detaches the lifecycle task so its hold still settles.
 /// Only Connected/Suspended prove the resource ran again and re-arm a start.
+/// A start refused as busy never reached the provider, so it was not the
+/// attempt: the next ordinary status check makes it.
 #[derive(Default)]
 struct StoppedEpisode {
     attempted: bool,
@@ -5444,6 +5447,16 @@ impl HostActor {
                                 }
                             } => {
                                 stopped.start = None;
+                                // Another operation holds the host, usually one
+                                // that ends soon, and nothing was started. No
+                                // failure is shown, and the state published
+                                // above still holds.
+                                if let Ok(Err(error)) = &result
+                                    && error.is::<crate::environment::lifecycle::HostBusy>()
+                                {
+                                    stopped.attempted = false;
+                                    continue;
+                                }
                                 stopped.diagnostic = match &result {
                                     Ok(Err(error)) => error.downcast_ref::<CommandFailure>().cloned().map(CommandFailure::into_view),
                                     _ => None,
@@ -18116,6 +18129,70 @@ mod tests {
             })
             .await
             .unwrap();
+    }
+
+    /// A container can stop while something else is at work on its host, an
+    /// update for one. If the refusal counted as the one automatic start, the
+    /// container would stay stopped until the user pressed Resume, although the
+    /// other work was over moments later.
+    ///
+    /// Specified: while another operation holds the host, checks that find it
+    /// Stopped start nothing and show no failure. Once the operation ends, a
+    /// status check makes exactly one start, and that start's real failure is
+    /// shown and not repeated.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn a_busy_host_does_not_use_up_the_automatic_start() {
+        // Suspended first, so the lock is held before Stopped is ever seen.
+        let source = ScriptedEnvironments::new(Ok(EnvironmentStatus::Suspended {
+            resume_failed: None,
+        }));
+        let (fixture, _place, host) = stopped_container_fixture(source.clone(), true).await;
+        let manager = &fixture.manager;
+        manager
+            .wait_for_state(host, |state| matches!(state, HostState::Suspended { .. }))
+            .await
+            .unwrap();
+        let other_operation = manager.try_host_provision_lock(host).expect("nothing runs");
+        source.answer(Ok(EnvironmentStatus::Stopped));
+        manager.retry_now(host).await.unwrap();
+        manager
+            .wait_for_state(host, |state| matches!(state, HostState::Stopped { .. }))
+            .await
+            .unwrap();
+        // Each check starts only after the refusal of the one before it was
+        // handled, so this covers more than one refused start.
+        let observations = source.checks().len();
+        source.wait_for_checks(observations + 2).await;
+        assert_eq!(*source.starts.borrow(), 0, "the host is still busy");
+        assert_eq!(
+            manager.state(host),
+            Some(HostState::Stopped { start_failed: None }),
+            "a refusal that started nothing is no failed start"
+        );
+
+        drop(other_operation);
+        let state = manager
+            .wait_for_state(host, |state| {
+                matches!(
+                    state,
+                    HostState::Stopped {
+                        start_failed: Some(_)
+                    }
+                )
+            })
+            .await
+            .unwrap();
+        assert!(
+            matches!(&state, HostState::Stopped { start_failed: Some(reason) } if reason.contains("scripted automatic start failed")),
+            "{state:?}"
+        );
+        let observations = source.checks().len();
+        source.wait_for_checks(observations + 2).await;
+        assert_eq!(
+            *source.starts.borrow(),
+            1,
+            "one start once the host is free, and none after it failed"
+        );
     }
 
     /// A provider answer cannot resolve who owns the supervisor. Retry

@@ -721,6 +721,10 @@ retired: R-CVE73
   connection, and no reason for the wait was on record. Keeping the wait and recording a reason was the alternative not
   taken. The maintainer approved the wording the same day; source: triage outcome
   `stopped-container-waits-for-host-farhelm.md`, "Fix all, and let a container host's address change".
+- 2026-12-24 (R-3B3G0): the maintainer decided that an automatic start refused because the container's host was busy is
+  not the one attempt, so the next status check tries again. Before, the refusal used it up. The maintainer approved the
+  wording the same day; source: triage outcome `container-auto-start-spent-on-busy-host.md`, "Fix all, and let a
+  container host's address change".
 
 ## Cleanup on quit
 
