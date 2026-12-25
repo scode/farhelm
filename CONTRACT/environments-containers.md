@@ -134,7 +134,8 @@ credentials in the environments-credentials part.
   selected Stop cleanly before pausing the whole container.
 - R-H5CYA: Container Suspend and Resume affect any leftover sessions in the container too.
 - R-3B3G0: When a container host's Podman reports a container Stopped (reboot, external stop, OOM kill), the helm
-  attempts one automatic start, whether or not Farhelm is connected on that host.
+  attempts one automatic start, whether or not Farhelm is connected on that host. A start refused because the host is
+  busy does not count.
 - R-0H0EZ: Stopped is a container state of its own and is never labelled Suspended.
 - R-ESEV3: A launch on a stopped container starts it and says **Starting**; failures speak of starting, never resuming,
   and restore the draft with **Starting the host failed:**.
@@ -627,11 +628,13 @@ enforced_by: review
 
 A container host reboot stops the container while retaining its files. When a container host's Podman reports a
 container Stopped, the helm attempts one automatic start, whether or not Farhelm is connected on that host. This also
-covers an external `podman stop` or an out-of-memory kill.
+covers an external `podman stop` or an out-of-memory kill. A start refused because another operation holds the host is
+not that attempt; the next status check tries again.
 
 enforced_by:
 test:crates/farhelm-helm/src/manager.rs::stopped_autostart_is_owned_once_and_retains_failure_across_unanswered_reads,
-test:crates/farhelm-helm/src/manager.rs::stopped_container_starts_while_its_place_supervisor_is_disconnected
+test:crates/farhelm-helm/src/manager.rs::stopped_container_starts_while_its_place_supervisor_is_disconnected,
+test:crates/farhelm-helm/src/manager.rs::a_busy_host_does_not_use_up_the_automatic_start
 
 ### R-0H0EZ: Stopped is not Suspended
 

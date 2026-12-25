@@ -3367,10 +3367,6 @@ consequences.
   `the_status_pair_is_coherent_across_a_transition` (`manager.rs:16720`) runs on a paused single-threaded clock, so the
   split read or publish it names (`R-VDBMV`) can never be sampled.
 
-- [`container-auto-start-spent-on-busy-host.md`](container-auto-start-spent-on-busy-host.md) — The Stopped arm
-  (`manager.rs:5412`) marks the automatic start as attempted before `lifecycle.rs:29` can refuse it as `HostBusy`, so a
-  container that stops during an update is never started (`R-3B3G0`).
-
 - [`no-further-dial-tests-look-too-early.md`](no-further-dial-tests-look-too-early.md) — Test gap: seven dial-count
   checks (such as `manager.rs:12441`) yield once after advancing the clock, and one automatic-start check looks at once,
   before a store read on another thread lets a wrong attempt show.

@@ -198,7 +198,8 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
   lock and local checks on both sides of that read. Recheck before withdrawing the connection. Failures back off and
   never trigger Resume. See detail for timeout changes, resets and shutdown.
 - R-JXX48: From Stopped, ProviderKind::on_stopped permits one automatic start for Podman, whose Stopped answer shows
-  that the container host can be used, and requires manual Resume for Tensorlake. A failed start shows its reason and
+  that the container host can be used, and requires manual Resume for Tensorlake. A start refused because another
+  operation holds the host is not the attempt; the next status check tries again. A failed start shows its reason and
   offers Resume, with no timed retry. Suspended environments never auto-resume.
 
 **Environment Delete and the seal**
@@ -830,13 +831,15 @@ test:crates/farhelm-helm/src/environment/auto_suspend.rs::a_provider_refusal_rea
 ### R-JXX48: One automatic start
 
 The actor follows the provider's exhaustive policy. Podman's `AutoStartOnce` allows one attempt (R-3B3G0). A failure
-shows the reason and offers Resume (R-27AG8). Repeated observations do not retry the start. Tensorlake's `ManualResume`
+shows the reason and offers Resume (R-27AG8). Repeated observations do not retry a start that failed. A busy refusal
+(R-A4G88) started nothing, so it records no failure and the next status check tries again. Tensorlake's `ManualResume`
 never starts a stopped machine automatically.
 
 A Suspended environment never resumes automatically, whatever its provider.
 
 enforced_by:
 test:crates/farhelm-helm/src/manager.rs::stopped_container_starts_while_its_place_supervisor_is_disconnected,
+test:crates/farhelm-helm/src/manager.rs::a_busy_host_does_not_use_up_the_automatic_start,
 test:crates/farhelm-helm/src/manager.rs::stopped_sandbox_needs_manual_resume
 
 ### R-25VX6: Who reaches environment session Delete

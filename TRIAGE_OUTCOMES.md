@@ -11263,27 +11263,6 @@
   probabilistic. No code change.
 - Execution: planned in `plans/queue/tests-helm-connections.md`
 
-## container-auto-start-spent-on-busy-host.md
-
-- Outcome: `fix code`
-- Assessment: Farhelm normally restarts a stopped container by itself. If another action on that host is running at that
-  moment, it gives up after one refusal and shows a 'busy' message until you press Resume, even though the other action
-  soon ends. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  crates/farhelm-helm/src/manager.rs (about :5409-5445) marks the one automatic attempt as used before
-  change_with_manager, which returns HostBusy at once (environment/lifecycle.rs:29-38, :70-85). The mark is cleared only
-  on Connected (about :5100) or Suspended (about :5344). HostBusy's own description says it is the refusal a client may
-  answer by waiting. Resume works. Not verified: How often another action overlaps the stop. Bucket: `other`. Fits
-  `other`.
-- Decision: One question settled 26 findings: "Should adding, updating, removing and resuming a host work from the
-  host's real state, and never leave you stuck?" The maintainer chose "Fix all, and let a container host's address
-  change" on 2026-12-24: Includes a clearly worded “Forget this host” for a machine that is gone, which also drops
-  Farhelm's record of the containers and images there. If the machine only got a new address, you can enter it, and
-  Farhelm accepts it once it has confirmed the same machine and account. Nobody has worked out the size of that last
-  part. For this finding that means `fix code`.
-- Completion criteria: On a busy refusal, clear the used mark so that the next check tries again. About 55 lines, tests
-  included.
-- Execution: planned in `plans/queue/containers-leave-nothing-behind.md`
-
 ## no-further-dial-tests-look-too-early.md
 
 - Outcome: `fix code`
