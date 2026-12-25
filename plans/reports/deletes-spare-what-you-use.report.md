@@ -127,3 +127,141 @@ for them changed:
   exception last, which differs from the plan's word order ("… will be permanently deleted, except any snapshot that a
   recipe uses as its base"). The refusal keeps "belongs to Farhelm", which the reviewer wanted to drop, because the plan
   asks for it.
+
+### Landing
+
+#### What else landed
+
+This plan landed last in its round, after `chat-answers-match-the-screen` (#6168 to #6173) and
+`failed-restart-keeps-conversation` (#6140, #6154 and #6163), which are both about Farhelm's chat view. Neither meets
+this plan's work.
+
+Main had gained more since this plan was built. One change met this plan: `warnings-name-the-loss` (#6144, #6145, #6146
+and #6148), which the report announces, landed first and reworded the question for deleting a session in a sandbox. I
+kept both changes. For a session in a Tensorlake sandbox, the question now reads: "Delete this session and its checkout?
+The checkout is deleted permanently (not moved to Trash) unless another session uses it. Running processes will stop and
+terminal tabs will close. If this is the last session in the sandbox, the entire sandbox, its files, and its snapshots
+will be permanently deleted, except any snapshot that a recipe uses as its base." The rule for that question (R-CGF1W)
+says the same.
+
+The other changes on main don't affect this plan: chats that draw only the rows near the view (#6118, #6119, #6130 and
+#6134), pasted text without hidden control characters (#6141), a refused settings flag (#6142), hidden proxy passwords
+(#6143), approvals that show hidden text (#6150 to #6153), a warning when a Linux host may end your sessions at logout
+(#6138 and #6155), and removed credentials that stay removed (#6136, #6137, #6149, #6158 and #6159). The rest were
+records of decisions, plans and review findings (#6161, #6162, #6167 and #6174).
+
+#### The landing's review
+
+Four reviewers shared the written rules between them, checked this plan against them, and read its code and tests for
+bugs. They worked by reading. They found nothing that needs a decision from you, and one thing to fix: the reference
+pictures of the merged question were out of date. I rendered them again (#6166). The whole question fits in both.
+
+The merged question got a wording review of its own (Gemini 4 Neon at high effort). It had no objection to the question.
+It asked for a small change to two error messages, which say that no snapshot was deleted because Farhelm couldn't check
+the recipes: the cause now stands in parentheses instead of after a colon, because each message already follows another
+colon. I took both (#6166).
+
+I also fixed a weakness in the test setup that the tests at landing ran into. One test about ready checkouts failed,
+although the code did what it should. Some tests of launches start copies of the test program that never give back their
+place for a test log. There are 128 places, and once they were all taken, a test that reads its own log could only fail.
+Those copies no longer take a place (#6165). Only tests changed.
+
+Three more reviewers then read all of the landing's fixes and found no broken rule. One of them noticed that one of the
+two error messages could end with two periods, when a sandbox can't be removed after a failed launch. I fixed that too,
+along with my own comment on the test setup, which said slightly too much. I checked these last two edits myself.
+
+#### What changed in the report
+
+- "Another plan changes the same question" is settled, as described above.
+- The report's test results and its two reference pictures are from before the rebase. The results below are from after
+  it.
+- The report says that permanently deleting a trashed checkout still takes along the checkouts inside it. That is so
+  unless a session still uses one of them: then Farhelm refuses to delete the trashed one.
+
+#### Leftovers
+
+From the landing's reviewers. I left all of these alone:
+
+- **One unreadable recipe holds up the delete even of a sandbox that has no snapshots.** The report describes the
+  general case. Two reviewers noted that it is wider than it needs to be. The sandbox is terminated, but its host stays
+  listed until Farhelm can read the recipe and you delete it again. I left it because the plan and the written rule ask
+  for exactly this, and it takes a recipe written by a newer version of Farhelm.
+- **Most of the questions say "a recipe", although only this helm's recipes count.** The report explains why just one of
+  them says "a recipe on this helm". I left it because the plan chose the text.
+- **A snapshot that you took yourself of one of Farhelm's own build sandboxes is still deleted with that sandbox,** even
+  if a recipe uses it. That was so before, and the plan left out building recipes.
+- **Nobody knows whether a Tensorlake image can depend on a snapshot.** If one can, a recipe based on that image could
+  still lose it. That was so before, and it can only be answered at Tensorlake.
+- **A new checkout that was interrupted before the update, inside a trashed one, is finished after the update without
+  the new refusal.** The rule says that the refusal covers new checkouts only. No test covers the check that stops it
+  while the trashed checkout is being deleted. I left that because none did before, this plan doesn't change that check,
+  and the case ends with the update.
+
+The docs pages that the report names are still out of date, for the reason given there.
+
+From the three reviewers of the landing's fixes: **one more test starts a copy of the test program that keeps its place
+for a test log.** It did so before this plan. It takes one of the 128 places in each run, which does no harm by itself,
+so I left it for a later cleanup.
+
+#### Checks
+
+Checks run now, on the three plans of this round together. What lands is the content of commit 74b3acc8. Merging gives
+the commits new ids on main, which has meanwhile gained planning documents, review findings and triage decisions. The
+tests ran on three commits. Commit bdc51389 has all three plans without the landing's fixes. Commit 48c4bdc9 adds them:
+two error messages, two reference pictures, the setup of some tests and two drafts for the release notes. Commit
+74b3acc8 only takes a period out of an error message, and out of the test that expects it, and corrects a comment.
+
+On the test worker (Linux on arm64):
+
+- The unit tests of the helm, the supervisor, the `farhelm` command and the code they share,
+  `cargo nextest run --locked -p farhelm-proto -p farhelm-common -p farhelm-helm -p farhelm-supervisor -p farhelm --lib --bins`,
+  twice:
+  - on commit bdc51389, 5365 passed and one failed (run 657b7a8d-91e0-40ec-a18d-8b5b7f2e3232). The failure is the one
+    about ready checkouts and test logs that the landing fixed in `deletes-spare-what-you-use`;
+  - on commit 48c4bdc9, all 5366 passed, and the 15 others are ignored by design (run
+    28ed6910-f7f4-49b3-ae43-7551d47e37b0).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` on commits bdc51389 and 48c4bdc9, and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` on commit bdc51389; all passed.
+- On commit 74b3acc8, the unit tests around its last changes,
+  `cargo nextest run --locked -p farhelm-helm -p farhelm-supervisor --lib -E 'test(/^(tensorlake|launch|spare_checkouts)::/)'`;
+  298 passed (run c7c4e64a-4302-45ec-bd4f-0f53183f3d03).
+  `cargo clippy --locked -p farhelm-helm -p farhelm-supervisor --all-targets -- -D warnings` passed too.
+- These ran on commit bdc51389. They still count, because the landing's fixes don't touch what they cover:
+  - the unit tests of the desktop app and of the terminal's data model,
+    `cargo nextest run --locked -p farhelm-gui -p farhelm-grid-model --lib`; 5391 passed, and the 19 others are ignored
+    by design (run 2688a7c4-cf4f-4ddf-86b3-769998d62662);
+  - the tests of the app's package, `cargo nextest run --locked -p farhelm-desktop`; 189 passed (run
+    eff738ea-6554-49d0-ae89-212cdc602574);
+  - 253 end-to-end tests of listings, agents' requests, new sessions, restarts, chat sessions, starting and stopping,
+    duplicate hosts and checkouts,
+    `cargo nextest run --locked -p farhelm --test e2e -E 'test(/^(agent_listing_real_stack|agent_relay|host_creates|host_restarts|host_relaunches|restart_with_resume|restart_under_concurrency|direct_agents|direct_viewer|session_lifecycle|structured_launches|merged_hosts|github_checkouts)::/)'`;
+    all passed. One of them skipped the part that needs zsh (run 31fa1b36-22d3-40d4-a3ea-e832f4f4f259).
+
+I also started one more run of the supervisor's tests on commit bdc51389 and stopped it, because the run on 48c4bdc9
+replaced it.
+
+On the development machine:
+
+- The app's reference pictures, `python3 scripts/check-gui-goldens.py --update`, on commit bdc51389. Only the question
+  for deleting a session in a sandbox had changed, in light and dark (run d4002957-633c-470a-9322-a4c35fbb9d68). I
+  looked at both and published them.
+- These passed on commit 74b3acc8, except the check of the desktop app's own lint rules (`check-gui-lints.py`), which
+  ran on 48c4bdc9: `cargo fmt --all --check`, `python3 -B scripts/spec-for check`,
+  `python3 -B scripts/check-gui-lints.py`, `python3 scripts/check-agents-md.py`,
+  `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/test-gui-agent.py` and `python -B scripts/check-test-sleeps.py` with the isolated interpreter.
+- `dprint check` (Markdown formatting) passed on the Markdown files that the plans change, except the archive of triage
+  decisions, which fails on main too.
+
+Skipped:
+
+- Real Antigravity and Tensorlake accounts, because they cost money. The tests use stand-ins for both. For the chat
+  sessions a real agent also can't be made to fail at a chosen moment.
+- The real app, driven from outside. Unit tests cover the changed keys and clicks, and reference pictures the changed
+  question.
+- The three tests that install or uninstall a real Farhelm. They skipped themselves in both runs of the unit tests and
+  count as passed there, because the built program wasn't where they look for it. The plans don't change installing or
+  uninstalling.
+- The rest of the end-to-end tests. The plans don't change what they cover.
+- Anything on a Mac, because none was available.
+- On-demand CI. Landing does not require it.
