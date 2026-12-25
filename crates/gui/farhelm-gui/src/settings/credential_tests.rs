@@ -1180,9 +1180,10 @@ fn delete_is_unavailable_while_a_recipe_uses_the_credential(cx: &mut TestAppCont
     // Tab to Cancel scrolls the editor's foot, where the use and the reason show, into view.
     reach(cx, "credential-cancel");
     assert!(painted(cx).contains("Used by recipes: inference."));
-    assert!(
-        painted(cx)
-            .contains("Delete is unavailable while a recipe or SSH host uses this credential.")
+    assert_eq!(
+        crate::test_support::label(cx, "credential-delete-unavailable").as_deref(),
+        Some("Delete is unavailable while a recipe or SSH host uses this credential."),
+        "the reason is there for a screen reader too"
     );
     assert_eq!(available(cx, "credential-delete"), Some(false));
     press(cx, "credential-back");

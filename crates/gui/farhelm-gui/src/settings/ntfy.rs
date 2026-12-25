@@ -1292,11 +1292,11 @@ impl Render for NtfyAlerts {
             && form.typed_token().is_empty()
             && !form.clear)
             .then(|| {
-                choices::help(
+                card::help(
+                    "ntfy-token-origin-hint",
                     "Changing the server clears the saved token when you save",
                     cx,
                 )
-                .id("ntfy-token-origin-hint")
                 .debug_selector(|| "ntfy-token-origin-hint".to_owned())
             });
 

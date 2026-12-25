@@ -1308,10 +1308,6 @@ consequences.
   `session_pane_unready` waits for an enabled Resume by reading a `disabled` field nothing ever sets, so an early frame
   passes (`goldens/session_pane.rs:308`).
 
-- [`settings-token-clear-warning-silent.md`](settings-token-clear-warning-silent.md) — Two Settings lines are bare text
-  for screen readers: that changing the alert server clears the saved token, and why a credential's Delete is
-  unavailable (`settings/ntfy.rs:1293`, `credentials/editor.rs:543`; `R-R6TZG`).
-
 - [`launcher-failure-text-not-keyboard-scrollable.md`](launcher-failure-text-not-keyboard-scrollable.md) — A long launch
   failure in New session shows its first lines in a small scrolling area that the keyboard cannot reach
   (`launcher/view.rs:3348`; `R-A06TZ`; overflow estimated).
@@ -1339,10 +1335,6 @@ consequences.
 - [`focus-help-stays-after-empty-space-press.md`](focus-help-stays-after-empty-space-press.md) — In dialogs that keep
   focus on an empty-space click, that click leaves the focused control's help card up, though a press should put it away
   (`layers/tooltip.rs:622`; `R-MJM9P`, `R-QA2VK`).
-
-- [`recipe-tunnel-access-warning-silent.md`](recipe-tunnel-access-warning-silent.md) — The recipe editor's sentence that
-  anything inside the sandbox, agents included, can use its tunnels is bare text for screen readers; Host settings
-  exposes the same warning (`settings/recipes/editor.rs:1300`; `R-R6TZG`).
 
 - [`enter-on-closing-choice-menu-sends-command.md`](enter-on-closing-choice-menu-sends-command.md) — When the agent
   offers a Tab-completed command again, the deferred menu close (`direct_agent/view.rs:9486`) lets Enter over the

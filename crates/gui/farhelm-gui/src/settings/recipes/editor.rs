@@ -122,6 +122,10 @@ const BASES: [(Base, &str, &str); 4] = [
     ),
 ];
 
+/// The help under the tunnel rows: what a tunnel does, and that everything inside can use it.
+const TUNNELS_HELP: &str = "Forward localhost ports inside the sandbox or container to hosts reachable from the helm's \
+                            machine. Anything running inside it, including agents, can use these tunnels.";
+
 /// The custom-base note, the old words: what a base Farhelm builds on must provide (R-XSY62: "the custom-base note in
 /// the editor lists the full set of requirements (systemd as init, passwordless sudo, Ubuntu or Debian with apt, bash,
 /// curl and git)").
@@ -1294,17 +1298,34 @@ impl Render for Editor {
         let tunnels = editor_group(
             caption_with_dot(
                 "Tunnels to your side",
-                self.tunnels.iter().map(|row| row.draft(cx)).ne(self.baseline.tunnels.iter().cloned()),
+                self.tunnels.iter().map(|row| row.draft(cx)).ne(self
+                    .baseline
+                    .tunnels
+                    .iter()
+                    .cloned()),
             ),
-            div().flex().flex_col().gap(px(EDITOR_GAP))
-            .child(div().flex().flex_col().gap(px(LABEL_GAP))
-                .children(tunnels)
-                .child(div().flex().child(add_tunnel)))
-            .child(choices::help(
-                "Forward localhost ports inside the sandbox or container to hosts reachable from the helm's machine. \
-                 Anything running inside it, including agents, can use these tunnels.",
-                cx,
-            )), in_settings, cx);
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(EDITOR_GAP))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(LABEL_GAP))
+                        .children(tunnels)
+                        .child(div().flex().child(add_tunnel)),
+                )
+                // A note with its words as its name, as a host's tunnel settings have, because it says who can connect.
+                .child(
+                    choices::help(TUNNELS_HELP, cx)
+                        .id("recipe-tunnels-help")
+                        .role(Role::Note)
+                        .aria_label(TUNNELS_HELP),
+                ),
+            in_settings,
+            cx,
+        );
         div()
             .id("recipe-editor")
             .role(Role::Region)

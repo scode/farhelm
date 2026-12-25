@@ -834,12 +834,18 @@ fn hiding_an_invalid_size_restores_the_saved_fields(cx: &mut TestAppContext) {
 /// its neighbor's (the rows are keyed by themselves, not their position). An empty row cannot be saved, and saying why
 /// before a round trip keeps the rows in place. Specified: Edit on a recipe with one tunnel shows "Tunnel 1"; Add tunnel
 /// adds a second, empty row; removing the first leaves the new row, now named "Tunnel 1", and the draft holds only it;
-/// Save then sends nothing and says the ports must be from 1 to 65535.
+/// Save then sends nothing and says the ports must be from 1 to 65535. A screen reader can read the sentence on who can
+/// use the tunnels (R-R6TZG).
 #[gpui::test]
 fn tunnel_rows_are_added_and_removed_by_row(cx: &mut TestAppContext) {
     let (mut helm, cx) = show(cx, vec![with_credentials("rust-dev")]);
     open_editor(&mut helm, cx, "recipe-edit-rust-dev");
     assert_eq!(label_of(cx, "recipe-tunnel-0").as_deref(), Some("Tunnel 1"));
+    assert!(
+        label_of(cx, "recipe-tunnels-help")
+            .is_some_and(|words| words.contains("including agents, can use these tunnels")),
+        "a screen reader can read who gets access"
+    );
     reach(cx, "recipe-add-tunnel");
     keys(cx, "space");
     assert_eq!(label_of(cx, "recipe-tunnel-1").as_deref(), Some("Tunnel 2"));

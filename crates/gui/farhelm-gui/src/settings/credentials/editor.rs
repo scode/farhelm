@@ -618,7 +618,8 @@ impl Render for Editor {
                 cx,
             ))
             .children(in_use.then(|| {
-                choices::help(
+                crate::settings::card::help(
+                    "credential-delete-unavailable",
                     "Delete is unavailable while a recipe or SSH host uses this credential.",
                     cx,
                 )
