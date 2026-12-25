@@ -487,7 +487,8 @@ enforced_by: review
 Beyond R-5QZ93 (recent setups are kept per target install): the New session dialog's default host is tied to the install
 the user saw too, and, unlike approvals and settings, neither follows the entry to a new identity.
 
-enforced_by: review
+enforced_by: test:crates/farhelm-helm/src/store.rs::adoption_parks_container_templates_and_forgets_container_setups,
+review
 
 ### R-HG9BC: A Tailscale host's Uninstall checks its peer
 

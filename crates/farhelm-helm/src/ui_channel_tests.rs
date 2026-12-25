@@ -1775,6 +1775,115 @@ async fn a_template_saved_outside_the_channel_reaches_an_idle_connected_ui() {
     assert_eq!(template.fields.prompt.as_deref(), Some("review this"));
 }
 
+/// Accepting a new identity for a container host reaches an idle connected UI
+/// as a template without its container host and preferences without a last
+/// container host.
+///
+/// Why: adoption changes both in the store, outside the routes that save
+/// templates and preferences. A window that kept the old copies would still
+/// start a container on the new machine from the template's shortcut, which is
+/// what clearing them prevents.
+#[farhelm_testtrace::test]
+async fn an_adoption_pushes_the_parked_templates_and_the_forgotten_container_host() {
+    use farhelm_proto::{LaunchTarget, Place};
+    let mut harness = rest_harness::idle_helm().await;
+    let host = harness
+        .store
+        .add_ssh_host("containers@fixture", None, None)
+        .await
+        .unwrap();
+    harness.fleet.edit(host, |script| {
+        script.identity = Some("identity-before".to_string());
+    });
+    harness.manager.sync_registry().await.unwrap();
+    harness.await_refreshed_as(host, "identity-before", 0).await;
+    let target = |host| {
+        Some(LaunchTarget::Environment {
+            recipe: "agent".into(),
+            place: Place::PodmanHost(host),
+        })
+    };
+    harness
+        .store
+        .put_launch_template(farhelm_proto::launcher::LaunchTemplate {
+            name: "container".into(),
+            fields: farhelm_proto::launcher::TemplateFields {
+                target: target(host),
+                ..Default::default()
+            },
+        })
+        .await
+        .unwrap();
+    harness
+        .store
+        .connection_for_test()
+        .lock()
+        .execute(
+            "INSERT INTO preferences (singleton, last_container_host) VALUES (1, ?1)
+             ON CONFLICT (singleton) DO UPDATE SET last_container_host = excluded.last_container_host",
+            [host],
+        )
+        .unwrap();
+    harness.fleet.edit(host, |script| {
+        script.identity = Some("identity-after".to_string());
+    });
+    harness.fleet.kill_connection(host);
+    harness
+        .await_state(host, |state| state.phase() == "identity-mismatch")
+        .await;
+
+    let addr = harness.serve().await;
+    let mut ws = WsTestClient::connect(addr, UI_CHANNEL).await;
+    let ServerMessage::Snapshot { collections } = recv_message(&mut ws).await else {
+        panic!("the first message is the snapshot");
+    };
+    let template: farhelm_proto::launcher::LaunchTemplate = entry_of(
+        snapshot_entries(&collections, Collection::Templates),
+        "container",
+    );
+    assert_eq!(template.fields.target, target(host), "premise");
+    let preferences: farhelm_proto::ui_channel::Preferences = serde_json::from_value(
+        snapshot_entries(&collections, Collection::Preferences)[0]
+            .value
+            .clone(),
+    )
+    .expect("preferences decode");
+    assert_eq!(
+        preferences.last_places,
+        [Place::PodmanHost(host)],
+        "premise"
+    );
+
+    let status = http(
+        &harness,
+        "POST",
+        &format!("/api/hosts/{host}/adopt"),
+        serde_json::json!({ "reported": "identity-after" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Either may come first: a pass already under way at the commit can read
+    // preferences before it and templates after it.
+    let (mut preferences, mut templates) = (None, None);
+    while preferences.is_none() || templates.is_none() {
+        if let ServerMessage::Changes(changes) = recv_message(&mut ws).await {
+            match changes.collection {
+                Collection::Preferences => preferences = Some(changes),
+                Collection::Templates => templates = Some(changes),
+                _ => {}
+            }
+        }
+    }
+    let preferences: farhelm_proto::ui_channel::Preferences =
+        serde_json::from_value(preferences.unwrap().upsert[0].value.clone())
+            .expect("preferences decode");
+    assert!(preferences.last_places.is_empty());
+    let template: farhelm_proto::launcher::LaunchTemplate =
+        entry_of(&templates.unwrap().upsert, "container");
+    assert_eq!(template.fields.target, target(0));
+}
+
 /// An agent's `template create`, taken through the whole relay path (the verb
 /// handler, its card on the connected UI, the user's Allow), ends with the
 /// template on that UI, keyed by name. An agent's write is a template change

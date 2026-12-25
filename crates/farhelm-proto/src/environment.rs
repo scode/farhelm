@@ -135,14 +135,16 @@ impl Place {
             Self::PodmanHost(_) => Some(Self::PodmanHost(host)),
         }
     }
-    /// The same place after moving a stored reference to another helm's
-    /// registry, as a configuration import does: an account place has no host
-    /// and stays as it is, and a host-backed place takes the destination ID
-    /// `map` gives its source host ID.
+    /// The same place after its host's ID stopped meaning what it did: an
+    /// account place has no host and stays as it is, and a host-backed place
+    /// takes the ID `map` gives its old host ID. A configuration import maps
+    /// to another helm's registry. Adopting a new identity for a container
+    /// host maps that host to nothing, since its entry now names another
+    /// installation.
     ///
-    /// A host `map` has no entry for (an environment host or a place host the
-    /// bundle never carried) becomes host ID `0`, which no registry row ever
-    /// has (R-YQD2C). That keeps the place's provider and keeps it unavailable,
+    /// A host `map` has no entry for (an adopted host, or an environment host
+    /// or a place host the bundle never carried) becomes host ID `0`, which no
+    /// registry row ever has (R-YQD2C). That keeps the place's provider and keeps it unavailable,
     /// so a container template that pointed at a host the new machine does not
     /// know is refused when applied (R-43XN2) instead of quietly launching somewhere else,
     /// which keeping the source ID could do if the destination happens to have
