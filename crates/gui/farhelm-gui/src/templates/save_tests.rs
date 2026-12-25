@@ -12,8 +12,8 @@ use farhelm_proto::launcher::{
 };
 use farhelm_proto::ui_channel::{Availability, HostView, Preferences, SessionRow};
 use farhelm_proto::{
-    LaunchEffort, LaunchHarness, LaunchPermission, LaunchSelection, LaunchTarget, Place,
-    SessionLaunch,
+    CommandLaunch, LaunchEffort, LaunchHarness, LaunchPermission, LaunchSelection, LaunchTarget,
+    Place, RestartOffer, SessionInfo, SessionLaunch,
 };
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::json;
@@ -52,17 +52,57 @@ fn new_draft() -> LaunchDraft {
     LaunchDraft::new(Some(1), "~".into(), Some(LaunchPermission::Yolo))
 }
 
-/// A Clone of a Codex session on host 1, its launch carrying a model, an effort, a permission and a wrapper prefix.
-fn clone_draft() -> LaunchDraft {
+/// An ordinary folder session with `launch` as its stored launch, which offers to resume its conversation.
+fn session_of(launch: SessionLaunch) -> SessionInfo {
     let row: SessionRow = serde_json::from_value(test_support::session_entry("s1").value).unwrap();
     let mut info = row.info;
     info.cwd = "/src/project".into();
     info.title = "source".into();
-    // An ordinary folder session: the helm fixture's row is in a managed checkout, which a Clone would start a new
-    // checkout of, with a `-clone` name.
+    // The helm fixture's row is in a managed checkout, which a Clone would start a new checkout of, with a `-clone`
+    // name.
     info.working_copy = None;
     info.github_repo = None;
-    info.launch = SessionLaunch::Agent {
+    info.restart_offer = RestartOffer::Resume;
+    info.launch = launch;
+    info
+}
+
+/// The choices an agent launch of `harness` stored, with `permissions` as the permission it recorded and no others.
+fn stored(harness: LaunchHarness, permissions: Option<LaunchPermission>) -> LaunchSelection {
+    LaunchSelection {
+        custom_agent: None,
+        harness,
+        model: None,
+        effort: None,
+        permissions,
+        permission_flags: None,
+        workspace_trust: None,
+        wrapper_prefix: None,
+        container: None,
+    }
+}
+
+/// A session that ran [`stored`]'s launch, with the resume command Restart with needs.
+fn agent_session(harness: LaunchHarness, permissions: Option<LaunchPermission>) -> SessionInfo {
+    let words = || vec!["agent".to_owned(), "{farhelm_args}".to_owned()];
+    session_of(SessionLaunch::Agent {
+        custom_reporting: None,
+        selection: stored(harness, permissions),
+        start: words(),
+        resume: Some([words(), vec!["{conversation}".into()]].concat()),
+    })
+}
+
+/// Whether Save as template would open on `draft` with the permission checked; a row that is not offered is not.
+fn permission_checked(draft: &LaunchDraft) -> bool {
+    Candidate::from_draft(draft, &hosts())
+        .checked
+        .contains(&Field::Permissions)
+}
+
+/// A Clone of a Codex session on host 1, its launch carrying a model, an effort, a permission and a wrapper prefix.
+fn clone_draft() -> LaunchDraft {
+    let info = session_of(SessionLaunch::Agent {
         custom_reporting: None,
         selection: LaunchSelection {
             custom_agent: None,
@@ -77,7 +117,7 @@ fn clone_draft() -> LaunchDraft {
         },
         start: vec!["codex".into(), "{farhelm_args}".into()],
         resume: None,
-    };
+    });
     LaunchDraft::clone_of(&info, Some(1))
 }
 
@@ -283,6 +323,102 @@ fn clone_checks_its_launch_choices_and_offers_its_placement_unchecked() {
         Some(TemplateDestination::Folder("/src/project".into()))
     );
     assert_eq!(fields.name.as_deref(), Some("source"));
+}
+
+/// R-VB8K5: a launch that recorded no permission its agent offers "chooses none", so Save as template starts with
+/// Permissions unchecked. Why: the launcher fills in a default for such a launch, and saving it unasked would make every
+/// later use of the template reset the user's approvals. Specified: a Clone of a command session, and of one from before
+/// launch kinds, on which an agent is then chosen; Clone, Restart with and its Reset choices for an agent session that
+/// recorded none; and a recent setup that recorded none. The user's own choice checks it, and so does each of those
+/// agent launches with a recorded permission.
+#[test]
+fn a_launch_that_recorded_no_permission_checks_none() {
+    let command = SessionLaunch::Command(CommandLaunch {
+        command: "my-agent".into(),
+        yolo: false,
+        agent: None,
+        custom_agent: None,
+        resume: None,
+    });
+    let legacy = SessionLaunch::Legacy {
+        invocation: "old-agent --flag".into(),
+        agent_kind: farhelm_proto::AgentKind::Generic,
+        resume_template: None,
+    };
+    for launch in [command, legacy] {
+        let mut draft = LaunchDraft::clone_of(&session_of(launch), Some(1));
+        draft.choose_harness(LaunchHarness::Codex, None, None);
+        assert_eq!(draft.tab, Tab::Agent, "the premise: the agent's choices");
+        assert!(!permission_checked(&draft));
+        draft.choose_permissions(Some(LaunchPermission::Guarded));
+        assert!(permission_checked(&draft), "the user's own choice");
+    }
+    for recorded in [None, Some(LaunchPermission::Guarded)] {
+        let source = agent_session(LaunchHarness::Codex, recorded);
+        let chosen = recorded.is_some();
+        let clone = LaunchDraft::clone_of(&source, Some(1));
+        assert!(clone.agent.permissions.is_some(), "the premise: filled in");
+        assert_eq!(permission_checked(&clone), chosen, "Clone, {recorded:?}");
+        let mut restart = LaunchDraft::restart_with("s1", &source, Some(1)).expect("offered");
+        assert!(restart.agent.permissions.is_some(), "the premise");
+        assert_eq!(permission_checked(&restart), chosen, "Restart with");
+        restart.choose_permissions(Some(LaunchPermission::Yolo));
+        assert!(permission_checked(&restart));
+        restart.reset_choices(None);
+        assert_eq!(permission_checked(&restart), chosen, "Reset choices");
+        let mut recent = new_draft();
+        recent.restore_recent(&stored(LaunchHarness::Codex, recorded), None);
+        assert_eq!(permission_checked(&recent), chosen, "a recent setup");
+    }
+}
+
+/// An agent switch keeps the user's choice only with the permission itself. Why: the switch drops the previous agent's
+/// default and fills in the new one's (R-8RFZD), which nobody chose, and it can be the same level, so equality alone
+/// would not tell. Specified: a cloned Guarded Claude and a cloned YOLO Pi, each at its agent's default, are unchecked
+/// once switched to Goose, and so is Claude's permission after a template reset it; a cloned YOLO Claude switched to
+/// Codex stays checked, as YOLO; choosing the same agent again changes nothing. Guarded chosen before any agent is
+/// checked for a first agent that offers it and unchecked for one that replaces it with its default.
+#[test]
+fn an_agent_switch_keeps_the_check_only_with_the_permission() {
+    let clone = |harness, permission| {
+        LaunchDraft::clone_of(&agent_session(harness, Some(permission)), Some(1))
+    };
+    let mut reset = clone(LaunchHarness::Claude, LaunchPermission::Yolo);
+    apply_template(
+        &mut reset,
+        template_of(
+            "reset",
+            TemplateFields {
+                permissions: Some(None),
+                ..TemplateFields::default()
+            },
+        ),
+    );
+    assert!(
+        permission_checked(&reset),
+        "the premise: a template's reset"
+    );
+    for mut draft in [
+        clone(LaunchHarness::Claude, LaunchPermission::Guarded),
+        clone(LaunchHarness::Pi, LaunchPermission::Yolo),
+        reset,
+    ] {
+        assert!(draft.agent.permissions_chosen, "the premise");
+        draft.choose_harness(LaunchHarness::Goose, None, None);
+        assert!(!permission_checked(&draft), "{:?}", draft.agent);
+    }
+    let mut kept = clone(LaunchHarness::Claude, LaunchPermission::Yolo);
+    kept.choose_harness(LaunchHarness::Claude, None, None);
+    assert!(permission_checked(&kept), "the same agent");
+    kept.choose_harness(LaunchHarness::Codex, None, None);
+    assert_eq!(kept.agent.permissions, Some(LaunchPermission::Yolo));
+    assert!(permission_checked(&kept), "still the user's YOLO");
+    for (first, checked) in [(LaunchHarness::Claude, true), (LaunchHarness::Goose, false)] {
+        let mut draft = new_draft();
+        draft.choose_permissions(Some(LaunchPermission::Guarded));
+        draft.choose_harness(first, None, None);
+        assert_eq!(permission_checked(&draft), checked, "{first:?} first");
+    }
 }
 
 /// R-VB8K5: a nonempty initial prompt is checked, "shown by its escaped first line with an ellipsis when more lines

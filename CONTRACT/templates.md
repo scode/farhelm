@@ -259,13 +259,15 @@ test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_new_environments_laun
 
 Agent type, model and effort are checked whenever set, including Clone's launch choices. A nonempty initial prompt is
 checked too, shown by its escaped first line with an ellipsis when more lines follow. Command, YOLO and opted-in resume
-are checked when set. Permissions and a wrapper prefix are checked only after an explicit choice (the user changed or
-cleared them); host only after a hand pick (a template's host counts); a new environment's recipe and place only after
-the user picked the environment, its recipe or its container host, or took a recent setup or a template that sets them;
-a folder only after typing or picking it; session name after typing it or applying a template that sets it. A GitHub
-repository is always checked. Remembered defaults, Clone's inherited host, environment and folder, and the environment
-that New takes from an open environment session are offered unchecked. A new environment's folder is always its home, so
-it is not offered.
+are checked when set. Permissions and a wrapper prefix are checked only after an explicit choice: the user changed or
+cleared them, or took them with a template, a recent setup, or an agent session opened through Clone or Restart with (a
+launch that recorded no permission its agent offers chooses none: a command launch, a session from before launch kinds,
+or an older agent session); host only after a hand pick (a template's host counts); a new environment's recipe and place
+only after the user picked the environment, its recipe or its container host, or took a recent setup or a template that
+sets them; a folder only after typing or picking it; session name after typing it or applying a template that sets it. A
+GitHub repository is always checked. Remembered defaults, Clone's inherited host, environment and folder, and the
+environment that New takes from an open environment session are offered unchecked. A new environment's folder is always
+its home, so it is not offered.
 
 Why: a passive remembered value must not become a template edit.
 
@@ -274,6 +276,8 @@ test:crates/gui/farhelm-gui/src/templates/save_tests.rs::new_checks_its_choices_
 test:crates/gui/farhelm-gui/src/templates/save_tests.rs::hand_edits_check_permissions_wrapper_host_folder_and_name,
 test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_remembered_wrapper_prefix_is_offered_unchecked_until_edited,
 test:crates/gui/farhelm-gui/src/templates/save_tests.rs::clone_checks_its_launch_choices_and_offers_its_placement_unchecked,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_launch_that_recorded_no_permission_checks_none,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::an_agent_switch_keeps_the_check_only_with_the_permission,
 test:crates/gui/farhelm-gui/src/templates/save_tests.rs::the_initial_prompt_is_checked_by_its_first_line_where_it_can_be_sent,
 test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_chosen_repository_is_offered_checked_and_the_folder_is_not,
 test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_new_environment_is_checked_once_it_is_the_users_choice,

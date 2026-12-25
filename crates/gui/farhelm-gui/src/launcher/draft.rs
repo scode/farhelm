@@ -262,16 +262,26 @@ pub struct AgentChoices {
     pub permissions: Option<LaunchPermission>,
     /// Whether `permissions` was chosen deliberately, rather than being the remembered value New starts with. Only a
     /// deliberate choice made before any agent can be "escalated" by choosing the first agent (R-5RZZ4: "a displayed
-    /// default or a remembered permission alone does not").
+    /// default or a remembered permission alone does not"). A Clone of a command session sets it too, so that its empty
+    /// Agent tab holds nothing passive; whether the user chose the permission is [`Self::permissions_chosen`].
     pub permissions_explicit: bool,
+    /// Whether `permissions` is the user's own choice, so that Save as template starts with it checked (R-VB8K5):
+    /// changed or cleared by hand, set by a launch template, or recorded by the agent launch that Clone, Restart with or
+    /// a recent setup restored. A launch that recorded no permission its agent offers chose none, whatever default is
+    /// filled in for it; neither did a command launch. An agent switch keeps the mark only with the permission itself:
+    /// the new agent's default is nobody's choice ([`LaunchDraft::choose_harness`]).
+    ///
+    /// Apart from [`Self::permissions_explicit`], which answers whether choosing an agent can escalate and is set where
+    /// nobody chose anything. Only Save as template reads this one.
+    pub permissions_chosen: bool,
     /// The Custom flags editor's raw text.
     pub permission_flags: String,
     /// The wrapper prefix editor's raw text, loaded from the new agent's remembered prefix on a switch of agent type or
     /// of custom agent registration.
     pub wrapper: String,
     /// Whether `wrapper` is the user's own choice: typed or cleared by hand, set by a launch template, or restored with
-    /// a Clone's launch. A remembered prefix an agent switch loaded is not, so Save as template offers it unchecked
-    /// (R-VB8K5: it is checked "only after an explicit choice (the user changed or cleared them)", because "a passive
+    /// the launch of a Clone, a Restart with or a recent setup. A remembered prefix an agent switch loaded is not, so
+    /// Save as template offers it unchecked (R-VB8K5: it is checked "only after an explicit choice", because "a passive
     /// remembered value must not become a template edit").
     pub wrapper_explicit: bool,
     /// A retired container choice carried by a session from before containerized sessions were retired. It is kept
@@ -645,10 +655,7 @@ impl LaunchDraft {
             host,
         );
         match &baseline {
-            RestartBaseline::Agent(selection) => {
-                draft.restore_selection(selection);
-                draft.agent.permissions = selection.permissions;
-            }
+            RestartBaseline::Agent(selection) => draft.restore_baseline(selection, &session.launch),
             RestartBaseline::Command(command) => draft.seed_command(command),
         }
         Some(draft)
@@ -699,8 +706,9 @@ impl LaunchDraft {
     }
 
     /// An agent launch's stored choices, verbatim, as deliberate ones (a restored launch is the user's explicit
-    /// selection, so its permission is never treated as a passive default). A recent setup can change the harness,
-    /// so an entered conversation selector belongs only to the harness it was entered for.
+    /// selection, so its permission is never treated as a passive default). A permission the launch did not record is
+    /// filled in and counts as no choice of the user's ([`AgentChoices::permissions_chosen`]). A recent setup can change
+    /// the harness, so an entered conversation selector belongs only to the harness it was entered for.
     fn restore_selection(&mut self, selection: &LaunchSelection) {
         if self.agent.harness != Some(selection.harness)
             || self.agent.custom_agent != selection.custom_agent
@@ -718,6 +726,7 @@ impl LaunchDraft {
             effort: None,
             permissions: selection.harness.request_permission(selection.permissions),
             permissions_explicit: true,
+            permissions_chosen: records_permission(selection),
             // Flags are literal words, so their editor text quotes them back; a wrapper's words keep the quotes and
             // escapes they were typed with, so they are only joined (R-QTED7, R-EK891).
             permission_flags: selection
@@ -730,6 +739,18 @@ impl LaunchDraft {
             container: selection.container.clone(),
         };
         self.agent.set_effort(selection.effort.as_ref());
+    }
+
+    /// Put back the agent launch Restart with opened on: its choices, with the permission the stored command was built
+    /// with (`baseline`). Whether that permission was chosen is read from `opened`, the launch as stored, since the
+    /// baseline has already filled in a missing one ([`RestartBaseline::Agent`]).
+    fn restore_baseline(&mut self, baseline: &LaunchSelection, opened: &SessionLaunch) {
+        self.restore_selection(baseline);
+        self.agent.permissions = baseline.permissions;
+        self.agent.permissions_chosen = matches!(
+            opened,
+            SessionLaunch::Agent { selection, .. } if records_permission(selection)
+        );
     }
 
     /// Take a recent setup's choices (R-Q6GC6: "A recent row fills every saved choice"): the Agent tab,
@@ -788,6 +809,14 @@ impl LaunchDraft {
             Mode::RestartWith(_) => true,
         }
     }
+}
+
+/// Whether `selection` recorded a permission its agent offers. A launch without one runs on a default that launch
+/// restoring fills in, which nobody chose ([`AgentChoices::permissions_chosen`]).
+fn records_permission(selection: &LaunchSelection) -> bool {
+    selection
+        .permissions
+        .is_some_and(|permission| selection.harness.offers_permission(permission))
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -994,12 +1023,14 @@ impl LaunchDraft {
         }
         self.agent.permissions = permissions;
         self.agent.permissions_explicit = true;
+        self.agent.permissions_chosen = true;
     }
 
     /// The Custom flags editor's text, kept as typed even while it does not parse.
     pub fn edit_permission_flags(&mut self, text: String) {
         self.agent.permission_flags = text;
         self.agent.permissions_explicit = true;
+        self.agent.permissions_chosen = true;
     }
 
     /// The wrapper prefix's text, typed or cleared by hand (or set by a launch template): the user's own choice from
@@ -1025,9 +1056,8 @@ impl LaunchDraft {
         if let Mode::RestartWith(restart) = &self.mode
             && let RestartBaseline::Agent(selection) = &restart.baseline
         {
-            let selection = selection.clone();
-            self.restore_selection(&selection);
-            self.agent.permissions = selection.permissions;
+            let (selection, opened) = (selection.clone(), restart.opened.clone());
+            self.restore_baseline(&selection, &opened);
             self.conversation.clear();
             return;
         }
@@ -1080,6 +1110,15 @@ impl LaunchDraft {
             deliberate.permissions = None;
         }
         let notice = reconciliation_notice(&deliberate, &after);
+        // The user's choice crosses to another agent only with the permission itself. The previous agent's default does
+        // not cross (R-8RFZD), even where the new agent's default, filled in for it, is the same level.
+        let previous = self.agent.harness;
+        if previous != Some(harness) {
+            let held = self.agent.permissions;
+            self.agent.permissions_chosen &= after.permissions == held
+                && previous
+                    .is_none_or(|agent| held.is_some() && held != agent.omitted_permission());
+        }
         self.agent.harness = Some(after.harness);
         self.agent.model = after.model;
         self.agent.model_owner = owner;

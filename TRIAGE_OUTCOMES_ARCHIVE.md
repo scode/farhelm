@@ -66908,3 +66908,23 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   included.
 - Execution: Fixed as decided. Change `tvorupqp`, bookmark `plan/folders-stay-with-their-machine/07-template-saves`,
   [#6228](https://github.com/scode/farhelm/pull/6228/changes).
+
+## cloned-command-preselects-template-approvals.md
+
+- Outcome: `fix code`
+- Assessment: You clone a session that ran a plain command, switch to an agent, and save the setup as a template. The
+  permissions box is already ticked although you never chose a permission, so the template fixes a value you did not
+  mean to save. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. launcher/draft.rs:744
+  (`seed_command`) and :673 (older sessions) set the explicit-permission mark while the Agent tab's permission is unset.
+  templates/save.rs:102, 112 and 143 offer and tick Permissions from that mark. R-VB8K5: "Permissions and a wrapper
+  prefix are checked only after an explicit choice (the user changed or cleared them)", because "a passive remembered
+  value must not become a template edit." draft_tests.rs about :885 and :911 assert the mark on purpose, for the
+  escalation notice (R-5RZZ4), so the mark cannot simply be dropped. Bucket: `other`. `other` is right: the value saved
+  is the agent's default and is shown before saving.
+- Decision: One question settled 21 findings: "Should Farhelm always use what you typed or chose last, and never take it
+  away?" The maintainer chose "Fix them all" on 2026-12-24: Your last choice wins, Launch waits for or includes what you
+  see being filled in, and focus and typed text stay where they are. For this finding that means `fix code`.
+- Completion criteria: Keep a separate signal for the escalation notice, and let the template editor tick Permissions
+  only after the user's own choice. About 50 lines, tests included.
+- Execution: Fixed as decided. Change `kpwtmumz`, bookmark `plan/folders-stay-with-their-machine/08-template-approvals`,
+  [#6229](https://github.com/scode/farhelm/pull/6229/changes).

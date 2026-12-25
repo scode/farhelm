@@ -9,6 +9,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-24 (R-VB8K5): the maintainer decided that Save as template starts with Permissions checked for the Clone of an
+  agent session, because that session's level counts as the user's choice. The alternative was to check it only after a
+  change in the form. A launch that recorded no level chooses none. Source: planning question `clone-permissions-ticked`
+  of `folders-stay-with-their-machine`.
 - 2026-12-24 (R-NNAQK): the maintainer approved the wording that only the shared save check decides between Delete and
   "Delete permanently". The template editor's own further refusals do not count, because Undo can still restore such a
   template. Source: the rule wording approved during planning of `folders-stay-with-their-machine`.

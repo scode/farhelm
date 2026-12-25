@@ -9,8 +9,8 @@
 //! Ported from the old app's `Candidate` and `choice_text` (`list/save_template.rs` at reference commit `24bc0580`).
 //! Where the old launcher kept its own flags for what the user chose by hand, this reads the draft's own record of it:
 //! the folder's and the name's touched marks, and the draft's `host_chosen`, `environment_chosen`,
-//! `permissions_explicit` and `wrapper_explicit`, all set by its hand-edit methods, which template application goes
-//! through too.
+//! `permissions_chosen` and `wrapper_explicit`, all set by its hand-edit methods, which template application goes
+//! through too, and the last two also by restoring a stored agent launch.
 //!
 //! A new environment takes the Host row's place ([`Field::Host`]), as it does in the Templates editor. It is saved as
 //! its recipe and place, which make a new environment each time, never as the host an environment runs on. The old app
@@ -101,7 +101,7 @@ impl Candidate {
             name_kind,
             ..TemplateFields::default()
         };
-        let explicit_permissions = draft.agent.permissions_explicit;
+        let chosen_permissions = draft.agent.permissions_chosen;
         match state.kind {
             Some(LauncherKind::Agent) => {
                 fields.prompt = state.prompt.clone();
@@ -111,7 +111,7 @@ impl Candidate {
                 fields.effort = state.effort.map(Some);
                 // An explicit choice of the agent's default is saved as a reset (present, null); a passive one is not
                 // offered.
-                fields.permissions = (state.permissions.is_some() || explicit_permissions)
+                fields.permissions = (state.permissions.is_some() || chosen_permissions)
                     .then_some(state.permissions);
                 fields.permission_flags = state.permission_flags.clone();
                 // Offered even when empty ("None"), so an explicitly cleared prefix saves as a reset.
@@ -142,7 +142,7 @@ impl Candidate {
             .filter(|field| {
                 field.is_set(&fields)
                     && match field {
-                        Field::Permissions => explicit_permissions,
+                        Field::Permissions => chosen_permissions,
                         Field::Wrapper => draft.agent.wrapper_explicit,
                         Field::Host if environment => draft.environment_chosen,
                         Field::Host => draft.host_chosen,
