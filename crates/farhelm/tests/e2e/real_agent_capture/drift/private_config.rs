@@ -13,7 +13,7 @@
 //! keeps its login, sessions and settings; Farhelm's real setup writes its files into the mirror through the
 //! supervisor's `user_home`/`grok_home` seams; the agent reads the mirror through `HOME` or `GROK_HOME` in the
 //! supervisor's `launch_env`, which also applies on Restart. The planned paths come from the supervisor itself
-//! (`persistent_hook_paths_for_test`), so a vendor's hook paths are stated only in its own module.
+//! (`persistent_hook_paths_for_test`), so this module keeps no list of a vendor's hook paths.
 //!
 //! One gap needs care: a vendor that saves a file by renaming a new copy over it replaces the mirror's symlink and
 //! leaves the real file as it was. A refreshed login token would then be lost with the mirror. [`PrivateConfig::finish`]

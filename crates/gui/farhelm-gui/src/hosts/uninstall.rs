@@ -12,7 +12,7 @@
 //!   ([`Work::UninstallHost`]), and the folded row reads "Uninstalling…" while it is out ([`super::progress`]). The
 //!   helm answers within its host-wait bound with a one-use plan, or refuses.
 //! - **The confirmation** ([`confirm`]) is a question of the prompt frozen on the plan ([`Plan`]): "Uninstall Farhelm ·
-//!   <name>", the host's phase and build, the helm's numbered plan as its body with what stays (the data directory) in
+//!   <name>", the host's phase and build, the helm's numbered plan as its body with what stays (R-D9RM5) in
 //!   its own amber note ([`super::setup::PlanBody`], the body the setup confirmation draws), above the steps a warning
 //!   in the same kind of note when the host's sessions couldn't be checked (R-C8FF5), and Cancel, where focus starts
 //!   because the plan arrives later than the press (R-DJG9G, R-YNKQ8), and Uninstall in the danger tier. It opens only

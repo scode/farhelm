@@ -97,8 +97,9 @@ uninstall command's own contract (`crates/farhelm/src/uninstall/CONTRACT.md`) an
 - R-K6457: Ambiguous ownership or an unsupported installation produces an actionable refusal before any change.
 - R-6G602: Uninstall stops, disables and removes no systemd user service, including units the removed
   `farhelm helm setup` wrote, and examines no processes on Linux; docs say how to remove the units by hand.
-- R-S2GM6: Uninstall retains persistent user data (list in detail), names the retained data folders it knows on
-  completion, and never presents itself as erasing all traces.
+- R-S2GM6: Uninstall retains persistent user data and the hook files Farhelm set up for Grok and Antigravity (list in
+  detail), names the retained data folders it knows and the hook files it finds on completion (gap in detail), and never
+  presents itself as erasing all traces.
 - R-YRHPX: There is no `--purge` in this first version of uninstall (accepted).
 - R-E9EEE: Uninstall leaves project directories, agent harness installations and data, independent dependencies and
   unrelated files untouched, and never removes or re-permissions shared parent directories.
@@ -496,8 +497,15 @@ The preview and completion name the data folders uninstall knows, the one the sh
 exist when it makes its plan. When neither exists, it says so. Checkout folders are not named, and the preview says that
 other custom locations are untouched.
 
+The hook files Farhelm set up for Grok and Antigravity (R-HR0F4) also stay. When uninstall finds them, the preview and
+completion name them and say how to delete them. It looks in their standard places and, for Grok, under the `GROK_HOME`
+of the shell it runs in.
+
+Accepted gap: a Grok hook file that the supervisor set up under a different `GROK_HOME` is not found or named.
+
 enforced_by: test:scripts/test-uninstall.py::test_fresh_preview_and_remove,
-test:crates/farhelm/src/uninstall.rs::the_kept_data_folders_that_exist_are_named_before_and_after, review
+test:crates/farhelm/src/uninstall.rs::the_kept_data_folders_that_exist_are_named_before_and_after,
+test:crates/farhelm/src/uninstall.rs::the_hooks_farhelm_set_up_for_agents_are_named_before_and_after, review
 
 ### R-YRHPX: No purge
 

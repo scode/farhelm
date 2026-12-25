@@ -6,6 +6,7 @@ use super::http::ProvisioningRequestError;
 use crate::access::RemoteRoute;
 use crate::store::HostRow;
 use crate::units::{SupervisorUnitInputs, render_supervisor_unit};
+use farhelm_proto::AgentKind;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -533,6 +534,10 @@ pub(crate) struct ProvisioningPlan {
     /// the warning can't run a plan that has none, or the other way around.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) sessions_unchecked: bool,
+    /// The agent hooks this uninstall found and leaves ([`UninstallFacts::kept_hooks`]); empty for every other plan.
+    /// Frozen because the confirmation names them: one that appears or goes in between makes the plan another one.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) kept_hooks: Vec<(AgentKind, PathBuf)>,
 }
 
 impl ProvisioningPlan {
@@ -553,7 +558,8 @@ impl ProvisioningPlan {
     /// distro-agnostic provisioning still gives the user a chance to notice
     /// an unexpected host before authorizing its durable changes.
     ///
-    /// UNINSTALL's kept-data note is separate: no action touches that path. So is its warning about unchecked
+    /// UNINSTALL's note about what is kept (the data, and hooks Farhelm set up for agents) is separate: no action
+    /// touches those paths. So is its warning about unchecked
     /// sessions, which is a consequence to agree to and no detail of the step that ends them.
     pub(super) fn steps(&self) -> PlanSteps {
         let lead = format!(
@@ -574,11 +580,18 @@ impl ProvisioningPlan {
             self.host_arch,
         );
         let kept = (self.operation == ProvisioningOperation::Uninstall).then(|| {
-            format!(
-                "Kept: the host's Farhelm data in {}. Deleting that directory by hand removes the \
+            let mut kept = format!(
+                "Kept: the host's Farhelm data in {}. Deleting that folder by hand removes the \
                  data too.",
                 self.state_dir.display()
-            )
+            );
+            for (kind, path) in &self.kept_hooks {
+                if let Some(note) = kind.kept_hooks_note(&path.display().to_string()) {
+                    kept.push(' ');
+                    kept.push_str(&note);
+                }
+            }
+            kept
         });
         PlanSteps {
             lead,
@@ -648,6 +661,9 @@ pub(super) struct UninstallFacts {
     /// Whether the host's sessions could not be listed, because no supervisor there is connected. Terminal hosts outlive
     /// their supervisor, so even a host where nothing answers can still run sessions the uninstall would end.
     pub(super) sessions_unchecked: bool,
+    /// The agents' standard hook places that exist, which uninstall names and leaves. Only names for the plan: no
+    /// check of the installation looks at them.
+    pub(super) kept_hooks: Vec<(AgentKind, PathBuf)>,
 }
 
 /// A path as named to the user, beside where it really leads on the host.
@@ -838,6 +854,7 @@ impl PlanLayout {
                 host_distro_id: reach.distro_id.clone(),
                 host_arch: reach.arch,
                 sessions_unchecked: false,
+                kept_hooks: Vec::new(),
             });
         }
         let content = supervisor_unit(&farhelm_path, &state_dir)?;
@@ -879,6 +896,7 @@ impl PlanLayout {
             host_distro_id: reach.distro_id.clone(),
             host_arch: reach.arch,
             sessions_unchecked: false,
+            kept_hooks: Vec::new(),
         })
     }
 
@@ -1096,6 +1114,7 @@ impl PlanLayout {
                 host_distro_id: reach.distro_id.clone(),
                 host_arch: reach.arch,
                 sessions_unchecked: facts.sessions_unchecked,
+                kept_hooks: facts.kept_hooks.clone(),
             });
         }
         let mut actions = Vec::new();
@@ -1135,6 +1154,7 @@ impl PlanLayout {
             host_distro_id: reach.distro_id.clone(),
             host_arch: reach.arch,
             sessions_unchecked: facts.sessions_unchecked,
+            kept_hooks: facts.kept_hooks.clone(),
         })
     }
 
@@ -1285,6 +1305,7 @@ mod macos_plan_tests {
             state_dir: resolved(reach.home.join(".local/state/farhelm")),
             mounts: vec![],
             sessions_unchecked: false,
+            kept_hooks: vec![],
         };
         let plan = |facts: &UninstallFacts| {
             layout

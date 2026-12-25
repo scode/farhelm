@@ -109,7 +109,7 @@ the attention list show this work is in part `hosts-ui`; Tensorlake sandboxes ad
 - R-GW9SV: Removing Farhelm from a remote host is the uninstall item in that host's menu, with no command-line
   counterpart.
 - R-D9RM5: Uninstall shows its plan, naming each path, before touching the host, and changes nothing until confirmed;
-  the data directory stays (plan contents in detail).
+  the data directory and the hook files Farhelm set up for agents stay (plan contents in detail).
 - R-8TA7N: When terminal hosts or agent hosts cannot be confirmed ended, uninstall keeps the lib directory and leaves
   the host listed for a retry.
 - R-YWC78: Uninstall has no tmux step: an earlier release's private tmux server that outlived a supervisor stopped
@@ -461,10 +461,14 @@ The helm plans the removal over SSH. The plan: the supervisor's user service and
 terminal hosts and agent hosts are ended; Farhelm's private lib directory with the binary is removed, together with any
 tmux binary an earlier release left there. Each file or directory is named by its path on the host, hosts without their
 socket paths. The host's Farhelm data directory stays, named by its path, with a note that deleting it by hand removes
-the data too.
+the data too. The hook files Farhelm set up for Grok and Antigravity (R-HR0F4) stay too; when they exist in their
+standard places, the plan names them and says how to delete them.
+
+Accepted gap: a Grok hook file under a custom `GROK_HOME` is not found or named.
 
 enforced_by: test:crates/farhelm-helm/src/provisioning.rs::uninstall_plans_the_removals_and_names_the_kept_data,
-test:crates/gui/farhelm-gui/src/hosts/uninstall/tests.rs::the_menus_uninstall_plans_asks_runs_and_leaves_a_notice
+test:crates/gui/farhelm-gui/src/hosts/uninstall/tests.rs::the_menus_uninstall_plans_asks_runs_and_leaves_a_notice,
+test:crates/farhelm-helm/src/provisioning.rs::a_retry_without_a_program_path_does_not_take_a_hook_file_for_the_program
 
 ### R-8TA7N: Hosts that cannot be confirmed ended
 

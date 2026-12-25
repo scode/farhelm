@@ -486,12 +486,19 @@ impl ProvisioningBackend for E2eProvisioningBackend {
         };
         // The unit file is the first path asked about.
         let unit_removed = behavior.unit_removed;
+        // No agent on this host was set up with Farhelm's hooks.
+        let hook_place = |path: &Path| {
+            farhelm_proto::AgentKind::ALL
+                .iter()
+                .filter_map(|kind| kind.persistent_hook_place())
+                .any(|place| path.ends_with(place.under_home))
+        };
         Ok(UninstallInspection {
             paths: paths
                 .iter()
                 .enumerate()
                 .map(|(index, path)| HostPath {
-                    exists: !(unit_removed && index == 0),
+                    exists: !(unit_removed && index == 0) && !hook_place(path),
                     ..present(path.to_path_buf())
                 })
                 .collect(),

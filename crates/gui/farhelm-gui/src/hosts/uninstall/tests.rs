@@ -83,7 +83,7 @@ pub(crate) fn reference_steps() -> PlanSteps {
             step("forget-host", "Remove the host from the list", &[]),
         ],
         kept: Some(format!(
-            "Kept: the host's Farhelm data in {KEPT}. Deleting that directory by hand removes the data too."
+            "Kept: the host's Farhelm data in {KEPT}. Deleting that folder by hand removes the data too."
         )),
     }
 }

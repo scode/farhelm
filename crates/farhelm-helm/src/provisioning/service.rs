@@ -39,6 +39,7 @@ use crate::store::{
     DialedAs, FirstContactOutcome, HelmStore, HostId, HostKind, HostRow, HostStoreError,
 };
 use anyhow::{Context as _, bail};
+use farhelm_proto::AgentKind;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -2744,6 +2745,17 @@ impl ProvisioningService {
         let mut asked = vec![paths.unit_path.as_path(), paths.lib_dir.as_path()];
         asked.extend(state_dir.as_deref());
         asked.extend(dialed.as_deref());
+        // Asked last, and split off again before anything reads the rest by
+        // position: these are only named in the plan, so no check below may
+        // see them, and one that cannot be resolved refuses nothing.
+        let hook_places: Vec<(AgentKind, PathBuf)> = AgentKind::ALL
+            .iter()
+            .filter_map(|kind| {
+                let place = kind.persistent_hook_place()?;
+                Some((*kind, reach.home.join(place.under_home)))
+            })
+            .collect();
+        asked.extend(hook_places.iter().map(|(_, path)| path.as_path()));
         let inspection = self
             .backend
             .inspect_uninstall(
@@ -2759,12 +2771,23 @@ impl ProvisioningService {
             )
             .await
             .map_err(anyhow::Error::new)?;
-        let [unit_file, lib_dir, rest @ ..] = inspection.paths.as_slice() else {
+        let answered = inspection
+            .paths
+            .len()
+            .checked_sub(hook_places.len())
+            .map(|count| inspection.paths.split_at(count));
+        let Some(([unit_file, lib_dir, rest @ ..], hooks)) = answered else {
             return Err(anyhow::Error::new(BackendFailure::new(
                 "inspecting the installation to remove answered for fewer paths than asked",
                 "",
             )));
         };
+        let kept_hooks = hook_places
+            .iter()
+            .zip(hooks)
+            .filter(|(_, found)| found.exists)
+            .map(|(place, _)| place.clone())
+            .collect();
         // A lib directory that is itself a symlink passes every canonical
         // check below (the binary resolves inside the link's target), yet
         // `rm -rf` of it removes only the link and leaves the installation
@@ -2901,6 +2924,7 @@ impl ProvisioningService {
                 state_dir,
                 mounts: inspection.mounts.clone(),
                 sessions_unchecked: client.is_none(),
+                kept_hooks,
             },
         )
     }

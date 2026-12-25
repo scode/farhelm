@@ -18,7 +18,7 @@ parts = ["launch-agent-options","session-creation","process-cleanup","harness-gr
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/antigravity.md"
-parts = ["harness-antigravity","direct-agents","launch-agent-options","sessions-restart","sessions-lifecycle","checkouts"]
+parts = ["harness-antigravity","agent-integration","direct-agents","launch-agent-options","sessions-restart","sessions-lifecycle","checkouts"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/claude.md"

@@ -1891,9 +1891,9 @@ consequences.
   uninstall, the Mac forwarder in `scripts/install.sh` prints a line and exits 127 for agent hooks, though `R-6XA7Y`
   promises silence and status 0; `R-7340V` and `R-YMYVG` contradict it.
 
-- [`uninstall-leaves-grok-and-antigravity-hooks.md`](uninstall-leaves-grok-and-antigravity-hooks.md) — Local and remote
-  uninstall (`uninstall.rs:103`, `provisioning/plan.rs:914`) neither remove nor name Farhelm's global Grok and
-  Antigravity hook files, so later sessions of those agents keep running a missing program.
+- [`uninstall-leaves-grok-and-antigravity-hooks.md`](uninstall-leaves-grok-and-antigravity-hooks.md) — The consent text
+  for Farhelm's Grok and Antigravity hooks (`farhelm-gui/src/hook_setup.rs`, `consent()`) says that they quietly do
+  nothing outside Farhelm, which stops being true once Farhelm is uninstalled.
 
 - [`mac-test-sweep-misses-private-tmp-hosts.md`](mac-test-sweep-misses-private-tmp-hosts.md) — Maintainer tooling:
   `serving_process` (`farhelm-teststate/src/hosts.rs:347`) compares `/tmp` paths with the host's `/private/tmp` command
