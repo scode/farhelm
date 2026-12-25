@@ -557,50 +557,104 @@ Each rule's `enforced_by` list gains the PR's new tests.
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-25 (claim 994aba).
+### 2026-12-25: answer to a blocked question
 
-### What is done
+The question, as the executor put it:
 
-This plan makes three problems in Farhelm's chat view (Antigravity (Farhelm) sessions) go away: a failed Restart could
-lose the old conversation, a failed Restart that also couldn't be saved left a session nobody could open, stop or
-restart, and Restart/Replace on several marked sessions could start over a session whose conversation Farhelm hadn't
-saved yet. On 2026-12-24 you decided that a failed restart keeps the old conversation.
+> Blocked on 2026-12-25 (claim 994aba).
+>
+> ### What is done
+>
+> This plan makes three problems in Farhelm's chat view (Antigravity (Farhelm) sessions) go away: a failed Restart could
+> lose the old conversation, a failed Restart that also couldn't be saved left a session nobody could open, stop or
+> restart, and Restart/Replace on several marked sessions could start over a session whose conversation Farhelm hadn't
+> saved yet. On 2026-12-24 you decided that a failed restart keeps the old conversation.
+>
+> All of it is built, in three draft pull requests: [#6140](https://github.com/scode/farhelm/pull/6140/changes),
+> [#6154](https://github.com/scode/farhelm/pull/6154/changes) and
+> [#6163](https://github.com/scode/farhelm/pull/6163/changes). The tests pass, and the code reviews and the
+> spec-compliance review are finished. The delivery report is written.
+>
+> ### What is missing
+>
+> Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
+> reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed
+> out on the machine this plan ran on, and signing in needs your account. So nobody but the author has reviewed the new
+> messages below for wording, except where noted.
+>
+> - On a session's row, after Restart/Replace on marked sessions left it alone (this one was approved with the plan):
+>   "The original session has a conversation Farhelm hasn't saved, so it wasn't replaced. Try again, or use the
+>   session's own Replace to start over without it."
+> - In the same place, when the agent's process ended too early to tell: "The original session's agent ended before
+>   Farhelm had read all of its output, so Farhelm can't tell whether the session can resume. Use the session's own
+>   Replace to start over."
+> - When Restart can't read the old conversation: "the agent host holding this session's conversation could not be read
+>   (it did not finish within 10 seconds), so nothing was restarted; try again". The part in parentheses varies.
+> - Added to a failed Restart's error when undoing it couldn't be saved: "and undoing the restart could not be saved
+>   (the reason); restart the session again once Farhelm can save on this machine".
+>
+> ### The question
+>
+> How should the wording review be settled?
+>
+> 1. **Sign in to Antigravity on the machine that runs the plans, then answer that it is done.** The next agent to take
+>    this plan runs the review, applies what it finds and delivers. This costs you one sign-in, which later plans with
+>    new on-screen text on that machine will use too.
+> 2. **Accept the wording as it is above, for this plan only.** The next agent delivers without the review, and the
+>    report says so. The risk is limited to clumsy wording in four rare error messages, which can be changed later.
+>    "Agent host" in the third one is a term users may not know, though older messages already use it.
+>
+> Recommendation: the first, because later plans need that sign-in too. If it can't happen for a while, the second is
+> reasonable, because the fixes prevent lost conversations and shouldn't wait long for wording.
 
-All of it is built, in three draft pull requests: [#6140](https://github.com/scode/farhelm/pull/6140/changes),
-[#6154](https://github.com/scode/farhelm/pull/6154/changes) and
-[#6163](https://github.com/scode/farhelm/pull/6163/changes). The tests pass, and the code reviews and the
-spec-compliance review are finished. The delivery report is written.
+The maintainer's answer:
 
-### What is missing
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". If the maintainer later decides differently, that is a follow-up, not a reason to stop this plan.
 
-Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
-reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed out
-on the machine this plan ran on, and signing in needs your account. So nobody but the author has reviewed the new
-messages below for wording, except where noted.
+**The wording review is done, so nobody has to sign in for this plan, and nothing is waived.** The landing monitor's
+machine is signed in to Antigravity. The monitor ran the review there as `.agents/user-facing-text-review.md` requires:
+on `gemini-4-neon` at `high` effort, over the whole stack as pushed (`d2fbecbdb..3eb13ec51`, #6140, #6154 and #6163).
+Its findings follow. Treat them like the findings of a review you ran yourself: take what is right, keep the meaning,
+and say in the report which ones you took and who ran the review.
 
-- On a session's row, after Restart/Replace on marked sessions left it alone (this one was approved with the plan): "The
-  original session has a conversation Farhelm hasn't saved, so it wasn't replaced. Try again, or use the session's own
-  Replace to start over without it."
-- In the same place, when the agent's process ended too early to tell: "The original session's agent ended before
-  Farhelm had read all of its output, so Farhelm can't tell whether the session can resume. Use the session's own
-  Replace to start over."
-- When Restart can't read the old conversation: "the agent host holding this session's conversation could not be read
-  (it did not finish within 10 seconds), so nothing was restarted; try again". The part in parentheses varies.
-- Added to a failed Restart's error when undoing it couldn't be saved: "and undoing the restart could not be saved (the
-  reason); restart the session again once Farhelm can save on this machine".
+- Don't run the review again, unless you change user-visible wording beyond these findings. If you have to and
+  Antigravity is signed out where you are, block again and name the changed sentences.
+- Change words only. Which errors are refusals, which can be tried again, and what a caller gets as the kind of error
+  must stay as they are. Where a sentence is also used elsewhere, check that the new words fit there too.
+- Where a test, a rule or a changelog draft quotes a sentence you change, change it too. The rules' meaning stays as it
+  is.
 
-### The question
+### Findings
 
-How should the wording review be settled?
+1. Restart when the old conversation can't be read (`crates/farhelm-supervisor/src/service/core/direct_agents.rs`).
+   - Before: "the agent host holding this session's conversation could not be read ({why}), so nothing was restarted;
+     try again"
+   - After: "Farhelm couldn't read this session's conversation history ({why}), so nothing was restarted. Try again."
+   - Why: users know a host as a machine, so "agent host" sounds as if the remote machine had failed.
+2. One reason in those parentheses (`crates/farhelm-supervisor/src/direct_agent/runtime.rs`).
+   - Before: "the host went away"
+   - After: "the process holding it ended"
+   - Why: the same confusion with a machine.
+3. Another reason in those parentheses (same file).
+   - Before: "it did not finish within {} seconds"
+   - After: "timed out after {} seconds"
+   - Why: "it" is unclear.
+4. A Restart that failed, and whose undoing couldn't be saved either
+   (`crates/farhelm-supervisor/src/service/core/direct_agents.rs`).
+   - Before, as the user sees it: "starting the restarted agent's host: and undoing the restart could not be saved (the
+     reason); restart the session again once Farhelm can save on this machine: (the first error)"
+   - After: "Farhelm couldn't start the agent again (the first error) and couldn't save that the restart was undone (the
+     reason). Restart the session again once Farhelm can save on this host."
+   - Why: the pieces are joined in the wrong order, so the sentence starts with "and" after a colon, and the first error
+     stands behind the advice. This needs the message to be put together in one place instead of wrapped twice. Keep the
+     kind of the first error, and keep both reasons in what is logged.
+5. A Restart that can't read the session from Farhelm's database (same file).
+   - Before: "reading whether this session's last launch was confirmed"
+   - After: "reading this session's saved state"
+   - Why: "confirmed" here is an internal term.
 
-1. **Sign in to Antigravity on the machine that runs the plans, then answer that it is done.** The next agent to take
-   this plan runs the review, applies what it finds and delivers. This costs you one sign-in, which later plans with new
-   on-screen text on that machine will use too.
-2. **Accept the wording as it is above, for this plan only.** The next agent delivers without the review, and the report
-   says so. The risk is limited to clumsy wording in four rare error messages, which can be changed later. "Agent host"
-   in the third one is a term users may not know, though older messages already use it.
-
-Recommendation: the first, because later plans need that sign-in too. If it can't happen for a while, the second is
-reasonable, because the fixes prevent lost conversations and shouldn't wait long for wording.
+The two sentences for Restart and Replace on marked sessions need no change. The first is the one approved with the
+plan.
