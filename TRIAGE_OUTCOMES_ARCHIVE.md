@@ -68935,3 +68935,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `wmpqvtpqoyss`, bookmark
   `plan/files-arrive-whole/03-waiting-agent-uploads`,
   [#6283](https://github.com/scode/farhelm/pull/6283/changes).
+
+## attachment-failure-strip-unbounded.md
+
+- Outcome: `fix code`
+- Assessment: You drop a lot of files on a terminal and they all fail. The failure messages pile up over the terminal
+  with no limit, no scrolling and no way to close them, hiding the agent's screen until you attach another file.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. strip() in
+  crates/gui/farhelm-gui/src/terminal/attachments.rs:317-341 has no maximum height, scrolling or dismiss control. Lines
+  go only on a new attachment, a new refusal or, for some, a reconnect; hand_over carries them along. The chat view's
+  version (InFlowStrip, 343-430) is capped and scrolls. R-EDBS2 requires the messages to stay. Not verified: How many
+  lines it takes to cover a normal window. Bucket: `other`. Other fits: rare, and attaching again clears it.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
+  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
+  versus extreme complexity tradeoff."
+- Completion criteria: Cap the height and make it scroll like the chat view's, or show a few lines and a count, or add a
+  dismiss button. About 70 lines, tests included.
+- Execution: Fixed as decided. Change `qpxqlrwzvktu`, bookmark
+  `plan/files-arrive-whole/04-bounded-strip`,
+  [#6284](https://github.com/scode/farhelm/pull/6284/changes).

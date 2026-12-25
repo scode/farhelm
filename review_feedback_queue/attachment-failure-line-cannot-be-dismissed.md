@@ -12,20 +12,19 @@ another file or image.
 
 ## Details
 
-`strip` (`crates/gui/farhelm-gui/src/terminal/attachments.rs:317-341`) is an absolute overlay with no listener. The
-lines are cleared only by `attach` (`:846`) and `refuse` (`:923`); `live` (`:941`) removes only the not-connected
-refusal, and `hand_over` (`:1073`) carries failures to the session's next terminal. The module docs state this lifetime.
-In a chat the lines are a row of their own and cover nothing, but they cannot be closed there either, and sending a
-prompt does not clear them.
+`Strip` (`crates/gui/farhelm-gui/src/terminal/attachments.rs`) scrolls and has no control that closes it. Its lines go
+once a file, an image or text from a later offer has uploaded (a refused offer leaves them); `live` removes only the
+not-connected refusal, and `hand_over` carries failures to the session's next terminal. The module docs state this
+lifetime. In a chat the lines are a row of their own and cover nothing, but they cannot be closed there either, and
+sending a prompt does not clear them.
 
-`attachment-failure-strip-unbounded.md` records that many failures grow without a limit. Its triage outcome allows a
-capped scrolling strip, a count or a dismiss button, and `plans/queue/files-arrive-whole.md` chose the first: "The strip
-scrolls; it has no count and no dismiss button." Its reason is that a line can be the only record of where a file
-landed. That is a reason not to hide a line by itself. It is no reason to keep one the user has read and wants gone, and
-a single line never reaches the cap.
+`attachment-failure-strip-unbounded.md`, since settled, recorded that many failures grew without a limit. Its triage
+outcome allows a capped scrolling strip, a count or a dismiss button, and `plans/queue/files-arrive-whole.md` chose the
+first: "The strip scrolls; it has no count and no dismiss button." Its reason is that a line can be the only record of
+where a file landed. That is a reason not to hide a line by itself. It is no reason to keep one the user has read and
+wants gone, and a single line never reaches the cap.
 
-Fix: a small close button on the strip, as the tunnel notice in the same terminal has (R-14Z7Z). It fits the plan's PRs
-4 and 5, which already give the strip scrolling, a keyboard stop and its own handling of clicks. To verify, let one
+Fix: a small close button on the strip, as the tunnel notice in the same terminal has (R-14Z7Z). To verify, let one
 upload fail, then type, click and reconnect; the line stays.
 
 Confidence: confirmed from source; how much text it hides depends on the agent's screen. Suggested bucket: `other`,

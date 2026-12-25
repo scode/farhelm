@@ -1484,7 +1484,13 @@ impl AttachedTerminal {
     /// one wheel message per event that moves at least a line (a mouse report, or arrow keys the supervisor makes on
     /// the alternate screen without reporting); otherwise it scrolls the terminal's own history. A wheel the program
     /// owns goes out only while the terminal is live. After exit the wheel scrolls retained output locally.
+    ///
+    /// A turn over an attachment strip that scrolls is the strip's alone ([`Attachments::takes_wheel`]).
     fn wheel(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.attachments.read(cx).takes_wheel(event.position) {
+            cx.stop_propagation();
+            return;
+        }
         let Some(view) = self.committed.clone() else {
             return;
         };
@@ -2529,7 +2535,7 @@ impl Render for AttachedTerminal {
             .or_else(|| self.files.read(cx).status_line(cx));
         let tunnel_notice = tunnels::notice_line(&self.tunnels, window, cx);
         // The attachments' strip, over the bottom right of the grid's area: it takes no room, so it never resizes the
-        // program, and no pointer, so the grid under it keeps every gesture.
+        // program, and leaves every press to the grid under it. Under the veil it is no Tab stop.
         // While dictating, stack both in the same absolute box. A failure
         // can wrap to several lines and must not cover the Send button.
         let voice = crate::voice::overlay::for_surface(cx.entity_id(), cx).filter(|_| !self.inert);
@@ -2556,10 +2562,22 @@ impl Render for AttachedTerminal {
             )),
             (None, None) => None,
         };
-        let attachment_strip = self.attachments.read(cx).strip(voice.is_some(), cx);
+        let attachment_strip = self.attachments.read(cx).strip_over(!self.inert);
         let bottom = match voice {
             Some(voice) => Some(voice.children(attachment_strip).into_any_element()),
-            None => attachment_strip,
+            // Outside the grid's element, as the overlay below is, so that the terminal's key context doesn't reach the
+            // strip: Tab and the scroll keys are the strip's own while it has focus.
+            None => attachment_strip.map(|strip| {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .flex_col()
+                    .justify_end()
+                    .items_end()
+                    .child(strip)
+                    .into_any_element()
+            }),
         };
         // The refused click's explanation and the tunnel notice, stacked at the top of the grid's area so neither
         // hides the other. Drawn outside the grid's element: a press on the notice's Dismiss must not also be a press

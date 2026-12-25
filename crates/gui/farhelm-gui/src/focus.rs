@@ -1213,8 +1213,8 @@ pub enum OnPress {
     /// element a press focuses wins, as on a web page, so a click into a dialog's text field leaves the field focused.
     Focus,
     /// A press leaves focus where it is: a layer's container, whose empty space keeps focus on the control in use. A
-    /// tab stop of this kind (a reply table's, an approval card's text) counts as a text field for [`TabReach`], as one
-    /// of the [`OnPress::Focus`] kind does.
+    /// tab stop of this kind (a reply table's, an approval card's text, a terminal's upload strip) counts as a text
+    /// field for [`TabReach`], as one of the [`OnPress::Focus`] kind does.
     Keep,
 }
 

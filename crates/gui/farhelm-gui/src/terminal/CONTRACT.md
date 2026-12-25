@@ -28,7 +28,12 @@ reason = "renderer fixtures (grid recordings through the real encoder) used by s
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "the file status line precedence (R-GJ3JZ) needs a summary that names its shared line and what a refused click does to be followed alone, which takes the summary about 0.12 KB past the 2.5 KB cap; left for summary maintenance"
+reason = "the file status line precedence (R-GJ3JZ) needs a summary that names its shared line and what a refused click does to be followed alone; with the rule on attachment messages (R-QGTVP), the summary is past the 2.5 KB cap; left for summary maintenance"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "size"
+reason = "the rule on attachment messages (R-QGTVP), whose detail says why no message is hidden and which input the strip takes, brings the file past 15.0 KB; splitting the attachment rules out needs a submodule, left for spec maintenance"
 
 [[allowance]]
 file = "INTERNALS.md"
@@ -74,6 +79,11 @@ hovers and clicks) is in `INTERNALS.md`.
 - R-QYD9H: The file display's stripe and size color use decimal sizes (1000 bytes per KB) and exact byte thresholds.
 - R-8D3PZ: Admitted downloads ask the helm to save into Downloads, adding `open` only on modifier-click when stat
   offered it; copy-contents neither saves nor opens.
+
+**Attachment messages**
+
+- R-QGTVP: A terminal's attachment messages cover a bounded part of it and scroll past that, with every line reachable
+  by pointer and by keyboard unless the terminal is inert (R-W4PPP).
 
 **Text size and host frame**
 
@@ -208,6 +218,23 @@ nothing (R-FS5ZT).
 
 enforced_by: test:files/tests.rs::a_click_saves_into_downloads_and_the_line_says_where,
 test:files/tests.rs::the_modifier_click_opens_only_what_the_helm_offered
+
+### R-QGTVP: Attachment messages leave the terminal in view
+
+The strip lies over the bottom right of the terminal, clear of its scrollbar, at most a third of its height and 80% of
+its width. The strip never drops a line to make room: a line that says a file wasn't attached, or where one went without
+its path being typed, can be the only record of the file (R-EDBS2). So it scrolls, and has neither a count nor a dismiss
+button.
+
+The terminal's key context doesn't cover the strip, so Shift+Tab from the controls after the terminal reaches it, and
+Tab in the terminal stays the program's (R-Y35VV). A wheel turn over a strip that has more to show is the strip's alone;
+over one that shows everything it is the terminal's.
+
+enforced_by: test:attached/tests.rs::many_attachment_messages_leave_most_of_the_terminal_in_view,
+test:attached/tests.rs::a_wheel_turn_over_an_overflowing_strip_is_the_strips,
+test:attached/tests.rs::a_wheel_turn_over_a_strip_that_fits_is_the_terminals,
+test:attachments/tests.rs::the_strip_is_read_with_the_keyboard_from_outside_the_terminal,
+test:attachments/tests.rs::focus_goes_to_the_terminal_when_the_strip_it_was_on_goes
 
 ### R-WNZFC: Terminal text size stays on whole-point steps
 

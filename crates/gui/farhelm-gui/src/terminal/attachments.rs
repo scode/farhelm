@@ -20,12 +20,13 @@
 //!   decide whether it can still submit the prompt. Its audio and its upload stay with the holder
 //!   ([`crate::voice::recordings`]), so the rules below about failures and interruptions aren't for it: the session's
 //!   recording bar says what became of it, and it is never lost with the terminal (R-MC1DX).
-//! - Every failure is shown in the strip at the bottom right of the terminal ([`strip`]), which takes no room from the
-//!   grid, and says whether the upload was definitely not attached or its outcome cannot be told
-//!   ([`TransferError::upload_outcome`]). A failure stays until a later paste or drop uploads something
-//!   ([`Attachments::supersede`]), never on a timer, and outlives its terminal ([`Carried`]). On a direct agent's
-//!   surface the strip is a row of its own below the transcript ([`InFlowStrip`]), so it never covers the newest rows: a
-//!   capped one that Tab reaches and the scroll keys scroll, with its newest line in view.
+//! - Every failure is shown in the strip ([`Strip`]) and says whether the upload was definitely not attached or its
+//!   outcome cannot be told ([`TransferError::upload_outcome`]). A failure stays until a later paste or drop uploads
+//!   something ([`Attachments::supersede`]), never on a timer, and outlives its terminal ([`Carried`]).
+//! - The strip lies over the bottom right of a terminal, where it takes no room from the grid ([`Place::Overlay`]). On a
+//!   direct agent's surface it is a row of its own below the transcript ([`Place::Row`]), so it never covers the newest
+//!   rows. Either way its height is capped, it has its newest line in view, and Tab reaches it and the scroll keys
+//!   scroll it.
 //! - Files or an image offered to a terminal that can't take a path, or text pasted via file upload there, are refused
 //!   with the reason ([`Unready`]), and the refusal goes once the terminal is live again.
 //! - A terminal that goes away with uploads running or waiting preserves each outcome ([`Attachments::hand_over`]).
@@ -56,13 +57,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use farhelm_helm_client::{TransferError, Transfers, UploadOutcome};
 use farhelm_proto::ui_channel::SessionRow;
 use gpui::{
-    AnyElement, App, ClipboardEntry, ClipboardItem, Context, Div, ElementId, EventEmitter, Global,
-    Image, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce,
+    App, Axis, ClipboardEntry, ClipboardItem, Context, Div, ElementId, EventEmitter, Global, Image,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, RenderOnce,
     ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled, Subscription, Task,
-    Window, div, prelude::FluentBuilder as _, px, relative,
+    Window, div, px, relative,
 };
 
-use crate::components::{Ring, Role, overflow_cue, scroll_stop};
+use crate::components::{Ring, Role, SCROLLBAR_WIDTH, overflow_cue, scroll_stop_on_axis};
+use crate::focus;
 use crate::host_text::{HostSentence, HostText};
 use crate::local_state::{self, LocalState};
 use crate::notices::{self, InterruptedUploads, Notice};
@@ -364,58 +366,19 @@ const INTERRUPTED_UNKNOWN_TEXT: &str =
 
 // ---- The strip -------------------------------------------------------------------------------------------------------
 
-/// The strip at the bottom right of a terminal (the old `.attach-status`): `busy` says what is uploading, then come
-/// `lines`, the failures and refusals, oldest first. `None` when there is nothing to say.
+/// The strip: what is uploading, then the failures and refusals, oldest first (the old `.attach-status`).
 ///
-/// Overlaid on the terminal rather than placed beside it, because a line that took room from the grid would resize the
-/// program twice per upload, reflowing its scrollback and making a full-screen agent redraw (the old stylesheet's
-/// reason, which holds the same here). Bottom right and as wide as its text, at most 80% of the terminal, because the
-/// cursor's row is at the bottom and its right end is almost always empty. It takes no pointer input: it has no
-/// listener, so a selection dragged into its corner reaches the terminal, as the old `pointer-events: none` made it.
-fn strip(
-    busy: Option<HostSentence>,
-    lines: &[HostSentence],
-    stacked: bool,
-    cx: &App,
-) -> Option<AnyElement> {
-    if busy.is_none() && lines.is_empty() {
-        return None;
-    }
-    let palette = theme::palette(cx);
-    let strip = strip_ground(
-        div()
-            .id(STRIP_ID)
-            .debug_selector(|| STRIP_ID.into())
-            .role(Role::Status)
-            .aria_label(strip_label(busy.as_ref(), lines))
-            .when(!stacked, |strip| strip.absolute().right_0().bottom_0())
-            .max_w(relative(0.8))
-            .px(STRIP_PADDING.1)
-            .py(STRIP_PADDING.0)
-            .flex()
-            .flex_col()
-            .children(strip_lines(busy, lines, palette.fg_dim, palette.danger)),
-        cx,
-    );
-    Some(strip.into_any_element())
-}
-
-/// The strip as a row of its own, for a direct agent's surface to place between its transcript and its prompt area.
-/// The overlay's reason does not hold there: no program reads a transcript's size, and an overlay covers its bottom
-/// rows, the newest ones, where the supervisor's count of what a `/clear` discarded can be the last row (R-QHC43).
-/// Scrolling never uncovers a bottom row, so the strip takes room instead.
-///
-/// The row is at most `max_height` tall, the room its owner budgets for it, and scrolls past that, so a batch of
-/// failures (one per file of an offer) takes no more of the owner's layout than that room and still keeps every
-/// failure (R-EDBS2). Three things keep every line within reach of that small window:
+/// It is drawn in one of two places ([`Place`]) and in both takes a bounded part of its owner's area and scrolls past
+/// that, so a batch of failures (one per file of an offer) hides neither the terminal nor the transcript and still keeps
+/// every failure (R-EDBS2), each of which can be the only record of where a file went. Three things keep every line
+/// within reach of that small window:
 ///
 /// - It is the component layer's scroll stop (R-A06TZ, R-KNSJK): Tab reaches it, the scroll keys scroll it, and its
 ///   accessible name reads every line. Its role is the status role, not the region role other scroll stops take, so a
 ///   screen reader announces a new failure (R-2ZY9Q's exception, R-R6TZG). It is a stop whenever it is drawn on a
-///   surface that is not inert, short content included, as the permission details beside it and a `ScrollBox` are;
+///   surface that is not inert, short content included, as the permission details beside a chat's and a `ScrollBox` are;
 ///   under the inert veil it is the same status with no stop, since an inert surface draws no Tab stop (R-40VYY,
-///   R-CZFGC). As with the permission details, a press on it takes focus from the editor (the stop's
-///   `OnPress::Focus`), so a click there leaves the keys with the strip until the user goes back.
+///   R-CZFGC).
 /// - Every line added scrolls it to its end ([`Attachments::add`]), so a failure that arrives below the visible lines
 ///   shows at once, whatever the reader had scrolled to. Deliberately, that also scrolls the `Attaching …` line, drawn
 ///   first, out of view once the failures fill the slot: the newest failure wins, and the busy line stays in the
@@ -423,23 +386,69 @@ fn strip(
 /// - While its lines overflow, a slim thumb at its right edge shows how much more there is and where the visible part
 ///   sits ([`overflow_cue`]), the busy line scrolled out of view included.
 #[derive(IntoElement)]
-pub(crate) struct InFlowStrip {
+pub(crate) struct Strip {
     /// What is uploading now, drawn first ([`Attachments::busy`]). `None` with nothing running.
     busy: Option<HostSentence>,
     /// The failures and refusals standing, oldest first, drawn below the busy line in the danger color.
     lines: Vec<HostSentence>,
-    /// The owner's scroll state for the row ([`Attachments::scroll`]), so a line added between frames can ask for the
+    /// The owner's scroll state for the strip ([`Attachments::scroll`]), so a line added between frames can ask for the
     /// end before the next draw.
     scroll: ScrollHandle,
-    /// The tallest the row may be: the slot its owner's layout budgets for it. Taller content scrolls inside it.
-    max_height: Pixels,
-    /// Whether the row is a Tab stop: everywhere but under the inert veil.
+    place: Place,
+    /// Whether the strip is a Tab stop: everywhere but under the inert veil.
     stop: bool,
 }
 
-impl RenderOnce for InFlowStrip {
+/// Where a [`Strip`] is drawn, which settles its size, its colors and what a press on it does.
+#[derive(Clone, Copy)]
+enum Place {
+    /// At the bottom right of a terminal, over it, at most [`OVERLAY_SHARE`] of its height and 80% of its width.
+    ///
+    /// Overlaid rather than placed beside the terminal, because a line that took room from the grid would resize the
+    /// program twice per upload, reflowing its scrollback and making a full-screen agent redraw (the old stylesheet's
+    /// reason, which holds the same here). Bottom right and only as wide as its text, because the cursor's row is at the
+    /// bottom and its right end is almost always empty.
+    ///
+    /// It stays clear of the terminal's own scrollbar ([`SCROLLBAR_WIDTH`], a column the grid leaves free), or the thumb
+    /// that says the strip has more to show would lie on the bar, and dragging it would scroll the terminal.
+    ///
+    /// The terminal is under it, so it doesn't take focus from a press ([`focus::OnPress::Keep`]) and hides nothing
+    /// from the pointer: the press and the drag it may start are the terminal's too, as the old `pointer-events: none`
+    /// had it. The one thing it keeps for itself is a wheel turn while it has more to show
+    /// ([`Attachments::takes_wheel`]).
+    ///
+    /// The owner puts it in a box as large as the terminal, which these shares are of.
+    Overlay,
+    /// A row of its own between a direct agent's transcript and its prompt area, at most `max_height` tall: the room
+    /// its owner's layout budgets for it.
+    ///
+    /// The overlay's reason does not hold there: no program reads a transcript's size, and an overlay covers its bottom
+    /// rows, the newest ones, where the supervisor's count of what a `/clear` discarded can be the last row (R-QHC43).
+    /// Scrolling never uncovers a bottom row, so the strip takes room instead. As with the permission details below it,
+    /// a press on it takes focus from the editor ([`focus::OnPress::Focus`]), so a click there leaves the keys with the
+    /// strip until the user goes back.
+    Row { max_height: Pixels },
+}
+
+/// The largest share of a terminal's height the strip covers. A third keeps most of the screen readable, the rows above
+/// a prompt included, and still shows several failures at once in a window of ordinary size.
+const OVERLAY_SHARE: f32 = 1. / 3.;
+
+impl RenderOnce for Strip {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let label = strip_label(self.busy.as_ref(), &self.lines);
+        // A row sits directly on the transcript's dark ground in both appearances; the overlay brings its own ground,
+        // which follows the window's.
+        let palette = theme::palette(cx);
+        let (progress, danger, cue, ring) = match self.place {
+            Place::Overlay => (palette.fg_dim, palette.danger, palette.fg_dim, None),
+            Place::Row { .. } => (
+                theme::TERMINAL.ansi[14],
+                theme::DARK.danger,
+                theme::DARK.fg_dim,
+                Some(theme::DARK.accent),
+            ),
+        };
         // The stop is a box around the scrolling element, never the scrolling element itself (`scroll_box.rs`, "Its
         // shape"), so the ring and the overflow cue stay put while the lines move.
         let scroller = div()
@@ -450,44 +459,58 @@ impl RenderOnce for InFlowStrip {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .px(px(8.))
+            .px(match self.place {
+                Place::Overlay => STRIP_PADDING.1,
+                Place::Row { .. } => px(8.),
+            })
             .py(STRIP_PADDING.0)
-            // This placement sits directly on the transcript's dark ground in both appearances.
-            .children(strip_lines(
-                self.busy,
-                &self.lines,
-                theme::TERMINAL.ansi[14],
-                theme::DARK.danger,
-            ));
-        let row = div()
+            .children(strip_lines(self.busy, &self.lines, progress, danger));
+        let strip = div()
             .id(STRIP_ID)
             .debug_selector(|| STRIP_ID.into())
             .text_size(theme::metrics::TEXT_SM)
-            .line_height(px(17.))
             .relative()
             .flex_none()
             .flex()
             .flex_col()
-            .max_h(self.max_height)
             .child(scroller)
-            .child(overflow_cue(&self.scroll, theme::DARK.fg_dim));
-        if self.stop {
-            scroll_stop(
-                row,
-                &SharedString::from(STRIP_ID),
-                &self.scroll,
-                Role::Status,
-                label,
-                Ring {
-                    ink: Some(theme::DARK.accent),
-                    ..Ring::default()
-                },
-                window,
-                cx,
-            )
-        } else {
-            row.role(Role::Status).aria_label(label)
+            .child(overflow_cue(&self.scroll, cue));
+        let strip = match self.place {
+            Place::Overlay => strip
+                .max_w(relative(0.8))
+                .max_h(relative(OVERLAY_SHARE))
+                .mr(px(SCROLLBAR_WIDTH))
+                // It has to obscure the terminal text behind it.
+                .bg(theme::color(palette.bg_2))
+                .text_color(theme::color(palette.fg_0)),
+            Place::Row { max_height } => strip.line_height(px(17.)).max_h(max_height),
+        };
+        if !self.stop {
+            return strip.role(Role::Status).aria_label(label);
         }
+        let press = match self.place {
+            Place::Overlay => focus::OnPress::Keep,
+            Place::Row { .. } => focus::OnPress::Focus,
+        };
+        let id = SharedString::from(STRIP_ID);
+        let focus =
+            focus::control_handle(ElementId::Name(format!("{id}-focus").into()), window, cx);
+        scroll_stop_on_axis(
+            strip,
+            &id,
+            &focus,
+            &self.scroll,
+            Axis::Vertical,
+            press,
+            Role::Status,
+            label,
+            Ring {
+                ink: ring,
+                ..Ring::default()
+            },
+            window,
+            cx,
+        )
     }
 }
 
@@ -522,20 +545,11 @@ fn strip_lines(
     busy.into_iter().chain(lines)
 }
 
-/// The overlay has to obscure the terminal text behind it.
-fn strip_ground<E: Styled>(strip: E, cx: &App) -> E {
-    let palette = theme::palette(cx);
-    strip
-        .bg(theme::color(palette.bg_2))
-        .text_color(theme::color(palette.fg_0))
-        .text_size(theme::metrics::TEXT_SM)
-}
-
-/// The strip's element id, and the selector tests and the bridge find it by. In a direct agent's surface it is the
-/// row, which is also its scroll stop, not the scrolling element inside it ([`STRIP_SCROLLER_ID`]).
+/// The strip's element id, and the selector tests and the bridge find it by. It is the scroll stop, not the scrolling
+/// element inside it ([`STRIP_SCROLLER_ID`]).
 pub(crate) const STRIP_ID: &str = "terminal-attachment-status";
 
-/// The scrolling element inside a direct agent's strip ([`InFlowStrip`]).
+/// The scrolling element inside the strip ([`Strip`]).
 const STRIP_SCROLLER_ID: &str = "terminal-attachment-status-scroller";
 
 /// A new line's element id. Process-wide, because lines move between terminals ([`Carried`]) and two with one id in
@@ -769,9 +783,9 @@ pub(crate) struct Attachments {
     added: u64,
     /// Set once the terminal went away; from then on nothing is started or taken.
     retired: bool,
-    /// The scroll state of the strip drawn as a row of its own ([`InFlowStrip`]), kept here rather than in element
-    /// state because a line added between frames must ask for the strip's end ([`Self::add`]) before the next draw.
-    /// The overlay a terminal draws never scrolls and leaves it alone.
+    /// The strip's scroll state ([`Strip`]), kept here rather than in element state because a line added between frames
+    /// must ask for the strip's end ([`Self::add`]) before the next draw, and because the terminal under the strip has
+    /// to know which wheel turns are the strip's ([`Self::takes_wheel`]).
     scroll: ScrollHandle,
     /// Hands the lines over when the entity goes, and (for an agent terminal) takes those carried for it.
     _carry: Vec<Subscription>,
@@ -1219,12 +1233,12 @@ impl Attachments {
         self.add(sentence, false);
     }
 
-    /// Show `sentence` below the others, and scroll the in-flow strip to its end at its next layout, so the newest line
+    /// Show `sentence` below the others, and scroll the strip to its end at its next layout, so the newest line
     /// is in view however few the strip's slot shows (R-EDBS2). Always, even when the reader had scrolled the strip
     /// themselves: the new line is a failure or refusal they have not seen yet, and the older ones stay one scroll key
     /// away and in the strip's accessible name. Deliberately, this also scrolls the busy line (`Attaching …`, drawn
     /// first) out of view once the failures overflow the slot: the newest failure wins, the busy line stays in the
-    /// accessible name and one scroll key away, and the strip's thumb shows there is more ([`InFlowStrip`]).
+    /// accessible name and one scroll key away, and the strip's thumb shows there is more ([`Strip`]).
     fn add(&mut self, sentence: HostSentence, refusal: bool) {
         self.lines.push(Line {
             sentence,
@@ -1371,30 +1385,48 @@ impl Attachments {
             .collect()
     }
 
-    /// The strip, for the owner to draw over the bottom of its terminal; `None` when there is nothing to say.
-    /// When stacked, the recording overlay supplies the absolute positioning.
-    pub(crate) fn strip(&self, stacked: bool, cx: &App) -> Option<AnyElement> {
-        strip(self.busy(), &self.sentences(), stacked, cx)
+    /// The strip over a terminal ([`Place::Overlay`]), for the owner to draw in a box as large as the terminal; `None`
+    /// when there is nothing to say. `stop` makes it a Tab stop, which the owner withholds while inert.
+    pub(crate) fn strip_over(&self, stop: bool) -> Option<Strip> {
+        self.strip(Place::Overlay, stop)
     }
 
-    /// The strip as a row in the owner's layout, at most `max_height` tall, for a direct agent's surface, which places
-    /// it below its transcript rather than over it ([`InFlowStrip`]); `None` when there is nothing to say. `stop` makes
-    /// it a Tab stop, which the owner withholds while inert.
-    pub(crate) fn strip_in_flow(&self, max_height: Pixels, stop: bool) -> Option<InFlowStrip> {
-        let busy = self.busy();
-        if busy.is_none() && self.lines.is_empty() {
-            return None;
-        }
-        Some(InFlowStrip {
-            busy,
+    /// The strip as a row in the owner's layout ([`Place::Row`]), at most `max_height` tall, for a direct agent's
+    /// surface, which places it below its transcript rather than over it. Otherwise as [`Self::strip_over`].
+    pub(crate) fn strip_in_flow(&self, max_height: Pixels, stop: bool) -> Option<Strip> {
+        self.strip(Place::Row { max_height }, stop)
+    }
+
+    fn strip(&self, place: Place, stop: bool) -> Option<Strip> {
+        self.shown().then(|| Strip {
+            busy: self.busy(),
             lines: self.sentences(),
             scroll: self.scroll.clone(),
-            max_height,
+            place,
             stop,
         })
     }
 
-    /// The in-flow strip's scroll state, for tests that check what it shows.
+    /// Whether there is anything to say, so that the owner draws a strip. A recording that uploads isn't: its own bar
+    /// reports it, and a strip for it would be an empty box over the terminal.
+    fn shown(&self) -> bool {
+        self.busy().is_some() || !self.lines.is_empty()
+    }
+
+    /// Whether a wheel turn at `position` (window coordinates) is the strip's rather than the terminal's under it: over
+    /// a strip with more lines than it shows. GPUI scrolls the strip but passes the event on, so without this the same
+    /// turn would also scroll the terminal's history or reach its program. A strip already at the end it is turned
+    /// toward keeps the turn too, or a user reading to its last line would start moving the terminal without noticing.
+    ///
+    /// The bounds are the ones the strip was last drawn at, kept by its scroll state for as long as this lives, so they
+    /// count only while a strip is shown.
+    pub(crate) fn takes_wheel(&self, position: Point<Pixels>) -> bool {
+        self.shown()
+            && self.scroll.max_offset().y > px(0.)
+            && self.scroll.bounds().contains(&position)
+    }
+
+    /// The strip's scroll state, for tests that check what it shows.
     #[cfg(test)]
     pub(crate) fn strip_scroll(&self) -> ScrollHandle {
         self.scroll.clone()

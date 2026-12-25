@@ -557,6 +557,55 @@ impl Harness<'_> {
             .bounds
     }
 
+    /// Drop `count` files whose names aren't valid UTF-8 on the terminal: a refusal line each, and nothing uploaded.
+    fn refuse_names(&mut self, count: usize) {
+        let names = (0..count).map(|n| {
+            let name = [format!("/home/u/{n}-").as_bytes(), b"\xe9"].concat();
+            PathBuf::from(OsStr::from_bytes(&name))
+        });
+        self.drop_files(MAIN_PANE, names.collect());
+        assert_eq!(self.lines().len(), count, "the premise: a line each");
+    }
+
+    /// Focus the button drawn after the terminal.
+    fn focus_elsewhere(&mut self) {
+        let elsewhere = self.elsewhere.clone();
+        self.cx.update(|window, cx| {
+            let chosen = focus::Mark::take(cx);
+            focus::focus_control(&elsewhere, &chosen, window, cx);
+        });
+        settle(self.cx);
+    }
+
+    fn focus_terminal(&mut self) {
+        let handle = self
+            .cx
+            .update(|_, cx| self.owner.read(cx).focus_handle().clone());
+        self.cx.update(|window, cx| {
+            let chosen = focus::Mark::take(cx);
+            focus::choose_terminal(&handle, &chosen, window, cx);
+        });
+        settle(self.cx);
+    }
+
+    /// The main terminal's strip, as a fresh frame drew it.
+    fn strip_node(&mut self) -> gpui::DriverNode {
+        test_support::frame(self.cx)
+            .into_iter()
+            .find(|node| node.element_id.as_deref() == Some(STRIP_ID))
+            .expect("the strip is drawn")
+    }
+
+    /// How far the strip is scrolled down and how far it can scroll, both as of a fresh frame: the offset runs from
+    /// zero at the top to minus the second value at the end.
+    fn strip_scroll(&mut self) -> (Pixels, Pixels) {
+        redraw(self.cx);
+        let scroll = self
+            .cx
+            .update(|_, cx| self.owner.read(cx).attachments().read(cx).strip_scroll());
+        (scroll.offset().y, scroll.max_offset().y)
+    }
+
     /// Leave the line that says where an upload landed, by losing the link while it runs, and return it. The terminal
     /// is live again afterwards.
     fn landed(&mut self) -> &'static str {
@@ -2019,6 +2068,117 @@ fn the_strip_never_resizes_the_terminal(cx: &mut TestAppContext) {
         .into_iter()
         .any(|request| matches!(request, FakeTerminalRequest::Resize { .. }));
     assert!(!resized, "no resize went out");
+}
+
+/// Why this matters: the strip scrolls, and a line on it can be the only record of where a file landed, so a user
+/// without a pointer has to be able to read every one (R-QGTVP, R-W4PPP, R-A06TZ). The terminal under it keeps Tab for
+/// its program (R-Y35VV), so the way there is from the controls after the terminal.
+///
+/// Specified: with 30 lines, Shift+Tab from the button after the terminal focuses the strip, a status named by every
+/// line; Home shows its first line, End its last, and neither reaches the program. Tab goes back to the button. With the
+/// terminal focused, Tab is sent to the program and focus stays. While the terminal is inert the strip is a status that
+/// tracks no focus.
+#[gpui::test]
+fn the_strip_is_read_with_the_keyboard_from_outside_the_terminal(cx: &mut TestAppContext) {
+    const LINES: usize = 30;
+    let mut h = harness(cx);
+    h.refuse_names(LINES);
+    h.focus_elsewhere();
+    keys(h.cx, "shift-tab");
+    assert_eq!(
+        test_support::focused_id(h.cx).as_deref(),
+        Some(STRIP_ID),
+        "Shift+Tab from beside the terminal reached the strip"
+    );
+    let strip = h.strip_node();
+    assert_eq!(strip.role, Some(gpui::Role::Status));
+    let label = strip.label.expect("the strip is named");
+    for line in h.lines() {
+        assert!(label.contains(&line), "{line:?} is not in {label:?}");
+    }
+    keys(h.cx, "home");
+    let (top, hidden) = h.strip_scroll();
+    assert!(
+        top == px(0.) && hidden > px(0.),
+        "Home showed the first line ({top:?} of {hidden:?})"
+    );
+    keys(h.cx, "end");
+    let (end, hidden) = h.strip_scroll();
+    assert_eq!(end, -hidden, "End showed the last line");
+    assert!(h.sent().is_empty(), "the keys were the strip's");
+    keys(h.cx, "tab");
+    assert!(
+        test_support::focused(h.cx, &h.elsewhere),
+        "Tab from the strip returned to the button"
+    );
+
+    h.focus_terminal();
+    keys(h.cx, "tab");
+    assert!(test_support::terminal_focused(h.cx));
+    assert_eq!(h.sent().len(), 1, "Tab in the terminal is the program's");
+
+    let owner = h.owner.clone();
+    h.cx.update(|_, cx| owner.update(cx, |owner, cx| owner.set_inert(true, cx)));
+    settle(h.cx);
+    let inert = h.strip_node();
+    assert_eq!(inert.role, Some(gpui::Role::Status));
+    assert_eq!(inert.focus, None, "the inert strip is no Tab stop");
+}
+
+/// Why this matters: the strip lies over the terminal, and a click there that took the keyboard would leave the user
+/// typing at a message instead of the program (R-PQ114). Specified: a click on the strip, with the primary or the
+/// secondary button, leaves the terminal focused; with focus elsewhere it focuses the terminal, as a click beside the
+/// strip does.
+#[gpui::test]
+fn a_press_on_the_strip_is_one_on_the_terminal_for_focus(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.refuse_names(30);
+    let on_strip = test_support::center(h.cx, STRIP_ID);
+    for from_elsewhere in [false, true] {
+        for button in [gpui::MouseButton::Left, gpui::MouseButton::Right] {
+            if from_elsewhere {
+                h.focus_elsewhere();
+            }
+            assert_eq!(
+                test_support::terminal_focused(h.cx),
+                !from_elsewhere,
+                "the premise"
+            );
+            h.cx.simulate_mouse_down(on_strip, button, gpui::Modifiers::none());
+            h.cx.simulate_mouse_up(on_strip, button, gpui::Modifiers::none());
+            settle(h.cx);
+            assert!(
+                test_support::terminal_focused(h.cx),
+                "after a {button:?} click, from elsewhere: {from_elsewhere}"
+            );
+        }
+    }
+}
+
+/// Why this matters: what the strip says can go while the user is reading it, and keyboard focus left on nothing would
+/// swallow the next keys (R-S0XCJ). Specified: with focus on a strip that holds only the not-connected refusal, the
+/// reconnect that takes the refusal away puts focus in the terminal.
+#[gpui::test]
+fn focus_goes_to_the_terminal_when_the_strip_it_was_on_goes(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.drop_link();
+    h.drop_files(MAIN_PANE, vec![real_file()]);
+    assert_eq!(h.lines(), [DETACHED_TEXT], "the premise");
+    h.focus_elsewhere();
+    keys(h.cx, "shift-tab");
+    if test_support::focused_id(h.cx).as_deref() != Some(STRIP_ID) {
+        // The reconnect card's button comes after the strip in Tab's order.
+        keys(h.cx, "shift-tab");
+    }
+    assert_eq!(
+        test_support::focused_id(h.cx).as_deref(),
+        Some(STRIP_ID),
+        "the premise: the strip has focus"
+    );
+    h.attach();
+    redraw(h.cx);
+    assert_eq!(h.lines(), Vec::<String>::new(), "the premise: it went");
+    assert!(test_support::terminal_focused(h.cx));
 }
 
 /// The busy line must describe what is still running, not what started last, or it names a file that already landed.
