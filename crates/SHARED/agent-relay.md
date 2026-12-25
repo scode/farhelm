@@ -1,5 +1,5 @@
 +++
-participants = ["crates/farhelm/src/agent","crates/farhelm-supervisor/src/service","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/sessions","crates/farhelm-supervisor/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-supervisor/src/service/core"]
+participants = ["crates/farhelm/src/agent","crates/farhelm-supervisor/src/service","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/sessions","crates/farhelm-supervisor/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/service/core"]
 parts = ["agent-cli-core","agent-cli-approvals","agent-cli-launch","agent-cli-environments","sessions-delete","session-identity","session-creation"]
 +++
 
@@ -490,17 +490,18 @@ test:crates/farhelm-supervisor/src/service/handlers.rs::dispatch_refuses_an_inva
 ### R-MT5QX: Checks before relaying a create
 
 The doorway (`validate_agent_verb`) refuses a create that names `--host` on a spawn, since a spawn always creates on its
-own host. It holds template names to the bounds above, and a `--conversation` value to what
-`validate_named_conversation` accepts: a non-empty literal of at most 128 printable ASCII characters, with no space,
-quote or backslash, that no harness could read as an option (a leading dash) and Farhelm could not read as one of its
-placeholders or captured-restart locators (`pi:`, `omp:`, `codex:`, `grok:`, `claude:`). It does not check that such a
-conversation exists. The host name is bounded on its own (R-N51DP), as is the intent key, which must be non-empty and at
-most 512 bytes. The launch flags' JSON must fit the 64 KiB create cap.
+own host. It holds template names to the bounds above, and a `--conversation` value to a non-empty literal of at most
+4096 printable ASCII characters, with no space, quote or backslash, that no harness could read as an option (a leading
+dash) and Farhelm could not read as one of its placeholders or captured-restart locators (`pi:`, `omp:`, `codex:`,
+`grok:`, `claude:`). The helm applies the 128-byte limit to values that are not session files (R-Q5V18). Neither checks
+that such a conversation exists. The host name is bounded on its own (R-N51DP), as is the intent key, which must be
+non-empty and at most 512 bytes. The launch flags' JSON must fit the 64 KiB create cap.
 
 The supervisor checks inheritance separately. With `--inherit-agent`, it refuses a spawn from a legacy session
 (R-EY4Z6). Without `--inherit-agent`, it refuses a spawn if the CLI filled in `SpawnPlacement::inherited_launch`.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/handlers.rs::validate_agent_verb_bounds_the_creating_verbs,
+test:crates/farhelm-supervisor/src/service/handlers.rs::validate_agent_verb_bounds_a_named_conversation,
 test:crates/farhelm-supervisor/src/service/handlers.rs::a_forged_or_legacy_inheritance_is_refused_before_relaying,
 review
 

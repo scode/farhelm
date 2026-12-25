@@ -3853,10 +3853,6 @@ consequences.
   `R-05AM3` names (`farhelm-proto/src/launcher.rs:1733`) never starts from YOLO and never switches back, so a silent
   return of YOLO could pass it.
 
-- [`session-file-selector-length-limit.md`](session-file-selector-length-limit.md) — `is_plausible_conversation_id`
-  (`farhelm-proto/src/conversation.rs:45`) applies the 128-byte limit for bare IDs to Pi and OMP session file paths, and
-  the refusal names neither length nor the ASCII-only rule.
-
 - [`grok-restart-permission-test-cannot-fail.md`](grok-restart-permission-test-cannot-fail.md) — Test gap:
   `grok_restart_with_permission_uses_replacement_resume_template` (`agent_kind/mod.rs:4730`) builds both snapshots by
   hand and never runs the Restart with path, so it cannot catch a kept permission.

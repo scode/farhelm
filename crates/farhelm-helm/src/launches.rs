@@ -1786,6 +1786,39 @@ mod tests {
             super::named_start(&SessionLaunch::plain_command("echo hello"), "id".into()).is_err()
         );
     }
+
+    /// Specified (R-Q5V18, R-5JQT6): a named start puts a Pi or OMP session file's path of up to 4096 bytes whole into the
+    /// command, and refuses a longer one. An ID of another agent is refused over 128 bytes.
+    ///
+    /// Why: the supervisor's relay does not know the agent and lets 4096 bytes through for all of them, so the helm is
+    /// where an agent's too long ID is refused.
+    #[test]
+    fn named_start_holds_ids_and_session_files_to_their_own_limits() {
+        for (harness, limit) in [
+            (LaunchHarness::Pi, 4096),
+            (LaunchHarness::Omp, 4096),
+            (LaunchHarness::Claude, 128),
+            (LaunchHarness::AntigravityAcp, 128),
+        ] {
+            let launch = super::compile(selection(harness)).unwrap();
+            let longest = "p".repeat(limit);
+            let named = super::named_start(&launch, longest.clone()).expect("at the limit");
+            assert_eq!(named.conversation, longest, "{harness:?}");
+            if harness.named_conversation_is_file() {
+                assert!(
+                    named.argv.contains(&longest),
+                    "{harness:?}: {:?}",
+                    named.argv
+                );
+            }
+            let reason = super::named_start(&launch, longest + "p").unwrap_err();
+            assert!(
+                reason.contains(&format!("the limit is {limit}")),
+                "{harness:?}: {reason}"
+            );
+        }
+    }
+
     /// Custom replaces only the permission slot, with identical word boundaries
     /// in fresh and resume argv. It remains YOLO even for flags that name a
     /// guarded vendor mode; Farhelm intentionally does not interpret them.
