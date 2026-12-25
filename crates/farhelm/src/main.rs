@@ -1993,8 +1993,11 @@ fn main() -> anyhow::Result<()> {
     let invoked_as = program
         .as_deref()
         .and_then(|program| Path::new(program).file_name());
-    if invoked_as.is_some_and(|name| name == farhelm_helm::ASKPASS_JUMP_PROGRAM_NAME) {
-        return farhelm_helm::run_askpass_jump(arguments).context("starting SSH for a jump host");
+    if let Some(called_as) = program.as_deref()
+        && invoked_as.is_some_and(|name| name == farhelm_helm::ASKPASS_JUMP_PROGRAM_NAME)
+    {
+        return farhelm_helm::run_askpass_jump(called_as, arguments)
+            .context("starting SSH for a jump host");
     }
     let mut cli = if invoked_as.is_some_and(|name| name == farhelm_helm::ASKPASS_PROGRAM_NAME) {
         // OpenSSH supplies a single argument, which may begin with a dash or contain multiple lines.

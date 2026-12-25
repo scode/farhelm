@@ -1194,31 +1194,6 @@
   lines, tests included.
 - Execution: planned in `plans/queue/launcher-lists-stay-steady.md`
 
-## zshenv-path-breaks-proxyjump-sign-in.md
-
-- Outcome: `fix code`
-- Assessment: You reach a machine through a jump host in your SSH settings, and your zsh startup file sets the program
-  search path outright instead of adding to it. SSH in a terminal works, but Farhelm can never connect to or set up that
-  machine. The error doesn't point at the cause. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
-  reproduced. Sign-in runs ssh under the bare name farhelm-ssh-jump, found only through a private folder put first on
-  PATH (crates/farhelm-helm/src/ssh_sign_in.rs:219-250). The code's comments state both premises: OpenSSH builds the
-  jump command from that name, and it runs through the user's shell (crates/farhelm-helm/src/ssh/tailscale.rs,
-  documentation of proxy_option). The failure before any question is an ordinary failed attempt and returns before the
-  plain connection is tried (crates/farhelm-helm/src/manager.rs:5648-5700). No test covers the jump helper. Not
-  verified: Not run. zsh reading ~/.zshenv for `-c` commands and OpenSSH's use of its own name for jump hosts are well
-  known, but were not executed here. Whether ssh hides the 'command not found' line. Bucket: `high`. `high` is right
-  under 'severe rare failures'; `other` is defensible because the setup is unusual.
-- Decision: One question settled 26 findings: "Should adding, updating, removing and resuming a host work from the
-  host's real state, and never leave you stuck?" The maintainer chose "Fix all, and let a container host's address
-  change" on 2026-12-24: Includes a clearly worded “Forget this host” for a machine that is gone, which also drops
-  Farhelm's record of the containers and images there. If the machine only got a new address, you can enter it, and
-  Farhelm accepts it once it has confirmed the same machine and account. Nobody has worked out the size of that last
-  part. For this finding that means `fix code`.
-- Completion criteria: Don't depend on the search path: pass the helper's absolute path as ssh's own name when that path
-  needs no quoting, and fall back to plain `ssh` otherwise. Add a test with a shell that resets PATH. About 70 lines,
-  tests included.
-- Execution: planned in `plans/queue/ssh-sign-in-completes.md`
-
 ## tailscale-ssh-browser-check-link-hidden.md
 
 - Outcome: `fix spec+code`

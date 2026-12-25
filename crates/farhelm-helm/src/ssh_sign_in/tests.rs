@@ -678,3 +678,65 @@ async fn configuration_is_not_an_ssh_error_excerpt() {
         );
     }
 }
+
+/// Run `/bin/sh` in ssh's place, named for jumps with `helper`. Like OpenSSH for a `ProxyJump`, it runs its own name
+/// with the user's shell. That shell replaces PATH first, as a `~/.zshenv` can.
+async fn jump_through_a_shell_that_resets_path(dir: &Path, helper: &Path) -> std::process::Output {
+    let shell = dir.join("login-shell");
+    std::fs::write(
+        &shell,
+        "#!/bin/sh\nPATH=/nonexistent\nexport PATH\nexec /bin/sh \"$@\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut ssh = Command::new("/bin/sh");
+    name_for_jumps(&mut ssh, helper);
+    // `sh -c` reports its own argv[0] as `$0`. A script could not, because the kernel replaces it.
+    ssh.args([
+        "-c",
+        r#"echo "called as $0"; "$USER_SHELL" -c "$0 -W target jump""#,
+    ])
+    .env("USER_SHELL", &shell);
+    timeout(TEST_WAIT, ssh.output()).await.unwrap().unwrap()
+}
+
+/// A jump host must work whatever the user's shell does to PATH at startup: ssh runs the jump's command through that
+/// shell, and a helper found by a bare name is lost there, which ended every sign-in through a jump host.
+///
+/// A path that a shell or OpenSSH would read differently is never used as the name. ssh then keeps its own.
+#[farhelm_testtrace::test]
+async fn the_jump_helper_is_found_without_the_search_path() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let install = |parent: &Path| {
+        let helper = parent.join(askpass::ASKPASS_JUMP_PROGRAM_NAME);
+        std::fs::write(
+            &helper,
+            "#!/bin/sh\necho \"helper got $* with PATH $PATH\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
+        helper
+    };
+    let helper = install(dir.path());
+    let output = jump_through_a_shell_that_resets_path(dir.path(), &helper).await;
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!(
+            "called as {}\nhelper got -W target jump with PATH /nonexistent\n",
+            helper.display()
+        )
+    );
+
+    for folder in ["with space", "with%h", "with$HOME", "with'quote", "höher"] {
+        let folder = dir.path().join(folder);
+        std::fs::create_dir(&folder).unwrap();
+        let output = jump_through_a_shell_that_resets_path(dir.path(), &install(&folder)).await;
+        let shown = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(
+            shown.lines().next(),
+            Some("called as /bin/sh"),
+            "{folder:?}"
+        );
+        assert!(!shown.contains("helper got"), "{folder:?}");
+    }
+}
