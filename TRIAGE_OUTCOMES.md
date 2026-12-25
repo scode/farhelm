@@ -2582,30 +2582,6 @@
   rule states the behavior.
 - Execution: planned in `plans/queue/replies-match-session-changes.md`
 
-## stop-confirm-silent-when-filter-hides-row.md
-
-- Outcome: `fix code`
-- Assessment: With the list filtered to running sessions, you choose Stop and a question opens. If the session's status
-  changes meanwhile, it leaves the filtered list. Confirming then closes the question as if it had worked, but no Stop
-  is sent and its terminals keep running. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  stop.rs: confirm calls send, and plain_allowed returns false with no note when the store has no row for the key; its
-  other two refusals do write a note. The question outlives the row because its subject closes only when a complete,
-  unfiltered listing proves the session gone (session.rs:302-330). ask_about_row (menu.rs, about 650) centers the
-  question only when the row is out of the list's view; an anchored question closes with its row, so only the centered
-  form is affected. The open session always keeps its row. Not verified: How a user opens the menu of a row that is out
-  of view (keyboard after scrolling) was not run. Bucket: `other`. 'other' fits: rare, nothing is lost and Stop can be
-  pressed again.
-- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
-  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
-  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
-  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
-  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
-  versus extreme complexity tradeoff."
-- Completion criteria: Freeze the session's host with the question and check that host at the answer, as bulk Stop does,
-  so the Stop is sent. The smaller shape is to leave a refusal note, though it would sit on a hidden row. About 50
-  lines, tests included.
-- Execution: planned in `plans/queue/session-pane-cards-offer-help.md`
-
 ## hidden-row-yolo-question-disables-header.md
 
 - Outcome: `fix code`

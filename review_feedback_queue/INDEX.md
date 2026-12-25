@@ -1693,10 +1693,6 @@ consequences.
   `selection::automatic` (`session_list/selection.rs:211`) stops excluding a session once its Delete passed the 20 s
   reply bound, so the list can open a session that is still being deleted, against `R-Y9ZAR`.
 
-- [`stop-confirm-silent-when-filter-hides-row.md`](stop-confirm-silent-when-filter-hides-row.md) — `stop::confirm`
-  (`session_list/stop.rs:275`) returns silently when the filtered list no longer holds the session's row, so a confirmed
-  Stop closes as if it worked but is never sent (`R-08Z5Q`).
-
 - [`hidden-row-yolo-question-disables-header.md`](hidden-row-yolo-question-disables-header.md) — `replace_yolo::shown`
   (`session_list/replace_yolo.rs:141`) draws a row's YOLO question only on that row, so hiding the row leaves it nowhere
   while it still disables every action in the open session's header.

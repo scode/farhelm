@@ -452,6 +452,10 @@ fn tensorlake_work(
 /// Until the registry identifies the provider, even a tabless Stop might leave a billed machine running.
 pub(crate) const STOP_UNRESOLVED: &str = "Farhelm can't tell whether this session runs in a billed sandbox. Check Hosts before stopping the session.";
 
+/// [`STOP_UNRESOLVED`] for a Stop question that is still open after Confirm sent nothing: it says that the session wasn't
+/// stopped, and that the dialog has to be closed to reach Hosts.
+pub(crate) const STOP_UNRESOLVED_IN_QUESTION: &str = "This session wasn't stopped, because Farhelm can't tell whether it runs in a billed sandbox. Close this dialog and check Hosts.";
+
 /// One provider, seen through the GUI's vocabulary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ProviderUi(pub(crate) ProviderKind);

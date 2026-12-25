@@ -201,9 +201,9 @@ pub(super) fn not_started(key: &str, work: Work, label: &str, cx: &mut App) {
 }
 
 /// Report that the user's own action on one session was `refused` by the operation store. A confirmed question has closed
-/// by now, so a log line alone would look as if the action had worked (R-08Z5Q). The controls refuse a busy session
-/// before they ask, but work can still start while the question is open: a drag begun before it, released over it, sends
-/// its move.
+/// by now (only a centered Stop's stays up, and shows the reason too), so a log line alone would look as if the action
+/// had worked (R-08Z5Q). The controls refuse a busy session before they ask, but work can still start while the question
+/// is open: a drag begun before it, released over it, sends its move.
 ///
 /// Only a busy session gets the line ([`not_started`]). The store's other refusals mean an inert window, which every
 /// control already shows, and a key no helm serves.

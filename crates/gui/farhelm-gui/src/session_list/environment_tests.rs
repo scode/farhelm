@@ -24,16 +24,18 @@ use gpui::{Role, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 use super::environment::needs_confirmation;
-use super::host_rail::tests::{hover_help, texts_within};
+use super::host_rail::tests::{filtered, hover_help, texts_within};
 use super::lifecycle_tests::node_bounds;
-use super::menu_tests::{any_layer, drawn, label_of, snapshot};
+use super::menu_tests::{any_layer, drawn, ended, label_of, push, snapshot};
 use super::tests::{
-    Fixture, choose_menu_item as choose, launcher_drawn, open_main, painted_frame as texts, session,
+    Fixture, change, choose_menu_item as choose, launcher_drawn, open_main, painted_frame as texts,
+    session,
 };
 use crate::environment_ui::{ProviderUi, target_label};
 use crate::host_text::HostSentence;
 use crate::launcher::{draft::Tab, folder_default_tests::edit_draft};
 use crate::local_time::Zone;
+use crate::operations::{OpKey, Work};
 use crate::terminal::set::ADD_ID;
 use crate::test_support::{self, focused_id, frame, meta};
 
@@ -526,7 +528,8 @@ fn a_failed_host_lookup_blocks_stop_but_recovery_still_checks_activity(cx: &mut 
 }
 
 /// A question can outlive the provider metadata that made plain Stop available. Answering the
-/// question after the binding disappears must leave an explanation instead of sending the request.
+/// question after the binding disappears must leave an explanation instead of sending the request. This question stands
+/// beside its row, so it closes and the row, still in view, shows the explanation.
 #[gpui::test]
 fn plain_stop_rechecks_the_host_after_confirmation(cx: &mut TestAppContext) {
     let mut host = environment_host(Provider::Container, connected());
@@ -538,11 +541,220 @@ fn plain_stop_rechecks_the_host_after_confirmation(cx: &mut TestAppContext) {
     push_host(&mut fake, &host, cx);
     test_support::click(cx, "prompt-confirm");
     assert!(pending(&mut fake).is_empty());
+    assert!(!drawn(cx, "prompt"), "the question beside the row closed");
     assert!(
         label_of(cx, "session-outcome-a")
             .unwrap()
             .contains(crate::environment_ui::STOP_UNRESOLVED)
     );
+}
+
+/// The sessions listed above `z` in [`centered_stop`]: enough that `z` starts below the list's view.
+const ABOVE: usize = 60;
+
+/// The keys of the [`ABOVE`] sessions listed above `z`; the first is the open one.
+fn above() -> Vec<&'static str> {
+    (0..ABOVE)
+        // A fixture's key is `&'static str`; the test leaks a few.
+        .map(|index| &*Box::leak(format!("s{index:02}").into_boxed_str()))
+        .collect()
+}
+
+/// Ask Stop of `z`, an ended session on `host` with one terminal tab whose row is below the list's view, so that the
+/// question is centered in the window. The list's own Stop is called, as the row menu calls it: with the row out of view there
+/// is no menu button to press.
+fn centered_stop<'a>(
+    cx: &'a mut TestAppContext,
+    host: &HostView,
+) -> (FakeHelm, &'a mut VisualTestContext) {
+    let mut rows: Vec<_> = above().into_iter().map(|key| (session(key), 0)).collect();
+    rows.push((ended("z"), 1));
+    let (mut fake, cx) = open(cx, &rows, false, host);
+    pending(&mut fake);
+    cx.update(|window, cx| {
+        let list = super::window_list(window, cx).expect("the main view's list");
+        assert!(
+            !list.read(cx).row_in_view("z"),
+            "the premise: z is out of view"
+        );
+        let target = super::menu::actionable("z", cx).expect("z is listed");
+        let mark = crate::focus::Mark::take(cx);
+        list.update(cx, |list, cx| list.stop(&target, &mark, window, cx));
+    });
+    test_support::settle(cx);
+    assert!(drawn(cx, "prompt-confirm"), "the premise: the Stop asks");
+    (fake, cx)
+}
+
+/// Push a filter that leaves only `z` out, and check that the window holds no row for it while its question is still open.
+fn hide_z(fake: &mut FakeHelm, cx: &mut VisualTestContext) {
+    let shown = above();
+    fake.push(change(
+        filtered(&shown, ABOVE as u64 + 1, ABOVE as u64),
+        &[],
+        &["z"],
+    ));
+    test_support::settle(cx);
+    assert!(
+        drawn(cx, "prompt-confirm"),
+        "the premise: a filter proves nothing gone, so the question stays"
+    );
+    let held = cx.update(|_, cx| {
+        let store = crate::session::current_store(cx).expect("a UI session");
+        store
+            .read(cx)
+            .collections()
+            .get::<SessionRow>("z")
+            .is_some()
+    });
+    assert!(!held, "the premise: z's row left the store with the filter");
+}
+
+/// Why this matters: Confirm used to look for the session's row, so when a filter hid it while the question was open,
+/// the question closed as if the Stop had been sent, and the agent ran on (R-M9ES0, R-0GZCQ).
+///
+/// Specified: z's row shows its agent ended and lists one terminal tab, and its Stop question is centered in the window.
+/// A filter then leaves z out of the listing. Confirm stop sends exactly one Stop, for z, that closes its tabs but
+/// refuses an agent that is alive again, as the row the question was drawn from asks, and closes the question without
+/// waiting for the reply.
+#[gpui::test]
+fn a_centered_stop_is_sent_after_a_filter_hid_its_row(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Container, connected());
+    let (mut fake, cx) = centered_stop(cx, &host);
+    hide_z(&mut fake, cx);
+    test_support::click(cx, "prompt-confirm");
+    test_support::settle(cx);
+    let (_, body) = one(&mut fake, Method::Post, "/api/sessions/z/stop");
+    assert_eq!(
+        serde_json::from_value::<SessionStopRequest>(body).unwrap(),
+        SessionStopRequest {
+            refuse_if_tabs_open: false,
+            refuse_if_agent_running: true,
+            failed_run: None,
+        }
+    );
+    assert!(!drawn(cx, "prompt"), "the question closed with the request");
+}
+
+/// Why this matters: the centered question's row can be out of sight, so a note there alone would leave a refused Stop
+/// looking sent (R-GYPW2, R-X70QV). A Stop must also never turn into a Stop and suspend nobody asked for.
+///
+/// Specified: with z's Stop question centered and z filtered out, Confirm stop sends nothing and the question stays up
+/// with the reason, each time: after z's host lost its environment details, after it became one that needs Stop and
+/// suspend, and, once the host permits a plain Stop again, while another request for z is in flight. Cancel then closes
+/// the question. When the filter is cleared, z's row shows the last reason too.
+#[gpui::test]
+fn a_centered_stop_that_cannot_be_sent_stays_up_and_says_why(cx: &mut TestAppContext) {
+    let allowed = environment_host(Provider::Container, connected());
+    let (mut fake, cx) = centered_stop(cx, &allowed);
+    hide_z(&mut fake, cx);
+    let refused = |cx: &mut VisualTestContext, fake: &mut FakeHelm, reason: &str| {
+        test_support::click(cx, "prompt-confirm");
+        test_support::settle(cx);
+        assert!(pending(fake).is_empty(), "nothing is sent: {reason}");
+        let shown: String = texts_within(&frame(cx), "prompt")
+            .into_iter()
+            .map(|text| text.text.to_string())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(shown.contains(reason), "{reason:?} in {shown:?}");
+    };
+
+    let mut unresolved = allowed.clone();
+    unresolved.environment = None;
+    push_host(&mut fake, &unresolved, cx);
+    refused(
+        cx,
+        &mut fake,
+        "This session wasn't stopped, because Farhelm can't tell whether it runs in a billed sandbox. Close this dialog \
+         and check Hosts.",
+    );
+
+    push_host(
+        &mut fake,
+        &environment_host(Provider::Sandbox, connected()),
+        cx,
+    );
+    refused(
+        cx,
+        &mut fake,
+        "This session wasn't stopped. Close this dialog and use Stop and suspend instead.",
+    );
+
+    push_host(&mut fake, &allowed, cx);
+    cx.update(|_, cx| {
+        let operations = crate::session::current_operations(cx).unwrap();
+        operations.update(cx, |operations, cx| {
+            operations
+                .hold(&OpKey::session("z"), Work::TabOpen, cx)
+                .unwrap()
+        });
+    });
+    refused(
+        cx,
+        &mut fake,
+        "Not stopped: another operation was in progress. Try again.",
+    );
+
+    test_support::click(cx, "prompt-cancel");
+    assert!(!drawn(cx, "prompt"));
+    assert!(pending(&mut fake).is_empty());
+    // Listed first, z is in view.
+    let mut order = vec!["z"];
+    order.extend(above());
+    push(&mut fake, &order, &[(ended("z"), 1)], cx);
+    assert_eq!(
+        label_of(cx, "session-outcome-z").as_deref(),
+        Some("Stop: not started, another operation was in progress. Try again.")
+    );
+}
+
+/// The question borrows the reason that the session's unavailable buttons give as hover help, which has no final period
+/// for a deletion under way and has one for a failed deletion. In a dialog both must read as sentences.
+///
+/// Specified: with z listed below the list's view and another request for it in flight, Confirm stop in the centered
+/// question sends nothing and shows the reason with exactly one final period, while z's container is being deleted and
+/// after that deletion failed.
+#[gpui::test]
+fn a_centered_stop_of_a_deleting_environment_gives_its_reason_as_a_sentence(
+    cx: &mut TestAppContext,
+) {
+    for (failure, reason) in [
+        (
+            None,
+            "This session's container is being deleted, so its actions are unavailable.",
+        ),
+        (
+            Some("podman rm failed"),
+            "Deleting this session's container failed, so its actions are unavailable. Open Hosts to retry deleting it.",
+        ),
+    ] {
+        let (mut fake, cx) = centered_stop(cx, &environment_host(Provider::Container, connected()));
+        push_host(
+            &mut fake,
+            &environment_host(Provider::Container, deleting(failure)),
+            cx,
+        );
+        cx.update(|_, cx| {
+            let operations = crate::session::current_operations(cx).unwrap();
+            operations.update(cx, |operations, cx| {
+                operations
+                    .hold(&OpKey::session("z"), Work::TabOpen, cx)
+                    .unwrap()
+            });
+        });
+        test_support::click(cx, "prompt-confirm");
+        test_support::settle(cx);
+        assert!(pending(&mut fake).is_empty());
+        let shown: Vec<_> = texts_within(&frame(cx), "prompt")
+            .into_iter()
+            .map(|text| text.text.to_string())
+            .collect();
+        assert!(
+            shown.iter().any(|text| text == reason),
+            "{reason:?} in {shown:?}"
+        );
+    }
 }
 
 /// The focus coordinator's reveal (its module docs, after R-4XB1H): the control focus lands on is scrolled into view.
