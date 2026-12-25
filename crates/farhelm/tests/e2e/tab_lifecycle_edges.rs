@@ -4,25 +4,34 @@
 
 use crate::harness::*;
 
+use crate::host_creates::host_processes_in;
 use crate::terminal_tabs::{listed_tabs, run_in_shell, wait_for_shell, write_daemon_script};
 
-/// Observe that a delete racing a tab operation left no process with the owned session marker.
+/// Observe that a delete racing a tab operation left no process with the
+/// owned session marker and no terminal host under the test's `state`
+/// directory.
 ///
 /// Either operation may win. The caller checks its protocol outcome first;
-/// this independent process scan then covers descendants that could outlive
-/// an otherwise successful response. Keep the cleanup guard alive around it.
-async fn wait_for_tab_race_cleanup(session_id: &str, context: &str) {
+/// this independent process scan then covers what could outlive an otherwise
+/// successful response. The hosts need a scan of their own: a host carries
+/// no session marker (R-DCQ1C), so a leaked one never shows among the marked
+/// processes. The caller's session must be the only one under `state`, and
+/// the caller shows before its race that the scan sees that session's hosts,
+/// since a scan that finds nothing is this function's success. Keep the
+/// cleanup guard alive around it.
+async fn wait_for_tab_race_cleanup(session_id: &str, state: &std::path::Path, context: &str) {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
     loop {
-        let pids = marked_pids(session_id);
-        if pids.is_empty() {
+        let marked = marked_pids(session_id);
+        let hosts = host_processes_in(state);
+        if marked.is_empty() && hosts.is_empty() {
             return;
         }
         assert!(
             tokio::time::Instant::now() < deadline,
-            "{context}: marked processes survived: {pids:?}"
+            "{context}: still running: marked processes {marked:?}, terminal hosts {hosts:?}"
         );
-        // sleep-ok: repeat the owned-marker scan within the existing cleanup observation window, retaining the final survivor assertion.
+        // sleep-ok: repeat both owned-process scans within the existing cleanup observation window, retaining the final survivor assertion.
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
@@ -674,14 +683,18 @@ async fn a_stalled_tab_takes_the_stall_detach_alone_and_reattaches() {
 /// that shell's daemonized children alive with no row left to reap them
 /// from. Serialized, both orders are correct — an open that wins is swept
 /// by the delete behind it, and an open that loses finds no session at
-/// all — so the assertion is on the OUTCOMES rather than on which one won.
+/// all, and says so — so the assertion is on the OUTCOMES rather than on
+/// which one won.
 ///
 /// Staggered offsets rather than one fixed timing: the interesting
 /// interleavings are near the boundary and no single delay reliably lands
-/// on them.
+/// on them. In the last round the delete gets the head start, because an
+/// open that is sent first usually wins, and then nothing checks how a
+/// losing open is refused.
 #[farhelm_testtrace::test]
 async fn an_open_tab_racing_a_delete_leaves_one_coherent_winner() {
-    for offset_ms in [0, 5, 20, 60] {
+    for (open_after_ms, delete_after_ms) in [(0, 0), (0, 5), (0, 20), (0, 60), (20, 0)] {
+        let round = format!("open after {open_after_ms} ms, delete after {delete_after_ms} ms");
         let h = harness().await;
         let (session, _work) = basic_session(&h).await;
         let cleanup = MarkerCleanupGuard::new(session.id.clone());
@@ -693,21 +706,39 @@ async fn an_open_tab_racing_a_delete_leaves_one_coherent_winner() {
             .expect("attach");
         let mut seen = initial_replay;
         wait_for(&mut rx, &mut seen, "FAKE-AGENT READY", 20).await;
+        assert!(
+            !host_processes_in(h.state.path()).is_empty(),
+            "premise: the scan sees the agent's terminal host"
+        );
 
         let opener = h.second_client().await;
-        let open_id = session.id.clone();
-        let opening =
-            tokio::spawn(async move { opener.open_tab(&open_id).await.map(|tab| tab.id) });
-        // sleep-ok: vary the open/delete race's scheduling offset; either order is permitted, and deletion and cleanup are checked without assuming readiness.
-        tokio::time::sleep(Duration::from_millis(offset_ms)).await;
-        let deleted = h.client.delete_session(&session.id).await;
-        let opened = opening.await.expect("the open task must not panic");
+        let opening = async {
+            // sleep-ok: vary the open/delete race's scheduling offset; either order is permitted.
+            tokio::time::sleep(Duration::from_millis(open_after_ms)).await;
+            opener.open_tab(&session.id).await
+        };
+        let deleting = async {
+            // sleep-ok: the other half of the same race's scheduling offset.
+            tokio::time::sleep(Duration::from_millis(delete_after_ms)).await;
+            h.client.delete_session(&session.id).await
+        };
+        let (opened, deleted) = tokio::join!(opening, deleting);
 
         assert!(
             deleted.is_ok(),
-            "offset {offset_ms}: the delete must not be defeated by a concurrent open: {:#}",
+            "{round}: the delete must not be defeated by a concurrent open: {:#}",
             deleted.unwrap_err()
         );
+        if let Err(e) = &opened {
+            assert_eq!(
+                e.downcast_ref::<SupervisorError>()
+                    .expect("a refused open must carry a SupervisorError")
+                    .kind(),
+                ErrorKind::NotFound,
+                "{round}: an open that lost the race must report the session as gone, not a \
+                 failed start: {e:#}"
+            );
+        }
         // Whichever way it went, nothing of the session may remain: no
         // row, no tab host, and no marked process — including a shell
         // an open that WON would have started.
@@ -719,12 +750,13 @@ async fn an_open_tab_racing_a_delete_leaves_one_coherent_winner() {
                 .sessions
                 .iter()
                 .all(|listed| listed.id != session.id),
-            "offset {offset_ms}: the deleted session must be gone from the list"
+            "{round}: the deleted session must be gone from the list"
         );
         wait_for_tab_race_cleanup(
             &session.id,
+            h.state.path(),
             &format!(
-                "offset {offset_ms}: delete racing open (which {})",
+                "{round}: delete racing open (which {})",
                 if opened.is_ok() { "won" } else { "lost" }
             ),
         )
@@ -741,10 +773,13 @@ async fn an_open_tab_racing_a_delete_leaves_one_coherent_winner() {
 /// orders are acceptable outcomes — a close that wins is followed by a
 /// delete that finds one fewer tab, and a close that loses finds no
 /// session — so this asserts the delete succeeds, the close's own answer
-/// is one of those two shapes, and nothing survives.
+/// is one of those two shapes, and nothing survives. In the last round the
+/// delete gets the head start: a close that is sent first usually wins, and
+/// then the delete has no tab left whose host it could forget.
 #[farhelm_testtrace::test]
 async fn a_close_tab_racing_a_delete_leaves_one_coherent_winner() {
-    for offset_ms in [0, 10, 40] {
+    for (close_after_ms, delete_after_ms) in [(0, 0), (0, 10), (0, 40), (20, 0)] {
+        let round = format!("close after {close_after_ms} ms, delete after {delete_after_ms} ms");
         let h = harness().await;
         let (session, _work) = basic_session(&h).await;
         let cleanup = MarkerCleanupGuard::new(session.id.clone());
@@ -757,20 +792,28 @@ async fn a_close_tab_racing_a_delete_leaves_one_coherent_winner() {
         let mut seen = initial_replay;
         wait_for(&mut rx, &mut seen, "FAKE-AGENT READY", 20).await;
         let tab = h.client.open_tab(&session.id).await.expect("open a tab");
+        let hosts = host_processes_in(h.state.path());
+        assert!(
+            hosts.len() >= 2,
+            "premise: the scan sees the agent's and the tab's terminal hosts: {hosts:?}"
+        );
 
         let closer = h.second_client().await;
-        let close_session = session.id.clone();
-        let close_tab_id = tab.id.clone();
-        let closing =
-            tokio::spawn(async move { closer.close_tab(&close_session, &close_tab_id).await });
-        // sleep-ok: vary the close/delete race's scheduling offset without requiring either operation to have reached a particular state.
-        tokio::time::sleep(Duration::from_millis(offset_ms)).await;
-        let deleted = h.client.delete_session(&session.id).await;
-        let closed = closing.await.expect("the close task must not panic");
+        let closing = async {
+            // sleep-ok: vary the close/delete race's scheduling offset; either order is permitted.
+            tokio::time::sleep(Duration::from_millis(close_after_ms)).await;
+            closer.close_tab(&session.id, &tab.id).await
+        };
+        let deleting = async {
+            // sleep-ok: the other half of the same race's scheduling offset.
+            tokio::time::sleep(Duration::from_millis(delete_after_ms)).await;
+            h.client.delete_session(&session.id).await
+        };
+        let (closed, deleted) = tokio::join!(closing, deleting);
 
         assert!(
             deleted.is_ok(),
-            "offset {offset_ms}: the delete must not be defeated by a concurrent close: {:#}",
+            "{round}: the delete must not be defeated by a concurrent close: {:#}",
             deleted.unwrap_err()
         );
         if let Err(e) = &closed {
@@ -779,13 +822,17 @@ async fn a_close_tab_racing_a_delete_leaves_one_coherent_winner() {
                     .expect("a refused close must carry a SupervisorError")
                     .kind(),
                 ErrorKind::NotFound,
-                "offset {offset_ms}: a close that lost the race must report the session or tab \
-                 as gone, not a teardown failure: {e:#}"
+                "{round}: a close that lost the race must report the session or tab as gone, \
+                 not a teardown failure: {e:#}"
             );
         }
         wait_for_tab_race_cleanup(
             &session.id,
-            &format!("offset {offset_ms}: delete racing close"),
+            h.state.path(),
+            &format!(
+                "{round}: delete racing close (which {})",
+                if closed.is_ok() { "won" } else { "lost" }
+            ),
         )
         .await;
         drop(cleanup);

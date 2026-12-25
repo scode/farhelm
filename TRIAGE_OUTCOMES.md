@@ -2826,45 +2826,6 @@
   file system stand-in, and require that a ninth is refused until that save finishes. About 45 lines, tests included.
 - Execution: planned in `plans/queue/tests-supervisor-sessions.md`
 
-## upload-abort-log-untested.md
-
-- Outcome: `fix code`
-- Assessment: When pasting a file into a session fails, the log line about the aborted upload helps find out why. It is
-  written correctly today. It could lose its details or vanish in a later change, and the test that claims to protect it
-  would still pass. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  the_transfer_trail_carries_identifiers_and_byte_counts (attachment_uploads.rs:2364-2466) says it covers 'abort
-  events', but its second transfer commits too few bytes and logs 'attachment upload failed at commit'. The string
-  'attachment upload aborted' appears only at uploads.rs:777. The test doesn't check the channel on the published event,
-  or transfer and channel on the commit failure, and its content check covers only events starting with 'attachment
-  upload' although the comment says any event. The product line carries every field. Bucket: `other`. other is right:
-  diagnostics only.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Add a transfer that ends in an abort (one chunk past its declared size), check that event's
-  fields, and run the content check over all events. About 35 lines, tests included.
-- Execution: planned in `plans/queue/tests-end-to-end.md`
-
-## impersonation-test-ignores-forwarding.md
-
-- Outcome: `fix code`
-- Assessment: An agent must not be able to act in the name of another session. Farhelm refuses this today before passing
-  anything on. If a later change passed the request on first and refused afterwards, the other session could be stopped
-  or renamed while the test still passed. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  a_peer_may_not_ask_as_another_session (crates/farhelm/tests/e2e/agent_relay.rs:677-719) documents 'refused
-  Unauthorized before anything is forwarded' but builds its handler inline and never reads `asked`. The handler records
-  every request (50, 124), and a sibling test asserts it is empty (911). Not verified: No mutation was run. Bucket:
-  `other`. other is right: a test gap; the product refuses correctly. It would be the most serious one here if the code
-  regressed.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Keep the test's handler and require that it was never asked, also for a request that changes
-  something. About 15 lines, tests included.
-- Execution: planned in `plans/queue/tests-end-to-end.md`
-
 ## download-abort-untested.md
 
 - Outcome: `fix code`
@@ -2886,28 +2847,6 @@
   arrives for it, using a later reply as the boundary; or check directly that its task ends. About 30 lines, tests
   included.
 - Execution: planned in `plans/queue/tests-supervisor-sessions.md`
-
-## cancelled-relay-channel-test-masks-reuse.md
-
-- Outcome: `fix code`
-- Assessment: After a tunnel to a host's local server closes, Farhelm makes sure that its late data can never end up in
-  a terminal or a file transfer. The end-to-end test of that promise would still pass if the protection were gone.
-  Nothing is wrong today. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  crates/farhelm/tests/e2e/tcp_relays.rs:261-340 sends relay, download, upload and attach on the same channel and checks
-  only the error kind. If the relay reservation vanished from both connection.rs (relay_reserved arm) and channels.rs
-  can_begin_stream, the download of the missing file 'unused' still answers InvalidRequest (downloads.rs:220-223), and
-  having reserved the channel as a download (channels.rs begin_download) it makes the upload and attach fail with the
-  same kind. Limits: both checks would have to go at once, and the unit test
-  a_refused_relay_channel_cannot_be_reused_by_any_stream (channels.rs:223) catches the loss of the one inside
-  can_begin_stream, which every handler calls. Not verified: Not run. Bucket: `other`. other is right: test gap with
-  partial cover elsewhere.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Check that the refusal's message names the tunnel, which distinguishes it from the masking
-  errors, or use a separate closed channel per request and a file that exists. About 10 lines, tests included.
-- Execution: planned in `plans/queue/tests-end-to-end.md`
 
 ## drift-refusal-after-turn-could-not-run.md
 
@@ -3167,46 +3106,6 @@
 - Completion criteria: Add a test that corrupts the agent's record, deletes, and checks that the Delete is refused and
   the session row stays; repeat for a shell tab's record. About 50 lines, tests included.
 - Execution: planned in `plans/queue/tests-supervisor-sessions.md`
-
-## tab-input-duplicate-delivery-test-gap.md
-
-- Outcome: `fix code`
-- Assessment: You type a command into a session's shell tab. If a later mistake also sent it to the coding agent, the
-  test that promises to catch this would still pass. Nothing is wrong today. Confirmed. Checked on main (`230cbcdb1`) by
-  reading the code, not reproduced. crates/farhelm/tests/e2e/terminal_tabs.rs:1408-1464: the tab is sent "printf
-  'FORTHE%sONLY\\n' TAB", and the agent's transcript is checked only for FORTHETABONLY, which appears only after a shell
-  runs printf. The agent stand-in echoes its input, so a copy would show as the literal FORTHE%sONLY. The other
-  direction is sound (the text is sent literally). Input delivered to the agent instead of the tab is caught, as the
-  finding says. Not verified: Not run. I found no other end-to-end test of duplicate delivery, but searched by text
-  only. Bucket: `other`. other is right: test gap, no product defect.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Also assert that the agent's transcript does not contain the command as it was typed. About 5
-  lines, tests included.
-- Execution: planned in `plans/queue/tests-end-to-end.md`
-
-## tab-delete-race-tests-miss-hosts.md
-
-- Outcome: `fix code`
-- Assessment: You delete a session just as one of its terminal tabs is opening or closing. If a later mistake left that
-  tab's background terminal process running on the host forever, the tests written for exactly this moment would still
-  pass. Nothing is wrong today. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  crates/farhelm/tests/e2e/tab_lifecycle_edges.rs:14-28 polls only marked_pids; the open race (683 on) promises 'no row,
-  no tab host, and no marked process' but checks the list and marked processes; the close race (746 on) checks marked
-  processes only. R-DCQ1C says a host 'carries no session marker, so marker sweeps and scope kills do not reach it', so
-  a leftover host is invisible to both. host_processes_in(state) exists (host_creates.rs:96-118) and finds hosts by
-  their socket path. The open race ignores the losing open's error; the close race requires NotFound. Delete without a
-  race is covered by the tests R-DCQ1C lists. Not verified: Not run. I did not check how a launch record could be
-  asserted. Bucket: `other`. other is right: test gap, no product defect.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: In the shared cleanup wait, also require that no terminal host of the test's state directory is
-  left, and assert that a losing open reports the session as gone. About 20 lines, tests included.
-- Execution: planned in `plans/queue/tests-end-to-end.md`
 
 ## displaced-client-input-test-gap.md
 

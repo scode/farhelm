@@ -259,6 +259,11 @@ async fn supervisor_refuses_non_loopback_zero_port_and_missing_session() {
 /// Cancellation closes the actual host socket. Its id remains reserved for
 /// every channel type, because data already queued before close can outlive
 /// the task which produced it. Late data is discarded without becoming input.
+///
+/// Each refusal has to name the relay. The error kind alone doesn't show
+/// that the reservation held: without it, the missing download file is an
+/// invalid request too, and that failed download then reserves the channel
+/// against the requests after it.
 #[farhelm_testtrace::test]
 async fn cancelled_tcp_channel_cannot_become_a_file_or_terminal_stream() {
     let h = harness().await;
@@ -331,9 +336,13 @@ async fn cancelled_tcp_channel_cannot_become_a_file_or_terminal_stream() {
     ] {
         let req_id = request.request_req_id().unwrap();
         peer.control(&request).await;
-        assert!(matches!(peer.next_control(5).await, ControlMsg::Error {
-            req_id: id, kind: ErrorKind::InvalidRequest, ..
-        } if id == req_id));
+        let reply = peer.next_control(5).await;
+        assert!(
+            matches!(&reply, ControlMsg::Error {
+                req_id: id, kind: ErrorKind::InvalidRequest, message, ..
+            } if *id == req_id && message.contains("TCP relay")),
+            "{request:?} must be refused for the relay's reservation, got: {reply:?}"
+        );
     }
     peer.control(&ControlMsg::ListSessions { req_id: 6 }).await;
     assert!(matches!(

@@ -141,7 +141,7 @@ The relay identifies the origin host by its connection. The supervisor authentic
 refuses a peer asking as a session it is not. The helm never sees the credential, so there is nothing on its side to
 check against.
 
-enforced_by: review
+enforced_by: test:crates/farhelm/tests/e2e/agent_relay.rs::a_peer_may_not_ask_as_another_session, review
 
 ### R-V4HZN: Nothing else travels upward unprompted
 
