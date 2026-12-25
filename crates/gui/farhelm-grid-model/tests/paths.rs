@@ -153,9 +153,10 @@ fn a_concealed_program_link_keeps_ownership_over_a_printed_path() {
 }
 
 /// Replaces "paths exclude diagnostic locations, prose punctuation, URLs and versions". The table pins the recognition
-/// boundaries of R-57YR9 and R-N67K8: a `:line:column` suffix and sentence punctuation stay outside the link, and URLs,
-/// other schemes and versions never become paths, including a scheme-bearing chunk that brackets could otherwise split
-/// into a file-looking piece (`document.domain`).
+/// boundaries of R-57YR9 and R-N67K8: a `:line:column` suffix, one colon after it or after the bare path, and sentence
+/// punctuation stay outside the link, and URLs, other schemes and versions never become paths, with or without a colon
+/// after them, including a scheme-bearing chunk that brackets could otherwise split into a file-looking piece
+/// (`document.domain`).
 #[test]
 fn paths_exclude_diagnostic_locations_prose_punctuation_urls_and_versions() {
     for (input, path) in [
@@ -168,6 +169,14 @@ fn paths_exclude_diagnostic_locations_prose_punctuation_urls_and_versions() {
         ("(report.pdf).", "report.pdf"),
         ("\"src/main.rs:42\",", "src/main.rs"),
         ("路径/报告.csv!", "路径/报告.csv"),
+        ("src/a.c:12:5: error", "src/a.c"),
+        ("src/a.c:12: error", "src/a.c"),
+        ("main.c:12:5:", "main.c"),
+        ("main.c:12:", "main.c"),
+        ("Modified src/main.rs:", "src/main.rs"),
+        ("(src/a.c:12:5:)", "src/a.c"),
+        ("(src/a.c:12:5): error", "src/a.c"),
+        ("`main.c:12`:", "main.c"),
     ] {
         assert_eq!(paths(&printed(input), 0), [path], "{input}");
     }
@@ -188,6 +197,10 @@ fn paths_exclude_diagnostic_locations_prose_punctuation_urls_and_versions() {
         "(javascript:alert(document.domain))",
     ] {
         assert!(paths(&printed(input), 0).is_empty(), "{input}");
+        assert!(
+            paths(&printed(&format!("{input}:")), 0).is_empty(),
+            "{input}:"
+        );
     }
 }
 
@@ -620,11 +633,7 @@ fn a_head_ending_in_punctuation_or_a_label_never_joins_the_path_below() {
             "Rendered with render.py",
         ),
         ("Wrote demo.mp4.", "demo.mp4", "Wrote demo.mp4"),
-        (
-            "Encoded as video/mp4:",
-            "video/mp4:",
-            "Encoded as video/mp4",
-        ),
+        ("Encoded as video/mp4:", "video/mp4", "Encoded as video/mp4"),
         ("Failed in render.py:12", "render.py", "Failed in render.py"),
     ] {
         for tail in [REPORTED, "videos/demo.mp4"] {

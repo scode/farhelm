@@ -1582,10 +1582,6 @@ consequences.
   (`link_claims/fold.rs:55`) knows four characters that look like a full stop but not others such as U+A4F8, so a site
   name written with one of them names no address and gets no warning (`R-S42ZX`).
 
-- [`trailing-colon-blocks-file-link.md`](trailing-colon-blocks-file-link.md) — `path_tokens`
-  (`farhelm-grid-model/src/paths.rs:155`) keeps the location in the path when a colon follows it, so files in gcc, clang
-  and grep style output (`src/a.c:12:5: error`) never become links (`R-N67K8`).
-
 - [`two-long-paths-joined-as-one.md`](two-long-paths-joined-as-one.md) — `cut_path_link`
   (`farhelm-grid-model/src/paths.rs:503`) joins two long paths on consecutive rows into one that does not exist, so
   neither links; exactly two rows of `git diff --name-only` output can hit it (`R-1TGWM`).
