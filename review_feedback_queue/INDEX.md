@@ -3160,10 +3160,6 @@ consequences.
   (`terminal/attachments.rs:1073`) carries cut-off uploads across a reset and reports each, as `R-6YTCT` requires, while
   `R-2N7QS` and `R-EYM56` allow only the generic notice.
 
-- [`upload-path-typed-into-open-question.md`](upload-path-typed-into-open-question.md) — `upload_input()`
-  (`terminal/attached.rs:1864`) types a file's path even when the agent is waiting on a question, which the voice path
-  refuses; `highest` if an agent is shown to take it as an answer.
-
 - [`text-size-step-garbles-kept-screen.md`](text-size-step-garbles-kept-screen.md) — `TerminalView::set_metrics`
   (`terminal.rs:396`) keeps the shaped rows, so a text size step on a terminal that is not live draws old-size glyphs in
   new-size cells until it reattaches (`R-1G35Z`).

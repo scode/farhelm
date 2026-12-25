@@ -30,7 +30,8 @@ cut off. It also holds the maintainer's decision that desktop Quit is prompt and
 **Paste via file upload**
 
 - R-E2PP7: **Paste via file upload** also uploads plain text, as exact UTF-8 bytes named `pasted-<n>.txt` (numbered with
-  pasted images), and inserts the host path instead of the text (a chip, in a directly integrated agent's session).
+  pasted images), and inserts the host path instead of the text (a chip, in a directly integrated agent's session; shown
+  instead when R-FSQB0 says so).
 - R-MV5XQ: Paste via file upload is Shift+Cmd+V on macOS and Ctrl+Alt+V on Linux; it works from a focused terminal or
   directly integrated agent's surface, never reaches the program, and uploads once while held.
 - R-Q3Z6C: The Mac app's Edit menu lists **Paste via File Upload**, enabled only while a terminal or a directly
@@ -55,7 +56,8 @@ cut off. It also holds the maintainer's decision that desktop Quit is prompt and
 
 - R-FSQB0: An upload must not block the terminal or prompt editor: typing continues, and the path is inserted at the
   cursor position current when the transfer completes (or becomes a chip on the next prompt). If the terminal can't take
-  it then (its program has ended, or it is unavailable or not connected), the path is shown and not typed.
+  it then (its agent reads waiting, its program has ended, or it is unavailable or not connected), the path is shown and
+  not typed.
 - R-EDBS2: Upload failures must be visible; an attachment must never disappear silently.
 - R-DYVZK: An upload cut off by leaving its session gets a notice that stays until dismissed, naming the file and, if
   titled, the session; one notice per interruption (detail). A dictated recording is kept instead (R-MC1DX).
@@ -158,7 +160,8 @@ attachment named `pasted-<n>.txt`, numbered with pasted images, and the host-sid
 so a large block of text never reaches an agent's input as typing.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::the_chord_uploads_clipboard_text_once_and_types_its_path_instead
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::the_chord_uploads_clipboard_text_once_and_types_its_path_instead,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::an_upload_shows_its_path_instead_of_typing_it_to_a_waiting_agent
 
 ### R-MV5XQ: The Paste via file upload chord
 
@@ -231,10 +234,15 @@ For a typical screenshot the transfer is imperceptible; that is an expectation, 
 directly integrated agent's session the prompt editor stays usable during the upload, and the chip appears when it
 completes.
 
+Waiting is the status the session row carries, ignoring the blocked mark (R-3N5WK). Running, idle and unknown don't
+withhold the path. A shell tab has no agent to wait. A path that was shown is not typed later.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::typing_goes_on_during_an_upload_and_the_path_lands_after_it,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::an_upload_that_lands_with_no_live_terminal_shows_its_path,
-test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_program_that_ends_during_an_upload_leaves_the_path_shown
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_program_that_ends_during_an_upload_leaves_the_path_shown,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::an_upload_shows_its_path_instead_of_typing_it_to_a_waiting_agent,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_shell_tab_of_a_waiting_agent_still_gets_the_path
 
 ### R-EDBS2: Failures are visible
 

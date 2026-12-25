@@ -61,6 +61,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   screen. The plan chose to show Export & import again, because that also puts the result in view, and to say in a
   notice that nothing was imported. Source: triage outcome `trailing-config-import-modeless-open-panel.md`, plan
   `config-transfer-is-safe`.
+- 2026-12-24 (R-FSQB0, R-E2PP7, R-4MQ7F, R-76E2N): the maintainer decided that while a terminal's agent reads waiting,
+  the path of a finished upload is shown and not typed, as dictation already did. Whether a supported agent takes a
+  pasted path as an answer was not tested. Some questions accept free text, where the path would have been welcome, and
+  that cost is accepted. Source: triage outcome `upload-path-typed-into-open-question.md` ("Ignore stray input
+  everywhere"), plan `files-arrive-whole`.
 - 2026-12-24 (R-FSQB0, R-PGWZB, R-ZQQ17): the maintainer decided that a terminal whose program has ended refuses files,
   images and Paste via file upload with that reason, and shows the path of an upload that was running when the program
   ended. The terminal stays connected to its last screen then, and what is typed there is discarded, so the path used to

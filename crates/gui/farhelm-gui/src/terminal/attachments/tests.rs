@@ -424,9 +424,14 @@ impl Harness<'_> {
     /// Push the agent's status independently of the terminal stream, as the helm does. The shared
     /// HTTP fixture starts with an exited session, so establish a running agent before dictating.
     fn agent_status(&mut self, status: SessionStatus) {
+        self.agent_row(status, false);
+    }
+
+    /// [`Self::agent_status`], with the mark the agent itself sets to say it is blocked.
+    fn agent_row(&mut self, status: SessionStatus, blocked: bool) {
         let mut entry = test_support::session_entry("s1");
         entry.value["status"] = serde_json::json!(status);
-        entry.value["blocked"] = false.into();
+        entry.value["blocked"] = blocked.into();
         self.helm.push(CollectionChanges {
             collection: Collection::Sessions,
             meta: test_support::meta(&["s1", "s2"]),
@@ -1805,6 +1810,74 @@ fn a_program_that_ends_during_an_upload_leaves_the_path_shown(cx: &mut TestAppCo
             "Cargo.toml uploaded to /state/Cargo.toml — the terminal's program had ended, so the path wasn't inserted"
         ]
     );
+}
+
+/// R-FSQB0, R-4MQ7F: the user pastes a screenshot, and while it uploads the agent asks for permission. A path that lands
+/// in the question might read as an answer the user never gave. Specified: when an upload finishes while the session row
+/// says the agent is waiting, nothing is typed and the line shows the path and why, for a pasted file and for text
+/// pasted via file upload (R-E2PP7), also when another session has been selected meanwhile; it isn't typed later either,
+/// once the agent is running again. Running, idle and unknown agents get the path as before, and so does a running one
+/// that marked itself blocked, since that mark isn't a status (R-3N5WK).
+#[gpui::test]
+fn an_upload_shows_its_path_instead_of_typing_it_to_a_waiting_agent(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.agent_status(SessionStatus::Running);
+    h.paste(vec![file(real_file().to_str().unwrap())]);
+    let answer = h.upload(UploadSource::File(real_file()), "Cargo.toml");
+    h.agent_status(SessionStatus::Waiting);
+    h.answer(answer, Ok("/state/Cargo.toml".into()));
+    let shown = |name: &str| {
+        format!(
+            "{name} uploaded to /state/{name} — the agent was waiting for an answer, so the path wasn't inserted"
+        )
+    };
+    assert_eq!(h.lines(), [shown("Cargo.toml")]);
+
+    h.paste_via_upload(vec![text("notes")]);
+    let answer = h.upload(UploadSource::Bytes(b"notes".to_vec()), "pasted-1.txt");
+    h.answer(answer, Ok("/state/pasted-1.txt".into()));
+    assert_eq!(h.lines(), [shown("pasted-1.txt")]);
+
+    h.paste(vec![file(real_file().to_str().unwrap())]);
+    let answer = h.upload(UploadSource::File(real_file()), "Cargo.toml");
+    h.cx.update(|_, cx| local_state::select("s2", cx));
+    h.answer(answer, Ok("/state/Cargo.toml".into()));
+    assert_eq!(h.lines(), [shown("Cargo.toml")], "with another selected");
+    h.cx.update(|_, cx| local_state::select("s1", cx));
+    h.agent_status(SessionStatus::Running);
+    assert_eq!(h.sent(), [], "nothing is typed later either");
+
+    for (status, blocked) in [
+        (SessionStatus::Running, false),
+        (SessionStatus::Idle, false),
+        (SessionStatus::Unknown, false),
+        (SessionStatus::Running, true),
+    ] {
+        h.agent_row(status.clone(), blocked);
+        h.paste(vec![file(real_file().to_str().unwrap())]);
+        let answer = h.upload(UploadSource::File(real_file()), "Cargo.toml");
+        h.answer(answer, Ok("/state/Cargo.toml".into()));
+        assert_eq!(
+            h.sent(),
+            [(typed("/state/Cargo.toml "), true)],
+            "{status:?}, blocked: {blocked}"
+        );
+    }
+}
+
+/// The question is in the agent's terminal, so a shell beside it has none to answer. Specified: while the agent waits, a
+/// file dropped on a shell tab of its session has its path typed there.
+#[gpui::test]
+fn a_shell_tab_of_a_waiting_agent_still_gets_the_path(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.agent_status(SessionStatus::Waiting);
+    let (tab, stream) = h.add("s1", Some("tab-1"));
+    h.drop_files(EXTRA_PANE, vec![real_file()]);
+    let answer = h.upload(UploadSource::File(real_file()), "Cargo.toml");
+    h.answer(answer, Ok("/state/Cargo.toml".into()));
+    assert_eq!(sent_on(&stream), [(typed("/state/Cargo.toml "), true)]);
+    assert_eq!(lines_of(h.cx, &tab), Vec::<String>::new());
+    assert_eq!(h.sent(), []);
 }
 
 /// An inert terminal (a status card stands over it) takes nothing, and its veil covers the pane, so a drop lands on the

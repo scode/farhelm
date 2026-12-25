@@ -10210,29 +10210,6 @@
   two rules. No code change.
 - Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
-## upload-path-typed-into-open-question.md
-
-- Outcome: `fix spec+code`
-- Assessment: You drop a file on an agent's terminal, and by the time it has uploaded the agent is asking you something,
-  such as permission to run a command. Farhelm types the file's path into that question, which the agent might take as
-  an answer. Partly correct. Checked on main (`230cbcdb1`) by reading the code, not reproduced. upload_input in
-  crates/gui/farhelm-gui/src/terminal/attached.rs ~1861-1866 returns the pasted path for ordinary uploads before it
-  looks at the agent's status; only dictation is withheld while the agent waits. Its own comment says "A waiting agent
-  might treat even the paste as an answer". Paste marking is added only if the program turned it on
-  (crates/farhelm-supervisor/src/grid_input.rs ~231). No Enter is sent. R-FSQB0 and R-PGWZB type the path with no
-  exception; R-D30DP withholds for dictation and R-6Z7RJ avoids the risk of answering a dialog. Marked partly: the
-  typing is confirmed, the harm is not. Not verified: Whether any supported agent's permission question acts on pasted
-  characters. Only running real agents could show that. Bucket: `other`. Possible `highest` if an agent is shown to act
-  on the pasted path, since that could approve something. Without that evidence, high fits better than other.
-- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
-  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
-  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix spec+code`.
-  Rules to change: R-FSQB0, R-PGWZB, R-4MQ7F.
-- Completion criteria: While the agent waits on a question, show the uploaded path instead of typing it, as dictation
-  does. The catch: some questions accept free text, where the path would have been welcome. About 60 lines, tests
-  included. The rule states the behavior.
-- Execution: planned in `plans/queue/files-arrive-whole.md`
-
 ## text-size-step-garbles-kept-screen.md
 
 - Outcome: `fix code`

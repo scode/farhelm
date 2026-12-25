@@ -13,7 +13,9 @@
 //! - Uploads run one at a time, in the order pasted (the old `send`). The bytes move on the helm client's runtime and
 //!   this side only awaits the answer, so typing goes on meanwhile.
 //! - The path is typed when its upload completes, into whatever attachment is live then, as a paste (so the supervisor
-//!   brackets it for a program that asked) and shell-quoted ([`shell_safe_path`]), one word with a trailing space.
+//!   brackets it for a program that asked) and shell-quoted ([`shell_safe_path`]), one word with a trailing space. When
+//!   the terminal can't take it, or its agent is waiting on a question the path might answer, the strip shows it instead
+//!   ([`Attachments::not_typed`]), and nothing types it later (R-FSQB0).
 //!   A dictated prompt takes its turn in the same queue. It carries a [`SubmitGuard`] because its owner also has to
 //!   decide whether it can still submit the prompt. Its audio and its upload stay with the holder
 //!   ([`crate::voice::recordings`]), so the rules below about failures and interruptions aren't for it: the session's
@@ -343,6 +345,10 @@ const LANDED_AT: &str = " uploaded to ";
 pub(crate) const LANDED_NOT_TYPED: &str =
     " — the terminal wasn't ready for input, so the path wasn't inserted";
 
+/// The end of that line when the terminal's agent was waiting on a question, which the path could have answered.
+pub(crate) const LANDED_IN_QUESTION: &str =
+    " — the agent was waiting for an answer, so the path wasn't inserted";
+
 /// The end of that line when the program ended during the upload.
 const LANDED_AFTER_END: &str = " — the terminal's program had ended, so the path wasn't inserted";
 
@@ -546,7 +552,8 @@ fn line_id() -> ElementId {
 // ---- The queue -------------------------------------------------------------------------------------------------------
 
 /// A finished upload. The terminal's owner checks whether it can still insert [`Uploaded::typed`]
-/// at the cursor. Even a live attachment can be unsafe for a voice prompt (R-D30DP).
+/// at the cursor. Even a live attachment can be unsafe: its agent may be waiting on a question (R-FSQB0), and a voice
+/// prompt has conditions of its own (R-D30DP).
 ///
 /// For a recording the owner also has to say what it did ([`recordings::delivered`], [`recordings::not_sent`]).
 /// Otherwise the recording stays, as if the user had left.
@@ -1183,7 +1190,8 @@ impl Attachments {
         self.next(cx);
     }
 
-    /// Keep a published file within reach when the owner can't insert its path. `why` ends the line, and says so.
+    /// Keep a published file within reach when the owner can't safely insert its path, including
+    /// when a terminal agent is waiting for an answer as the upload finishes. `why` ends the line, and says so.
     pub(crate) fn not_typed(
         &mut self,
         uploaded: &Uploaded,
