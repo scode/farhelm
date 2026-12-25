@@ -69761,3 +69761,29 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `zwyqyqtrmqzt`, bookmark
   `plan/bulk-actions-cover-what-you-see/02-shared-delete-refusal`,
   [#6309](https://github.com/scode/farhelm/pull/6309/changes).
+
+## bulk-confirm-silently-skips-hidden-sessions.md
+
+- Outcome: `fix spec+code`
+- Assessment: You mark several sessions and choose Stop, Delete or Suspend. While the question is open, some of them
+  drop out of the list, for example because of a filter. The question still counts them, but confirming skips them
+  without a word, so you believe they were handled. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. crates/gui/farhelm-gui/src/session_list/bulk.rs:851 (reconciled) keeps hidden sessions in the open
+  question; confirm_bulk (~1153) then filters by what is marked and shown, with no message. The environment path does
+  the same (bulk_environment.rs:~405-440, ~600). R-G7ACS accepts dropping them but not doing so silently; R-97RYH says
+  results are "never lost silently"; R-KS7NC limits explanations on rows to rows still displayed.
+  plans/queue/menus-act-on-what-you-chose.md PR 3 concerns the press before the question, not Confirm. Not verified: How
+  often sessions leave the list while a question is open. Bucket: `high`. High is borderline with other: rare and
+  nothing is destroyed, but a billed sandbox can be left running.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix spec+code`. In their feedback on the council's
+  opinion, which doesn't change the scope, they added: "The only reason not to fix any such things would be a
+  rarity/consequence versus extreme complexity tradeoff." Rules to change: R-G7ACS.
+- Completion criteria: After confirming, show one window notice saying how many sessions were skipped and why, shared by
+  both paths. Alternative: update the question's count and wording as sessions leave the list. About 135 lines, tests
+  included. The rule states the behavior.
+- Execution: Fixed as decided. Change `ukkopqxvqzly`, bookmark
+  `plan/bulk-actions-cover-what-you-see/03-skip-notice`,
+  [#6310](https://github.com/scode/farhelm/pull/6310/changes).

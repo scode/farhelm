@@ -533,10 +533,6 @@ consequences.
   was not archived' notice is lost when the window's connection to the helm resets, and is kept nowhere else
   (`session_list/delete_notice.rs`; `R-74JV4` allows it today; borderline `high`/`other`).
 
-- [`bulk-confirm-silently-skips-hidden-sessions.md`](bulk-confirm-silently-skips-hidden-sessions.md) — `confirm_bulk`
-  (`session_list/bulk.rs:1153`) and `send_environments` (`bulk_environment.rs:607`) drop targets hidden by a filter,
-  collapse or failed listing silently, though the question lists them (`R-97RYH`; borderline `high`/`other`).
-
 - [`filter-change-waits-for-slow-commands.md`](filter-change-waits-for-slow-commands.md) — The helm runs a session-list
   filter change only after earlier ordered commands answer (`ui_channel.rs:1035`), so a slow Restart holds the list and
   mutes status sounds for up to 20 s (`R-1QVQG` vs `R-RQCY2`; borderline `high`/`other`).

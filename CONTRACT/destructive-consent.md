@@ -67,7 +67,8 @@ bulk bar and marks in the session-list part.
   precondition.
 - R-G7ACS: Confirm only the identities and effects shown (accepted same-text failed-run re-arming gap in detail).
   Changes reword in place and never dispatch. A question can lose targets but never gain them, and closes when none
-  remain.
+  remain. After a confirmed bulk question or a finished activity check, a window notice reports the sessions skipped
+  because the list no longer showed them or could not be read (exceptions in detail).
 - R-WDCMN: Cancel, Close and Escape dismiss the bulk question without clearing marks; after confirmation, focus returns
   to the marked count.
 - R-849X5: Pending launches and actions on other sessions do not lock the bulk buttons; each action still refuses its
@@ -354,8 +355,18 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_host_change_narrow
 
 Only authoritative disappearance removes a missing target. Filtered, partial or failed listings cannot. On Confirm drop
 only hidden, unmarked or host-excluded targets (R-X4PSX, R-KS7NC), and Restart/Replace targets that would leave the
-question (below). Recheck hosts at reword and dispatch. Never add targets, accept an old answer after a reword or
-dispatch on fact or preference changes alone.
+question (below). One window notice then says how many sessions an action was to cover were skipped and why: the list no
+longer showed them, or it could not be read. It appears even when nothing is sent. It leaves out sessions that are gone,
+that the user unmarked, or whose own row explains the skip. It also leaves out a hidden session whose host gets the
+request anyway for another listed session, by a Suspend or by a Delete of its whole sandbox or container (R-FMMJV); if
+that request fails, the hidden session's row says so too (R-87FAP). The same notice covers sessions the list stopped
+showing during the activity check before a Suspend or Stop and suspend, but only when their host has no other session
+left in the action. Otherwise only the sessions that are left report what happens to that host. When Hosts is open or
+the listing failed as that check ends, the rows explain it instead (R-KS7NC). A session already hidden when the press is
+handled was never part of the action and is not counted.
+
+Recheck hosts at reword and dispatch. Never add targets, accept an old answer after a reword or dispatch on fact or
+preference changes alone.
 
 Reword in place on target changes. For environments retain fetched activity and reword on host, phase, launch refusal,
 warning or skip changes. Freeze Stop guards at press and reword. Tab, failed-run or ended-agent changes need a new
@@ -381,6 +392,22 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_restarted_se
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_session_whose_agent_runs_again_leaves_the_question,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::an_agent_back_before_its_terminal_leaves_the_question,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::an_answer_that_beats_the_reword_drops_a_changed_run,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::confirming_after_a_filter_hid_every_target_says_so,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::confirming_after_the_targets_group_collapsed_says_so,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::confirming_after_the_listing_failed_says_so,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_shared_delete_covers_a_hidden_session_and_tells_it_of_a_refusal,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_hidden_session_counts_when_the_shared_delete_cannot_go,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::each_action_that_skips_sessions_shows_its_own_notice,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_session_hidden_while_the_question_is_open_is_reported,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::filtering_a_stop_target_withholds_its_host,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_stop_target_filtered_out_during_the_check_withholds_its_host,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_host_that_loses_its_only_target_asks_nothing,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::the_only_session_leaving_during_the_check_is_reported,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_session_hidden_during_the_check_beside_a_suspended_one_is_not_counted,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_session_hidden_during_the_check_is_not_counted_after_cancel,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_hidden_session_hears_of_its_hosts_failed_suspend,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_hidden_session_counts_when_a_busy_sibling_holds_its_host_back,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_session_listed_as_skipped_is_not_counted_once_hidden,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_answer_after_a_reword_acts_on_the_new_value_once_it_is_shown, review
 
 ### R-WDCMN: Dismissing and confirming the bulk question

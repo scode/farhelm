@@ -580,6 +580,7 @@ fn is_banner(notice: &Notice) -> bool {
         | Notice::VoiceInputFailed(_)
         | Notice::KeptRecording(_)
         | Notice::TransferDropped(_)
+        | Notice::SessionsSkipped(_)
         | Notice::InterruptedUpload(_)
         | Notice::DownloadEnded(_) => true,
         Notice::LateAnswer { .. } => false,
@@ -691,6 +692,11 @@ pub(crate) fn banner(notice: Notice) -> AnyElement {
             SharedString::from(format!("transfer-notice-{dropped:?}")).into(),
             notice.text(),
         )),
+        // Text with an id of its own, so that a screen reader reads it (R-R6TZG) and two of these banners stay apart.
+        Notice::SessionsSkipped(skipped) => Banner::new(gpui::Text::new(
+            SharedString::from(format!("skipped-sessions-{}", skipped.key())).into(),
+            notice.text(),
+        )),
         // R-1ZYR9, R-JEQ5E: a refused launch the user had moved on from is offered by a notice, "and the launcher
         // returns when the user opens that notice".
         Notice::LaunchNotStarted => open_launcher_banner(
@@ -719,6 +725,9 @@ pub(crate) fn banner(notice: Notice) -> AnyElement {
             format!("notice-dismiss-interrupted-upload-{}", upload.key())
         }
         Notice::DownloadEnded(download) => format!("notice-dismiss-download-{}", download.key()),
+        Notice::SessionsSkipped(skipped) => {
+            format!("notice-dismiss-skipped-sessions-{}", skipped.key())
+        }
         _ => format!("notice-dismiss-{notice:?}"),
     };
     banner
