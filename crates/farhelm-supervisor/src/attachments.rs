@@ -416,10 +416,10 @@ pub async fn restore_quarantined(
         })
 }
 
-/// Reconcile the attachments tree against the sessions that actually
-/// exist — the startup half of every lifecycle rule in this module.
+/// Clean up what a crash left in the attachments tree, and keep every
+/// folder whose session the database does not list (R-FGZ0Q).
 ///
-/// Three sources of debris, none of them reachable by a running
+/// Two sources of debris, neither of them reachable by a running
 /// supervisor's own cleanup paths:
 ///
 /// - **Staging files** from a transfer that a hard crash (`kill -9`, an
@@ -429,16 +429,21 @@ pub async fn restore_quarantined(
 /// - **Quarantined directories** from a delete that crashed between the
 ///   rename and the removal (see [`quarantine_session_dir`]). One whose
 ///   session still exists goes back to it instead.
-/// - **Whole session directories** whose session no longer exists —
-///   either a delete that crashed after committing the row removal, or a
-///   database restored from under this tree. `known_sessions` is the
-///   authority; a directory not named in it belongs to nothing.
+///
+/// A session directory missing from `known_sessions` is not debris. A
+/// delete renames its directory into the quarantine before it removes the
+/// row, so an interrupted one never leaves such a directory behind; an
+/// older or replaced database does, and restoring the right one makes the
+/// files wanted again. It is therefore left exactly as it is, unfinished
+/// uploads included, and logged at every start so that someone looking for
+/// the files, or for the disk space, can find it.
 ///
 /// Best-effort and log-only: startup must not fail over debris, and a
 /// leftover file is wasted bytes rather than a correctness problem for
-/// anything the caller is about to do. PUBLISHED attachments of KNOWN
-/// sessions are never touched — a sweep that took those would be data
-/// loss dressed up as tidiness.
+/// anything the caller is about to do. The only PUBLISHED attachments it
+/// ever removes are those a delete had already quarantined for a session
+/// that is now gone; a sweep that took any others would be data loss
+/// dressed up as tidiness.
 pub async fn reconcile_at_startup(
     state_dir: &Path,
     known_sessions: &std::collections::HashSet<String>,
@@ -465,16 +470,11 @@ pub async fn reconcile_at_startup(
                 } else if known_sessions.contains(&name) {
                     sweep_staging(&entry.path().join(STAGING_DIR)).await;
                 } else {
-                    // A session directory with no session. Removing it is
-                    // the completion of a delete that did not survive to
-                    // finish, which is why it takes the whole tree rather
-                    // than just its staging area.
-                    match tokio::fs::remove_dir_all(entry.path()).await {
-                        Ok(()) => debug!(path = %entry.path().display(),
-                            "removed the attachments of a session that no longer exists"),
-                        Err(e) => warn!(path = %entry.path().display(), error = %e,
-                            "could not remove the attachments of a session that no longer exists"),
-                    }
+                    // Not an interrupted delete's: those are in the
+                    // quarantine. The database lost the session, so its
+                    // files may be the only copy of what was uploaded.
+                    warn!(path = %entry.path().display(),
+                        "kept the attachments of a session the database does not list");
                 }
             }
             Err(e) => {
@@ -750,15 +750,71 @@ mod tests {
         );
     }
 
-    /// Reconciliation removes what belongs to nothing: a session
-    /// directory with no session (a delete that crashed after committing
-    /// its row removal) and what a delete parked for a session now gone.
+    /// Reconciliation keeps the attachments of a session the database does
+    /// not list exactly as they are: the published file and the unfinished
+    /// upload both survive, whether the database knows other sessions or
+    /// none at all. The log names the kept folder, which is the only thing
+    /// that tells anyone it is there.
     ///
-    /// Both are cases where the alternative — leaving them — means a
-    /// deleted session's files living on indefinitely, which is exactly
-    /// what R-A24HN's "removed when their session is deleted" forbids.
+    /// Why: that is what the tree looks like after an older or empty
+    /// `supervisor.db` was put in place, which Farhelm's own message about
+    /// mismatched databases asks the user to do. The files used to be
+    /// deleted at that start, and no backup of the database brings them
+    /// back (R-FGZ0Q).
     #[farhelm_testtrace::test]
-    async fn reconciliation_removes_orphans_and_quarantined_directories() {
+    async fn reconciliation_keeps_the_attachments_of_unlisted_sessions() {
+        for known in [
+            HashSet::new(),
+            HashSet::from(["listed-session".to_string()]),
+        ] {
+            let state = tempfile::tempdir().unwrap();
+            for session in ["listed-session", "unlisted-session"] {
+                ensure_session_dirs(state.path(), session).await.unwrap();
+            }
+            let published = session_dir(state.path(), "unlisted-session").join("shot.png");
+            let staged = staging_dir(state.path(), "unlisted-session").join(".shot.png.tmp-1234");
+            tokio::fs::write(&published, b"the only copy")
+                .await
+                .unwrap();
+            tokio::fs::write(&staged, b"half an upload").await.unwrap();
+
+            reconcile_at_startup(state.path(), &known).await;
+
+            assert_eq!(
+                tokio::fs::read(&published).await.unwrap(),
+                b"the only copy",
+                "known sessions: {known:?}"
+            );
+            assert_eq!(
+                tokio::fs::read(&staged).await.unwrap(),
+                b"half an upload",
+                "an unlisted session's folder is not touched at all; known sessions: {known:?}"
+            );
+            let folder = session_dir(state.path(), "unlisted-session");
+            let named = farhelm_testtrace::current_capture()
+                .unwrap()
+                .matching("kept the attachments of a session the database does not list")
+                .unwrap()
+                .iter()
+                .filter(|line| line.fields.get("path") == Some(&folder.display().to_string()))
+                .count();
+            assert_eq!(
+                named, 1,
+                "a start names the kept folder; known sessions: {known:?}"
+            );
+        }
+    }
+
+    /// Reconciliation removes what a Delete set aside for a session that is
+    /// now gone, and nothing of a session that still exists.
+    ///
+    /// Why: a crash between that Delete's rename and its removal leaves the
+    /// folder in the quarantine, and this pass is the only thing that ever
+    /// removes it. Leaving it would keep a deleted session's files, which
+    /// R-A24HN forbids. It is also why an unlisted session's folder outside
+    /// the quarantine can safely be kept.
+    #[farhelm_testtrace::test]
+    async fn reconciliation_removes_the_quarantined_attachments_of_deleted_sessions() {
         let state = tempfile::tempdir().unwrap();
         ensure_session_dirs(state.path(), "live-session")
             .await
@@ -767,9 +823,9 @@ mod tests {
             .await
             .unwrap();
         let kept = session_dir(state.path(), "live-session").join("keep.png");
-        let orphan = session_dir(state.path(), "deleted-session").join("gone.png");
+        let deleted = session_dir(state.path(), "deleted-session").join("gone.png");
         tokio::fs::write(&kept, b"keep").await.unwrap();
-        tokio::fs::write(&orphan, b"gone").await.unwrap();
+        tokio::fs::write(&deleted, b"gone").await.unwrap();
 
         let parked = quarantine_session_dir(state.path(), "deleted-session")
             .await

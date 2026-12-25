@@ -34,6 +34,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   newer checkouts along. The refusal is the whole fix: checkouts that already sit in such a folder get no further
   protection. Source: triage outcomes `trash-delete-destroys-nested-archives.md` and
   `spare-cleanup-destroys-nested-checkouts.md` ("Close them all"), plan `deletes-spare-what-you-use`.
+- 2026-12-24 (R-FGZ0Q): the maintainer decided that a supervisor start keeps the attachment folder of a session its
+  database does not list, and logs it. The start-up cleanup used to delete such a folder as a leftover of a deleted
+  session, which cost the attachments of every newer session once an older `supervisor.db` was restored. The rule had
+  named only Stop. Source: triage outcome `startup-sweep-deletes-attachments-after-db-restore.md` ("Keep unknown folders
+  and log it"), plan `restored-backup-keeps-newer-work`.
 - 2026-12-24 (R-N40W8, R-6V6DF): the maintainer decided that a waiting permission request takes no answer for a moment
   whenever the message box empties, by key or by click, while typing goes on. A second quick Enter after sending a
   message used to approve the request the message was about. It adds one more start to the guard the maintainer chose on
