@@ -2431,14 +2431,15 @@ impl Window<'_> {
             .find(|node| node.element_id.as_deref() == Some(id))
     }
 
-    /// Whether the button `id`, drawn in a fresh frame, is disabled: it neither tracks a focus handle nor takes a
-    /// click, as a disabled button does (the component layer reports no disabled state of its own to the frame's
-    /// record). Panics if it is not drawn.
+    /// Whether the button `id`, drawn in a fresh frame, is disabled: it reports so, and neither tracks a focus handle
+    /// nor takes a click. Panics if it is not drawn, or if what it reports and what it takes differ.
     fn disabled(&mut self, id: &str) -> bool {
         let node = self
             .node(id)
             .unwrap_or_else(|| panic!("{id} was not drawn"));
-        !(node.flags.focusable && node.flags.click)
+        let inert = !(node.flags.focusable && node.flags.click);
+        assert_eq!(node.disabled, inert, "{id} reports the state it is in");
+        inert
     }
 
     /// Where Terminal 1's tab starts, in a fresh frame: how far the shell tabs are scrolled, read from what is drawn.
@@ -5009,10 +5010,9 @@ fn new_terminal_is_refused_while_a_lifecycle_question_is_open(cx: &mut TestAppCo
 }
 
 /// [`new_terminal_is_refused_while_a_lifecycle_question_is_open`]'s other half: a pending request on the session.
-/// Specified: with Skip session confirmations on, the header's Stop goes out at once and, while it is unanswered, a
-/// press on New terminal sends nothing. The operation store refuses a second request on the session's key by itself;
-/// New terminal's dimmed look while one is out is not checked here (the test frame does not report a button's
-/// disabled state).
+/// Specified: with Skip session confirmations on, the header's Stop goes out at once and, while it is unanswered, New
+/// terminal is disabled and a press on it sends nothing. The operation store refuses a second request on the session's
+/// key by itself.
 #[gpui::test]
 fn new_terminal_is_refused_while_a_lifecycle_request_is_pending(cx: &mut TestAppContext) {
     let mut state = skipping(&["t1"]);
@@ -5027,6 +5027,7 @@ fn new_terminal_is_refused_while_a_lifecycle_request_is_pending(cx: &mut TestApp
         .filter(|command| command.path == "/api/sessions/a/stop")
         .count();
     assert_eq!(stops, 1, "the premise: the Stop is out, unanswered");
+    assert!(window.disabled(super::ADD_ID));
     click(window.cx, super::ADD_ID);
     assert_eq!(tab_requests(&mut window.helm), []);
 }

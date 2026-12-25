@@ -934,7 +934,7 @@ pub(crate) fn launcher_wait(cx: &mut App) -> Option<&'static str> {
 pub(crate) const LAUNCH_PENDING: &str = "Wait for the pending launch to finish";
 
 /// The accessible name of a host command held back while a session launch is in flight, `label` with [`LAUNCH_PENDING`]
-/// ([`unavailable_name`]): "Update all unavailable: wait for the pending launch to finish".
+/// ([`unavailable_name`]): "Update all: wait for the pending launch to finish".
 pub(crate) fn waiting_for_launch(label: &str) -> String {
     unavailable_name(label, LAUNCH_PENDING)
 }

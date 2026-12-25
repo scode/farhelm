@@ -18,7 +18,7 @@ use crate::assets::Icon;
 use crate::components::{Button, Condensed, HoverHelp, IconButton, Role, SplitPart, Tier};
 use crate::test_support::{bounds, center, check, click, frame, keys, open, redraw};
 
-use super::{tooltip, wait_hover_delay};
+use super::{reports_unavailable, tooltip, wait_hover_delay};
 
 /// The update menu uses its red warning tint while open so the version continues to show that a restart is pending.
 /// The pulse keeps its own fill and ink under the pointer. Keyboard focus leaves the resting fill under the ring.
@@ -261,13 +261,13 @@ fn a_busy_button_keeps_its_help_and_may_be_named_for_its_reason(cx: &mut TestApp
                 Button::new(
                     "restart",
                     "Restart",
-                    HoverHelp::tooltip("Restart unavailable — the reason"),
+                    HoverHelp::tooltip("Wait for the pending launch to finish"),
                     Role::Button,
                 )
                 .tier(Tier::Neutral)
                 .compact()
                 .busy(true)
-                .accessible_name("Restart unavailable")
+                .accessible_name("Resume conversation")
                 .focus(&handle)
                 .on_click(move |_, _, _| counted.set(counted.get() + 1)),
             )
@@ -292,7 +292,7 @@ fn a_busy_button_keeps_its_help_and_may_be_named_for_its_reason(cx: &mut TestApp
         .iter()
         .find(|node| node.element_id.as_deref() == Some("restart"))
         .expect("the button was drawn");
-    assert_eq!(node.label.as_deref(), Some("Restart unavailable"));
+    assert_eq!(node.label.as_deref(), Some("Resume conversation"));
     assert!(
         nodes
             .iter()
@@ -305,7 +305,7 @@ fn a_busy_button_keeps_its_help_and_may_be_named_for_its_reason(cx: &mut TestApp
     wait_hover_delay(cx);
     assert_eq!(
         tooltip(cx).as_deref(),
-        Some("Restart unavailable — the reason")
+        Some("Wait for the pending launch to finish")
     );
 }
 
@@ -906,5 +906,38 @@ fn a_condensed_compact_button_gives_up_only_padding_text_size_and_line_height(
     }
     for (id, width) in [("ordinary-caret", 23.), ("words-caret", 15.)] {
         assert_eq!(f32::from(bounds(cx, id).size.width), width, "{id}");
+    }
+}
+
+/// A dimmed button reads like any other to a screen reader unless it reports its state, so its user presses it, nothing
+/// happens and nothing says why. That holds for a button that keeps focus while busy and for one whose press only says
+/// what is missing. Specified: a disabled, a busy and a refused button report that they are unavailable. An ordinary
+/// button does not, nor does the muted caret of a split button, which still opens the menu that gives the reasons
+/// (R-CTR2H).
+#[gpui::test]
+fn a_button_says_when_it_is_unavailable(cx: &mut TestAppContext) {
+    let cx = open(cx, |_, _| {
+        let button = |id: &'static str| {
+            Button::new(id, "Launch", HoverHelp::tooltip("Launch it"), Role::Button)
+                .tier(Tier::Neutral)
+                .on_click(|_, _, _| {})
+        };
+        div()
+            .flex()
+            .child(button("ordinary"))
+            .child(button("disabled").disabled(true))
+            .child(button("busy").busy(true))
+            .child(button("refused").refused(true))
+            .child(button("caret").split(SplitPart::Caret { muted: true }))
+            .into_any_element()
+    });
+    for (id, unavailable) in [
+        ("ordinary", false),
+        ("disabled", true),
+        ("busy", true),
+        ("refused", true),
+        ("caret", false),
+    ] {
+        assert_eq!(reports_unavailable(cx, id), unavailable, "{id}");
     }
 }

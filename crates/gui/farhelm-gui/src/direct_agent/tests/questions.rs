@@ -1320,6 +1320,45 @@ fn a_refused_answer_can_be_corrected_and_sent_again(cx: &mut TestAppContext) {
     assert_eq!(h.note().as_deref(), Some("Sending…"));
 }
 
+/// Why: R-R6TZG. A sent form keeps its options on screen but takes no more picks, and only the state says so to a user
+/// who can't see that they stopped answering the pointer.
+///
+/// Spec: no option reports that it is unavailable while the form can be answered; each does while the answer is on its
+/// way, the chosen one still as chosen; none does once a refusal opens the form again.
+#[gpui::test]
+fn the_options_say_they_are_unavailable_while_an_answer_is_sent(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.ask_open(coffee("q1"));
+    keyboard(&mut h, "1", false);
+    let states = |h: &mut Harness| -> Vec<bool> {
+        test_support::frame(h.cx)
+            .into_iter()
+            // An option's words have an id under its own, so the role tells the options apart from them.
+            .filter(|node| {
+                node.role == Some(Role::RadioButton)
+                    && node
+                        .element_id
+                        .as_deref()
+                        .is_some_and(|id| id.starts_with(DOCK_ROW_ID))
+            })
+            .map(|node| node.disabled)
+            .collect()
+    };
+    let before = states(&mut h);
+    assert!(before.len() > 1, "the premise: the options are drawn");
+    assert!(before.iter().all(|disabled| !disabled), "{before:?}");
+
+    keyboard(&mut h, "enter", false);
+    let (_, submission) = h.responses();
+    let sending = states(&mut h);
+    assert_eq!(sending.len(), before.len());
+    assert!(sending.iter().all(|disabled| *disabled), "{sending:?}");
+    assert_eq!(h.chosen(), ["Espresso"]);
+
+    h.refuse_answer("q1", &submission, "Too late");
+    assert_eq!(states(&mut h), before, "the form can be answered again");
+}
+
 /// Why: R-CZFGC. An answer can be refused while the user looks at another session. Its view is dropped then, since
 /// nothing is on its way any more, and a form that came back without a word would look as if the answer was never sent.
 ///

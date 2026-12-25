@@ -1089,6 +1089,13 @@ impl VisualTestContext {
         self.background_executor.run_until_parked();
     }
 
+    /// The accessibility tree this window last sent to its platform, or `None` before a screen reader connects
+    /// ([`Self::simulate_accessibility_activation`]). It is what the platform is told, which can differ from the driver
+    /// record: see `announce_unavailable`.
+    pub fn sent_accessibility_tree(&mut self) -> Option<accesskit::TreeUpdate> {
+        self.test_window(self.window).sent_accessibility_tree()
+    }
+
     /// Simulates a screen reader pressing the control with the accessible name `label`, wherever it is drawn: a covered
     /// or scrolled away control is in the accessibility tree too. Panics unless exactly one node with that name offers a
     /// press. Call [`Self::simulate_accessibility_activation`] first, or there is no tree.

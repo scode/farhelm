@@ -91,6 +91,8 @@ impl RenderOnce for MarkToggle {
             .debug_selector(|| self.id.to_string())
             .role(self.role)
             .aria_label(self.label.clone())
+            // A mark that only shows something (a held status dot, which has the status role) is not unavailable.
+            .aria_disabled(!enabled && self.role == Role::Button)
             .flex()
             .flex_none()
             .items_center()

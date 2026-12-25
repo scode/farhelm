@@ -9,7 +9,7 @@ use gpui::{
     Styled as _, TestAppContext, VisualTestContext, canvas, div, px,
 };
 
-use super::wait_hover_delay;
+use super::{reports_unavailable, wait_hover_delay};
 use crate::components::{Button, HoverHelp, OptionRow, Role, TextInput, TextInputState};
 use crate::layers::{self, TooltipSide};
 use crate::test_support::{bounds, center, check, click, frame, keys, open, painted_boxes};
@@ -216,4 +216,29 @@ fn the_selected_option_row_draws_the_fill_with_its_ink(cx: &mut TestAppContext) 
         ],
         "the selected row's content takes the fill's ink, the other's the resting ink"
     );
+}
+
+/// A result that cannot be chosen is offered like any other by a screen reader unless its row reports it. Specified: a
+/// row marked unavailable reports it, the selected one included, and an ordinary row does not.
+#[gpui::test]
+fn an_option_row_says_when_it_is_unavailable(cx: &mut TestAppContext) {
+    let cx = open(cx, |_, _| {
+        let row = |id: &'static str| {
+            OptionRow::new(
+                id,
+                "Result",
+                HoverHelp::tooltip("Open it"),
+                Role::ListBoxOption,
+            )
+            .child(div().child("Result"))
+        };
+        div()
+            .child(row("ordinary"))
+            .child(row("unavailable").disabled(true))
+            .child(row("selected").disabled(true).selected(true))
+            .into_any_element()
+    });
+    assert!(!reports_unavailable(cx, "ordinary"));
+    assert!(reports_unavailable(cx, "unavailable"));
+    assert!(reports_unavailable(cx, "selected"));
 }

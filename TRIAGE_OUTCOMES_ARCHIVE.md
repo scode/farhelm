@@ -82305,3 +82305,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   would help everyone. About 50 lines, tests included.
 - Execution: Fixed as decided. Change `stslyply`, bookmark `plan/screen-readers-reach-controls/04-menu-help-spoken`,
   [#6654](https://github.com/scode/farhelm/pull/6654/changes).
+
+## unavailable-controls-read-as-available.md
+
+- Outcome: `fix spec+code`
+- Assessment: You use Farhelm with a screen reader. A greyed-out button, checkbox or menu command is read like any
+  other, so you press Rename while the session is busy and nothing happens, with no hint why. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. No code in the GUI crate or vendored GPUI's elements sets the
+  accessibility state for "disabled" (search for aria_disabled and set_disabled finds nothing); components/menu_item.rs
+  and components/button.rs change only opacity and handlers. session_list/menu.rs keeps Rename's ordinary description
+  while busy. Corrected: the finding says that the test driver's record would need a new field. It already has one
+  (vendor/gpui/src/window.rs:4922 reads `node.is_disabled()`), so tests can check this once something sets it. Not
+  verified: What a screen reader actually says; none was run. Bucket: `other`. `other` is right; pressing such a control
+  does nothing.
+- Decision: One question settled 20 findings: "Should everything work with only the keyboard, and be read out by a
+  screen reader?" The maintainer chose "Fix them all" on 2026-12-24: Includes telling screen readers which controls are
+  unavailable, everywhere (about 120 lines and an addition to the interface toolkit). For this finding that means
+  `fix spec+code`. Rules to change: R-R6TZG.
+- Completion criteria: Set the disabled state in the shared button, menu item, checkbox, select and option components,
+  either through one helper on the existing accessibility hook or with a small builder added to vendored GPUI. A rule
+  should state it. About 120 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `ynllmkmt`, bookmark `plan/screen-readers-reach-controls/05-unavailable-is-said`,
+  [#6655](https://github.com/scode/farhelm/pull/6655/changes).

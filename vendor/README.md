@@ -1319,10 +1319,10 @@ The GPUI crates and gpui-agent are Apache-2.0 only; each tree keeps its license 
 one search finds every modified vendored file. The later `hitbox-occlusion` layer marks its own new test,
 `mixed-font-ellipsis` the two files it changes and its new test, `zoomed-open` and `reduce-motion-observer` their new
 tests, `accessibility-press` its new test and the three files it is the first to change, and `right-to-left-wrap` the
-file it changes and its new test. Unlike the terminal crates' patches, these layers do not mark each patched spot with a
-`Farhelm patch` comment: the first of them were carried over from the prototype that way, and the patch files themselves
-are the record of what changed. `THIRD_PARTY_NOTICES.md` has the entries, including one for the Lucide icons GPUI Kit
-bundles.
+file it changes and its new test; `aria-disabled` changes only files that carry the marker already. Unlike the terminal
+crates' patches, these layers do not mark each patched spot with a `Farhelm patch` comment: the first of them were
+carried over from the prototype that way, and the patch files themselves are the record of what changed.
+`THIRD_PARTY_NOTICES.md` has the entries, including one for the Lucide icons GPUI Kit bundles.
 
 Zed's crates other than GPUI and the utility crates published with it are treated as GPL unless checked; none of their
 code is here, and none may be copied in. Every GPUI, Kit and `gpui_*` utility crate in this graph (`gpui_sum_tree`,
@@ -1351,6 +1351,7 @@ Here's what each layer changes and why, in application order. Sizes are `git app
 | `right-to-left-wrap`     | gpui 537 / 10                                                                             | Stack wrapped Hebrew and Arabic rows in reading order       |
 | `macos-ax-focus`         | gpui_platform_macos 11 / 8                                                                | Report the focused control to Mac dictation apps            |
 | `live-setting-dump`      | gpui 3 / 0                                                                                | Show in tests what a screen reader is told unprompted       |
+| `aria-disabled`          | gpui 313 / 2                                                                              | Tell screen readers which controls are unavailable          |
 
 Each layer was checked against the 0.3.0 source before it was ported, and only what 0.3.0 still lacks is here.
 `capture-alpha` was not carried over. It made screenshot capture use the surface's premultiplied-alpha mode: 0.3.0's
@@ -1495,6 +1496,17 @@ renderer keeps that mode with its pipelines and applies it to every frame it dra
   code directly would not show that the drawn window has it. Nothing changes in the app. The GUI's test helper
   `announced` and its own test in `crates/gui/farhelm-gui/src/test_support.rs` cover it. Drop the layer if upstream's
   dump has it.
+- **aria-disabled.** GPUI has no way for an element to say that it is unavailable, so a dimmed control read like any
+  other. The layer adds `aria_disabled` beside the other `aria_` builders; the driver record and the bridge already had
+  a place for the state. Two of the platform adapters need help, which `announce_unavailable` gives on the tree's way to
+  the platform window. The Linux adapter this GPUI is built with reports the state only for fields, checkboxes,
+  switches, selects, radio buttons and checked menu items, so other disabled nodes get ", unavailable" in their names.
+  Newer adapters report it for every role but need a newer AccessKit than this GPUI takes: drop that half when an
+  upgrade brings one. The macOS adapter reports no selection on a disabled node, so one that is also selected is sent as
+  selected and available, with the word in its name. The basis is the source of the accessibility library and its
+  adapters; nobody has checked it by listening to a screen reader. `tests/driver_record.rs` covers the recorded state,
+  what each platform is told, and, through GPUI's test window, which now keeps the last tree it was sent
+  (`sent_accessibility_tree`), that the platform gets it. Drop the builder if upstream adds one.
 
 Two Linux hunks are carried but never compiled by the workspace: the bridge's capture hook in `src/linux/x11/window.rs`
 and native-key's event conversion in `src/linux/x11/client.rs`. The workspace builds `gpui_platform` without its `x11`
@@ -1603,6 +1615,7 @@ git apply --directory=vendor/gpui patches/gpui/accessibility-press/gpui-0.3.0.pa
 git apply --directory=vendor/gpui patches/gpui/right-to-left-wrap/gpui-0.3.0.patch
 git apply --directory=vendor/gpui_platform_macos patches/gpui/macos-ax-focus/gpui_platform_macos-0.3.0.patch
 git apply --directory=vendor/gpui patches/gpui/live-setting-dump/gpui-0.3.0.patch
+git apply --directory=vendor/gpui patches/gpui/aria-disabled/gpui-0.3.0.patch
 ```
 
 - Remove `vendor/gpui-agent/docs/`, `vendor/gpui-agent/scripts/`, `vendor/gpui-agent/patches/` and
@@ -1645,9 +1658,9 @@ dependency, so the lockfile now lists it, at 1.53.3 or newer; no build of ours u
 
 ### Running their tests
 
-The native-key, bridge, label value, hitbox-occlusion, accessibility-press, motion preference, activation-token,
-mixed-font-ellipsis and right-to-left-wrap tests of the core, outside the workspace like the terminal crates' tests
-(minutes, since it builds GPUI on its own; `.agents/validation.md` has the recorded form):
+The native-key, bridge, label value, unavailable state, hitbox-occlusion, accessibility-press, motion preference,
+activation-token, mixed-font-ellipsis and right-to-left-wrap tests of the core, outside the workspace like the terminal
+crates' tests (minutes, since it builds GPUI on its own; `.agents/validation.md` has the recorded form):
 
 ```sh
 cargo test --locked --manifest-path vendor/gpui/Cargo.toml --features test-support --test native_key_metadata --test driver_record --test hitbox_occlusion --test accessibility_press --test reduce_motion --test activation_token --test mixed_font_ellipsis --test right_to_left_wrap

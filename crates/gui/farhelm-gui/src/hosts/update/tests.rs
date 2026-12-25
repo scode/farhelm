@@ -535,7 +535,7 @@ fn the_inline_update_shows_on_an_older_remote_host_and_starts_the_update(cx: &mu
 /// R-B6TC1, R-X9EF2: an Update waits for a session launch, and a button that looked ready would only say so after the
 /// press, on a line at the top of Hosts. A dimmed button can't show a screen reader why, so its name says it.
 ///
-/// Specified: with a launch in flight, `build-box`'s inline Update and Update all stay, named "… unavailable: wait for
+/// Specified: with a launch in flight, `build-box`'s inline Update and Update all stay, named "…: wait for
 /// the pending launch to finish", with "Wait for the pending launch to finish" as their hover help. Both keep focus, so
 /// the keyboard still reaches the reason, and a click on either, or Enter, sends nothing and leaves no line on the
 /// panel. When the launch ends, both have their own names again and the
@@ -550,9 +550,7 @@ fn the_inline_update_and_update_all_wait_for_a_launch(cx: &mut TestAppContext) {
     ] {
         assert_eq!(
             label(cx, id),
-            Some(format!(
-                "{name} unavailable: wait for the pending launch to finish"
-            ))
+            Some(format!("{name}: wait for the pending launch to finish"))
         );
         assert_eq!(hover_help(cx, id).as_deref(), Some(LAUNCH_PENDING), "{id}");
         click(cx, id);

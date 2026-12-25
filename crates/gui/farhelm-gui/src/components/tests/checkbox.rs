@@ -12,7 +12,7 @@ use gpui::{
 use crate::components::{Checkbox, HoverHelp, Role};
 use crate::test_support::{bounds, check, click, focused_id, frame, keys, open, redraw};
 
-use super::{press, release, stroke};
+use super::{press, release, reports_unavailable, stroke};
 
 /// Open a window drawing one checkbox under `resume` whose checked state lives in `checked`, toggled by its handler,
 /// inside a parent that counts the Enter presses reaching it, with the switch look when `switch` and unavailable while
@@ -288,4 +288,31 @@ fn enter_on_a_checkbox_with_a_main_action_runs_it_without_toggling(cx: &mut Test
     );
     assert!(checked.get(), "and did not toggle it");
     assert_eq!(enters.get(), 0, "and stopped there");
+}
+
+/// Without the state a screen reader offers an unavailable checkbox like any other. While the value has not been read
+/// the control is no checkbox at all but a label whose name ends "Unavailable.", and saying it twice, once of
+/// something that cannot be operated, would only confuse. Specified, for the checkbox and the switch: unavailable
+/// reports it, available does not, and an unavailable one with an unread value does not.
+#[gpui::test]
+fn a_checkbox_says_when_it_is_unavailable(cx: &mut TestAppContext) {
+    for (switch, unread) in [(false, false), (true, false), (true, true)] {
+        let disabled = Rc::new(Cell::new(false));
+        let off = disabled.clone();
+        let cx = open(cx, move |_, _| {
+            let role = if switch { Role::Switch } else { Role::CheckBox };
+            let control = Checkbox::new("resume", "Resume", HoverHelp::tooltip("Resume it"), role)
+                .value_unknown(unread)
+                .disabled(off.get());
+            div().child(control).into_any_element()
+        });
+        assert!(!reports_unavailable(cx, "resume"));
+        disabled.set(true);
+        redraw(cx);
+        assert_eq!(
+            reports_unavailable(cx, "resume"),
+            !unread,
+            "switch: {switch}, unread: {unread}"
+        );
+    }
 }

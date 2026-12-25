@@ -19,7 +19,7 @@
 //!   stop, and activation does nothing. While the keyboard has put focus on it, it draws the focus ring as any other
 //!   item does (R-QA2VK), or a keyboard user would lose their place among several unavailable commands. The ring is an
 //!   accent one at full strength, since there is no accent fill for it to stand on and the item itself is dimmed.
-//!   An item held back for now can say so in its name too ([`MenuItem::accessible_name`]).
+//!   An item held back for now can say why in its name too ([`MenuItem::accessible_name`]).
 //! - **Help.** Its tooltip sits beside the menu panel when there is room, keeping the other choices visible. R-4J7VJ
 //!   lets an item that shows a description go without hover text; the component layer has no form of [`HoverHelp`] that
 //!   stands for a visible description yet, so every item carries a tooltip too.
@@ -503,6 +503,7 @@ impl RenderOnce for MenuItem {
             .debug_selector(|| self.id.to_string())
             .role(self.role)
             .aria_label(self.accessible_name.unwrap_or_else(|| self.label.clone()))
+            .aria_disabled(self.disabled)
             .when_some(self.shortcut, |item, keys| item.aria_keyshortcuts(keys))
             .flex()
             .flex_row()

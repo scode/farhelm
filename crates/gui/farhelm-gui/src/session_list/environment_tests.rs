@@ -2072,7 +2072,7 @@ fn a_launch_holds_its_hosts_stop_and_suspend_answer(cx: &mut TestAppContext) {
     assert_eq!(
         label_of(cx, "prompt-alternative-0").as_deref(),
         Some(
-            "Stop and suspend unavailable: a session is still starting on this host. Try again once it finishes."
+            "Stop and suspend: a session is still starting on this host. Try again once it finishes."
         ),
         "a screen reader hears the reason"
     );

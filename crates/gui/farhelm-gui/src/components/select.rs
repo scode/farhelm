@@ -462,6 +462,7 @@ impl RenderOnce for Select {
             .aria_label(self.label.clone())
             .aria_value(value)
             .aria_expanded(open.is_some())
+            .aria_disabled(!enabled)
             .w_full()
             .min_w_0()
             .min_h(px(height))

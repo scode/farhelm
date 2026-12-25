@@ -1128,7 +1128,7 @@ fn update_and_rerun_start_nothing_once_the_host_is_at_another_address(cx: &mut T
 
 /// The accessible name of the command `name` while a launch holds it back.
 fn waiting(name: &str) -> String {
-    format!("{name} unavailable: wait for the pending launch to finish")
+    format!("{name}: wait for the pending launch to finish")
 }
 
 /// Whether the item drawn under `id` takes a click.
@@ -1145,7 +1145,7 @@ fn takes_clicks(cx: &mut VisualTestContext, id: &str) -> bool {
 /// name.
 ///
 /// Specified: with a launch in flight, each of Retry, Adopt, Take over, Re-run, Update, Uninstall, Remove and Delete is
-/// greyed on the hosts that offer it, is named "<command> unavailable: wait for the pending launch to finish" and has
+/// greyed on the hosts that offer it, is named "<command>: wait for the pending launch to finish" and has
 /// "Wait for the pending launch to finish" as its help; a click on it sends nothing and leaves the menu open. The menu
 /// starts on Settings, which opens, whether a click opened it or Up on its toggle, which otherwise starts on the
 /// destructive commands at the menu's end.

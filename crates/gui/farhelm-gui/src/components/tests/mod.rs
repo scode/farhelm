@@ -170,3 +170,12 @@ fn role_and_name(cx: &mut VisualTestContext, id: &str) -> (Option<Role>, Option<
         .map(|node| (node.role, node.label))
         .unwrap_or_default()
 }
+
+/// Whether the control `id`, in a fresh frame, reports that it is unavailable (R-R6TZG). Panics if it is not drawn.
+fn reports_unavailable(cx: &mut VisualTestContext, id: &str) -> bool {
+    crate::test_support::frame(cx)
+        .into_iter()
+        .find(|node| node.element_id.as_deref() == Some(id))
+        .unwrap_or_else(|| panic!("{id} was not drawn"))
+        .disabled
+}

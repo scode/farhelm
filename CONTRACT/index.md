@@ -167,7 +167,7 @@ reason = "when an uploaded path is shown and not typed, in the summary wording t
 [[allowance]]
 file = "CONTRACT/keyboard-focus.md"
 kind = "size"
-reason = "the focus rulebook is 56 rules, one per reviewable promise; about 51 KB, over the 25 KB part budget"
+reason = "the focus rulebook is 56 rules, one per reviewable promise; about 55 KB, over the 25 KB part budget"
 
 [[allowance]]
 file = "CONTRACT/keyboard-focus.md"

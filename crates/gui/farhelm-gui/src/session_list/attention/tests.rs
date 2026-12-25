@@ -1328,10 +1328,10 @@ fn always_update_asks_for_the_displayed_hosts_and_the_preference(cx: &mut TestAp
 /// say so is not drawn beside this list, so the list's own update actions must say why they wait instead of looking
 /// ready and doing nothing (the area owner's decision, in the words the launcher's triggers use for a pending launch).
 /// Specified: with a launch's create out, Update all, Always update and each row's Update are still focusable, each is
-/// named "<label> unavailable: wait for the pending launch to finish" (a busy button's state reaches assistive
-/// technology only through its name) and has "Wait for the pending launch to finish" as its hover help, and pressing
-/// each sends nothing. The Sign in of a host that needs one does the same (R-9ZQ3Y). Two rows name their own hosts
-/// whether the buttons are ready or waiting.
+/// named "<label>: wait for the pending launch to finish" (a busy button reports that it is unavailable, but only its
+/// name says why) and has "Wait for the pending launch to finish" as its hover help, and pressing each sends nothing.
+/// The Sign in of a host that needs one does the same (R-9ZQ3Y). Two rows name their own hosts whether the buttons are
+/// ready or waiting.
 #[gpui::test]
 fn update_actions_wait_visibly_while_a_launch_is_in_flight(cx: &mut TestAppContext) {
     let listed = [
@@ -1362,7 +1362,7 @@ fn update_actions_wait_visibly_while_a_launch_is_in_flight(cx: &mut TestAppConte
         );
         assert_eq!(
             label(&frame(cx), control),
-            format!("{name} unavailable: wait for the pending launch to finish")
+            format!("{name}: wait for the pending launch to finish")
         );
         assert_eq!(
             hover_help(cx, control).as_deref(),

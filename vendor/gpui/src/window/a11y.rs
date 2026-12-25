@@ -316,6 +316,83 @@ impl A11y {
     }
 }
 
+/// Put "unavailable" into the names of the disabled nodes whose state `os` would not pass on to a screen reader.
+///
+/// Call it on a tree on its way to the platform adapter and nowhere else, so that everything else that reads the tree
+/// keeps the element's own name and its plain state.
+///
+/// - Linux and FreeBSD: the AccessKit adapter this GPUI is built with reports "not enabled" only for the roles in
+///   [`linux_reports_disabled`]. A disabled button, menu item, tab or list option reads like an available one, so its
+///   name says it. NOTE: drop this half when an upgrade brings an adapter that reports the state for every role.
+/// - macOS: the adapter passes the state on for every role, but reports no selection on a disabled node. One that is
+///   both would stop being announced as the selected one, so it stays selected and its name says the rest.
+/// - Windows needs nothing.
+///
+/// The word is added even to a name that already has it. A name can hold a user's own text, so finding the word there
+/// says nothing about the state. A node without a name of its own is left alone: a name made here would replace the one
+/// a screen reader takes from the node's contents.
+///
+/// `os` is [`std::env::consts::OS`] in the app; it is an argument so that both forms can be tested on either system.
+pub fn announce_unavailable(update: &mut TreeUpdate, os: &str) {
+    for (_, node) in &mut update.nodes {
+        if !node.is_disabled() {
+            continue;
+        }
+        let in_name = match os {
+            "linux" | "freebsd" => !linux_reports_disabled(node.role()),
+            "macos" => node.is_selected() == Some(true),
+            _ => false,
+        };
+        if !in_name {
+            continue;
+        }
+        let Some(name) = node.label().map(|label| format!("{label}, unavailable")) else {
+            continue;
+        };
+        node.set_label(name);
+        if os == "macos" {
+            node.clear_disabled();
+        }
+    }
+}
+
+/// The roles whose disabled state the Linux adapter reports: those for which `accesskit_consumer` says that a
+/// read-only state applies (`is_read_only_supported`), which is where the adapter takes its answer from.
+fn linux_reports_disabled(role: accesskit::Role) -> bool {
+    use accesskit::Role;
+    matches!(
+        role,
+        Role::TextInput
+            | Role::MultilineTextInput
+            | Role::SearchInput
+            | Role::DateInput
+            | Role::DateTimeInput
+            | Role::WeekInput
+            | Role::MonthInput
+            | Role::TimeInput
+            | Role::EmailInput
+            | Role::NumberInput
+            | Role::PasswordInput
+            | Role::PhoneNumberInput
+            | Role::UrlInput
+            | Role::EditableComboBox
+            | Role::SpinButton
+            | Role::CheckBox
+            | Role::ColorWell
+            | Role::ComboBox
+            | Role::Grid
+            | Role::ListBox
+            | Role::MenuItemCheckBox
+            | Role::MenuItemRadio
+            | Role::MenuListPopup
+            | Role::RadioButton
+            | Role::RadioGroup
+            | Role::Slider
+            | Role::Switch
+            | Role::TreeGrid
+    )
+}
+
 /// Builder API for synthetic children. See the docs for
 /// [`Element::a11y_synthetic_children`].
 pub struct A11ySubtreeBuilder<'a> {

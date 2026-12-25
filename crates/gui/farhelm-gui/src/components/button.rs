@@ -395,15 +395,15 @@ type KeyHandler = Rc<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>;
 type SecondaryHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 
 /// The accessible name of a control that can't act now, `label` with `reason`, a sentence in the app's words, after it.
-/// Neither a busy button nor a greyed one, nor a greyed menu item, reports its state to assistive technology, and hover
-/// help isn't read out, so the name says both. It takes the session header's "Restart unavailable" form: "Uninstall
-/// unavailable: wait for the pending launch to finish".
+/// The control itself reports that it is unavailable, but not why, and its hover help reaches the user only as a
+/// description, so the name gives the reason: "Uninstall: wait for the pending launch to finish". It does not say
+/// "unavailable" itself, which the Linux app adds to the name (R-R6TZG).
 pub(crate) fn unavailable_name(label: &str, reason: &str) -> String {
     let mut reason = reason.to_owned();
     if let Some(first) = reason.get_mut(..1) {
         first.make_ascii_lowercase();
     }
-    format!("{label} unavailable: {reason}")
+    format!("{label}: {reason}")
 }
 
 impl Button {
@@ -495,8 +495,8 @@ impl Button {
     /// does, since the old busy Save kept the button's cursor.
     ///
     /// Neutral, chip, primary and danger buttons take the retired tint and quiet ink. Ghost and outlined actions
-    /// keep their existing rest looks. GPUI cannot report this distinction to assistive technology, so a button whose
-    /// action cannot run should say so in its name ([`Button::accessible_name`]).
+    /// keep their existing rest looks. Assistive technology is told that the button is unavailable, as for a disabled
+    /// one, but not why (R-R6TZG): a button that can say why does so in its name ([`Button::accessible_name`]).
     ///
     /// The look is applied on the next redraw, so a handler must still keep its own guard for a press that arrives
     /// before it (Rename's Save checks its draft).
@@ -516,7 +516,7 @@ impl Button {
     }
 
     /// The accessible name, when the visible label alone would leave something out: the session header's Restart shows
-    /// "Restart" but is named for its offer ("Resume conversation", "Restart unavailable"), as the old button's
+    /// "Restart" but is named for its offer ("Resume conversation") while there is one, as the old button's
     /// `aria-label` was. Without it the label is the name.
     pub fn accessible_name(mut self, name: impl Into<SharedString>) -> Self {
         self.accessible_name = Some(name.into());
@@ -1197,6 +1197,8 @@ impl RenderOnce for Button {
                     .clone()
                     .unwrap_or_else(|| self.label.clone()),
             )
+            // Not for a split button's muted caret: it still opens its menu, where each choice says why (R-CTR2H).
+            .aria_disabled(self.disabled || self.busy || self.refused)
             .flex()
             .items_center()
             .justify_center()

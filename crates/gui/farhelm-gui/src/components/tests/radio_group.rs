@@ -14,7 +14,10 @@ use crate::assets::Icon;
 use crate::components::{Button, HoverHelp, RadioGroup, RadioOption, Role};
 use crate::test_support::{bounds, center, check, click, focused_id, frame, open, redraw};
 
-use super::{painted_under, press, press_and_draw, release, stroke, tooltip, wait_hover_delay};
+use super::{
+    painted_under, press, press_and_draw, release, reports_unavailable, stroke, tooltip,
+    wait_hover_delay,
+};
 
 /// What the owner of a test's radio group sees: the value chosen now (its state, which the group's choices set), how
 /// many choices it heard, how often its main action ran and with which value chosen at the time, and how many Enter
@@ -780,4 +783,24 @@ fn a_warning_badge_outside_chips_is_refused(cx: &mut TestAppContext) {
         ..GroupSpec::radio(&[("A", false)], Some("A"))
     };
     let _ = open_group(cx, spec);
+}
+
+/// A choice drawn dimmed is offered like any other by a screen reader unless it reports its state, and so are all of
+/// them in a group that is unavailable as a whole. Specified, for native radios and a button group: only the option
+/// marked unavailable reports it; once the whole group is, every option does.
+#[gpui::test]
+fn the_options_of_a_radio_group_say_when_they_are_unavailable(cx: &mut TestAppContext) {
+    for role in [Role::RadioGroup, Role::Group] {
+        let spec = GroupSpec {
+            role,
+            ..GroupSpec::radio(&[("A", false), ("B", true)], Some("A"))
+        };
+        let (cx, owner) = open_group(cx, spec);
+        assert!(!reports_unavailable(cx, "choice-A"), "{role:?}");
+        assert!(reports_unavailable(cx, "choice-B"), "{role:?}");
+        owner.disabled.set(true);
+        redraw(cx);
+        assert!(reports_unavailable(cx, "choice-A"), "{role:?}");
+        assert!(reports_unavailable(cx, "choice-B"), "{role:?}");
+    }
 }

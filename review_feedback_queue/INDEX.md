@@ -1308,10 +1308,6 @@ consequences.
   failure in New session shows its first lines in a small scrolling area that the keyboard cannot reach
   (`launcher/view.rs:3348`; `R-A06TZ`; overflow estimated).
 
-- [`unavailable-controls-read-as-available.md`](unavailable-controls-read-as-available.md) — No shared control marks
-  itself disabled for assistive technology, so greyed-out buttons, menu items, checkboxes and selects read as usable
-  (`components/menu_item.rs:278`, `button.rs:1137`, `select.rs:534`).
-
 - [`quick-launch-pill-silent-to-screen-readers.md`](quick-launch-pill-silent-to-screen-readers.md) — The quick-launch
   sequence pill gives screen readers an empty status: not the queued templates, the typed word, an unbound key or which
   keys work (`components/sequence_pill.rs:238`; `R-R6TZG`).

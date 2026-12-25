@@ -768,6 +768,7 @@ impl<V: Clone + PartialEq + 'static> RenderOnce for RadioGroup<V> {
             let element = element
                 .role(option_role)
                 .aria_label(option.accessible_name())
+                .aria_disabled(!enabled[index])
                 .aria_toggled(if state.chosen {
                     Toggled::True
                 } else {

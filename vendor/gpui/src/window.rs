@@ -79,6 +79,8 @@ mod prompts;
 pub use driver::{DriverFlags, DriverNode, DriverText};
 
 pub use a11y::A11ySubtreeBuilder;
+#[cfg(any(test, feature = "test-support"))]
+pub use a11y::announce_unavailable;
 use native_view::NativeViewState;
 pub use native_view::{NativeView, NativeViewId};
 
@@ -4625,13 +4627,14 @@ impl Window {
                 tab_stop_count: self.next_frame.tab_stops.tab_stop_count(),
             };
             // clear the builder state regardless
-            let tree_update = self.a11y.end_frame(frame_info);
+            let mut tree_update = self.a11y.end_frame(frame_info);
 
             if should_send_a11y_update {
                 log::debug!(
                     "Sending a11y tree update: {} nodes",
                     tree_update.nodes.len()
                 );
+                a11y::announce_unavailable(&mut tree_update, std::env::consts::OS);
                 self.platform_window.a11y_tree_update(tree_update);
             }
         }

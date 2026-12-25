@@ -1470,7 +1470,8 @@ impl Editor {
         .focus(&self.save_focus)
         // `busy` is any write of the dialog's (this editor's, or a ⚡ or number-key write): they go one at a time.
         .busy(busy || !self.dirty())
-        // A busy button cannot say so to assistive technology, so the name does while there is nothing to save.
+        // Assistive technology hears that a busy button is unavailable, not why, so the name says when there is nothing
+        // to save.
         .accessible_name(if self.dirty() {
             "Save"
         } else {

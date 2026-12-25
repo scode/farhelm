@@ -449,8 +449,8 @@ fn a_lost_status_keeps_the_header_delete_and_its_shortcut_asking_with_questions_
 /// descriptions explain the specific reason", and greyed rather than disabled, so the reason stays reachable. A click
 /// must send nothing: a Restart that silently loses the conversation is a bug. Specified, one session open at a time:
 /// for an uncaptured running Codex session, an agent without conversation reporting, a command launch without Resume
-/// and an uncaptured exited Claude session, Restart is named "Restart unavailable", its hover help is the reason worded
-/// as the old tooltip, and a click opens nothing and sends nothing.
+/// and an uncaptured exited Claude session, Restart is named "Restart" and reports itself unavailable, its hover help
+/// is the reason worded as the old tooltip, and a click opens nothing and sends nothing.
 #[gpui::test]
 fn restart_says_why_it_is_unavailable_and_sends_nothing(cx: &mut TestAppContext) {
     let mut command = offering(&session("c"), 0, "no_resume_command", "muse");
@@ -498,8 +498,12 @@ fn restart_says_why_it_is_unavailable_and_sends_nothing(cx: &mut TestAppContext)
         );
         assert_eq!(
             label_of(cx, "session-header-restart").as_deref(),
-            Some("Restart unavailable"),
+            Some("Restart"),
             "{key}"
+        );
+        assert!(
+            drawn_node(&frame(cx), Action::Restart).disabled,
+            "{key}: and is reported unavailable"
         );
         assert_eq!(
             hover(cx, "session-header-restart").as_deref(),
@@ -520,10 +524,10 @@ fn restart_says_why_it_is_unavailable_and_sends_nothing(cx: &mut TestAppContext)
 /// Restart; that is checked in the same menu.
 ///
 /// Specified: `a` is a running Antigravity (Farhelm) agent launch (no resume command) offered `not_captured`. Restart
-/// is named "Restart unavailable" and its hover help says Farhelm has no conversation it can resume for this
-/// Antigravity (Farhelm) session, then the Restart with pointer (naming the Restart menu and the launch condition),
-/// then Replace, then the "If you expected Restart here" invitation. Restart's caret opens the menu named "Restart",
-/// whose plain choice's help is the same reason, and whose Restart with… opens the launcher. Nothing is sent.
+/// is named "Restart" and its hover help says Farhelm has no conversation it can resume for this Antigravity (Farhelm)
+/// session, then the Restart with pointer (naming the Restart menu and the launch condition), then Replace, then the
+/// "If you expected Restart here" invitation. Restart's caret opens the menu named "Restart", whose plain choice's help
+/// is the same reason, and whose Restart with… opens the launcher. Nothing is sent.
 #[gpui::test]
 fn a_direct_agents_unavailable_restart_points_to_restart_with(cx: &mut TestAppContext) {
     let mut row = offering(&session("a"), 0, "not_captured", "antigravity-acp");
@@ -541,7 +545,7 @@ fn a_direct_agents_unavailable_restart_points_to_restart_with(cx: &mut TestAppCo
                   over. (If you expected Restart here, please send feedback from the Help (?) menu.)";
     assert_eq!(
         label_of(cx, "session-header-restart").as_deref(),
-        Some("Restart unavailable"),
+        Some("Restart"),
         "the premise: plain Restart is not offered"
     );
     assert_eq!(
@@ -2338,7 +2342,7 @@ fn restart_help_and_menu_isolate_a_failed_hook_reason(cx: &mut TestAppContext) {
     let isolated = "\u{2066}تعذّر<U+202E>\u{2069})";
     assert_eq!(
         label_of(cx, "session-header-restart").as_deref(),
-        Some("Restart unavailable"),
+        Some("Restart"),
         "the premise: the uncaptured session cannot restart"
     );
     assert_eq!(
@@ -3045,7 +3049,7 @@ fn grok_build_restart_help_keeps_the_feedback_invitation_visible() {
         .unwrap();
     let nodes = pane.draw();
     let button = drawn_node(&nodes, Action::Restart);
-    assert_eq!(button.label.as_deref(), Some("Restart unavailable"));
+    assert_eq!(button.label.as_deref(), Some("Restart"));
     let check = |pane: &mut RealPane, target: &str, help: &str| {
         let at = only_node(&pane.draw(), target).bounds.center();
         pane.cx

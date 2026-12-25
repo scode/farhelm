@@ -1583,6 +1583,11 @@ retired: R-976QA
   it on purpose, but the list approved on 2026-12-13 left it out, so someone following R-DK175 could have sent the
   user's typing elsewhere. Source: triage outcome `trailing-r-dk175-omits-r-jv4t2-exception.md`, plan
   `rules-terminal-and-agents`.
+- 2026-12-24 (R-R6TZG): widened from text to controls. Asked "Should everything work with only the keyboard, and be read
+  out by a screen reader?", the maintainer answered "Fix them all", which included telling screen readers which controls
+  are unavailable, everywhere, and they approved that on Linux the word goes into the name of the controls whose state
+  the accessibility system is not told. This widens the 2026-11-10 confirmation; source: the triage outcome
+  `unavailable-controls-read-as-available.md` and the `screen-readers-reach-controls` plan.
 
 ## Input that arrives before the screen catches up
 

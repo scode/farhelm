@@ -53,7 +53,7 @@
 //!   which the old row menu never had, is `session_list::restart`. What is the header's own: where each question is
 //!   anchored, and two decisions that differ from the row's because R-PWN9D and R-46TP5 say so: Delete asks even for a
 //!   session with nothing alive (`delete::Asks::UnlessSkipped`), and Restart's button is greyed but focusable, its
-//!   hover help and accessible name saying why, when the session cannot resume ([`crate::components::Button::busy`]).
+//!   hover help saying why, when the session cannot resume ([`crate::components::Button::busy`]).
 //! - **The Delete shortcut** is this Delete (R-X3S14): the main view hands it to [`SessionPane::header_action`]. On a
 //!   Mac it goes through [`SessionPane::close_tab_or_delete`], which closes a shown shell tab instead, and right after
 //!   one went asks even with questions skipped (`delete::Asks::Always`).
