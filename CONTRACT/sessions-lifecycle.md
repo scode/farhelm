@@ -100,7 +100,7 @@ the environments-sandbox-sessions and environments-containers parts.
 - R-EFS5P: Clone opens an ordinary editable create form pre-filled from the source's host, title and launch, starting a
   fresh conversation unless one is named.
 - R-4M5QD: Cloning a managed-checkout session starts on a new managed checkout named `<title>-clone` (first free numeric
-  suffix); other clones keep the directory.
+  suffix); other clones keep the directory, except that a Clone that opens on a new environment starts in its home.
 - R-33S1Z: Clone leaves the source untouched and is an independent create through the same form and confirmation, fully
   editable and cancellable.
 - R-YXP5M: Clone prefills the launcher from the source's stored agent choices (including omitted default fields) or
@@ -441,10 +441,13 @@ review
 
 Beyond R-KEN4X (a managed-checkout session clones onto a new managed checkout of its repository): the summary is the
 lifecycle view of the checkouts part's rules. The `<title>-clone` naming and its suffixes are R-YVWZJ, other sessions'
-directories R-ZBF54, and choosing an existing folder, which restores the source's directory and title, R-6F4CH.
+directories R-ZBF54, a sandbox or container session's fresh environment R-QFTN1 and R-AZ03K, and choosing an existing
+folder again R-6F4CH. A Clone whose environment cannot be identified opens on an existing host and keeps the directory
+(R-QNDMB).
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_clone_of_a_managed_checkout_starts_on_its_repository_named_clone
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_clone_of_a_managed_checkout_starts_on_its_repository_named_clone,
+test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::clone_of_an_environment_session_starts_a_fresh_one_from_its_recipe
 
 ### R-33S1Z: Clone is an independent create
 

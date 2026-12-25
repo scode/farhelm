@@ -34,11 +34,12 @@
 //!   place (R-W2PMD). Its three hand edits are [`LaunchDraft::choose_runs_on`],
 //!   [`LaunchDraft::choose_recipe`] and [`LaunchDraft::choose_container_host`], a recent setup restores its whole
 //!   placement through [`LaunchDraft::choose_placement`], and Clone and New opened beside an environment session seed
-//!   the source's recipe and place through [`LaunchDraft::seed_target`]; the last two share the first edit's effects.
+//!   the source's recipe and place through [`LaunchDraft::seed_target`]. The last two share the first edit's effects for
+//!   as long as the environment is chosen; a seed differs in what Existing host then gives back.
 //!   While a recipe is chosen a folder destination is the new environment's home, `~`, and nothing edits it: no folder
-//!   default waits for a host's history, and no installation binds it. A managed checkout works as on a host, its
-//!   repository cloned inside the new environment (R-GMYWK, R-G5A4N), and it
-//!   survives entering and leaving.
+//!   default waits for a host's history, and no installation binds it. The folder the draft held for its host is set
+//!   aside meanwhile and comes back with Existing host ([`LaunchDraft::folder_aside`]). A managed checkout works as on
+//!   a host, its repository cloned inside the new environment (R-GMYWK, R-G5A4N), and it survives entering and leaving.
 //!
 //! Not here: the composer search's parsing, recent setups and the host's default-folder precedence (the view passes
 //! the folder a host change should seed), a managed checkout's suggestions and preview (the view reads them from the
@@ -438,8 +439,16 @@ pub struct LaunchDraft {
     /// Runs on edits ([`Self::choose_runs_on`], [`Self::choose_recipe`], [`Self::choose_container_host`]), a recent
     /// setup's ([`Self::choose_placement`]) and the seed a source's environment gives Clone and New
     /// ([`Self::seed_target`]); [`Self::host`] is kept while it is set, so leaving the environment gives the Host row
-    /// back as it was.
+    /// back as it was, and the host's folder is kept in [`Self::folder_aside`].
     pub target: Option<LaunchTarget>,
+    /// The existing host's folder, with its edit mark, and the installation it is bound to ([`Self::folder_install`]),
+    /// set aside while a new environment is chosen: held exactly while [`Self::target`] is set, since
+    /// [`Self::folder`] is the environment's home then. Leaving the environment puts both back (R-QNDMB), so a folder
+    /// the user typed is not lost to a look at New container. A draft that opened on an environment never had a host's
+    /// folder; it holds an untouched `~` here, whose default is decided when it comes back ([`Self::seed_target`]).
+    ///
+    /// Part of the draft, so a permission Undo puts it back with the placement it belongs to.
+    pub folder_aside: Option<(Draft<String>, Option<Install>)>,
 }
 
 /// The Runs on switch's segments (R-W2PMD: Existing host, New container and New sandbox): an existing
@@ -486,13 +495,14 @@ pub const FOLDER_INSTALLATION_MOVED: &str = "This host now connects to a differe
 /// Where New's folder default stands for the chosen host (R-FB2G4: New prefills "the selected session's directory when
 /// that session is on the target host's installation, else the directory of the newest recent setup on that
 /// installation that launched into a plain folder (a fresh managed checkout does not count), else `~`"). The launcher
-/// decides it once per opening and once per host change, from the first history answer for that host
-/// (`super::view::history`), so a later re-read never moves a folder the user is looking at.
+/// decides it once per opening and once per host change, from the first history answer available while the form shows
+/// that host's folder (`super::view::history`): not a new environment's home or a managed checkout. A later re-read
+/// never moves a folder the user is looking at.
 ///
 /// New opens pending unless it seeded the open session's folder (`entry::new_draft`). Clone, Replace with and Restart
-/// with start settled: their folder is the source's. A Clone re-arms on a host the user
-/// chooses, as New does; Replace with and Restart with never do (Restart with "never uses or updates the per-host folder
-/// default").
+/// with start settled, since their folder is the source's, except that a Clone seeded on a new environment has no
+/// folder for a host yet and is pending ([`LaunchDraft::seed_target`]). A Clone re-arms on a host the user chooses, as
+/// New does; Replace with and Restart with never do (Restart with "never uses or updates the per-host folder default").
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FolderDefault {
     /// Decided, or not this draft's to decide.
@@ -558,6 +568,7 @@ impl LaunchDraft {
             folder_default: FolderDefault::Settled,
             folder_install: None,
             target: None,
+            folder_aside: None,
         }
     }
 
@@ -668,6 +679,7 @@ impl LaunchDraft {
             folder_default: FolderDefault::Settled,
             folder_install: None,
             target: None,
+            folder_aside: None,
         }
     }
 
@@ -1156,10 +1168,15 @@ impl LaunchDraft {
     /// user has not typed or picked in that draft"). Choosing the host already chosen re-seeds nothing, so it cannot
     /// re-seed a Clone's folder; it marks [`Self::host_chosen`] and ends a taken folder's tie to its installation
     /// ([`Self::folder_install`]).
+    ///
+    /// A host is Existing host's choice, so picking one, from the Host menu, the search or a template, leaves a new
+    /// environment first, which brings back the folder held before it ([`Self::folder_aside`]). The rules above then
+    /// apply to that folder: the host the draft held keeps it, and another host re-seeds it only while untouched.
     pub fn choose_host(&mut self, host: i64, default_folder: String) {
-        // A host is Existing host's choice: picking one (from the search, or a template's host) leaves a new
-        // environment, which gives the Host row back. Replace with and Restart with never hold a target.
-        self.target = None;
+        // Replace with and Restart with never hold a target, so what the mode holds needs no check here.
+        if self.target.is_some() {
+            self.place_on(None);
+        }
         // Picking the host already chosen still makes it the user's own choice, as the old picker did. It also answers
         // a refusal of a folder the user took on another installation; an untouched default keeps its installation, so
         // a later retarget still decides it again.
@@ -1192,8 +1209,11 @@ impl LaunchDraft {
 
     /// Settle a pending folder default on `folder`, the host's own default as the launcher decided it, or on `~` when
     /// the history could not be read (`None`). It seeds the folder only while that is the untouched default of a folder
-    /// destination; either way the default is spent, so a later answer cannot move a folder the user has since typed,
-    /// picked, or kept aside behind a managed checkout (the old launcher's rule). Does nothing unless pending.
+    /// destination; either way the default is spent, so a later answer cannot move the folder. Does nothing unless
+    /// pending.
+    ///
+    /// The launcher settles only a default that shows (`Launcher::settle_folder_default`), so one that is pending
+    /// behind a managed checkout or a new environment waits until the host's folder shows again (R-6F4V1).
     ///
     /// `install` is the installation the default was decided for; a seeded folder remembers it
     /// ([`Self::folder_install`]).
@@ -1477,8 +1497,9 @@ impl LaunchDraft {
     /// host's folder default and installation stop applying. A managed checkout stays chosen, and so does its
     /// repository on the way back, as the old launcher kept "repository intent" across placement changes. Its numbered
     /// default name starts over either way, as on a host change ([`Checkout::naming`]). Leaving for Existing host gives
-    /// the Host row back on the host the draft still holds, with the folder left at `~`. Refused, changing nothing,
-    /// where the mode holds the host (Restart with and Replace with keep the existing environment).
+    /// the Host row back on the host the draft still holds, with the folder it held there, typed or not, and that
+    /// folder's installation ([`Self::folder_aside`]). Refused, changing nothing, where the mode holds the host (Restart
+    /// with and Replace with keep the existing environment).
     pub fn choose_runs_on(&mut self, segment: RunsOn, entering: Option<LaunchTarget>) {
         if self.holds(Field::Host) {
             return;
@@ -1503,9 +1524,12 @@ impl LaunchDraft {
     /// recipe for a fresh sandbox", and R-WF938: New "preselects its recipe and place for a new environment with that
     /// environment's home Folder default").
     ///
-    /// A seed, as the rest of a source's seeding is: it marks nothing chosen, and its effects are exactly those of
-    /// entering the segment by hand ([`Self::choose_runs_on`]), so the folder becomes the environment's home and the
-    /// host the draft holds is what Existing host gives back. The target is taken as it is, even with a recipe the
+    /// A seed, as the rest of a source's seeding is: it marks nothing chosen, and while the environment is chosen its
+    /// effects are those of entering the segment by hand ([`Self::choose_runs_on`]), so the folder becomes the
+    /// environment's home and the host the draft holds is what Existing host gives back. What it sets aside differs:
+    /// the draft never had a folder for that host, only the one a Clone copied, a path inside the source's own
+    /// environment that would name another place on the host. So Existing host gives `~` and the host's default is
+    /// decided then, as when New opens (R-QNDMB). The target is taken as it is, even with a recipe the
     /// catalog no longer lists or a place whose host is gone: the view keeps such a choice as unavailable with its
     /// reason, and Launch refuses it, rather than silently choosing another (R-9Y3T0: "a missing recipe stays
     /// unavailable rather than silently choosing another host"). Refused, changing nothing, where the mode holds the
@@ -1515,6 +1539,8 @@ impl LaunchDraft {
             return;
         }
         self.place_on(Some(target));
+        self.folder_aside = Some((Draft::load("~".to_owned()), None));
+        self.folder_default = FolderDefault::Pending;
     }
 
     /// Choose the whole placement `target` at once (`None` is Existing host), as taking a recent setup does: it
@@ -1539,10 +1565,20 @@ impl LaunchDraft {
     /// Move the launch onto `target` (`None` is Existing host) with every effect a change of placement carries: the one
     /// path the hand edits ([`Self::choose_runs_on`], [`Self::choose_placement`]) and the seed ([`Self::seed_target`])
     /// take, so they cannot drift apart. Callers check what the mode holds.
+    ///
+    /// It alone moves the host's folder in and out of [`Self::folder_aside`]. Going from one environment to another
+    /// leaves the folder set aside as it is: what Existing host gives back is the host's folder, never an environment's
+    /// home.
     fn place_on(&mut self, target: Option<LaunchTarget>) {
-        if target.is_some() {
-            self.folder = Draft::load(ENVIRONMENT_HOME.to_owned());
-            self.folder_install = None;
+        if target.is_none() {
+            if let Some((folder, install)) = self.folder_aside.take() {
+                self.folder = folder;
+                self.folder_install = install;
+            }
+        } else if self.folder_aside.is_none() {
+            let home = Draft::load(ENVIRONMENT_HOME.to_owned());
+            let folder = std::mem::replace(&mut self.folder, home);
+            self.folder_aside = Some((folder, self.folder_install.take()));
         }
         self.target = target;
         // A suffix the existing host's previews moved the name to says nothing about the new environment, where the

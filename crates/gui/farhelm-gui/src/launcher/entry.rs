@@ -197,7 +197,8 @@ pub fn new_prefill(cx: &App) -> Option<LaunchDraft> {
 /// "targets the recipe for a fresh sandbox with the source's launch and repository intent"; R-AZ03K: "Container Clone
 /// creates a new container from the recipe at its selected place"). Its folder is the new environment's home, its
 /// launch and any managed checkout's repository are the source's, and New's host (the open session's, else the helm's
-/// own) waits behind Existing host. The environment is found by the source's host id, as the old launcher found it
+/// own) waits behind Existing host, with that host's default folder rather than the path inside the source's
+/// environment (R-QNDMB). The environment is found by the source's host id, as the old launcher found it
 /// ([`environment_of`]); a recipe or place gone since stays chosen, shown unavailable with its reason
 /// ([`LaunchDraft::seed_target`]).
 ///

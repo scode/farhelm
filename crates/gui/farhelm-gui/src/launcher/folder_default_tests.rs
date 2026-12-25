@@ -3,7 +3,8 @@
 //! Launch waits for it meanwhile, a failed read settles on `~`, and a quick launch prepared out of sight waits for it
 //! too, or shows New when the history could not be read. A folder from a host's history, or New's default there,
 //! stays bound to the installation it came from: once the host row names another, Launch refuses a folder the user
-//! took, and an untouched default is decided again for the new one. The draft's own rules (once per opening or host
+//! took, and an untouched default is decided again for the new one. A default waits behind a new environment or a
+//! managed checkout, and is decided when the host's folder shows again. The draft's own rules (once per opening or host
 //! change, a typed folder kept, Clone and the held modes) are `draft_tests`'.
 //!
 //! R-FB2G4 and R-EJQPF; R-XH3G1 (the hidden quick launch). Ported from the old
@@ -18,9 +19,13 @@ use gpui::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 use super::draft::{FolderDefault, LaunchDraft, Mode, Tab};
-use super::entry::open_new;
-use super::entry_tests::window_with;
-use super::view_tests::{Field, click_in_body, draft, focused, name_of, read, shown_refusal};
+use super::entry::{open_clone, open_new};
+use super::entry_tests::{environment_window, window_on, window_with};
+use super::environment_launch_tests::catalog;
+use super::view_tests::{
+    Field, click_in_body, draft, fixture_hosts, focused, name_of, pick_host_menu_row, read,
+    shown_refusal,
+};
 use crate::layers;
 use crate::test_support::{self, any_open, settle};
 
@@ -294,7 +299,15 @@ fn hook_setup_during_folder_history(
     }
     helm.reply(history_read.id, 200, Some(history));
     settle(cx);
-    assert_eq!(draft(cx).folder_default, FolderDefault::Settled);
+    assert!(
+        read(cx, |launcher, _, cx| launcher.launch_history(cx).is_some()),
+        "the history arrived while the save was out"
+    );
+    // The untouched folder took the default; a typed one never waits for it, and leaves it undecided.
+    assert!(!draft(cx).folder_default_waiting());
+    if typed.is_none() {
+        assert_eq!(draft(cx).folder_default, FolderDefault::Settled);
+    }
     let destination = typed.unwrap_or("/srv/remote-work");
     assert_eq!(
         read(cx, |launcher, _, cx| launcher.folder.text(cx).to_string()),
@@ -392,6 +405,120 @@ fn new_beside_an_open_session_waits_for_nothing(cx: &mut TestAppContext) {
     );
     assert_eq!(opened.folder_default, FolderDefault::Settled);
     assert!(!opened.folder_default_waiting());
+}
+
+// ---- A default behind a new environment or a managed checkout ------------------------------------------------------
+
+/// The text the folder field holds.
+fn folder_field(cx: &mut VisualTestContext) -> String {
+    read(cx, |launcher, _, cx| launcher.folder.text(cx).to_string())
+}
+
+/// [`remote_history`] with `/srv/remote-work` replaced by `folder`.
+fn history_naming(folder: &str) -> Value {
+    let mut history = remote_history();
+    history["launches"][1]["cwd"] = json!(folder);
+    history
+}
+
+/// A host's history that arrives while a new container is chosen decides nothing yet: the default is taken when the
+/// host's folder shows again, from the history there is then. Why: the first reply spent on the container's home left
+/// Existing host in `~` for good (R-6F4V1), and a reconnect in between can bring a different answer. Specified: New
+/// opens waiting for host1, moves to New container, gets host1's history, sees host1 reconnect and gets another; the
+/// draft waits for nothing meanwhile and keeps the container's home, and Existing host then starts in the folder the
+/// second reply names, in the draft and in the field.
+#[gpui::test]
+fn a_default_behind_a_new_container_is_decided_on_the_way_back(cx: &mut TestAppContext) {
+    let hosts = fixture_hosts(&[0, 4, 8, 10]);
+    let (mut helm, cx) = window_on(cx, None, hosts, vec![catalog()]);
+    assert!(cx.update(open_new), "the premise: New opened");
+    settle(cx);
+    assert!(draft(cx).folder_default_waiting(), "the premise: New waits");
+    pick_host_menu_row(cx, "launcher-host-option-New container");
+    assert!(draft(cx).target.is_some(), "the premise: in a container");
+    assert!(answer(&mut helm, cx, Some(&history_naming("/srv/first"))).is_empty());
+    assert!(
+        read(cx, |launcher, _, cx| launcher.launch_history(cx).is_some()),
+        "the premise: the first history arrived in the container"
+    );
+    push_host(&mut helm, cx, &[0, 4, 8, 10], "1", false);
+    let reads = sent(&mut helm, cx);
+    let [read] = &reads
+        .iter()
+        .filter(|command| command.path.starts_with("/api/launch-history"))
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("the premise: the reconnect reads the history again, got {reads:?}");
+    };
+    helm.reply(read.id, 200, Some(history_naming("/srv/second")));
+    settle(cx);
+    let inside = draft(cx);
+    assert!(!inside.folder_default_waiting(), "Launch waits for nothing");
+    assert_eq!(inside.folder.value(), "~", "the container's home");
+    pick_host_menu_row(cx, "launcher-host-option-1");
+    assert_eq!(draft(cx).folder.value(), "/srv/second");
+    assert_eq!(folder_field(cx), "/srv/second", "the field shows it");
+    assert_eq!(draft(cx).folder_default, FolderDefault::Settled);
+}
+
+/// The same holds behind a managed checkout: a history that arrives while one is chosen is taken when Folder is chosen
+/// again, instead of leaving the folder at `~`. Why: the two put the host's folder aside in the same way, so the user
+/// gets the host's last folder on either way back (R-6F4V1).
+#[gpui::test]
+fn a_default_behind_a_managed_checkout_is_decided_on_the_way_back(cx: &mut TestAppContext) {
+    let (mut helm, cx) = new_without_a_session(cx);
+    assert!(draft(cx).folder_default_waiting(), "the premise: New waits");
+    test_support::click(cx, "launcher-destination-Managed checkout");
+    assert!(answer(&mut helm, cx, Some(&remote_history())).is_empty());
+    assert!(!draft(cx).folder_default_waiting());
+    test_support::click(cx, "launcher-destination-Folder");
+    assert_eq!(draft(cx).folder.value(), "/srv/remote-work");
+    assert_eq!(folder_field(cx), "/srv/remote-work", "the field shows it");
+}
+
+/// New beside a sandbox session opens in a new sandbox, with no host's folder to bring back. Once an existing host is
+/// chosen it has one, which New container then sets aside like any other. Specified: Existing host starts in the host's
+/// last folder; a folder typed there survives New container and back.
+#[gpui::test]
+fn new_beside_a_sandbox_session_keeps_a_folder_typed_on_a_host(cx: &mut TestAppContext) {
+    let (mut helm, cx) = environment_window(cx, "c", "web");
+    assert!(cx.update(open_new), "the premise: New opened");
+    settle(cx);
+    assert!(draft(cx).target.is_some(), "the premise: on a new sandbox");
+    assert!(answer(&mut helm, cx, Some(&remote_history())).is_empty());
+    pick_host_menu_row(cx, "launcher-host-option-1");
+    assert_eq!(folder_field(cx), "/srv/remote-work", "host1's default");
+    click_in_body(cx, "launcher-folder");
+    test_support::select_all_text(cx);
+    cx.simulate_input("/srv/typed");
+    settle(cx);
+    pick_host_menu_row(cx, "launcher-host-option-New container");
+    assert_eq!(draft(cx).folder.value(), "~", "the container's home");
+    pick_host_menu_row(cx, "launcher-host-option-1");
+    assert_eq!(draft(cx).folder.value(), "/srv/typed");
+    assert_eq!(folder_field(cx), "/srv/typed", "the field shows it");
+}
+
+/// Clone of a sandbox session in a managed checkout, moved to an existing host and then to Folder, starts in that
+/// host's last folder and never in the source's directory. Why: the source's directory is a path inside its own
+/// sandbox; on the host it would be missing, or name other work (R-QNDMB, R-6F4CH). A source in a plain folder is
+/// `environment_tests::a_plain_clones_folder_comes_back_only_when_it_was_on_a_host`.
+#[gpui::test]
+fn a_clone_of_a_sandbox_session_takes_the_hosts_default_on_a_host(cx: &mut TestAppContext) {
+    let (mut helm, cx) = environment_window(cx, "c", "web");
+    assert!(cx.update(|window, cx| open_clone("c", window, cx)));
+    settle(cx);
+    let opened = draft(cx);
+    assert!(
+        opened.target.is_some() && opened.checkout.is_some(),
+        "the premise: a Clone on a new sandbox, with the source's managed checkout"
+    );
+    assert!(answer(&mut helm, cx, Some(&remote_history())).is_empty());
+    pick_host_menu_row(cx, "launcher-host-option-1");
+    assert!(draft(cx).checkout.is_some(), "the checkout is kept");
+    test_support::click(cx, "launcher-destination-Folder");
+    assert_eq!(draft(cx).folder.value(), "/srv/remote-work");
+    assert_eq!(folder_field(cx), "/srv/remote-work", "the field shows it");
 }
 
 // ---- A quick launch out of sight -----------------------------------------------------------------------------------

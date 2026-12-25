@@ -369,7 +369,7 @@ fn continue_launch(
             return;
         }
         launcher.hook_question = None;
-        if launcher.draft.target.is_none() && launcher.settle_folder_default(cx) {
+        if launcher.settle_folder_default(cx) {
             launcher.sync_fields(window, cx);
         }
         launcher.refresh_custom_capabilities(cx);
