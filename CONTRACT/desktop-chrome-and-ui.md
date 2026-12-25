@@ -125,8 +125,8 @@ keyboard-focus part; the session list's own rows and filters are in the session-
 - R-KBCWJ: Quick switcher rows show the harness mark, title and host:path (home abbreviated), with the host's chosen
   mark, status glyph and activity age on the right. Hover help names the agent and gives the status details and last
   activity time.
-- R-5Z8ZW: Matching characters are marked at the first word-start occurrence, else the first unbroken one, else the
-  leftmost scattered characters.
+- R-5Z8ZW: Matching characters in the values a row shows are marked at the first word-start occurrence, else the first
+  unbroken one, else the leftmost scattered characters.
 - R-4F4BY: Arrow keys choose and Enter opens the selected session, even while a session action is pending; the first
   match starts selected, and a held Enter picks nothing, here or in the template list.
 - R-N0X7F: Opening a session hidden by the host choice or status filter resets both to All once the open is accepted; a
@@ -575,18 +575,21 @@ review
 
 ### R-6HPXC: Ranking
 
-Title matches come before matches only in host name or directory. Within each of those groups, sessions where the typed
-text appears unbroken at a word start come first, then those where it appears unbroken anywhere, then those where its
-characters are scattered. A word start is the start of the value, or right after a character that is not a letter or
-digit; camelCase does not start a word. In the second group the best of host name, full directory and directory as
-shown, with the home folder as `~` (R-KBCWJ), counts. Most recent activity comes first among equally good matches. With
-nothing typed, sessions appear in most-recent-activity order.
+Title matches come before matches only in host name or directory. For a session in its own sandbox or container, both
+the label that the row shows and the name that label replaces (the environment's alias, else its generated resource
+name) count as the host name. Within each of those groups, sessions where the typed text appears unbroken at a word
+start come first, then those where it appears unbroken anywhere, then those where its characters are scattered. A word
+start is the start of the value, or right after a character that is not a letter or digit; camelCase does not start a
+word. In the second group the best of host name (either one), full directory and directory as shown, with the home
+folder as `~` (R-KBCWJ), counts. Most recent activity comes first among equally good matches. With nothing typed,
+sessions appear in most-recent-activity order.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::tiers_split_word_starts_from_substrings_from_scattered_matches,
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::title_matches_come_first_and_each_group_ranks_by_tier,
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::ties_keep_activity_order_and_the_second_group_takes_the_better_value,
-test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_folder_is_found_and_marked_as_it_is_shown
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_folder_is_found_and_marked_as_it_is_shown,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::an_environment_session_is_found_by_its_label_and_by_the_name_it_replaces
 
 ### R-SXMET: No hidden truncation
 
@@ -604,12 +607,15 @@ review
 
 ### R-5Z8ZW: Marking the matched characters
 
-Characters are marked in each matching value.
+Characters are marked in each matching value that the row shows. A session in its own sandbox or container that is found
+only by the name its label replaces (R-6HPXC) has no marks, because the row shows the environment's label instead
+(R-9V9W1, R-G5AX6).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::marks_show_the_occurrence_that_earned_the_tier,
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::marks_are_found_on_the_shown_spelling_of_a_matched_value,
-test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_folder_is_found_and_marked_as_it_is_shown
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_folder_is_found_and_marked_as_it_is_shown,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::an_environment_session_is_found_by_its_label_and_by_the_name_it_replaces
 
 ### R-4F4BY: Choosing and opening
 

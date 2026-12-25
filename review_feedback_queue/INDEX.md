@@ -1324,8 +1324,9 @@ consequences.
   compares clipped bounds, so it passes even when a long title pushes the age out.
 
 - [`environment-sessions-show-internal-resource-name.md`](environment-sessions-show-internal-resource-name.md) — The
-  quick switcher (`session_list/quick_switcher.rs:1587`), Rename (`rename.rs:708`) and the restart wait line
-  (`outcome.rs:377`) show an environment's internal resource name instead of '\<recipe> sandbox' (`R-9V9W1`, `R-G5AX6`).
+  unavailable-host card (`session_pane/unavailable.rs`, `Notice::of`), a waiting approval (`approvals/region.rs`) and
+  the hover card (`session_list/summary.rs`) show an environment's internal resource name or alias instead of '\<recipe>
+  sandbox' (`R-9V9W1`, `R-G5AX6`).
 
 - [`avatar-sign-in-words-hide-connected-phase.md`](avatar-sign-in-words-hide-connected-phase.md) — While a connected
   host waits for a sign-in to update, its row in Hosts and the attention list say only 'Waiting for sign-in', which

@@ -90,7 +90,6 @@ use crate::components::{
 use crate::drafts::DraftInput;
 use crate::focus::{Mark, ReturnTo};
 use crate::host_text::{self, HostSentence, HostText};
-use crate::hosts::identity;
 use crate::layers::{self, Dialog, DismissHook, Dismissal, LayerId, MainAction};
 use crate::operations::{Command, NotStarted, OpKey, Outcome, Work};
 use crate::store::HelmStore;
@@ -98,6 +97,7 @@ use crate::theme::{self, Palette, metrics};
 use crate::{local_state, session};
 
 use super::SessionList;
+use super::environment;
 use super::groups;
 use super::menu::{self, AgentName};
 use super::row_marks::{self, HelpPlace, HostMark};
@@ -795,6 +795,8 @@ impl Render for RenameEditor {
 
 /// Name the session below the draft field so a user can distinguish similar titles. A rename can outlive the
 /// listing row and quick-launch naming can open before it arrives. In either case there is no context to show yet.
+/// The host goes by the name the other surfaces beside the sidebar use ([`environment::host_name`]). Without any name
+/// the directory stands alone, as in a sidebar row.
 fn session_context(subject: &Subject, palette: &Palette, cx: &App) -> Option<AnyElement> {
     let Subject::Session { key, .. } = subject else {
         return None;
@@ -809,12 +811,11 @@ fn session_context(subject: &Subject, palette: &Palette, cx: &App) -> Option<Any
     };
     let host = HostMark::of(row, collections, None)
         .map(|mark| row_marks::host_mark("rename-context", mark, palette, HelpPlace::Ordinary));
-    let name = identity::row_host_name(row, Some(collections));
-    let path = HostText::from_host(format!(
-        "{}:{}",
-        name.as_ref().map_or("", HostText::raw),
-        super::abbreviate_home(&row.info.cwd)
-    ));
+    let directory = super::abbreviate_home(&row.info.cwd);
+    let path = HostText::from_host(match environment::host_name(row, Some(collections)) {
+        Some(name) => format!("{}:{directory}", name.raw()),
+        None => directory,
+    });
     let badge = status::badge(row, "rename-context-status".into());
     let status = Badge::word(badge.as_ref()).map(|word| {
         let mark = status::live(row)

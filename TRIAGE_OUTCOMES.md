@@ -708,29 +708,6 @@
   ends in an ellipsis. About 10 lines, tests included.
 - Execution: planned in `plans/queue/tests-gui-sessions.md`
 
-## environment-sessions-show-internal-resource-name.md
-
-- Outcome: `fix code`
-- Assessment: The sidebar calls a session's own sandbox 'dev sandbox'. The quick switcher, the Rename dialog and the
-  'Restarting on …' line show a long generated name such as 'farhelm-sess-…' instead, and typing 'dev sandbox' in the
-  quick switcher does not find the session by its sandbox. Confirmed. Checked on main (`230cbcdb1`) by reading the code,
-  not reproduced. quick_switcher.rs `result_row` draws and `ranked` searches `row.host_name`; outcome.rs `wait_line`
-  draws it too; rename.rs `session_context` formats it directly. The helm fills it with the resource's own name for
-  containers and cloud sandboxes without an alias (aggregate.rs:121-143). The sidebar replaces it on purpose (row.rs
-  `meta_line`: 'An environment session's host goes by its environment's name ("dev sandbox"), not the registry's'),
-  through `Environment::label`, which environment.rs says is for the row, details bar and menu header. R-9V9W1: 'A
-  sandbox session's host label is `<recipe> sandbox`'. R-3YMM2 keeps exact names only where they identify the resource.
-  Not verified: What follows the prefix in the generated name; if the recipe is in it, searching for the recipe alone
-  may still match. Bucket: `other`. `other` is right: a confusing label; title and folder still identify the session.
-  Overlaps with `local-host-named-two-ways.md` in the queue.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Use the sidebar's label in all three places through one shared helper. In the switcher also
-  search it, and decide whether the generated name should stay searchable. About 90 lines, tests included.
-- Execution: planned in `plans/queue/replies-match-session-changes.md`
-
 ## held-interaction-signal-drop-untested.md
 
 - Outcome: `fix code`
