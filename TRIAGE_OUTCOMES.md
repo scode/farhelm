@@ -1521,24 +1521,6 @@
 - Completion criteria: Send the shared type instead of the hand-written object. About 5 lines, tests included.
 - Execution: planned in `plans/queue/recipes-and-containers-settings.md`
 
-## trailing-restart-with-wakes-host-shown-connected.md
-
-- Outcome: `fix code`
-- Assessment: You press Restart in the settings editor just as the host goes to sleep. The button you saw did not
-  mention waking, but the press wakes the host, which may be billed. Confirmed. Checked on main (`230cbcdb1`) by reading
-  the code, not reproduced. launcher/view.rs:628 `SourceAction`, what the press compares with the screen, holds only
-  consent, availability and template revision, not whether the press would wake the host. `host_refusal` in
-  launcher/request.rs (about :520) accepts a connected or a resumable host, and `submit` then calls `begin_host_wake`
-  (view.rs:1710). The default folder's equivalent already includes `can_wake`. R-XRNS6: "launches that retire a session,
-  and Restart with act only on the action and consent already shown". Bucket: `other`. `other` holds. Unseen billed
-  actions have been put in `high`, but here the user asked for the restart, which needs the host awake.
-- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
-  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
-  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
-- Completion criteria: Add whether the press wakes the host to what was shown, so that a press on an outdated button is
-  ignored, with a test. About 45 lines, tests included.
-- Execution: planned in `plans/queue/launcher-environments-explain.md`
-
 ## trailing-recipe-label-truncates-sandbox-size.md
 
 - Outcome: `fix code`

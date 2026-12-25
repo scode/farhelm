@@ -13,8 +13,8 @@
 //!   host whose name starts with what was typed in the last second (the same letter again cycles among them), Enter or
 //!   Space picks the highlighted host, and a click picks the one clicked. Escape, a press outside and focus leaving the
 //!   button close it without a choice.
-//! - **Held** (Restart with and Replace with keep the source's host), the row shows the host as text. Hover help
-//!   has room for the name when the address clips it.
+//! - **Held** (Restart with and Replace with keep the source's host), the row shows the host as text, wrapped so that
+//!   its phase is never cut off. Hover help repeats the name.
 //!
 //! Browsing never changes the draft. A pick of an existing host re-seeds an untouched folder through
 //! [`LaunchDraft::choose_host`]. New environments use the draft's placement choice and start in the environment home.
@@ -397,10 +397,14 @@ impl Launcher {
                 .items_center()
                 .gap(px(MARK_GAP))
                 .px(px(8.))
+                // Keeps wrapped lines off the border. A single line still fits the address line's minimum height.
+                .py(px(4.))
                 .min_w_0()
                 .text_size(metrics::TEXT_MD)
                 .children(mark)
-                .child(div().flex_1().min_w_0().truncate().child(words));
+                // Wrap instead of cutting. The phase comes last, and a press can wake a host, at a cost, that only the
+                // phase calls asleep (R-XRNS6). A sandbox's generated name alone can fill this narrow field.
+                .child(div().flex_1().min_w_0().child(words));
             // Escaped host text can need more lines than the short tooltip allows.
             let help =
                 HoverHelp::paragraphs([HostSentence::new("launcher-host-held-help").host(&host)]);

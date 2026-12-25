@@ -454,15 +454,17 @@ fn replacing_the_installation_during_wake_retires_yolo_consent(cx: &mut TestAppC
     assert!(label(cx, "prompt-confirm").is_some());
 }
 
-/// Dispatch the real source launch while its original destination is connected.
-fn yolo_source_dispatched<'a>(
+/// Open the source's Restart with or Replace with (`open`) on host 9, a connected environment of provider `kind`, with
+/// an edit that makes the launch ready. Nothing has been pressed yet.
+fn source_launcher<'a>(
     cx: &'a mut TestAppContext,
+    kind: &str,
     route: &str,
     open: impl FnOnce(&mut gpui::Window, &mut gpui::App) -> bool,
-) -> (FakeHelm, &'a mut VisualTestContext, HostView, FakeCommand) {
+) -> (FakeHelm, &'a mut VisualTestContext, HostView) {
     let mut hosts = fixture_hosts(&[0, 8]);
     let mut host: HostView = serde_json::from_value(hosts.entries[1].value.clone()).unwrap();
-    host.kind = "tensorlake".into();
+    host.kind = kind.into();
     assert!(host.identity.is_some());
     assert_eq!(host.id, 9);
     host.state = connected_as(&host);
@@ -487,6 +489,16 @@ fn yolo_source_dispatched<'a>(
     );
     assert!(source_commands(&mut helm, cx, route).is_empty());
     assert!(label(cx, "launcher-source-warning").is_some());
+    (helm, cx, host)
+}
+
+/// Dispatch the real source launch while its original destination is connected.
+fn yolo_source_dispatched<'a>(
+    cx: &'a mut TestAppContext,
+    route: &str,
+    open: impl FnOnce(&mut gpui::Window, &mut gpui::App) -> bool,
+) -> (FakeHelm, &'a mut VisualTestContext, HostView, FakeCommand) {
+    let (mut helm, cx, host) = source_launcher(cx, "tensorlake", route, open);
     click(cx, "launcher-launch");
     let sent = source_commands(&mut helm, cx, route);
     let [initial] = &sent[..] else {
@@ -676,6 +688,212 @@ fn replace_with_carries_yolo_and_source_guards_through_wake(cx: &mut TestAppCont
 fn restart_with_carries_yolo_and_stop_consent_through_wake(cx: &mut TestAppContext) {
     answer_yolo_for_source(cx, "/api/sessions/a/restart", |window, cx| {
         super::entry::open_restart_with("a", window, cx)
+    });
+}
+
+/// How a press reaches the main action before the user has seen that its host went to sleep.
+#[derive(Clone, Copy, Debug)]
+enum UnseenPress {
+    /// A click on the button drawn while the host was connected, before any redraw.
+    OldButton,
+    /// Enter on the focused button. GPUI draws the changed launcher before it hands over the key, so the button is
+    /// already the new one, but no frame with it has been on screen.
+    DrawnOnly,
+    /// A click whose button went down before the host slept and came up once the launcher showed it asleep.
+    HeldClick,
+}
+
+/// Put `host` in the store without a frame in between. A push from the fake helm settles, which redraws the launcher,
+/// and a click then never reaches the old button.
+fn replace_host_before_redraw(host: &HostView, cx: &mut gpui::App) {
+    use farhelm_helm_client::collections::decode_changes;
+
+    let store = crate::session::current_store(cx).unwrap();
+    let changes = decode_changes(CollectionChanges {
+        collection: Collection::Hosts,
+        meta: meta(&["1", "9"]),
+        upsert: vec![KeyedEntry {
+            key: HostView::key(host.id),
+            value: serde_json::to_value(host).unwrap(),
+        }],
+        remove: Vec::new(),
+    })
+    .unwrap();
+    store.update(cx, |store, cx| store.apply(&changes, cx));
+}
+
+/// Waking a sandbox starts its charges, so a press aimed at a connected host must not wake one that fell asleep just
+/// before it (R-XRNS6), and the user must be told of the sleep before the press that does wake it.
+///
+/// Specified, for a ready launch in the mode `open` opens on a connected host of provider `kind`: the host turns to
+/// `asleep` and the `unseen` press sends neither a Resume nor a launch on `route`. The main action's name and the held
+/// Host field then carry `phase`. The next press sends one Resume, and no launch yet.
+fn a_press_wakes_only_a_host_shown_asleep(
+    cx: &mut TestAppContext,
+    (kind, asleep, phase): (&str, HostStateView, &str),
+    unseen: UnseenPress,
+    route: &str,
+    open: impl FnOnce(&mut gpui::Window, &mut gpui::App) -> bool,
+) {
+    let (mut helm, cx, mut host) = source_launcher(cx, kind, route, open);
+    super::replace_with_tests::tab_to_chip(cx, "launcher-launch");
+    crate::test_support::show_next_frame(cx);
+    assert_eq!(shown_refusal(cx), None, "the launch is ready");
+    let name = name_of(cx, "launcher-launch").unwrap();
+    assert!(!name.contains(phase), "{name}");
+
+    host.state = asleep;
+    match unseen {
+        UnseenPress::OldButton => {
+            let at = crate::test_support::center(cx, "launcher-launch");
+            cx.update(|window, cx| {
+                replace_host_before_redraw(&host, cx);
+                crate::test_support::click_before_redraw(at, window, cx);
+            });
+        }
+        UnseenPress::DrawnOnly => {
+            publish_source_host(&mut helm, cx, &host);
+            cx.simulate_keystrokes("enter");
+        }
+        UnseenPress::HeldClick => {
+            use gpui::{Modifiers, MouseButton};
+            let at = crate::test_support::center(cx, "launcher-launch");
+            cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+            publish_source_host(&mut helm, cx, &host);
+            crate::test_support::show_next_frame(cx);
+            let at = crate::test_support::nudge_held_pointer(cx, at);
+            cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+            settle(cx);
+        }
+    }
+    let sent = source_commands(&mut helm, cx, route);
+    assert!(sent.is_empty(), "{kind} {unseen:?}: {sent:?}");
+    assert_published_host(cx, &host);
+
+    let name = name_of(cx, "launcher-launch").unwrap();
+    assert!(name.contains(phase), "{name}");
+    let held = label(cx, "launcher-host-name").expect("the Host field is held");
+    assert!(held.ends_with(phase), "{held}");
+    crate::test_support::keys(cx, "enter");
+    let sent = source_commands(&mut helm, cx, route);
+    let [resume] = &sent[..] else {
+        panic!("one Resume expected, got {sent:?}")
+    };
+    assert_eq!(resume.path, RESUME_SOURCE);
+}
+
+/// The two kinds of host a launch can wake, with the words each sleeps under. A container is stopped, never suspended
+/// (R-0H0EZ).
+fn sleeping_hosts() -> [(&'static str, HostStateView, &'static str); 2] {
+    [
+        ("tensorlake", suspended_at(100), "(Suspended)"),
+        ("podman", stopped_container(None).state, "(Stopped)"),
+    ]
+}
+
+/// Restart with takes its host's name from the session, which doesn't know that the host sleeps, so the name must add it.
+/// Specified by [`a_press_wakes_only_a_host_shown_asleep`], for a sandbox and a container, by click and by Enter.
+#[gpui::test]
+fn restart_with_wakes_only_a_host_shown_asleep(cx: &mut TestAppContext) {
+    for sleeping in sleeping_hosts() {
+        for unseen in [
+            UnseenPress::OldButton,
+            UnseenPress::DrawnOnly,
+            UnseenPress::HeldClick,
+        ] {
+            a_press_wakes_only_a_host_shown_asleep(
+                &mut cx.new_app(),
+                sleeping.clone(),
+                unseen,
+                "/api/sessions/a/restart",
+                |window, cx| super::entry::open_restart_with("a", window, cx),
+            );
+        }
+    }
+}
+
+/// [`restart_with_wakes_only_a_host_shown_asleep`] for Replace with, which would also end the old session.
+#[gpui::test]
+fn replace_with_wakes_only_a_host_shown_asleep(cx: &mut TestAppContext) {
+    for sleeping in sleeping_hosts() {
+        for unseen in [
+            UnseenPress::OldButton,
+            UnseenPress::DrawnOnly,
+            UnseenPress::HeldClick,
+        ] {
+            a_press_wakes_only_a_host_shown_asleep(
+                &mut cx.new_app(),
+                sleeping.clone(),
+                unseen,
+                "/api/sessions/a/replace",
+                |window, cx| super::entry::open_replace_with("a", window, cx),
+            );
+        }
+    }
+}
+
+/// The generated name of a session's own sandbox nearly fills the Host field, and the phase comes after it. Cut off
+/// there, the words that say the host sleeps are not on screen, although the accessible names carry them, and the next
+/// press wakes a sandbox that seems awake (R-XRNS6). Whether they fit depends on real glyph widths (R-VE9DD).
+///
+/// Specified, in Restart with and Replace with, for a sandbox name of the generated form: while its host is connected
+/// the field is as high as it needs; once the host is suspended the name and phase take more lines, all inside the
+/// address box.
+#[test]
+fn a_long_host_name_leaves_its_phase_on_screen() {
+    use crate::test_support::bounds;
+    use farhelm_proto::ui_channel::SessionRow;
+
+    super::view_tests::with_real_text_system(|cx| {
+        for (route, restart) in [
+            ("/api/sessions/a/restart", true),
+            ("/api/sessions/a/replace", false),
+        ] {
+            let mut app = cx.new_app();
+            let (mut helm, cx, mut host) =
+                source_launcher(&mut app, "tensorlake", route, |window, cx| {
+                    if restart {
+                        super::entry::open_restart_with("a", window, cx)
+                    } else {
+                        super::entry::open_replace_with("a", window, cx)
+                    }
+                });
+            let mut row = cx.update(|_, cx| {
+                let store = crate::session::current_store(cx).unwrap();
+                let row = store.read(cx).collections().get::<SessionRow>("a");
+                row.unwrap().clone()
+            });
+            row.host_name = "farhelm-sess-k7q2-owned-abcd".into();
+            host.name = row.host_name.clone();
+            helm.push(CollectionChanges {
+                collection: Collection::Sessions,
+                meta: crate::session_list::tests::listing_meta(&["a", "b", "c", "d"], 5, false),
+                upsert: vec![KeyedEntry {
+                    key: "a".into(),
+                    value: serde_json::to_value(row).unwrap(),
+                }],
+                remove: Vec::new(),
+            });
+            publish_source_host(&mut helm, cx, &host);
+            let awake = bounds(cx, "launcher-host-held");
+            host.state = suspended_at(100);
+            publish_source_host(&mut helm, cx, &host);
+            assert_eq!(
+                label(cx, "launcher-host-name").as_deref(),
+                Some("farhelm-sess-k7q2-owned-abcd (Suspended)"),
+                "the premise"
+            );
+            let asleep = bounds(cx, "launcher-host-held");
+            assert!(
+                asleep.size.height > awake.size.height,
+                "{route}: the phase gets a line of its own: {awake:?}, {asleep:?}"
+            );
+            let address = bounds(cx, "launcher-address");
+            assert!(
+                asleep.top() >= address.top() && asleep.bottom() <= address.bottom(),
+                "{route}: {asleep:?} in {address:?}"
+            );
+        }
     });
 }
 
