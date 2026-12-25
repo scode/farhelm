@@ -151,10 +151,6 @@ consequences.
   squeezes the sandbox or container Delete warning to a line or two, hiding that the whole environment and its files go
   (`prompt.rs:1136`; `R-66F7N`; heights estimated).
 
-- [`enter-confirms-trash-delete-out-of-view.md`](enter-confirms-trash-delete-out-of-view.md) — In Trash's Delete all
-  question, Home scrolls the focused 'Delete permanently' out of sight and Enter still deletes; other inline questions
-  share it (`trash/dialog.rs:733`; `R-G9KB0`; overflow estimated).
-
 - [`just-opened-tab-closed-uncounted.md`](just-opened-tab-closed-uncounted.md) — `DeleteGuard::for_session`
   (`farhelm-proto/src/lib.rs:3519`) and `stop::guard` protect open tabs only when the row listed none, so a second tab
   not listed yet is closed uncounted (`R-7KJS4` accepts nearly this).

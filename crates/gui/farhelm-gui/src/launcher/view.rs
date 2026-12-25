@@ -3223,7 +3223,8 @@ impl Render for Launcher {
             .map(IntoElement::into_any_element)
             .or_else(|| {
                 self.sandbox_inline()
-                    .map(sandbox_question::scrollable_question)
+                    .cloned()
+                    .map(IntoElement::into_any_element)
             })
             .or_else(|| {
                 self.hook_inline(cx)

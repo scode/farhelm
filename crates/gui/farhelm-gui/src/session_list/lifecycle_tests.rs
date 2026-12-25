@@ -1837,6 +1837,11 @@ fn a_yolo_question_after_the_user_moved_on_waits_without_focus(cx: &mut TestAppC
 /// control the list scrolled away would leave Cancel off screen. Specified: with 200 idle sessions, s000's Replace from
 /// its row's menu is out while the list is scrolled far down (s001 no longer drawn); the YOLO refusal moves focus to
 /// the question's Cancel, which lies wholly inside the window.
+///
+/// The list also goes on drawing a scrolled-away row that holds focus, so Enter used to start the YOLO session from a
+/// button nobody could see (R-G9KB0). Specified: with focus on "Start YOLO session anyway" and the list scrolled far
+/// down again, Enter sends nothing and brings that button wholly into the list's view; the next Enter sends the Replace
+/// with consent.
 #[gpui::test]
 fn a_yolo_question_that_takes_focus_scrolls_its_row_into_view(cx: &mut TestAppContext) {
     let rows: Vec<_> = (0..200)
@@ -1877,6 +1882,31 @@ fn a_yolo_question_that_takes_focus_scrolls_its_row_into_view(cx: &mut TestAppCo
         cancel.top() >= px(0.) && cancel.bottom() <= view,
         "Cancel is in view: {cancel:?} in a window {view:?} high"
     );
+
+    focus_the_yolo_answer(cx);
+    scroll_list(cx, px(5_000.));
+    let list = test_support::bounds(cx, "session-rows");
+    let hidden = test_support::bounds(cx, "prompt-confirm");
+    assert!(
+        !hidden.intersects(&list),
+        "the premise: the answer is out of view: {hidden:?} in {list:?}"
+    );
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    test_support::keys(cx, "enter");
+    assert!(
+        pending(&mut fake).is_empty(),
+        "Enter on an answer out of view launches nothing"
+    );
+    let back = test_support::bounds(cx, "prompt-confirm");
+    assert!(
+        back.top() >= list.top() && back.bottom() <= list.bottom(),
+        "and brings the answer back: {back:?} in {list:?}"
+    );
+    test_support::keys(cx, "enter");
+    let [(_, _, body)] = &pending(&mut fake)[..] else {
+        panic!("the next Enter sent one Replace");
+    };
+    assert_eq!(body["confirm_yolo"], json!(true));
 }
 
 /// The scroll into view takes two frames because the first judges the row by the height it had without the question:
@@ -1886,6 +1916,21 @@ fn a_yolo_question_that_takes_focus_scrolls_its_row_into_view(cx: &mut TestAppCo
 /// Cancel lies wholly inside the list's view.
 #[gpui::test]
 fn a_yolo_question_below_its_rows_last_line_is_scrolled_into_view_too(cx: &mut TestAppContext) {
+    let (mut fake, cx, _) = sixty_idle_sessions(cx);
+    ask_yolo_on_the_lowest_row(&mut fake, cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    let list = test_support::bounds(cx, "session-rows");
+    let cancel = test_support::bounds(cx, "prompt-cancel");
+    assert!(
+        cancel.top() >= list.top() && cancel.bottom() <= list.bottom(),
+        "Cancel is in the list's view: {cancel:?} in {list:?}"
+    );
+}
+
+/// The main view listing s000 to s059, all idle, with s001 open and the opening's own commands read.
+fn sixty_idle_sessions(
+    cx: &mut TestAppContext,
+) -> (FakeHelm, &mut VisualTestContext, Vec<&'static str>) {
     let rows: Vec<_> = (0..60)
         .map(|index| {
             // The fixture keeps a `&'static str` key, as every fixed key in these tests is; the test leaks a few.
@@ -1893,7 +1938,7 @@ fn a_yolo_question_below_its_rows_last_line_is_scrolled_into_view_too(cx: &mut T
             session(key).status(json!({"state": "idle"}))
         })
         .collect();
-    let keys: Vec<&str> = rows.iter().map(|row| row.key).collect();
+    let keys: Vec<&'static str> = rows.iter().map(|row| row.key).collect();
     let (mut fake, cx) = open_main(
         cx,
         vec![
@@ -1902,8 +1947,13 @@ fn a_yolo_question_below_its_rows_last_line_is_scrolled_into_view_too(cx: &mut T
         ],
     );
     pending(&mut fake);
+    (fake, cx, keys)
+}
+
+/// Replace the lowest row the list's view holds whole and have the helm refuse it for YOLO, so that the question opens
+/// under that row: its foot can only end below the view. Returns the row's key.
+fn ask_yolo_on_the_lowest_row(fake: &mut FakeHelm, cx: &mut VisualTestContext) -> String {
     let list = test_support::bounds(cx, "session-rows");
-    // The lowest row the list's view holds whole: its question's foot can only end below the view.
     let lowest = frame(cx)
         .into_iter()
         .filter_map(|node| {
@@ -1925,17 +1975,107 @@ fn a_yolo_question_below_its_rows_last_line_is_scrolled_into_view_too(cx: &mut T
     let button: &'static str = Box::leak(format!("session-menu-{lowest}").into_boxed_str());
     choose(cx, button, "session-menu-replace");
     test_support::click(cx, "prompt-confirm");
-    let [(id, _, _)] = pending(&mut fake)[..] else {
+    let [(id, _, _)] = pending(fake)[..] else {
         panic!("one Replace was sent");
     };
-
-    refuse_for_yolo(&mut fake, cx, id);
+    refuse_for_yolo(fake, cx, id);
     test_support::settle(cx);
-    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    lowest
+}
+
+/// Tab from the open YOLO question's Cancel to its "Start YOLO session anyway".
+fn focus_the_yolo_answer(cx: &mut VisualTestContext) {
+    while focused_id(cx).as_deref() != Some("prompt-confirm") {
+        let before = focused_id(cx);
+        test_support::keys(cx, "tab");
+        assert!(
+            focused_id(cx).is_some_and(|id| id.starts_with("prompt-")),
+            "Tab from {before:?} stays on the question's answers until the last"
+        );
+    }
+}
+
+/// Whether the YOLO question's confirming answer is drawn `(wholly, at all)` inside the list's view.
+fn yolo_answer_in_view(cx: &mut VisualTestContext) -> (bool, bool) {
     let list = test_support::bounds(cx, "session-rows");
-    let cancel = test_support::bounds(cx, "prompt-cancel");
+    let answer = test_support::bounds(cx, "prompt-confirm");
+    (
+        answer.top() >= list.top() && answer.bottom() <= list.bottom(),
+        answer.intersects(&list),
+    )
+}
+
+/// A row can be in view while its question's answers are not, and the list's own reveal leaves such a row where it is,
+/// which would make every Enter do nothing at all (R-G9KB0). Specified: with focus on "Start YOLO session anyway"
+/// under the lowest row, scrolled so that the row's top is in view and the answer is just below it, Enter sends nothing
+/// and brings the answer wholly into view; the next Enter sends the Replace with consent.
+#[gpui::test]
+fn enter_reveals_a_yolo_answer_below_a_row_still_in_view(cx: &mut TestAppContext) {
+    let (mut fake, cx, _) = sixty_idle_sessions(cx);
+    let row = ask_yolo_on_the_lowest_row(&mut fake, cx);
+    focus_the_yolo_answer(cx);
+    let list = test_support::bounds(cx, "session-rows");
+    let answer = test_support::bounds(cx, "prompt-confirm");
+    scroll_list(cx, answer.top() - list.bottom() - px(4.));
+    // The row's menu button, on its first line.
+    let button: &'static str = Box::leak(format!("session-menu-{row}").into_boxed_str());
     assert!(
-        cancel.top() >= list.top() && cancel.bottom() <= list.bottom(),
-        "Cancel is in the list's view: {cancel:?} in {list:?}"
+        test_support::bounds(cx, button).intersects(&list),
+        "the premise: the row is partly in view"
     );
+    assert_eq!(
+        yolo_answer_in_view(cx),
+        (false, false),
+        "the premise: its answer is not"
+    );
+
+    test_support::keys(cx, "enter");
+    assert!(
+        pending(&mut fake).is_empty(),
+        "Enter on an answer out of view launches nothing"
+    );
+    assert_eq!(yolo_answer_in_view(cx), (true, true));
+    test_support::keys(cx, "enter");
+    let [(_, _, body)] = &pending(&mut fake)[..] else {
+        panic!("the next Enter sent one Replace");
+    };
+    assert_eq!(body["confirm_yolo"], json!(true));
+}
+
+/// A changed listing makes the list forget its rows' heights, so a scroll that relies on them allows for a plain row
+/// and leaves the question under it hidden, and the user needs one more Enter for no visible reason. Specified: with
+/// focus on "Start YOLO session anyway" under a row far down the list, the list scrolled to its top and another session
+/// removed, Enter sends nothing and brings the answer wholly into view; the next Enter sends the Replace with consent.
+#[gpui::test]
+fn enter_reveals_a_yolo_answer_after_the_listing_changed(cx: &mut TestAppContext) {
+    let (mut fake, cx, mut keys) = sixty_idle_sessions(cx);
+    scroll_list(cx, px(1_000.));
+    ask_yolo_on_the_lowest_row(&mut fake, cx);
+    focus_the_yolo_answer(cx);
+    scroll_list(cx, px(-5_000.));
+    keys.retain(|key| *key != "s003");
+    fake.push(change(
+        listing_meta(&keys, keys.len() as u64, false),
+        &[],
+        &["s003"],
+    ));
+    test_support::settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+    assert_eq!(
+        yolo_answer_in_view(cx),
+        (false, false),
+        "the premise: the answer is out of view"
+    );
+
+    test_support::keys(cx, "enter");
+    assert!(
+        pending(&mut fake).is_empty(),
+        "Enter on an answer out of view launches nothing"
+    );
+    assert_eq!(yolo_answer_in_view(cx), (true, true));
+    test_support::keys(cx, "enter");
+    let [(_, _, body)] = &pending(&mut fake)[..] else {
+        panic!("the next Enter sent one Replace");
+    };
+    assert_eq!(body["confirm_yolo"], json!(true));
 }

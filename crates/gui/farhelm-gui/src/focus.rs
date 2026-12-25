@@ -1666,7 +1666,7 @@ pub(crate) fn reveal_control(target: &FocusHandle, window: &mut Window, cx: &mut
 /// box, because the element that records them is drawn inside the control and cannot see its border, and a button's
 /// keyboard focus ring sits three pixels outside that box. Without the margin, a control revealed at the region's
 /// edge shows with its border and ring cut off.
-const REVEAL_MARGIN: Pixels = px(3.);
+pub(crate) const REVEAL_MARGIN: Pixels = px(3.);
 
 /// Scroll `region`, whose visible box is `view`, vertically by the least distance that puts `control` and
 /// [`REVEAL_MARGIN`] around it inside that box, as far as the region can scroll, and return how far the content moved

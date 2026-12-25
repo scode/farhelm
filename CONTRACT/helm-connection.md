@@ -318,6 +318,10 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_delete_shortcut_refuses_a_newly_drawn_unshown_session,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::a_footer_drawn_but_not_yet_shown_takes_no_press,
 test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::an_entrys_button_ignores_presses_until_it_was_presented_available,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::page_keys_scroll_the_global_questions_region_from_its_focused_answer,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_yolo_question_that_takes_focus_scrolls_its_row_into_view,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::enter_reveals_a_yolo_answer_after_the_listing_changed,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::enter_reveals_a_yolo_answer_below_a_row_still_in_view,
 review
 
 ### R-5NHH8: Sub-second early input

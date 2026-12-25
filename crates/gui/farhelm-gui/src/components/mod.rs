@@ -468,23 +468,29 @@ pub(crate) fn activate_on_click<E: StatefulInteractiveElement>(
     }
 }
 
-/// Make Enter and Space activate `element`, the focused control, the way a click does: the key rule the buttons and
-/// menu items share, so they cannot drift apart on it. (The checkbox takes Space only, as a native checkbox did.)
+/// Whether `event` is a key press that activates a focused button: a plain Enter or Space.
 ///
-/// A held key does not repeat the activation and a modified key (Shift+Enter, say) is not an activation: R-9K1CK, whose
-/// case is a held Enter that confirmed a question and would otherwise answer the next one too. The key stops at the
-/// control that handled it, so the same press does not also reach an action bound further up. A disabled control passes
-/// `None` and handles no keys.
+/// A modified key (Shift+Enter, say) is not an activation, and neither is a held key's repeat: a held Enter that
+/// confirmed a question would otherwise answer the next one too (R-9K1CK). Shared with whoever must take such a press
+/// before the button does ([`crate::prompt`]'s inline questions), so both mean the same presses.
+pub(crate) fn activates_a_button(event: &KeyDownEvent) -> bool {
+    !event.is_held
+        && !event.keystroke.modifiers.modified()
+        && matches!(event.keystroke.key.as_str(), "enter" | "space")
+}
+
+/// Make Enter and Space activate `element`, the focused control, the way a click does: the key rule the buttons and
+/// menu items share ([`activates_a_button`]), so they cannot drift apart on it. (The checkbox takes Space only, as a
+/// native checkbox did.)
+///
+/// The key stops at the control that handled it, so the same press does not also reach an action bound further up. A
+/// disabled control passes `None` and handles no keys.
 pub(crate) fn activate_on_enter_or_space<E: InteractiveElement>(
     element: E,
     handler: Option<Handler>,
 ) -> E {
     element.on_key_down(move |event, window, cx| {
-        let key = event.keystroke.key.as_str();
-        if event.is_held || event.keystroke.modifiers.modified() {
-            return;
-        }
-        if (key == "enter" || key == "space")
+        if activates_a_button(event)
             && let Some(handler) = &handler
         {
             cx.stop_propagation();

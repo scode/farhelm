@@ -168,7 +168,7 @@ use gpui::{
 };
 
 use crate::actions::Dismiss;
-use crate::components::{Button, DialogFrame, HoverHelp, Role, Tier, scroll_from_controls};
+use crate::components::{self, Button, DialogFrame, HoverHelp, Role, Tier, scroll_from_controls};
 use crate::focus::{self, Mark, ReturnTo};
 use crate::host_text::Line;
 use crate::layers::{self, Anchor, AnchoredDialog, Dialog, Dismissal, LayerId, Subject};
@@ -1313,6 +1313,12 @@ impl<T: PartialEq + 'static, Offer: PartialEq> ActionFrame<T, Offer> {
 /// was), then the answers right-aligned 8 pixels apart (`.dialog-actions`), in the plain or the loud look (see the
 /// module docs). Escape inside it, the link included, is Cancel, and is taken even while an attempt is in flight (then
 /// it does nothing), so it never reaches the owning dialog.
+///
+/// Its owner's page may scroll, and scrolling back to read the question can leave focus on an answer that is out of
+/// view. Enter or Space then only brings the answer back, so that nobody confirms a button they can't see, and the next
+/// press acts on it (R-G9KB0). Every question inside a [`focus::scroll_region`] has this without its owner's doing.
+/// The session list scrolls its rows itself (R-7XZJY), so a question on a row gets the same from the list
+/// ([`crate::session_list::replace_yolo`]).
 fn inline<T: Clone + 'static>(
     prompt: &Prompt<T>,
     answers: Vec<Button>,
@@ -1332,6 +1338,16 @@ fn inline<T: Clone + 'static>(
             Role::Status
         })
         .aria_label(question.title.accessible_text())
+        // Capture, to get there before the focused button's own Enter and Space.
+        .capture_key_down(|event, window, cx| {
+            if components::activates_a_button(event)
+                && let Some(focused) = window.focused(cx)
+                && focus::fully_clipped(&focused, window, cx)
+            {
+                cx.stop_propagation();
+                focus::reveal_control(&focused, window, cx);
+            }
+        })
         .on_action(cx.listener(|prompt, _: &Dismiss, window, cx| {
             prompt.answer(Which::Cancel, None, window, cx)
         }))
