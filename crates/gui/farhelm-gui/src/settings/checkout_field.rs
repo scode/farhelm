@@ -428,9 +428,12 @@ impl CheckoutField {
         (self.input.edit_revision(), self.read_generation)
     }
 
-    /// Restore this field without issuing a read or writing the other checkout field.
+    /// Restore this field without issuing a read or writing the other checkout field. The saved line of a save before
+    /// the edit does not come back, since it would read as though the discarded text had been saved. An earlier
+    /// refusal's reason stays until the next save starts (the module docs).
     pub(crate) fn discard(&mut self, cx: &mut Context<Self>) {
         self.input.discard(self.window, cx);
+        self.saved = false;
         cx.notify();
     }
 

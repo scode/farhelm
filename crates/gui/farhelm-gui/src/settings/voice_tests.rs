@@ -8,9 +8,12 @@ use serde_json::json;
 use super::tests::{
     drawn, fill, one_save, open_rail, open_settings, painted, section_button, sent,
 };
-use super::{Section, SettingsDialog, voice};
+use super::{Choice, Section, SettingsDialog, voice};
 use crate::test_support::{click, keys, settle};
 use crate::{actions, layers};
+
+/// The preamble's Discard.
+const DISCARD: &str = "settings-footer-discard-voice";
 
 /// A rebind takes Escape ahead of the dialog and frees the app-wide
 /// slot, so the next key can reach its usual recipient.
@@ -55,7 +58,9 @@ fn rebind_refuses_typing_and_reserved_keys_and_reverts_on_failure(cx: &mut TestA
 }
 
 /// Invalid text stays local. A refusal from the helm keeps the corrected
-/// text too, so another attempt does not require retyping the prompt.
+/// text too, so another attempt does not require retyping the prompt. Discarding
+/// that text takes the refusal away, and likewise the line of a Save that met
+/// another Settings save, since both were about the discarded text.
 #[gpui::test]
 fn a_failed_preamble_save_keeps_the_draft(cx: &mut TestAppContext) {
     let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
@@ -80,6 +85,19 @@ fn a_failed_preamble_save_keeps_the_draft(cx: &mut TestAppContext) {
             "Read and reply"
         );
     });
+    click(cx, DISCARD);
+    assert!(!drawn(cx, "settings-voice-preamble-error"));
+
+    click(cx, section_button(Section::Sessions));
+    click(cx, Choice::ColorTerminalFrames.id());
+    one_save(&mut helm);
+    click(cx, section_button(Section::Voice));
+    fill(cx, voice::PREAMBLE, "Read and reply");
+    click(cx, "settings-footer-save-voice");
+    assert!(sent(&mut helm).is_empty());
+    assert!(drawn(cx, "settings-voice-preamble-busy"));
+    click(cx, DISCARD);
+    assert!(!drawn(cx, "settings-voice-preamble-busy"));
 }
 
 /// An IME-consumed key can bypass ordinary key-down dispatch. Its modifier

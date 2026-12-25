@@ -112,7 +112,8 @@ impl<T: Clone + PartialEq> Draft<T> {
         self.saving
     }
 
-    /// The helm's words for the last failed save, until the next save starts.
+    /// The helm's words for the last failed save, until the next save starts or the editor drops them with the text
+    /// they were about ([`DraftInput::forget_refusal`]).
     pub fn refusal(&self) -> Option<&HostText> {
         self.refusal.as_ref()
     }
@@ -321,9 +322,19 @@ impl DraftInput {
 
     /// Drop an edit the helm refused, even if the editor's subsequent read fails. Until it gets a new value the
     /// editor can display the last load read-only, with no unsaved change left to replay.
+    ///
+    /// The reason for the refusal stays: a checkout field uses this to drop a refused edit while still saying why
+    /// (R-8YPQ2). An editor whose user discards a refused text that was still in the field follows this with
+    /// [`Self::forget_refusal`].
     pub fn discard(&mut self, window: AnyWindowHandle, cx: &mut App) {
         self.draft.touched = false;
         self.follow_after_refusal(window, cx);
+    }
+
+    /// Drop the reason for the last refused save, for an editor whose user discarded the text it was about. Changes
+    /// nothing else.
+    pub(crate) fn forget_refusal(&mut self) {
+        self.draft.refusal = None;
     }
 
     /// Count a user-requested replacement (Reset to default) as an edit. Setting the text alone

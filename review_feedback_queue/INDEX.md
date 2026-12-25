@@ -1923,10 +1923,6 @@ consequences.
   `R-898GY` forbid showing an unsaved setting, which Settings' switches do on purpose, while `R-MX3GK`, `R-P8E54` and
   `R-GP73S` assume an app-wide unsaved copy.
 
-- [`discard-keeps-failed-save-error.md`](discard-keeps-failed-save-error.md) — Discard on the file types list
-  (`settings/file_types.rs:206`) and the voice preamble (`voice.rs:407`) restores the text but leaves the refused save's
-  red error under it.
-
 - [`close-rule-omits-recipe-delete-exception.md`](close-rule-omits-recipe-delete-exception.md) — Spec text: `R-4EZSC`
   (`settings/INTERNALS.md:60`) says closing waits for every editor Delete, while `R-NR1D5` and the code exempt a
   recipe's; neither says what happens to its unsaved edits.
@@ -1938,9 +1934,6 @@ consequences.
 - [`discard-not-withdrawn-from-close-save.md`](discard-not-withdrawn-from-close-save.md) — A page discarded while queued
   in a closing Save (`settings/editing.rs:707`) is still sent: the save loop stops with no error, or the default file
   types are stored as an explicit choice.
-
-- [`discard-revives-saved-line.md`](discard-revives-saved-line.md) — Discard on the ntfy form (`settings/ntfy.rs:867`),
-  file types and both checkout fields brings back the earlier "… saved" line, as if the discarded change had been saved.
 
 - [`undelivered-credential-wording-drift.md`](undelivered-credential-wording-drift.md) — Spec text: `R-GS2BM` quotes
   "Saved; not delivered to \<host>: \<reason>", but Settings (`settings/credentials.rs:658`) shows "Saved, but couldn't

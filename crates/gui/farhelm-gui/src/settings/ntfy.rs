@@ -42,13 +42,13 @@
 //!   by this area on 2026-11-14). A Save the key refuses sends nothing and says so under the form ([`Refused`]) until
 //!   the next save starts. A done save shows "ntfy alert settings saved" until the next edit and fills the form from
 //!   the helm's answer, emptying the token field; a refusal keeps the form as typed with the helm's words under it,
-//!   until the next save starts.
+//!   until the next save starts or Discard.
 //! - **Send test is not a save.** It asks the helm to send one alert with the settings it stores, even while alerts are
 //!   off, and sends nothing of the form (R-YAFDH: "Send test uses the saved configuration"). It changes nothing, so it
 //!   is no operation on a key: it goes out with [`crate::operations::send`] and its answer shows in place, "Test alert
 //!   sent" with the priority it went at and whether quiet hours decided it ([`tested_line`]), or the helm's reason,
 //!   until the next edit, save or test. A refused save's words stay above it until the next
-//!   save, as a draft's refusal does, where the old form showed one outcome at a time. While it is out the form is
+//!   save or Discard, where the old form showed one outcome at a time. While it is out the form is
 //!   locked as for a save, as the old one was, so a Save cannot overtake it. It moves no focus and opens nothing.
 //!
 //! The Sounds card above this form has four switches. Each writes its own preference immediately.
@@ -867,6 +867,8 @@ impl NtfyAlerts {
     pub(super) fn discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(stored) = &self.stored {
             self.form = Draft::load(Form::over(stored));
+            // The line of a save before this edit would otherwise come back, as though the discarded text was saved.
+            self.saved = false;
             self.fill(window, cx);
             self.hold(cx);
             self.sync(window, cx);
