@@ -1761,9 +1761,11 @@ fn searching_for_a_locked_opt_in_shows_it_without_moving_focus_later(cx: &mut Te
 /// after a closed tab (R-X3S14) is named too, or its question would look like the switch not working. Its exception for
 /// open terminal tabs has to be as wide as the behavior (R-PAD9D, R-CR7XB): every Delete or Replace of a session with
 /// open tabs asks, and help that named Delete alone, or said "a single session", would tell someone that the others
-/// close their terminals unasked. Specified: in both states the switch's help names config imports and says that
-/// deleting or replacing a session with open terminal tabs still asks, without limiting that to a single session, and
-/// that Cmd+W right after a tab closes asks; and searching the import words finds the switch.
+/// close their terminals unasked. A lost status (R-CR7XB) has to be named as permanent, or the help would claim that a
+/// session still waiting for its first status asks too. Specified: in both states the switch's help names config
+/// imports and says that deleting or replacing a session with open terminal tabs still asks, without limiting that to a
+/// single session, that deleting one whose status is permanently lost asks, and that Cmd+W right after a tab closes
+/// asks; and searching the import words finds the switch.
 #[gpui::test]
 fn the_skip_confirmations_help_names_configuration_import(cx: &mut TestAppContext) {
     for on in [false, true] {
@@ -1778,6 +1780,13 @@ fn the_skip_confirmations_help_names_configuration_import(cx: &mut TestAppContex
         );
         assert!(
             help.contains("On a Mac, pressing ⌘W right after a terminal tab closes also asks"),
+            "help with the switch {on}: {help}"
+        );
+        assert!(
+            help.contains(
+                "So does deleting any sandbox or container session, or a session whose status Farhelm has \
+                 permanently lost."
+            ),
             "help with the switch {on}: {help}"
         );
         assert!(

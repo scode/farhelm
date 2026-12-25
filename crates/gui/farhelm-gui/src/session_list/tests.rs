@@ -61,6 +61,9 @@ pub(crate) struct Fixture {
     /// mark from before the helm kept one.
     marked: Option<i64>,
     stale: bool,
+    /// Whether the supervisor said that it cannot read this session's status for good (`unknown_authoritative`), which
+    /// means something only beside an unknown status.
+    status_lost: bool,
     cwd: String,
     annotation: Option<String>,
     /// The registry id of the row's host, when the test names one; else the helm fixture's (2).
@@ -120,6 +123,7 @@ pub(crate) fn session(key: &'static str) -> Fixture {
         seen: Some(100),
         marked: None,
         stale: false,
+        status_lost: false,
         cwd: format!("/home/user/src/{key}"),
         annotation: None,
         host: None,
@@ -174,6 +178,14 @@ impl Fixture {
     pub(crate) fn status(mut self, status: Value) -> Self {
         self.status = status;
         self
+    }
+
+    /// The supervisor cannot tell what this session's agent is doing and will not find out by looking again
+    /// (`SessionInfo::unknown_authoritative`). An unknown status without that mark, `status` alone, is a session still
+    /// waiting for its first status.
+    pub(crate) fn status_lost(mut self) -> Self {
+        self.status_lost = true;
+        self.status(json!({"state": "unknown"}))
     }
 
     /// Two direct runs can fail with identical status text. Keep every displayed field fixed while varying the
@@ -389,6 +401,9 @@ impl Fixture {
         value["seen_activity_at"] = json!(self.seen);
         value["seen_marked_at"] = json!(self.marked);
         value["stale"] = json!(self.stale);
+        if self.status_lost {
+            value["unknown_authoritative"] = json!(true);
+        }
         value["cwd"] = json!(self.cwd);
         value["annotation"] = json!(self.annotation);
         if let Some(host) = self.host {

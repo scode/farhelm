@@ -1111,6 +1111,54 @@ fn with_confirmations_skipped_one_session_with_tabs_makes_a_bulk_delete_ask_abou
     assert!(sent_deletes(&mut fake).is_empty(), "each was sent once");
 }
 
+/// Why this matters: marked rows are deleted by one press over a list, where a row with no status is easy to miss, and
+/// its agent may still be running (R-CR7XB, R-A2A3P). One such row makes the whole batch ask, as one with tabs does
+/// (R-BTHWQ). Specified: with Skip on and a (status lost for good), b (running) and c (still waiting for its first
+/// status) marked, Delete asks once about all three, a's row says that its agent may still be running, and nothing is
+/// sent. Cancelled, and with a unmarked, Delete asks nothing and sends the other two in turn.
+#[gpui::test]
+fn with_confirmations_skipped_one_lost_status_makes_a_bulk_delete_ask_about_all(
+    cx: &mut TestAppContext,
+) {
+    let rows = [
+        (session("a").status_lost(), 0),
+        (session("b"), 0),
+        (session("c").status(json!({"state": "unknown"})), 0),
+    ];
+    let (mut fake, _list, cx) = open_list(cx, snapshot(&rows, true));
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b", "session-row-c"]);
+    test_support::click(cx, DELETE_ID);
+    test_support::settle(cx);
+    assert_eq!(question_rows(cx), ["a", "b", "c"], "asked, though skipped");
+    assert_eq!(
+        label_of(cx, "bulk-target-consequence-a").as_deref(),
+        Some("Status unknown — the agent may still be running and will be killed:")
+    );
+    assert!(
+        sent_deletes(&mut fake).is_empty(),
+        "nothing before the answer"
+    );
+
+    test_support::click(cx, "prompt-cancel");
+    test_support::settle(cx);
+    toggle(cx, &["session-row-a"]);
+    assert_eq!(count(cx).as_deref(), Some("2 marked"), "the premise");
+    show_next_frame(cx);
+    test_support::click(cx, DELETE_ID);
+    test_support::settle(cx);
+    assert!(!drawn(cx, "prompt"), "without a, nothing asks");
+    for path in [
+        "/api/sessions/b?refuse_if_tabs_open=true",
+        "/api/sessions/c?refuse_if_tabs_open=true",
+    ] {
+        let sent = sent_deletes(&mut fake);
+        assert_eq!(owned(&sent), [delete(path)]);
+        done(&mut fake, &sent[0]);
+        test_support::settle(cx);
+    }
+}
+
 /// Why this matters: a row the batch leaves out cannot lose its tabs to it, so asking about the rest on its account
 /// would bring back the question the user turned off, over a list that doesn't even show the session with the tab
 /// (R-PAD9D). Specified: with Skip on, a (one tab) on a sandbox being deleted and running b without a tab on another

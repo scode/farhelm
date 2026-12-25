@@ -306,6 +306,33 @@ fn skipped_confirmations_stop_and_replace_on_the_click_with_their_rows_guards(
     );
 }
 
+/// Why this matters: only Delete asks about a status lost for good (R-CR7XB). The maintainer accepts new questions with
+/// the preference on only where they are rare and justified, and an unknown status never made a Restart ask (R-ZHVGQ),
+/// so a check meant for Delete must not reach the two actions that keep the session's place. Specified: with **Skip
+/// session confirmations** on, Replace and Restart of tabless sessions whose status is lost ask nothing, and send a
+/// Replace refused if a tab has opened and a Restart without consent to stop a working agent.
+#[gpui::test]
+fn a_lost_status_does_not_make_replace_or_restart_ask(cx: &mut TestAppContext) {
+    let rows = [
+        (session("a").status_lost(), 0),
+        (session("b").status_lost(), 0),
+    ];
+    let (mut fake, cx) = open_main(cx, snapshot(&rows, true));
+    pending(&mut fake);
+    choose(cx, "session-menu-b", "session-menu-replace");
+    assert!(!any_layer(cx), "Replace asks nothing");
+    assert_eq!(answered(&mut fake), [replace("b", DeleteGuard::NoTabs)]);
+    test_support::click(cx, "session-header-restart");
+    assert!(!any_layer(cx), "Restart asks nothing");
+    let sent = fake.commands();
+    let restart = sent
+        .iter()
+        .find(|command| command.path == "/api/sessions/a/restart")
+        .expect("the Restart was sent");
+    let body = restart.body.as_ref().expect("a Restart has a body");
+    assert_eq!(body["stop_if_running"], json!(false));
+}
+
 /// R-CR7XB, R-KJ5VF: with **Skip session confirmations** on, a Replace that would close an open terminal tab still
 /// asks, wherever it is pressed, as Delete does (R-PAD9D): the maintainer decided on 2026-12-24 that a click must not
 /// end programs in a tab the user may not be looking at. Specified: with the preference on, Replace of an ended session

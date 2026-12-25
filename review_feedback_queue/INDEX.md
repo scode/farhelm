@@ -1973,10 +1973,6 @@ consequences.
   `Tunnels::destination` opens every loopback link directly off a Mac (`terminal/tunnels.rs:569`), also for remote
   sessions, and the new test's stated reason for that is untrue on Linux.
 
-- [`trailing-skipped-delete-of-refused-host-shows-no-status.md`](trailing-skipped-delete-of-refused-host-shows-no-status.md)
-  — A session whose agent host is refused for good shows a blank status (`session_list/status.rs:324`), so with Skip
-  session confirmations on, one click deletes it and ends an agent nothing said might still run.
-
 - [`trailing-launcher-search-farhelm-picks-antigravity.md`](trailing-launcher-search-farhelm-picks-antigravity.md) —
   Since the rename to "Antigravity (Farhelm)", launcher searches such as `helm` or `farhelm` preselect that agent ahead
   of matching folders and hide the session-name row (`launcher/search.rs:510`).

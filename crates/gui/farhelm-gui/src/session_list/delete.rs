@@ -9,7 +9,8 @@
 //! - **Ask only when something is alive.** A session whose agent has ended and that lists no terminal tab is deleted at
 //!   once, with [`DeleteGuard::NothingAlive`], so the supervisor refuses if the row was stale and something runs after
 //!   all. Anything alive asks, unless the helm-wide **Skip session confirmations** preference is on, and then the click
-//!   goes ahead with the guard of what the row showed. Open terminal tabs ask even then ([`asks_despite_skipping`]).
+//!   goes ahead with the guard of what the row showed. Open terminal tabs and a status Farhelm has lost for good ask
+//!   even then ([`always_asks`], R-CR7XB).
 //! - **The answer authorizes only what the question said.** The guard is chosen from the same row the question was
 //!   drawn from and frozen into the question with it ([`Frozen`]); confirming sends that guard, never one recomputed at
 //!   the click from a row that may have moved on (R-MSEN9, R-9BG71).
@@ -220,10 +221,9 @@ pub(crate) const MANAGED_CHECKOUT: &str = "The managed checkout stays while anot
 // ---- Starting a Delete -----------------------------------------------------------------------------------------------
 
 impl SessionList {
-    /// Delete `target`'s row at `mark`: delete it at once when nothing shows alive or confirmations are skipped (unless
-    /// the row lists an open terminal tab, [`asks_despite_skipping`]), and otherwise ask, beside the row's menu button
-    /// while the row is in the list's view and centered when it is not (scrolled away). A session in a disposable
-    /// environment is always asked ([`begin`]).
+    /// Delete `target`'s row at `mark`: delete it at once when nothing shows alive or confirmations are skipped (with
+    /// the exceptions of R-CR7XB, [`asks_row`]), and otherwise ask, beside the row's menu button while the row is in
+    /// the list's view and centered when it is not (scrolled away).
     /// Called after checking that the live session accepts a new action. The screenshot goldens ask without a click.
     pub(crate) fn delete(
         &mut self,
@@ -294,10 +294,10 @@ pub(super) fn asks(target: &menu::Actionable, pressed: Asks) -> bool {
 }
 
 /// The one policy for whether a Delete of `row` asks, shared by the single Delete ([`asks`]) and each row of a bulk
-/// Delete (`super::bulk`), so that no way to delete a session can miss the Deletes that always ask (R-PAD9D): an
-/// environment session's (`is_environment`, in either lane) and one with open terminal tabs
-/// ([`asks_despite_skipping`]). Anything else depends on where Delete was pressed (`pressed`, [`Asks`]) and on whether
-/// the preference skips questions (`skips_questions`).
+/// Delete (`super::bulk`), so that no way to delete a session can miss the Deletes that always ask (R-CR7XB): an
+/// environment session's (`is_environment`, in either lane) and those [`always_asks`] names from the row. Anything else
+/// depends on where Delete was pressed (`pressed`, [`Asks`]) and on whether the preference skips questions
+/// (`skips_questions`).
 ///
 /// Every argument must come from the frame the user pressed in, the preference included: the answer decides whether
 /// that press alone is the user's consent (R-MSEN9).
@@ -308,12 +308,34 @@ pub(super) fn asks_row(
     pressed: Asks,
 ) -> bool {
     is_environment
-        || asks_despite_skipping(row)
+        || always_asks(row)
         || match pressed {
             Asks::WhenAlive => !skips_questions && !shows_nothing_alive(row),
             Asks::UnlessSkipped => !skips_questions,
             Asks::Always => true,
         }
+}
+
+/// Whether a Delete of `row` asks even while **Skip session confirmations** is on, as far as the row itself decides: it
+/// lists an open terminal tab ([`asks_despite_skipping`]), or its status is lost for good ([`status_lost_for_good`]).
+/// The one place the two meet, so that the header's hover help cannot promise a Delete without a question that
+/// [`asks_row`] then asks.
+pub(crate) fn always_asks(row: &SessionRow) -> bool {
+    asks_despite_skipping(row) || status_lost_for_good(row)
+}
+
+/// Whether the supervisor has lost `row`'s status for good: it said that it cannot tell what this session's agent is
+/// doing, so the agent may still be running (R-A2A3P, R-8F034). The row shows no status then, or only the waiting mark
+/// of a blocked session. A skipped question authorizes only what the screen showed (R-MSEN9), and neither says that the
+/// status is lost, so Delete's own question is where the user learns of it.
+///
+/// A session merely waiting for its first status after a supervisor restart does not count. It is unknown too, but
+/// only until the next look at its agent, and asking then would bring back the question the user turned off for
+/// ordinary sessions. Delete alone asks about it: Restart, Replace and Stop do not (R-CR7XB, R-ZHVGQ), which is why
+/// this is not part of [`asks_despite_skipping`].
+fn status_lost_for_good(row: &SessionRow) -> bool {
+    row.info.status == farhelm_proto::SessionStatus::Unknown
+        && !row.info.has_provisional_unknown_status()
 }
 
 /// Whether a Delete or a Replace of `row` asks even while **Skip session confirmations** is on: whenever the row lists
@@ -323,10 +345,9 @@ pub(super) fn asks_row(
 /// The maintainer first asked for it for Delete: macOS's Delete shortcut, ⌘W, is the chord a terminal emulator closes a
 /// tab with, so skipping the question would let one keystroke meant for a tab end the session and every tab with it.
 /// It applies to every way to delete a session (header, its shortcut, row menu, and a bulk Delete of marked sessions)
-/// so that they keep agreeing (R-PAD9D). The header's hover help reads it too, so that it does not promise a Delete
-/// without a question. A Replace follows it because the tabs can be out of sight where Replace is pressed: the recovery
-/// card hides them ([`super::replace::begin`], R-CR7XB, R-3VXG8), and the list shows none of the marked sessions'
-/// (`super::bulk`, R-4B1FS).
+/// so that they keep agreeing (R-PAD9D). A Replace follows it because the tabs can be out of sight where Replace is
+/// pressed: the recovery card hides them ([`super::replace::begin`], R-CR7XB, R-3VXG8), and the list shows none of the
+/// marked sessions' (`super::bulk`, R-4B1FS).
 ///
 /// A tab can open between the last frame and the press. Even when the question is skipped, [`guard`] uses
 /// the row that supplied this decision, so seeing no tabs still gives the request a tab precondition (R-9BG71).

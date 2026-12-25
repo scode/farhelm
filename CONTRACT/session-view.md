@@ -514,10 +514,10 @@ test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::escape_returns_to_
 
 ### R-3VXG8: Skipped questions in the session view
 
-Beyond R-CR7XB (what the switch skips, and its limits for environment sessions and sessions with open tabs): the session
-view's skipped questions are the top row's Stop, Delete, Replace and Restart, the interrupted card's Replace, and tab
-Close, and each acts with the screen's consent and the existing guards. Replace, from the top row or the card, still
-asks while the session has an open terminal tab, which the card does not show.
+Beyond R-CR7XB (what the switch skips, and what it still asks about): the session view's skipped questions are the top
+row's Stop, Delete, Replace and Restart, the interrupted card's Replace, and tab Close, and each acts with the screen's
+consent and the existing guards. Replace, from the top row or the card, still asks while the session has an open
+terminal tab, which the card does not show.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_skipped_restart_question_goes_ahead_with_consent_for_the_working_agent,
