@@ -63,9 +63,16 @@ async fn execute(harness: LaunchHarness) -> DriftResult {
         .find(|&effort| effort != LaunchEffort::Off)
         .ok_or_else(|| anyhow::anyhow!("no enabled boundary effort for {harness:?}"))?;
     let mut failures = Vec::new();
+    let mut turned = false;
     for (model, effort) in choices {
         let label = format!("{model} {}", effort.as_cli_arg());
-        match check_launch(&profile, harness, model, effort, effort == turn_effort).await {
+        let mut result =
+            check_launch(&profile, harness, model, effort, effort == turn_effort).await;
+        if turned {
+            result = after_successful_turn(result);
+        }
+        turned |= result.is_ok() && effort == turn_effort;
+        match result {
             Ok(()) => match effort_evidence(harness) {
                 EffortEvidence::Displayed => println!("reasoning effort confirmed: {label}"),
                 EffortEvidence::LaunchOnly { .. } => println!(

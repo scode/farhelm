@@ -1643,10 +1643,6 @@ consequences.
   (`updater.rs:3991`) say an automatic run clears the user's previous answer when it starts, but something else in each
   scenario clears it, so removing the code would pass (`R-KQ5YV`).
 
-- [`drift-refusal-after-turn-could-not-run.md`](drift-refusal-after-turn-could-not-run.md) — Maintainer tooling: the
-  Codex base probes (`drift/base.rs:347`) and the hooks-off half of `capture_timing_hooks.rs` pass `turned=false`, so a
-  refusal after a successful turn is not reported as FAILED.
-
 - [`drift-stops-agent-mid-turn.md`](drift-stops-agent-mid-turn.md) — Maintainer tooling: the rotation,
   named-conversation, initial-prompt and permission-mode cases skip `wait_until_settled` before Stop
   (`conversation_rotation.rs:1209`), so Codex can resume as interrupted.

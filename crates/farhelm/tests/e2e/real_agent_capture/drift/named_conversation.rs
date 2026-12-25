@@ -217,7 +217,10 @@ async fn check_existing_reporter(
     let target = selector(&target)?;
     check_named_capture(env, profile, launch.clone(), target, code_word).await?;
     env.with_session(launch.clone(), CreateExtras::default(), async |id| {
-        let seed = seed_capture(env, profile, id, &previous_word, HookWitness::Fresh).await?;
+        // The first seed and its recall already completed turns.
+        let seed = after_successful_turn(
+            seed_capture(env, profile, id, &previous_word, HookWitness::Fresh).await,
+        )?;
         let stopped = snapshot(env, id).await?;
         ensure_seed_still_captured(&seed, &stopped)?;
         if selector(&stopped)? == target {

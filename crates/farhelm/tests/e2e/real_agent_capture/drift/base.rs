@@ -174,7 +174,7 @@ async fn opencode_command_tree_probe(
             std::fs::write(work.join("record-tree.sh"), format!("{RECORD_TREE}exec sleep 120\n"))
                 .map_err(anyhow::Error::from)?;
             send_prompt(&mut second, "Run `sh ./record-tree.sh` and wait. Then reply OK.", "OK", true).await?;
-            let chain = wait_for_chain(&mut second, &work.join("tree.txt"), root, TURN_LIMIT, true).await?;
+            let chain = wait_for_chain(&mut second, &work.join("tree.txt"), root, TURN_LIMIT).await?;
             let path = path_to_agent(&chain, root)?.ok_or_else(|| {
                 anyhow::anyhow!("OpenCode's tool command did not descend from the second session's {root:?}\n{chain}")
             })?;
@@ -353,7 +353,7 @@ async fn codex_command_tree_probe(
                 let checked = env
                     .in_work(&positive)
                     .with_session(launch, farhelm_helm::CreateExtras::default(), async |id| {
-                        let mut terminal = Terminal::attach(env.sup, env.client, id, false).await?;
+                        let mut terminal = Terminal::attach(env.sup, env.client, id, true).await?;
                         codex_probe_ready(&mut terminal, &profile).await?;
                         check_child_words(&terminal, "cmdline", &["--no-daemon"])?;
                         check_child_words(&terminal, "cmdline", &["--approve-for-me"])?;
@@ -381,7 +381,7 @@ async fn codex_command_tree_probe(
                 let control = negative_control_command(&home_entry, &control_argv);
                 env.in_work(&negative)
                     .with_plain_session(control, async |id| {
-                        let mut terminal = Terminal::attach(env.sup, env.client, id, false).await?;
+                        let mut terminal = Terminal::attach(env.sup, env.client, id, true).await?;
                         codex_probe_ready(&mut terminal, &profile).await?;
                         // Compared whole, values included, and never printed: a launch can carry a credential.
                         if child_argv(&terminal)? != control_argv {
@@ -493,11 +493,14 @@ fn negative_control_command(home_entry: &str, argv: &[String]) -> String {
 /// Wait for a probe's Codex to be ready for input. Both probes start in a fresh workspace with a fresh private home, so
 /// Codex must ask whether to trust the folder; the question is required here before anything counts as ready, since
 /// the composer's hint can paint before it. Once it was seen, `Terminal::ready` answers it and waits for the hint.
+///
+/// The probe starts only after the base session completed its turns, so a refusal anywhere in it fails the case, as
+/// after any successful turn.
 async fn codex_probe_ready(terminal: &mut Terminal<'_>, profile: &Harness) -> DriftResult {
     let deadline = tokio::time::Instant::now() + START_LIMIT;
     loop {
         let text = terminal.host.screen_tail(SCREEN_BYTES).to_lowercase();
-        terminal.check(&text, false).await?;
+        terminal.check(&text, true).await?;
         if trust_prompt(&text) {
             break;
         }
@@ -514,7 +517,7 @@ async fn codex_probe_ready(terminal: &mut Terminal<'_>, profile: &Harness) -> Dr
         composer: PROBE_COMPOSER,
         ..*profile
     };
-    terminal.ready(&probe, TrustPolicy::AutoAnswer, false).await
+    terminal.ready(&probe, TrustPolicy::AutoAnswer, true).await
 }
 
 /// What one run of `RECORD_TREE` showed: the recorded ancestry, and whether it puts the command inside the session's
@@ -536,8 +539,8 @@ async fn probe_shell_tree(
     // `exec`, so that the recording shell is the very process Codex spawned (`chain_verdict` relies on it): Codex
     // starts a `!` command in a login shell that leads its own session, and a shell that did not replace itself would
     // leave that session leader between the script and the agent.
-    run_in_codex_shell_mode(terminal, "exec sh ./record-tree.sh", false).await?;
-    let chain = wait_for_chain(terminal, &work.join("tree.txt"), root, CHAIN_LIMIT, false).await?;
+    run_in_codex_shell_mode(terminal, "exec sh ./record-tree.sh").await?;
+    let chain = wait_for_chain(terminal, &work.join("tree.txt"), root, CHAIN_LIMIT).await?;
     let inside = chain_verdict(&chain, root)?;
     Ok(ShellTree { chain, inside })
 }
@@ -736,21 +739,21 @@ async fn scope_gone(scopes: &ScopeManager, unit: &str) -> anyhow::Result<bool> {
 /// means Codex never ran it.
 const CHAIN_LIMIT: Duration = Duration::from_secs(30);
 
-/// Wait for the recording in this probe's fresh workspace. OpenCode needs a model turn, while Codex's shell
-/// mode has a shorter deadline. A chain only counts while the original agent is still running.
+/// Wait for the recording in this probe's fresh workspace. OpenCode needs a model turn, while Codex's shell mode has a
+/// shorter deadline. A chain only counts while the original agent is still running. Both callers have already seen a
+/// turn of this case, so a refusal here is a failure.
 async fn wait_for_chain(
     terminal: &mut Terminal<'_>,
     path: &Path,
     root: ProcessRoot,
     limit: Duration,
-    turned: bool,
 ) -> Result<String, DriftError> {
     let waited = tokio::time::timeout(limit, async {
         loop {
             terminal
                 .check(
                     &terminal.host.screen_tail(SCREEN_BYTES).to_lowercase(),
-                    turned,
+                    true,
                 )
                 .await?;
             match std::fs::read_to_string(path) {
