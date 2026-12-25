@@ -1634,10 +1634,6 @@ consequences.
   (`grid_output.rs:541`) could swap mouse modes or always send Off unnoticed; the `mouse-modes` fixture written for it
   is unused.
 
-- [`omp-permission-test-checks-helper.md`](omp-permission-test-checks-helper.md) — Test evidence:
-  `omp_approval_mode_witness_rejects_wrong_shapes` (`structured_launches.rs:2908`), cited by `R-Z7D9B`, never runs
-  launch code and expects `yolo` as the default where the product uses `write`.
-
 - [`cleared-scrollback-moves-selection.md`](cleared-scrollback-moves-selection.md) — After `CSI 3 J`, or an attach with
   no scrollback, the client numbers the screen from 0 (`farhelm-grid-model/src/lib.rs:485`), so the first scroll moves
   or drops a selection and copying takes the wrong text.
