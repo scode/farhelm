@@ -27,8 +27,8 @@ Location: `crates/farhelm-helm/src/provisioning/service.rs:1360`
 "Silent" here means SSH works and no supervisor answers. The probe reports an installed but stopped Farhelm as
 `ProbeObservation::Absent`, the same as none. For `Absent`, `probe_owned` inspects the machine and plans a
 `ProvisioningOperation::Add`, with no check of the installed version, its database or its owner. At confirmation,
-`revalidate` takes its own `Absent` branch (`service.rs:3360`), inspects again only on a Mac, and goes on to install.
-The checks that stop a downgrade (`downgrade_refusal`, `schema_refusal`, `upgrade_floor_refusal`) are called only for
+`revalidate` takes its own `Absent` branch, inspects the host's processor and folders again, and goes on to install. The
+checks that stop a downgrade (`downgrade_refusal`, `schema_refusal`, `upgrade_floor_refusal`) are called only for
 Update.
 
 For ownership, `known_owner_refusal` (`service.rs:3666`) refuses only while the host's current state is

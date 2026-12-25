@@ -76587,3 +76587,28 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   tests included.
 - Execution: Fixed as decided. Change `lukvqnzxyznp`, bookmark `plan/tests-installer-and-app/05-whats-new-typing`,
   [#6506](https://github.com/scode/farhelm/pull/6506/changes).
+
+## linux-setup-skips-host-recheck.md
+
+- Outcome: `fix code`
+- Assessment: You prepare a setup for a Linux host, and before you confirm, its address starts to lead to a different
+  machine. Farhelm uses the old plan on the new machine. It may create folders in the wrong place or install a program
+  that can't run there, and then fails after waiting 30 seconds. On a Mac it would notice and stop. Confirmed. Checked
+  on main (`230cbcdb1`) by reading the code, not reproduced. In revalidate
+  (crates/farhelm-helm/src/provisioning/service.rs), the arms for a host with no supervisor inspect the host again only
+  if the plan is for macOS (3363, 3509). On Linux the frozen plan runs unchecked. R-1NQV8 and R-FPR86 name no platform,
+  while R-4G4QQ, R-CAMDZ and the comment at plan.rs:519 speak of Macs only. When a supervisor answers, its recorded
+  identity is still compared. Not verified: That the service start reports success for a program that can't run is
+  general systemd knowledge. SSH's own host key check may stop the changed machine first. Bucket: `other`. `other` is
+  right as recorded. It can write to a machine the user didn't inspect, but no loss was shown; an established loss would
+  make it `highest`.
+- Decision: One question settled 26 findings: "Should adding, updating, removing and resuming a host work from the
+  host's real state, and never leave you stuck?" The maintainer chose "Fix all, and let a container host's address
+  change" on 2026-12-24: Includes a clearly worded “Forget this host” for a machine that is gone, which also drops
+  Farhelm's record of the containers and images there. If the machine only got a new address, you can enter it, and
+  Farhelm accepts it once it has confirmed the same machine and account. Nobody has worked out the size of that last
+  part. For this finding that means `fix code`.
+- Completion criteria: Inspect again on Linux too and compare processor and home folder. Or narrow R-1NQV8 to Macs
+  (about 3 lines). About 50 lines, tests included.
+- Execution: Fixed as decided. Change `pmvwusyzwksq`, bookmark `plan/tests-host-setup/01-linux-recheck`,
+  [#6522](https://github.com/scode/farhelm/pull/6522/changes).

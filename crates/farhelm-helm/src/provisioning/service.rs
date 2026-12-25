@@ -2288,10 +2288,11 @@ impl ProvisioningService {
     /// Consume one host-bound UPDATE plan and only then claim the run.
     ///
     /// Confirmation revalidates the registry row, update trust, and the
-    /// supervisor identity, but deliberately does NOT re-read this
-    /// machine's supervisor unit. It has nothing to re-read: a plan can
-    /// only exist for a row [`Self::plan_update`] accepted, and it accepts
-    /// no local row at all. A unit appearing between planning and
+    /// supervisor identity, and inspects the host again when no supervisor
+    /// answers ([`Self::require_unchanged_reach`]). It deliberately does NOT
+    /// re-read this machine's supervisor unit. It has nothing to re-read: a
+    /// plan can only exist for a row [`Self::plan_update`] accepted, and it
+    /// accepts no local row at all. A unit appearing between planning and
     /// confirmation therefore cannot be overwritten by a stale local plan,
     /// because no such plan can be minted. If a local plan ever becomes
     /// reachable again, the ownership check has to be repeated HERE, under
@@ -3698,22 +3699,13 @@ impl ProvisioningService {
                         Err(BackendFailure::new(owner_refusal(&owner), ""))
                     }
                     ProbeObservation::Absent => {
-                        // The desktop app can be installed while the setup
-                        // question is open without any supervisor answering.
-                        if pending.plan.host_arch.is_macos() {
-                            let reach = match self.backend.inspect(original_target).await? {
-                                ReachOutcome::Supported(reach) => reach,
-                                ReachOutcome::Manual(reason) => {
-                                    return Err(BackendFailure::new(reason, ""));
-                                }
-                            };
-                            if !pending.plan.matches_mac_reach(&reach) {
-                                return Err(BackendFailure::new(
-                                    "the Mac setup target changed while awaiting confirmation. Start setup again.",
-                                    "",
-                                ));
-                            }
-                        }
+                        self.require_unchanged_reach(
+                            &pending.plan,
+                            original_target,
+                            "This host no longer matches what setup checked. It may be another machine, or its user, \
+                             folders, system or processor changed. Choose Re-run from this host's menu to try again.",
+                        )
+                        .await?;
                         Ok(Revalidation::Execute)
                     }
                 }
@@ -3852,23 +3844,13 @@ impl ProvisioningService {
                         return Err(BackendFailure::new(owner_refusal(&owner), ""));
                     }
                     ProbeObservation::Absent => {
-                        // The app can be installed while no supervisor answers.
-                        if pending.plan.host_arch.is_macos() {
-                            match self.backend.inspect(target).await? {
-                                ReachOutcome::Manual(reason) => {
-                                    return Err(BackendFailure::new(reason, ""));
-                                }
-                                ReachOutcome::Supported(reach)
-                                    if !pending.plan.matches_mac_reach(&reach) =>
-                                {
-                                    return Err(BackendFailure::new(
-                                        "the Mac Update target changed after planning. Start Update again.",
-                                        "",
-                                    ));
-                                }
-                                ReachOutcome::Supported(_) => {}
-                            }
-                        }
+                        self.require_unchanged_reach(
+                            &pending.plan,
+                            target,
+                            "This host no longer matches what Update checked. It may be another machine, or its user, \
+                             folders, system or processor changed. Choose Update from this host's menu to try again.",
+                        )
+                        .await?;
                         if let Some(refusal) = self
                             .silent_downgrade_refusal(target, &pending.plan.farhelm_path)
                             .await?
@@ -3945,6 +3927,38 @@ impl ProvisioningService {
             })?;
         *planned = probed.clone();
         Ok(())
+    }
+
+    /// Inspect the host of a confirmed setup or Update again when no
+    /// supervisor answers there, and refuse unless it still meets the
+    /// requirements and still has the facts the plan froze.
+    ///
+    /// With no supervisor there is no installation identity to compare, so
+    /// this is what can notice that the address now leads to another machine
+    /// or login (on a Tailscale host, the pinned peer can too, R-HG9BC), or
+    /// that the desktop app was installed on a Mac while the question was
+    /// open. Nothing on the host has changed yet (R-4G4QQ). It
+    /// is not an identity check: another machine with the same processor,
+    /// home and service folder passes, and the plan fits that machine as well.
+    /// `changed` is the refusal for changed facts; a host that no longer
+    /// meets the requirements is refused with the inspection's own reason.
+    async fn require_unchanged_reach(
+        &self,
+        plan: &ProvisioningPlan,
+        target: &ProbeTarget,
+        changed: &str,
+    ) -> Result<(), BackendFailure> {
+        match self.backend.inspect(target).await? {
+            ReachOutcome::Manual(reason) => Err(BackendFailure::new(reason, "")),
+            ReachOutcome::Supported(reach) => {
+                let service_file = self.layout.uninstall_paths(&reach).unit_path;
+                if plan.matches_reach(&reach, &service_file) {
+                    Ok(())
+                } else {
+                    Err(BackendFailure::new(changed, ""))
+                }
+            }
+        }
     }
 
     /// Return the row whose registration still matches the confirmed plan.

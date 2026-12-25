@@ -242,9 +242,10 @@ rule here that starts "Beyond R-..." adds to that product rule.
 - R-FPR86: Add and Update keep their concrete plan behind an opaque one-use confirmation id; planning only inspects, and
   consuming the id first gets the files to install, then revalidates the facts the plan relied on before any planned
   action.
-- R-4G4QQ: If Add or Update finds no answering supervisor on a Mac while revalidating, it repeats the desktop-app and
-  reach checks before any planned action.
-- R-1NQV8: A changed native target, home or launchd user fails revalidation; a new plan with those facts is needed.
+- R-4G4QQ: If Add or Update finds no answering supervisor while revalidating, it repeats the reach checks, on a Mac
+  including the desktop-app check, before any planned action.
+- R-1NQV8: When Add or Update finds no answering supervisor while revalidating (R-4G4QQ), a changed native target, home,
+  service folder or launchd user fails it; a new plan with those facts is needed.
 - R-JG3W4: When setup asks for confirmation, it shows the helm's ordered action descriptions in a numbered dialog and
   consumes the plan id only on explicit confirmation; a saved choice to skip the question still applies (R-YPTV5).
 - R-0GMZM: Setup plans supply each path's home-relative spelling where available, the full host path, and the exact
@@ -474,21 +475,28 @@ test:/crates/farhelm-helm/src/provisioning.rs::positive_absence_returns_a_concre
 test:/crates/farhelm-helm/src/provisioning.rs::confirmed_update_rechecks_identity_before_mutation,
 test:/crates/farhelm-helm/src/provisioning.rs::an_update_notices_a_newer_host_after_its_download,
 test:/crates/farhelm-helm/src/provisioning.rs::confirmed_mac_provisioning_refuses_a_new_app_or_changed_target,
+test:/crates/farhelm-helm/src/provisioning.rs::confirmed_linux_provisioning_refuses_a_changed_target,
 test:tests/automatic_sign_in.rs::a_confirmed_update_signs_in_after_its_download,
 test:/crates/farhelm-helm/src/provisioning.rs::update_route_plans_confirms_and_enforces_in_flight_exclusion
 
-### R-4G4QQ: A Mac with no supervisor is checked again
+### R-4G4QQ: A host with no supervisor is checked again
 
 Beyond R-CAMDZ (the final probe finding no supervisor checks again for the desktop app before writing to the Mac): the
-reach checks are repeated as well, before any planned action.
+reach checks are repeated as well, on Linux and Mac hosts alike, before any planned action.
 
 enforced_by:
-test:/crates/farhelm-helm/src/provisioning.rs::confirmed_mac_provisioning_refuses_a_new_app_or_changed_target
+test:/crates/farhelm-helm/src/provisioning.rs::confirmed_mac_provisioning_refuses_a_new_app_or_changed_target,
+test:/crates/farhelm-helm/src/provisioning.rs::confirmed_linux_provisioning_refuses_a_changed_target
 
 ### R-1NQV8: Changed native facts need a new plan
 
+When a supervisor answers, these facts are not compared. Add uses that supervisor as-is (R-5JEKM), or refuses when
+another helm owns it. Update compares its identity instead, if one was recorded or reported at planning; R-DMXPN has the
+skewed case.
+
 enforced_by:
-test:/crates/farhelm-helm/src/provisioning.rs::confirmed_mac_provisioning_refuses_a_new_app_or_changed_target
+test:/crates/farhelm-helm/src/provisioning.rs::confirmed_mac_provisioning_refuses_a_new_app_or_changed_target,
+test:/crates/farhelm-helm/src/provisioning.rs::confirmed_linux_provisioning_refuses_a_changed_target
 
 ### R-JG3W4: The numbered setup dialog
 
