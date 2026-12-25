@@ -29,7 +29,7 @@ the installer itself promises is in the updater-installer shared contract and th
 - R-FCGYX: The desktop self-update does not apply to a build from main, the desktop app on Linux, or remote hosts (which
   have their own Update actions and setting).
 - R-0HWDW: A desktop setting, on by default, installs updates automatically; off stops startup/daily checks and
-  background installs, while on-demand checks and the red readout still work.
+  background installs (one already under way: see detail), while on-demand checks and the red readout still work.
 - R-8JGY2: Updates are never forced: desktop auto-updates can be turned off, an installed update waits for the next
   start, and remote hosts update only by action or setting.
 
@@ -217,10 +217,13 @@ test:crates/gui/farhelm-gui/src/desktop/updates/tests.rs::with_no_updater_nothin
 ### R-0HWDW: The automatic updates setting
 
 The switch is in the desktop settings dialog. With it off, the red readout still appears for a version installed by
-hand, and the user updates through an on-demand check or by running the installer.
+hand, and the user updates through an on-demand check or by running the installer. Turning it off also stops a
+background update whose installer has not started yet, unless the user has asked for a check meanwhile; an installer
+that has already started finishes, its download of the new version included.
 
 enforced_by: test:crates/farhelm-desktop/src/updater.rs::automatic_updates_default_to_on_but_require_readable_state,
 test:crates/farhelm-desktop/src/updater.rs::turning_automatic_updates_off_leaves_on_demand_checks_working,
+test:crates/farhelm-desktop/src/updater.rs::turning_automatic_updates_off_stops_an_update_still_downloading,
 test:crates/farhelm-desktop/src/updater.rs::a_version_installed_by_hand_shows_up_on_the_next_wake
 
 ### R-8JGY2: Updates are never forced
