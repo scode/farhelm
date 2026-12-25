@@ -12,7 +12,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `failed-restart-keeps-conversation.md` — Keep the conversation in the Farhelm interface when a Restart fails, and refuse a bulk Replace that would lose an unsaved one.
 - [complete] `trust-stays-with-its-machine.md` — Keep trust, remembered commands and host names with the machine they were given to.
 - [complete] `deletes-spare-what-you-use.md` — Keep nested archives, nested checkouts and recipe base snapshots when something around them is deleted.
-- [in-flight fae338] `restored-backup-keeps-newer-work.md` — After an older supervisor database is restored, keep newer attachments and recognize agents that still run from a later Restart.
+- [complete] `restored-backup-keeps-newer-work.md` — After an older supervisor database is restored, keep newer attachments and recognize agents that still run from a later Restart.
 - [held] `accept-six-edge-cases.md` — Record six accepted edge cases in the rules, with no change in behavior.
 - [pending] `direct-approvals-show-the-action.md` — Show an agent's whole request or cancel it, and refuse wrong conversations and unconfirmed settings in the Farhelm interface. (after `chat-answers-match-the-screen.md`)
 - [pending] `direct-history-survives-restart.md` — Keep conversations in the Farhelm interface through a Restart, reconnects and slow links, and clean up after failed launches. (after `failed-restart-keeps-conversation.md`)
