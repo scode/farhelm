@@ -286,8 +286,8 @@ fn host_list_body() -> serde_json::Value {
             wake_outcome: Some(farhelm_proto::ui_channel::WakeOutcome {
                 request: "contract-fixture".to_string(),
                 outcome: farhelm_proto::ui_channel::WakeResult::Failed {
-                    reason: "Tensorlake did not finish resuming this host within 120 seconds; \
-                             try again"
+                    reason: "Tensorlake did not finish resuming this host within 120 seconds. \
+                             Try again."
                         .to_string(),
                 },
             }),

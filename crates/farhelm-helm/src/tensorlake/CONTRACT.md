@@ -189,7 +189,7 @@ bound, counted from the handler's start.
 - R-VH3G7: A rerun probe refuses a suspended, changing or deleting sandbox before touching the key or saving an offer;
   confirmation rechecks under the lock; refusals keep prior state visible.
 - R-37D2V: With neither an outstanding create nor a saved ID, a sandbox name collision refuses setup before preparation
-  or credential delivery and tells the user to delete this host entry first.
+  or credential delivery and tells the user to delete this host entry first, or, for a session launch, to launch again.
 - R-1435D: A first install refuses setup if a `supervisor.db` already exists at the planned state directory, so copied
   identities never become Duplicate; there is no identity reset.
 - R-A55N7: The free probe omits Prepare snapshot when the prepared record is fresh; execution re-inserts it if needed,
@@ -473,11 +473,12 @@ test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::a_setup_confi
 ### R-37D2V: A name collision refuses setup
 
 Beyond R-SQ526 (such a row is removed without touching a same-name sandbox): the refusal names the sandbox and tells the
-user to delete this host entry first; that removal leaves the existing sandbox alone, and it then appears under
-Sandboxes not on this helm.
+user to delete this host entry first, or, for a session launch, to launch again; that removal leaves the existing
+sandbox alone, and it then appears under Sandboxes not on this helm.
 
 enforced_by:
-test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::an_unrequested_name_collision_refuses_setup_and_delete_leaves_it_alone
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::an_unrequested_name_collision_refuses_setup_and_delete_leaves_it_alone,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_failed_start_advises_by_who_is_running
 
 ### R-1435D: Copied supervisor state refuses a first install
 

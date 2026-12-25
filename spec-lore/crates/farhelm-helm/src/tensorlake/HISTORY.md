@@ -20,6 +20,13 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-24 (R-1T7K3): the maintainer decided that one failed status check no longer ends the wait for a host's sandbox
+  to start, or for an accepted Suspend or Resume to take effect. It used to delete a new session's sandbox, or to report
+  a Resume as failed that then succeeded. Source: triage outcomes `one-failed-poll-aborts-sandbox-start.md` and
+  `one-failed-poll-reports-resume-failed.md` ("Fix all"), plan `replaced-key-keeps-sandboxes`.
+- 2026-12-24 (R-37D2V): the maintainer decided that a failed launch tells the user to launch again. Its host is normally
+  gone by then, so the advice to delete it pointed at nothing. Source: triage outcome
+  `failed-sandbox-launch-names-deleted-host.md` ("Fix them all"), plan `replaced-key-keeps-sandboxes`.
 - 2026-12-24 (R-1T7K3): the maintainer decided that one failed status check no longer ends a wait for a builder, a
   preparer or a snapshot; it used to fail the whole build. The rule now says which waits go on and which failures still
   end them. Source: triage outcome `one-failed-poll-discards-snapshot-build.md` ("Fix all"), plan

@@ -321,6 +321,20 @@ pub fn escaped_or_placeholder(text: &str) -> String {
     blank_placeholder(text).unwrap_or_else(|| escaped(text))
 }
 
+/// What stands between `sentence` and the next one: a full stop, unless the
+/// words already end with one.
+///
+/// Reasons come from vendors, supervisors and Farhelm itself, some with a
+/// final period and some without. Joining them with a fixed ". " shows two
+/// periods for the first kind. Use this to join a sentence of ours to one.
+pub fn sentence_gap(sentence: &str) -> &'static str {
+    if sentence.trim_end().ends_with(['.', '!', '?']) {
+        " "
+    } else {
+        ". "
+    }
+}
+
 /// Quote one word so a POSIX-family shell reads it back byte for byte, with
 /// no expansion of any kind.
 ///
@@ -656,6 +670,24 @@ mod tests {
             escaped("caf\u{e9} \u{2764}\u{FE0F} \u{65e5}"),
             "caf\u{e9} \u{2764}\u{FE0F} \u{65e5}"
         );
+    }
+
+    /// Why this matters: messages put a second sentence behind a reason that
+    /// Tensorlake or another service worded. Some of those end with a period
+    /// and some do not, so a fixed ". " prints two periods for the first kind.
+    ///
+    /// Specification: a sentence that already ends with a period, question
+    /// mark or exclamation mark gets a space; anything else, a colon or
+    /// closing bracket included, gets a period and a space.
+    #[farhelm_testtrace::test]
+    fn a_sentence_gap_adds_a_period_only_where_one_is_missing() {
+        use super::sentence_gap;
+        for ended in ["Key revoked.", "Really?", "Stop!"] {
+            assert_eq!(sentence_gap(ended), " ", "{ended}");
+        }
+        for open in ["HTTP 503: busy", "rejected (HTTP 403)", "reason:", ""] {
+            assert_eq!(sentence_gap(open), ". ", "{open}");
+        }
     }
 
     /// Why this matters: Farhelm hands command lines to the user's login

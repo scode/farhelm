@@ -1549,6 +1549,50 @@ async fn recipe_session_task_reports_settled_connection_failures_before_cleanup(
     }
 }
 
+/// Spec: when a launch fails and deleting its new machine fails too, the message
+/// calls the machine what Hosts calls it, and points at that host's own delete
+/// button exactly once, whether or not the reason already does.
+///
+/// Why: sandboxes and containers share this message. A container called a
+/// sandbox sends the user to look for a button its host does not have, and a
+/// sandbox's reason already says where to delete it.
+#[farhelm_testtrace::test]
+fn a_failed_launch_names_its_own_machine_and_its_delete_button_once() {
+    use crate::environment::launch_left_behind;
+    use farhelm_proto::ProviderKind;
+
+    assert_eq!(
+        launch_left_behind(
+            ProviderKind::Podman,
+            "farhelm-sess-a",
+            "The agent did not start",
+            "Podman did not answer"
+        ),
+        "Not launched. The agent did not start. Cleaning up container farhelm-sess-a failed: Podman did not answer. \
+         Open Hosts to retry Delete container, or to recover its files first."
+    );
+    assert_eq!(
+        launch_left_behind(
+            ProviderKind::Tensorlake,
+            "farhelm-sess-a",
+            "The agent did not start.",
+            "The database is locked."
+        ),
+        "Not launched. The agent did not start. Cleaning up sandbox farhelm-sess-a failed: The database is locked. \
+         Open Hosts to retry Delete sandbox, or to recover its files first."
+    );
+    assert_eq!(
+        launch_left_behind(
+            ProviderKind::Tensorlake,
+            "farhelm-sess-a",
+            "The agent did not start",
+            "To try again, use Delete sandbox in Hosts."
+        ),
+        "Not launched. The agent did not start. Cleaning up sandbox farhelm-sess-a failed: To try again, use Delete \
+         sandbox in Hosts."
+    );
+}
+
 /// Admission must publish progress before setup finishes, and its 202 ends the
 /// client's request there: the owned launch's cleanup runs after it. A cleanup
 /// that removes the host still leaves the "Not launched." reason on the run
@@ -1620,10 +1664,14 @@ async fn recipe_session_failure_cleanup_runs_after_the_202_and_retains_failed_cl
         let error = outcome.message.as_deref().unwrap_or_default();
         assert!(error.starts_with("Not launched."), "{error}");
         if cleanup_fails {
-            assert!(
-                error.contains(&sandbox) && error.contains("Hosts"),
-                "{error}"
+            // The user has to learn that the sandbox is left, why, and where to delete it.
+            let left = format!(
+                "Cleaning up sandbox {sandbox} failed: Farhelm could not terminate sandbox {sandbox}: \
+                 Tensorlake answered HTTP 503: keep this resource. The host stays in the list until its sandbox \
+                 is deleted. To try again, use Delete sandbox in Hosts."
             );
+            assert!(error.ends_with(&left), "{error}");
+            assert!(!error.contains(".."), "{error}");
             assert!(
                 f.harness
                     .store
@@ -2413,7 +2461,7 @@ async fn an_unrequested_name_collision_refuses_setup_and_delete_leaves_it_alone(
     assert_eq!(failed.status, RunStatus::Failed);
     let message = failed.message.as_deref().unwrap();
     assert!(
-        message.contains(&format!("a sandbox named {sandbox} already exists")),
+        message.contains(&format!("A sandbox named {sandbox} already exists")),
         "{message}"
     );
     assert!(message.contains("Delete this host entry"), "{message}");

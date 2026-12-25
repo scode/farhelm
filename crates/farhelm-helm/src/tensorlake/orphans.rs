@@ -688,6 +688,45 @@ mod tests {
         );
     }
 
+    /// Spec: the cleanup of a leftover whose termination cannot be confirmed
+    /// fails with a reason that says what went wrong and mentions no host, both
+    /// when the status check fails and when Tensorlake does not finish in time.
+    ///
+    /// Why: the wait is shared with a host's removal, whose advice ("remove
+    /// the host again") reached Settings, where the row offers Retry cleanup
+    /// and there is no host to remove.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn an_unconfirmed_termination_is_reported_without_naming_a_host() {
+        let name = "farhelm-host-k7q2-orphan-abcd";
+        for (config, reason) in [
+            (
+                r#"{"fail":{"get_sandbox":{"status":503,"message":"busy"}}}"#,
+                "Tensorlake answered HTTP 503: busy".to_string(),
+            ),
+            (
+                // The fake only claims the sandbox is gone, so the reads
+                // after it still find it running.
+                r#"{"fail":{"terminate_sandbox":{"status":404,"message":"gone"}}}"#,
+                format!("Tensorlake has not finished terminating sandbox {name} after 30 seconds"),
+            ),
+        ] {
+            let (dir, _store, service, fake) = fixture().await;
+            let key = ApiKey::new("test-key".into());
+            let id = create(&fake, name).await;
+            std::fs::write(dir.path().join("fake/config.json"), config).unwrap();
+            let row = OrphanSandbox {
+                id: id.clone(),
+                name: name.into(),
+                from_another_helm: true,
+                created_at: None,
+                state: "running".into(),
+                cleanup: None,
+            };
+            let failed = service.sweep_orphan(&key, &row).await.unwrap_err();
+            assert_eq!(failed.to_string(), reason);
+        }
+    }
+
     /// A failed snapshot sweep must survive loss of the client and even
     /// the vendor's terminated sandbox record. The canonical ID retained by
     /// the helm is enough to finish exact-source cleanup on explicit retry.

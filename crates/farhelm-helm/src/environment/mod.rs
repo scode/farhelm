@@ -72,7 +72,8 @@
 //! Public wording and marks remain the UI's exhaustive provider home. Text the
 //! helm writes itself is decided here instead, per provider: refusals over the
 //! handle, [`plain_stop_refusal`], [`suspended_refusal`],
-//! [`agent_removal_refusal`], the provider names a recipe cleanup refusal
+//! [`agent_removal_refusal`], a failed launch whose cleanup failed too
+//! ([`launch_left_behind`]), the provider names a recipe cleanup refusal
 //! gives ([`cleanup_provider_name`]), and the launch's progress names and wait
 //! explanations over the place ([`LaunchStepNames`]). Tensorlake's account
 //! remedies, snapshot wait explanation and Copy plan disclosures live in
@@ -93,7 +94,7 @@ use crate::{
     feed::FleetEvents,
     store::{HostId, HostRow, TensorlakeBinding},
 };
-use farhelm_proto::{Place, ProviderKind};
+use farhelm_proto::{Place, ProviderKind, text::sentence_gap};
 use std::sync::Arc;
 
 /// The resource coordinates recorded by this helm, apart from install identity.
@@ -445,6 +446,39 @@ pub(crate) fn agent_removal_refusal(host_name: &str, provider: Option<ProviderKi
         "{host_name} is {what}; removing it deletes {deleted}, so only the user can do that, in \
          Farhelm"
     )
+}
+
+/// What a failed first launch says when deleting the machine it had made failed
+/// too: `error` stopped the launch, and `cleanup` is why cleaning up `resource`
+/// did not finish.
+///
+/// Every provider's launch ends here, so the noun and the button come from the
+/// provider (R-0GR9Q). `cleanup` often names that button itself, with what to do
+/// there; the pointer to Hosts is added only when it does not, so that the user
+/// reads it once. "Cleaning up", not "deleting": the machine can be gone while
+/// one of its snapshots is left.
+#[warn(clippy::wildcard_enum_match_arm)]
+pub(crate) fn launch_left_behind(
+    provider: ProviderKind,
+    resource: &str,
+    error: &str,
+    cleanup: &str,
+) -> String {
+    let (what, button) = match provider {
+        ProviderKind::Tensorlake => ("sandbox", "Delete sandbox"),
+        ProviderKind::Podman => ("container", "Delete container"),
+    };
+    let mut message = format!(
+        "Not launched. {error}{}Cleaning up {what} {resource} failed: {cleanup}",
+        sentence_gap(error)
+    );
+    if !cleanup.contains(button) {
+        message.push_str(sentence_gap(cleanup));
+        message.push_str(&format!(
+            "Open Hosts to retry {button}, or to recover its files first."
+        ));
+    }
+    message
 }
 
 /// Why an operation on a stopped environment is refused, with the Resume that

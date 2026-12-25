@@ -355,8 +355,8 @@ async fn replies_decode_leniently() {
 /// and any 5xx, and ends on every other failure. Its time-out note names the
 /// last read's failure, and is empty once a later read has been answered.
 ///
-/// Why: the waits of a build and a preparation for a sandbox to start and for a
-/// snapshot to complete share this one judgment (R-1T7K3). A status wrongly taken as passing would hide a final
+/// Why: the waits for a sandbox to start, for a snapshot to complete, and for a
+/// Suspend or Resume to take effect share this one judgment (R-1T7K3). A status wrongly taken as passing would hide a final
 /// answer for many minutes. An old failure in the note would blame the
 /// connection for a sandbox that Tensorlake simply never started.
 #[test]

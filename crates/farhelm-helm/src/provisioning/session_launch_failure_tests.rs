@@ -687,11 +687,9 @@ async fn an_environment_launch_that_lost_its_answer_is_not_launched() {
     let kept = lose_the_first_answer(true).await;
     let then = kept.strip_prefix(unanswered);
     assert!(
-        then.is_some_and(|then| then.starts_with(". Environment ")
-            && then.contains(" could not be removed: ")
-            && then.ends_with(
-                ". Open Hosts to retry Delete environment or recover its files manually."
-            )
+        then.is_some_and(|then| then.starts_with(". Cleaning up container ")
+            && then.contains(" failed: ")
+            && then.matches("Delete container").count() == 1
             && !then.contains("..")),
         "{kept}"
     );

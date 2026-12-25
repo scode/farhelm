@@ -15,7 +15,9 @@
 //!   forget the row without the proof this returns.
 
 use super::Tensorlake;
-use super::api::{ApiKey, SandboxStatus, SnapshotList, TensorlakeApi, TensorlakeError};
+use super::api::{
+    ApiKey, SandboxStatus, SnapshotList, StatusPolls, TensorlakeApi, TensorlakeError,
+};
 use crate::environment::{
     ConnectedResources, Destroyed, EnvironmentBinding, EnvironmentProvider, EnvironmentStatus,
     ProviderHandle, StatusUnanswered, tensorlake_creation,
@@ -24,6 +26,7 @@ use crate::store::{HostId, HostRow};
 use anyhow::Context as _;
 use farhelm_proto::ErrorKind;
 use farhelm_proto::recipes::RecipeBase;
+use farhelm_proto::text::sentence_gap;
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -140,7 +143,7 @@ fn removal_remedy(sandbox: &str) -> String {
 ///
 /// The texts are for setup, which keeps the sandbox for Resume and appends its
 /// own instruction to run setup again. That includes a rerun on a sandbox that
-/// a failed session launch left behind. A launch says [`Self::during_launch`].
+/// a failed session launch left behind. A launch says [`during_launch`]'s.
 #[derive(Clone, Copy, Debug, thiserror::Error)]
 pub(crate) enum SandboxSuspended {
     #[error("The sandbox is suspended. Resume it first")]
@@ -149,15 +152,39 @@ pub(crate) enum SandboxSuspended {
     Suspending,
 }
 
-impl SandboxSuspended {
-    /// What a session launch says instead. It tries to delete the sandbox
-    /// before the user sees the error, so it must not suggest Resume.
-    fn during_launch(self) -> &'static str {
-        match self {
-            Self::Suspended => "The sandbox was suspended during launch",
-            Self::Suspending => "The sandbox was suspending during launch",
+/// A sandbox that failed to start, for a reason with a next step of its own.
+///
+/// Shown as it is, the text is for setup, which keeps the host, so its next
+/// step can name it. A session launch replaces that step ([`during_launch`]).
+/// Who is running decides, not who owns the sandbox: setup can run again on a
+/// sandbox that a failed launch left behind, and then keeps it.
+#[derive(Debug, thiserror::Error)]
+#[error("{what}{}{next}", sentence_gap(.what))]
+struct StartFailed {
+    what: String,
+    /// No full stop at the end: setup continues the text.
+    next: &'static str,
+}
+
+/// Give a failed start the words for a session launch, which tries to delete
+/// the sandbox and its host before the user sees the error (R-DS5H8). Resume,
+/// "this host" and running setup again would point at nothing. That cleanup
+/// can fail too. The launch then adds which sandbox is left, and that Hosts is
+/// the place to delete it.
+///
+/// Errors that name no next step pass unchanged.
+fn during_launch(error: anyhow::Error) -> anyhow::Error {
+    let what = if let Some(suspended) = error.downcast_ref::<SandboxSuspended>() {
+        match suspended {
+            SandboxSuspended::Suspended => "The sandbox was suspended during launch",
+            SandboxSuspended::Suspending => "The sandbox started suspending during launch",
         }
-    }
+    } else if let Some(failed) = error.downcast_ref::<StartFailed>() {
+        &failed.what
+    } else {
+        return error;
+    };
+    anyhow::anyhow!("{what}{}Launch again", sentence_gap(what))
 }
 
 /// Keep vendor context in the provider so the actor can append it unchanged.
@@ -340,7 +367,9 @@ impl EnvironmentProvider for Tensorlake {
             if let Some(snapshot) = builds.fresh_prepared_snapshot(name).await? {
                 anyhow::ensure!(
                     recipe.sandbox_size()?.disk_gb >= snapshot.disk_gb,
-                    "the prepared snapshot needs at least {} GB disk; choose a larger host",
+                    // Only launches get here, and they choose no host: the
+                    // disk size is the recipe's.
+                    "The prepared snapshot needs at least {} GB disk. Increase the recipe's disk size or rebuild its snapshot",
                     snapshot.disk_gb
                 );
                 return Ok(crate::environment::PreparedArtifact::Tensorlake(
@@ -378,11 +407,8 @@ impl EnvironmentProvider for Tensorlake {
             )
             .await
             // Only session launches create through this trait. Setup calls
-            // `create_recorded` itself and keeps the advice to resume.
-            .map_err(|error| match error.downcast_ref::<SandboxSuspended>() {
-                Some(suspended) => anyhow::anyhow!(suspended.during_launch()),
-                None => error,
-            })?;
+            // `create_recorded` itself and keeps the advice about its host.
+            .map_err(during_launch)?;
         Ok(crate::environment::CreatedEnvironment { created })
     }
 
@@ -516,11 +542,16 @@ impl Tensorlake {
         let lookup = current.sandbox_id.as_deref().unwrap_or(&current.sandbox);
         let (id, created) = match self.api().get_sandbox(&key, lookup).await {
             Ok(info) => {
-                anyhow::ensure!(
-                    current.sandbox_id.is_some() || current.pending_create_at.is_some(),
-                    "a sandbox named {} already exists, but this host has no record of asking for it. Delete this host entry and add a new host. Deleting this entry leaves the existing sandbox untouched",
-                    current.sandbox
-                );
+                if current.sandbox_id.is_none() && current.pending_create_at.is_none() {
+                    return Err(StartFailed {
+                        what: format!(
+                            "A sandbox named {} already exists, but Farhelm has no record of asking for it",
+                            current.sandbox
+                        ),
+                        next: "Delete this host entry and add a new host. Deleting this entry leaves the existing sandbox untouched",
+                    }
+                    .into());
+                }
                 (info.id, false)
             }
             Err(TensorlakeError::NotFound { .. }) if current.sandbox_id.is_none() => {
@@ -536,8 +567,10 @@ impl Tensorlake {
                     .context("the sandbox has no recorded creation size")?;
                 let request = CreateSandbox {
                     name: current.sandbox.clone(),
-                    source: source
-                        .context("the sandbox disappeared before setup; run setup again")?,
+                    source: source.ok_or_else(|| StartFailed {
+                        what: "The sandbox disappeared before setup".into(),
+                        next: "Run setup again",
+                    })?,
                     resources: Resources {
                         cpus: resources.cpus.into(),
                         memory_mb: u64::from(resources.memory_gb) * 1024,
@@ -592,20 +625,57 @@ impl Tensorlake {
                 .await?,
             "the host disappeared before its sandbox ID was recorded"
         );
-        tokio::time::timeout(Duration::from_secs(900), async {
+        // A read that fails in passing does not end the wait: the sandbox is
+        // recorded and may be about to run, and giving up on a launch deletes
+        // it. Kept outside the loop for the time-out message.
+        let mut polls = StatusPolls::default();
+        let started = tokio::time::timeout(Duration::from_secs(900), async {
             loop {
-                let info = self.api().get_sandbox(&key, &id).await?;
-                match info.status {
-                    SandboxStatus::Running => return Ok::<_, anyhow::Error>(()),
-                    SandboxStatus::Terminated => anyhow::bail!("Tensorlake terminated this sandbox: {}. Delete this host and add a new one", info.termination_reason.or(info.error_details).unwrap_or_else(|| "no reason given".into())),
-                    SandboxStatus::Suspended | SandboxStatus::ResumeFailed => return Err(SandboxSuspended::Suspended.into()),
-                    SandboxStatus::Suspending => return Err(SandboxSuspended::Suspending.into()),
-                    SandboxStatus::Pending | SandboxStatus::Snapshotting | SandboxStatus::Unknown => {}
+                if let Some(info) = polls.settle(self.api().get_sandbox(&key, &id).await)? {
+                    match info.status {
+                        SandboxStatus::Running => return Ok::<_, anyhow::Error>(()),
+                        SandboxStatus::Terminated => {
+                            let reason = info
+                                .termination_reason
+                                .or(info.error_details)
+                                .unwrap_or_else(|| "no reason given".into());
+                            return Err(StartFailed {
+                                what: format!("Tensorlake terminated this sandbox: {reason}"),
+                                next: "Delete this host and add a new one",
+                            }
+                            .into());
+                        }
+                        SandboxStatus::Suspended | SandboxStatus::ResumeFailed => {
+                            return Err(SandboxSuspended::Suspended.into());
+                        }
+                        SandboxStatus::Suspending => {
+                            return Err(SandboxSuspended::Suspending.into());
+                        }
+                        SandboxStatus::Pending
+                        | SandboxStatus::Snapshotting
+                        | SandboxStatus::Unknown => {}
+                    }
+                    if let Some(reason) = info.pending_reason {
+                        progress.step(super::shell::shown(&reason)).await;
+                    }
                 }
-                if let Some(reason) = info.pending_reason { progress.step(super::shell::shown(&reason)).await; }
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
-        }).await.map_err(|_| anyhow::anyhow!("Tensorlake did not start the sandbox within 15 minutes; run setup again"))??;
+        })
+        .await;
+        match started {
+            Ok(started) => started?,
+            Err(_) => {
+                return Err(StartFailed {
+                    what: format!(
+                        "Tensorlake did not start the sandbox within 15 minutes{}",
+                        polls.failure_note()
+                    ),
+                    next: "Run setup again",
+                }
+                .into());
+            }
+        }
         drop(guard);
         if self
             .0
@@ -716,7 +786,7 @@ impl Tensorlake {
                         Err(error) => {
                             return Err(error.context(format!(
                                 "Farhelm could not record the id of sandbox {sandbox}, so it did \
-                                 not delete the sandbox; remove the host again"
+                                 not delete the sandbox. {DELETE_SANDBOX_AGAIN}"
                             )));
                         }
                     }
@@ -738,7 +808,17 @@ impl Tensorlake {
             Ok(()) | Err(TensorlakeError::NotFound { .. }) => {}
             Err(error) => return Err(api_failure("terminate", sandbox, error)),
         }
-        wait_until_terminated(api, &key, sandbox, &id).await?;
+        wait_until_terminated(api, &key, sandbox, &id)
+            .await
+            .map_err(|error| match error {
+                TerminationUnconfirmed::Unanswered(error) => {
+                    api_failure("confirm the deletion of", sandbox, error)
+                }
+                // Says which sandbox by itself.
+                timed_out @ TerminationUnconfirmed::TimedOut { .. } => {
+                    host_stays(&timed_out.to_string())
+                }
+            })?;
         let snapshots = bounded(api.list_snapshots(&key))
             .await
             .map_err(|error| api_failure("list the snapshots of", sandbox, error))?;
@@ -751,7 +831,7 @@ impl Tensorlake {
                     format!(
                         "Farhelm terminated sandbox {sandbox} but didn't delete any of its \
                          snapshots because it couldn't check whether a recipe uses one as its base \
-                         ({error}). Once Farhelm can read its recipes, delete the sandbox again to finish"
+                         ({error}). Once Farhelm can read its recipes, use Delete sandbox in Hosts to finish."
                     ),
                 )
             })?;
@@ -759,13 +839,7 @@ impl Tensorlake {
             match bounded(api.delete_snapshot(&key, &snapshot)).await {
                 Ok(()) | Err(TensorlakeError::NotFound { .. }) => {}
                 Err(error) => {
-                    return Err(refusal(
-                        ErrorKind::Unavailable,
-                        format!(
-                            "Farhelm terminated sandbox {sandbox} but could not delete its \
-                             snapshot {snapshot}: {error}. Remove the host again to finish"
-                        ),
-                    ));
+                    return Err(snapshot_left(sandbox, &snapshot, &error));
                 }
             }
         }
@@ -831,21 +905,56 @@ impl Tensorlake {
     }
 }
 
+/// Why [`wait_until_terminated`] ended without an answer that the sandbox is
+/// gone. The two are apart because only the time-out names the sandbox, so a
+/// caller that names it as well needs to know which one it has.
+#[derive(Debug, thiserror::Error)]
+pub(super) enum TerminationUnconfirmed {
+    /// A status check failed.
+    #[error(transparent)]
+    Unanswered(TensorlakeError),
+    /// Every check was answered, and the sandbox was still there.
+    #[error(
+        "Tensorlake has not finished terminating sandbox {sandbox} after {} seconds",
+        TERMINATION_WAIT.as_secs()
+    )]
+    TimedOut { sandbox: String },
+}
+
+/// For the sweeps of a recipe's machines, which treat both as a call that got no answer.
+impl From<TerminationUnconfirmed> for TensorlakeError {
+    fn from(unconfirmed: TerminationUnconfirmed) -> Self {
+        match unconfirmed {
+            TerminationUnconfirmed::Unanswered(error) => error,
+            timed_out @ TerminationUnconfirmed::TimedOut { .. } => {
+                Self::Transport(timed_out.to_string())
+            }
+        }
+    }
+}
+
 /// Poll until Tensorlake reports the sandbox terminated or no longer has it,
 /// within [`TERMINATION_WAIT`].
+///
+/// The error says only what happened, never what to do next: a host's removal
+/// and a leftover's cleanup share this wait, and a leftover has no host whose
+/// removal could be repeated. Each caller adds its own advice.
+///
+/// Unlike the waits for a start, this one ends at the first failed read
+/// (R-1T7K3). Its callers keep their record and can simply be repeated.
 pub(super) async fn wait_until_terminated(
     api: &dyn TensorlakeApi,
     key: &ApiKey,
     sandbox: &str,
     id: &str,
-) -> anyhow::Result<()> {
+) -> Result<(), TerminationUnconfirmed> {
     let polls = async {
         loop {
             match bounded(api.get_sandbox(key, id)).await {
                 Ok(info) if info.status == SandboxStatus::Terminated => return Ok(()),
                 Err(TensorlakeError::NotFound { .. }) => return Ok(()),
                 Ok(_) => {}
-                Err(error) => return Err(api_failure("check on", sandbox, error)),
+                Err(error) => return Err(TerminationUnconfirmed::Unanswered(error)),
             }
             tokio::time::sleep(TERMINATION_POLL).await;
         }
@@ -854,14 +963,9 @@ pub(super) async fn wait_until_terminated(
     tokio::time::timeout(TERMINATION_WAIT, polls)
         .await
         .unwrap_or_else(|_| {
-            Err(refusal(
-                ErrorKind::Unavailable,
-                format!(
-                    "Tensorlake has not finished terminating sandbox {sandbox} after {} \
-                     seconds; remove the host again in a moment",
-                    TERMINATION_WAIT.as_secs()
-                ),
-            ))
+            Err(TerminationUnconfirmed::TimedOut {
+                sandbox: sandbox.to_string(),
+            })
         })
 }
 
@@ -878,14 +982,40 @@ fn refusal(kind: ErrorKind, message: String) -> anyhow::Error {
     anyhow::Error::new(crate::SupervisorError::helm(kind, message))
 }
 
+/// How to go on after a removal that failed. It names Hosts because a session's
+/// Delete shows it too, where there is no **Delete sandbox**.
+const DELETE_SANDBOX_AGAIN: &str = "To try again, use Delete sandbox in Hosts.";
+
 /// A failed call during removal, worded for the person removing the host:
 /// what Farhelm was doing, Tensorlake's own reason, and that the host stays.
 fn api_failure(doing: &str, sandbox: &str, error: TensorlakeError) -> anyhow::Error {
+    host_stays(&format!(
+        "Farhelm could not {doing} sandbox {sandbox}: {error}"
+    ))
+}
+
+/// The sandbox is gone, but one of its snapshots is not, and that one goes on
+/// costing money. The host stays so that its deletion can finish the job.
+fn snapshot_left(sandbox: &str, snapshot: &str, error: &TensorlakeError) -> anyhow::Error {
+    let what = format!(
+        "Farhelm terminated sandbox {sandbox} but could not delete its snapshot {snapshot}: {error}"
+    );
     refusal(
         ErrorKind::Unavailable,
         format!(
-            "Farhelm could not {doing} sandbox {sandbox}: {error}. The host stays in the list \
-             until its sandbox is deleted; remove it again to retry"
+            "{what}{}To finish, use Delete sandbox in Hosts.",
+            sentence_gap(&what)
+        ),
+    )
+}
+
+/// Say that the host stays, and how to try again, after `what` went wrong.
+fn host_stays(what: &str) -> anyhow::Error {
+    refusal(
+        ErrorKind::Unavailable,
+        format!(
+            "{what}{}The host stays in the list until its sandbox is deleted. {DELETE_SANDBOX_AGAIN}",
+            sentence_gap(what)
         ),
     )
 }
