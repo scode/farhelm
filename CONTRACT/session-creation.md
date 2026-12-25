@@ -78,7 +78,8 @@ The spec also calls an agent type a harness, after the vendor program behind it.
 - R-VR614: The prompt draft survives recent-setup selection and tab switches, is not sent for a selection that does not
   support it, and is cleared by a Clone or Replace with prefill.
 - R-C4JRZ: A template prompt holding a character that R-07RYQ spells out (so not the selector inside a real emoji) shows
-  escaped and read-only until cleared; plain newlines and tabs stay editable.
+  escaped and read-only until cleared; a prompt the user has typed or pasted into stays editable, with each such
+  character spelled out. Plain newlines and tabs stay editable in both.
 - R-KY4QV: The initial prompt travels with the create request; under an idempotency key its exact value is part of the
   retry identity.
 - R-Y27QW: A supported agent receives the initial prompt in its start argv, after Farhelm's own arguments, without
@@ -93,8 +94,10 @@ The spec also calls an agent type a harness, after the vendor program behind it.
   source (accepted).
 - R-9811D: Accepted command text reaches Bash unchanged except for placeholders, so tilde, variables, globs, pipes and
   the rest keep their Bash meaning.
-- R-YQCPT: In the launcher's editable command fields, its Custom permission flags and its folder, and in the session
-  name of Clone and Replace with, a spelled-out invisible character such as `<U+200B>` stands for that character.
+- R-YQCPT: In the launcher's editable command fields, its Custom permission flags, its folder and an initial prompt the
+  user has edited, in the session name of Clone and Replace with, and in a template editor text field the user has
+  edited (R-FFS9P; not a custom agent's effort), a spelled-out invisible character such as `<U+200B>` stands for that
+  character.
 - R-14MQV: Each placeholder must be its own unquoted Bash word and a whole word of the literal split; violations are
   refused at save and again at spawn.
 - R-9J7NV: Farhelm inserts each filled placeholder value as a single-quoted word, one word per argument for
@@ -380,10 +383,16 @@ test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::prompt_and_conversation_
 
 enforced_by: review
 
-### R-C4JRZ: Hidden characters in a template prompt
+### R-C4JRZ: Hidden characters in an initial prompt
+
+Only text that was loaded and not yet edited is locked. Another template that replaces an edited prompt loads a new
+value, which is judged afresh. Pasted Windows line endings and lone carriage returns become plain line breaks (R-5W6NH),
+so they never lock the prompt. How an edit reads a spelled-out character back is R-YQCPT.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/launcher/view/shown_text.rs::hidden_selectors_round_trip_and_an_emoji_keeps_its_own,
+test:crates/gui/farhelm-gui/src/components/spelling.rs::hidden_selectors_round_trip_and_an_emoji_keeps_its_own,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::a_message_the_user_pasted_into_stays_editable_and_launches_raw,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::a_templates_message_with_a_hidden_character_is_locked_also_over_an_edited_one,
 review
 
 ### R-KY4QV: The prompt in the create request
@@ -425,8 +434,14 @@ enforced_by: test:crates/farhelm/tests/e2e/command_shell.rs::command_text_keeps_
 
 ### R-YQCPT: Spelled-out invisible characters
 
+This includes a spelling the user typed or pasted as text, and one that stood as text in a loaded value, from the moment
+the user edits that field: a message that mentions `<U+200B>` then goes to the agent, or into the saved template, with
+the character itself. A value nobody edited keeps such text as it is.
+
 enforced_by:
-test:crates/gui/farhelm-gui/src/launcher/view/shown_text.rs::hidden_selectors_round_trip_and_an_emoji_keeps_its_own,
+test:crates/gui/farhelm-gui/src/components/spelling.rs::hidden_selectors_round_trip_and_an_emoji_keeps_its_own,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::a_code_in_an_edited_message_is_read_as_its_character,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_code_stored_as_text_becomes_its_character_only_when_its_field_is_edited,
 test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::clone_shows_its_copied_folder_and_name_escaped_and_editable,
 test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::new_spells_out_the_hidden_characters_of_its_folder,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_spells_out_the_hidden_characters_of_its_name,

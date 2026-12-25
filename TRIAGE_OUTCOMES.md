@@ -929,33 +929,6 @@
   keeps the entry one logical host. No code change.
 - Execution: planned in `plans/queue/rules-sessions-and-launching.md`
 
-## pasted-line-endings-lock-prompt.md
-
-- Outcome: `fix spec+code`
-- Assessment: You paste text copied from a Windows file or some web pages into the launcher's prompt or a template's
-  prompt. The field turns read-only and shows codes in place of the line breaks. All you can do is clear it, losing
-  anything you had typed there too. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The
-  input component inserts pasted text unchanged at a single caret in a multi-line field, carriage returns included
-  (gpui-base 1.1.0, input/base/state.rs:3789 insert_clipboard, the version in Cargo.lock; components/text_input.rs
-  module docs say the same). crates/gui/farhelm-gui/src/launcher/view/shown_text.rs:75-80 exempts only newline and tab,
-  and ~173 locks a prompt holding any other such character; launcher/view.rs sync_fields then makes the field read-only
-  and replaces its text. Zero-width characters (crates/farhelm-proto/src/text.rs:86-119) lock it too, which includes
-  those inside joined emoji. The helm also refuses a carriage return in a prompt
-  (crates/farhelm-proto/src/launcher.rs:543-556). The template editor does the same (templates/editor.rs:~487-501,
-  templates/fields.rs:~349). Only a Clear button is offered. Making a field read-only drops its undo history
-  (components/text_input.rs, set read-only NOTE). Not verified: Which applications put Windows line endings on the
-  clipboard on macOS and Linux. Not run. Bucket: `high`. High fits: it can lose a typed prompt, but only text in an
-  unsent form.
-- Decision: One question settled 21 findings: "Should Farhelm always use what you typed or chose last, and never take it
-  away?" The maintainer chose "Fix them all" on 2026-12-24: Your last choice wins, Launch waits for or includes what you
-  see being filled in, and focus and typed text stay where they are. For this finding that means `fix spec+code`. Rules
-  to change: R-C4JRZ, R-FFS9P.
-- Completion criteria: Turn Windows line endings into plain ones on paste, and keep a field the user is editing editable
-  with hidden characters shown as codes; lock only a loaded value nobody has touched. Smallest shape: only the
-  line-ending conversion. Decide with trailing-template-editor-paste-leaves-hidden-chars-unescaped.md. About 130 lines,
-  tests included. The rule states the behavior.
-- Execution: planned in `plans/queue/direct-composer-keys.md`
-
 ## fractional-scaling-refuses-links-at-edge.md
 
 - Outcome: `fix code`
@@ -1681,25 +1654,6 @@
   over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog
   fragment), execution blocks and brings the item back to the maintainer.
 - Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
-
-## trailing-template-editor-paste-leaves-hidden-chars-unescaped.md
-
-- Outcome: `fix code`
-- Assessment: You paste text with invisible characters into a template field. A warning appears at once, but the field
-  still shows the text as if it were clean, so you cannot see where the hidden characters are until you save or reopen
-  the template. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. templates/editor.rs:487
-  typed stores the text and redraws but does not call sync_inputs (713), which switches a field to its escaped,
-  read-only form. Saving calls it only after the save was sent. The warning hint does appear at once, so this is not
-  silent. Not verified: Whether the escaped form should also lock a field over ordinary joined emoji; that is a wording
-  question for the maintainer. Bucket: `other`. `other` fits because the warning shows at once. It would be `highest`
-  only if such text could be saved with no warning.
-- Decision: One question settled 13 findings: "Should a question or approval always show everything you are agreeing
-  to?" The maintainer chose "Fix all" on 2026-12-24: Every question and card shows the whole action and what it leads
-  to, or says what it can't show. Where Farhelm no longer knows what was reported, it withdraws the request and says so.
-  For this finding that means `fix code`.
-- Completion criteria: Switch the field to its escaped form as soon as hidden characters arrive. The other shape does so
-  only for pastes, or when leaving the field. About 40 lines, tests included.
-- Execution: planned in `plans/queue/direct-composer-keys.md`
 
 ## trailing-r-1p2zg-contradicts-ended-direct-error-delete.md
 

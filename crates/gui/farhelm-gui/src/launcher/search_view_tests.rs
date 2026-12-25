@@ -1083,7 +1083,7 @@ fn launcher_with_templates_on<'a>(
 
 /// [`launcher_with_templates_on`] with the templates collection `templates` in place of the shared set, for a test that
 /// needs templates of its own.
-fn launcher_with_these_templates(
+pub(super) fn launcher_with_these_templates(
     cx: &mut TestAppContext,
     templates: farhelm_proto::ui_channel::CollectionState,
     draft: LaunchDraft,

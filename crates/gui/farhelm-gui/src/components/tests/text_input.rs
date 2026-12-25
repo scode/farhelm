@@ -312,6 +312,13 @@ const UNDO: &str = if cfg!(target_os = "macos") {
     "ctrl-z"
 };
 
+/// Redo, as the platform's shortcut does in a text field.
+const REDO: &str = if cfg!(target_os = "macos") {
+    "cmd-shift-z"
+} else {
+    "ctrl-y"
+};
+
 /// Paste, as the platform's shortcut does in a text field.
 const PASTE: &str = if cfg!(target_os = "macos") {
     "cmd-v"
@@ -899,6 +906,176 @@ fn a_late_clipboard_reply_is_dropped_after_an_edit_a_cursor_move_or_leaving_the_
         assert_eq!(take(cx, first).0, expected, "{step}: the first field");
         assert_eq!(take(cx, second).0, "", "{step}: the second field");
     }
+}
+
+/// Why this matters: text copied on Windows, or from many web pages, ends its lines with `\r\n`. Kit keeps the `\r`,
+/// which counts as a hidden character, so a pasted first message would show codes for characters the user never saw
+/// (R-5W6NH). The paste has to stay one step for Undo, as any other is.
+///
+/// Specified, for a growing box holding "ab" with the caret between the two: pasting a text with Windows line endings
+/// or with a lone carriage return inserts it with plain line breaks, reported as one `Changed`, with the caret behind
+/// it; one Undo takes the paste back. A paste into a box set read-only, before a frame showed that, changes nothing.
+#[gpui::test]
+fn a_growing_box_takes_pasted_carriage_returns_as_line_breaks(cx: &mut TestAppContext) {
+    let (cx, fields) = open_fields(cx, &[("box", growing_box)]);
+    let field = &fields[0];
+    for (copied, pasted) in [
+        ("one\r\ntwo\r\n", "aone\ntwo\nb"),
+        ("one\rtwo", "aone\ntwob"),
+    ] {
+        set_field_text(cx, field, "ab");
+        focus_field(cx, "box", field);
+        keys(cx, "end left");
+        take(cx, field);
+        set_clipboard(cx, copied);
+        keys(cx, PASTE);
+        assert_eq!(
+            take(cx, field),
+            (pasted.into(), vec![TextInputEvent::Changed]),
+            "{copied:?}"
+        );
+        keys(cx, UNDO);
+        assert_eq!(take(cx, field).0, "ab", "{copied:?}: undone at once");
+        keys(cx, PASTE);
+        keys(cx, "z");
+        assert_eq!(
+            take(cx, field).0,
+            pasted.replace('b', "zb"),
+            "{copied:?}: the caret is behind the paste"
+        );
+    }
+
+    set_field_text(cx, field, "ab");
+    cx.update(|window, cx| {
+        field.read(cx).state.clone().set_read_only(true, cx);
+        window.dispatch_action(Box::new(gpui_component::input::Paste), cx);
+    });
+    redraw(cx);
+    assert_eq!(take(cx, field).0, "ab", "read-only");
+}
+
+/// Why this matters: on Wayland, text that another program copied reaches the box without passing the hook that
+/// converts a paste, so its carriage returns are converted in the box itself. That must not touch a stored value that
+/// already holds one, such as a post-clone command, which is kept as stored (R-GG4C8, R-5W6NH).
+///
+/// Specified, with another program holding "x\r\ny": pasted into "ab" between the two letters, the box holds
+/// "ax\nyb", reported as one `Changed`, and the next letter typed lands behind the "y". Pasted at the end of a box
+/// that was set to "c\rd", both carriage returns stay.
+#[gpui::test]
+fn carriage_returns_from_another_programs_clipboard_become_line_breaks_too(
+    cx: &mut TestAppContext,
+) {
+    let (cx, fields) = open_fields(cx, &[("box", growing_box)]);
+    let field = &fields[0];
+    let paste_foreign = |cx: &mut VisualTestContext| {
+        set_foreign_clipboard(cx, "x\r\ny");
+        keys(cx, PASTE);
+        assert_eq!(
+            clipboard_arrives(cx),
+            1,
+            "the premise: the paste waited for the other program"
+        );
+    };
+
+    set_field_text(cx, field, "ab");
+    focus_field(cx, "box", field);
+    keys(cx, "end left");
+    take(cx, field);
+    paste_foreign(cx);
+    assert_eq!(
+        take(cx, field),
+        ("ax\nyb".into(), vec![TextInputEvent::Changed])
+    );
+    keys(cx, "z");
+    assert_eq!(take(cx, field).0, "ax\nyzb", "the caret stayed behind");
+
+    set_field_text(cx, field, "c\rd");
+    keys(cx, "end");
+    paste_foreign(cx);
+    assert_eq!(
+        take(cx, field).0,
+        "c\rdx\r\ny",
+        "a box that already held one is left as it is"
+    );
+}
+
+/// Why this matters: Undo after deleting the part of a stored post-clone command that holds a carriage return is a
+/// change that brings one into a text without any, just like another program's paste. Converting it would save a command
+/// the user had restored as something else (R-GG4C8), and would throw away the rest of the undo history.
+///
+/// Specified, for a box set to "c\r\nd": select all, type "x", and Undo brings back "c\r\nd"; Redo and Undo again end on
+/// the same text. In the same box set to "a\r\nbc", one Undo after Backspaces that took "bc" and the line ending out one
+/// at a time brings back "a\r\nbc".
+#[gpui::test]
+fn undo_brings_a_stored_carriage_return_back(cx: &mut TestAppContext) {
+    let (cx, fields) = open_fields(cx, &[("box", growing_box)]);
+    let field = &fields[0];
+    set_field_text(cx, field, "c\r\nd");
+    focus_field(cx, "box", field);
+    crate::test_support::select_all_text(cx);
+    keys(cx, "x");
+    assert_eq!(take(cx, field).0, "x", "the premise: the edit took it out");
+    keys(cx, UNDO);
+    assert_eq!(take(cx, field).0, "c\r\nd", "undone");
+    keys(cx, REDO);
+    assert_eq!(take(cx, field).0, "x", "redone: the history is still there");
+    keys(cx, UNDO);
+    assert_eq!(take(cx, field).0, "c\r\nd", "undone again");
+
+    set_field_text(cx, field, "a\r\nbc");
+    // Selecting everything and pressing Right puts the caret at the end on both platforms.
+    crate::test_support::select_all_text(cx);
+    keys(cx, "right backspace backspace backspace");
+    assert_eq!(
+        take(cx, field).0,
+        "a",
+        "the premise: the Backspaces took the line ending out"
+    );
+    keys(cx, UNDO);
+    assert_eq!(
+        take(cx, field).0,
+        "a\r\nbc",
+        "a run of Backspaces is one step"
+    );
+}
+
+/// Why this matters: with several cursors, a paste of as many lines puts one at each, which only Kit's own paste can
+/// do. The box recognizes that case by the same count as Kit, which Kit keeps private, so an update could make the two
+/// disagree: the text would then go in whole at every cursor, or keep its carriage return.
+///
+/// Specified, for a growing box holding "ab" with a cursor at each end: pasting "x\r\ny" leaves "xaby".
+#[gpui::test]
+fn a_paste_with_a_line_for_each_cursor_puts_one_at_each(cx: &mut TestAppContext) {
+    let (cx, fields) = open_fields(cx, &[("box", growing_box)]);
+    let field = &fields[0];
+    set_field_text(cx, field, "ab");
+    focus_field(cx, "box", field);
+    keys(cx, "end");
+    cx.update(|_, cx| field.read(cx).state.clone().add_cursor_for_test(0, cx));
+    set_clipboard(cx, "x\r\ny");
+    keys(cx, PASTE);
+    assert_eq!(take(cx, field).0, "xaby");
+}
+
+/// Why this matters: the supervisor judges a typed session title as it was given (R-EGXWB), so the Rename field must
+/// not repair a paste that a form's growing box does repair (R-5W6NH).
+///
+/// Specified: "fix\r\nbug", from this app's clipboard and from another program's, stays exactly that in the field from
+/// `new_keeping_line_breaks`.
+#[gpui::test]
+fn the_field_that_keeps_line_breaks_keeps_carriage_returns(cx: &mut TestAppContext) {
+    let (cx, fields) = open_fields(cx, &[("kept", TextInputState::new_keeping_line_breaks)]);
+    let field = &fields[0];
+    focus_field(cx, "kept", field);
+    set_clipboard(cx, "fix\r\nbug");
+    keys(cx, PASTE);
+    assert_eq!(take(cx, field).0, "fix\r\nbug");
+
+    set_field_text(cx, field, "");
+    set_foreign_clipboard(cx, "fix\r\nbug");
+    keys(cx, PASTE);
+    assert_eq!(clipboard_arrives(cx), 1, "the premise: the paste waited");
+    assert_eq!(take(cx, field).0, "fix\r\nbug");
 }
 
 // ---- The Edit menu -------------------------------------------------------------------------------------------------

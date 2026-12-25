@@ -757,7 +757,8 @@ pub(crate) struct Launcher {
     /// The model and effort of a registered integration are literal flags with no model catalog.
     custom_model: TextInputState,
     custom_effort: TextInputState,
-    /// Restart with's stored command fields, used to keep their unsafe spellings read-only until Clear.
+    /// Restart with's stored command fields and the prompt as last edited, which decide whether those fields' unsafe
+    /// spellings are read-only.
     opened: shown_text::Opened,
     /// The model field's list and what the user is doing in it.
     model_field: model_field::ModelField,
@@ -1015,6 +1016,7 @@ impl Launcher {
                         // A typed or pasted invisible character can change how the field shows its value
                         // (`shown_text`), so it is put in step at once rather than at the next resync.
                         if which.shown_through_text_rules(&launcher.draft, &launcher.opened) {
+                            which.respell(&input, &launcher.draft, &launcher.opened, window, cx);
                             launcher.sync_fields(window, cx);
                         }
                     }
@@ -1170,7 +1172,10 @@ impl Launcher {
             Input::Name => self.draft.edit_name(text),
             Input::Conversation => self.draft.edit_conversation(text),
             Input::Wrapper => self.draft.edit_wrapper(text),
-            Input::Prompt => self.draft.edit_prompt(text),
+            Input::Prompt => {
+                self.opened.prompt = Some(text.clone());
+                self.draft.edit_prompt(text);
+            }
             Input::Flags => self.draft.edit_permission_flags(text),
             Input::Command => self.draft.edit_command(text),
             Input::Resume => self.draft.edit_command_resume(text),
@@ -1417,7 +1422,8 @@ impl Launcher {
     /// Put the text fields the draft can change on its own back in step with it (after Reset choices, or a template
     /// batch, which can set the name, the command and its resume command too). A field already showing the draft's
     /// value is left alone, so its caret and selection stay where they were. Edits also resync fields whose spelling
-    /// can change, for example when a paste introduces an invisible character or completes its spelling.
+    /// can change, for example when a paste locks the wrapper prefix. The edited field itself was respelled first, with
+    /// its caret kept (`shown_text`'s `respell`), so it is already in step here.
     ///
     /// Model text that is not applied yet is the user's, not the draft's, so it stays unless the draft's agent type no
     /// longer has that field.

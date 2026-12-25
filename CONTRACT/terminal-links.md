@@ -33,7 +33,9 @@ open-url-and-tunnels part.
 - R-4YZ96: Farhelm stays responsive during clipboard operations other than a paste the user starts on macOS.
 - R-5W6NH: On Wayland, keys typed during a paste fetch—Enter to submit included—may arrive before the pasted text, and a
   text-field paste is dropped if the field is edited, its cursor moved, submitted into read-only or closed state, or
-  left first; of two text-field pastes still on their way only one lands, and it may be the earlier (accepted).
+  left first; of two text-field pastes still on their way only one lands, and it may be the earlier (accepted). A form's
+  growing text box takes pasted Windows line endings as plain line breaks, except in a form that an agent asks the user
+  to fill in (detail).
 
 **The drag-copy notice**
 
@@ -187,9 +189,19 @@ as it stood then: the text input library's own paste, which every text field use
 whichever read answers first. This keeps the window responsive while a slow Wayland clipboard owner answers (R-4YZ96).
 
 A one-line text field leaves out the line end a value was copied with. Accepted gap: on Wayland, text copied in another
-program still arrives with a space in its place, which can make a pasted password or address wrong.
+program still arrives with a space in its place, which can make a pasted password or address wrong. A form's text box
+that grows with its text (a first message, a template's prompt, those in Settings and the feedback form) takes pasted
+Windows line endings, and lone carriage returns, as plain line breaks. Those in a value the box was loaded with stay
+(R-GG4C8), and on Wayland, text copied in another program keeps its own in a box that already holds one. Fields whose
+check must see a line break keep them (Rename, R-EGXWB; a recipe's label, R-CC888), and so do a directly integrated
+agent's message box and the text box of a form the agent asks the user to fill in (R-YC4WY).
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::a_growing_box_takes_pasted_carriage_returns_as_line_breaks,
+test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::carriage_returns_from_another_programs_clipboard_become_line_breaks_too,
+test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::undo_brings_a_stored_carriage_return_back,
+test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::the_field_that_keeps_line_breaks_keeps_carriage_returns,
+review
 
 ### R-5QGED: The drag-copy notice
 

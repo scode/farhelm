@@ -44,6 +44,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   writes down what Clone's fields, the command line and the Custom permission flags already did, and covers New's folder
   and Replace with's session name, which R-YQCPT gained that day. Source: planning question `new-folder-after-edit` of
   `folders-stay-with-their-machine`.
+- 2026-12-24 (R-3K9DF): the second exception also covers the template editor's edited fields, following the maintainer's
+  answer to planning question `typed-code-in-message` of `direct-composer-keys`: a code that stands as text becomes its
+  character once the field is edited, as in the launcher's other fields.
 
 ## How the port compared with the old app
 
