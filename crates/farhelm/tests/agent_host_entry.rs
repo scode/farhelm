@@ -12,8 +12,10 @@
 //! (R-B7SE2).
 //!
 //! Mirrors `terminal_host_entry.rs`, whose helpers it repeats rather than
-//! shares: that file keeps its own copies until it is next changed (see
-//! `terminal_host_support`).
+//! shares: that file keeps its own copies until it is next changed. Only the
+//! bounded poll comes from `terminal_host_support`.
+
+mod terminal_host_support;
 
 use agent_host::protocol::{ClientMessage, Spawn, encode_client, encode_spawn};
 use std::io::{Read as _, Write as _};
@@ -23,6 +25,7 @@ use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+use terminal_host_support::eventually;
 
 /// The pid of the process listening on the other end of `stream`: a
 /// connection's peer credentials are the listener's.
@@ -290,12 +293,14 @@ fn an_agent_host_starts_while_its_version_is_held_exclusively() {
 /// Why: every test's state directory is cleaned up by this sweep, which
 /// must end the hosts in it before the directory goes (R-B7SE2); an agent
 /// host it missed would run on with its socket deleted, out of every later
-/// sweep's reach. The sweep stops it with the terminal host's codec, so
-/// this also pins the shared envelope against the real binary. Spec: with
+/// sweep's reach. The sweep sends fixed bytes, the frames both hosts share,
+/// so this also pins them against the real binary. Spec: with
 /// an agent host from `farhelm internal agent-host` at
 /// `<dir>/agents/<name>` running `cat`, `stop_hosts_within` on `<dir>`
-/// reports every host confirmed ended; when it returns the host process is
-/// gone and so is its socket file.
+/// reports every host confirmed ended, and its socket file is gone when it
+/// returns. The host process ends within a bounded time after that: the sweep
+/// waits for its connection to end and for the socket file to go, not for the
+/// exit itself.
 #[test]
 fn the_test_state_sweep_ends_agent_hosts() {
     let dir = tempfile::tempdir().unwrap();
@@ -312,10 +317,12 @@ fn the_test_state_sweep_ends_agent_hosts() {
         farhelm_teststate::hosts::HOST_SOCKET_WALK_DEPTH,
         Instant::now() + Duration::from_secs(30),
     );
-    let gone = !exists(host.pid);
     assert!(confirmed, "the sweep did not confirm the agent host ended");
-    assert!(gone, "the agent host outlived the sweep");
     assert!(!host.socket.exists(), "the agent host's socket was left");
+    assert!(
+        eventually(|| !exists(host.pid)),
+        "the agent host outlived the sweep"
+    );
 }
 
 /// `farhelm internal agent-host --socket=<path>`, the joined form clap

@@ -73236,3 +73236,62 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `qwqztmww`, bookmark
   `plan/tools-release-checks/09-overview-drawing`,
   [#6414](https://github.com/scode/farhelm/pull/6414/changes).
+
+## mac-test-sweep-misses-private-tmp-hosts.md
+
+- Outcome: `fix code`
+- Assessment: This affects only people running Farhelm's tests on a Mac. The cleanup after a crashed test compares two
+  spellings of the same temporary folder, decides that a leftover process is gone, and deletes its files while it keeps
+  running. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. confirm_gone and
+  serving_process in crates/farhelm-teststate/src/hosts.rs (~253-268, ~347) compare the socket path literally. The
+  supervisor resolves its state folder first (crates/farhelm-supervisor/src/service/core.rs:6804), so on a Mac its
+  processes carry /private/tmp where the harness has /tmp. The product's own rules (R-HQRVS, R-BXHPM) compare only the
+  filename for this reason. R-B7SE2 allows cleanup only when no process still serves the socket. Not verified: Mac
+  behavior was not run. Bucket: `other`. `other` is right: test tooling only.
+- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
+  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
+  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
+  that means `fix code`.
+- Completion criteria: Compare the resolved path as well, or compare the socket's unique filename as the product does.
+  Add a test with a symlinked folder. About 25 lines, tests included.
+- Execution: Fixed as decided. Change `rrtuspxmnmzu`, bookmark `plan/tests-restart-and-launch/01-test-cleanup-tools`,
+  [#6450](https://github.com/scode/farhelm/pull/6450/changes).
+
+## two-stream-flood-test-writes-too-little.md
+
+- Outcome: `fix code`
+- Assessment: Farhelm's test tooling must read both output streams of a program so it cannot get stuck. The test for
+  this writes so little that it would pass even if one stream were never read in time. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. bounds_stdout_and_stderr_floods in
+  crates/farhelm-teststate/src/process.rs writes 20000 bytes to each stream. A Linux pipe holds 65536 bytes, so the
+  child never blocks and the fairness documented on drain_once is not exercised. Bucket: `other`. `other` is right: test
+  tooling only.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Write well over 64 KiB to each stream. About 5 lines, tests included.
+- Execution: Fixed as decided. Change `rrtuspxmnmzu`, bookmark `plan/tests-restart-and-launch/01-test-cleanup-tools`,
+  [#6450](https://github.com/scode/farhelm/pull/6450/changes).
+
+## agent-host-sweep-test-races-process-exit.md
+
+- Outcome: `fix code`
+- Assessment: Farhelm users are not affected. A test of the cleanup that ends leftover agent processes checks that the
+  process is gone a moment too early, so on a busy machine a maintainer could see a failure although nothing is wrong.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/farhelm/tests/agent_host_entry.rs:304-319 asserts !exists(pid) right after stop_hosts_within. stop_host
+  (crates/farhelm-teststate/src/hosts.rs:184-211) returns Ended once the socket file is gone and never looks at the
+  process. Host::run (crates/agent-host/src/host.rs:344-352) removes the socket and only then returns, so the process
+  still has to exit. exists() (68-79) treats a zombie as gone and spends a few milliseconds in `ps`, which makes a
+  failure unlikely. The test's doc claims the process is gone on return, which R-B7SE2 doesn't promise. Not in FLAKES.md
+  or known-flakes.txt. Not verified: No failure was observed; whether load ever widens the window enough is unknown.
+  Bucket: `other`. other is right: maintainer time only.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Poll for the process's end for a bounded time, as the agent host's own lifecycle tests do, and
+  correct the test's description. About 15 lines, tests included.
+- Execution: Fixed as decided. Change `rrtuspxmnmzu`, bookmark `plan/tests-restart-and-launch/01-test-cleanup-tools`,
+  [#6450](https://github.com/scode/farhelm/pull/6450/changes).

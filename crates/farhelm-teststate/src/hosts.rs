@@ -39,7 +39,10 @@
 //! serves it by its command line (`... --socket <that path>`, both hosts'
 //! own; R-B3W16 in the agent host's contract): a stopped or wedged host whose
 //! backlog filled refuses for as long as it likes, and one whose socket file
-//! went missing cannot be reached at all.
+//! went missing cannot be reached at all. The command line may spell the
+//! path with its directory's symlinks resolved, because a supervisor resolves
+//! its state directory before it starts hosts (on macOS `/tmp` itself is a
+//! symlink).
 //!
 //! Anything short of that keeps the directory: a scan that could not read
 //! part of the tree, a host that did not answer, a socket that stayed.
@@ -272,7 +275,13 @@ fn confirm_gone(socket: &Path, stale: bool) -> Connected {
 }
 
 /// A live process of this user whose command line ends with
-/// `--socket <socket>`, as a host's does, if there is one.
+/// `--socket <socket>`, as a host's does, if there is one. The path may be
+/// spelled either way [`socket_spellings`] gives.
+///
+/// The whole path is compared and not the file name alone, by which the
+/// product finds its own hosts (R-HQRVS): the product's names are random,
+/// while tests give their sockets fixed ones such as `h`, so another test's
+/// host would match by name.
 ///
 /// Linux reads `/proc/<pid>/cmdline` of this user's processes (a zombie's
 /// is empty, so it never matches). macOS has no `/proc`, so it reads `ps`,
@@ -281,6 +290,7 @@ fn confirm_gone(socket: &Path, stale: bool) -> Connected {
 /// ever keeps a directory. Any failure to look is an error: the caller then
 /// keeps the directory.
 fn serving_process(socket: &Path) -> Result<Option<u32>, String> {
+    let spellings = socket_spellings(socket)?;
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::ffi::OsStrExt as _;
@@ -288,7 +298,6 @@ fn serving_process(socket: &Path) -> Result<Option<u32>, String> {
         // SAFETY: geteuid has no preconditions.
         let me = unsafe { libc::geteuid() };
         let entries = fs::read_dir("/proc").map_err(|error| format!("listing /proc: {error}"))?;
-        let wanted = socket.as_os_str().as_bytes();
         for entry in entries.flatten() {
             let Some(pid) = entry
                 .file_name()
@@ -310,7 +319,9 @@ fn serving_process(socket: &Path) -> Result<Option<u32>, String> {
                 .collect();
             if let [.., flag, path] = args.as_slice()
                 && *flag == b"--socket"
-                && *path == wanted
+                && spellings
+                    .iter()
+                    .any(|wanted| *path == wanted.as_os_str().as_bytes())
             {
                 return Ok(Some(pid));
             }
@@ -343,7 +354,10 @@ fn serving_process(socket: &Path) -> Result<Option<u32>, String> {
         {
             return Err("ps did not provide a complete process list".into());
         }
-        let suffix = format!(" --socket {}", socket.display());
+        let suffixes: Vec<String> = spellings
+            .iter()
+            .map(|wanted| format!(" --socket {}", wanted.display()))
+            .collect();
         for line in String::from_utf8_lossy(&outcome.stdout.prefix).lines() {
             let mut fields = line.split_whitespace();
             let (Some(pid), Some(uid)) = (fields.next(), fields.next()) else {
@@ -353,7 +367,7 @@ fn serving_process(socket: &Path) -> Result<Option<u32>, String> {
             // A zombie's command is shown as `<defunct>`, so it never
             // matches.
             if uid == me
-                && command.ends_with(&suffix)
+                && suffixes.iter().any(|suffix| command.ends_with(suffix))
                 && let Ok(pid) = pid.parse()
             {
                 return Ok(Some(pid));
@@ -361,6 +375,30 @@ fn serving_process(socket: &Path) -> Result<Option<u32>, String> {
         }
         Ok(None)
     }
+}
+
+/// The paths by which a host's command line may name `socket`: as given, and
+/// with its directory's symlinks resolved, when that differs.
+///
+/// Only the directory is resolved, since the socket file itself may already be
+/// missing. A directory that does not exist leaves the given spelling alone.
+/// Any other failure is an error, because a host could then be running under a
+/// spelling nobody looked for.
+fn socket_spellings(socket: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut spellings = vec![socket.to_path_buf()];
+    if let (Some(dir), Some(name)) = (socket.parent(), socket.file_name()) {
+        match fs::canonicalize(dir) {
+            Ok(resolved) => {
+                let resolved = resolved.join(name);
+                if resolved != socket {
+                    spellings.push(resolved);
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("resolving {}: {error}", dir.display())),
+        }
+    }
+    Ok(spellings)
 }
 
 /// Send `Hello` (with take-over) and `Shutdown`, then read and discard until
@@ -652,6 +690,71 @@ mod tests {
         assert!(started.elapsed() >= STALE_REFUSAL_WINDOW);
         assert!(!socket.exists());
         assert_eq!(stop_host(&socket, deadline), HostStop::Gone);
+    }
+
+    /// A stale-looking socket stays while a process serves it under the
+    /// resolved spelling of a symlinked directory.
+    ///
+    /// Why: a supervisor resolves its state directory before it starts hosts,
+    /// so on macOS, where `/tmp` is a symlink, a host's command line never
+    /// carries the spelling the sweep walks by. Comparing only that one judged
+    /// a living host gone, and the sweep deleted the directory under it. Spec:
+    /// with a process whose command line ends in `--socket <real>/<name>`, and
+    /// a stale socket file there, `confirm_gone` on `<link>/<name>`, where
+    /// `link` points to `real`, is `Unconfirmed` and leaves the file.
+    #[test]
+    fn a_process_serving_through_the_resolved_directory_keeps_the_socket() {
+        /// Killed and reaped however the test ends.
+        struct StandIn(std::process::Child);
+        impl Drop for StandIn {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        // Resolved, as a supervisor's hosts carry it: on macOS the temporary
+        // directory itself lies behind a symlink.
+        let real = fs::canonicalize(dir.path()).unwrap().join("real");
+        fs::create_dir(&real).unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let served = real.join("h");
+        // `read` is a shell builtin, so the shell keeps this command line, and
+        // it ends by itself if the test process dies and its stdin closes.
+        let stand_in = StandIn(
+            std::process::Command::new("/bin/sh")
+                .args(["-c", "read _", "host", "--socket"])
+                .arg(&served)
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let found = Ok(Some(stand_in.0.id()));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let seen = serving_process(&served);
+            if seen == found {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "premise: the stand-in never served the socket by its command line: {seen:?}"
+            );
+            // sleep-ok: polling interval for the stand-in's exec.
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        drop(UnixListener::bind(&served).unwrap());
+
+        // Checked by itself, because a search that fails is `Unconfirmed` too.
+        assert_eq!(serving_process(&link.join("h")), found);
+        let judged = confirm_gone(&link.join("h"), true);
+        assert!(
+            matches!(judged, Connected::Unconfirmed(_)),
+            "a served socket was judged gone"
+        );
+        assert!(served.exists(), "a served socket was removed");
     }
 
     /// Refusals for less than the stale window are not evidence: the socket

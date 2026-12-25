@@ -186,16 +186,20 @@ socket file to go. Its request is version 1's lifecycle frames as fixed bytes, n
 protocol version can change what it sends. It keeps the directory for a later sweep when it cannot confirm a host ended
 or could not read the whole tree. A socket that only refuses connections counts as left by a killed host after three
 seconds of refusals, never sooner, and then only when no process of the same user still serves that socket by its
-command line. The e2e fixtures and the supervisor's own unit tests keep their state in such directories.
+command line. The command line may name the socket's directory as the sweep found it or with its symlinks resolved: a
+supervisor resolves its state directory before it starts hosts, and `/tmp` is a symlink on macOS. The e2e fixtures and
+the supervisor's own unit tests keep their state in such directories.
 
 Why: The three-second wait exists because on macOS a live host with a full backlog refuses connections too.
 
-Coverage: the tests pin ending a host, the refusal window, keeping the socket on brief refusals, finding sockets in both
-directories, and the sweep ending a real agent host; which suites use owned run directories is review.
+Coverage: the tests pin ending a host, the refusal window, keeping the socket on brief refusals and while a process
+serves it under its resolved directory, finding sockets in both directories, and the sweep ending a real agent host;
+which suites use owned run directories is review.
 
 enforced_by: test:crates/farhelm-teststate/src/hosts.rs::a_host_that_shuts_down_is_ended,
 test:crates/farhelm-teststate/src/hosts.rs::a_stale_socket_is_gone_and_removed_after_the_window,
 test:crates/farhelm-teststate/src/hosts.rs::brief_refusals_keep_the_socket,
+test:crates/farhelm-teststate/src/hosts.rs::a_process_serving_through_the_resolved_directory_keeps_the_socket,
 test:crates/farhelm-teststate/src/hosts.rs::the_walk_finds_sockets_in_hosts_directories_within_its_depth,
 test:crates/farhelm-teststate/src/hosts.rs::the_shutdown_request_is_the_hosts_lifecycle_frames,
 test:crates/farhelm/tests/agent_host_entry.rs::the_test_state_sweep_ends_agent_hosts, review
