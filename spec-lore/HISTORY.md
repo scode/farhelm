@@ -2923,6 +2923,14 @@ retired: R-0TFT7
   rule and the error now say that it can't, and point to a command launch, which is not asked first. Giving the check
   the terminal was not taken: it needs careful terminal handling, and the user would be asked twice. Source: triage
   outcome `codex-wrapper-prompt-blocks-launch.md`, plan `agents-start-behind-wrappers`.
+- 2026-12-24 (R-QTED7): asked whether Farhelm should always use what the user typed last and never take it away, the
+  maintainer chose "Fix them all". For the options that Farhelm passes itself, that follows the decision of the same day
+  for Claude's `--settings`, "Refuse that flag with an explanation": Codex's `--no-daemon` and
+  `--dangerously-bypass-hook-trust` and OMP's `--append-system-prompt` are now refused too. The rule called every option
+  Farhelm passes reserved but listed only some; it now says that the list is complete. Joining the user's text and
+  Farhelm's into one `--append-system-prompt` was the alternative not taken. Source: triage outcomes
+  `omp-custom-system-prompt-overridden.md` and `codex-custom-flags-repeat-farhelm-flags.md`, plan
+  `agents-start-behind-wrappers`.
 
 ## Agent CLI
 
