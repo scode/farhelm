@@ -3479,3 +3479,11 @@ consequences.
 - [`reset-choices-rule-omits-restart-with.md`](reset-choices-rule-omits-restart-with.md) — R-QGM1Z
   (`CONTRACT/launch-agent-options.md:104`) says that Reset choices returns to remembered values, but in Restart with it
   restores the session's own settings (`launcher/draft.rs:1001`), as its help says.
+
+- [`results-and-refusals-never-announced.md`](results-and-refusals-never-announced.md) — Settings results
+  (`settings/choices.rs:669`), feedback, template saves, the Started pill and other lines have a role but no live
+  setting, so no screen reader announces them (needs a small decision).
+
+- [`settings-help-text-silent.md`](settings-help-text-silent.md) — The plain help helpers of Settings
+  (`settings/choices.rs:706`), Host settings (`hosts/settings.rs:2235`) and Add host give their text no role, so a
+  screen reader can't find it (R-R6TZG for lines that state a consequence).
