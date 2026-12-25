@@ -296,9 +296,13 @@ control. A held repeat with nothing selected is taken and begins nothing (R-22S0
 `focus::key_held`, so a Cut from the Edit menu is also taken without effect when a held key was let go and nothing was
 pressed or clicked since (R-7H6BW).
 
-enforced_by: review,
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::by_the_mac_rule_cut_with_nothing_selected_runs_the_handler_and_with_a_selection_cuts,
+test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::by_the_linux_rule_only_the_chord_runs_the_handler_and_only_with_nothing_selected,
+test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::a_block_whose_first_line_is_empty_keeps_the_prefix_from_running,
 test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::by_the_mac_rule_a_held_cut_never_runs_the_handler,
-test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::by_the_linux_rule_a_held_chord_runs_the_handler_once
+test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::by_the_linux_rule_a_held_chord_runs_the_handler_once,
+review
 
 ### R-RQRZR: While armed, every key-down goes to the sequence first
 

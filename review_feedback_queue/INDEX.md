@@ -2239,17 +2239,9 @@ consequences.
   focus on an empty-space click, that click leaves the focused control's help card up, though a press should put it away
   (`layers/tooltip.rs:622`; `R-MJM9P`, `R-QA2VK`).
 
-- [`block-selection-with-empty-top-row-ignored.md`](block-selection-with-empty-top-row-ignored.md) — A block selection
-  whose top row is empty counts as no selection, so Cmd+X in the launcher's prompt starts a template sequence and Ctrl+C
-  in an agent's editor clears the draft (`components/text_input.rs:557`; `R-NJ651`).
-
 - [`recipe-tunnel-access-warning-silent.md`](recipe-tunnel-access-warning-silent.md) — The recipe editor's sentence that
   anything inside the sandbox, agents included, can use its tunnels is bare text for screen readers; Host settings
   exposes the same warning (`settings/recipes/editor.rs:1300`; `R-R6TZG`).
-
-- [`ctrl-insert-interrupts-direct-agent.md`](ctrl-insert-interrupts-direct-agent.md) — On Linux, Ctrl+Insert (the other
-  Copy key) with nothing selected acts like Ctrl+C in a direct agent's editor: it clears the draft or interrupts the
-  turn (`components/text_input.rs:1378`; `R-DBDAA`).
 
 - [`permission-warning-ending-moves-focus.md`](permission-warning-ending-moves-focus.md) — When the launcher's red
   permission warning appears or goes, the focused permission choice loses focus, and a template shortcut then sends

@@ -233,7 +233,9 @@ test:tests.rs::a_retired_surface_forgets_a_startup_interrupt,
 test:tests.rs::a_held_escape_takes_back_one_prompt_per_press,
 test:tests.rs::a_held_ctrl_c_clears_the_draft_and_interrupts_only_on_fresh_presses,
 test:tests.rs::held_keys_still_copy_a_selection_and_close_the_menu,
-test:tests.rs::an_idle_escape_in_an_empty_editor_still_closes_a_tooltip
+test:tests.rs::an_idle_escape_in_an_empty_editor_still_closes_a_tooltip,
+test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::ctrl_c_with_a_block_whose_first_line_is_empty_does_not_interrupt,
+test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::copying_by_another_way_than_ctrl_c_never_interrupts
 
 ### R-W4Y0S: Folds are the user's
 

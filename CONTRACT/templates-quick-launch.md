@@ -434,7 +434,8 @@ is being prepared, a launch the launcher sent or a host change is under way, or 
 then comes back (R-66PF9), or while Save as template's panel is open (R-B589R).
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::a_text_field_keeps_the_prefix,
-test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::the_prefix_from_a_terminal_arms_a_sequence_that_takes_every_key
+test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::the_prefix_from_a_terminal_arms_a_sequence_that_takes_every_key,
+test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::a_block_whose_first_line_is_empty_keeps_the_prefix_from_running
 
 ### R-93XYS: Sequence input
 

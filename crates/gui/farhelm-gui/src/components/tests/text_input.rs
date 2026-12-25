@@ -7,11 +7,13 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use farhelm_input_mapping::Platform;
 use gpui::{
     AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     Styled as _, Subscription, TestAppContext, VisualTestContext, Window, div, px,
 };
 
+use crate::actions::THIS_PLATFORM;
 use crate::components::{
     EditCommand, HoverHelp, TextInput, TextInputEvent, TextInputState, Vertical,
 };
@@ -1119,12 +1121,14 @@ fn a_fields_copy_and_cut_count_as_clipboard_writes_only_when_they_write(cx: &mut
 
 // ---- The sequence prefix --------------------------------------------------------------------------------------------
 
-/// Open a field drawn with [`TextInput::on_unselected_prefix_on`] by `platform`'s rule, holding `ab`, focused, with the
-/// caret at its end and nothing selected; returns its state, how many times its handler ran, and how many key-downs
-/// bubbled out of the field, which a key the field stops never does.
-fn prefix_field(
+/// Open a field that `make` makes, whose owner takes keys from it: [`TextInput::on_unselected_prefix_on`] by
+/// `platform`'s rule, and [`TextInput::on_interrupt`]. It holds `ab`, focused, with the caret at its end and nothing
+/// selected; returns its state, how many times a handler ran, and how many key-downs bubbled out of the field, which a
+/// key the field stops never does.
+fn taking_field(
     cx: &mut TestAppContext,
-    platform: farhelm_input_mapping::Platform,
+    make: MakeState,
+    platform: Platform,
 ) -> (
     &mut VisualTestContext,
     TextInputState,
@@ -1138,9 +1142,9 @@ fn prefix_field(
     let cx = open(cx, move |window, cx| {
         let state = made
             .borrow_mut()
-            .get_or_insert_with(|| TextInputState::new(window, cx))
+            .get_or_insert_with(|| make(window, cx))
             .clone();
-        let (counted, bubbled) = (counted.clone(), bubbled.clone());
+        let (counted, interrupted, bubbled) = (counted.clone(), counted.clone(), bubbled.clone());
         div()
             .debug_selector(|| "prefix-box".into())
             .on_key_down(move |_, _, _| bubbled.set(bubbled.get() + 1))
@@ -1152,13 +1156,15 @@ fn prefix_field(
                     "Folder",
                     HoverHelp::tooltip("A launcher field"),
                 )
-                .on_unselected_prefix_on(platform, move |_, _| counted.set(counted.get() + 1)),
+                .on_unselected_prefix_on(platform, move |_, _| counted.set(counted.get() + 1))
+                .on_interrupt(move |_, _| interrupted.set(interrupted.get() + 1)),
             )
             .into_any_element()
     });
     let state = kept.borrow().clone().expect("the field was drawn");
     click(cx, "prefix-box");
     keys(cx, "a b");
+    assert_eq!(text_of(cx, &state), "ab", "the keys reach the field");
     (cx, state, begun, passed)
 }
 
@@ -1168,6 +1174,16 @@ fn cut(cx: &mut VisualTestContext) {
         window.dispatch_action(crate::components::EditCommand::Cut.action(), cx)
     });
     redraw(cx);
+}
+
+/// Give the multi-line `state` an empty line above `ab` and `cd`, and select all three as an Alt+drag does: one
+/// selection per line, the empty top line's as the active one.
+fn select_block_below_an_empty_line(cx: &mut VisualTestContext, state: &TextInputState) {
+    cx.update(|window, cx| {
+        state.set_text("\nab\ncd", window, cx);
+        state.select_ranges_for_test(&[0..0, 1..3, 4..6], cx);
+        assert!(state.selected_range(cx).is_empty(), "the premise");
+    });
 }
 
 /// Whether `state` has nothing selected.
@@ -1189,7 +1205,7 @@ fn text_of(cx: &mut VisualTestContext, state: &TextInputState) -> String {
 fn by_the_mac_rule_cut_with_nothing_selected_runs_the_handler_and_with_a_selection_cuts(
     cx: &mut TestAppContext,
 ) {
-    let (cx, state, begun, _) = prefix_field(cx, farhelm_input_mapping::Platform::Mac);
+    let (cx, state, begun, _) = taking_field(cx, TextInputState::new, Platform::Mac);
     assert!(
         nothing_selected(cx, &state),
         "the premise: nothing is selected"
@@ -1216,7 +1232,7 @@ fn by_the_mac_rule_cut_with_nothing_selected_runs_the_handler_and_with_a_selecti
 fn by_the_linux_rule_only_the_chord_runs_the_handler_and_only_with_nothing_selected(
     cx: &mut TestAppContext,
 ) {
-    let (cx, state, begun, _) = prefix_field(cx, farhelm_input_mapping::Platform::Linux);
+    let (cx, state, begun, _) = taking_field(cx, TextInputState::new, Platform::Linux);
     cut(cx);
     assert_eq!(begun.get(), 0, "Kit's Cut is not the prefix here");
     keys(cx, crate::actions::SEQUENCE_PREFIX_LINUX);
@@ -1247,7 +1263,7 @@ fn by_the_linux_rule_only_the_chord_runs_the_handler_and_only_with_nothing_selec
 #[gpui::test]
 fn by_the_mac_rule_a_held_cut_never_runs_the_handler(cx: &mut TestAppContext) {
     const UNUSED: &str = "f13";
-    let (cx, state, begun, _) = prefix_field(cx, farhelm_input_mapping::Platform::Mac);
+    let (cx, state, begun, _) = taking_field(cx, TextInputState::new, Platform::Mac);
     crate::test_support::press(cx, UNUSED, true);
     cut(cx);
     assert_eq!(begun.get(), 0, "a repeat with nothing selected");
@@ -1274,7 +1290,7 @@ fn by_the_mac_rule_a_held_cut_never_runs_the_handler(cx: &mut TestAppContext) {
 #[gpui::test]
 fn by_the_linux_rule_a_held_chord_runs_the_handler_once(cx: &mut TestAppContext) {
     const CHORD: &str = crate::actions::SEQUENCE_PREFIX_LINUX;
-    let (cx, state, begun, passed) = prefix_field(cx, farhelm_input_mapping::Platform::Linux);
+    let (cx, state, begun, passed) = taking_field(cx, TextInputState::new, Platform::Linux);
     let before = passed.get();
     crate::test_support::press(cx, CHORD, true);
     assert_eq!(begun.get(), 0, "a repeat on its own");
@@ -1286,6 +1302,90 @@ fn by_the_linux_rule_a_held_chord_runs_the_handler_once(cx: &mut TestAppContext)
     assert_eq!(text_of(cx, &state), "ab");
     crate::test_support::press(cx, "f13", true);
     assert_eq!(passed.get(), before + 1, "the premise: an unused key does");
+}
+
+/// Why this matters: a block over several lines was once taken for no selection when its first line was empty, so Cmd+X
+/// in the launcher began a template sequence instead of cutting (R-NJ651).
+///
+/// Specified, with such a block selected: the prefix never runs the handler. By the Mac rule Kit's Cut cuts the block,
+/// and by the Linux rule the chord leaves it.
+#[gpui::test]
+fn a_block_whose_first_line_is_empty_keeps_the_prefix_from_running(cx: &mut TestAppContext) {
+    for (platform, left) in [(Platform::Mac, "\n\n"), (Platform::Linux, "\nab\ncd")] {
+        let mut app = cx.new_app();
+        let (cx, state, begun, _) = taking_field(&mut app, growing_box, platform);
+        select_block_below_an_empty_line(cx, &state);
+        match platform {
+            Platform::Mac => cut(cx),
+            Platform::Linux => keys(cx, crate::actions::SEQUENCE_PREFIX_LINUX),
+        }
+        assert_eq!(begun.get(), 0, "{platform:?}: the block is a selection");
+        assert_eq!(text_of(cx, &state), left, "{platform:?}");
+    }
+}
+
+// ---- The interrupt key ----------------------------------------------------------------------------------------------
+
+/// A prompt composer one row tall, for the tests below.
+fn composer(window: &mut Window, cx: &mut gpui::App) -> TextInputState {
+    TextInputState::new_composer(1, window, cx)
+}
+
+/// The same block in an agent's message box, where Ctrl+C cleared the draft instead of copying (R-DBDAA). Specified:
+/// Ctrl+C runs no interrupt, leaves the text and, where Kit binds it to Copy (not on a Mac), copies `ab` and `cd`.
+#[gpui::test]
+fn ctrl_c_with_a_block_whose_first_line_is_empty_does_not_interrupt(cx: &mut TestAppContext) {
+    let (cx, state, interrupts, _) = taking_field(cx, composer, THIS_PLATFORM);
+    select_block_below_an_empty_line(cx, &state);
+    keys(cx, "ctrl-c");
+    assert_eq!(interrupts.get(), 0, "the block is a selection");
+    assert_eq!(text_of(cx, &state), "\nab\ncd");
+    if THIS_PLATFORM == Platform::Linux {
+        assert_eq!(clipboard_text(cx).as_deref(), Some("ab\ncd"));
+    }
+}
+
+/// Why this matters: Kit binds Ctrl+Insert, the older copy key, to the same Copy as Ctrl+C everywhere but on a Mac. The
+/// interrupt once listened for that action there, so Ctrl+Insert with nothing selected cleared the draft or stopped the
+/// agent's turn (R-DBDAA leaves ordinary copying unchanged). The Mac's Edit menu's Copy ends in the same action.
+///
+/// Specified: with nothing selected, Ctrl+Insert, Kit's own Copy and the Edit menu's Copy leave the text and the
+/// clipboard and never run the interrupt. With the text selected, each of them copies it, Ctrl+Insert where Kit binds
+/// it, and still interrupts nothing.
+#[gpui::test]
+fn copying_by_another_way_than_ctrl_c_never_interrupts(cx: &mut TestAppContext) {
+    let ways = [
+        (
+            "Ctrl+Insert",
+            (|cx| keys(cx, "ctrl-insert")) as fn(&mut VisualTestContext),
+        ),
+        ("Kit's Copy", kit_copy),
+        ("the Edit menu's Copy", |cx| {
+            from_menu(cx, EditCommand::Copy)
+        }),
+    ];
+    let (cx, state, interrupts, _) = taking_field(cx, composer, THIS_PLATFORM);
+    for (way, copy) in ways {
+        assert!(nothing_selected(cx, &state), "the premise for {way}");
+        set_clipboard(cx, "another program's");
+        copy(cx);
+        assert_eq!(interrupts.get(), 0, "{way} with nothing selected");
+        assert_eq!(text_of(cx, &state), "ab", "{way} leaves the text");
+        assert_eq!(
+            clipboard_text(cx).as_deref(),
+            Some("another program's"),
+            "{way} had nothing to copy"
+        );
+
+        crate::test_support::select_all_text(cx);
+        copy(cx);
+        assert_eq!(interrupts.get(), 0, "{way} with a selection");
+        assert_eq!(text_of(cx, &state), "ab", "{way} leaves the text");
+        if THIS_PLATFORM == Platform::Linux || way != "Ctrl+Insert" {
+            assert_eq!(clipboard_text(cx).as_deref(), Some("ab"), "{way} copies");
+        }
+        keys(cx, "right");
+    }
 }
 
 // ---- One subscriber per state ---------------------------------------------------------------------------------------

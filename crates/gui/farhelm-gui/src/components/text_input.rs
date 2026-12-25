@@ -81,9 +81,10 @@
 //! Two keys belong to the composer's owner rather than to Kit: Escape with nothing in the box
 //! ([`TextInput::on_escape_when_empty`]), and Ctrl+C with nothing selected ([`TextInput::on_interrupt`]), the
 //! terminal's interrupt key, which an agent's composer turns into cancelling the turn. Both are caught on their way
-//! down to the field. Escape is Kit's `Escape` action, whose handler would otherwise only propagate it. Ctrl+C is Kit's
-//! Copy on Linux, which with nothing selected writes nothing, so taking it there loses nothing; on a Mac Kit binds
-//! nothing to Ctrl+C, so the key-down is taken instead. With a selection, Ctrl+C keeps copying on Linux.
+//! down to the field. Escape is Kit's `Escape` action, whose handler would otherwise only propagate it. Ctrl+C is taken
+//! by its key-down. On Linux Kit binds it to Copy, which with nothing selected lets the key go on to the key listeners
+//! and with a selection copies and keeps it. The action itself is no sign of Ctrl+C: Ctrl+Insert and the Edit menu's
+//! Copy end in it too, and neither may interrupt anything.
 //!
 //! Ctrl+C with nothing selected is always taken. An empty field's Escape is taken only when the owner's handler claims
 //! the key: one that leaves it unclaimed (an idle agent, with nothing queued and no turn to stop) lets the key go on as
@@ -93,10 +94,10 @@
 //! Each runs its owner's handler once per press. GPUI dispatches a binding's action again on every auto-repeat of a
 //! held key, and both keys act on what the previous press left: a held Escape would take back one queued prompt per
 //! repeat and then cancel the turn, and a held Ctrl+C would clear the draft and then interrupt. So a held repeat of
-//! either is taken and dropped, never passed on to the field or anything behind it. Escape and Copy are Kit's actions,
-//! which carry no event, so the focus coordinator says whether the key behind them is held
-//! ([`crate::focus::key_held`]); the Mac's Ctrl+C key-down says so itself. Copying with a selection, and Escape with
-//! text in the field, keep every repeat, as Kit has them.
+//! either is taken and dropped, never passed on to the field or anything behind it. Escape is Kit's action, which
+//! carries no event, so the focus coordinator says whether the key behind it is held ([`crate::focus::key_held`]);
+//! Ctrl+C's key-down says so itself. Copying with a selection, and Escape with text in the field, keep every repeat, as
+//! Kit has them.
 //!
 //! A composer's owner can take two more things from Kit. Up and Down ([`TextInput::on_vertical_if`]), each only when it
 //! says so: the owner answers whether it took the arrow (an agent's composer walks its prompt history from the first
@@ -709,15 +710,18 @@ impl TextInputState {
         }
     }
 
-    /// Whether the field has no text selected (its caret alone), for a key whose meaning turns on that
-    /// ([`TextInput::on_unselected_prefix`]).
+    /// Whether the field has no text selected (its caret alone, or several), for a key whose meaning turns on that
+    /// ([`TextInput::on_unselected_prefix`], [`TextInput::on_interrupt`]). It asks every selection, as Kit's Copy and
+    /// Cut do: a block selected over several lines has one per line, and the active one, which
+    /// [`Self::selected_range`] reports, can be the empty part of a line the block only crosses.
     pub(crate) fn selection_empty(&self, cx: &App) -> bool {
-        match &self.0 {
-            Field::Line(input) => input.read(cx).selected_range().is_empty(),
+        let selections = match &self.0 {
+            Field::Line(input) => input.read(cx).selections(),
             Field::Row(area) | Field::Area(area) | Field::Composer(area) => {
-                area.read(cx).selected_range().is_empty()
+                area.read(cx).selections()
             }
-        }
+        };
+        selections.iter().all(|(range, _)| range.is_empty())
     }
 
     /// The active selection as a UTF-8 byte range of [`Self::text`], empty at the caret. Read before an edit lands
@@ -888,6 +892,15 @@ impl TextInputState {
             Field::Row(area) | Field::Area(area) | Field::Composer(area) => {
                 area.update(cx, |state, cx| state.add_selection(at..at, cx))
             }
+        }
+    }
+
+    /// Select `ranges` in a multi-line field, the first as the active one, as an Alt+drag over several lines does.
+    #[cfg(test)]
+    pub(crate) fn select_ranges_for_test(&self, ranges: &[std::ops::Range<usize>], cx: &mut App) {
+        let ranges = ranges.iter().map(|range| (range.clone(), false)).collect();
+        if let Field::Row(area) | Field::Area(area) | Field::Composer(area) = &self.0 {
+            area.update(cx, |state, cx| state.set_selections(ranges, cx));
         }
     }
 
@@ -1073,9 +1086,8 @@ pub struct TextInput {
     on_unselected_prefix: Option<(Platform, PrefixHandler)>,
     /// What Escape does in this field while it is empty, if anything ([`TextInput::on_escape_when_empty`]).
     on_escape_when_empty: Option<EscapeHandler>,
-    /// What Ctrl+C does in this field with nothing selected, and by which platform's rule, if anything
-    /// ([`TextInput::on_interrupt`]).
-    on_interrupt: Option<(Platform, PrefixHandler)>,
+    /// What Ctrl+C does in this field with nothing selected, if anything ([`TextInput::on_interrupt`]).
+    on_interrupt: Option<PrefixHandler>,
 }
 
 /// Kit tracks the input frame separately from its editor. A click on a decoration must send typing to the
@@ -1331,18 +1343,11 @@ impl TextInput {
     /// composer"); with a selection, Ctrl+C keeps copying where Kit binds it to Copy (Linux). For a composer whose
     /// Ctrl+C is the terminal's interrupt: its owner decides between clearing the draft and cancelling a turn. Once
     /// per press: a held repeat is stopped without running it.
-    pub(crate) fn on_interrupt(self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        self.on_interrupt_on(THIS_PLATFORM, handler)
-    }
-
-    /// [`TextInput::on_interrupt`] by `platform`'s rule rather than this build's, so both rules can be tested on either
-    /// platform: on Linux Kit's Copy action, on a Mac the chord's key-down.
-    pub(crate) fn on_interrupt_on(
+    pub(crate) fn on_interrupt(
         mut self,
-        platform: Platform,
         handler: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
-        self.on_interrupt = Some((platform, Rc::new(handler)));
+        self.on_interrupt = Some(Rc::new(handler));
         self
     }
 
@@ -1557,18 +1562,7 @@ impl RenderOnce for TextInput {
             None => wrapper,
         };
         let wrapper = match self.on_interrupt {
-            Some((Platform::Linux, handler)) => {
-                let state = self.state.clone();
-                wrapper.capture_action(move |_: &input::Copy, window, cx| {
-                    if state.selection_empty(cx) {
-                        cx.stop_propagation();
-                        if !crate::focus::key_held(cx) {
-                            handler(window, cx);
-                        }
-                    }
-                })
-            }
-            Some((Platform::Mac, handler)) => {
+            Some(handler) => {
                 let state = self.state.clone();
                 let chord = Keystroke::parse("ctrl-c")
                     .map(KeybindingKeystroke::from_keystroke)

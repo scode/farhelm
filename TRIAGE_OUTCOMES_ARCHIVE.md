@@ -71440,3 +71440,48 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `kklvnrol`, bookmark
   `plan/direct-composer-keys/02-help-after-links`,
   [#6316](https://github.com/scode/farhelm/pull/6316/changes).
+
+## block-selection-with-empty-top-row-ignored.md
+
+- Outcome: `fix code`
+- Assessment: You Alt-drag a rectangle of text in a message box, and its top line happens to be empty there. Pressing
+  Ctrl+C in an agent's chat then clears your whole draft instead of copying, though Up brings it back. On a Mac, Cmd+X
+  in New session starts a quick-launch sequence instead of cutting. Confirmed. Checked on main (`230cbcdb1`) by reading
+  the code, not reproduced. components/text_input.rs:707 `selection_empty` asks only the library's active selection
+  (`selected_range()`), while the library's Copy and Cut look at all of them (gpui-base 1.1.0 state.rs:984
+  `is_copyable`). A rectangular drag makes one selection per row, top row first. All four interceptors (lines about
+  1507-1567) use `selection_empty`. The library publicly offers `selections()` (state.rs:4393), so the fix is available.
+  The line numbers in the finding have moved. Not verified: Not run. I confirmed in the library's source that the top
+  row's selection is the active one. Bucket: `other`. `other` is right: the draft can be recalled. What settles it:
+  R-NJ651: "In the launcher's own text fields the prefix starts a sequence only when no text is selected; with a
+  selection it keeps that normal Cut or text-direction key." R-DBDAA for the chat's message box: "ordinary copying, menu
+  handling and typing are unchanged."
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Treat the selection as empty only when every selection is empty, and add a multi-line case to the
+  tests of both keys. About 40 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and
+  docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the
+  item back to the maintainer.
+- Execution: Fixed as decided. Change `sktntylt`, bookmark
+  `plan/direct-composer-keys/03-copy-only-copies`,
+  [#6320](https://github.com/scode/farhelm/pull/6320/changes).
+
+## ctrl-insert-interrupts-direct-agent.md
+
+- Outcome: `fix code`
+- Assessment: On Linux you press Ctrl+Insert, an older shortcut for Copy, in an agent's chat with nothing selected in
+  the message box. Instead of doing nothing it clears your draft, or stops the agent's work if the box is empty.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. components/text_input.rs,
+  `on_interrupt`'s Linux arm captures the library's Copy action, not a key, and runs the owner's handler when nothing is
+  selected. gpui-base 1.1.0 state.rs:308 and :319 bind both Ctrl+C and Ctrl+Insert to it on Linux. The Mac arm matches
+  the Ctrl+C key itself, so it isn't affected. The draft comes back with Up; a stopped turn doesn't. Not verified: Not
+  run. Bucket: `other`. `other` is right; a stopped turn can be asked again.
+- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
+  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
+  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
+- Completion criteria: Act only when the key pressed was Ctrl+C, as on the Mac, or bind Ctrl+Insert in text fields to an
+  action that only copies. The Edit menu's Copy goes through the same Copy action and would be worth checking with it.
+  About 35 lines, tests included.
+- Execution: Fixed as decided. Change `sktntylt`, bookmark
+  `plan/direct-composer-keys/03-copy-only-copies`,
+  [#6320](https://github.com/scode/farhelm/pull/6320/changes).
