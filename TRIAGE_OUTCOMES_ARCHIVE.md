@@ -67955,3 +67955,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `ylyqpkpmqwut`, bookmark
   `plan/sandbox-setup-recovers/03-notice-saved-key`,
   [#6207](https://github.com/scode/farhelm/pull/6207/changes).
+
+## sandbox-cleanup-end-not-shown.md
+
+- Outcome: `fix code`
+- Assessment: Deleting a leftover sandbox takes long, and Farhelm says the list will show how it ends. The list never
+  changes by itself: it says the cleanup is running until you press Refresh, even if it failed and the sandbox still
+  exists. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. settings/tensorlake_sandboxes.rs
+  reads again only when the set of hosts changes (its module docs record this as a coordinating agent's decision of
+  2026-11-15). The helm's orphans.rs:343-369 believes the opposite ('the feed bump at the end makes Settings read the
+  listing again') and its message says 'Sandboxes not on this helm shows how it ends'. The row's tooltip does say to
+  click Refresh. R-7XK88: 'The list shows the cleanup as running until it ends'. Not verified: Whether a sandbox whose
+  cleanup failed keeps costing money; that depends on the provider's state. Bucket: `other`. other is acceptable because
+  the tooltip names Refresh; high is arguable since a failed cleanup may leave a paid sandbox unnoticed.
+- Decision: One question settled 22 findings: "Should what's on screen catch up once the situation it describes is
+  over?" The maintainer chose "Fix them all" on 2026-12-24: A message is tied to what it is about and goes away with it.
+  For this finding that means `fix code`.
+- Completion criteria: Small shape: have the message say to press Refresh, and correct the helm's comment (about 15
+  lines). Larger shape: tell Settings when a cleanup ends so that it reads again (about 120). About 15 lines, tests
+  included.
+- Execution: Fixed as decided. Change `ryrqrsvw`, bookmark
+  `plan/sandbox-setup-recovers/04-cleanup-refresh-words`,
+  [#6218](https://github.com/scode/farhelm/pull/6218/changes).

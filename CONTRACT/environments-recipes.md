@@ -916,8 +916,10 @@ test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::a_saved_ke
 
 ### R-XAR5F: When discovery fails
 
-A sandbox being cleaned up appears once, with its cleanup state, and its row goes away when cleanup finishes even if
-discovery is still unavailable.
+A sandbox being cleaned up appears once, with its cleanup state. Its row goes away as soon as the Delete's answer says
+that cleanup finished. If cleanup outlives that answer, the row goes away the first time the list is read after cleanup
+finishes, even if discovery is still unavailable. If no read showed the cleanup while it ran, the row stays until
+discovery works again.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::discovery_failure_keeps_discoveries_and_reconciles_cleanup,

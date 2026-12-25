@@ -1475,9 +1475,10 @@ async fn the_leftover_list_answers_at_the_reply_bound_when_the_local_key_read_st
 /// after the termination parked until the test releases it (so no single
 /// call reaches its own 20-second cut before the reply bound),
 /// `DELETE /api/tensorlake/orphans/{id}` answers 504 once `HOST_REPLY_BOUND`
-/// has passed, saying the cleanup carries on; until released, the list shows
-/// the sandbox as "Cleanup in progress"; once released, the cleanup finishes
-/// on its own: the snapshot is gone and the list is empty.
+/// has passed, saying the cleanup carries on and to press Refresh to see how
+/// it ended (R-7XK88); until released, the list shows the sandbox as "Cleanup
+/// in progress"; once released, the cleanup finishes on its own: the snapshot
+/// is gone and the list is empty.
 #[farhelm_testtrace::test]
 async fn deleting_a_leftover_answers_at_the_reply_bound_and_the_cleanup_finishes() {
     let (harness, _state, root, fake) = fake_fixture().await;
@@ -1511,7 +1512,9 @@ async fn deleting_a_leftover_answers_at_the_reply_bound_and_the_cleanup_finishes
     );
     assert_eq!(status, StatusCode::GATEWAY_TIMEOUT, "{body}");
     assert!(
-        body.contains("the cleanup carries on, and Sandboxes not on this helm shows how it ends"),
+        body.contains(
+            "within 20 seconds, so cleanup is still running. Press Refresh in Sandboxes not on this helm to check if it finished."
+        ),
         "{body}"
     );
     crate::rest_harness::assert_answered_at_reply_bound(waited, "the delete");
@@ -1579,7 +1582,7 @@ async fn deleting_a_leftover_answers_at_the_reply_bound_and_the_cleanup_finishes
 }
 
 /// Why: the Delete's timeout reply promises that the cleanup carries on and
-/// that the list shows how it ends, which is only true once the cleanup is
+/// that Refresh shows how it ended, which is only true once the cleanup is
 /// recorded. A Tensorlake that does not answer at all stalls the lookup
 /// before that, and its failure must reach the user rather than only the log.
 ///
