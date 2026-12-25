@@ -632,7 +632,8 @@ Templates are ordinary fleet metadata. A session name is listed with its effecti
 and JSON.
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::the_templates_listing_withholds_command_text,
-test:crates/farhelm/tests/agent_cli.rs::templates_json_and_table_list_what_each_template_sets
+test:crates/farhelm/tests/agent_cli.rs::templates_json_and_table_list_what_each_template_sets,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_template_shortcut_only_edit_and_listing
 
 ### R-G98D3: JSON discovery
 

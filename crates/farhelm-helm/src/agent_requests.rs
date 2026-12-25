@@ -413,8 +413,8 @@ impl AgentScope {
         }
     }
 
-    /// Refuse outright a verb a confined origin has no form of (clone, the
-    /// template verbs, the host verbs). A no-op for ordinary origins.
+    /// Refuse outright a verb a confined origin has no form of, which is what
+    /// [`ParsedAgentVerb::reaches_past_an_environment`] says. A no-op for ordinary origins.
     fn admit_fleet_verb(self) -> anyhow::Result<()> {
         match self {
             Self::Fleet => Ok(()),
@@ -522,18 +522,8 @@ impl AgentRequestHandler for HelmAgentRequests {
         let caller_entry_uuid = caller_status.entry_uuid;
         // Verbs a confined origin has no form of are refused before any of
         // their own work, so a refusal never depends on the target existing.
-        if matches!(
-            verb,
-            ParsedAgentVerb::Templates
-                | ParsedAgentVerb::TemplateCreate { .. }
-                | ParsedAgentVerb::TemplateEdit { .. }
-                | ParsedAgentVerb::TemplateDelete { .. }
-                | ParsedAgentVerb::HostAdd { .. }
-                | ParsedAgentVerb::HostEdit { .. }
-                | ParsedAgentVerb::HostRemove { .. }
-                | ParsedAgentVerb::Clone { .. }
-                | ParsedAgentVerb::CreateEnvironment { .. }
-        ) && let Err(refusal) = scope.admit_fleet_verb()
+        if verb.reaches_past_an_environment()
+            && let Err(refusal) = scope.admit_fleet_verb()
         {
             return outcome_of(Err(refusal), mutating);
         }
@@ -1403,6 +1393,42 @@ async fn notify_blocked(
 }
 
 impl ParsedAgentVerb {
+    /// Whether this command has no form confined to one environment, so an agent in a sandbox or container session is
+    /// refused it outright (R-P0J9P).
+    ///
+    /// The match has no wildcard arm on purpose. A new command left out of a list of refused ones would silently be
+    /// open to agents that may only act within their own environment; here it does not compile until someone has
+    /// decided.
+    ///
+    /// `false` says only that the command is not refused outright. The arms say what limits it instead, if anything
+    /// does.
+    fn reaches_past_an_environment(&self) -> bool {
+        match self {
+            Self::Templates
+            | Self::TemplateCreate { .. }
+            | Self::TemplateEdit { .. }
+            | Self::TemplateDelete { .. }
+            | Self::HostAdd { .. }
+            | Self::HostEdit { .. }
+            | Self::HostRemove { .. }
+            | Self::Clone { .. }
+            | Self::CreateEnvironment { .. } => true,
+            // Usable within the environment. Each applies the caller's scope where it lists rows or resolves its host
+            // or target, which is the first place that knows whether the request stays inside.
+            Self::Hosts
+            | Self::Sessions
+            | Self::Rename { .. }
+            | Self::Stop { .. }
+            | Self::Prompt { .. }
+            | Self::Delete { .. }
+            | Self::Restart { .. }
+            | Self::Create { .. } => false,
+            // Not restricted by the environment, on purpose: the launch choices are the helm's own (R-6FCWV), and
+            // opening a link (R-FCT4G) or notifying the user (R-MJVWY) works the same on every host.
+            Self::Agents | Self::OpenUrl { .. } | Self::Notify { .. } => false,
+        }
+    }
+
     /// Check the wire fields at the same boundary and in the same refusal order.
     ///
     /// This runs after origin liveness, before any target resolution or await.
@@ -7198,46 +7224,43 @@ mod tests {
         assert!(truncated, "a fleet past the cap must say it was cut");
     }
 
-    /// Spec: `hosts` answered by the production handler names every host
-    /// the helm knows, with `current` on the connection the request arrived
-    /// on and nowhere else.
+    /// Spec: `hosts` answered by the production handler names every host the helm knows, with `current` on the host
+    /// whose connection the request arrived on and nowhere else, whichever of them asks.
     ///
-    /// The asking host cannot be derived from anything in the request, so a
-    /// handler that marked the local row, or the first row, or none, would
-    /// look correct in every serialized shape — and would tell an agent it
-    /// is sitting on a machine it is not.
+    /// The asking host cannot be derived from anything in the request, so a handler that marked the local row, the
+    /// first or last row, or none, would look correct in every serialized shape, and would tell an agent it is sitting
+    /// on a machine it is not. A question from one host cannot tell all of those apart, so both hosts ask.
     #[farhelm_testtrace::test]
     async fn the_production_handler_marks_the_asking_hosts_row() {
-        let (h, local, _remote) = two_host_fleet().await;
+        let (h, local, remote) = host_fleet().await;
         let handler = HelmAgentRequests::for_state(&h.state);
 
-        let outcome = handler
-            .handle(origin_of(&h, local), "local-live", AgentVerb::Hosts {})
-            .await;
-        let AgentOutcome::Ok {
-            reply: AgentReply::Hosts { hosts, .. },
-        } = outcome
-        else {
-            panic!("expected a hosts reply, got {outcome:?}");
-        };
+        for (asking, session_id, own_row) in [
+            (local, "local-live", "this machine"),
+            (remote, "remote-a", "user@builder"),
+        ] {
+            let outcome = handler
+                .handle(origin_of(&h, asking), session_id, AgentVerb::Hosts {})
+                .await;
+            let AgentOutcome::Ok {
+                reply: AgentReply::Hosts { hosts, .. },
+            } = outcome
+            else {
+                panic!("expected a hosts reply, got {outcome:?}");
+            };
 
-        assert_eq!(hosts.len(), 2, "both hosts must be listed: {hosts:?}");
-        let current: Vec<&str> = hosts
-            .iter()
-            .filter(|host| host.current)
-            .map(|host| host.name.as_str())
-            .collect();
-        assert_eq!(
-            current.len(),
-            1,
-            "exactly one host is the asker's: {hosts:?}"
-        );
-        assert!(
-            hosts
+            assert_eq!(hosts.len(), 2, "both hosts must be listed: {hosts:?}");
+            let current: Vec<&str> = hosts
                 .iter()
-                .any(|host| host.name == "user@builder" && !host.current),
-            "the remote host must be listed and not marked current: {hosts:?}"
-        );
+                .filter(|host| host.current)
+                .map(|host| host.name.as_str())
+                .collect();
+            assert_eq!(
+                current,
+                [own_row],
+                "only the asking host's row is marked: {hosts:?}"
+            );
+        }
     }
 
     /// Spec: a request whose origin names a connection the host is no
@@ -15845,12 +15868,13 @@ mod tests {
         );
     }
 
-    /// An agent may create bindings with a template and edit only those
-    /// bindings later. The listing must report the current assignment while
-    /// continuing to withhold the command text.
+    /// An agent may create bindings with a template and edit only those bindings later. The listing must report the
+    /// current assignment, on the template that has it and no other, while continuing to withhold the command text.
     ///
-    /// This exercises the helm path, including the new transaction, rather
-    /// than only the shortcut resolver used to prepare the approval card.
+    /// This exercises the helm path, including the new transaction, rather than only the shortcut resolver used to
+    /// prepare the approval card. The listing is read both while the bindings are there and after they are cleared: a
+    /// listing that never reported them, or put them on the wrong template, would pass a check of the cleared state
+    /// alone.
     #[farhelm_testtrace::test]
     async fn agent_template_shortcut_only_edit_and_listing() {
         let (h, local, _remote) = two_host_fleet().await;
@@ -15871,6 +15895,19 @@ mod tests {
         })
         .await;
         assert!(matches!(created, AgentOutcome::Ok { .. }), "{created:?}");
+        put_template(&h, "plain", template_fields("other-command")).await;
+        let listed = ask(AgentVerb::Templates {}).await;
+        let AgentOutcome::Ok {
+            reply: AgentReply::Templates { templates, .. },
+        } = listed
+        else {
+            panic!("templates listing, got {listed:?}")
+        };
+        for (name, quick_launch, key) in [("fast", true, Some("3")), ("plain", false, None)] {
+            let row = templates.iter().find(|row| row.name == name).unwrap();
+            assert_eq!(row.quick_launch, quick_launch, "{row:?}");
+            assert_eq!(row.key.as_deref(), key, "{row:?}");
+        }
         let edited = ask(AgentVerb::TemplateEdit {
             name: "fast".into(),
             fields: Default::default(),
@@ -15895,11 +15932,10 @@ mod tests {
             }
             other => panic!("templates listing, got {other:?}"),
         }
+        let stored = h.store.launch_templates().await.unwrap();
+        let fast = stored.iter().find(|template| template.name == "fast");
         assert_eq!(
-            h.store.launch_templates().await.unwrap()[0]
-                .fields
-                .command
-                .as_deref(),
+            fast.unwrap().fields.command.as_deref(),
             Some("private-command"),
             "the shortcut-only edit preserves the stored command"
         );
@@ -16845,12 +16881,11 @@ mod tests {
     /// rests on, so every verb family is checked, for both providers, and each
     /// refusal must happen before any card or any supervisor contact elsewhere.
     ///
-    /// Spec: host and session listings show only the environment, under its
-    /// exact resource name so it can be passed back as `--host`, while
-    /// agent discovery includes the helm's custom choices. Spawn, create with
-    /// no host and create naming the environment create there. Delete of a sibling is
-    /// session-only (the row survives); every other host, template, clone and
-    /// host verb is refused with the one scope sentence.
+    /// Spec: host and session listings show only the environment, under its exact resource name so it can be passed
+    /// back as `--host`, while agent discovery includes the helm's custom choices. Spawn, create with no host and
+    /// create naming the environment create there. Delete of a sibling is session-only (the row survives); every other
+    /// host, template, clone and host verb is refused with the one scope sentence, and the stored templates stay as
+    /// they were.
     #[farhelm_testtrace::test]
     async fn confined_agents_reach_only_their_own_environment() {
         for provider in [
@@ -16958,6 +16993,7 @@ mod tests {
 
             let local_before = h.fleet.host_requests(local);
             let remote_before = h.fleet.host_requests(remote);
+            let templates_before = h.store.launch_templates().await.unwrap();
             let elsewhere = full_id(&h, local, "local-live");
             let with_template = |name: &str| {
                 let mut create = command_create(&own_name, "/work", "true", None, None);
@@ -16995,6 +17031,15 @@ mod tests {
                 AgentVerb::TemplateCreate {
                     name: "new".into(),
                     fields: command_template("true"),
+                    host: None,
+                    shortcuts: Default::default(),
+                },
+                AgentVerb::TemplateEdit {
+                    name: "elsewhere".into(),
+                    fields: farhelm_proto::launcher::TemplateFields {
+                        name: Some("edited".into()),
+                        ..Default::default()
+                    },
                     host: None,
                     shortcuts: Default::default(),
                 },
@@ -17036,6 +17081,11 @@ mod tests {
             }
             assert_eq!(h.fleet.host_requests(local), local_before, "{provider:?}");
             assert_eq!(h.fleet.host_requests(remote), remote_before, "{provider:?}");
+            assert_eq!(
+                h.store.launch_templates().await.unwrap(),
+                templates_before,
+                "{provider:?}: no template was created, edited or deleted"
+            );
             assert!(
                 seen.lock().unwrap().is_empty(),
                 "{provider:?}: nothing reached the environment"
@@ -17252,10 +17302,9 @@ mod tests {
         }
     }
 
-    /// Agents on ordinary hosts keep their limits on other sessions'
-    /// environments: only the user deletes one, no create or template can aim
-    /// at an environment's host entry, and recipe templates stay out of the
-    /// agent template verbs. Checked for both providers because the rule
+    /// Agents on ordinary hosts keep their limits on other sessions' environments: only the user deletes one, no create
+    /// can aim at an environment's host entry, whether by its name or through a template that holds its install's
+    /// identity, and recipe templates stay out of the agent template verbs. Checked for both providers because the rule
     /// rests on the session-owned row, not on a provider.
     #[farhelm_testtrace::test]
     async fn ordinary_agents_cannot_delete_or_target_other_environments() {
@@ -17313,6 +17362,43 @@ mod tests {
                     .await,
             );
             assert_eq!(kind, ErrorKind::NotFound, "{provider:?}: {message}");
+
+            // A template names its host by install identity, so one can hold the identity of an environment's install.
+            let owned_view = crate::hosts::host_views(&h.state)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|view| view.id == owned)
+                .unwrap();
+            assert!(owned_view.is_session_owned, "premise: {provider:?}");
+            assert_eq!(
+                owned_view.identity.as_deref(),
+                Some("owned-install"),
+                "premise: {provider:?}: the template below names this install"
+            );
+            put_template(
+                &h,
+                "at-environment",
+                farhelm_proto::launcher::TemplateFields {
+                    host: Some("owned-install".into()),
+                    ..command_template("true")
+                },
+            )
+            .await;
+            let (kind, message) = refused(
+                handler
+                    .handle(
+                        ordinary,
+                        "local-live",
+                        template_create(&["at-environment"], None),
+                    )
+                    .await,
+            );
+            assert_eq!(kind, ErrorKind::InvalidRequest, "{provider:?}: {message}");
+            assert!(
+                message.contains("names an install no host here has"),
+                "{provider:?}: {message}"
+            );
             for verb in [
                 AgentVerb::TemplateDelete {
                     name: "recipe-template".into(),
@@ -18615,11 +18701,11 @@ mod tests {
         seen
     }
 
-    /// Spec: an environment clone carries its source's stored launch as
-    /// stored (only destination trust may change), even when today's catalog
-    /// would refuse to compose that selection: it gets its card, and the
-    /// create in the new environment runs exactly that launch (R-NEFS8:
-    /// the source's launch, as Clone copies it).
+    /// Spec: an environment clone carries its source's stored launch as stored (only destination trust may change),
+    /// even when today's catalog would refuse to compose that selection: it gets its card, and the create in the new
+    /// environment runs exactly that launch (R-NEFS8: the source's launch, as Clone copies it). The card of a clone
+    /// whose source has a GitHub repository names that repository instead of a folder, since the copy gets its own
+    /// checkout (R-PQX7A).
     ///
     /// Why: compiling a copied selection again refuses a session started
     /// under an older catalog, so an agent could not copy it into a new
@@ -18675,6 +18761,7 @@ mod tests {
         let created = spawn_launch_recording_responder(peer);
         let source = SessionInfo {
             launch: historical.clone(),
+            github_repo: Some(farhelm_proto::parse_github_repo("owner/project").unwrap()),
             ..session("contained", 50)
         };
         let owned = owned_environment(
@@ -18705,22 +18792,28 @@ mod tests {
                 .await
         });
         let card = await_card_or_outcome(&h, &mut task).await;
-        let ApprovalAction::LaunchEnvironment { launch, .. } = &card.action else {
+        let ApprovalAction::LaunchEnvironment {
+            launch, repo, cwd, ..
+        } = &card.action
+        else {
             panic!("an environment launch card, got {:?}", card.action)
         };
         assert_eq!(
             launch, &expected,
             "the recipe card adds disposable trust before the host exists and keeps historical choices"
         );
+        assert_eq!(repo.as_deref(), Some("owner/project"));
+        assert_eq!(cwd, "", "a checkout has no folder before the host exists");
         assert_eq!(
             answer_card(&h, "deny").await,
             axum::http::StatusCode::NO_CONTENT
         );
         let _ = task.await.unwrap();
 
-        // The create half, through the launch task's own entry point on a
-        // planted environment: what the supervisor is asked to run is the
-        // approved launch itself.
+        // The create half, through the launch task's own entry point on a planted environment: what the supervisor is
+        // asked to run is the approved launch itself. It leaves out the source's repository: a create with one first
+        // asks the supervisor to preview a checkout, which the scripted one here does not answer. So only the card
+        // above shows the repository.
         let approved =
             normalize_launch_workspace_trust(&h.state, historical, TrustDestination::Disposable)
                 .await
