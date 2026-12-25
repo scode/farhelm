@@ -467,6 +467,8 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_tab_shortcuts_leave_a
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_new_terminal_tab_chord_is_refused_where_new_terminal_is,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_second_cmd_w_while_the_tabs_close_is_in_flight_does_nothing,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_close_chord_refuses_a_tab_shown_on_its_own_until_it_is_on_screen,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_close_shortcut_waits_for_a_parked_sessions_tab_to_be_shown_again,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_close_shortcut_does_nothing_when_a_returning_session_becomes_unavailable,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::cmd_w_aimed_at_a_tab_that_has_gone_does_not_delete_the_session,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_cmd_w_after_its_tabs_close_lands_is_refused_until_the_main_terminal_shows,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_press_against_a_busy_close_is_not_retried_after_a_refusal_the_user_has_not_seen,

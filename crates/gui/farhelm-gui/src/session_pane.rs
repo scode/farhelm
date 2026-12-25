@@ -673,6 +673,9 @@ impl SessionPane {
     /// naming a prompt only it holds. A note keeps the set parked until the user comes back to read it, whatever the
     /// run; on a run that takes prompts, it then lasts until the user's next send.
     ///
+    /// A parked set also forgets which terminal the user was last shown, so that the close shortcut waits for the
+    /// returning frame ([`TerminalSet::forget_shown_choice`]).
+    ///
     /// A session the store already proves gone or shows retired is never parked: the selection moved on because it
     /// went (a Delete, say), nothing can select it again, and the prune that would drop its set runs only on the next
     /// sync, which a deleted session's ended agent, keeping its note up, could otherwise leave holding the lease.
@@ -706,7 +709,10 @@ impl SessionPane {
             return;
         }
         view.update(cx, |view, cx| view.left_for_another_session(cx));
-        set.update(cx, |set, cx| set.set_inert(false, cx));
+        set.update(cx, |set, cx| {
+            set.forget_shown_choice();
+            set.set_inert(false, cx)
+        });
         let watched = key.clone();
         let settled = cx.observe(&view, move |pane, view, cx| {
             let view = view.read(cx);
@@ -854,9 +860,9 @@ impl SessionPane {
     /// Close terminal tab's shortcut: close the open session's shown shell tab as its × would
     /// ([`TerminalSet::close_shown`]). Returns whether the press was aimed at a shell tab, closed or refused, which is
     /// whether the Mac's Cmd+W must not fall back to deleting the session: `false` only on the main terminal as the
-    /// user saw it, on the main terminal before the strip has ever been drawn, over an inert strip, or with no session
-    /// open or no terminal mounted. A press refused because the
-    /// shown tab changed on its own and that change is not on screen yet returns `true` (R-M0DN7).
+    /// user saw it, on the main terminal before the strip is drawn (again, for a set that was parked), over an inert
+    /// strip, or with no session open or no terminal mounted. A press refused because the shown tab changed on its own
+    /// and that change is not on screen yet returns `true` (R-M0DN7).
     pub(crate) fn close_shown_terminal_tab(
         pane: &Entity<SessionPane>,
         window: &mut Window,

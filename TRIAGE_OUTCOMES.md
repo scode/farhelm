@@ -1,18 +1,5 @@
 # Triage outcomes
 
-## close-shortcut-ends-unseen-session-tab.md
-
-- Outcome: `fix code`
-- Assessment: Confirmed on main (`c755f4a1f`) by source inspection, not reproduced. The record of the last shown tab
-  (`shown_choice` in `terminal/set.rs`) is never cleared when a session is parked, so on return the close shortcut can
-  act on a tab not yet on screen. R-M0DN7: the close chord does nothing "when the tab it would close was drawn but is
-  not yet on screen", because "closing one the user never saw can end its processes unasked".
-- Decision: Recorded without asking, as clearly settled by R-M0DN7 (`review_feedback_queue/.agents/triage.md`,
-  "Preparing each item").
-- Completion criteria: Parking a session's terminal set clears that record, so the close shortcut does nothing until the
-  returning tab has been shown, with a test. Size gate: over about 100 lines of diff, block and bring the item back.
-- Execution: planned in `plans/queue/always-ask-before-hidden-loss.md`
-
 ## trailing-closed-run-discards-later-in-flight-prompts.md
 
 - Outcome: `fix spec+code`

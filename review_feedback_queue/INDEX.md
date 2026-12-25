@@ -66,10 +66,6 @@ consequences.
   (`terminal/attachments.rs:1019`, `:1073`) keep no copy of a recording's bytes, so a failed upload or a session switch
   loses up to ten minutes of speech (borderline `highest`/`high`).
 
-- [`close-shortcut-ends-unseen-session-tab.md`](close-shortcut-ends-unseen-session-tab.md) — `SessionPane::park` never
-  clears the parked set's `shown_choice` (`terminal/set.rs:2773`), so on return the close-tab shortcut can end a shell
-  tab not yet on screen, unasked with confirmations skipped (`R-M0DN7`).
-
 - [`mac-uninstall-deletes-oddly-named-mount.md`](mac-uninstall-deletes-oddly-named-mount.md) — On a remote Mac,
   Uninstall's mount check (`provisioning/macos.rs:407`) silently skips a volume whose mount line has a second `on` or
   ` (`, so `rm -rf` deletes the files on it when it sits in Farhelm's folder (`R-KKKEH`).
