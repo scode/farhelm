@@ -31,6 +31,9 @@ notifications-alerts part; Delete's own notices are in the sessions-delete part.
   resume offer.
 - R-VFKDN: A launch whose selected conversation is corrected by a recorded ancestor's report notifies, with per-agent
   wording (agents and wording in detail).
+- R-NEB0H: When Restart gives up a Claude conversation to run the start command (R-KFY26), a notification on the new
+  launch names the dropped conversation's ID and says how to try to reopen it, or where that is not possible; it stays
+  unresolved (accepted gap in detail).
 - R-EZETZ: Other refused conversation reports (subagent, child agent process, overtaken by relaunch or delete, passing
   error) never notify (exception: the OMP reporter mismatch, R-KX083).
 - R-S25PS: Each session-tracking notification says what happened and what the user can do, or what they lose; it never
@@ -217,6 +220,28 @@ ancestor can still correct the choice.
 enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::grok_parent_corrects_a_child_first_selection,
 test:crates/farhelm-supervisor/src/service/core.rs::codex_pin_ancestor_correction_is_verified_and_notified_once,
 test:crates/farhelm-supervisor/src/service/core/tests/claude_pin.rs::claude_pin_corrects_ancestors_once_and_keeps_version_zero_resume
+
+### R-NEB0H: Restart gave up a Claude conversation
+
+An agent launch is pointed to Restart with. A command launch and a session from before launch kinds cannot name a
+conversation there (R-ANCKG, R-EY4Z6), so they are pointed to a new Claude session, or to Replace with where the session
+has its own sandbox or container, which New cannot choose (R-WZERZ). Restart with and Replace with keep the session's
+folder, so for a conversation moved to another one the text points to a new Claude session there, and says that this is
+not possible in a session's own sandbox or container. It does not promise that Claude still has the conversation. It is
+posted whenever the old conversation stays cleared, also when Farhelm cannot tell whether the new run started, so it
+says that the old conversation was not resumed. A Restart that failed and kept the old conversation posts nothing.
+
+Accepted gap: when the supervisor crashes between clearing the conversation and saving the notification, or its database
+cannot be written then, only the supervisor's log names it (R-XJFA6, R-DCCV6).
+
+Why: the fresh start clears the session's record of the conversation, so this is where the user finds its ID.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_restart_before_claude_saved_anything_runs_the_start_command,
+test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::the_new_runs_report_does_not_resolve_the_dropped_conversation,
+test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_fresh_start_that_goes_wrong_still_names_the_conversation,
+test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_client_that_disconnects_still_gets_the_dropped_conversations_notice,
+test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_fresh_start_that_fails_before_spawning_keeps_the_old_capture
 
 ### R-EZETZ: Other refused reports never notify
 

@@ -249,10 +249,10 @@ enforced_by: review
 
 The clear covers capture, source and ownership version, and publication gets a cleared in-memory mirror, through the
 same relaunch path a named restart's clear uses (R-MMHAC). Every fresh start clears, whether or not the new launch is
-known to report: the old capture names a transcript that does not exist (never saved, or removed after real turns), and
-the new run is a different conversation. Until the new Claude reports its own conversation through the ordinary path,
-the session has no captured identity and offers no Restart (R-S249S). A definitive failure before anything spawned
-restores the old capture with the old run's outcome; an ambiguous one leaves it cleared, as for a named restart.
+known to report: the old capture names a transcript that Farhelm cannot find, and the new run is a different
+conversation. Until the new Claude reports its own conversation through the ordinary path, the session has no captured
+identity and offers no Restart (R-S249S). A definitive failure before anything spawned restores the old capture with the
+old run's outcome; an ambiguous one leaves it cleared, as for a named restart.
 
 Why: a kept capture made each later Restart check the same missing file and start fresh again, so a new run that never
 reported lost its turns silently. Clearing only for launches known not to report would miss a run whose hook fails at

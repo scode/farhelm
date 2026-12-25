@@ -4588,7 +4588,7 @@ struct RelaunchPlan {
     clear_capture: bool,
     argv: Vec<String>,
     /// Which of the launch's commands `argv` is: the resume command, or the
-    /// start command when Claude saved no conversation to resume (see
+    /// start command when Farhelm found no transcript (R-KFY26; see
     /// `Supervisor::restart_session_named`). It selects a command launch's
     /// shell source and the `{farhelm_args}` expansion to match.
     phase: crate::agent_kind::LaunchPhase,
@@ -13493,7 +13493,7 @@ impl Supervisor {
     ///    republication, the span must not be cancellable by the connection
     ///    that asked for it (see that method's docs).
     ///
-    /// Restart resumes, except when Claude saved nothing (step 2): a session
+    /// Restart resumes, except when Claude's transcript is missing (step 2): a session
     /// whose CURRENT offer is not `Resume` is refused before anything is
     /// stopped (see [`relaunch_argv`]). The captured conversation identity is
     /// RETAINED across the relaunch; [`SessionStore::begin_relaunch`] says why.
@@ -14082,15 +14082,21 @@ impl Supervisor {
         // can create the transcript any more, so the answer is final, and a
         // prompt Claude saved at the last moment is resumed. Never a refusal,
         // so the rule that refusals come before the stop still holds. Only a
-        // missing file starts fresh, with no notice beyond this log line
-        // (R-KFY26).
+        // missing file starts fresh (R-KFY26). `relaunch` stores the
+        // notification that names the conversation as soon as it has cleared
+        // the capture (R-2Q321); this line is what is left of the ID if the
+        // supervisor dies before that.
         let (argv, phase) = match fresh_start {
             Some((transcript, fresh))
                 if !crate::agent_kind::conversation_saved(&transcript).await =>
             {
                 info!(
                     session = %session_id,
-                    "restarting with the start command: the agent saved no conversation to resume"
+                    conversation = snapshot
+                        .captured_conversation
+                        .as_deref()
+                        .and_then(crate::agent_kind::claude::session_id),
+                    "restarting with the start command: found no saved copy of the conversation"
                 );
                 (fresh, crate::agent_kind::LaunchPhase::Start)
             }
@@ -14127,11 +14133,11 @@ impl Supervisor {
             false
         };
         // A fresh start always withdraws the old capture (R-XV9Y4): it names a
-        // transcript that does not exist (never saved, or removed after real
-        // turns), and the new run is a different conversation.
+        // transcript Farhelm cannot find, and the new run is a different
+        // conversation.
         // Kept, it would let a later Restart check the same missing file and
-        // start over again, silently leaving behind whatever the new run did
-        // if its report never arrived (R-S249S wants Restart unavailable then).
+        // start over again, leaving behind whatever the new run did if its
+        // report never arrived (R-S249S wants Restart unavailable then).
         // Cleared, Restart waits for the new run's own report.
         //
         // A named start keeps the old capture only when the launch has an
@@ -14232,6 +14238,18 @@ impl Supervisor {
     /// with the one it superseded — a fresh-terminal restart would lose its
     /// new terminal to a reply-building error, which no failure to describe a
     /// session has any standing to do.
+    ///
+    /// ## Telling the user about a dropped conversation
+    ///
+    /// A plan whose phase is `Start` gives up the Claude conversation the
+    /// session was in. The notification that names it (R-NEB0H) is stored as
+    /// soon as the generation transaction has cleared the capture, before
+    /// anything is launched. An orderly stop of the supervisor does not wait
+    /// for this task, and ending the old host alone can take many seconds, so
+    /// a notification stored at the end could be lost with nothing left to
+    /// name the conversation. Clients see it once the session is back on the
+    /// map. Only a definitive failure whose abort put the capture back takes
+    /// it away again, before anyone saw it.
     async fn relaunch(
         self: &Arc<Self>,
         entry: &Arc<SessionEntry>,
@@ -14376,6 +14394,23 @@ impl Supervisor {
                 .expect("restarting-tabs mutex poisoned")
                 .insert(id.clone(), entry.session.host_tabs.clone());
             sessions.remove(&id);
+        }
+        // From what the generation transaction cleared, not from `snapshot`:
+        // that is the conversation this relaunch really gave up. Stored now
+        // rather than with the outcome; see this method's docs. The session is
+        // off the map, so no client sees it before the outcome is known.
+        let dropped = (phase == crate::agent_kind::LaunchPhase::Start)
+            .then_some(claim.prior.cleared_capture.as_ref())
+            .flatten()
+            .and_then(|(conversation, ..)| {
+                crate::agent_kind::claude::session_id(conversation.as_deref()?)
+            });
+        if let Some(conversation) = &dropped {
+            let launch = restart_with
+                .as_ref()
+                .map_or(&entry.info.launch, |bundle| &bundle.launch);
+            self.notify_conversation_dropped(&id, claim.generation, launch, conversation)
+                .await;
         }
         if let Some(gate) = self.seams.faults.restart_window_gate() {
             gate().await;
@@ -14608,6 +14643,15 @@ impl Supervisor {
                     );
                 }
                 drop(sessions);
+                if dropped.is_some() {
+                    // The capture is back exactly when the previous launch is,
+                    // and then nothing was dropped.
+                    if previous_launch_restored {
+                        self.withdraw_conversation_dropped(&id, claim.generation)
+                            .await;
+                    }
+                    self.reload_notification_cell(&id).await;
+                }
                 // Hinted either way: a restored entry is a change from the
                 // window above, and so is a session that stays off the map
                 // because a delete removed it meanwhile.

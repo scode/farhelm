@@ -22,7 +22,7 @@ parts = ["harness-antigravity","direct-agents","launch-agent-options","sessions-
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/claude.md"
-parts = ["harness-claude","launch-agent-options"]
+parts = ["harness-claude","launch-agent-options","sessions-restart"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/codex.md"

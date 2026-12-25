@@ -511,7 +511,7 @@ async fn a_claude_restart_starts_fresh_until_claude_saves_then_resumes() {
     );
     // The fresh start cleared the never-saved conversation (R-XV9Y4), and the new run has not reported yet: the
     // fixture writes its record on the liveness token but reports only when told to below. Until it does, Restart is
-    // unavailable rather than another silent fresh start (R-S249S).
+    // unavailable rather than another fresh start (R-S249S).
     let unreported = snapshot_of(&h, &session.id).await;
     assert_eq!(
         unreported.captured_conversation, None,

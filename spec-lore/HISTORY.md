@@ -1600,6 +1600,11 @@ retired: R-ZP6WB
   preserves the conversation (R-75ND8): when the transcript file Claude reported does not exist once the old agent has
   stopped, Restart runs the session's start command (Restart with, the replacement's) instead of failing to resume;
   R-8DKG3 states the same outcome from the side of Claude's transcript check; source: P0213.1, P0213.3, P0436.5.
+- 2026-12-24 (R-KFY26, R-8DKG3, R-NWSAY, R-75ND8, R-JVJKA, R-XV9Y4, R-NEB0H): the maintainer decided that a Restart that
+  has to start fresh says so and names the conversation it dropped. This replaces the silent fresh start of 2026-11-26
+  and the 2026-12-08 reading that it tells the user nothing; source: triage outcomes
+  `claude-moved-transcript-restarts-fresh.md`, `claude-restart-blank-behind-home-wrapper.md` and
+  `claude-remapped-home-restart-starts-fresh.md`.
 - 2026-10-14 (R-BPTZ2, R-Q6EV7, R-J0AV3): confirmed the brief window after a replaced conversation, that a conversation
   never learned long term is a defect, and that resuming a recorded conversation after tracking silently stopped is an
   accepted consequence; source: P0429.1-P0429.3.
