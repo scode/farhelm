@@ -3870,7 +3870,7 @@ impl ProvisioningService {
             }
         };
         // A completed run can still carry warnings, and the run's own message
-        // is the line a reader sees without opening the steps. Each degraded
+        // repeats them under its last step. Each degraded
         // step adds what it means for the host, so two degraded steps are
         // both named and neither speaks for the other.
         let mut warnings = Vec::new();
@@ -3884,13 +3884,7 @@ impl ProvisioningService {
                 Ok(ActionOutcome::Completed) => (StepStatus::Completed, None),
                 Ok(ActionOutcome::Skipped(message)) => (StepStatus::Skipped, Some(message)),
                 Ok(ActionOutcome::Degraded(message)) => {
-                    warnings.push(match action {
-                        ProvisioningAction::EnableLinger {
-                            login_start_if_refused,
-                            ..
-                        } => login_start_if_refused.clone(),
-                        _ => message.clone(),
-                    });
+                    warnings.push(message.clone());
                     (StepStatus::Degraded, Some(message))
                 }
                 Err(error) => {

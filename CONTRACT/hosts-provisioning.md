@@ -26,7 +26,8 @@ the attention list show this work is in part `hosts-ui`; Tensorlake sandboxes ad
 - R-KTTYS: Before touching a host for initial setup, the helm states exactly what it will do (the files and where, the
   service, persistence) and proceeds only on confirmation.
 - R-QS055: The setup question names the files and the systemd unit or launchd job it will write, and states persistence
-  and reboot behavior for the host's OS (details per OS).
+  and reboot behavior for the host's OS, and on Linux that sessions may end at logout when lingering is refused; a run
+  that could not turn lingering on repeats that and gives the administrator's command (details per OS).
 - R-7FTA7: Each setup path chip shows the helm's home-relative spelling where available and the full host path on hover;
   Copy plan copies the helm's exact plain-text confirmation.
 - R-YPTV5: The user may skip the setup question for later additions from the same helm; the choice is shared by every
@@ -172,10 +173,15 @@ test:crates/farhelm-helm/src/provisioning.rs::positive_absence_returns_a_concret
 
 ### R-QS055: What the setup question says
 
-On Linux it says the supervisor runs persistently and starts at boot, or at login when lingering is refused. On a remote
-Mac it names the job's label, says the job runs now and restarts after a crash, and states the measured reboot behavior.
+On Linux it says the supervisor runs persistently and starts at boot, or, when lingering is refused, that it starts at
+login and that sessions may end when the account's last login ends. A run in which lingering could not be turned on
+repeats that and gives the command an administrator can run (`sudo loginctl enable-linger` with the account's name, or
+with a placeholder when that name is not a plain one). On a remote Mac it names the job's label, says the job runs now
+and restarts after a crash, and states the measured reboot behavior.
 
-enforced_by: test:crates/farhelm-helm/src/provisioning.rs::update_confirmation_names_every_run_step_exactly, review
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::update_confirmation_names_every_run_step_exactly,
+test:crates/farhelm-helm/src/provisioning.rs::conditional_linger_reports_both_outcomes,
+test:crates/farhelm-helm/src/provisioning.rs::the_linger_command_names_only_a_plain_account, review
 
 ### R-7FTA7: Path chips and Copy plan
 

@@ -260,8 +260,8 @@ linux/host-add-interrupted-probe--dark.png 90ae954c3f54ed1e48c96955620fd02b5e6af
 linux/host-add-interrupted-probe--light.png 49a0c20a03db7cade4d0652042f3c54ccb2b8d9b
 linux/host-add-mac-missing-date--dark.png 12a4058e1d089ec51bb0c9d35a9322129d8725e0
 linux/host-add-mac-missing-date--light.png 4c199f1bb40ec1b9efdc7620796c4e987d48b800
-linux/host-add-setup-plan--dark.png 69345a253e1d5178b893aa79fdc7210fbe851169
-linux/host-add-setup-plan--light.png 567853fb9a8b7ad5c713734904e9f5c065872456
+linux/host-add-setup-plan--dark.png 20d5e6d7d6ed34f5d9564f4e5ead4af10b49873a
+linux/host-add-setup-plan--light.png f44448af850f09ec45b019683bdf0b0c44e22451
 linux/host-add-ssh-sign-in--dark.png 3d85ff5a2bbead2dcb9971389f23c7b8f29851f5
 linux/host-add-ssh-sign-in--light.png 2682791d48554040adb644c1226944594fc966ea
 linux/host-add-tailscale-refusal--dark.png 011bb51bcf5a5db7b1c988006150e3530f736269
