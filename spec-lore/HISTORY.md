@@ -2394,6 +2394,9 @@ retired: R-M5WZD
   ask about that recipe's unsaved edits, which are gone if the Delete then fails, because the user has just agreed to
   delete the whole recipe. The app already did this on purpose, but these rules didn't say it. Source: triage outcome
   `close-during-recipe-delete-drops-edits.md`, plan `rules-terminal-and-agents`.
+- 2026-12-24 (R-MX3GK, R-P8E54): both rules described an unsaved choice that was already in use elsewhere and was taken
+  back when its save failed. The app has no such copy: only the control the user changed shows the choice before it is
+  saved. The maintainer decided to correct the rules; source: triage outcome `unsaved-setting-rules-disagree.md`.
 
 ## Desktop app chrome
 

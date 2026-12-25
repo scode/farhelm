@@ -17,9 +17,8 @@
 //!   holds it on screen until the helm answers the latest write, as the sidebar's width does, so held repeats step at
 //!   once and the last write wins (the channel keeps commands in order). A refusal or a lost command ends the hold too,
 //!   so the terminals then show what the helm stores; a failure is logged, never shown. The hold belongs to the UI
-//!   session: a reset drops it. It is the second of the two values a view shows ahead of the store, which R-51HMW
-//!   allows, and it must stay as narrow as the sidebar width's: only the size this
-//!   client stepped, only until the reply to its latest write.
+//!   session: a reset drops it. R-51HMW allows showing the size ahead of the store, and the hold must stay as narrow as
+//!   the sidebar width's: only the size this client stepped, only until the reply to its latest write.
 //! - **The terminals** each follow [`current`] ([`crate::terminal::attached::AttachedTerminal`]'s store observer and
 //!   this module's global), re-measure their cell when it changes, and refit, which resizes the program. A directly
 //!   integrated agent's surface (`direct_agent::DirectAgentView`) draws its transcript and editor at the same size and

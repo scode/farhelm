@@ -48,7 +48,8 @@ checkout fields, and agent trust. Section-specific internals live in `recipes/`,
   checkout controls stay read-only until the setting loads again.
 - R-8WHZV: A trust hint's dismissal is a field of the pushed preference row that Settings and the hint band both read;
   trust and dismissal saves share the preference row's operation key, so one made while another is in flight is refused,
-  and only the stored dismissal shows.
+  and the hint band follows only the stored dismissal, except that its own Don't show again hides it while that save is
+  out.
 
 ## Rules
 
@@ -223,12 +224,13 @@ preference row, which the session pane's hint band reads too, so the dismissal s
 
 A trust save, and a Don't show again from the hint band, go through the operation store under the preference row's key,
 which admits one request per key: either is refused with a "try again" reason while another preference save is in
-flight, and the other way round; they do not queue. The hint band follows only the stored dismissal, never a pending
-one, so after Don't show again the band stays until the helm confirms the save (`agent_trust.rs` and
-`crates/gui/farhelm-gui/src/session_pane/trust_band.rs` module docs).
+flight, and the other way round; they do not queue. The hint band follows the stored dismissal, never the pending choice
+of a Settings switch. Its own Don't show again hides it at once, while that save is out, and a refused save brings it
+back (R-0G3BT; `agent_trust.rs` and `crates/gui/farhelm-gui/src/session_pane/trust_band.rs` module docs).
 
 Why: the helm answers these saves within milliseconds, so a collision is rare enough that a refusal the user retries is
 accepted instead of a queue.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::the_band_follows_only_the_stored_dismissal, review
+test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::the_band_follows_only_the_stored_dismissal,
+test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::dont_show_again_stores_the_shared_dismissal, review

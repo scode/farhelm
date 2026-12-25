@@ -21,6 +21,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   (R-39S32), so the rule now says so in its summary and detail. Found by the spec review of the
   `docs-and-comment-cleanup` plan, after R-EJKGK's detail had dropped the same wrong cap field; source: the code,
   correcting the rule's wording with no change in behavior.
+- 2026-12-24 (R-898GY): the maintainer decided that a control may show its own pending choice until the save's reply,
+  and that an unsaved choice never applies outside that control. R-51HMW holds the exceptions, and its history says why;
+  source: triage outcome `unsaved-setting-rules-disagree.md`.
 
 ## Rejected designs
 

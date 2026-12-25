@@ -1580,10 +1580,6 @@ consequences.
   `the_cards_words_name_the_cause_the_remedy_and_the_evidence` (`session_pane/unavailable_tests.rs:914`) claims every
   cause but skips five host states and three evidence lines.
 
-- [`unsaved-setting-rules-disagree.md`](unsaved-setting-rules-disagree.md) — Spec text: `R-51HMW`, `R-H800G` and
-  `R-898GY` forbid showing an unsaved setting, which Settings' switches do on purpose, while `R-MX3GK`, `R-P8E54` and
-  `R-GP73S` assume an app-wide unsaved copy.
-
 - [`container-delete-drops-keyboard-focus.md`](container-delete-drops-keyboard-focus.md) — Leftover container Delete and
   Refresh are drawn disabled, not busy, while a deletion runs (`settings/containers.rs:457`), so a confirmed Delete
   loses keyboard focus (`R-DK175`); the sandbox list does it right.

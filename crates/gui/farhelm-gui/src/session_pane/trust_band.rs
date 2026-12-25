@@ -28,8 +28,9 @@
 //!
 //! NOTE: Three deviations, recorded in the parity file
 //! (`docs/gpui/parity/sidebar-and-session-view.md`, "Deviations from the old app"): no band under the unavailable
-//! card; only the stored dismissal shows, never a Settings switch's pending one; and a Don't show again pressed while
-//! another preference save is out is refused with the shared busy line, where the old app queued it.
+//! card; besides the band's own Don't show again, only the stored dismissal hides it, never a Settings switch's pending
+//! one (R-P8E54); and a Don't show again pressed while another preference save is out is refused with the shared busy
+//! line, where the old app queued it.
 
 use std::collections::HashSet;
 

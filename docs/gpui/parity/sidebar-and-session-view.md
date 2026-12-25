@@ -1748,8 +1748,9 @@ question, when Settings closes and on Don't show again.
 
 Case: Claude trust band discards a newer Settings overlay after its origin closes.
 
-ported, as the GPUI app's rules have it: the band shows only the stored dismissal (Deviations), so a Settings choice the
-helm refuses never shows on it. A switch press while the band's save is out is refused by the operation store.
+ported, as the GPUI app's rules have it: besides its own button the band follows only the stored dismissal (Deviations),
+so a Settings choice the helm refuses never shows on it. A switch press while the band's save is out is refused by the
+operation store.
 
 - crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs `the_band_follows_only_the_stored_dismissal`
 
@@ -2261,8 +2262,8 @@ Where the port does not match the old app, and why. Each stays until the work na
   is not visible (R-45MFK: Claude's band shows while its trust question is visible, and R-AB9VF: Codex's and Muse's
   while theirs is "current in the agent terminal"); the old view drew it there (orchestrator, 2026-11-16, for Claude's
   band, which the other two share).
-- The band shows only the stored dismissal, never a Settings switch's pending one as the old band did (decided by the
-  sidebar-and-session-view area on 2026-11-16).
+- Besides its own Don't show again, only the stored dismissal hides the band, never a Settings switch's pending one as
+  the old band did (decided by the sidebar-and-session-view area on 2026-11-16).
 - A Don't show again pressed while another preference save holds the row's key sends nothing and says so with the shared
   busy line ("Not saved: another operation was in progress. Try again."). The old app queued the press; here it is
   refused visibly, per the migration's orchestrator's decision of 2026-11-14 on presses the operation store refuses.

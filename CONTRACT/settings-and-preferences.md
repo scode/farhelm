@@ -44,11 +44,12 @@ error rule and its full list of best-effort exceptions are in the global part.
   clicks, trust-hint visibility, host confirmations, idle auto-suspend and opt-out-on, they revert and show an adjacent
   error if the newest save fails. The recording and bottom-bar pickers use a window notice instead (exceptions in
   detail).
-- R-MX3GK: A failed newest save of naming, frame colors, link clicks, the voice shortcut or microphone choice also
-  reverts the shared choice used by mounted terminals and later actions.
+- R-MX3GK: An unsaved naming, frame color, link click, voice shortcut or microphone choice shows only in its own
+  control; mounted terminals and later actions use the saved choice, also after a failed save.
 - R-FN7TM: A superseded save result neither reports an error nor reverts a newer choice.
-- R-P8E54: A trust-hint choice copied into a reopened Settings or another mounted hint stops being current when its save
-  fails; reopening never inherits the failed choice or alert.
+- R-P8E54: An unsaved trust-hint choice shows only in the control that made it: the Settings switch, or the hint whose
+  Don't show again was pressed. Otherwise a mounted hint and a reopened Settings follow the saved choice, and reopening
+  never inherits a failed choice or its alert.
 
 **The Settings dialog**
 
@@ -262,11 +263,13 @@ test:crates/gui/farhelm-gui/src/hosts/setup/tests.rs::an_unsaved_dont_ask_again_
 test:crates/gui/farhelm-gui/src/hosts/setup/tests.rs::the_unsaved_dont_ask_again_notice_goes_once_the_choice_is_on,
 test:crates/gui/farhelm-gui/src/hosts/remove/tests.rs::an_unsaved_dont_ask_again_for_removal_posts_a_notice, review
 
-### R-MX3GK: A failed newest save reverts the shared choice
+### R-MX3GK: An unsaved choice applies nowhere else
 
-For quick-launch naming, terminal-frame colors, terminal link clicks, the voice shortcut and the microphone choice, a
-failed newest save also reverts the shared (app-wide) choice. Mounted terminals and later actions cannot keep using a
-failed save. In particular, all three microphone pickers agree again on the helm's saved choice (R-KJ5VF).
+For quick-launch naming, terminal-frame colors, terminal link clicks, the voice shortcut and the microphone choice, only
+the control the user changed may show the new choice before it is saved (R-GP73S). Mounted terminals and later actions
+use the helm's saved choice throughout, so they can never use one whose save failed. Where another rule says that such a
+choice applies at once, it means as soon as it is saved, in every open terminal. In particular, all three microphone
+pickers agree on the helm's saved choice once a save has failed (R-KJ5VF).
 
 enforced_by: review
 
@@ -279,13 +282,14 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/status/tests.rs::a_newer_choice_in_settings_or_elsewhere_retires_the_failed_save,
 review
 
-### R-P8E54: Copied trust-hint choices after a failed save
+### R-P8E54: An unsaved trust-hint choice
 
-A trust-hint choice copied by a reopened Settings dialog or another mounted hint also stops being current when its save
-fails. Reopening Settings while that save is pending does not keep the failed choice alive or inherit the closed
-dialog's alert.
+A mounted hint never follows the pending choice of a Settings switch, only the saved one. Its own **Don't show again**
+hides it while that save is out, and a refused save brings it back (R-0G3BT). Reopening Settings while a trust-hint save
+is pending does not keep a choice alive that then fails, or inherit the closed dialog's alert.
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::the_band_follows_only_the_stored_dismissal, review
 
 ### R-AP3N5: The Settings sections
 
