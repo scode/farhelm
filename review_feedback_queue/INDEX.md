@@ -2959,21 +2959,9 @@ consequences.
   `transition_policy_covers_every_state_and_transition` (`supervisor/src/store.rs:8248`) claims to be exhaustive but is
   a hand-written list missing 12 of 36 pairs, and a new variant would still compile.
 
-- [`seal-test-misses-empty-metadata.md`](seal-test-misses-empty-metadata.md) — Test gap: the seal test
-  (`supervisor/src/store.rs:9016`) claims to cover a missing `supervisor_meta` row, but its two inserts create the row
-  before the first seal.
-
-- [`stale-generation-admission-untested.md`](stale-generation-admission-untested.md) — Test gap: no test isolates the
-  `generation = ?2` condition in `admit_ownership_proven_conversation` and `admit_pinned_conversation`
-  (`supervisor/src/store.rs:9696`), though two claim to (`R-BT97N`, `R-ARM0G`).
-
 - [`upgraded-schema-constraints-unchecked.md`](upgraded-schema-constraints-unchecked.md) — Test gap:
   `migrated_and_fresh_schemas_agree` (`supervisor/src/store.rs:9323`) never probes the owner-record CHECK or the
   `failed_before_host` 0/1 CHECK, so an upgrade step that lost either would pass.
-
-- [`seal-test-omits-launching-sessions.md`](seal-test-omits-launching-sessions.md) — Test gap: the seal test
-  (`supervisor/src/store.rs:9016`) counts only an Exited other session, never a Launching one, though `R-NE49M` and
-  `R-5HNEH` cite it for 'any state'.
 
 - [`sealed-refusal-cannot-be-read-back.md`](sealed-refusal-cannot-be-read-back.md) — `error_kind_from_column`
   (`supervisor/src/store.rs:1129`) has no arm for `sealed`, and the test that claims to try every `ErrorKind`
@@ -2986,10 +2974,6 @@ consequences.
 - [`schema-migration-test-skips-command.md`](schema-migration-test-skips-command.md) — Test gap:
   `schema_25_drops_profile_snapshots_and_keeps_the_session` (`supervisor/src/store.rs:16959`) promises the command and
   the rest of the row survive but asserts only the conversation and the dropped columns.
-
-- [`stale-launch-notice-untested.md`](stale-launch-notice-untested.md) — Test gap:
-  `session_notifications_cap_once_per_launch_and_follow_the_session` (`supervisor/src/store.rs:13716`) refuses only
-  `generation + 1`, never an older launch, though its doc promises the latter.
 
 - [`refused-archive-trust-test-reads-early.md`](refused-archive-trust-test-reads-early.md) — Test gap:
   `claude_trust_survives_a_refused_archive` (`service/teardown.rs:2444`) reads `.claude.json` without waiting for the

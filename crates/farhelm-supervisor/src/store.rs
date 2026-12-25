@@ -9502,6 +9502,21 @@ mod tests {
         );
 
         store.delete_session("exited", None).await.unwrap();
+        store
+            .insert_session(launching_row("starting"), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            store.seal_unless_other_sessions("deleting").await.unwrap(),
+            SealCount::Others(1),
+            "a session that is still starting counts"
+        );
+        assert!(
+            !store.is_sealed().await.unwrap(),
+            "nothing is written while a session is starting"
+        );
+
+        store.delete_session("starting", None).await.unwrap();
         assert_eq!(
             store.seal_unless_other_sessions("deleting").await.unwrap(),
             SealCount::Sealed
@@ -9514,6 +9529,27 @@ mod tests {
         drop(store);
         let reopened = SessionStore::open(&path, true).await.expect("reopen");
         assert!(reopened.is_sealed().await.unwrap(), "the seal is durable");
+
+        // Whatever first writes to the metadata table creates its row; above,
+        // that was inserting a session. Nothing has written to this store,
+        // so here the seal has to create it.
+        let path = dir.path().join("never-used.db");
+        let store = SessionStore::open(&path, true).await.expect("open");
+        let rows: i64 = Connection::open(&path)
+            .expect("open raw")
+            .query_row("SELECT COUNT(*) FROM supervisor_meta", [], |r| r.get(0))
+            .expect("count metadata rows");
+        assert_eq!(rows, 0, "a new database has no metadata row yet");
+        assert_eq!(
+            store.seal_unless_other_sessions("deleting").await.unwrap(),
+            SealCount::Sealed
+        );
+        drop(store);
+        let reopened = SessionStore::open(&path, true).await.expect("reopen");
+        assert!(
+            reopened.is_sealed().await.unwrap(),
+            "the seal is durable without an earlier session"
+        );
     }
 
     /// An upgrade leaves ownership unset while preserving the host
@@ -10151,7 +10187,9 @@ mod tests {
     /// repeat-attribution-before-commit meaningful. If the CAS compared
     /// the generation alone, a readiness refresh or a concurrent report
     /// landing between verification and commit would be silently
-    /// overwritten by stale evidence — including its version.
+    /// overwritten by stale evidence — including its version. If it left
+    /// the generation out, a report from before a Restart could replace the
+    /// conversation the new launch resumed.
     #[farhelm_testtrace::test]
     async fn admitting_a_proven_binding_commits_version_atomically_with_cas() {
         let (_dir, store) = fresh_store().await;
@@ -10216,6 +10254,49 @@ mod tests {
         assert_eq!(
             row.capture_ownership_version, 1,
             "both stale attempts leave the committed version alone"
+        );
+
+        // A relaunch keeps the conversation and its version, so after one the
+        // same call differs between the launches only in the generation.
+        let basis = OfferBasis {
+            captured_conversation: Some("conv-new".to_string()),
+            capture_ownership_version: 1,
+        };
+        let claim = claimed(
+            store
+                .begin_relaunch("proven", basis, false)
+                .await
+                .expect("begin relaunch"),
+        );
+        let relaunched = store
+            .session("proven")
+            .await
+            .expect("read relaunched row")
+            .expect("row survives");
+        assert!(
+            !store
+                .admit_ownership_proven_conversation("proven", 0, Some("conv-new"), 1, "conv-late")
+                .await
+                .expect("admission from the earlier launch"),
+            "an earlier launch's report must not replace the conversation"
+        );
+        assert_eq!(
+            store.session("proven").await.expect("reread").as_ref(),
+            Some(&relaunched),
+            "the refused report changes nothing"
+        );
+        assert!(
+            store
+                .admit_ownership_proven_conversation(
+                    "proven",
+                    claim.generation,
+                    Some("conv-new"),
+                    1,
+                    "conv-late",
+                )
+                .await
+                .expect("admission from the current launch"),
+            "the same report from the current launch commits"
         );
     }
 
@@ -11538,6 +11619,9 @@ mod tests {
     /// a prior process pin. Claude must keep Restart at ownership version 0.
     /// Stale pin or binding snapshots cannot partially adopt, and aborting a
     /// relaunch restores external-run facts without restoring process authority.
+    /// A report from before the relaunch changes nothing even when it expects
+    /// the binding, version and pin the row now has (R-BT97N): the generation
+    /// alone refuses it.
     #[farhelm_testtrace::test]
     async fn report_pin_cas_reload_and_relaunch_share_the_launch_contract() {
         for (seed, version, _, capture) in report_pin_rows("pinned") {
@@ -11626,13 +11710,26 @@ mod tests {
                     .unwrap()
             );
             assert_eq!(store.report_pin("pinned").await.unwrap(), None);
+            let aborted = store.session("pinned").await.unwrap().unwrap();
             assert!(
                 !store
                     .admit_pinned_conversation(&row, Some(pin), "late", pin, version, None)
                     .await
                     .unwrap()
             );
+            // The relaunch cleared the pin, so expecting none leaves only the
+            // generation out of date. The admission under the current one
+            // below is the control.
+            assert!(
+                !store
+                    .admit_pinned_conversation(&row, None, "late", pin, version, None)
+                    .await
+                    .unwrap(),
+                "an earlier launch's report must not replace the conversation"
+            );
+            assert_eq!(store.report_pin("pinned").await.unwrap(), None);
             let current = store.session("pinned").await.unwrap().unwrap();
+            assert_eq!(current, aborted, "refused reports change nothing");
             assert_eq!(current.capture_ownership_version, version);
             assert_eq!(current.captured_conversation.as_deref(), Some(capture));
             assert!(
@@ -14284,6 +14381,42 @@ mod tests {
         assert_eq!(listed[0].text, "n11");
         assert_eq!(listed[0].at, 211);
 
+        // A Restart moves the session on: a warning still in flight from the
+        // earlier launch neither adds a notification nor refreshes one of its
+        // own that is still listed. Those are two statements, so both are tried.
+        claimed(
+            store
+                .begin_relaunch("s1", uncaptured_basis(), false)
+                .await
+                .expect("begin relaunch"),
+        );
+        assert!(
+            !store
+                .record_session_notification("s1", generation, "late_kind", "late", 300, false)
+                .await
+                .expect("record a new kind for the earlier launch"),
+            "an earlier launch adds no notification"
+        );
+        assert!(
+            !store
+                .record_notification_with_admission(
+                    "s1",
+                    generation,
+                    "kind_11",
+                    "late",
+                    301,
+                    NotificationAdmission::RefreshChanged,
+                )
+                .await
+                .expect("refresh a listed kind for the earlier launch"),
+            "an earlier launch refreshes no notification"
+        );
+        assert_eq!(
+            store.session_notifications("s1").await.expect("list"),
+            listed,
+            "the earlier launch's warnings change nothing"
+        );
+
         store.delete_session("s1", None).await.expect("delete");
         insert_running(&store, "s1").await;
         assert!(
@@ -16853,8 +16986,11 @@ mod tests {
     /// Fenced by `generation` like every other capture write: a report
     /// belonging to a launch this supervisor has already relaunched past
     /// (a stale hook process the kill sweep somehow missed, or one racing
-    /// a restart) must not land on the row's CURRENT generation. There is no write-once identity precondition, so
-    /// the generation fence is the whole story for this test.
+    /// a restart) must not land on the row's CURRENT generation. This
+    /// tries the two writers that prove no process ownership; the two
+    /// admission writers have tests of their own. The first has no other
+    /// precondition; the second also compares the conversation it expects,
+    /// which matches here, so the generation is what refuses either (R-BT97N).
     #[farhelm_testtrace::test]
     async fn a_report_with_a_stale_generation_changes_nothing() {
         let (_dir, store) = fresh_store().await;
@@ -16873,9 +17009,23 @@ mod tests {
                 .expect("stale report"),
             "generation 0 no longer exists once the relaunch opened generation 1"
         );
+        assert!(
+            !store
+                .replace_reported_conversation_if_current("s1", 0, None, "conv-stale")
+                .await
+                .expect("stale replacement"),
+            "a matching conversation must not carry an earlier launch's report"
+        );
         let row = store.session("s1").await.expect("read").expect("present");
         assert_eq!(row.captured_conversation, None);
         assert_eq!(row.conversation_source, None);
+        assert!(
+            store
+                .replace_reported_conversation_if_current("s1", 1, None, "conv-stale")
+                .await
+                .expect("current replacement"),
+            "the same replacement from the current launch commits"
+        );
     }
 
     /// The title is the one metadata column a caller may overwrite, and
