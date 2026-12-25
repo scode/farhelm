@@ -19,7 +19,7 @@ use gpui::{
     AnyWindowHandle, App, Context, Entity, EntityId, Global, Subscription, Task, WeakEntity, Window,
 };
 
-use super::files::Stopped;
+use super::files::{Stopped, Undelivered};
 use super::notice::Destination as Recipient;
 use super::overlay::Refusal;
 use super::recordings::{self, RecordingId, Subject};
@@ -922,8 +922,9 @@ impl Controller {
     }
 
     /// Close the microphone, let the host sleep, and leave what was said with
-    /// the holder. `why` is what the caller saw. A suspended host explains any
-    /// of it better.
+    /// the holder, which uploads it if the user had already pressed Send.
+    /// `why` is what the caller saw. A suspended host explains any of it
+    /// better.
     ///
     /// Without audio there is no recording to carry the reason. Then only a
     /// lost connection needs a notice: the user caused or can see the rest.
@@ -933,6 +934,7 @@ impl Controller {
         let Capture {
             recording,
             destination,
+            intent,
             ..
         } = capture;
         let why = if destination.suspended(cx) {
@@ -940,8 +942,18 @@ impl Controller {
         } else {
             why
         };
-        if let Some(id) = recording {
-            recordings::keep(id, why.clone(), cx);
+        // The user had already sent it, so what was heard still goes to the host. A lost connection has nowhere to
+        // upload to, and keeps the recording like a failed microphone does (R-D30DP).
+        let sent = intent == Intent::Send
+            && matches!(why, Stopped::Switched | Stopped::Left | Stopped::AgentEnded);
+        match recording {
+            Some(id) if sent => {
+                let transfers = owner(cx).and_then(|owner| owner.read(cx).transfers().cloned());
+                let left = Undelivered::after_leaving(&why);
+                recordings::upload_unattended(id, "voice-1.wav".into(), transfers, left, cx);
+            }
+            Some(id) => recordings::keep(id, why.clone(), cx),
+            None => {}
         }
         match why {
             Stopped::Suspended if recording.is_none() => notices::post(suspended_notice(), cx),

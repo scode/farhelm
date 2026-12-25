@@ -7,7 +7,9 @@
 //! A recording is being recorded (no reason to stop yet), kept, or on its way to an agent. The upload belongs here too,
 //! so that leaving the view that sent it doesn't lose the speech. That view's attachment queue
 //! ([`crate::terminal::attachments`]) still gives the upload its turn and its place among the attachments, and the view
-//! alone decides whether the prompt can be typed. Until it says so ([`delivered`]), the recording stays.
+//! alone decides whether the prompt can be typed. Until it says so ([`delivered`]), the recording stays. When that view
+//! is gone before the upload's turn came, it uploads without a queue, and nobody types the prompt
+//! ([`upload_unattended`]).
 //!
 //! Nothing here sends a recording by itself.
 //!
@@ -157,6 +159,8 @@ pub(crate) struct Recordings {
     /// `None` keeps recordings in memory only, when the host has no folder to give.
     writes: Option<async_channel::Sender<(Uuid, Change)>>,
     _writer: Option<Task<()>>,
+    /// Farhelm is closing ([`quit`]).
+    quitting: bool,
 }
 
 struct Holder(Entity<Recordings>);
@@ -168,6 +172,7 @@ pub(crate) fn install(cx: &mut App) {
         all: Vec::new(),
         writes: None,
         _writer: None,
+        quitting: false,
     });
     cx.set_global(Holder(recordings));
 }
@@ -329,6 +334,47 @@ pub(crate) fn upload(
     view: WeakEntity<Attachments>,
     cx: &mut App,
 ) -> bool {
+    start(id, filename, transfers, Some(view), cx)
+}
+
+/// The user pressed Send and then left, for the reason `left`, before the recording's turn came or before the
+/// microphone had handed over its last audio. Finish what they asked for as far as it's safe: get the file to the
+/// session's host, and let the recording wait there with its path (R-D30DP). No queue orders it, since nothing gets
+/// typed when it lands.
+///
+/// Farhelm closing drops the views too, and that isn't the user leaving one. Then nothing starts, and the next start
+/// says that the recording wasn't sent.
+pub(crate) fn upload_unattended(
+    id: RecordingId,
+    filename: String,
+    transfers: Option<Transfers>,
+    left: Undelivered,
+    cx: &mut App,
+) {
+    let Some(session) = change(id, cx, |recording| recording.description.session.clone()) else {
+        return;
+    };
+    // Its session doesn't change, so neither does its title.
+    if sending(id, &session, None, cx).is_none() {
+        return;
+    }
+    if quitting(cx) {
+        change(id, cx, |recording| recording.upload = None);
+    } else {
+        leave(id, left, cx);
+        start(id, filename, transfers, None, cx);
+    }
+}
+
+/// Upload the recording for `view`, or for nobody: then its session keeps it with the file's path until the next Send.
+/// Returns what [`upload`] does.
+fn start(
+    id: RecordingId,
+    filename: String,
+    transfers: Option<Transfers>,
+    view: Option<WeakEntity<Attachments>>,
+    cx: &mut App,
+) -> bool {
     let Some(holder) = holder(cx) else {
         return false;
     };
@@ -358,7 +404,9 @@ pub(crate) fn upload(
                 return;
             }
             // The view answers from its subscriber, which runs before this update returns.
-            let _ = view.update(cx, |view, cx| view.recording_ended(landed, cx));
+            if let Some(view) = view {
+                let _ = view.update(cx, |view, cx| view.recording_ended(landed, cx));
+            }
             // Nobody did: the view is gone. By now the reason says so.
             let _ = this.update(cx, |recordings, cx| {
                 if recordings.get(id.0).is_some_and(|r| r.upload.is_some()) {
@@ -412,6 +460,19 @@ pub(crate) fn uploading(id: RecordingId, cx: &App) -> bool {
             .get(id.0)
             .is_some_and(|recording| recording.upload.is_some())
     })
+}
+
+/// Farhelm is about to close. Quitting interrupts uploads (R-W5BYY), so releasing the views from here on must not start
+/// any ([`upload_unattended`]). One that lands during the shutdown could no longer be recorded, and the next start would
+/// offer the recording as if it had never been sent.
+pub(crate) fn quit(cx: &mut App) {
+    if let Some(recordings) = holder(cx) {
+        recordings.update(cx, |recordings, _| recordings.quitting = true);
+    }
+}
+
+pub(crate) fn quitting(cx: &App) -> bool {
+    holder(cx).is_some_and(|recordings| recordings.read(cx).quitting)
 }
 
 /// The connection to the helm was reset, which ends every upload (R-6YTCT). Keep the recordings, and send none of them

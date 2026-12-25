@@ -3238,18 +3238,25 @@ mod voice {
     /// The bytes of the one upload since the last look, and the session it went to.
     #[track_caller]
     fn one_upload(transfers: &mut FakeTransfers) -> (String, Vec<u8>) {
-        let sent = transfers.take();
-        let [
-            FakeTransfer::Upload {
-                session,
-                source: UploadSource::Bytes(bytes),
-                ..
-            },
-        ] = sent.as_slice()
+        let (session, bytes, _) = recording_upload(transfers);
+        (session, bytes)
+    }
+
+    /// The same with its answer, which the test then owes.
+    #[track_caller]
+    fn recording_upload(transfers: &mut FakeTransfers) -> (String, Vec<u8>, FakeAnswer<String>) {
+        let mut sent = transfers.take();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        let FakeTransfer::Upload {
+            session,
+            source: UploadSource::Bytes(bytes),
+            answer,
+            ..
+        } = sent.remove(0)
         else {
-            panic!("expected one recording upload, got {sent:?}");
+            panic!("expected a recording upload");
         };
-        (session.clone(), bytes.to_vec())
+        (session, bytes, answer)
     }
 
     /// The finding this behavior exists for: an agent that ends while the user
@@ -3537,6 +3544,222 @@ mod voice {
         settle(fleet.cx);
         assert!(transfers.take().is_empty());
         assert_eq!(kept(&mut fleet).unwrap().length, recordings::length(2));
+    }
+
+    /// With session b open, finish the upload that was under way for a, and come
+    /// back: one Send has to insert the prompt without a second upload.
+    #[track_caller]
+    fn return_to_the_upload(
+        fleet: &mut Fleet<'_>,
+        transfers: &mut FakeTransfers,
+        answer: FakeAnswer<String>,
+    ) {
+        answer.answer(Ok("/state/voice.wav".into()));
+        settle(fleet.cx);
+        let notices = kept_notices(fleet.cx);
+        assert_eq!(notices.len(), 1);
+        assert!(notices[0].ends_with("Not sent to the agent because you switched away."));
+        click(fleet.cx, "session-row-a");
+        settle(fleet.cx);
+        fleet.go_live(2);
+        assert_kept(fleet, "Not sent to the agent because you switched away.");
+        for index in 0..=2 {
+            assert_eq!(fleet.input(index), [], "typed into terminal {index}");
+        }
+        click(fleet.cx, "voice-kept-send");
+        settle(fleet.cx);
+        assert!(transfers.take().is_empty());
+        assert!(
+            matches!(
+                fleet.input(2).as_slice(),
+                [(GridInput::Paste { data, .. }, true), ..] if data.contains("/state/voice.wav")
+            ),
+            "the prompt is in"
+        );
+        assert_eq!(kept(fleet), None);
+    }
+
+    /// The pill is gone as soon as the user presses Send, so they can't tell
+    /// whether the microphone has finished. Leaving in that moment used to
+    /// throw the prompt away. What was heard goes to the host without another
+    /// Send, but nothing is typed for a user who isn't looking.
+    #[gpui::test]
+    fn voice_leaving_right_after_send_still_uploads(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        listen(&mut fleet, &mic, 0);
+        say(&mut fleet, &mic, 0, vec![1, 2]);
+        click(fleet.cx, "voice-send");
+        settle(fleet.cx);
+        assert_draining(&mut fleet, &mic, 0, &mut transfers);
+        click(fleet.cx, "session-row-b");
+        settle(fleet.cx);
+        assert!(mic.starts.borrow()[0].events.is_closed());
+        assert_eq!(fleet.helm.recording_host(), None);
+        fleet.go_live(1);
+        // On its way there is nothing to decide, so no notice either.
+        assert_eq!(kept_notices(fleet.cx), [""; 0]);
+        let (session, bytes, answer) = recording_upload(&mut transfers);
+        assert_eq!((session.as_str(), bytes), ("a", voice::wav(&[1, 2])));
+        return_to_the_upload(&mut fleet, &mut transfers, answer);
+    }
+
+    /// The upload belongs to nobody's view, so it goes on when the user opens
+    /// another session, and doesn't start again.
+    #[gpui::test]
+    fn voice_leaving_during_the_upload_finishes_it(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        listen(&mut fleet, &mic, 0);
+        click(fleet.cx, "voice-send");
+        settle(fleet.cx);
+        let answer = hand_off(&mut fleet, &mic, 0, false, &mut transfers);
+        click(fleet.cx, "session-row-b");
+        settle(fleet.cx);
+        fleet.go_live(1);
+        assert!(transfers.take().is_empty());
+        return_to_the_upload(&mut fleet, &mut transfers, answer);
+    }
+
+    /// Sending to an agent that ends in that moment still gets the file to the
+    /// host, and gives the true reason why nothing was typed.
+    #[gpui::test]
+    fn voice_agent_exit_right_after_send_still_uploads(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        listen(&mut fleet, &mic, 0);
+        say(&mut fleet, &mic, 0, vec![1, 2]);
+        click(fleet.cx, "voice-send");
+        settle(fleet.cx);
+        fleet.opened.borrow_mut()[0].0.output(ended_by_signal(15));
+        settle(fleet.cx);
+        let (_, bytes, answer) = recording_upload(&mut transfers);
+        assert_eq!(bytes, voice::wav(&[1, 2]));
+        answer.answer(Ok("/state/voice.wav".into()));
+        settle(fleet.cx);
+        assert_kept(&mut fleet, "Not sent because the agent ended.");
+        assert_eq!(fleet.input(0), []);
+    }
+
+    /// A chat's draft is as invisible behind a shell tab as a terminal is. The
+    /// recording waits for the user to come back, and then becomes an ordinary
+    /// prompt of theirs.
+    #[gpui::test]
+    fn voice_leaving_a_chat_right_after_send_still_uploads(cx: &mut TestAppContext) {
+        let (cx, view, mic, mut agent, mut helm, mut transfers) = live_chat(cx);
+        let mut tabbed = change(
+            listing_meta(&["a"], 1, false),
+            &[session("a").agent_kind("antigravity-acp").tabs(1)],
+            &[],
+        );
+        tabbed.upsert[0].value["launch"]["selection"]["harness"] = "antigravity-acp".into();
+        helm.push(tabbed);
+        settle(cx);
+        send_from_chat(cx, &mic, 0);
+        assert!(transfers.take().is_empty(), "the recorder isn't done");
+        click(cx, "session-terminal-tab-tab-0");
+        settle(cx);
+        let (session, bytes, answer) = recording_upload(&mut transfers);
+        assert_eq!((session.as_str(), bytes), ("a", voice::wav(&[1, 2])));
+        answer.answer(Ok("/srv/voice.wav".into()));
+        settle(cx);
+        assert_eq!(
+            view.read_with(cx, |view, cx| view.draft(cx)).as_deref(),
+            Some("")
+        );
+        click(cx, "session-terminal-tab-agent");
+        settle(cx);
+        let words = test_support::label(cx, "voice-kept-status").unwrap();
+        assert!(
+            words.starts_with("Not sent to the agent because you switched away."),
+            "{words}"
+        );
+        agent.received();
+        click(cx, "voice-kept-send");
+        settle(cx);
+        assert!(transfers.take().is_empty());
+        assert!(test_support::label(cx, "voice-kept-status").is_none());
+        let sent = agent.received();
+        assert!(
+            matches!(
+                sent.as_slice(),
+                [FakeDirectAgentRequest::Input {
+                    input: DirectAgentInput::SendPrompt { attachments, .. },
+                    delivered: true,
+                }]
+                    if attachments.as_slice() == ["/srv/voice.wav"]
+            ),
+            "{sent:?}"
+        );
+    }
+
+    /// Opening another session takes a chat's view apart, unlike opening a tab
+    /// of its own. The upload that Send started goes out once, for the chat's
+    /// session, and the recording waits for the user to return.
+    #[gpui::test]
+    fn voice_leaving_a_chat_for_another_session_uploads_once(cx: &mut TestAppContext) {
+        let (cx, view, mic, _agent, mut helm, mut transfers) = live_chat(cx);
+        helm.push(change(
+            listing_meta(&["a", "b"], 2, false),
+            &[session("b")],
+            &[],
+        ));
+        settle(cx);
+        send_from_chat(cx, &mic, 0);
+        mic.starts.borrow()[0]
+            .events
+            .try_send(VoiceEvent::Finished {
+                samples: vec![3],
+                capped: false,
+            })
+            .unwrap();
+        settle(cx);
+        let (session, bytes, answer) = recording_upload(&mut transfers);
+        assert_eq!((session.as_str(), bytes), ("a", voice::wav(&[1, 2, 3])));
+        click(cx, "session-row-b");
+        settle(cx);
+        assert!(transfers.take().is_empty());
+        answer.answer(Ok("/srv/voice.wav".into()));
+        settle(cx);
+        assert_eq!(
+            view.read_with(cx, |view, cx| view.draft(cx)).as_deref(),
+            Some("")
+        );
+        let notices = kept_notices(cx);
+        assert_eq!(notices.len(), 1);
+        assert!(notices[0].ends_with("Not sent to the agent because you switched away."));
+    }
+
+    /// Dictate two samples into the open chat and press Send. The recorder
+    /// still owes its last buffer.
+    fn send_from_chat(cx: &mut VisualTestContext, mic: &Mic, index: usize) {
+        assert!(cx.update(controller::press));
+        cx.update(controller::release);
+        for event in [VoiceEvent::Ready, VoiceEvent::Samples(vec![1, 2])] {
+            mic.starts.borrow()[index].events.try_send(event).unwrap();
+        }
+        settle(cx);
+        click(cx, "voice-send");
+        settle(cx);
+    }
+
+    /// Quitting asks nothing and saves nothing extra, so what is on disk during
+    /// an upload already has to tell the next start that it may have arrived.
+    #[gpui::test]
+    fn voice_quit_during_an_upload_offers_the_recording_again(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        let folder = save_recordings(fleet.cx);
+        listen(&mut fleet, &mic, 0);
+        click(fleet.cx, "voice-send");
+        settle(fleet.cx);
+        let _upload = hand_off(&mut fleet, &mic, 0, false, &mut transfers);
+        fleet.cx.update(|_, cx| {
+            recordings::install(cx);
+            recordings::open(folder.path().join("voice-recordings"), cx);
+        });
+        settle(fleet.cx);
+        assert_kept(
+            &mut fleet,
+            "The upload was cut off, so the recording may already be on the host. Sending again may add a second copy.",
+        );
+        assert!(transfers.take().is_empty());
     }
 
     /// The connection can break while a sent recording uploads. Nobody can say

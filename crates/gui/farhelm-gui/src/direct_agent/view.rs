@@ -2355,6 +2355,9 @@ pub struct DirectAgentView {
     _uploaded: Option<Subscription>,
     /// A parked set stays live. Even a switch away and back during upload must revoke permission to auto-send.
     voice_generation: u64,
+    /// Nothing has drawn this view since [`Self::tab_hidden`]. A recording that lands now would go into a draft that the
+    /// user can't see, so it waits at its session's bar instead (R-27FD6).
+    hidden: bool,
 }
 
 impl DirectAgentView {
@@ -2493,6 +2496,7 @@ impl DirectAgentView {
             _attachments: attachment_watch,
             _uploaded: None,
             voice_generation: 0,
+            hidden: false,
         };
         view.open(cx);
         view
@@ -2554,6 +2558,7 @@ impl DirectAgentView {
     /// reuse that record as already on screen, so a press could act before the frame is shown (R-DBDAA, R-TS3VJ). A
     /// conversation drawn but not shown yet never goes up either, so it must not count as seen.
     pub(crate) fn tab_hidden(&mut self, cx: &mut Context<Self>) {
+        self.hidden = true;
         self.disarm_guards();
         self.drawn_connection = None;
         // Coming back to the tab is not typing in it, so a form found waiting then may open at once.
@@ -5650,8 +5655,8 @@ impl DirectAgentView {
     }
 
     /// Losing the surface stops recording immediately and keeps what was said, with the reason `why`. A recording
-    /// already in the upload queue can still land, but the resulting chip belongs to the draft even if the user gets
-    /// back before the upload finishes.
+    /// already in the upload queue still lands. If the user is back by then, it becomes a chip in the draft, which they
+    /// send themselves.
     pub(crate) fn interrupt_voice(&mut self, why: Stopped, cx: &mut Context<Self>) {
         self.voice_generation = self.voice_generation.wrapping_add(1);
         let left = Undelivered::after_leaving(&why);
@@ -5720,12 +5725,21 @@ impl DirectAgentView {
     /// synchronous with the `Uploaded` event (see `Attachments::finished`). The bound here is defensive. By now the
     /// file is on the host, so a refusal must say that it was uploaded.
     ///
-    /// A recording counts as delivered once the draft has it. A closed agent has no editor to take its instruction, so
-    /// that recording waits at its bar for the Restart instead.
+    /// A recording counts as delivered once the draft has it. Out of the user's sight, or without an editor to take its
+    /// instruction because the agent has ended, it waits at its bar instead. Files get their chip either way.
     fn uploaded(&mut self, uploaded: &Uploaded, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(id) = uploaded.recording() {
             if self.closed().is_some() || self.composer.is_none() {
                 recordings::not_sent(id, Undelivered::AgentEnded, cx);
+                return;
+            }
+            // The unavailable card covers the draft just as well.
+            if self.inert {
+                recordings::not_sent(id, Undelivered::Disconnected, cx);
+                return;
+            }
+            if self.hidden {
+                recordings::not_sent(id, Undelivered::Switched, cx);
                 return;
             }
             if self.chips.len() >= DIRECT_AGENT_MAX_ATTACHMENTS {
@@ -9567,6 +9581,7 @@ impl Render for DirectAgentView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         render_count::record("direct-agent", cx);
         tally::begin_pass();
+        self.hidden = false;
         if self.focus_in.is_none() {
             self.focus_in = Some(cx.on_focus(&self.focus, window, Self::forward_focus));
             self._uploaded = Some(cx.subscribe_in(

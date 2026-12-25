@@ -46,10 +46,6 @@ consequences.
   (`direct_agent/view.rs:1972`) drops an arrow pick when Ctrl+C saves the draft, so the agent's `/clear` recalled with
   Up runs Farhelm's and discards queued prompts (`R-F8PMQ` may accept it).
 
-- [`sent-dictation-lost-on-quick-switch.md`](sent-dictation-lost-on-quick-switch.md) — Switching session or tab right
-  after Send, before the recorder hands over its last audio, silently discards the whole dictated prompt
-  (`voice/controller.rs:521`; `R-MC1DX` and `R-D30DP` against `R-2P4J5`).
-
 - [`just-opened-tab-closed-uncounted.md`](just-opened-tab-closed-uncounted.md) — `DeleteGuard::for_session`
   (`farhelm-proto/src/lib.rs:3519`) and `stop::guard` protect open tabs only when the row listed none, so a second tab
   not listed yet is closed uncounted (`R-7KJS4` accepts nearly this).

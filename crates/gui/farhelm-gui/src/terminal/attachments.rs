@@ -1130,8 +1130,8 @@ impl Attachments {
     /// Already-shown failures wait for the session's next terminal. A refusal was specific to this terminal.
     /// Once only; nothing starts afterwards.
     ///
-    /// Recordings are in neither. One that is uploading goes on without this queue. One still waiting its turn goes
-    /// back to its session's bar.
+    /// Recordings are in neither. They upload without this queue, also those still waiting their turn, and then wait at
+    /// their session's bar.
     pub(crate) fn hand_over(&mut self, cx: &mut App) {
         if std::mem::replace(&mut self.retired, true) {
             return;
@@ -1146,7 +1146,16 @@ impl Attachments {
         for waiting in self.queue.drain(..) {
             match waiting.source {
                 Source::Recording(prompt) => {
-                    recordings::not_sent(prompt.recording, prompt.left, cx);
+                    // A reset has already taken this Send back (`recordings::cut_uploads`).
+                    if recordings::uploading(prompt.recording, cx) {
+                        recordings::upload_unattended(
+                            prompt.recording,
+                            waiting.filename,
+                            self.transfers.clone(),
+                            prompt.left,
+                            cx,
+                        );
+                    }
                 }
                 Source::File(_) | Source::Bytes(_) => queued.push(waiting),
             }

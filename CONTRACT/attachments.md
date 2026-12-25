@@ -243,7 +243,7 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_new_upload_failure_scro
 The notice names the file and the session (the session when a nonempty title is available) and stays until dismissed.
 Separate interruptions each get a notice, even if they name the same file in the same session. If the open session
 settles without a terminal, the window also shows its pending upload interruptions. A dictated recording leaves no such
-notice. It is kept, with the reason (R-MC1DX, R-3J7J9).
+notice. Leaving its session doesn't cut off its upload, and the recording is kept, with the reason (R-MC1DX, R-3J7J9).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_closed_tab_reports_its_cut_off_uploads_in_the_agent_terminal,
@@ -304,7 +304,8 @@ enforced_by: review
 
 R-WP6AH is the fuller rule.
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::quitting_starts_no_upload_for_a_queued_recording, review
 
 ### R-ZBSXP: Cleanup after Quit
 
