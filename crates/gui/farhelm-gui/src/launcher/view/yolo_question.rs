@@ -15,18 +15,18 @@
 //!   choice on an agent type that offers guarded mode (it switches the draft to Guarded and launches without consent or
 //!   a host write); the outlined "Start, and don't ask again on this host", which first sets the host to start YOLO
 //!   sessions without asking, exactly as the host's settings would, then launches with consent, and if that write fails
-//!   starts nothing and keeps the question up with the reason; and the filled "Start YOLO session anyway", which
-//!   launches with consent once. The one-off answer is the filled one on purpose: the permanent choice must not be the
-//!   reflex target (the old app's reasoning).
+//!   starts nothing and keeps the question up with the reason, or gives the reason in the launcher once an edit has
+//!   taken the question away; and the filled "Start YOLO session anyway", which launches with consent once. The one-off
+//!   answer is the filled one on purpose: the permanent choice must not be the reflex target (the old app's reasoning).
 //! - **While the host write is out**, the launcher holds still: Escape, Close and Cancel keep it open, and Launch does
 //!   nothing, so the only launch is the one the answer sends. Edits can retire the question and a reconnect can change
 //!   the launch's preconditions. The host-setting answer stays bound to its shown question and launch.
 //! - **The hold outlives the question.** An edit retires the question but not its write, so the launcher counts the
 //!   writes it started (`Launcher::yolo_writes_in_flight`) and keeps holding until each reply arrives: closing earlier
-//!   would drop the launcher before it could say that the host's setting changed (R-JGR7C, R-Y0FQK). Template
-//!   shortcuts are the exception: they wait only for the open question's write ([`Launcher::yolo_question_in_flight`]),
-//!   because once an edit retired the question its write can no longer launch, so a template applied meanwhile cannot
-//!   race it.
+//!   would drop the launcher before it could say that the host's setting changed, or why it did not (R-JGR7C, R-Y0FQK).
+//!   Template shortcuts are the exception: they wait only for the open question's write
+//!   ([`Launcher::yolo_question_in_flight`]), because once an edit retired the question its write can no longer launch,
+//!   so a template applied meanwhile cannot race it.
 //!
 //! Plain Replace shares the question and supplies its own actions. Its
 //! guarded button composes a guarded replacement when the saved agent offers it.
@@ -389,6 +389,15 @@ impl Launcher {
         })))
     }
 
+    /// Whether `attempt` answered the question this launcher still shows, and not one that an edit has taken away since.
+    /// The attempt's own prompt may be updating at this moment, so this compares identities without reading its view.
+    fn still_asks(&self, attempt: &Attempt) -> bool {
+        self.yolo
+            .as_ref()
+            .and_then(|state| state.inline.as_ref())
+            .is_some_and(|inline| attempt.belongs_to(inline))
+    }
+
     /// Whether a permanent answer's host write is out, during which the launcher refuses to be dismissed, cancelled or
     /// launched. True from the write's start until its reply, even when an edit retired the question that started it
     /// meanwhile: the reply still has to say whether the host's setting changed, and it needs the launcher for that.
@@ -412,6 +421,29 @@ impl Launcher {
 fn yolo_installation_refusal() -> HostSentence {
     HostSentence::new("launcher-yolo-installation-changed")
         .text("Couldn't verify that this is still the same host. Press Launch again to confirm.")
+}
+
+/// What became of a permanent answer's host setting once the answer had lost its question or its launch, in the words
+/// the launcher shows for it (R-Y0FQK). The two are told apart because only one needs the launcher's own lead.
+#[derive(Clone)]
+pub(super) enum YoloSettingResult {
+    /// The host saved it. These words say nothing about the launch, so they need the lead ("Not launched." or "Restart
+    /// error.") to say that it did not go ahead.
+    Saved(HostSentence),
+    /// The host did not save it, and why. The words are the question's own ([`stop_asking_failed`]), which already say
+    /// that nothing was started, so the lead would say it twice, and in Restart with it would call a failed setting a
+    /// restart error.
+    NotSaved(HostSentence),
+}
+
+impl YoloSettingResult {
+    /// The notice's words, with `lead` before them where they need it.
+    pub(super) fn words(&self, lead: &str) -> HostSentence {
+        match self {
+            YoloSettingResult::Saved(words) => words.clone().prepend_text(format!("{lead} ")),
+            YoloSettingResult::NotSaved(words) => words.clone(),
+        }
+    }
 }
 
 /// The immediate answer refers to the first dispatch. The permanent answer saves a setting and checks its own shown
@@ -494,6 +526,22 @@ impl Owner {
         }
     }
 
+    /// The host refused the setting: put `reason` where the user is looking. That is the question that asked for it, or
+    /// the launcher itself once an edit has taken that question away (R-Y0FQK), where the prompt would show it to
+    /// nobody. Plain Replace has no launcher and no draft to edit, so its question is always still there.
+    fn write_refused(&self, attempt: Attempt, reason: HostSentence, cx: &mut App) {
+        if let Some(launcher) = &self.launcher {
+            let _ = launcher.update(cx, |launcher, _| {
+                if !launcher.still_asks(&attempt) {
+                    launcher.yolo_setting_result =
+                        Some(YoloSettingResult::NotSaved(reason.clone()));
+                }
+            });
+        }
+        attempt.failed(reason, cx);
+        (self.redraw)(cx);
+    }
+
     /// Report what a stale answer accomplished. Once the host write succeeded, its effect matters even if the
     /// launcher would now refuse for a more specific reason. Leave any newer question or pending launch alone.
     ///
@@ -507,14 +555,14 @@ impl Owner {
         };
         let _ = launcher.update(cx, |launcher, cx| {
             if setting_saved {
-                launcher.yolo_setting_saved = Some(
+                launcher.yolo_setting_result = Some(YoloSettingResult::Saved(
                     HostSentence::new("launcher-yolo-setting-saved-words")
                         .host(&ask.host_name)
                         .text(
                             " will now start YOLO sessions without asking. Your session settings changed while \
                              saving, so review them before launching.",
                         ),
-                );
+                ));
             } else if !ask
                 .target
                 .as_ref()
@@ -579,14 +627,8 @@ fn launcher_owner(launcher: WeakEntity<Launcher>) -> Owner {
         current: Rc::new(move |ask, attempt, cx| {
             checking.upgrade().is_some_and(|launcher| {
                 let launcher = launcher.read(cx);
-                // The attempt's own prompt may still be updating, so compare its identity without reading its view.
-                let same_question = launcher
-                    .yolo
-                    .as_ref()
-                    .and_then(|state| state.inline.as_ref())
-                    .is_some_and(|inline| attempt.belongs_to(inline));
                 let source = ask.source.unwrap_or_default();
-                same_question
+                launcher.still_asks(attempt)
                     && ask
                         .target
                         .as_ref()
@@ -676,7 +718,8 @@ fn question(ask: &YoloAsk, guarded: Option<GuardedAction>, owner: Owner) -> Ques
 
 /// The permanent answer: set the host to start YOLO sessions without asking (the host settings' own command, on the
 /// host's key, as its switch sends it), and only when that succeeds launch with consent through `owner`, if its
-/// question is still current. A failed or refused write starts nothing and keeps the question up with the reason.
+/// question is still current. A failed or refused write starts nothing and keeps the question up with the reason, or
+/// gives the reason in the launcher if an edit has taken the question away ([`Owner::write_refused`]).
 fn stop_asking_then_launch(
     ask: YoloAsk,
     attempt: Attempt,
@@ -720,8 +763,8 @@ fn stop_asking_then_launch(
                     Outcome::Refused(refusal) => {
                         // The old answer trimmed the helm's closing period, which the sentence supplies itself.
                         let words = HostText::from_host(refusal.words.raw().trim_end_matches('.'));
-                        attempt.failed(stop_asking_failed(&answered.host_name, &words), cx);
-                        (on_reply.redraw)(cx);
+                        let reason = stop_asking_failed(&answered.host_name, &words);
+                        on_reply.write_refused(attempt, reason, cx);
                     }
                     Outcome::Done(_) | Outcome::Accepted(_) => {
                         // Edits can retire the question. Registry changes can alter the request with the question

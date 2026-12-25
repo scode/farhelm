@@ -340,10 +340,6 @@ consequences.
   `grok` while replacing or cloning an old Grok session enters `Scope::Model`, hides Grok Build 2.x, and shows "No model
   matches" (borderline `high`/`other`).
 
-- [`trailing-failed-retired-yolo-write-silently-dropped.md`](trailing-failed-retired-yolo-write-silently-dropped.md) —
-  Failed YOLO 'don't ask again' host write after a draft edit is silently dropped in the launcher and leaks raw refusal
-  to Hosts panel (borderline `high`/`other`, elevated from `other`).
-
 - [`trailing-escape-frame-reuse-across-reconnect-and-overlays.md`](trailing-escape-frame-reuse-across-reconnect-and-overlays.md)
   — `escape_frame` omits `self.connection` and clears on `stream_changed()` / `reconnecting()` / `inert`, letting Escape
   retract an unseen prompt after supervisor-restart ID reuse or cancel an unseen turn behind covering overlays

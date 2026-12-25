@@ -615,19 +615,24 @@ test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_stale_yolo_answer_cann
 ### R-W3WBW: Stop asking
 
 The answer sets the host exactly as its settings would, then retries with the override. If changing the setting fails,
-the confirmation stays up with the reason.
+the confirmation stays up with the reason. If an edit has already taken the confirmation away, the launcher gives the
+reason instead (R-Y0FQK).
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::the_permanent_answer_stops_asking_then_launches,
-test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::a_failed_stop_asking_starts_nothing_and_keeps_the_question
+test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::a_failed_stop_asking_starts_nothing_and_keeps_the_question,
+test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::a_failed_stop_asking_after_an_edit_says_so_in_the_launcher
 
 ### R-Y0FQK: A launch that changed under the answer
 
 Before the host setting is written, the launcher writes nothing and gives the reason the launch cannot go ahead. Once
 the host has saved the setting, it says that the host now starts YOLO sessions without asking, beside any newer question
-or refusal, until the next edit or launch.
+or refusal, until the next edit or launch. If saving the setting failed after an edit took the question away, the
+launcher gives that reason in the same place and for as long.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::a_stale_permanent_answer_does_not_write_after_reconnect, review
+test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::a_stale_permanent_answer_does_not_write_after_reconnect,
+test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::a_failed_stop_asking_after_an_edit_says_so_in_the_launcher,
+review
 
 ### R-F8ZQN: The guarded alternative
 

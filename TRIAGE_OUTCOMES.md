@@ -210,28 +210,6 @@
   the same lines and can be fixed with it. About 50 lines, tests included.
 - Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
 
-## trailing-failed-retired-yolo-write-silently-dropped.md
-
-- Outcome: `fix code`
-- Assessment: You choose to always allow YOLO on a host and then edit the launch while that choice is being saved. If
-  the save fails, the launcher says nothing. The error appears only on the host's row in Hosts, and the host keeps
-  asking. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  crates/gui/farhelm-gui/src/launcher/view/yolo_question.rs:~680-690: on a refusal it only marks the attempt failed,
-  which does nothing once an edit has dropped the question; the success branch does report the stale answer. Corrected:
-  the failure is not lost altogether. The operations store keeps it (operations.rs, settle) and the host's row shows it
-  (hosts.rs:606, 1065), but that is behind the launcher. R-0GZCQ and R-Y0FQK describe what happens when a launch changed
-  under the answer; neither describes the failed save. Bucket: `high`. Other fits better: very rare, the outcome is the
-  safe one, and the error is visible elsewhere.
-- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
-  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
-  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
-  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
-  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
-  versus extreme complexity tradeoff."
-- Completion criteria: In the refused branch, when the question is gone, show the refusal in the launcher the way the
-  success branch shows its notice. About 55 lines, tests included.
-- Execution: planned in `plans/queue/launcher-environments-explain.md`
-
 ## trailing-escape-frame-reuse-across-reconnect-and-overlays.md
 
 - Outcome: `fix code`
