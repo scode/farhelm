@@ -142,3 +142,181 @@ Skipped:
   checked that correction myself, without another review. The third PR changes no rule, so only the whole-stack review
   covered it. Nothing needed your approval beyond what the plan had.
 - User-facing text review: skipped, because no text in the app changed.
+
+### Landing
+
+#### What else landed
+
+This plan landed last in its round, after `menus-act-on-what-you-chose` (#6175 to #6179) and
+`trust-stays-with-its-machine` (#6147, #6156, #6157 and #6160). Neither changes anything on the hosts that this plan
+builds on.
+
+Main had gained more since this plan was built. One change met it: `failed-restart-keeps-conversation` (#6140, #6154 and
+#6163) made Restart bring back the history of a chat with Antigravity (Farhelm) after a failed Restart. That is what the
+main fix below is about. Both plans had also added tests in the same place, and I kept all of them.
+`paste-flags-and-proxy-secrets` (#6141 to #6143) had reworded the same summary of the rules for attachments. With both
+changes that summary was over its size limit, so I shortened this plan's sentence there without changing what it asks
+for (#6181).
+
+The other changes on main don't affect this plan: clearer warnings before a delete, an import or an uninstall (#6144 to
+#6146 and #6148), approvals that show hidden text (#6150 to #6153), the logout warning (#6138 and #6155), removed
+credentials (#6136, #6137, #6149, #6158 and #6159), chat answers and `/clear` (#6168 to #6173), and deletes that spare
+what you use (#6164 to #6166). The rest were records of decisions, plans and review findings (#6161, #6162, #6167,
+#6174, #6186 and #6189).
+
+#### The landing's review
+
+Three reviewers shared the written rules between them, checked this plan against them, and read its code and tests for
+bugs. They worked by reading. They found one thing to fix and nothing that needs a decision from you.
+
+**The fix: Restart could throw away a chat's newer history.** It took an older backup, a chat session with Antigravity
+(Farhelm) that you had restarted since, and a newer agent that Farhelm couldn't read when it started but could read
+later. If you pressed Restart then, the new agent started with an empty transcript, and the only copy of the newer chat
+was gone without a word. So were prompts that were still waiting. The agent itself still continued the conversation that
+the backup named. Main had this problem too, and the report didn't mention it. Now such a Restart brings the newer chat
+along and names the prompts that were not delivered, as it already does after a failed Restart. If it can't read the
+chat, it refuses before it stops anything. New tests cover this, including a first Restart that is refused or fails
+(#6182).
+
+New reviewers then read my fix, and found two gaps in it, which I closed in the same PR:
+
+- My first version forgot the model and effort that the backup had saved for the chat, so the new agent went back to the
+  ones the session was launched with. Now Restart keeps them, as it does otherwise. A model or effort you picked after
+  the backup is still not brought along.
+- If the new agent failed to start, Farhelm forgot that it still had a newer chat to bring along, and the next Restart
+  could lose the history after all. Now it remembers.
+
+I also corrected the release note's draft (#6182). It said that Farhelm refuses to stop an agent it can't read until it
+can. That was not true of Antigravity (Farhelm): once its process can be read again, Restart stops it without asking, as
+the report says.
+
+The fixes also completed the written rules about Restart, saved models and launches in the places they touch. They
+change no product rule. Two more reviewers read the finished fix and found no bug. On their advice I corrected one
+sentence of a rule, one comment and one history entry.
+
+#### What changed in the report
+
+- "Once the agent can be read again, Restart stops it without asking" is still true, but the chat now survives it, as
+  described above.
+- The report's test results are from before the rebase. The results below are from after it.
+
+#### Leftovers
+
+The report's two possible follow-ups still stand, both out of the plan's scope: sessions that the backup doesn't list
+are not shown, and nothing offers to clean up kept attachments.
+
+From the landing's reviewers. I left all of these alone:
+
+- **One damaged file about a launch can lock up one session.** If the record of a launch newer than the session's own is
+  damaged, for example by a power loss, the session shows as unknown, and Stop, Restart and Delete refuse until somebody
+  removes that file by hand. Restart and Delete already refused before this plan. What is new is that the session shows
+  as unknown instead of interrupted. I left it because deleting on a guess could end a running agent, and it takes a
+  damaged file.
+- **One unreadable folder still turns every session on a host unknown.** The report describes this under "Things you
+  should know". One reviewer thinks that this is more caution than the case deserves, because most sessions kept working
+  before. I left it because the plan and the written rule ask for it.
+- **A chat session can show an old status until the next start.** It happens if the newer agent answers when Farhelm
+  first looks for it, but not a moment later. Farhelm has then recorded the newer launch, but shows what the app saw
+  last, possibly that the session had ended. This is new with the plan. I left it because nothing is lost, and the next
+  start settles it.
+- **Attached files of a session whose create failed after a crash can stay on the host for good.** Before this plan, the
+  next start removed them. A reviewer found no way to attach a file to such a session in the app, only through a direct
+  request to the helm. I left it for that reason.
+- **Leftover files of a lost launch could confuse a later one.** If a launch from the time after the backup crashed and
+  left files behind, a new launch can get the same number. The old files could then make one Restart fail or show a
+  wrong ending. A reviewer found it by reading, and nobody reproduced it. I left it because it takes a crash as well as
+  a restored backup.
+- **Two unusual failures during a Restart have no test of their own:** Farhelm's database refuses a write halfway
+  through, and the new agent fails to start after the session has already moved to the newer launch. The reviewers
+  followed both in the code and found nothing lost. I left them because the two new tests cover the steps on either
+  side.
+- **Two tests check less than they say.** One tries only Delete on a session with an unreadable agent, not Stop or
+  Restart. Another one could pass without reaching the step it is about. I left them because they are correct as far as
+  they go, and the behavior itself was checked by reading.
+
+#### Checks
+
+Checks run now, on the three plans of this round together. What lands is the content of commit 065a22ad. Merging gives
+the commits new ids on main, which has meanwhile gained only planning documents, review findings and triage decisions.
+
+The tests ran on several commits, because the landing kept fixing `restored-backup-keeps-newer-work` in between. Commit
+44452dde has all three plans, with only what the rebase needed. The later ones add the landing's fixes: the menu tests
+of `menus-act-on-what-you-chose`, and what Restart does with a newer chat in `restored-backup-keeps-newer-work`. The
+last tests ran on the final code; after them only a comment, a sentence of a written rule and a history entry changed.
+
+On the test worker (Linux on arm64), on the final code:
+
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings`; both passed.
+- The supervisor's unit tests, `cargo nextest run --locked -p farhelm-supervisor --lib`; all 2356 passed, and the 12
+  others are ignored by design (run ff8a0762-da32-4e35-8b41-c34b97409d95).
+- The two new Restart tests alone; both passed (run d6c9203d-4f68-47b9-9b4d-41cb4eeafc73). I then broke the fix in four
+  ways on purpose, one at a time, and each time at least one of the two tests failed, as it should (runs
+  5ce80098-f591-4982-92e6-e973fa6f6357, 5e5a7f18-3470-421e-af55-0210b0d373d2, fdad4f11-f2b1-4e44-9053-c5b1220a6d17 and
+  8c0d4daa-b22c-4ed2-a603-9d446f01e8f3).
+
+On the test worker, on earlier commits. These still count, because the later fixes don't touch what they cover, or were
+tested again as listed here:
+
+- On 44452dde, all passed:
+  - the unit tests of the desktop app and of the terminal's data model,
+    `cargo nextest run --locked -p farhelm-gui -p farhelm-grid-model --lib`; 5418 passed, and the 19 others are ignored
+    by design (run 2413385b-0b38-494d-9900-a6b7acca96db);
+  - the tests of the app's package, `cargo nextest run --locked -p farhelm-desktop`; 189 passed (run
+    4de4ca7f-92a5-48d1-bad0-17fa1d07ef9a);
+  - the unit tests of the helm, the supervisor, the `farhelm` command and the code they share,
+    `cargo nextest run --locked -p farhelm-proto -p farhelm-common -p farhelm-helm -p farhelm-supervisor -p farhelm --lib --bins`;
+    5390 passed, and the 15 others are ignored by design (run 398d4611-e195-43ff-a374-668ec4bcf1cc);
+  - 405 end-to-end tests of attachments, new sessions, restarts, chat sessions, starting and stopping, terminals that
+    outlive the supervisor, and duplicate hosts (run 2d2f4c2a-b3eb-4451-b955-72526be808e9). One of them skipped the part
+    that needs zsh.
+- With the first version of the Restart fix, the two suites that drive the real app,
+  `scripts/test-worker/test-worker.sh gui smoke lifecycle`: 48 of 49 steps of the first passed, and the step that pastes
+  is always skipped on Linux (run 16753b45-7a78-44ba-90b3-c249babc8c6e); the second, which starts, updates and ends the
+  app, passed (run d47f3498-97d5-45de-ae81-d65b32304435).
+- After the menu tests had moved to the real fonts, the desktop app's unit tests again; all 5381 passed, and the 19
+  others are ignored by design (run ef7a2e81-654b-4a61-8aca-d4e18ae4d4f5).
+
+On a rented cloud machine (Linux on x86_64), twice, with an early and a nearly final version of the Restart fix: 254
+end-to-end tests of attachments, new sessions, restarts, chat sessions, starting and stopping, and duplicate hosts. The
+first time all passed (run 882493e6-7abd-46e6-b966-bb69e2c6c43a). The second time 253 passed and one failed (run
+2fa0cc18-2200-4a7d-be6c-ca48e93691df). Each time, the part of one test that needs zsh skipped itself.
+
+Runs that failed:
+
+- **One end-to-end test about jobs that a session starts in its own tmux server**, in that second run on the cloud
+  machine. It failed while it set itself up, before it reached anything that these plans change: tmux had not moved its
+  job to the place where the test expects it. The test passed in both earlier runs, and then 30 times in a row on its
+  own on the same machine. I don't know why it failed. Load on that machine is my guess, because the test ran there
+  beside others, but nothing I kept shows it. After a single failure I did not list it as an unreliable test.
+- **My own first version of a new Restart test**, twice, because it counted a message wrongly (run
+  1ce1f43d-7cb0-4bd8-a0b2-ca6e02c1b7d4 on the worker, and run f888ed40-b94d-4c24-a169-ff2bba39afa8 on the cloud machine;
+  every other test in them passed).
+- **An unfinished version of that test**, which did not compile, so nothing was tested (runs
+  f0d4567e-d218-4b8b-a394-93f839b83f0f and a50eca1d-c84c-494d-8573-a26b38852a66, and four with deliberate faults:
+  79948135-56c3-4979-8e7a-f6b075c22e76, 48ca3e9e-956e-4bde-921d-2b4404be0134, 8daa511e-44ed-4f46-acf0-2ca0bd2cfe76 and
+  43f3b8e3-d5c3-49f5-9a1c-200b04e4ea59).
+
+On the development machine:
+
+- The app's reference pictures, `python3 scripts/check-gui-goldens.py`, on 44452dde; nothing differs (run
+  22eca7ba-af75-4afa-9628-dd5e1780ca68).
+- These passed on commit 065a22ad, except the check of the desktop app's own lint rules (`check-gui-lints.py`), which
+  ran before the last fixes to the supervisor: `cargo fmt --all --check`, `python3 -B scripts/spec-for check`,
+  `python3 -B scripts/check-gui-lints.py`, `python3 scripts/check-agents-md.py`,
+  `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/test-gui-agent.py` and `python -B scripts/check-test-sleeps.py` with the isolated interpreter.
+- `dprint check` (Markdown formatting) passed on the Markdown files that the plans change, except the archive of triage
+  decisions, which fails on main too.
+
+Skipped:
+
+- A real Antigravity account, because it costs money and a real agent can't be made to fail at a chosen moment. The
+  tests use a stand-in.
+- A real backup of a real installation, and a real power loss. The tests build the same state themselves.
+- A real Tailscale network with a renamed machine. The tests use recorded answers.
+- The three tests that install or uninstall a real Farhelm. They skipped themselves and count as passed, because the
+  built program wasn't where they look for it. The plans don't change installing or uninstalling.
+- The rest of the end-to-end tests. The plans don't change what they cover.
+- Anything on a Mac, because none was available.
+- On-demand CI. Landing does not require it.
