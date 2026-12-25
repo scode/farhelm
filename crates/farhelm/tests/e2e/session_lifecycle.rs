@@ -1632,14 +1632,17 @@ async fn attach_replay_uses_the_requested_geometry() {
     );
 }
 
-/// A resize from a kicked CONNECTION must be dropped — the
-/// connection-identity (`same_channel`) half of the Resize check.
+/// A resize from a kicked CONNECTION does not reflow the winner's terminal,
+/// even though both connections number their channels from 1 and the ids
+/// collide.
 ///
-/// The colliding channel ids are the point: both connections number
-/// from 1, so the channel-id comparison passes for the kicked client and
-/// only connection identity rejects it. Delete the `same_channel` half
-/// and this fails. (The channel-id half is pinned separately by
-/// `resize_from_a_stale_channel_on_the_same_connection_is_ignored`.)
+/// This covers what happens with Farhelm's own client, whose answer to a
+/// takeover is a detach: by the time the late resize arrives, the kicked
+/// connection has no route left for that channel, and the supervisor drops
+/// the message there. It passes without the supervisor's ownership check.
+/// The test that fails without either half of that check is the supervisor's
+/// `a_resize_from_a_client_that_lost_a_takeover_never_reaches_the_terminal`,
+/// whose raw peer does not detach.
 #[farhelm_testtrace::test]
 async fn resize_from_a_kicked_connection_is_ignored() {
     let h = harness().await;
@@ -1682,14 +1685,14 @@ async fn resize_from_a_kicked_connection_is_ignored() {
     .await;
 }
 
-/// A resize from a stale CHANNEL on the still-attached connection must
-/// be dropped — the channel-id half of the Resize check.
+/// A resize from a stale CHANNEL on the still-attached connection does not
+/// reflow the terminal: the same as the test above, for two clients of one
+/// helm, whose takeover gives the session a new channel on the same
+/// connection.
 ///
-/// Within one connection (one helm, two clients), a takeover
-/// assigns the session a new channel; `same_channel` passes for the old
-/// client's in-flight resize, and only the channel-id comparison rejects
-/// it. Delete that comparison and this fails. The sibling test above
-/// pins the connection-identity half.
+/// As above, the client detaches the stale channel when it is told of the
+/// takeover, so the supervisor drops the late resize for want of a route and
+/// this passes without the ownership check, which the test named above pins.
 #[farhelm_testtrace::test]
 async fn resize_from_a_stale_channel_on_the_same_connection_is_ignored() {
     let h = harness().await;

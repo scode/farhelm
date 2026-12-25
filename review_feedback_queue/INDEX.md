@@ -1758,10 +1758,6 @@ consequences.
   Delete must refuse on an unreadable launch record, but its tests cover only decoding and direct agents, not the
   terminal and tab branch (`session_hosts.rs:437`).
 
-- [`displaced-client-resize-test-gap.md`](displaced-client-resize-test-gap.md) — Test gap: in
-  `session_lifecycle.rs:1643` and `:1693` the old client has detached before its resize arrives, so the ownership check
-  is never reached; `R-0BN45` cites one as proof.
-
 - [`process-tree-tests-pass-on-hangup.md`](process-tree-tests-pass-on-hangup.md) — Test evidence: the Stop, Delete and
   wrapper process-tree tests (`session_lifecycle.rs:3723`, `:3037`, `wrapper_launch.rs:830`) use children the terminal
   hangup ends anyway; four rules cite two of them.
