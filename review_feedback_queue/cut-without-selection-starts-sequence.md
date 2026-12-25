@@ -28,7 +28,7 @@ another control. At the least, Cut from the Edit menu should never start one. De
 Confidence: confirmed from source, not run. How often users press Cut with nothing selected is an assumption. Suggested
 bucket: other; the bar is visible, Escape or a click leaves it, and only the text typed meanwhile is lost. Possible
 cover: R-NJ651 and R-V68XJ specify it, the second one for the Edit menu too; the text read gives no reason that accepts
-this effect. `held-cut-key-starts-template-sequence.md` and `block-selection-with-empty-top-row-ignored.md` are other
-triggers of the same mode, and fixing them leaves this one.
+this effect. `block-selection-with-empty-top-row-ignored.md` is another trigger of the same mode, and fixing it leaves
+this one. Holding Cmd+X after a cut no longer starts one (R-22S0V).
 
 Source: the whole-product user-experience review of the commit above; source analysis only.

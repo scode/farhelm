@@ -119,8 +119,8 @@ terminal-core part.
   first), follow template changes live, and never decide what Enter launches.
 - R-APRGK: A sequence has no timeout; Escape, a click, a window switch, a dialog or any non-sequence key cancels it
   (lone modifiers do not).
-- R-22S0V: Repeated held keys add nothing to a sequence and never launch again, and the key that ends a sequence does
-  nothing more until it is pressed again (exceptions in detail).
+- R-22S0V: Repeated held keys add nothing to a sequence and never launch again or start one, and the key that ends a
+  sequence does nothing more until it is pressed again (exceptions in detail).
 
 **The template list (Cmd+J)**
 
@@ -552,16 +552,19 @@ test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::modifiers_alone_and_he
 
 ### R-22S0V: Held keys repeat nothing
 
-The Enter, Escape or second prefix that ends a sequence goes nowhere while it stays down, whatever has focus afterwards
-and even if its modifiers come up first. A new press counts at once, and a click ends the guard (R-TJPYT). A key that
-cancels a sequence and passes on (R-APRGK) keeps its repeats where it went.
+A held prefix starts at most one sequence, from its first press. In a launcher text field, a prefix still held after it
+cut the selection starts none. The Enter, Escape or second prefix that ends a sequence goes nowhere while it stays down,
+whatever has focus afterwards and even if its modifiers come up first. A new press counts at once, and a click ends the
+guard (R-TJPYT). A key that cancels a sequence and passes on (R-APRGK) keeps its repeats where it went.
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::modifiers_alone_and_held_repeats_change_nothing,
 test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::a_key_held_after_it_ends_a_sequence_goes_nowhere,
 test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::a_key_held_after_it_ends_a_sequence_leaves_new_session_alone,
 test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::a_cancelling_key_that_passes_on_keeps_its_repeats,
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_sequences_enter_launches_unseen,
-test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_sequences_held_enter_leaves_the_naming_editor_open
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_sequences_held_enter_leaves_the_naming_editor_open,
+test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::by_the_mac_rule_a_held_cut_never_runs_the_handler,
+test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::by_the_linux_rule_a_held_chord_runs_the_handler_once
 
 ### R-2F5EB: The template list
 

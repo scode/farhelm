@@ -1120,7 +1120,8 @@ fn a_fields_copy_and_cut_count_as_clipboard_writes_only_when_they_write(cx: &mut
 // ---- The sequence prefix --------------------------------------------------------------------------------------------
 
 /// Open a field drawn with [`TextInput::on_unselected_prefix_on`] by `platform`'s rule, holding `ab`, focused, with the
-/// caret at its end and nothing selected; returns its state and how many times its handler ran.
+/// caret at its end and nothing selected; returns its state, how many times its handler ran, and how many key-downs
+/// bubbled out of the field, which a key the field stops never does.
 fn prefix_field(
     cx: &mut TestAppContext,
     platform: farhelm_input_mapping::Platform,
@@ -1128,18 +1129,21 @@ fn prefix_field(
     &mut VisualTestContext,
     TextInputState,
     Rc<std::cell::Cell<usize>>,
+    Rc<std::cell::Cell<usize>>,
 ) {
     let begun = Rc::new(std::cell::Cell::new(0));
+    let passed = Rc::new(std::cell::Cell::new(0));
     let kept: Rc<RefCell<Option<TextInputState>>> = Rc::default();
-    let (counted, made) = (begun.clone(), kept.clone());
+    let (counted, bubbled, made) = (begun.clone(), passed.clone(), kept.clone());
     let cx = open(cx, move |window, cx| {
         let state = made
             .borrow_mut()
             .get_or_insert_with(|| TextInputState::new(window, cx))
             .clone();
-        let counted = counted.clone();
+        let (counted, bubbled) = (counted.clone(), bubbled.clone());
         div()
             .debug_selector(|| "prefix-box".into())
+            .on_key_down(move |_, _, _| bubbled.set(bubbled.get() + 1))
             .w(px(200.))
             .child(
                 TextInput::new(
@@ -1155,7 +1159,7 @@ fn prefix_field(
     let state = kept.borrow().clone().expect("the field was drawn");
     click(cx, "prefix-box");
     keys(cx, "a b");
-    (cx, state, begun)
+    (cx, state, begun, passed)
 }
 
 /// Send Kit's Cut to the focused field, as Cmd+X or the Edit menu does on a Mac.
@@ -1185,7 +1189,7 @@ fn text_of(cx: &mut VisualTestContext, state: &TextInputState) -> String {
 fn by_the_mac_rule_cut_with_nothing_selected_runs_the_handler_and_with_a_selection_cuts(
     cx: &mut TestAppContext,
 ) {
-    let (cx, state, begun) = prefix_field(cx, farhelm_input_mapping::Platform::Mac);
+    let (cx, state, begun, _) = prefix_field(cx, farhelm_input_mapping::Platform::Mac);
     assert!(
         nothing_selected(cx, &state),
         "the premise: nothing is selected"
@@ -1212,7 +1216,7 @@ fn by_the_mac_rule_cut_with_nothing_selected_runs_the_handler_and_with_a_selecti
 fn by_the_linux_rule_only_the_chord_runs_the_handler_and_only_with_nothing_selected(
     cx: &mut TestAppContext,
 ) {
-    let (cx, state, begun) = prefix_field(cx, farhelm_input_mapping::Platform::Linux);
+    let (cx, state, begun, _) = prefix_field(cx, farhelm_input_mapping::Platform::Linux);
     cut(cx);
     assert_eq!(begun.get(), 0, "Kit's Cut is not the prefix here");
     keys(cx, crate::actions::SEQUENCE_PREFIX_LINUX);
@@ -1232,6 +1236,56 @@ fn by_the_linux_rule_only_the_chord_runs_the_handler_and_only_with_nothing_selec
     assert_eq!(begun.get(), 1, "the chord with a selection ran nothing");
     assert_eq!(text_of(cx, &state), "ab", "and left the text");
     assert!(!nothing_selected(cx, &state), "and its selection");
+}
+
+/// Why: on a Mac, Cmd+X held a moment too long on a selection cut the text and then began a template sequence, which
+/// took the next words typed, because the repeat found nothing selected. The key behind an action can only be read from
+/// the latest key-down, so the test sends one, held or not, that no field uses, and then Kit's Cut. Specified, by the
+/// Mac rule: with nothing selected a held repeat runs nothing and changes no text; with the text selected the first
+/// press cuts it and the repeat after it runs nothing (R-22S0V); and a Cut with no held key behind it, as the Edit menu
+/// sends after a click, still runs the handler.
+#[gpui::test]
+fn by_the_mac_rule_a_held_cut_never_runs_the_handler(cx: &mut TestAppContext) {
+    const UNUSED: &str = "f13";
+    let (cx, state, begun, _) = prefix_field(cx, farhelm_input_mapping::Platform::Mac);
+    crate::test_support::press(cx, UNUSED, true);
+    cut(cx);
+    assert_eq!(begun.get(), 0, "a repeat with nothing selected");
+    assert_eq!(text_of(cx, &state), "ab", "and it cut nothing");
+
+    crate::test_support::select_all_text(cx);
+    crate::test_support::press(cx, UNUSED, false);
+    cut(cx);
+    assert_eq!(text_of(cx, &state), "", "the first press cut the selection");
+    crate::test_support::press(cx, UNUSED, true);
+    cut(cx);
+    assert_eq!(begun.get(), 0, "neither the cut nor its repeat ran it");
+
+    click(cx, "prefix-box");
+    cut(cx);
+    assert_eq!(begun.get(), 1, "a Cut with no held key behind it ran it");
+}
+
+/// Why: the Linux chord arrives at the field as a key-down on every repeat, and a held one must not begin a sequence
+/// again, for example after a click in the field cancelled the one the press began while the chord is still down
+/// (R-22S0V). Specified, by the Linux rule: with nothing selected a held repeat of the chord runs nothing, both on its
+/// own and after the first press ran the handler; it goes no further than the field, unlike a key the field does not
+/// use; and the text stays `ab`.
+#[gpui::test]
+fn by_the_linux_rule_a_held_chord_runs_the_handler_once(cx: &mut TestAppContext) {
+    const CHORD: &str = crate::actions::SEQUENCE_PREFIX_LINUX;
+    let (cx, state, begun, passed) = prefix_field(cx, farhelm_input_mapping::Platform::Linux);
+    let before = passed.get();
+    crate::test_support::press(cx, CHORD, true);
+    assert_eq!(begun.get(), 0, "a repeat on its own");
+    crate::test_support::press(cx, CHORD, false);
+    assert_eq!(begun.get(), 1, "the first press");
+    crate::test_support::press(cx, CHORD, true);
+    assert_eq!(begun.get(), 1, "and its repeat");
+    assert_eq!(passed.get(), before, "none of the three left the field");
+    assert_eq!(text_of(cx, &state), "ab");
+    crate::test_support::press(cx, "f13", true);
+    assert_eq!(passed.get(), before + 1, "the premise: an unused key does");
 }
 
 // ---- One subscriber per state ---------------------------------------------------------------------------------------
