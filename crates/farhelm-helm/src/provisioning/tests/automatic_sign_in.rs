@@ -52,6 +52,7 @@ struct Fixture {
     harness: Harness,
     service: Arc<ProvisioningService>,
     backend: Arc<FakeBackend>,
+    payloads: Arc<HeldPayloads>,
     questions: Arc<Questions>,
     sessions: Arc<SessionsGate>,
     host: HostId,
@@ -177,7 +178,8 @@ master.touch()
             dial_farhelm: farhelm,
             dial_state_dir: Some(state),
         });
-        let mut service = service(&harness, Arc::clone(&backend), root.path());
+        let (mut service, payloads) =
+            service_with_held_payloads(&harness, Arc::clone(&backend), root.path());
         *service.helm_build_override.lock().unwrap() = Some("2.0.0".into());
         let questions = Arc::new(Questions::default());
         questions.publish_to(Arc::clone(harness.manager.events()));
@@ -200,6 +202,7 @@ master.touch()
             harness,
             service,
             backend,
+            payloads,
             questions,
             sessions,
             host,
@@ -1007,6 +1010,58 @@ async fn manual_update_uses_a_shared_answer_before_automatic_update() {
     );
     assert_eq!(fixture.launches(), 1);
     gate.release.notify_one();
+}
+
+/// A confirmed Update signs in after its files have arrived, not before.
+///
+/// Why it matters: the signed-in connection closes after about a minute without use. Signing in before a download that
+/// takes longer left the first step that needed the host with no connection, and the run failed after the user had
+/// already answered. Specified: with planning's sign-in expired, a confirmed manual Update starts no SSH sign-in and
+/// asks nothing while its download is open; the question appears once the files are there, and its answer carries the
+/// run on to the upload.
+#[farhelm_testtrace::test]
+async fn a_confirmed_update_signs_in_after_its_download() {
+    let fixture = Fixture::new(false, false).await;
+    let answer = || serde_json::json!({"action":"send","answer":"fixture-code"});
+    let pending = fixture.prepare().await;
+    let attempt = fixture.activate(pending).await.attempt;
+    let question = fixture.question().await;
+    assert_eq!(question.attempt, attempt);
+    fixture.reply(&question, answer()).await;
+    assert_eq!(fixture.completion(&attempt).await, SshSignInOutcome::Ready);
+    let planned = fixture.service.plan_update(fixture.host).await.unwrap();
+    std::fs::remove_file(fixture.root.path().join("setup-master")).unwrap();
+    assert_eq!(fixture.launches(), 1, "premise: only planning signed in");
+
+    // Failing at the upload proves the run got past its sign-in and checks without scripting a whole installation.
+    *fixture.backend.fail.lock().unwrap() = Some("upload-farhelm".into());
+    fixture.payloads.hold();
+    fixture
+        .service
+        .start_update(
+            fixture.host,
+            ProvisionRequest {
+                probe_id: planned.probe_id,
+            },
+        )
+        .await
+        .unwrap();
+    fixture.payloads.downloading(1).await;
+    assert_eq!(fixture.launches(), 1);
+    assert!(fixture.questions.list().is_empty());
+    fixture.payloads.release();
+
+    let question = fixture.question().await;
+    assert_eq!(fixture.launches(), 2);
+    fixture.reply(&question, answer()).await;
+    let view = wait_finished(&fixture.service, fixture.host).await;
+    assert_eq!(view.status, RunStatus::Failed);
+    assert!(
+        view.message
+            .unwrap()
+            .contains("planted failure in upload-farhelm")
+    );
+    assert_eq!(fixture.launches(), 2);
 }
 
 /// A shared answer can instead prepare an Uninstall confirmation. With no confirmation,

@@ -366,6 +366,10 @@ pub(crate) enum RunTask {
     Detach,
 }
 
+/// The run is over and its failure published, so its task has nothing left to
+/// do.
+struct RunEnded;
+
 /// Process-local orchestration authority for probes and one run per host.
 pub(crate) struct ProvisioningService {
     backend: Arc<dyn ProvisioningBackend>,
@@ -3172,8 +3176,15 @@ impl ProvisioningService {
         self.memory.lock().await.busy.remove(&host);
     }
 
-    /// Re-probe after confirmation but before the first mutation. ADD uses
-    /// an answering supervisor as-is; UPDATE refuses a changed identity.
+    /// Get the files, then re-probe after confirmation but before the first
+    /// mutation. ADD uses an answering supervisor as-is; UPDATE refuses a
+    /// changed identity.
+    ///
+    /// The files come first because a release download can take minutes
+    /// (R-FPR86). Afterwards it could leave the last checks stale, and the
+    /// sign-in they start with could have expired before the first step that
+    /// needs the host. The price is that a failed download ends the run even
+    /// where the checks would have refused it or used the host as it is.
     ///
     /// `host_write` is the host's provisioning lock, held from acceptance
     /// through every step; whichever path ends the run gives it up in
@@ -3185,9 +3196,19 @@ impl ProvisioningService {
         host_write: ProvisionLockGuard,
         automatic: bool,
     ) {
+        let mut host_write = Some(host_write);
+        let Ok(prepared) = self
+            .prepare_payloads(host, &pending.plan, 0, &mut host_write)
+            .await
+        else {
+            return;
+        };
         let preflight = self.revalidate(host, &mut pending, automatic).await;
         match preflight {
-            Ok(Revalidation::Execute) => self.execute(host, pending.plan, host_write).await,
+            Ok(Revalidation::Execute) => {
+                self.execute_actions(host, pending.plan, 0, prepared, host_write)
+                    .await
+            }
             Ok(Revalidation::UseAsIs(message)) => {
                 self.finish_use_as_is(host, message, host_write).await
             }
@@ -3215,7 +3236,8 @@ impl ProvisioningService {
     /// A Tensorlake add that was not started for a session launch hands its
     /// lock to whichever of its steps ends the run (the prepared clone's
     /// attachment, or its inner install plan through
-    /// [`Self::execute_actions`]), so it ends here too. `host_write` is
+    /// [`Self::prepare_payloads`] or [`Self::execute_actions`]), so it ends
+    /// here too. `host_write` is
     /// `None` only for a session launch's setup, whose launch keeps the lock
     /// until its session exists. The gap described above remains in that one
     /// place: should a session launch's setup take the inner install plan
@@ -3395,7 +3417,7 @@ impl ProvisioningService {
                 self.require_provisionable_lifecycle(&row)?;
                 self.require_update_trusted(host)?;
                 // An automatic Update has already had its chance to ask during planning. If its master
-                // expires while the run waits for a slot, the same batch probe fails with ordinary progress.
+                // expires while the files download, the same batch probe fails with ordinary progress.
                 if !automatic && let Some(setup) = &self.setup_sign_in {
                     setup.establish_for_run(&target.transport, host).await?;
                     self.require_update_trusted(host)?;
@@ -3746,9 +3768,9 @@ impl ProvisioningService {
         &self,
         host: HostId,
         message: String,
-        host_write: ProvisionLockGuard,
+        host_write: Option<ProvisionLockGuard>,
     ) {
-        self.end_run(host, Some(host_write), |memory| {
+        self.end_run(host, host_write, |memory| {
             if let Some(run) = memory.runs.get_mut(&host) {
                 run.status = RunStatus::Completed;
                 run.message = Some(message.clone());
@@ -3819,9 +3841,9 @@ impl ProvisioningService {
         &self,
         host: HostId,
         message: String,
-        host_write: ProvisionLockGuard,
+        host_write: Option<ProvisionLockGuard>,
     ) {
-        self.end_run(host, Some(host_write), |memory| {
+        self.end_run(host, host_write, |memory| {
             if let Some(run) = memory.runs.get_mut(&host) {
                 run.status = RunStatus::Failed;
                 run.message = Some(message.clone());
@@ -3837,13 +3859,12 @@ impl ProvisioningService {
 
     /// Consume the plan in order, retaining every completed outcome and
     /// stopping at the first failure without rollback.
-    async fn execute(&self, host: HostId, plan: ProvisioningPlan, host_write: ProvisionLockGuard) {
-        self.execute_actions(host, plan, 0, Some(host_write)).await;
-    }
-
+    ///
     /// Tensorlake setup discovers the inner plan after creation and splices
     /// its actions after the outer steps. Keep action execution and failure
     /// handling identical to ordinary SSH setup by carrying only an offset.
+    /// `prepared` comes from [`Self::prepare_payloads`], which the caller runs
+    /// itself because an ordinary run does so before its last checks.
     /// `host_write` goes to [`Self::end_run`], `None` when the caller keeps
     /// the host's provisioning lock past the plan (a session launch's setup,
     /// whose launch ends the run).
@@ -3852,23 +3873,9 @@ impl ProvisioningService {
         host: HostId,
         plan: ProvisioningPlan,
         offset: usize,
+        prepared: Option<PreparedPayload>,
         host_write: Option<ProvisionLockGuard>,
     ) {
-        let prepared = match self.prepare_payloads(&plan).await {
-            Ok(prepared) => prepared,
-            Err((index, error)) => {
-                self.fail_action(
-                    host,
-                    plan.operation,
-                    offset + index,
-                    &plan.actions[index],
-                    error,
-                    host_write,
-                )
-                .await;
-                return;
-            }
-        };
         // A completed run can still carry warnings, and the run's own message
         // repeats them under its last step. Each degraded
         // step adds what it means for the host, so two degraded steps are
@@ -3905,14 +3912,35 @@ impl ProvisioningService {
     }
 
     /// Resolve and stage the plan's payload before the first plan action
-    /// runs. A missing release artifact is a planning/execution boundary
-    /// failure, not permission to leave newly created directories on the
-    /// host; the failure names the plan step the payload belongs to.
+    /// runs, or end the run. A missing release artifact is a
+    /// planning/execution boundary failure, not permission to leave newly
+    /// created directories on the host; the failure lands on the plan step
+    /// the payload belongs to. `None` for a plan that installs nothing.
+    ///
+    /// `offset` is where the plan's steps start in the run's progress.
+    /// `host_write` is taken only when the run ends here ([`Self::end_run`]).
     async fn prepare_payloads(
         &self,
+        host: HostId,
         plan: &ProvisioningPlan,
-    ) -> Result<Option<PreparedPayload>, (usize, BackendFailure)> {
-        super::installation::prepare_payloads(self.payloads.as_ref(), plan).await
+        offset: usize,
+        host_write: &mut Option<ProvisionLockGuard>,
+    ) -> Result<Option<PreparedPayload>, RunEnded> {
+        match super::installation::prepare_payloads(self.payloads.as_ref(), plan).await {
+            Ok(prepared) => Ok(prepared),
+            Err((index, error)) => {
+                self.fail_action(
+                    host,
+                    plan.operation,
+                    offset + index,
+                    &plan.actions[index],
+                    error,
+                    host_write.take(),
+                )
+                .await;
+                Err(RunEnded)
+            }
+        }
     }
 
     /// Retain one failed action and release the host claim without undoing

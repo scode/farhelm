@@ -3614,10 +3614,6 @@ consequences.
   release download (`provisioning/service.rs:3867`) before marking any step Running, so on a cold cache a host row shows
   zero steps and no current step, for minutes on a slow link (`R-0JGEP`, `R-ZCG2R`).
 
-- [`last-host-checks-precede-release-download.md`](last-host-checks-precede-release-download.md) — Owner, identity,
-  version and Mac-app checks run in `revalidate` before the release download (`provisioning/service.rs:3867`), and no
-  step repeats them, so a change made on the host during a slow download is overwritten.
-
 - [`unreadable-cached-binary-test-never-reads.md`](unreadable-cached-binary-test-never-reads.md) — Test gap:
   `an_unhashable_cached_binary_is_discarded_and_refetched` (`provisioning/release_payloads.rs:2943`) plants a directory,
   which an earlier check refuses, so a read failure turned into a permanent setup error would pass.
@@ -3645,10 +3641,6 @@ consequences.
 - [`uninstall-leaves-host-tunnels-listening.md`](uninstall-leaves-host-tunnels-listening.md) — Uninstall's last step
   (`provisioning/service.rs:4063`) forgets the host without closing its sessions' tunnels, as Remove does, so a dead
   port keeps listening on the user's Mac with no control left to close it (`R-790N1`).
-
-- [`release-download-outlasts-ssh-sign-in.md`](release-download-outlasts-ssh-sign-in.md) — Setup and Update sign in,
-  then download the release (`provisioning/service.rs:3867`); if that outlasts the 60 s shared connection, the first
-  step cannot ask again and the run fails right after the user answered.
 
 - [`helm-errors-quoted-as-host-stderr.md`](helm-errors-quoted-as-host-stderr.md) — Attach timeouts, identity refusals
   and local file errors are passed as host stderr (`provisioning/service.rs:4129`, `backend.rs:1797`), so Farhelm's own
