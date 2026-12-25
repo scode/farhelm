@@ -79234,3 +79234,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `qzuxmmqz`, bookmark
   `plan/launcher-environments-explain/07-recipe-unavailable-note`,
   [#6597](https://github.com/scode/farhelm/pull/6597/changes).
+
+## restart-with-omits-changed-marks.md
+
+- Outcome: `fix code`
+- Assessment: You use Restart with to change a session's setup, and the form marks each setting you changed. If you
+  change the custom permission flags or the wrapper command, no mark appears, so the form looks as if they are
+  unchanged. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  launcher/view/changed.rs:25-32 lists only model, effort, permissions, command, YOLO and resume. Its permissions
+  comparison (83-87) looks at the mode only, so edited Custom flags compare equal. The changed_marker callers
+  (model_field.rs:365, choices.rs:245/250/296, view.rs:2406/2449/2638) include neither the flags editor nor the wrapper
+  editor. Bucket: `other`. `other` fits: the values themselves are visible, only the mark is missing.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: Add changed marks for the wrapper and for Custom flags, drawn beside their editors. About 60
+  lines, tests included.
+- Execution: Fixed as decided. Change `npnsrqzp`, bookmark `plan/launcher-environments-explain/08-restart-with-marks`,
+  [#6598](https://github.com/scode/farhelm/pull/6598/changes).

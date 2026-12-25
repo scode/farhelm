@@ -5,7 +5,8 @@
 //! (`list/create_form.rs`) at reference commit `24bc0580`, with its `.launch-composer-changed-marker` look: 12 pixels in
 //! `--info`, under the control. An agent choice's marker says what it was ("● Changed · was high"), in the old app's
 //! lowercase value words, the model id as the host wrote it; the command tab's say only "● Changed", as the old ones
-//! did, since the old command line can be long.
+//! did, since the old command line can be long, and so do the wrapper prefix's and the Custom flags', for the same
+//! reason.
 //!
 //! A marker compares the draft with the baseline Restart with opened on, the launch the request edits; outside Restart
 //! with there is nothing to compare with and no marker is drawn.
@@ -25,6 +26,8 @@ pub(super) enum Changed {
     Model,
     Effort,
     Permissions,
+    Flags,
+    Wrapper,
     Command,
     Yolo,
     Resume,
@@ -37,6 +40,8 @@ impl Changed {
             Changed::Model => "launcher-changed-model",
             Changed::Effort => "launcher-changed-effort",
             Changed::Permissions => "launcher-changed-permissions",
+            Changed::Flags => "launcher-changed-flags",
+            Changed::Wrapper => "launcher-changed-wrapper",
             Changed::Command => "launcher-changed-command",
             Changed::Yolo => "launcher-changed-yolo",
             Changed::Resume => "launcher-changed-resume",
@@ -82,6 +87,12 @@ impl Launcher {
                 (self.draft.agent.permissions != stored.permissions).then(|| {
                     words.text(format!(" · was {}", permission_word(stored.permissions)))
                 })?
+            }
+            (RestartBaseline::Agent(stored), Changed::Flags) => {
+                self.draft.flags_edited(stored).then_some(words)?
+            }
+            (RestartBaseline::Agent(stored), Changed::Wrapper) => {
+                self.draft.wrapper_edited(stored).then_some(words)?
             }
             (RestartBaseline::Command(stored), Changed::Command) => {
                 (self.draft.command.command != stored.command).then_some(words)?

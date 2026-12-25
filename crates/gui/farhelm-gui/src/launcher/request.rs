@@ -49,14 +49,14 @@ use farhelm_proto::ui_channel::{Availability, Collection, HostStateView, HostVie
 use farhelm_proto::{
     AcceptedGithubPreview, CommandLaunch, DeleteGuard, GithubCheckoutRequest, LaunchHarness,
     LaunchPermission, LaunchSelection, LaunchTarget, RETIRED_CONTAINER_REASON, SessionLaunch,
-    check_permission_flags, split_permission_flags, split_wrapper_prefix,
+    check_permission_flags, join_permission_flags, split_permission_flags, split_wrapper_prefix,
 };
 
 use gpui::SharedString;
 
 use super::draft::{
     Catalog, ENVIRONMENT_HOME, FOLDER_INSTALLATION_MOVED, Field, LaunchDraft, Mode, Restart,
-    RestartBaseline, Tab, repo_identifier,
+    RestartBaseline, Tab, joined, repo_identifier,
 };
 use crate::environment_ui::{LaunchAvailability, ProviderUi, Remedy};
 use crate::host_text::{HostSentence, HostText, Line};
@@ -597,6 +597,37 @@ impl LaunchDraft {
             wrapper_prefix,
             container: agent.container.clone(),
         })
+    }
+
+    /// Whether Restart with marks the wrapper prefix as edited away from the `stored` launch's (R-RXD4A). It compares
+    /// what the restart would send, so extra spaces are no edit, as they are none to the main button. Text that does not
+    /// parse is refused at the press, but [`Self::agent_selection`] reads it as no wrapper. Beside a stored launch
+    /// without one it would look untouched, so it counts as an edit by itself.
+    ///
+    /// The text the editor opened with is never an edit, whether or not it parses: a session can keep a stored prefix
+    /// that is over today's limits or holds an unmatched quote (R-NQHRB), and nobody has touched it.
+    pub(super) fn wrapper_edited(&self, stored: &LaunchSelection) -> bool {
+        self.agent.wrapper != joined(stored.wrapper_prefix.as_deref())
+            && (self.wrapper_error().is_some()
+                || self
+                    .agent_selection()
+                    .is_none_or(|edited| edited.wrapper_prefix != stored.wrapper_prefix))
+    }
+
+    /// [`Self::wrapper_edited`] for the Custom permission flags, while Custom is chosen. Here too the text the editor
+    /// opened with is never an edit. For a launch stored without Custom that text is empty, which does not parse as
+    /// flags, and choosing Custom has a mark of its own.
+    pub(super) fn flags_edited(&self, stored: &LaunchSelection) -> bool {
+        let opened_with = stored
+            .permission_flags
+            .as_deref()
+            .map(join_permission_flags)
+            .unwrap_or_default();
+        self.agent.permission_flags != opened_with
+            && (split_permission_flags(&self.agent.permission_flags).is_err()
+                || self
+                    .agent_selection()
+                    .is_none_or(|edited| edited.permission_flags != stored.permission_flags))
     }
 
     /// The Command tab as the launch it would send: `None` until the YOLO question is answered. The resume command

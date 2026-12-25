@@ -369,7 +369,12 @@ For a directly integrated agent, submitting Restart with replaces the launch and
 `/model` or `/effort` choices (R-QHC43).
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_marks_an_edited_command,
-review
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_marks_an_edited_wrapper,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_marks_edited_custom_flags,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_leaves_an_untouched_oversized_wrapper_unmarked,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_leaves_an_untouched_wrapper_word_with_a_space_unmarked,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_marks_unreadable_text_where_nothing_was_stored,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::new_marks_no_wrapper_or_flags, review
 
 ### R-0B625: Restart with without a captured conversation
 
