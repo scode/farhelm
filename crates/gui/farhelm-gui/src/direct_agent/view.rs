@@ -2151,7 +2151,8 @@ pub struct DirectAgentView {
     drawn_connection: Option<u64>,
     /// The last [`Self::connection`] whose conversation has been on screen uncovered, 0 before the first. Farhelm's
     /// `/clear` runs only while this is the current one, since it discards the conversation and the prompts waiting in
-    /// it (R-51AQN). Nothing resets it. The count only goes up, so an older one never matches again.
+    /// it (R-51AQN). A click on any row of the slash menu waits for it too ([`Self::conversation_shown`]). Nothing resets
+    /// it. The count only goes up, so an older one never matches again.
     shown_connection: u64,
     /// The number the ask bar's next drawing gets ([`RenderedAsk::drawing`]).
     next_ask_drawing: u64,
@@ -2602,6 +2603,12 @@ impl DirectAgentView {
         self.live && self.fault.is_none() && !self.retired
     }
 
+    /// Whether the current connection's conversation has been on screen uncovered ([`Self::shown_connection`]). What
+    /// Farhelm's `/clear` and every click on the slash menu wait for (R-51AQN).
+    fn conversation_shown(&self) -> bool {
+        self.shown_connection == self.connection
+    }
+
     /// Whether a frame drawn now shows the live connection's conversation with neither the reconnect card nor the inert
     /// veil over it. Other covers don't count here. A dialog or an approval card belongs to something else on screen and
     /// says nothing about the conversation being a new one, unlike in [`Self::ask_uncovered`], which guards an answer.
@@ -2618,10 +2625,7 @@ impl DirectAgentView {
     /// recorded, and the next uncovered render tries again.
     fn note_conversation(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.drawn_connection = self.conversation_uncovered().then_some(self.connection);
-        if self
-            .drawn_connection
-            .is_none_or(|drawn| drawn == self.shown_connection)
-        {
+        if self.drawn_connection.is_none() || self.conversation_shown() {
             return;
         }
         let view = cx.weak_entity();
@@ -5144,8 +5148,8 @@ impl DirectAgentView {
 
     /// A press on the open menu's frame drawn for `drawn_in`: note the draft and the connection it was made over, so
     /// that the release of a click on a row runs it only if neither changed in between. A press on rows the screen does
-    /// not show there yet, or over a reconnect's transcript it does not show yet, is not noted, so its click runs nothing
-    /// ([`slash::Slash::press`]).
+    /// not show there yet, or over a conversation that has not been on screen uncovered since the last reconnect, is not
+    /// noted, so its click runs nothing ([`slash::Slash::press`]).
     pub(super) fn press_slash_menu(
         &mut self,
         drawn_in: &slash::DrawnIn,
@@ -5156,8 +5160,9 @@ impl DirectAgentView {
             .composer_state()
             .map(|state| state.text(cx).to_string())
             .unwrap_or_default();
+        let shown = self.conversation_shown();
         self.slash
-            .press(drawn_in, &draft, self.connection, window, cx);
+            .press(drawn_in, &draft, self.connection, shown, window, cx);
     }
 
     /// A click on the menu row for `entry`: run it as Enter would, but only if the menu it was pressed in is still open
@@ -5171,9 +5176,9 @@ impl DirectAgentView {
     /// in one update with no frame drawn, and a reattach leaves the menu open over the same draft, so the draft check
     /// does not notice it: a `/clear` clicked on the old frame then cleared the new connection's conversation before
     /// the user had seen it. Such a click does nothing and says nothing, as for any target no longer in view; once the
-    /// menu is shown over the new transcript a click runs as usual. Shown, not merely drawn: GPUI can draw that
-    /// transcript for a key event before it is on screen (R-TS3VJ), and the press is checked against the frame on
-    /// screen, for its connection as for its rows ([`slash::Slash::press`]).
+    /// new conversation has been on screen a click runs as usual. On screen means shown, not merely drawn, since GPUI can
+    /// draw that transcript for a key event first (R-TS3VJ), and it means uncovered, since the transcript is often drawn
+    /// under the reconnect card first. The press is checked for both ([`slash::Slash::press`]).
     ///
     /// A click that runs a row also brings focus back to the editor. The menu never takes focus (R-RWZ0K), but it stays
     /// open while Shift+Tab moves focus to the transcript (R-7Q1B1), so a click can arrive with focus elsewhere; without
@@ -5330,7 +5335,7 @@ impl DirectAgentView {
         }
         // A key can arrive between a reconnect and the frame that shows its conversation, or while the only frame shown
         // of it was under the reconnect card.
-        if clear && self.shown_connection != self.connection {
+        if clear && !self.conversation_shown() {
             return refuse(self, NOT_SHOWN_TEXT, cx);
         }
         // A refusal on a ready, open agent was said above.

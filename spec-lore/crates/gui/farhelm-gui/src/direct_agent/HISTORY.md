@@ -654,5 +654,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   are, so it could discard prompts nobody had seen. The finding had asked whether R-5NHH8's allowance for early input
   covers such a key press. It does not. Source: triage outcome `trailing-enter-clear-acts-on-unseen-reconnect.md`
   ("Ignore stray input everywhere"), plan `chat-answers-match-the-screen`.
+- 2026-12-24 (R-51AQN): the maintainer decided that a conversation drawn under the reconnect card has not been seen, so
+  a click on the slash menu waits, as `/clear` from the keyboard does, until the conversation has been on screen
+  uncovered. The rule had only asked that the frame last shown was drawn over it, which a frame under the card met.
+  Source: triage outcome `trailing-clear-click-admitted-under-reconnect-card.md` ("Ignore stray input everywhere"), plan
+  `chat-answers-match-the-screen`.
 
 retired: R-89Q4W

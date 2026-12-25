@@ -1696,18 +1696,20 @@ impl Slash {
     }
 
     /// Record a press on the open menu's frame drawn over `drawn_in`, made while the draft is `draft` and the transcript
-    /// shows connection `connection` ([`DrawnIn::connection`]). GPUI hands pointer input to the frame last drawn, so a
-    /// press can reach a frame drawn before an edit, or before a reconnect brought another connection's snapshot in an
-    /// update that drew nothing; such a press, or one on a menu since closed, records nothing, and its release runs
-    /// nothing.
+    /// shows connection `connection` ([`DrawnIn::connection`]). `conversation_shown` says whether that connection's
+    /// conversation has been on screen uncovered ([`DirectAgentView::conversation_shown`]). GPUI hands pointer input to
+    /// the frame last drawn, so a press can reach a frame drawn before an edit, or before a reconnect brought another
+    /// connection's snapshot in an update that drew nothing; such a press, or one on a menu since closed, records
+    /// nothing, and its release runs nothing.
     ///
     /// The frame last drawn may also not be on screen yet, since GPUI draws a dirty frame to dispatch a key (R-TS3VJ).
     /// The menu grows up from the editor, so a shorter list drawn that way can put Farhelm's `/clear` where the screen
     /// still shows an agent's command. A press therefore also needs the rows to have stood where they stand now ever
     /// since the frame on screen ([`Slash::drawn_rows_shown`]). A reconnect's transcript can be drawn early the same way
     /// with every row left in place, and `/clear` would then discard the prompts of a conversation still to be shown, so
-    /// the frame on screen must have been drawn over this connection too ([`Slash::shown_over`]). Without either, the
-    /// press records nothing (R-51AQN).
+    /// `conversation_shown` has to hold too. The menu's own shown frame can't tell that: the menu is also drawn, and
+    /// shown, under the reconnect card, whose scrim hides the conversation. Without either, the press records nothing
+    /// (R-51AQN).
     ///
     /// Nor is it enough that the rows are on screen where they are pressed, if the menu has only just moved there. A
     /// turn that ends takes the activity line away and lets the menu down by about a row, which can bring `/clear`
@@ -1718,6 +1720,7 @@ impl Slash {
         drawn_in: &DrawnIn,
         draft: &str,
         connection: u64,
+        conversation_shown: bool,
         window: &Window,
         cx: &App,
     ) {
@@ -1725,8 +1728,8 @@ impl Slash {
             && drawn_in.is_over(draft, connection)
             && self.drawn_rows_shown()
             && self.settled(cx)
-            && self.shown_over(connection))
-        .then(|| drawn_in.clone());
+            && conversation_shown)
+            .then(|| drawn_in.clone());
     }
 
     /// Whether the rows of the open menu's latest drawn frame stand where its latest shown one has them, so that a press
@@ -1750,20 +1753,6 @@ impl Slash {
             let now = cx.background_executor().now();
             now.saturating_duration_since(moved) >= ASK_GUARD
         })
-    }
-
-    /// Whether the open menu's latest shown frame was drawn over the transcript of connection `connection`, so that the
-    /// user has seen the conversation a click would act on (R-G9KB0). `false` until a frame of this menu has been shown.
-    ///
-    /// The shown frame can be older than the one on screen ([`Frames`]), but never of a later connection, and the
-    /// connection is a count that only goes up ([`DirectAgentView::connection()`]). So unlike the placement above, a
-    /// plain comparison cannot match by coming back to an earlier value.
-    fn shown_over(&self, connection: u64) -> bool {
-        self.presented
-            .0
-            .borrow()
-            .as_ref()
-            .is_some_and(|presented| presented.connection == connection)
     }
 
     /// Whether the release of a click on a row may run it, with the draft now `draft` and the transcript showing
@@ -1861,11 +1850,11 @@ pub(crate) struct Frame {
     /// menu whose rows are back where the shown frame has them, after moving or being hidden, still learns when it is
     /// shown.
     placement: u64,
-    /// The view's [`DirectAgentView::connection()`] at the draw, as [`DrawnIn::connection`] has it. In the shown frame
-    /// it says which conversation the user has seen under the menu, which a click must act on ([`Slash::press`]). A
-    /// reconnect can leave every row where it was, so nothing else here tells the frames before and after it apart.
-    /// Being part of the comparison with the last frame, it also makes the first frame drawn after a reconnect ask to
-    /// learn when it is shown; taken for a repeat, it would leave clicks refused for good.
+    /// The view's [`DirectAgentView::connection()`] at the draw, as [`DrawnIn::connection`] has it. A reconnect can leave
+    /// every row where it was, so nothing else here tells the frames before and after it apart. The recorder goes by it
+    /// to refuse a frame that a reconnect's redraw replaced before it went up ([`SlashMenu::recorder`]). It says nothing
+    /// about whether the user has seen that connection's conversation, since the menu is drawn under the reconnect card
+    /// too. A press asks the view that ([`Slash::press`]).
     connection: u64,
 }
 
@@ -1920,7 +1909,7 @@ impl Frame {
 
     /// Whether this frame and `other` draw the same rows for the same draft in the same places in the window, so that a
     /// point hits the same row in both. The highlight is left out: an arrow moves it without moving a row. So is the
-    /// connection, which a press checks on its own ([`Slash::shown_over`]).
+    /// connection, which a press checks on its own ([`Slash::press`]).
     fn places_rows_like(&self, other: &Frame) -> bool {
         self.rows.draft == other.rows.draft
             && self.rows.ids == other.rows.ids
@@ -1943,8 +1932,7 @@ impl Frame {
 /// draw again ([`SlashMenu::recorder`]), so a note waiting on the shown frame ends on screen as soon as that frame
 /// does. Each frame carries the count of choose-again refusals at its draw ([`Frame::refusals`]), so a refusal can
 /// tell a shown frame drawn before it from one drawn after it ([`Slash::shown_again`]), and the number of its placement
-/// ([`Frame::placement`]) and the connection it was drawn over ([`Frame::connection`]), so a press can tell whether the
-/// rows moved or a reconnect replaced the transcript since ([`Slash::press`]).
+/// ([`Frame::placement`]), so a press can tell whether the rows moved since ([`Slash::press`]).
 ///
 /// [`prompt::when_shown`] alone is not exact enough for this: a frame drawn early for a key runs its callback in the
 /// next frame request, which then redraws a dirty window and shows that instead. So a frame is admitted only when a
@@ -1990,8 +1978,8 @@ struct MenuFrames {
 /// What a menu frame was drawn over, which a press on that frame carries: the draft, so that a press reaching a frame
 /// drawn before an edit records nothing ([`Slash::press`]), and the connection whose state the transcript showed, so
 /// that a press reaching a frame drawn before a reconnect does not act on a conversation the user has not seen
-/// (R-G9KB0, R-DT3YT). This is what the frame hit was drawn over, whether or not it is on screen yet; what the screen
-/// shows is the shown frame's to say ([`Frame::connection`]), and a press checks both.
+/// (R-G9KB0, R-DT3YT). This is what the frame hit was drawn over, whether or not it is on screen yet; whether the
+/// screen has shown that conversation is the view's to say, and a press checks both.
 #[derive(Clone)]
 pub(crate) struct DrawnIn {
     draft: String,

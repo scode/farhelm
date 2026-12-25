@@ -29,10 +29,6 @@ consequences.
   failed Delete that ended the host, `KnownRun` forgets it, `:2800`; two faults; `R-XJFA6` may accept it; borderline,
   elevated from reviewer's `other`).
 
-- [`trailing-clear-click-admitted-under-reconnect-card.md`](trailing-clear-click-admitted-under-reconnect-card.md) —
-  `Slash::shown_over` (`direct_agent/slash.rs:1733`) accepts a frame drawn while the reconnect card still covered the
-  new conversation, so a click as the card lifts can run `/clear` on it (the letter of `R-51AQN` is met; borderline).
-
 - [`trailing-ambiguous-restart-loses-transcript.md`](trailing-ambiguous-restart-loses-transcript.md) — After a failed
   Restart that can't be confirmed cleaned up (`service/core/direct_agents.rs:4056`), the session loses sight of its
   transcript and queued prompts, and the next Restart ends the host that still holds them, without a word.
