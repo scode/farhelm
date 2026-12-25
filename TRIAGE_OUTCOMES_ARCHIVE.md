@@ -80602,3 +80602,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `zwyqntoz`, bookmark
   `plan/rules-hosts-and-app/02-update-of-a-silent-host`,
   [#6625](https://github.com/scode/farhelm/pull/6625/changes).
+
+## agent-host-remove-rename-rules-disagree.md
+
+- Outcome: `fix spec`
+- Assessment: An agent asks to remove a host, you rename the host, then you allow the request, and the host is removed.
+  That is intended, but two sentences in the rules say the request must then be refused. Someone following them could
+  "fix" behavior that is right. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. R-ZC715
+  (farhelm-helm/src/manager/CONTRACT.md) says both checks refuse "if the destination, or a field the card showed,
+  changed during the wait", and R-4H358's summary says the same of "a host edit or remove". The removal card shows the
+  host's name (approvals/model.rs, HostRemove facts). R-4H358's detail says "a remove still goes ahead after a rename",
+  R-N4JZD pins only the destination, and the code agrees with those (agent_requests.rs `remove_host_for_agent` compares
+  the destination only). Bucket: `other`. `other` is right; the behavior itself is the intended one.
+- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
+  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
+  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
+  For this finding that means `fix spec`. Rules to change: R-ZC715, R-4H358.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. In R-ZC715
+  and in R-4H358's summary, say that the shown-field check is for edits and that a removal compares only the
+  destination. No code change.
+- Execution: Fixed as decided. Change `knxrrkwq`, bookmark
+  `plan/rules-hosts-and-app/03-rename-during-agent-removal`,
+  [#6626](https://github.com/scode/farhelm/pull/6626/changes).

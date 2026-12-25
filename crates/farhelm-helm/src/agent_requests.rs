@@ -3839,8 +3839,8 @@ struct HostEditRequest {
 /// After the Allow, the write is [`crate::hosts::edit_identity_checked`]:
 /// under the locks the settings dialog's writers take, it refuses the edit
 /// with nothing changed if the host's destination, or a field the card
-/// showed, is no longer what the card showed, and otherwise writes the
-/// approved fields while still holding them. A field the request leaves
+/// showed changing, is no longer what the card showed, and otherwise writes
+/// the approved fields while still holding them. A field the request leaves
 /// alone keeps whatever the GUI wrote last, even a change made after the
 /// Allow.
 async fn edit_host_for_agent(
@@ -20028,9 +20028,9 @@ mod tests {
         assert_eq!(after.color, HostColor::Teal, "the GUI's color survives");
     }
 
-    /// Spec: an allowed host edit whose card showed a field the GUI changed
-    /// after the Allow, before the edit took the host's locks, is refused as
-    /// changed, and the GUI's value stays.
+    /// Spec: an allowed host edit is refused as changed, and the GUI's value
+    /// stays, if the GUI changed a field the card shows changing after the
+    /// Allow, before the edit took the host's locks.
     ///
     /// Why: the user approved "this alias, from that one"; writing the
     /// agent's alias over a newer one the user chose would apply an answer

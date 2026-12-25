@@ -101,7 +101,8 @@ module promises on top of that product rule.
 - R-3XSY1: An adopt request names the identity the user was shown and is refused if the host now reports a different
   one.
 - R-ZC715: After an agent's host edit or remove is allowed, the helm re-reads the row under the GUI writers' locks,
-  refuses if the destination or a shown field changed, and writes while still holding them.
+  refuses if the destination changed or, for an edit, a field the card shows changing did, and writes while still
+  holding them.
 
 **Connection states**
 
@@ -364,11 +365,12 @@ test:crates/farhelm-helm/src/store.rs::adopt_identity_rejects_a_stale_expected_o
 
 ### R-ZC715: Checked host edit and remove
 
-Beyond R-4H358 (an agent's approved host change is refused if the host was retargeted or a shown field changed while it
-waited): `hosts::edit_identity_checked` and `hosts::remove_host_checked` read the row again under the locks the GUI's
-writers of the same fields take, refuse if the destination, or a field the card showed, changed during the wait, and
-otherwise write while still holding them, through the cores the settings dialog's and the hosts panel's routes share
-(`write_alias_locked`, `write_appearance_locked`, `forget_host_locked`).
+Beyond R-4H358 (what makes the helm refuse an agent's approved host change): `hosts::edit_identity_checked` and
+`hosts::remove_host_checked` read the row again under the locks the GUI's writers of the same fields take, refuse if the
+destination changed during the wait, and otherwise write while still holding them, through the cores the settings
+dialog's and the hosts panel's routes share (`write_alias_locked`, `write_appearance_locked`, `forget_host_locked`). An
+edit is also refused if a field its card shows changing was changed during the wait. A removal compares only the
+destination, so a rename doesn't stop it.
 
 enforced_by: test:crates/farhelm-helm/src/hosts.rs::a_checked_host_edit_compares_and_writes_under_the_gui_writers_locks,
 test:crates/farhelm-helm/src/hosts.rs::a_checked_host_remove_compares_under_the_provisioning_lock

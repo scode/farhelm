@@ -165,8 +165,9 @@ parts; the GUI launcher's own rules are the launcher parts.
 - R-H806G: Agent removal of this machine or of the asking session's own host is refused without a card.
 - R-1CX33: On Allow, host edit and remove write through the same routes as the GUI's settings dialog and remove, with
   their refusals.
-- R-4H358: A host edit or remove is refused if the host was retargeted, or a shown field changed in the GUI, while its
-  card waited (even just after Allow).
+- R-4H358: A host edit or remove is refused if the host was retargeted while its card waited (even just after Allow). An
+  edit is also refused if a field its card shows changing was changed in the GUI meanwhile; a removal compares only the
+  destination.
 
 ## Rules
 
