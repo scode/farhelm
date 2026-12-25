@@ -391,7 +391,8 @@ actions!(
         /// Begin a quick-launch sequence, which takes every key until Enter, Escape or a cancel (R-NJ651:
         /// Cmd+X on a Mac, Ctrl+Shift+X on Linux, also from a focused terminal; a text field
         /// keeps the chord, `TEXT_FIELD_KEYS`, except the launcher's with nothing selected, which dispatch this
-        /// themselves, `TextInput::on_unselected_prefix`). Runs once per press (`ONCE_PER_PRESS`).
+        /// themselves, `TextInput::on_unselected_prefix`). Runs once per press (`ONCE_PER_PRESS`; a launcher field,
+        /// where another binding wins the chord, drops the repeats itself).
         BeginSequence,
         /// Quick launch the template marked ⚡, or apply it to an open launcher's draft (R-QAPWR: Cmd+P on
         /// a Mac, Ctrl+Shift+P on Linux, the operating system's chord, also from a focused terminal). Runs once per press

@@ -9650,26 +9650,6 @@
   sent" only for failures known to happen before the send. About 15 lines, tests included.
 - Execution: planned in `plans/queue/menus-and-help-stay-clear.md`
 
-## held-cut-key-starts-template-sequence.md
-
-- Outcome: `fix code`
-- Assessment: On a Mac you select text in the New session form and hold Cmd+X a little long. The text is cut, but then a
-  quick-launch sequence starts and takes the next keys you type until you press Escape. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. components/text_input.rs, both arms of `on_unselected_prefix`
-  (about 1500-1527) run the handler with no check for a held key, unlike the arms for Escape and Ctrl+C just below them.
-  After the first press cut the text the selection is empty, so the repeat starts a sequence. The once-per-press guard
-  doesn't apply, because in a text field another binding wins (R-QG05J). The finding's second route, holding the key
-  that cancels a sequence so that a new one starts, should be removed by the in-flight plan `held-keys-stay-put.md`
-  ("cancelling it with a second press of its prefix, and holding that key ... sends no repeat to ... New session"). That
-  plan doesn't cover the cut: focus never moves and no sequence has ended. Not verified: That macOS repeats a held
-  Cmd+X. Bucket: `other`. `other` is right: the sequence is visible and Escape ends it.
-- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
-  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
-  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
-- Completion criteria: Swallow a held repeat with nothing selected in both arms, as the neighboring keys already do.
-  About 30 lines, tests included.
-- Execution: planned in `plans/queue/template-editor-refuses-bad-values.md`
-
 ## second-base-name-inherits-number.md
 
 - Outcome: `fix code`

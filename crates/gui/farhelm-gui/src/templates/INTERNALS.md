@@ -277,11 +277,16 @@ test:armed_tests.rs::a_dialog_keeps_the_keyboard_from_the_prefix_and_an_armed_se
 Beyond R-NJ651: The launcher's text fields begin a sequence too when nothing is selected
 (`TextInput::on_unselected_prefix`, which every launcher field uses). On a Mac the field catches GPUI Kit's Cut action
 in the capture phase and takes it only with no selection, so a selection still cuts, and a Cut from the Edit menu with
-nothing selected begins a sequence as Cmd+X would. On Linux, where the chord is not Cut and Kit binds it to nothing, the
-field takes the chord's key-down with no selection and otherwise leaves it to the field. Either way the field dispatches
-the prefix's action, which reaches the main view as from any other control.
+nothing selected begins a sequence as Cmd+X would, with the exception below. On Linux, where the chord is not Cut and
+Kit binds it to nothing, the field takes the chord's key-down with no selection and otherwise leaves it to the field. On
+a fresh press the field dispatches the prefix's action either way, which reaches the main view as from any other
+control. A held repeat with nothing selected is taken and begins nothing (R-22S0V). On a Mac that check is
+`focus::key_held`, so a Cut from the Edit menu is also taken without effect when a held key was let go and nothing was
+pressed or clicked since (R-7H6BW).
 
-enforced_by: review
+enforced_by: review,
+test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::by_the_mac_rule_a_held_cut_never_runs_the_handler,
+test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::by_the_linux_rule_a_held_chord_runs_the_handler_once
 
 ### R-RQRZR: While armed, every key-down goes to the sequence first
 

@@ -494,13 +494,13 @@ pub(crate) fn focus_as_the_press_began(cx: &App) -> Option<FocusHandle> {
     moved.press_began.as_ref()?.upgrade()
 }
 
-/// Whether the key being handled now is an auto-repeat of a held key rather than a fresh press (R-7H6BW). For a
-/// handler that must act once per press but runs from an action GPUI dispatches on every repeat and that carries no
-/// event of its own: a key binding's action runs before any key listener could read `is_held` (R-RP3S2, "Bindings beat
-/// listeners"). Kit's text-field Escape and Copy in the agent composer (R-DBDAA) and the composer's arrows on a waiting
-/// request's options (R-K1HWE) ask here. The keystroke interceptor records each key-down here ([`note_press`]) before
-/// any binding runs, keys the key capture consumes and repeats the closing guard swallows included, so inside a
-/// binding's action the answer is the key that dispatched it.
+/// Whether the key being handled now is an auto-repeat of a held key rather than a fresh press (R-7H6BW). For a handler
+/// that must act once per press but runs from an action GPUI dispatches on every repeat and that carries no event of
+/// its own: a key binding's action runs before any key listener could read `is_held` (R-RP3S2, "Bindings beat
+/// listeners"). Kit's text-field Escape and Copy in the agent composer (R-DBDAA), the composer's arrows on a waiting
+/// request's options (R-K1HWE) and Kit's Cut in a launcher field on a Mac (R-V68XJ) ask here. The keystroke interceptor
+/// records each key-down here ([`note_press`]) before any binding runs, keys the key capture consumes and repeats the
+/// closing guard swallows included, so inside a binding's action the answer is the key that dispatched it.
 ///
 /// It is the latest key-down's, until a click: the interceptor never sees a key's release, so an action dispatched with
 /// no key behind it (an Edit menu item, say) after a held key was let go, and before any other press or click, reads

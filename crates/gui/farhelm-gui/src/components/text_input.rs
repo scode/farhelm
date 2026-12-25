@@ -152,6 +152,12 @@
 //! nothing, so the field takes the chord's key-down instead, again only with nothing selected; with a selection the
 //! chord keeps a field's ordinary meaning, which in Kit's fields is none.
 //!
+//! A held repeat that arrives with nothing selected is stopped here and begins nothing (R-22S0V). The app's own
+//! once-per-press rule cannot do it, since it leaves alone a chord that a field's binding takes. Without the check, a
+//! Cmd+X held a moment too long on a selection would cut it and then begin a sequence, which takes the next words
+//! typed. On a Mac the check is [`crate::focus::key_held`], which cannot tell the menu's Cut from a repeat: after a
+//! held key was let go, and before any other press or click, that menu item may do nothing (R-V68XJ).
+//!
 //! ## The Edit menu
 //!
 //! The Mac app's Edit menu has one action per item, whatever holds focus ([`EditCommand`]). Its Copy, Paste and Select
@@ -1290,7 +1296,8 @@ impl TextInput {
 
     /// Run `handler` instead of the field's own handling when the sequence prefix is pressed in the field with nothing
     /// selected, and stop the key there (the module docs, "The sequence prefix"); with a selection the field keeps the
-    /// chord. For the session launcher's fields only, whose prefix begins a sequence: every other field keeps it.
+    /// chord. A held repeat with nothing selected is stopped too, but does not run `handler`, so one hold runs it at
+    /// most once. For the session launcher's fields only, whose prefix begins a sequence: every other field keeps it.
     pub fn on_unselected_prefix(self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_unselected_prefix_on(THIS_PLATFORM, handler)
     }
@@ -1497,7 +1504,8 @@ impl RenderOnce for TextInput {
             });
         // The sequence prefix with nothing selected (the module docs, "The sequence prefix"). On a Mac it is Kit's
         // Cut, caught in the capture phase, on its way down to the field, so Kit's own Cut handler never sees one taken
-        // here.
+        // here. A held repeat is taken and dropped, as the composer's keys below do: the press it repeats may have cut
+        // the selection that is now gone.
         // On Linux it is a key-down listener, because the do-nothing binding for that chord in Kit's text-field context
         // (`actions.rs`, `TEXT_FIELD_KEYS`) hides the app's binding, so no action arrives, while key listeners still
         // see the key.
@@ -1507,7 +1515,9 @@ impl RenderOnce for TextInput {
                 wrapper.capture_action(move |_: &Cut, window, cx| {
                     if state.selection_empty(cx) {
                         cx.stop_propagation();
-                        handler(window, cx);
+                        if !crate::focus::key_held(cx) {
+                            handler(window, cx);
+                        }
                     }
                 })
             }
@@ -1522,7 +1532,9 @@ impl RenderOnce for TextInput {
                         .is_some_and(|chord| event.keystroke.should_match(chord));
                     if pressed && state.selection_empty(cx) {
                         cx.stop_propagation();
-                        handler(window, cx);
+                        if !event.is_held {
+                            handler(window, cx);
+                        }
                     }
                 })
             }

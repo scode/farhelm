@@ -1899,6 +1899,9 @@ retired: R-M5WZD
 - 2026-12-24 (R-G1759, R-F39RC): the maintainer decided that Farhelm refuses to save what can never work, so new and
   renamed template names also refuse `/` and `\`. Until then the app could neither save nor delete such a template.
   Stored names holding them stay usable. Source: triage outcome `template-name-with-slash-stuck.md`.
+- 2026-12-24 (R-22S0V): the maintainer approved extending it to a prefix held after it cut the selection in a launcher
+  field, which used to start a sequence. Source: triage outcome `held-cut-key-starts-template-sequence.md`, with the
+  wording approved during planning of `template-editor-refuses-bad-values`.
 
 ## Settings and shared preferences
 

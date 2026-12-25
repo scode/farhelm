@@ -3044,10 +3044,6 @@ consequences.
   shows "Nothing was sent" (`feedback.rs:817`), also after a timeout or lost connection, when the message and contact
   may already have been delivered.
 
-- [`held-cut-key-starts-template-sequence.md`](held-cut-key-starts-template-sequence.md) — The launcher fields' prefix
-  handlers (`components/text_input.rs:1334`, `:1344`) ignore whether the key is held, so a held Cmd+X cuts and then arms
-  a sequence (`R-NJ651`).
-
 - [`second-base-name-inherits-number.md`](second-base-name-inherits-number.md) — `replay` (`templates/apply.rs:691`)
   changes the base name but keeps the checkout's number (`launcher/draft.rs:192`), so a free `fix` launches as `fix-2`
   with a false "(fix is taken)" (`R-YT3JS`, `R-DAS1X`).
