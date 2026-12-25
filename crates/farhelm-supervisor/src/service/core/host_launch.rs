@@ -538,6 +538,30 @@ impl Supervisor {
         })
     }
 
+    /// [`Self::check_restart_version`] for `launch` in `cwd`, without a
+    /// session to restart: whether Farhelm would refuse the installed
+    /// program, with the refusal's own message as the error.
+    ///
+    /// The check answers "fine" for a launch it does not apply to, which
+    /// would let a test pass without checking anything, so that is an error
+    /// here. The launch shim's own check at start is a separate one.
+    /// Compiled only for tests and the `test-seams` feature.
+    #[cfg(any(test, feature = "test-seams"))]
+    pub async fn check_restart_version_for_test(
+        &self,
+        launch: &farhelm_proto::SessionLaunch,
+        cwd: &str,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            crate::launch::requires_grok_build(launch.agent_selection()),
+            "Farhelm checks no version before restarting this launch"
+        );
+        let argv = launch.start_argv().map_err(anyhow::Error::msg)?;
+        self.check_restart_version(launch, &argv, cwd)
+            .await
+            .map_err(|refusal| anyhow::anyhow!("{}", refusal.message))
+    }
+
     /// Start one launch's agent in a new terminal host, tagged with its
     /// session and launch generation, and adopt the host.
     ///
