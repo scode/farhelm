@@ -61,6 +61,7 @@ import {
   type Member,
   type MemberLock,
   MIN_TTL_S,
+  type PoolHeld,
   pushScripts,
   put,
   readLease,
@@ -613,8 +614,9 @@ function renewMembers(lease: Lease, pool: Member[]): Member[] {
 
 /** `renew`: see `renewedLease`; also pushes the members' hard deadlines past the new expiry. The lease file is written
  * only after the deadlines are pushed, as `lease` does, so it never promises members past a deadline boat may stop
- * them at; it is re-read then, so a lease released or expired meanwhile is not brought back. A renew that fails
- * part way (a member deleted meanwhile, say) leaves the lease at its old expiry, and running it again is safe. */
+ * them at. That happens without the pool lock, so `writeRenewal` looks again before it writes. A renew that fails part
+ * way (a member deleted meanwhile, say) leaves the lease at its old expiry, and running it again is safe; deadlines it
+ * already pushed stay pushed. */
 async function runRenew(a: Record<string, string>) {
   const minutes = leaseMinutes(a.minutes);
   const { renewed, members } = await withPoolLock(() => {
@@ -625,16 +627,24 @@ async function runRenew(a: Record<string, string>) {
   });
   const ttl = leaseTtlSeconds(Date.parse(renewed.expires), Date.now());
   await Promise.all(members.map((m) => ensureTtl(m, ttl)));
-  const lease = await withPoolLock((held) => {
-    const current = readLease(renewed.id);
-    if (!current) throw new Error(`lease ${renewed.id} was released while it was being renewed`);
-    const lease = renewedLease(current, minutes, Date.now());
-    // The expiry the deadlines were pushed for, unless another renewal meanwhile set a later one.
-    lease.expires = Date.parse(current.expires) > Date.parse(renewed.expires) ? current.expires : renewed.expires;
-    writeLease(held, lease);
-    return lease;
-  });
+  const lease = await withPoolLock((held) => writeRenewal(held, renewed, minutes));
   console.log(`lease ${lease.id} expires ${lease.expires}`);
+}
+
+/** Writes the lease `renewed` once its members' deadlines are pushed, against the records as they are now. Pushing
+ * happened without the pool lock, so the lease may have been released or expired since, and its members may all have
+ * been deleted or marked dirty. Each of those is refused with the lease file untouched: a renewal that went through
+ * would promise the agent a machine that is gone. */
+function writeRenewal(held: PoolHeld, renewed: Lease, minutes: number): Lease {
+  const current = readLease(renewed.id);
+  if (!current) throw new Error(`lease ${renewed.id} was released while it was being renewed`);
+  const lease = renewedLease(current, minutes, Date.now());
+  // Called for its refusal alone; the deadlines are already pushed.
+  renewMembers(current, readPool());
+  // The expiry the deadlines were pushed for, unless another renewal meanwhile set a later one.
+  lease.expires = Date.parse(current.expires) > Date.parse(renewed.expires) ? current.expires : renewed.expires;
+  writeLease(held, lease);
+  return lease;
 }
 
 /** What `release` prints: the members it deleted, leaving out any whose delete boat did not confirm (those stay in the
@@ -1067,6 +1077,31 @@ Deno.test("a renewal covers only the lease's usable members and refuses a lease 
   const pool = [testMember("a", true), testMember("b"), testMember("x")];
   assertEquals(renewMembers(lease, pool).map((m) => m.name), ["b"]);
   assertThrows(() => renewMembers(lease, [testMember("a", true)]), Error, "no usable member left");
+});
+
+/** The deadlines are pushed between a renewal's two looks at the pool, and that takes long enough for another command to
+ * lose the machines. Pins that the second look counts: with one usable member left the lease is extended, and once every
+ * member is dirty the renewal is refused and the lease keeps the expiry it had. */
+Deno.test("a renewal is refused when its last usable member is lost before the lease is written", async () => {
+  const saved = config.scratch;
+  config.scratch = await Deno.makeTempDir({ prefix: "farhelm-boat-renew-" });
+  try {
+    const now = Date.now();
+    const lease = { ...testLease(now + 60_000), id: crypto.randomUUID() };
+    const renewed = renewedLease(lease, 30, now);
+    await withPoolLock((held) => {
+      writeLease(held, lease);
+      writePool(held, [testMember("a", true), testMember("b", true), testMember("c", true)]);
+      assertThrows(() => writeRenewal(held, renewed, 30), Error, "no usable member left");
+      assertEquals(readLease(lease.id), lease);
+      writePool(held, [testMember("a", true), testMember("b"), testMember("c", true)]);
+      assertEquals(writeRenewal(held, renewed, 30).expires, renewed.expires);
+      assertEquals(readLease(lease.id), renewed);
+    });
+  } finally {
+    await Deno.remove(config.scratch, { recursive: true });
+    config.scratch = saved;
+  }
 });
 
 /** `release` is how an agent learns what it still pays for. Pins that a member whose delete boat did not confirm is

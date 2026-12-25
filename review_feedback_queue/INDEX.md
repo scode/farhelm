@@ -1489,9 +1489,6 @@ consequences.
   — Spec manifests: `#5461` omitted `hosts/terminal` from `depends` in `grid/CONTRACT.md` (`grid_stream.rs`) and
   `agent_kind/CONTRACT.md` (`agent_screen.rs`), breaking terminal-runtime contract routing.
 
-- [`trailing-boat-tests-renew-toctou-usable-members.md`](trailing-boat-tests-renew-toctou-usable-members.md) —
-  boat-tests.ts runRenew does not re-check usable members under the second pool lock.
-
 - [`trailing-config-replaced-stale-refusals.md`](trailing-config-replaced-stale-refusals.md) —
   `SettingsDialog::configuration_replaced` leaves stale switch/radio and `idle_auto_suspend` (`#5840`) refusals and
   lacks a generation guard for in-flight spare/trust/hook reads.
