@@ -293,7 +293,7 @@ impl Launcher {
             children.push(navigation_hint(palette));
         }
         let mut previous = None;
-        for (index, row) in rows.iter().enumerate() {
+        for row in &rows {
             let recent = matches!(row, StartRow::Recent(..));
             let taken = row.result();
             let refusal = self.row_disabled(&taken, cx);
@@ -320,7 +320,7 @@ impl Launcher {
             }
             let (id, label, help, contents) = match row {
                 StartRow::Recent(entry, placement) => {
-                    let id = format!("launcher-recent-{index}");
+                    let id = format!("launcher-recent-{}", super::recent_id(entry));
                     let collections = self.store.read(cx).collections();
                     let whole = selection_summary(
                         HostSentence::new(format!("{id}-whole"))

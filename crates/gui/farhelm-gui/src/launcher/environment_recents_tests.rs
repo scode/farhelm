@@ -12,7 +12,7 @@ use std::cell::Cell;
 
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
 use farhelm_proto::ui_channel::{Collection, CollectionState, KeyedEntry};
-use farhelm_proto::{LaunchTarget, Place, ProviderKind};
+use farhelm_proto::{LaunchHarness, LaunchTarget, Place, ProviderKind};
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
@@ -23,10 +23,12 @@ use super::environment_launch_tests::{
 };
 use super::environment_tests::recipe_json;
 use super::folder_default_tests::edit_draft;
+use super::recents_view_tests::{chosen, history, launched};
 use super::search_view_tests::type_in;
 use super::view_tests::{
-    draft, fixture_hosts, launcher_with_hosts, name_of, option_name, retarget_history_host,
-    search_focused, search_option, search_text, selected_state,
+    click_recent, draft, fixture_hosts, launcher_with_hosts, name_of, option_name, recent_name,
+    recent_row, recent_selected, retarget_history_host, search_focused, search_option, search_text,
+    selected_state,
 };
 use crate::test_support::{self, keys, meta, settle};
 
@@ -74,15 +76,10 @@ fn value_of(cx: &mut VisualTestContext, id: &str) -> Option<String> {
         .and_then(|node| node.value.map(|value| value.to_string()))
 }
 
-/// The id of the strip row whose name holds `words`.
-fn row_naming(cx: &mut VisualTestContext, words: &str) -> Option<&'static str> {
-    [
-        "launcher-recent-0",
-        "launcher-recent-1",
-        "launcher-recent-2",
-    ]
-    .into_iter()
-    .find(|id| name_of(cx, id).is_some_and(|name| name.contains(words)))
+/// The position of the strip row whose name holds `words`.
+fn row_naming(cx: &mut VisualTestContext, words: &str) -> Option<usize> {
+    (0..super::recents::STRIP_ROWS)
+        .find(|&index| recent_name(cx, index).is_some_and(|name| name.contains(words)))
 }
 
 /// R-RHA5A: recent setups carry "the recipe and place together", and the environments' history is the helm's
@@ -109,7 +106,7 @@ fn an_environment_setup_shows_by_a_chosen_recipe_with_no_host_connected(cx: &mut
         0,
         "the premise: no host's history was read"
     );
-    let name = name_of(cx, "launcher-recent-0").unwrap_or_default();
+    let name = recent_name(cx, 0).unwrap_or_default();
     assert!(
         name.starts_with("~ · api container on host1 · Codex"),
         "{name}"
@@ -128,6 +125,98 @@ fn an_environment_setup_shows_by_a_chosen_recipe_with_no_host_connected(cx: &mut
         (taken.target, taken.folder.value().as_str()),
         (Some(container("api")), "~")
     );
+}
+
+/// A press on a recent setup whose row is replaced and redrawn before the release does nothing. Why this matters: rows
+/// were named by their position, so the release landed on whatever setup had slid into the slot and filled the form
+/// from one the user never pressed (R-WHFSN, R-SAMRN).
+///
+/// Specified, with the `api` container setup first in the list and the button down on it: when another setup arrives
+/// above it (the host's own history was still out), and when it leaves the list so that the next setup moves up (the
+/// draft's agent changed under it), a release at the same point leaves the draft as it was, shows no refusal and sends
+/// no create.
+#[gpui::test]
+fn a_press_whose_recent_setup_is_replaced_before_release_applies_nothing(cx: &mut TestAppContext) {
+    for removed in [false, true] {
+        let case = if removed { "removed" } else { "pushed down" };
+        let opened = LaunchDraft::new(Some(1), "/tmp".into(), None);
+        let (mut helm, cx) = window_with(cx, opened, fixture_hosts(&[0]), plain_preferences());
+        let mut next = environment("web", None, 1);
+        next["selection"]["harness"] = json!("claude");
+        let entries = if removed {
+            json!([environment("api", None, 2), next])
+        } else {
+            json!([environment("api", None, 0)])
+        };
+        let mut held = answer_reads(&mut helm, cx, None, Some(&entries), |command| {
+            !removed && command.path.starts_with("/api/launch-history")
+        });
+        assert!(
+            recent_name(cx, 0).is_some_and(|name| name.contains("api container")),
+            "{case}: the premise: the setup to press is first"
+        );
+        let pressed = recent_row(cx, 0);
+        let at = test_support::center(cx, pressed);
+        let [down, up] = test_support::click_at(at);
+        cx.update(|window, cx| {
+            window.dispatch_event(down, cx);
+        });
+
+        if removed {
+            edit_draft(cx, |draft| {
+                draft.agent.harness = Some(LaunchHarness::Claude);
+            });
+        } else {
+            let read = held.pop().expect("the premise: the host's history was out");
+            let claude = chosen(LaunchHarness::Claude, None, None, None);
+            helm.reply(read.id, 200, Some(history(vec![launched("/tmp", &claude)])));
+            settle(cx);
+        }
+        test_support::show_next_frame(cx);
+        let replacement = recent_row(cx, 0);
+        assert!(
+            recent_name(cx, 0).is_some_and(|name| name.contains("Claude")),
+            "{case}: the premise: the other setup is first now"
+        );
+        assert!(
+            test_support::bounds(cx, replacement).contains(&at),
+            "{case}: the premise: the pointer rests on the replacement"
+        );
+        let before = draft(cx);
+
+        cx.update(|window, cx| {
+            window.dispatch_event(up, cx);
+        });
+        settle(cx);
+        assert_eq!(draft(cx), before, "{case}: neither setup was applied");
+        assert_eq!(
+            name_of(cx, "launcher-search-refusal"),
+            None,
+            "{case}: a press across a redraw is dropped silently"
+        );
+        assert!(answer(&mut helm, cx, &[]).is_empty(), "{case}: no create");
+    }
+}
+
+/// The other side of the test above: a redraw alone does not lose a press on a recent setup, so what ends the press
+/// there is the row's replacement. Specified: with the button down on the `api` container setup, a redraw that keeps
+/// the row, then a release at the same point, fills the form from that setup.
+#[gpui::test]
+fn a_press_on_a_recent_setup_survives_a_redraw(cx: &mut TestAppContext) {
+    let opened = LaunchDraft::new(Some(1), "/tmp".into(), None);
+    let (mut helm, cx) = window_with(cx, opened, fixture_hosts(&[0]), plain_preferences());
+    assert!(answer(&mut helm, cx, &[environment("api", None, 0)]).is_empty());
+    let pressed = recent_row(cx, 0);
+    let [down, up] = test_support::click_at(test_support::center(cx, pressed));
+    cx.update(|window, cx| {
+        window.dispatch_event(down, cx);
+    });
+    test_support::show_next_frame(cx);
+    cx.update(|window, cx| {
+        window.dispatch_event(up, cx);
+    });
+    settle(cx);
+    assert_eq!(draft(cx).target, Some(container("api")));
 }
 
 /// A past model from helm-wide history remains an explicit choice while the selected host's history is re-read.
@@ -188,7 +277,7 @@ fn a_taken_environment_setup_shows_and_sends_its_placement(cx: &mut TestAppConte
     let hosts = fixture_hosts(&[0, 1, 2]);
     let (mut helm, cx) = window_with_more(cx, opened, hosts, plain_preferences(), vec![recipes]);
     answer(&mut helm, cx, &[environment("web", None, 2)]);
-    test_support::click(cx, "launcher-recent-0");
+    click_recent(cx, 0);
     assert_eq!(draft(cx).target, Some(container("web")));
     assert!(value_of(cx, "launcher-recipe").is_some_and(|shown| shown.starts_with("web")));
     let action = name_of(cx, "launcher-launch").unwrap_or_default();
@@ -336,7 +425,7 @@ fn environment_setups_stay_apart_from_a_hosts_held_folder_default(cx: &mut TestA
     settle(cx);
     assert_eq!(draft(cx).folder.value(), "/ordinary-remembered");
     let row = row_naming(cx, "web container on host1").expect("still shown");
-    test_support::click(cx, row);
+    click_recent(cx, row);
     assert_eq!(draft(cx).target, Some(container("web")));
 }
 
@@ -352,27 +441,26 @@ fn replace_with_refuses_an_environment_setup(cx: &mut TestAppContext) {
     let opened = LaunchDraft::replace_with("a", &source, Some(1));
     let (mut helm, cx) = launcher_with_hosts(cx, opened, fixture_hosts(&[0]));
     answer(&mut helm, cx, &[environment("web", None, 2)]);
-    let name = name_of(cx, "launcher-recent-0").unwrap_or_default();
+    let name = recent_name(cx, 0).unwrap_or_default();
     assert!(name.starts_with("~ · web container on host1"), "{name}");
     let before = draft(cx);
-    let row = test_support::frame(cx)
-        .into_iter()
-        .find(|node| node.element_id.as_deref() == Some("launcher-recent-0"))
-        .expect("the held setup remains listed");
-    assert!(!row.flags.click);
-    let help = super::recents_view_tests::recent_help(cx, "launcher-recent-0")
+    let row = recent_row(cx, 0);
+    assert!(
+        test_support::frame(cx)
+            .iter()
+            .any(|node| node.element_id.as_deref() == Some(row) && !node.flags.click),
+        "the held setup remains listed and cannot be clicked"
+    );
+    let help = super::recents_view_tests::recent_help(cx, row)
         .expect("a disabled row still explains itself on hover");
     assert!(help.starts_with(HELD_DESTINATION), "{help}");
     assert!(help.contains("~ · web container on host1"), "{help}");
-    test_support::click(cx, "launcher-recent-0");
+    click_recent(cx, 0);
     assert_eq!(draft(cx), before, "nothing changed");
     test_support::click(cx, "launcher-search-row");
     keys(cx, "down");
     assert!(super::view_tests::search_focused(cx));
-    assert_eq!(
-        super::view_tests::selected_state(cx, "launcher-recent-0"),
-        Some(true)
-    );
+    assert_eq!(recent_selected(cx, 0), Some(true));
     keys(cx, "enter enter");
     assert_eq!(
         draft(cx),

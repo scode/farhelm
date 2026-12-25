@@ -524,6 +524,41 @@ pub(crate) fn search_option(cx: &mut VisualTestContext, index: usize) -> &'stati
     id.leak()
 }
 
+/// The element id of the `index`th recent setup in the side column in a fresh frame, leaked as [`search_option`]'s is.
+/// Panics when there is no such row; [`recent_name`] asks whether there is one.
+pub(crate) fn recent_row(cx: &mut VisualTestContext, index: usize) -> &'static str {
+    let nodes = test_support::frame(cx);
+    let row = test_support::recent_row(&nodes, index)
+        .unwrap_or_else(|| panic!("recent setup {index} was not drawn"));
+    let id = row
+        .element_id
+        .as_deref()
+        .expect("a recent setup has an id")
+        .to_owned();
+    id.leak()
+}
+
+/// The accessible name of the `index`th recent setup in the side column in a fresh frame, or `None` when there is no
+/// such row.
+pub(crate) fn recent_name(cx: &mut VisualTestContext, index: usize) -> Option<String> {
+    let nodes = test_support::frame(cx);
+    test_support::recent_row(&nodes, index)
+        .and_then(|node| node.label.as_deref().map(str::to_owned))
+}
+
+/// The selected state of the `index`th recent setup in the side column in a fresh frame, or `None` when there is no
+/// such row.
+pub(crate) fn recent_selected(cx: &mut VisualTestContext, index: usize) -> Option<bool> {
+    let nodes = test_support::frame(cx);
+    test_support::recent_row(&nodes, index).and_then(|node| node.selected)
+}
+
+/// Click the `index`th recent setup in the side column, which must be drawn.
+pub(crate) fn click_recent(cx: &mut VisualTestContext, index: usize) {
+    let row = recent_row(cx, index);
+    test_support::click(cx, row);
+}
+
 /// The accessible name of the `index`th typed search result in a fresh frame, or `None` when there is no such row.
 pub(crate) fn option_name(cx: &mut VisualTestContext, index: usize) -> Option<String> {
     let nodes = test_support::frame(cx);
@@ -867,7 +902,7 @@ fn tab_follows_the_launch_groups_when_all_placements_are_offered(cx: &mut TestAp
         helm.reply(command.id, 200, body);
     }
     settle(cx);
-    assert!(drawn(cx, "launcher-recent-0"));
+    assert!(recent_name(cx, 0).is_some());
     // Establish both placement offers before checking the focus order of the closed form.
     click_in_body(cx, "launcher-host");
     assert!(drawn(cx, "launcher-host-option-New sandbox"));

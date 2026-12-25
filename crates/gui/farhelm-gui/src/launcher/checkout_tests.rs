@@ -26,7 +26,7 @@ use super::request::{
 };
 use super::view_tests::{
     answer_catalog, click_in_body, draft, fixture_hosts, launcher_on, launcher_with_hosts, name_of,
-    option_name, read, shown_refusal,
+    option_name, read, recent_name, recent_selected, shown_refusal,
 };
 use crate::layers;
 use crate::test_support::{self, settle};
@@ -2881,13 +2881,9 @@ fn enter_on_a_recent_setup_during_the_wait_shows_only_its_own_result(cx: &mut Te
     test_support::click(cx, "launcher-search-box");
     // Two calls, since Enter counts only from a frame that has shown the highlight.
     test_support::keys(cx, "down");
-    assert!(
-        test_support::frame(cx)
-            .iter()
-            .any(
-                |node| node.element_id.as_deref() == Some("launcher-recent-0")
-                    && node.selected == Some(true)
-            ),
+    assert_eq!(
+        recent_selected(cx, 0),
+        Some(true),
         "the premise: the key is for the setup"
     );
     test_support::keys(cx, "enter");
@@ -2946,7 +2942,7 @@ fn enter_on_a_container_setup_during_the_wait_launches_it_at_once(cx: &mut TestA
     // Two calls, since Enter counts only from a frame that has shown the highlight.
     test_support::keys(cx, "down");
     assert!(
-        name_of(cx, "launcher-recent-0").is_some_and(|name| name.contains("web container")),
+        recent_name(cx, 0).is_some_and(|name| name.contains("web container")),
         "the premise: the container setup is offered"
     );
     test_support::keys(cx, "enter");
@@ -4019,10 +4015,7 @@ fn suspend_with_recents(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestCo
     let mut folder = launched("/work", &codex);
     folder["host"] = json!(host.id);
     answer_history(&mut helm, cx, &history(vec![checkout, folder]));
-    assert!(
-        name_of(cx, "launcher-recent-1").is_some(),
-        "both rows were read"
-    );
+    assert!(recent_name(cx, 1).is_some(), "both rows were read");
 
     super::wake_tests::push(
         &mut helm,
@@ -4032,16 +4025,13 @@ fn suspend_with_recents(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestCo
             farhelm_proto::LifecycleDirection::Suspending,
         ),
     );
-    assert!(
-        name_of(cx, "launcher-recent-0").is_none(),
-        "the host is still changing"
-    );
+    assert!(recent_name(cx, 0).is_none(), "the host is still changing");
     super::wake_tests::push(&mut helm, cx, &mut host, suspended);
     assert!(
-        name_of(cx, "launcher-recent-0").is_some_and(|name| name.contains("acme/bar")),
+        recent_name(cx, 0).is_some_and(|name| name.contains("acme/bar")),
         "the same installation has the repository choice"
     );
-    assert!(name_of(cx, "launcher-recent-1").is_none());
+    assert!(recent_name(cx, 1).is_none());
     assert!(
         draft(cx).checkout.is_none(),
         "the recent setup has not been applied"
@@ -4065,10 +4055,7 @@ fn suspend_with_recents(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestCo
 fn recent_checkout_enter_wakes_the_verified_host_before_previewing(cx: &mut TestAppContext) {
     let (mut helm, cx, mut host) = suspend_with_recents(cx);
     test_support::keys(cx, "down");
-    assert!(
-        crate::session_list::host_rail::tests::node(&test_support::frame(cx), "launcher-recent-0")
-            .is_some_and(|node| node.selected == Some(true))
-    );
+    assert_eq!(recent_selected(cx, 0), Some(true));
     test_support::keys(cx, "enter");
     let resume = one_checkout_wake(&mut helm, cx);
     helm.reply(resume.id, 200, None);
@@ -4088,7 +4075,7 @@ fn a_changed_installation_loses_its_retained_checkout_setup(cx: &mut TestAppCont
     host.identity = Some("another-installation".into());
     let state = host.state.clone();
     super::wake_tests::push(&mut helm, cx, &mut host, state);
-    assert!(name_of(cx, "launcher-recent-0").is_none());
+    assert!(recent_name(cx, 0).is_none());
     assert!(
         sent(&mut helm, cx)
             .iter()

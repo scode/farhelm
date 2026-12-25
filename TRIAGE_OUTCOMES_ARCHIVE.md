@@ -77680,3 +77680,27 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `qqqkoonn`, bookmark
   `plan/launcher-lists-stay-steady/01-side-column-fixes`,
   [#6551](https://github.com/scode/farhelm/pull/6551/changes).
+
+## trailing-launcher-start-recents-slot-keyed.md
+
+- Outcome: `fix spec+code`
+- Assessment: You press on a recent setup in the launcher just as the list refreshes underneath. When you release, the
+  form is filled from whichever setup moved into that place. Nothing starts until you press Launch. Confirmed. Checked
+  on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/gui/farhelm-gui/src/launcher/view/search/start.rs:~306 names each row by its position, so a press that began on
+  one setup completes on its replacement. A click only fills the form (take_start_choice); Enter is unaffected because
+  the highlight follows the setup. R-SAMRN says such names are never derived from indices; R-WHFSN covers removal
+  mid-press only for search results and templates. About 69 uses of the position-based name sit in tests, golden files
+  and two docs screenshot scripts (scripts/docs-shots/start-a-session.py, release-notes.py), which is most of the cost.
+  Not verified: How often the recents list changes while the launcher is open and being clicked. Bucket: `high`. Other
+  fits better: very rare, and a wrong fill is visible and starts nothing.
+- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
+  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
+  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix spec+code`.
+  Rules to change: R-WHFSN.
+- Completion criteria: Name each row by the setup it shows, as search results do, and extend the mid-press rule to
+  recents. Most of the diff is updating tests and docs scripts. Alternative: remember the pressed setup and ignore a
+  release on another. About 130 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `wuwnpznkuzmr`, bookmark
+  `plan/launcher-lists-stay-steady/02-recent-row-identity`,
+  [#6552](https://github.com/scode/farhelm/pull/6552/changes).
