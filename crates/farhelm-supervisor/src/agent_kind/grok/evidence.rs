@@ -65,9 +65,12 @@ struct ConcurrentChange;
 
 /// Stop can be the last report we get. If it raced Grok saving the turn,
 /// take one more snapshot of the same selection under the same claim.
-/// Never carry readiness forward from an earlier report. Restart uses
-/// the single-check path directly.
-pub(super) async fn at_admission<Fut>(mut check: impl FnMut() -> Fut) -> bool
+/// Restart uses the single-check path directly.
+///
+/// An error is passed on as it is. A failed read is not a verdict on the
+/// records, and only the caller knows whether an earlier report already
+/// proved the same ones (R-WAVPT).
+pub(super) async fn at_admission<Fut>(mut check: impl FnMut() -> Fut) -> Result<bool>
 where
     Fut: Future<Output = Result<bool>>,
 {
@@ -78,14 +81,15 @@ where
             .and_then(io::Error::get_ref)
             .is_some_and(|cause| cause.is::<ConcurrentChange>())
     {
-        return check().await.unwrap_or(false);
+        return check().await;
     }
-    first.unwrap_or(false)
+    first
 }
 
 /// Return false only for absent required files. Restart notifies on that
 /// verdict, keeps the offer on I/O errors and withdraws it silently for a
-/// malformed record or a different identity. Admission needs a positive proof.
+/// malformed record or a different identity. Admission needs a positive proof,
+/// from this check or an earlier one (R-WAVPT).
 pub(super) async fn verify(path: &Path, id: &str) -> Result<bool> {
     let dir = session_dir(path, id)?;
     if !under_store(path, 4).await? {
@@ -523,29 +527,39 @@ mod tests {
                 }
             })
             .await
+            .expect("the second check reads the complete replacement")
         );
     }
 
     /// Bound work under the capture claim even if Grok keeps writing. A
-    /// missing file, invalid record or ordinary I/O error gets no retry.
+    /// missing file, invalid record or ordinary I/O error gets no retry here.
+    /// The last check's own answer comes back, so that the caller can tell a
+    /// failed read from records that are missing or invalid.
     #[farhelm_testtrace::test]
     async fn admission_retries_only_one_concurrent_change() {
         let changed = || Err(io::Error::other(ConcurrentChange).into());
-        for attempts in [
-            vec![changed(), changed()],
-            vec![changed(), Ok(false)],
-            vec![changed(), Err(anyhow::anyhow!("mismatch"))],
-            vec![Ok(false)],
-            vec![Err(anyhow::anyhow!("mismatch"))],
-            vec![Err(io::Error::other("unreadable").into())],
+        let changed_text = ConcurrentChange.to_string();
+        for (attempts, answer) in [
+            (vec![changed(), changed()], Err(changed_text.as_str())),
+            (vec![changed(), Ok(false)], Ok(false)),
+            (
+                vec![changed(), Err(anyhow::anyhow!("mismatch"))],
+                Err("mismatch"),
+            ),
+            (vec![Ok(false)], Ok(false)),
+            (vec![Err(anyhow::anyhow!("mismatch"))], Err("mismatch")),
+            (
+                vec![Err(io::Error::other("unreadable").into())],
+                Err("unreadable"),
+            ),
         ] {
             let mut attempts = attempts.into_iter();
-            assert!(
-                !at_admission(|| std::future::ready(
-                    attempts.next().expect("unexpected extra check")
-                ))
-                .await
-            );
+            let admitted = at_admission(|| {
+                std::future::ready(attempts.next().expect("unexpected extra check"))
+            })
+            .await
+            .map_err(|error| error.to_string());
+            assert_eq!(admitted, answer.map_err(str::to_string));
             assert_eq!(attempts.len(), 0);
         }
     }

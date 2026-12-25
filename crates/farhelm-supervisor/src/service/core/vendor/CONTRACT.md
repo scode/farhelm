@@ -4,6 +4,10 @@ depends = ["crates/farhelm-proto","crates/farhelm-supervisor/src/agent_kind","cr
 implements = ["harness-claude","harness-codex","harness-grok","harness-muse","harness-omp","harness-antigravity","harness-custom","agent-integration","sessions-restart"]
 implements_rules = ["R-H13YT","R-VFKDN","R-EZETZ"]
 
+[[allowance]]
+file = "INTERNALS.md"
+kind = "size"
+reason = "when a failed read keeps or withdraws Grok's Restart offer (R-WAVPT), with its enforcing tests, took the file past 20.0 KB, to about 20.6 KB; splitting it needs a submodule per harness, left for spec maintenance"
 
 [[allowance]]
 file = "INTERNALS.md"

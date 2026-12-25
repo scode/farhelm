@@ -543,10 +543,11 @@ test:crates/farhelm-supervisor/src/service/core.rs::a_report_anchored_at_an_earl
 
 An `Internal` refusal is a store or terminal host that could not be read, or a reporting process or a Codex conversation
 file that could not be read. The process and file failures count as `Internal` for at most one minute from the first of
-them since the session last settled a report. After that the report is refused, or ignored as unproven. A report put
-back while its slot was refilled loses to the newer report. An ended terminal host can still supply its retained child
-anchor for a report from that launch; a missing or unavailable terminal or child anchor gives the retryable `Internal`
-result.
+them since the session last settled a report. After that the report is refused, or ignored as unproven. A Grok report
+whose conversation files could not be read is tried again for the same time, after it was stored without a Restart offer
+(R-WAVPT). Such a report was admitted, not refused (R-8XGJP); only its file check is repeated. A report put back while
+its slot was refilled loses to the newer report. An ended terminal host can still supply its retained child anchor for a
+report from that launch; a missing or unavailable terminal or child anchor gives the retryable `Internal` result.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/report_files.rs::a_retried_report_returns_to_its_slot_unless_a_newer_one_arrived,
@@ -557,6 +558,7 @@ test:crates/farhelm-supervisor/src/service/core/tests/report_retry.rs::a_report_
 test:crates/farhelm-supervisor/src/service/core/tests/report_retry.rs::an_unreadable_process_settles_the_report_after_the_window,
 test:crates/farhelm-supervisor/src/service/core/tests/report_retry.rs::an_unreadable_codex_transcript_is_tried_again_for_a_while,
 test:crates/farhelm-supervisor/src/service/core/tests/report_retry.rs::a_malformed_codex_transcript_is_refused_at_once,
+test:crates/farhelm-supervisor/src/service/core/tests/report_retry.rs::an_unreadable_new_grok_conversation_becomes_ready_when_the_read_works,
 test:crates/farhelm/tests/e2e/hook_identity.rs::a_report_from_an_earlier_launch_is_discarded
 
 ### R-BDF3S: Drains never overlap

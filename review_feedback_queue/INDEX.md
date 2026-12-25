@@ -351,11 +351,6 @@ consequences.
 
 ## High priority: material UX degradation
 
-- [`trailing-grok-enrichment-overwrites-resumable.md`](trailing-grok-enrichment-overwrites-resumable.md) —
-  `evidence::at_admission` collapses `ConcurrentChange` and transient `io::Error` into `resumable = false` with
-  `Ok(Accepted)`, durably withdrawing verified Grok Build 2.x Resume readiness and deleting waiting `enrichment.json`
-  reports instead of returning `ErrorKind::Internal` for retry.
-
 - [`trailing-retired-grok-launcher-search-hides-grok-build.md`](trailing-retired-grok-launcher-search-hides-grok-build.md)
   — `launcher/search.rs:608` keeps a retired `inputs.harness` active for search scoping on the Agent tab, so typing
   `grok` while replacing or cloning an old Grok session enters `Scope::Model`, hides Grok Build 2.x, and shows "No model

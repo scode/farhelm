@@ -17466,12 +17466,12 @@ impl Supervisor {
     /// rules: a Codex pending-clear locator is durable but is not a resume
     /// target until its exact root record appears. A failed write changes
     /// nothing in memory and has no supervisor-owned retry queue beyond the
-    /// report file itself: a report refused for a store or terminal failure
-    /// (`Internal`) stays in its slot for the next pass (`report_files`),
-    /// while any other refusal is final and another lifecycle event may send
-    /// a fresh report. A store that
-    /// cannot write is a supervisor in trouble, not a state to engineer a
-    /// queue around.
+    /// report file itself: a report answered with `Internal` goes back to its
+    /// slot for a later pass (`report_files`; R-ARERC says which failures
+    /// those are and for how long), while any other refusal is final and
+    /// another lifecycle event may send a fresh report. A store that cannot
+    /// write is a supervisor in trouble, not a state to engineer a queue
+    /// around.
     ///
     /// Codex report and refresh transactions share a capture-only per-session
     /// claim and read the current binding while holding it. A refresh of the
@@ -25274,7 +25274,7 @@ pub(crate) mod tests {
             Some("2026-09-22T12:00:00Z"),
         )
         .unwrap();
-        locator.verify().await;
+        locator.verify().await.unwrap();
         assert_eq!(locator.resume_id(), Some("grok-exact"));
         assert!(!locator.is_unified());
         let token = locator.encode().unwrap();
@@ -25414,7 +25414,7 @@ pub(crate) mod tests {
             Some("2026-09-22T12:00:00.123456789Z"),
         )
         .expect("reported Grok locator");
-        locator.verify().await;
+        locator.verify().await.unwrap();
         assert_eq!(
             locator.resume_id(),
             Some(conversation.as_str()),
@@ -25532,7 +25532,7 @@ pub(crate) mod tests {
             RestartOffer::NotCaptured,
             "startup cannot rediscover a restored record without a report"
         );
-        locator.verify().await;
+        locator.verify().await.unwrap();
         assert!(locator.resumable, "the restored fixture really verifies");
         sup.record_conversation_for_test(&id, &locator.encode().unwrap())
             .await;
