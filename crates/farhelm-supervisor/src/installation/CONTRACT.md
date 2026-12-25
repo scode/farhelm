@@ -1,6 +1,6 @@
 +++
 summary = "The local installation as installs, uninstall, the updater and the desktop share it: install lock and ownership record, side-by-side version layout and Running record, version locks, the session hold through login-shell startup, the desktop's record of the supervisor it started."
-depends = ["crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service"]
+depends = ["crates/farhelm-proto","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service"]
 implements = ["install-local","durability-and-upgrades","hosts-supported-setup","host-operation-waits","hosts-provisioning","security","session-creation","direct-agents"]
 
 [[owns]]

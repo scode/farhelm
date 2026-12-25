@@ -27,7 +27,8 @@ the interface is permanent. What the user sees of updates is the app-updates par
 **The expectation**
 
 - R-S32AJ: The updater runs the installer with `FARHELM_INSTALL_EXPECT=<id or ->:<generation>:<installed or ->`; if the
-  installation changed, the installer changes nothing and exits 75, treated like busy.
+  installation changed, the installer changes nothing beyond clearing an interrupted run's leftovers and exits 75,
+  treated like busy.
 - R-VVXST: A two-field record matched by a "no id" expectation is given its id by that installer run; the id is never
   minted before the comparison.
 - R-0TP7K: Installers from before `FARHELM_INSTALL_EXPECT` ignore it.
@@ -120,8 +121,10 @@ test:crates/farhelm-desktop/src/updater.rs::an_interrupted_installation_still_re
 
 Beyond R-MGK8H: the record's id (none for a two-field record), its generation and the Installed version become the
 expectation the installer is run with, as `FARHELM_INSTALL_EXPECT=<id or ->:<generation>:<installed or ->`. The
-installer's locked work compares it through the same `Contents/` folder it then updates, before changing anything. If
-the installation changed, it changes nothing and exits 75 (`STATE_CHANGED`), which the updater treats like a busy lock.
+installer's locked work first clears the staging and trash folders, and any marked lock folder, that an interrupted run
+left beside the app (R-3BARK, R-1172X), which can put an app that run had set aside back in its place. It then compares
+the expectation through the same `Contents/` folder it then updates, before changing anything else. If the installation
+changed, it changes nothing further and exits 75 (`STATE_CHANGED`), which the updater treats like a busy lock.
 
 enforced_by: test:crates/farhelm-desktop/src/updater.rs::an_update_hands_its_installer_the_locked_reads_expectation,
 test:crates/farhelm-supervisor/src/installation/install/tests.rs::an_update_runs_only_if_the_installation_is_as_expected,

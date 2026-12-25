@@ -798,10 +798,11 @@ fn update_only_runs_refuse_what_an_old_updater_must_not_do() {
 /// An update this release's app decided goes ahead only if the
 /// installation is still what the app read under the lock: same id (none
 /// for a two-field record), generation and Installed version. Anything
-/// else (an install or uninstall in between) changes nothing and reports
-/// the state change with its own exit status, which the app treats as
-/// "look again later". A two-field record matched by a "no id" expectation
-/// gets its id from this run, never before the comparison.
+/// else (an install or uninstall in between) changes nothing beyond clearing
+/// an interrupted run's leftovers (none here) and reports the state change
+/// with its own exit status, which the app treats as "look again later". A
+/// two-field record matched by a "no id" expectation gets its id from this
+/// run, never before the comparison.
 #[farhelm_testtrace::test]
 fn an_update_runs_only_if_the_installation_is_as_expected() {
     let home = Home::new();

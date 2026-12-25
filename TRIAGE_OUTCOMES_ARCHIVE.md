@@ -80796,3 +80796,72 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `kqylllrm`, bookmark
   `plan/rules-hosts-and-app/08-maximized-window-reopens`,
   [#6630](https://github.com/scode/farhelm/pull/6630/changes).
+
+## changed-installation-refusal-claims-no-changes.md
+
+- Outcome: `fix spec`
+- Assessment: An earlier install was killed partway, and the app's own update then stops because the installation
+  changed meanwhile. The line in the log says that nothing was changed, although that run first cleaned up the killed
+  install's leftovers. You see only that the update is tried again later. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. installation/install.rs, Context::run: remove_own_leftovers runs before inspect and
+  before the comparison, whose refusal says 'nothing was changed'. R-S32AJ (SHARED/updater-installer.md): compared
+  'before changing anything ... it changes nothing and exits 75'. R-3BARK, in the same file, says that recovery comes
+  before inspection. The app only logs the installer's output and treats 75 as try again later
+  (farhelm-desktop/src/updater.rs:1574-1581), and only the updater passes an expectation, so the message is never on
+  screen. an_update_runs_only_if_the_installation_is_as_expected has no leftovers present. Bucket: `other`. other is
+  right: wording only.
+- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
+  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
+  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
+  For this finding that means `fix spec`. Rules to change: R-S32AJ.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Say in
+  R-S32AJ that clearing an interrupted run's leftovers comes first, together with the fix for
+  installer-recovery-order-rules-contradict.md. Optionally reword the log line to 'this update changed nothing'. No code
+  change.
+- Execution: Fixed as decided. Change `xkrzwswl`, bookmark
+  `plan/rules-hosts-and-app/09-installer-order-and-links`,
+  [#6631](https://github.com/scode/farhelm/pull/6631/changes).
+
+## installer-recovery-order-rules-contradict.md
+
+- Outcome: `fix spec`
+- Assessment: If an install is killed, the next one first puts back an app that was set aside. One written rule says
+  that happens first, another says it happens later. A maintainer who followed the wrong one could make the installer
+  miss the set-aside app and treat Farhelm as not installed. Confirmed. Checked on main (`230cbcdb1`) by reading the
+  code, not reproduced. R-7G5AM (installation/INTERNALS.md) writes the ownership record 'before anything else' and lists
+  the 'staging and trash folders beside the app' under step 2; the module docs of install.rs repeat that (item 2),
+  although their last paragraph says that recovery precedes inspection. The code clears those folders first in
+  Context::run, and the comment in update() says that they 'went before inspection'. R-3BARK agrees with the code.
+  Bucket: `other`. other is right.
+- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
+  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
+  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
+  For this finding that means `fix spec`. Rules to change: R-7G5AM.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Take the
+  folders beside the app out of step 2 in R-7G5AM and in the module docs, and say that they are cleared before the
+  installation is inspected. No code change.
+- Execution: Fixed as decided. Change `xkrzwswl`, bookmark
+  `plan/rules-hosts-and-app/09-installer-order-and-links`,
+  [#6631](https://github.com/scode/farhelm/pull/6631/changes).
+
+## installer-follows-linked-applications-folder.md
+
+- Outcome: `fix spec`
+- Assessment: You made the Applications folder in your home folder a link to another disk. The installer installs
+  through the link, which is probably what you want, but the written rule says that it never does. Someone could 'fix'
+  the installer to match and lock you out. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  installation/mod.rs, lock_installation, opens the folder by path with RDONLY, DIRECTORY and CLOEXEC and no NOFOLLOW;
+  scripts/install.sh:1160-1172 only runs mkdir -p on it. R-792JG: 'opens `~/Applications`, the app and its folders
+  without following links'. The docs of dirs.rs say that every open refuses a link, which is true of that file's own
+  opens. Every caller locks through the same function, so all of them lock the folder the link leads to. Bucket:
+  `other`. other is right: no harm found.
+- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
+  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
+  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
+  For this finding that means `fix spec`. Rules to change: R-792JG.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Say in
+  R-792JG that ~/Applications itself may be a link the user made, and that everything below it is opened without
+  following links. The other shape, refusing the link, would lock out people who use one. No code change.
+- Execution: Fixed as decided. Change `xkrzwswl`, bookmark
+  `plan/rules-hosts-and-app/09-installer-order-and-links`,
+  [#6631](https://github.com/scode/farhelm/pull/6631/changes).

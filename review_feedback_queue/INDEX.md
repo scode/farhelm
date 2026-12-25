@@ -1433,10 +1433,6 @@ consequences.
   (`farhelm-desktop/src/voice.rs:751`) fails a microphone that delivers no audio for five seconds after it starts, while
   `R-2P4J5` and `R-22S1P` give each opening ten minutes.
 
-- [`changed-installation-refusal-claims-no-changes.md`](changed-installation-refusal-claims-no-changes.md) — Exit 75's
-  "nothing was changed" (`installation/install.rs:311`) and `R-S32AJ` are inaccurate after a killed install: recovery
-  has already deleted leftovers and may have put the previous app back.
-
 - [`two-long-paths-joined-as-one.md`](two-long-paths-joined-as-one.md) — `path_links`
   (`farhelm-grid-model/src/paths.rs`) counts several absolute paths that each take two lines as a chain of cuts, so none
   of them links (`R-1TGWM`).
@@ -1728,14 +1724,6 @@ consequences.
 - [`agent-creates-evict-recent-setups.md`](agent-creates-evict-recent-setups.md) — Agent creates and plain Replaces
   enter the 100-launch window (`sessions.rs:2290`, `store.rs:11190`), so they evict the user's recent setups from New
   and add their folders; `R-0S4WZ` and `R-6AHDZ` disagree.
-
-- [`installer-recovery-order-rules-contradict.md`](installer-recovery-order-rules-contradict.md) — Spec text: `R-7G5AM`
-  clears a killed run's staging and trash folders after writing the "installing" record, while `R-3BARK` and `run()`
-  (`installation/install.rs:301`) do so before inspecting anything.
-
-- [`installer-follows-linked-applications-folder.md`](installer-follows-linked-applications-folder.md) — Spec text:
-  `R-792JG` says the installer opens `~/Applications` without following links, but `lock_installation`
-  (`installation/mod.rs:197`) opens it by path without `NOFOLLOW` (no harm found).
 
 - [`host-setup-probe-hides-hello-error.md`](host-setup-probe-hides-hello-error.md) — When a shell startup file on a host
   prints text, the host can't be added or updated, and the error neither names that likely cause nor says what to do; it

@@ -851,7 +851,7 @@ pub(crate) struct Engine {
 enum CheckResult {
     Success(Activity),
     /// Another install or uninstall holds the installation lock, or changed
-    /// the installation after this check read it. Nothing was changed; an
+    /// the installation after this check read it. Nothing was installed; an
     /// automatic check tries again at the next tick without a notice, and a
     /// user's check says so.
     Busy(String),
@@ -1238,7 +1238,7 @@ impl Engine {
             }
             if error.downcast_ref::<StateChanged>().is_some() {
                 // Another install or uninstall got there first; the
-                // installer changed nothing. Looked at again shortly.
+                // installer installed nothing. Looked at again shortly.
                 tracing::info!(
                     "updater: the installation changed during the check; trying again later"
                 );
