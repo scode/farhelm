@@ -64,6 +64,7 @@ use axum::{
 use build::BuildTimings;
 use config::{SaveError, helm_tag};
 use farhelm_proto::tensorlake::{SaveSettings, Settings, SshKeyStatus, TestResult};
+use farhelm_proto::text::sentence_gap;
 use shell::{OfflineShell, SandboxShell, SshSandboxShell};
 use ssh_key::SshKeyStore;
 use std::{path::Path, sync::Arc};
@@ -546,7 +547,8 @@ pub(crate) async fn test(State(state): State<Arc<AppState>>) -> Response {
         Err(TestFailure::Api(error @ TensorlakeError::Auth { .. })) => (
             StatusCode::BAD_GATEWAY,
             format!(
-                "{error}. Check that the key belongs to the Tensorlake project you want sandboxes in, or paste a new one."
+                "{error}{}Check that the key belongs to the Tensorlake project you want sandboxes in, or paste a new one.",
+                sentence_gap(&error.to_string())
             ),
         )
             .into_response(),

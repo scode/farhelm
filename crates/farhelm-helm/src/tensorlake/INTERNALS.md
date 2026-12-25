@@ -240,11 +240,11 @@ enforced_by: review
 
 ### R-1T7K3: No redirects, no retries
 
-The waits for a builder or preparer to start and for a snapshot to complete go on after a failed connection, a server
-error, a rate limit or an undecodable reply, until their own deadline. A wait that ends there also reports the error of
-its last read, if that read failed. Any other error, such as a rejected key, a missing resource or a refused request,
-ends them at once. The waits for a termination and for a build or preparation name to come free end at the first failed
-read.
+The waits for a builder, a preparer or a host's sandbox to start, for a snapshot to complete, and for a Suspend or
+Resume to take effect go on after a failed connection, a server error, a rate limit or an undecodable reply, until their
+own deadline. A wait that ends there also reports the error of its last read, if that read failed. Any other error, such
+as a rejected key, a missing resource or a refused request, ends them at once. The waits for a termination and for a
+build or preparation name to come free end at the first failed read.
 
 enforced_by: review,
 test:crates/farhelm-helm/src/tensorlake/tests.rs::a_wait_outlives_only_failures_that_say_nothing_about_its_resource,
@@ -254,7 +254,10 @@ test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_failed_last_read_keeps
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_final_answer_ends_a_build_after_one_read,
 test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::a_status_read_that_fails_in_passing_does_not_end_a_preparation,
 test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::status_reads_that_keep_failing_end_a_preparation_at_its_deadline,
-test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::a_final_answer_ends_a_preparation_after_one_read
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::a_final_answer_ends_a_preparation_after_one_read,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_start_outlives_a_failed_status_read,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::an_accepted_lifecycle_change_outlives_a_failed_status_read,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_lifecycle_change_that_cannot_be_checked_ends_at_its_limit
 
 ### R-7JSGJ: A create timeout is not "not created"
 

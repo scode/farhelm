@@ -2787,22 +2787,6 @@ consequences.
   for recording an ID before a destructive Tensorlake call (`build_tests.rs:961`, `:2037`, `hosts_tests.rs:700`) check
   only the end state and pass if the write comes after.
 
-- [`one-failed-poll-aborts-sandbox-start.md`](one-failed-poll-aborts-sandbox-start.md) — `create_recorded`
-  (`tensorlake/hosts.rs:531`) ends its 15-minute start wait on the first failed status read, so a brief network error
-  fails the launch and deletes a sandbox that was starting normally.
-
-- [`failed-sandbox-launch-names-deleted-host.md`](failed-sandbox-launch-names-deleted-host.md) — When a new session's
-  sandbox is terminated or never starts, `create_recorded` (`tensorlake/hosts.rs:534`) advises deleting the host or
-  rerunning setup, though the launch has deleted that host.
-
-- [`leftover-cleanup-error-names-missing-host.md`](leftover-cleanup-error-names-missing-host.md) — A leftover sandbox
-  cleanup that fails while waiting for termination (`tensorlake/orphans.rs:292`) reuses host-removal wording and says to
-  remove a host the user does not have, instead of Retry cleanup.
-
-- [`one-failed-poll-reports-resume-failed.md`](one-failed-poll-reports-resume-failed.md) — After Tensorlake accepts a
-  Resume or Suspend, one failed status read (`tensorlake/lifecycle.rs:276`) reports it as failed and returns the waiting
-  launch, though the sandbox goes on to start and connect.
-
 - [`recipe-delete-create-wait-test-cannot-fail.md`](recipe-delete-create-wait-test-cannot-fail.md) — Test gap:
   `delete_waits_for_preparer_create_and_durable_record` (`tensorlake/prepared_tests.rs:616`) would still pass if
   deleting the recipe dropped the outstanding sandbox create it claims to protect.

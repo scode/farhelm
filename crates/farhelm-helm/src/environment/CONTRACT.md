@@ -524,7 +524,8 @@ test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::the_e
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::the_environment_route_answers_202_and_a_refused_launch_ends_its_run,
 test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::a_launch_task_that_panics_ends_its_run_without_a_result,
-test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::an_environment_launch_that_lost_its_answer_is_not_launched
+test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::an_environment_launch_that_lost_its_answer_is_not_launched,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::a_failed_launch_names_its_own_machine_and_its_delete_button_once
 
 ### R-F49YG: Finding the new session
 

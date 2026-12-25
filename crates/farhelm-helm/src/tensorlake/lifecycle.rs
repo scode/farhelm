@@ -7,7 +7,7 @@
 //! The two routes answer within the host reply bound (see [`bounded`]), while
 //! the change itself runs to its end on a task of its own.
 
-use super::api::{ApiKey, SandboxStatus, TensorlakeError};
+use super::api::{ApiKey, SandboxStatus, StatusPolls, TensorlakeError};
 use crate::environment::lifecycle::{Change, Confirmation, HostBusy, LifecycleOp, Transition};
 use crate::{
     AppState,
@@ -19,6 +19,7 @@ use axum::{
 };
 use farhelm_proto::{
     ErrorKind, SuspendCause,
+    text::sentence_gap,
     ui_channel::{ResumeHostBody, WakeOutcome, WakeResult},
 };
 use std::{sync::Arc, time::Duration};
@@ -200,6 +201,10 @@ pub(super) async fn change_tensorlake(
 /// One deadline bounds provider requests. The local write must finish even if that deadline passes,
 /// because timing out its waiter would allow SQLite to keep writing after the provisioning lock is released.
 /// Only the first status read can establish that this is a repeat.
+///
+/// Once Tensorlake has accepted the request, a status read that fails in passing ([`StatusPolls`]) does not end the wait:
+/// the change is under way, and calling it failed would be wrong moments later. The first read and the request itself are
+/// still sent once.
 async fn transition(
     service: &super::Tensorlake,
     key: &ApiKey,
@@ -219,14 +224,18 @@ async fn transition(
             ),
         )
     };
-    let expired = || {
+    let expired = |failed_check: Option<&TensorlakeError>| {
+        let failed_check = failed_check
+            .map(|error| format!(" The last status check failed: {error}"))
+            .unwrap_or_default();
+        let what = format!(
+            "Tensorlake did not finish {} this host within {} seconds.{failed_check}",
+            if resume { "resuming" } else { "suspending" },
+            wait.as_secs()
+        );
         refusal(
             ErrorKind::Unavailable,
-            &format!(
-                "Tensorlake did not finish {} this host within {} seconds; try again",
-                if resume { "resuming" } else { "suspending" },
-                wait.as_secs()
-            ),
+            &format!("{what}{}Try again.", sentence_gap(&what)),
         )
     };
     let api = service.api();
@@ -234,7 +243,7 @@ async fn transition(
     let lookup = saved_id.unwrap_or(&binding.sandbox);
     let initial = tokio::time::timeout_at(deadline, api.get_sandbox(key, lookup))
         .await
-        .map_err(|_| expired())?
+        .map_err(|_| expired(None))?
         .map_err(provider_failure)?;
     let sandbox = if let Some(id) = saved_id {
         id
@@ -270,9 +279,11 @@ async fn transition(
     }
     // Tokio may poll a new timeout's inner future once at an expired deadline.
     if tokio::time::Instant::now() >= deadline {
-        return Err(expired());
+        return Err(expired(None));
     }
-    tokio::time::timeout_at(deadline, async {
+    // Outside the timed block, which its deadline drops, so that the time-out can still name the last failed read.
+    let mut polls = StatusPolls::default();
+    let changed = tokio::time::timeout_at(deadline, async {
         let request = if resume {
             api.resume_sandbox(key, sandbox).await
         } else {
@@ -290,25 +301,29 @@ async fn transition(
             Err(error) => return Err(error),
         };
         loop {
-            let info = api.get_sandbox(key, sandbox).await?;
-            if info.status == SandboxStatus::Terminated
-                || (resume && info.status == SandboxStatus::ResumeFailed)
-            {
-                return Err(TensorlakeError::Transport(
-                    info.error_details.unwrap_or_else(|| {
-                        "The sandbox could not complete the requested operation".into()
-                    }),
-                ));
-            }
-            if let Some(confirmed) = confirmation(info.status, info.error_details, transition) {
-                return Ok(confirmed);
+            if let Some(info) = polls.settle(api.get_sandbox(key, sandbox).await)? {
+                // Tensorlake answered, and the answer is a failure. It is worded as a transport error for its text
+                // alone, and must not pass through `settle`, which would take it for a failed read and wait on.
+                if info.status == SandboxStatus::Terminated
+                    || (resume && info.status == SandboxStatus::ResumeFailed)
+                {
+                    return Err(TensorlakeError::Transport(
+                        info.error_details.unwrap_or_else(|| {
+                            "The sandbox could not complete the requested operation".into()
+                        }),
+                    ));
+                }
+                if let Some(confirmed) = confirmation(info.status, info.error_details, transition) {
+                    return Ok(confirmed);
+                }
             }
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
     })
-    .await
-    .map_err(|_| expired())?
-    .map_err(provider_failure)
+    .await;
+    changed
+        .map_err(|_| expired(polls.last_failure()))?
+        .map_err(provider_failure)
 }
 
 /// Keep actionable lifecycle refusals distinct from internal storage errors.

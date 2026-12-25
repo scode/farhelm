@@ -622,6 +622,7 @@ impl ProvisioningService {
                 service
                     .finish_session_launch(
                         host,
+                        place.provider(),
                         &name,
                         launch,
                         result,
@@ -1314,6 +1315,7 @@ impl ProvisioningService {
     async fn finish_session_launch(
         &self,
         host: HostId,
+        provider: farhelm_proto::ProviderKind,
         resource: &str,
         launch: SessionLaunch,
         result: anyhow::Result<()>,
@@ -1386,9 +1388,11 @@ impl ProvisioningService {
                 drop(host_write);
                 let message = match cleanup {
                     Ok(()) => format!("Not launched. {error:#}"),
-                    Err(cleanup) => format!(
-                        "Not launched. {error:#}. Environment {} could not be removed: {cleanup:#}. Open Hosts to retry Delete environment or recover its files manually.",
-                        resource
+                    Err(cleanup) => crate::environment::launch_left_behind(
+                        provider,
+                        resource,
+                        &format!("{error:#}"),
+                        &format!("{cleanup:#}"),
                     ),
                 };
                 let mut memory = self.memory.lock().await;

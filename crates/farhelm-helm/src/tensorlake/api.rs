@@ -336,11 +336,15 @@ impl StatusPolls {
         }
     }
 
+    /// Why the last read failed, or `None` if it was answered.
+    pub(super) fn last_failure(&self) -> Option<&TensorlakeError> {
+        self.last_failure.as_ref()
+    }
+
     /// What a wait that ran out of time appends to its message: the failure of
     /// its last read, or nothing if that read was answered.
     pub(super) fn failure_note(&self) -> String {
-        self.last_failure
-            .as_ref()
+        self.last_failure()
             .map(|error| format!("; the last status check failed: {error}"))
             .unwrap_or_default()
     }
