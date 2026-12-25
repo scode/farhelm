@@ -1,10 +1,12 @@
-//! What startup reads from the helm's host listing to tell whether the local supervisor connected, and if not, why it
-//! never will; plus the escaping that makes host-supplied text safe to show in a native alert.
+//! What startup reads from the helm's host listing to tell whether the window can open, and if it never can, why;
+//! plus the escaping that makes host-supplied text safe to show in a native alert.
 //!
 //! Startup asks the embedded helm `GET /api/hosts` and looks only at the reserved local row: its connection phase
-//! (connected, a protocol version mismatch, an identity that does not match the recorded one, or anything else). The
-//! listing decodes into the shared [`HostView`] from `farhelm-proto`, the same type the helm serializes and the GPUI
-//! app receives over the UI channel, so there is no second description of a host to drift. Strict decoding is safe
+//! (connected or managed by another Farhelm, either of which opens the window, a protocol version mismatch, an
+//! identity that does not match the recorded one, or anything else).
+//!
+//! The listing decodes into the shared [`HostView`] from `farhelm-proto`, the same type the helm serializes and the
+//! GPUI app receives over the UI channel, so there is no second description of a host to drift. Strict decoding is safe
 //! here because the desktop binary and the helm it embeds are always the same build.
 
 use farhelm_proto::text::notation;

@@ -23,7 +23,7 @@ meets. How setup, Update and uninstall behave is in part `hosts-provisioning`.
 - R-6CS4N: After a remote Mac reboots, reconnecting over SSH does not load its launchd job (Update in the host menu
   starts it); whether the job loads at screen login is unverified (known gap).
 - R-X4HJ6: The Mac's own supervisor follows the same ownership rule as any host: a second helm must take it over
-  explicitly, and the Mac app's host row shows when another Farhelm manages it.
+  explicitly, and while another Farhelm manages it the Mac app still opens and its host row shows that, with Take over.
 - R-WYD8B: The desktop app has no helmless mode in v1: it always runs its own helm.
 
 **Targets**
@@ -126,9 +126,11 @@ review
 
 ### R-X4HJ6: The Mac's supervisor has an owner too
 
-The Mac runs a normal supervisor. If the app's registry is lost, the host row offers the same Take over action.
+The Mac runs a normal supervisor. The app opens while another Farhelm manages it, and takes nothing over by itself. If
+the app's registry is lost, the host row offers the same Take over action.
 
-enforced_by: test:crates/farhelm-helm/src/manager.rs::takeover_recovers_the_local_host_after_a_failed_dial, review
+enforced_by: test:crates/farhelm-helm/src/manager.rs::takeover_recovers_the_local_host_after_a_failed_dial,
+test:crates/farhelm-desktop/src/lib.rs::the_startup_wait_ends_once_the_local_state_is_settled, review
 
 ### R-WYD8B: No helmless mode in v1
 

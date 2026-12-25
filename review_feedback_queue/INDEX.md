@@ -421,10 +421,6 @@ consequences.
   recorded checkout roots with no time limit before the supervisor accepts connections (`service/core.rs:8906`), so a
   hung network mount keeps the whole host offline (`R-DCCV6` may accept it).
 
-- [`owned-elsewhere-blocks-desktop-startup.md`](owned-elsewhere-blocks-desktop-startup.md) — `local_supervisor_refusal`
-  (`farhelm-desktop/src/lib.rs:1670`) has no case for a machine another Farhelm took over, so the app refuses to open on
-  every launch and Take over, inside the window, can't be reached.
-
 - [`cjk-punctuation-joins-printed-links.md`](cjk-punctuation-joins-printed-links.md) — `URLS` and `SENTENCE_END`
   (`farhelm-grid-model/src/links.rs:21`, `paths.rs:66`) know only ASCII punctuation, so in Chinese or Japanese replies a
   following `，` or `。` breaks the web or file link (borderline `high`/`other`).

@@ -72620,3 +72620,36 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   shortened and cleaned for display. About 50 lines, tests included.
 - Execution: Fixed as decided. Change `smtvsmmkvvux`, bookmark `plan/app-starts-and-explains/03-exit-reason`,
   [#6423](https://github.com/scode/farhelm/pull/6423/changes).
+
+## owned-elsewhere-blocks-desktop-startup.md
+
+- Outcome: `fix code`
+- Assessment: You use Farhelm on your laptop to take over your desktop computer. Back at the desktop, Farhelm waits 30
+  seconds and then refuses to open, without saying why. The button that would take the computer back is inside the
+  window that never opens, so you also lose access to all your other hosts from there. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. Startup opens the window only after await_local_supervisor returns
+  (crates/farhelm-desktop/src/lib.rs:786), and that needs the local host Connected (lib.rs:1736-1745).
+  local_supervisor_refusal has no case for a host owned elsewhere (`_ => return None`, lib.rs:1673), so it ends in 'did
+  not connect within 30 seconds' (lib.rs:1561). Discovery counts an owned supervisor as answering
+  (crates/farhelm-helm/src/provisioning/backend.rs:199-201), so the launch reuses it. Only the helm's connection manager
+  sends a takeover (crates/farhelm-helm/src/manager.rs:6243), and nothing clears the owner
+  (crates/farhelm-supervisor/src/service/agent_relay.rs:565-612). Nothing after the wait needs a connected local host
+  (lib.rs:793-812), and the hosts panel already handles the state (hosts.rs:485, hosts/menu.rs:408-430,
+  session_list/status.rs:528). The rule's cited test drives the connection manager only, never desktop startup. Not
+  verified: Not seen running. That the window works fully in this state is from reading; the same state already occurs
+  live when a takeover happens while the app is open. Bucket: `high`. `high` is right, and it is among the most serious
+  in this batch: the lockout is permanent. Not `highest`, because sessions keep running and nothing is lost. What
+  settles it: R-X4HJ6: "a second helm must take it over explicitly, and the Mac app's host row shows when another
+  Farhelm manages it", and "If the app's registry is lost, the host row offers the same Take over action." R-QPEP8: "A
+  listed host owned by another helm shows Take over in Hosts". The row can't show or offer anything while the app
+  refuses to open.
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Count 'managed by another Farhelm' on this computer as ready to open, so the window shows the row
+  with Take over. Add a startup test for that state. About 50 lines, tests included. Fix these together: letting the app
+  open while another Farhelm manages this computer is what makes the second one reachable. (With
+  `import-before-takeover-keeps-remote-entry-trust.md`.) Size gate: if the diff goes over about 100 lines (code, tests
+  and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings
+  the item back to the maintainer.
+- Execution: Fixed as decided. Change `uxpqvzlkxkuo`, bookmark `plan/app-starts-and-explains/04-open-when-owned`,
+  [#6425](https://github.com/scode/farhelm/pull/6425/changes).
