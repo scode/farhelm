@@ -4,3 +4,21 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [in-flight 98fc47] `direct-agent-viewport-rendering.md` — Limit Farhelm-interface transcript and table rendering to rows in reach while preserving offscreen accessibility, keyboard access, selection, copying, and scroll position. (after `direct-agent-adaptive-table-widths.md`, `direct-agent-compact-prompt.md`)
 - [pending] `direct-agent-codex.md` — Add experimental Codex (Farhelm) using the host's existing sign-in, with steering, explicit Queue, supported decisions, pinned subagents, recovery, atomic `/clear`, and Restart, exposed after launch and recovery checks pass. (after `direct-agent-viewport-rendering.md`)
+- [pending] `held-keys-stay-put.md` — Stop the repeats of a held key, and a quick second Enter after Send, from typing into an agent or answering a request.
+- [pending] `questions-need-a-fresh-click.md` — Make a question count only a separate click on words that were on screen, and a settings switch only a click on the value shown.
+- [pending] `menus-act-on-what-you-chose.md` — Close a sidebar menu when its items change, act only on sessions still marked, and keep a waiting Replace with… form for its own session.
+- [pending] `card-presses-hit-their-target.md` — Pause approval answers whenever they move, keep focus off Delete after an answer, and stop a screen reader's press from hitting whatever covers a button. (after `approvals-show-hidden-text.md`)
+- [pending] `chat-answers-match-the-screen.md` — Count permission answers and `/clear` in the Farhelm interface only for what was on screen, across reconnects and older saved sessions. (after `direct-agent-viewport-rendering.md`)
+- [pending] `approvals-show-hidden-text.md` — Make approvals say how much text is out of view, name a first message, and show invisible characters and right-to-left text.
+- [pending] `warnings-name-the-loss.md` — Name the full consequence in the questions for sandbox deletion, settings import, environment deletion and offline uninstall.
+- [pending] `warn-sessions-end-at-logout.md` — Say when a Linux host may end sessions at logout, and offer to turn that off on a container host.
+- [pending] `always-ask-before-hidden-loss.md` — Ask before Replace, closing a tab or deleting a credential destroys something, also with confirmations skipped. (after `menus-act-on-what-you-chose.md`)
+- [pending] `keep-dictated-speech.md` — Keep a voice recording on the computer until it is delivered or discarded, through a lost microphone, an ended agent, a failed upload, a switch or a quit. (after `direct-agent-viewport-rendering.md`)
+- [pending] `keep-typed-messages.md` — Bring back under Up every message an agent in the Farhelm interface never read, and keep a set-aside draft across session switches. (after `chat-answers-match-the-screen.md`, `failed-restart-keeps-conversation.md`)
+- [pending] `failed-restart-keeps-conversation.md` — Keep the conversation in the Farhelm interface when a Restart fails, and refuse a bulk Replace that would lose an unsaved one.
+- [pending] `removed-credentials-stay-removed.md` — Make sure that withdrawn credentials leave their hosts, also after interrupted deliveries and take-overs, and clean up copies already left behind.
+- [pending] `trust-stays-with-its-machine.md` — Keep trust, remembered commands and host names with the machine they were given to.
+- [pending] `paste-flags-and-proxy-secrets.md` — Strip a paste's hidden interrupt characters, refuse a Claude settings flag Farhelm would override, and mask every proxy password.
+- [pending] `deletes-spare-what-you-use.md` — Keep nested archives, nested checkouts and recipe base snapshots when something around them is deleted.
+- [pending] `restored-backup-keeps-newer-work.md` — After an older supervisor database is restored, keep newer attachments and recognize agents that still run from a later Restart.
+- [pending] `accept-six-edge-cases.md` — Record six accepted edge cases in the rules, with no change in behavior.
