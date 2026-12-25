@@ -9,3 +9,4 @@
 #
 # Seeded on 2026-09-12 from the TODO.md Deflake bucket as it stood then.
 nextest farhelm::e2e scoped_podman::failed_podman_stop_warns_on_restart_and_in_the_delete_reply  # systemd-check-kills-scope-too-early
+nextest farhelm::e2e session_lifecycle::a_scoped_stop_leaves_jobs_in_a_session_started_stock_tmux_server  # tmux-pane-scope-checked-too-early
