@@ -26,9 +26,9 @@ use std::rc::Rc;
 
 use farhelm_proto::approvals::ApprovalAnswer;
 use gpui::{
-    AnyElement, App, Axis, ElementId, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement, RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _,
-    Styled, Window, div, prelude::FluentBuilder as _, px, svg,
+    AnyElement, App, Axis, ElementId, FocusHandle, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement, RenderOnce, Role, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled, Window, div, prelude::FluentBuilder as _, px, svg,
 };
 
 use super::model::{
@@ -73,6 +73,9 @@ pub struct CardState {
     /// The body's scroll state, kept across frames by the region, through which a box Tab reaches below the body's fold
     /// is scrolled into view ([`crate::focus::scroll_region`]); `None` draws a plain scrolling body.
     pub body_scroll: Option<ScrollHandle>,
+    /// The focus handle of Copy ID, kept by the region, which moves focus there when the user opens this card from a
+    /// focused waiting header (R-613A0); `None` where nothing moves focus to it, and the button keeps its own.
+    pub copy_id: Option<FocusHandle>,
 }
 
 /// The heights of a card's fixed parts (the header, the From line, and the answer bar with the line above it that says
@@ -203,7 +206,7 @@ pub fn card(card: &Card, state: &CardState, on_answer: OnAnswer, cx: &App) -> An
             state.measure.as_ref().map(|measure| measure.header.clone()),
         ))
         .child(measured(
-            from_line(card, &card.from, state.width, palette),
+            from_line(card, state, palette),
             state.measure.as_ref().map(|measure| measure.from.clone()),
         ))
         .child(body)
@@ -296,12 +299,9 @@ fn header(card: &Card, state: &CardState, palette: &Palette) -> impl IntoElement
 /// "From host" alone, the card would not say which host asks. A title is quoted in its name as it is on screen, so that
 /// a session titled "title unknown" cannot pass for the app's own words (R-V4DS0, R-3PVQA). Each part's hover help only
 /// repeats its value, so it is not also the part's description.
-fn from_line(
-    card: &Card,
-    from: &Requester,
-    width: gpui::Pixels,
-    palette: &Palette,
-) -> impl IntoElement {
+fn from_line(card: &Card, state: &CardState, palette: &Palette) -> impl IntoElement {
+    let from: &Requester = &card.from;
+    let width = state.width;
     let narrow = width <= NARROW_WIDTH;
     let id = |part: &str| SharedString::from(format!("approval-{}-from-{part}", card.id));
     let full = HostText::identity(from.id.as_str());
@@ -422,7 +422,8 @@ fn from_line(
             )
             .accessible_name(FROM_COPY_NAME)
             .compact()
-            .keeps_focus_on_press(),
+            .keeps_focus_on_press()
+            .when_some(state.copy_id.as_ref(), |copy, handle| copy.focus(handle)),
         )
 }
 

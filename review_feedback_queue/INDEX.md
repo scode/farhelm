@@ -477,10 +477,6 @@ consequences.
   never says that the session's managed checkout can move to the trash, as the app's own Delete question does
   (`approvals/model.rs:595`; could be `highest` under `R-MSEN9`).
 
-- [`choosing-waiting-request-sends-focus-to-terminal.md`](choosing-waiting-request-sends-focus-to-terminal.md) —
-  Pressing Enter on a waiting request opens its card but sends focus to the session's terminal, so the next keys go to
-  that session's agent (`approvals/region.rs:287`; `R-S0XCJ` may accept it).
-
 - [`one-line-code-fence-hides-reply-text.md`](one-line-code-fence-hides-reply-text.md) — `ReplyBlocks::read`
   (`direct_agent/transcript.rs`) doesn't know code blocks fenced with tildes, so it shows the tilde lines and reads the
   code between them as Markdown (`R-Z6HX9`).

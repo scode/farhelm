@@ -2051,9 +2051,10 @@ pub(crate) fn enter_layer(handle: &FocusHandle, window: &mut Window, cx: &mut Ap
     apply(Move::To(handle), window, cx);
 }
 
-/// Put focus on `handle` with none of the coordinator's checks. Test builds only, for the layer manager's tests of a
-/// close that finds focus where no user path leaves it (on a dialog another layer covers, or on nothing at all), which
-/// its focus return must still handle: every public move here refuses to make those states, as it should.
+/// Put focus on `handle` with none of the coordinator's checks. Test builds only, for tests that need focus where no
+/// keyboard or pointer path leaves it (on a dialog another layer covers, on nothing at all, or on a control outside an
+/// open dialog, where assistive technology can put it): every public move here refuses to make those states, as it
+/// should.
 #[cfg(test)]
 pub(crate) fn force_focus(handle: &FocusHandle, window: &mut Window, cx: &mut App) {
     apply(Move::To(handle), window, cx);

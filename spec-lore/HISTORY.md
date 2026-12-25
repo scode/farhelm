@@ -1248,6 +1248,11 @@ retired: R-976QA
   2026-12-08 decision, in which New and Clone brought back whatever waited. The app did so for "Replace with…" as well,
   so choosing it on one session could open another session's form and replace that session. Source: triage outcome
   `replace-with-opens-other-sessions-launch.md`, executed by plan `menus-act-on-what-you-chose`.
+- 2026-12-24 (R-613A0): asked "Should everything work with only the keyboard, and be read out by a screen reader?", the
+  maintainer answered "Fix them all". One of the findings that settled: choosing another waiting approval request from
+  the keyboard sent focus home to the terminal, so the next Tab or Enter went to the agent. Focus goes to Copy ID and
+  not to an answer, where a second Enter would answer, nor to a new focus stop on the card itself; source: the triage
+  outcome `choosing-waiting-request-sends-focus-to-terminal.md` and the `approval-cards-tell-everything` plan.
 
 ## Input that arrives before the screen catches up
 

@@ -38,6 +38,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   outside an agent's terminal or text field. That exception, and running the check after the physical-key rows so that a
   held tab chord still walks across tabs, are the planner's. Source: triage outcome
   `held-enter-on-session-row-types-into-agent.md`, plan `held-keys-stay-put`.
+- 2026-12-25 (R-895Y0, R-FZ5CF, R-RQADB, R-MGT79): their texts were corrected to match the code. They described every
+  move as `focus::focus_in_layer` makes it, though on the page `focus::focus_control` has always moved focus at once,
+  also to a control not drawn yet, and then scrolled nothing. No behavior changed, and the maintainer decided nothing
+  about them; source: the `approval-cards-tell-everything` plan.
 
 ## Findings
 
