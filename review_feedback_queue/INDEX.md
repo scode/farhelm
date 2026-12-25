@@ -1734,10 +1734,6 @@ consequences.
   phase or a pointer move to table panning (`direct_agent/view.rs:7677`, `:9244`), so that wiring could break unnoticed
   (`R-PW8TS`).
 
-- [`flags-block-and-divider-ring-not-pictured.md`](flags-block-and-divider-ring-not-pictured.md) — Test gap:
-  `CustomFlags` (`components/custom_flags.rs:26`) and the divider's focus ring (`components/divider.rs:229`) have no
-  golden, although `R-ZXHK1` says every component has one.
-
 - [`host-retry-can-send-deletion.md`](host-retry-can-send-deletion.md) — `remedies::retry` (`hosts/remedies.rs:180`)
   picks reconnect or delete-again from live state at the press, so Retry on a sandbox or container can send the one the
   menu did not name (`R-DT3YT`; `R-NX2GG` may accept it).

@@ -2565,6 +2565,16 @@
       "reference": null
     },
     {
+      "golden": "divider-focus",
+      "title": "The sidebar divider with its keyboard focus ring",
+      "reference": null
+    },
+    {
+      "golden": "custom-flags",
+      "title": "The Custom permission flags block: parsed into words, and with a parse error",
+      "reference": null
+    },
+    {
       "golden": "segmented-control",
       "title": "The segmented control as a radio group (its choice focused), as a button group, and unavailable",
       "reference": "settings-appearance"

@@ -2912,27 +2912,6 @@
   wheel, and a new gesture or pointer move that ends the previous claim. About 45 lines, tests included.
 - Execution: planned in `plans/queue/tests-direct-agent.md`
 
-## flags-block-and-divider-ring-not-pictured.md
-
-- Outcome: `fix code`
-- Assessment: Nothing is wrong today. The box warning that custom permission flags count as YOLO, or the outline showing
-  that the sidebar divider has keyboard focus, could become unreadable in an update without any check noticing.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. A search of
-  crates/gui/farhelm-gui/src/goldens for the flags block, divider and grip finds only the Bash template fixture
-  (goldens/templates.rs:200), and a shell draws no such block. The only shipped users of the block are
-  launcher/view/choices.rs:684 and templates/editor/rows.rs:651. Both are components (components/mod.rs exports
-  `CustomFlags`, `Divider` and `DividerGrip`). The goldens added since the reviewed commit don't draw them either. Not
-  verified: I searched the scenes' source and did not look at the stored pictures. Bucket: `other`. `other` is right; no
-  wrong drawing was found. What settles it: R-ZXHK1 (components/CONTRACT.md): "Each component and each dialog frame has
-  a golden screenshot"; "whether every component and frame has a case is held by review."
-- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
-  item": the text quoted above states the required behavior, and main contradicts it.
-- Completion criteria: Add two scenes: the flags block with parsed words and with an error, and the divider focused by
-  keyboard. About 70 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not
-  counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item back
-  to the maintainer.
-- Execution: planned in `plans/queue/tests-launcher-and-templates.md`
-
 ## host-retry-can-send-deletion.md
 
 - Outcome: `fix code`
