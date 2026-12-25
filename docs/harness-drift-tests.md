@@ -146,7 +146,8 @@ explicit OpenRouter models need `OPENROUTER_API_KEY`. The no-flag check still ru
 reported as COULD NOT RUN.
 
 A Codex retirement prompt can appear before the composer opens. The affected model is reported as unavailable when the
-prompt asks the user to choose between keeping it and switching to its replacement.
+prompt asks the user to choose between keeping it and switching to its replacement. A prompt that names another model
+than the launched one fails the case.
 
 The `reasoning_effort` category launches each harness at the boundary efforts its current catalog models accept (Off,
 Minimal, Xhigh and Max, or High where none of those is offered) and checks the effort the agent shows as active. One
@@ -415,10 +416,12 @@ and the updater's reason. The rules in `.agents/real-agent-tui.md` apply.
 
 - **PASSED** means all of that case's live checks ran and succeeded.
 - **COULD NOT RUN** means a prerequisite was missing, or a vendor prompt the test leaves for the vendor's user to answer
-  stood in the way, such as Codex's model retirement notice. A vendor account whose usage no longer covers the model
-  before the case's first successful turn counts as a missing prerequisite. The table gives the reason, such as a
-  missing binary or a login screen. A model selection case reports it when any of its models could not run, even when
-  the others were confirmed; the retained run names each model's outcome.
+  stood in the way: Codex's model retirement notice, or Claude's question whether to accept running without permission
+  checks. No check types anything while such a question is up; after the case's first successful turn it is FAILED. A
+  vendor account whose usage no longer covers the model before the case's first successful turn counts as a missing
+  prerequisite. The table gives the reason, such as a missing binary or a login screen. A model selection case reports
+  it when any of its models could not run, even when the others were confirmed; the retained run names each model's
+  outcome.
 - **UPGRADE FAILED** means the agent's updater (and its fallback installer, if it has one) failed. The runner still
   tries the installed version if it meets the case's prerequisites.
 - **FAILED** means the CLI or test failed after starting. The retained run contains its output, source identity and

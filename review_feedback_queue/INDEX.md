@@ -1650,10 +1650,6 @@ consequences.
   Codex base probes (`drift/base.rs:347`) and the hooks-off half of `capture_timing_hooks.rs` pass `turned=false`, so a
   refusal after a successful turn is not reported as FAILED.
 
-- [`codex-retirement-notice-read-as-composer.md`](codex-retirement-notice-read-as-composer.md) — Maintainer tooling: the
-  Codex cue list (`drift/mod.rs:226`) counts the model retirement notice as ready, so most cases type into it, or one
-  mode passes, instead of reporting COULD NOT RUN.
-
 - [`drift-stops-agent-mid-turn.md`](drift-stops-agent-mid-turn.md) — Maintainer tooling: the rotation,
   named-conversation, initial-prompt and permission-mode cases skip `wait_until_settled` before Stop
   (`conversation_rotation.rs:1209`), so Codex can resume as interrupted.
@@ -1665,10 +1661,6 @@ consequences.
 - [`new-permission-mode-guard-test-gap.md`](new-permission-mode-guard-test-gap.md) — Test gap:
   `permission_modes_cover_agents_with_permission_choices` (`drift/permission_modes.rs:400`) never walks the offered
   permissions, so an agent can gain a mode without a drift case.
-
-- [`claude-bypass-question-typed-into.md`](claude-bypass-question-typed-into.md) — Unverified, maintainer tooling:
-  `drift/subagent_rejection.rs:1062` starts Claude without permission checks and would take a first-run bypass question
-  for the composer, so a typed digit could accept it.
 
 - [`codex-trust-drift-outside-git.md`](codex-trust-drift-outside-git.md) — Maintainer tooling, unverified:
   `drift/workspace_trust.rs:41` runs trusted Codex in a plain directory, while `screen_status.rs:192-194` says Codex

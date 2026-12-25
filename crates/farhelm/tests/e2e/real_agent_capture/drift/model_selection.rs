@@ -105,34 +105,48 @@ async fn check_launch(
             }
         }
         env.with_session(launch, farhelm_helm::CreateExtras::default(), async |id| {
-            let mut terminal =
-                Terminal::attach_with_width(env.sup, env.client, id, false, model_cols(harness))
-                    .await?;
-            let observed = tokio::time::timeout(MODEL_START_LIMIT, async {
-                terminal
-                    .ready(profile, TrustPolicy::AutoAnswer, false)
-                    .await?;
-                loop {
-                    let screen = terminal.host.screen_tail(SCREEN_BYTES).to_ascii_lowercase();
-                    terminal.check(&screen, false).await?;
-                    if let Some(reason) = startup_interruption(harness, &screen, model) {
-                        return Err(DriftError::CouldNotRun(reason.to_owned()));
+            let observed: DriftResult = async {
+                let mut terminal =
+                    Terminal::attach_with_width(env.sup, env.client, id, false, model_cols(harness))
+                        .await?;
+                tokio::time::timeout(MODEL_START_LIMIT, async {
+                    terminal
+                        .ready(profile, TrustPolicy::AutoAnswer, false)
+                        .await?;
+                    loop {
+                        let screen = terminal.host.screen_tail(SCREEN_BYTES).to_ascii_lowercase();
+                        terminal.check(&screen, false).await?;
+                        if !trust_dialog_waiting(&screen, profile.composer)
+                            && screen_proves_model(harness, &screen, model)
+                        {
+                            return Ok(());
+                        }
+                        pace().await;
                     }
-                    if !trust_dialog_waiting(&screen, profile.composer)
-                        && screen_proves_model(harness, &screen, model)
-                    {
-                        return Ok(());
-                    }
-                    pace().await;
-                }
-            })
+                })
+                .await
+                .unwrap_or_else(|_| {
+                    Err(
+                        anyhow::anyhow!("active model was not confirmed\n{}", terminal.diagnostics())
+                            .into(),
+                    )
+                })
+            }
             .await;
-            observed.unwrap_or_else(|_| {
-                Err(
-                    anyhow::anyhow!("active model was not confirmed\n{}", terminal.diagnostics())
-                        .into(),
-                )
-            })
+            // Codex's notice names the model it was started with, which is the evidence this case is after. Ask the
+            // host for the screen, since an attachment that failed under the notice leaves no terminal to ask.
+            if matches!(observed, Err(DriftError::CouldNotRun(_)))
+                && let Some(host) = env.sup.agent_host_for_test(id).await
+            {
+                let screen = host.screen_tail(SCREEN_BYTES);
+                if retirement_notice_misses(&screen.to_lowercase(), model) {
+                    return Err(anyhow::anyhow!(
+                        "Codex's retirement notice does not name the launched model\nscreen:\n{screen}"
+                    )
+                    .into());
+                }
+            }
+            observed
         })
         .await
     })
@@ -150,31 +164,18 @@ fn model_cols(harness: LaunchHarness) -> u16 {
     }
 }
 
-/// A vendor prompt that stands between the launch and the composer and that the test leaves for the vendor's user
-/// to answer, so the model cannot be confirmed either way. Only Codex has one today: its model retirement notice.
-fn startup_interruption(
-    harness: LaunchHarness,
-    screen: &str,
-    model: Option<&str>,
-) -> Option<&'static str> {
-    use LaunchHarness::*;
-    match harness {
-        Codex => model
-            .is_some_and(|id| codex_retirement_prompt(screen, id))
-            .then_some("Codex asks whether to switch models before drawing the composer"),
-        Claude | Antigravity | Muse | Cursor | OpenCode | Goose | Pi | Omp | GrokBuild | Grok
-        | Bash | Zsh | Custom | AntigravityAcp => None,
-    }
-}
-
-/// The retirement notice names two models before Codex chooses one. The test leaves that choice to the vendor user.
-fn codex_retirement_prompt(screen: &str, expected: &str) -> bool {
-    screen.lines().map(str::trim).any(|line| {
-        line.split_once(" retires on ")
-            .is_some_and(|(model, _)| display_matches(model, expected))
-    }) && screen.contains("try new model")
-        && screen.contains("use existing model")
-        && screen.contains("enter/esc confirm")
+/// Whether Codex's retirement notice is up without naming `expected` as the retiring model.
+///
+/// The notice alone is a question for the vendor's user, so [`Terminal::check`] reports COULD NOT RUN. A notice about
+/// another model means that the launch did not select the requested one, which must not be excused that way.
+fn retirement_notice_misses(screen: &str, expected: Option<&str>) -> bool {
+    vendor_question(screen) == Some(CODEX_RETIREMENT_NOTICE)
+        && expected.is_some_and(|id| {
+            !screen
+                .lines()
+                .filter_map(|line| line.trim().split_once(" retires on "))
+                .any(|(model, _)| display_matches(model, id))
+        })
 }
 
 /// Read the agent's own active model field. Restrict matching to that field where the screen exposes it separately
@@ -428,6 +429,8 @@ fn the_selected_model_needs_active_model_evidence() {
     ));
     let retirement = "gpt-5.6 terra retires on december 23, 2026.\n\
         › 1. try new model\n2. use existing model\nenter/esc confirm";
-    assert!(codex_retirement_prompt(retirement, "gpt-5.6-terra"));
-    assert!(!codex_retirement_prompt(retirement, "gpt-6.2-sol"));
+    assert!(!retirement_notice_misses(retirement, Some("gpt-5.6-terra")));
+    assert!(retirement_notice_misses(retirement, Some("gpt-6.2-sol")));
+    // Another screen that stops a launch, such as a login, says nothing about the model.
+    assert!(!retirement_notice_misses("sign in", Some("gpt-6.2-sol")));
 }
