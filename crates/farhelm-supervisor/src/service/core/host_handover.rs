@@ -2065,6 +2065,14 @@ impl Supervisor {
     /// confirms a launch the row has not confirmed (or a stop whose kill
     /// never landed), as a reload would; one whose child the host reaped
     /// leaves that to the observer, once the exit record is replayed.
+    ///
+    /// Owes connected helms a hint when the session's listed terminal comes
+    /// back or is found gone (R-MQYER). A retry that leaves the terminal as
+    /// unreadable as it was owes none: it changes nothing a list shows, and
+    /// retries go on for as long as the host stays away. A host that already
+    /// reaped its child reads as running until its exit record is replayed,
+    /// so the hint is left to that exit, moments later: one sent now would
+    /// ask for a list that shows an ended session as live.
     pub(super) async fn install_readopted(
         &self,
         id: &str,
@@ -2153,10 +2161,14 @@ impl Supervisor {
                             "could not confirm a session whose terminal host was adopted again");
                     }
                 }
+                if !matches!(host.liveness(), Liveness::Running { child: None }) {
+                    self.hint_sessions_changed();
+                }
             }
             RowHost::Absent if replacement.terminal.is_none() => {
                 info!(session = %id,
                     "a session's unavailable terminal host turned out to have ended");
+                self.hint_sessions_changed();
             }
             RowHost::Unavailable(_) | RowHost::Absent => {}
         }

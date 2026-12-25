@@ -70126,3 +70126,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `ztsnyvnoqpvq`, bookmark
   `plan/tab-closes-ask-and-report/06-damaged-tab-record`,
   [#6342](https://github.com/scode/farhelm/pull/6342/changes).
+
+## readopted-host-sends-no-change-hint.md
+
+- Outcome: `fix code`
+- Assessment: Farhelm loses contact with an agent's terminal and later reconnects by itself. The session list can go on
+  showing the terminal as unavailable until something else refreshes it. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. `install_readopted` (service/core/host_handover.rs around 1674-1783) and
+  `readopt_pass` (from 1446) send no change hint, while the shell tab version does (service/core/host_tabs.rs:1341). The
+  listed value does change: `agent_terminal_missing` (status.rs around 600) is computed from the runtime state being
+  replaced. Not verified: How long a client stays outdated in practice was not measured. Not run. Bucket: `other`.
+  `other` fits: outdated display only, corrected by the next refresh. What settles it: R-MQYER: "The supervisor owes a
+  hint when a listed value changes." R-9HWHF: "For changes that require a hint, a missing hint is a bug."
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Send the change hint after the reconnected terminal is installed, when its state differs from
+  before, as shell tabs do. Add a test. About 40 lines, tests included. Size gate: if the diff goes over about 100 lines
+  (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution
+  blocks and brings the item back to the maintainer.
+- Execution: Fixed as decided. Change `vswuqzylmvyp`, bookmark
+  `plan/tab-closes-ask-and-report/07-reconnected-hint`,
+  [#6343](https://github.com/scode/farhelm/pull/6343/changes).
