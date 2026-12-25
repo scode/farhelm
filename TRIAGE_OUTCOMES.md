@@ -2420,33 +2420,6 @@
   lines, tests included.
 - Execution: planned in `plans/queue/replaced-key-keeps-sandboxes.md`
 
-## claude-restart-blank-behind-home-wrapper.md
-
-- Outcome: `fix spec+code`
-- Assessment: You start Claude through a wrapper that gives it a different home folder, so Farhelm looks for its saved
-  conversation in the wrong place. When you press Restart, you get a new, empty conversation without being told why. The
-  old conversation still exists, but Farhelm has dropped its link to it. Confirmed. Checked on main (`230cbcdb1`) by
-  reading the code, not reproduced. crates/farhelm-supervisor/src/service/core.rs:13920-13931 uses the start command
-  when the transcript is not found (agent_kind/mod.rs:2811-2813, agent_kind/records.rs:50-61), and about 13963-13985
-  then clears the recorded conversation. The only trace is an info log line. R-JVJKA calls this a "known gap" but gives
-  no reason or acceptance. R-KFY26's reason, that the conversation is gone either way, is false here. R-3XDE5 says "A
-  Restart that silently loses the conversation is a bug, not a fallback" outside its listed cases, and this one is not
-  listed. Not verified: That with such a wrapper Claude's hook still reaches Farhelm, which the case needs. Not run.
-  Bucket: `high`. `high` fits. Possibly `highest` if losing Farhelm's link counts as losing the conversation; the
-  transcript itself survives and can be resumed by hand.
-- Decision: One question settled 14 findings: "Should Restart always bring back the right conversation with the right
-  settings, or say why it can't?" The maintainer chose "Fix all" on 2026-12-24: Restart resumes a conversation it once
-  saw. If it has to start fresh, it says so and names the conversation it dropped. A read that fails once is tried
-  again. This covers Grok, Pi and OMP too. For this finding that means `fix spec+code`. In their feedback on the
-  council's opinion, which doesn't change the scope, they added: "I will say that the only caveat is if certain rare
-  cases here require extreme complexity, that would be a reason to decide otherwise." Rules to change: R-JVJKA, R-KFY26.
-- Completion criteria: Remember that Farhelm has seen the reported transcript and start fresh only if it later
-  disappears; otherwise try to resume. When a new conversation is started after all, tell the user so and name the one
-  that was dropped. About 120 lines, tests included. The rule states the behavior. The first two are nearly the same
-  finding; check whether one fix covers all three. (With `claude-remapped-home-restart-starts-fresh.md`,
-  `claude-moved-transcript-restarts-fresh.md`.)
-- Execution: planned in `plans/queue/restart-finds-the-conversation.md`
-
 ## repeated-tool-start-blanks-approval-action.md
 
 - Outcome: `fix spec+code`

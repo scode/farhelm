@@ -92,8 +92,9 @@ until the harness crate exists.
 
 **Claude's transcript locator**
 
-- R-XT70F: Admission may store Claude's reported `transcript_path` beside the ID as a `claude:` locator; the path comes
-  only from the report, never from Claude's directory layout.
+- R-XT70F: Until a finished turn is recorded for a conversation (R-KFY26), admission may store the `transcript_path`
+  Claude reported for it beside the ID as a `claude:` locator; the path comes only from the report, never from Claude's
+  directory layout.
 - R-070EM: The transcript path exists only so Restart can tell whether Claude saved the conversation; the ID stays the
   resume selector.
 - R-Q3FKG: The `claude:` locator is built only after every raw-ID check, and an unusable path stores the bare ID, so the
@@ -105,8 +106,8 @@ until the harness crate exists.
   either form.
 - R-HW1VY: Claude's transcript is never verified as a record: it has no locator vendor and does not verify its resume
   target.
-- R-MY1TD: Bare Claude IDs stored by older builds stay resumable; a capture moving from bare ID to locator for the same
-  conversation posts no notification.
+- R-MY1TD: Bare Claude IDs (R-D91AD) stay resumable, and stay bare for later reports of the same conversation; a capture
+  moving from locator to bare ID for the same conversation posts no notification.
 
 **Codex's transcript locator**
 
@@ -547,9 +548,10 @@ test:crates/farhelm-supervisor/src/agent_kind/status_line_fixtures.rs::captured_
 Beyond R-F3C0Y: Claude's hook reports a plain conversation ID, and admission alone may store more: the `transcript_path`
 Claude sent with the same report, beside the ID, as a `claude:` locator (`LocatorVendor::Claude`, the `SessionLocator`
 shape of Pi and OMP under its own reserved prefix). Keeping a path Claude reported is verification evidence, not
-identification.
+identification. `Stop` stores the bare ID, and later reports of the same ID keep it.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/claude_pin.rs::a_finished_turn_keeps_claudes_capture_a_plain_id,
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::a_claude_locator_resumes_its_id_and_stores_only_what_validates
 
 ### R-070EM: Why the transcript path is kept
@@ -591,11 +593,12 @@ review
 
 enforced_by: review
 
-### R-MY1TD: Older Claude captures
+### R-MY1TD: Bare Claude captures
 
 Beyond R-F3C0Y: only the supervisor's log notes that the stored value changed.
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/claude_pin.rs::a_finished_turn_keeps_claudes_capture_a_plain_id,
 test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_bare_id_from_an_older_build_resumes_unchecked,
 review
 

@@ -120,8 +120,8 @@ async fn serving_supervisor(
 }
 
 /// Extract the exact runtime id the hook reported. Stored locators carry other evidence for the later resume check
-/// (Claude's, the transcript Restart checks for), and a locator can gain that evidence after its first report, so
-/// comparisons between captures and against the hook log go through this id rather than the stored text.
+/// (Claude's, the transcript Restart checks for), and that evidence can come or go between reports of one conversation,
+/// so comparisons between captures and against the hook log go through this id rather than the stored text.
 ///
 /// Codex, Grok, Claude, Pi and OMP locators are parsed; text with no known prefix (a bare id) comes back whole. Pi
 /// and OMP go through the supervisor's own locator parser (`agent_kind::parse_locator`). Every drift category shares

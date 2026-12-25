@@ -21,11 +21,15 @@ otherwise.
 Coverage check when recorded: Case 1 (the earlier conversation is resumed) is accepted by R-BPTZ2 with R-75ND8 and
 R-3XDE5. Case 2 is not clearly covered. R-BPTZ2 says that the last comparison "stops the relaunch, after the old agent
 has been stopped" only in its text about directly integrated agents, and nothing says that a session may be left with no
-Restart afterwards. R-75ND8's "or none" is the closest text. R-8G7M0 names the comparison without describing the
-outcome. (CONTRACT/sessions-restart.md, R-BPTZ2 and R-75ND8)
+Restart afterwards. R-75ND8's "or none" is the closest text. R-8G7M0's detail now says that such a change stops the
+relaunch after the old agent has been stopped, but not that a session may be left with no Restart afterwards. A report
+that only changed how the same Claude conversation is stored, before the old agent was gone, no longer stops it.
+(CONTRACT/sessions-restart.md, R-BPTZ2 and R-75ND8)
 
-`restart_session` (`crates/farhelm-supervisor/src/service/core.rs`) drains waiting reports once, at capture_pass(true)
-(core.rs:13302), and takes its snapshot after that. Everything up to the end of the stop can take seconds.
+`restart_session` (`crates/farhelm-supervisor/src/service/core.rs`) drains waiting reports at capture_pass(true)
+(core.rs:13302), and takes its snapshot after that. Since plan `restart-finds-the-conversation` it drains them once more
+after the stop, but only when no conversation is named and the session is a Claude one whose conversation has no
+recorded finished turn. For those, case 1 below becomes case 2a. Everything up to the end of the stop can take seconds.
 
 Case 1, the report is still on disk at the relaunch: it belongs to the old launch and is discarded
 (service/capture/INTERNALS.md R-BDF3S), so the earlier conversation is resumed. R-BPTZ2 and R-75ND8 accept this case; it

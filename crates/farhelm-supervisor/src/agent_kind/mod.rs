@@ -2540,7 +2540,7 @@ impl IntegrationSnapshot {
             AgentKind::Pi => self.typed_locator_offer(LocatorVendor::Pi, captured),
             AgentKind::Omp => self.typed_locator_offer(LocatorVendor::Omp, captured),
             // The id is the selector whether or not a transcript came with it: a `claude:` locator resumes its id,
-            // and a bare id from an older build resumes as it always did.
+            // and so does a bare id (R-D91AD).
             AgentKind::Claude => {
                 self.plain_id_offer(captured.and_then(claude::session_id).as_deref())
             }
@@ -2765,15 +2765,17 @@ pub fn locator_vendor(kind: AgentKind) -> Option<LocatorVendor> {
 /// Only Claude has one: it reports its session id as it starts but saves the
 /// conversation only once a prompt is submitted, so a Restart before that would
 /// run `claude --resume` for a conversation that does not exist. The path
-/// returned is judged by [`conversation_saved`]: when it says nothing was
-/// saved, Restart runs the session's start command instead (R-KFY26), and that
+/// returned is judged by [`conversation_saved`]: when it finds no file,
+/// Restart runs the session's start command instead (R-KFY26), and that
 /// fresh start clears the captured conversation as it relaunches, so the
 /// session offers no Restart until the new run reports (R-XV9Y4). A kind added
 /// here inherits both: the same existence rule and the clear on a "start"
-/// answer. Unlike [`verifies_resume_target`] the check itself never refuses a
-/// Restart and never rewrites the capture before the relaunch; a "resume"
-/// answer keeps the capture as it is. A bare id (no transcript recorded) skips
-/// the check.
+/// answer. The notification that names the dropped conversation (R-NEB0H) is
+/// worded for Claude and has to be written for a new kind. Unlike
+/// [`verifies_resume_target`] the check itself never refuses a Restart and
+/// never rewrites the capture before the relaunch; a "resume" answer keeps the
+/// capture as it is. A bare id skips the check, which is how a finished turn
+/// makes Restart leave finding the conversation to Claude (R-D91AD).
 #[warn(clippy::wildcard_enum_match_arm)]
 pub fn unsaved_conversation_check(
     kind: AgentKind,
@@ -2794,19 +2796,51 @@ pub fn unsaved_conversation_check(
     }
 }
 
-/// Whether the agent has saved the conversation whose file is `path`, as
+/// Whether `now` stores the same conversation as `was`, for a kind whose
+/// capture can change form while the conversation stays the same.
+///
+/// Restart reads the capture before it stops the agent and opens the new
+/// launch only if the capture is still the one it read, so that it never
+/// relaunches into a conversation nobody was offered. Claude's capture is
+/// rewritten when a turn finishes (R-MY1TD), which can happen while the agent
+/// is being stopped, and that is no such change. For every other kind a
+/// different stored value counts as a different offer.
+#[warn(clippy::wildcard_enum_match_arm)]
+pub fn restates_conversation(kind: AgentKind, was: Option<&str>, now: Option<&str>) -> bool {
+    match kind {
+        AgentKind::Claude => {
+            let id = |stored: Option<&str>| stored.and_then(claude::session_id);
+            id(was).is_some() && id(was) == id(now)
+        }
+        AgentKind::Codex
+        | AgentKind::Goose
+        | AgentKind::Pi
+        | AgentKind::Omp
+        | AgentKind::Grok
+        | AgentKind::Antigravity
+        | AgentKind::AntigravityAcp
+        | AgentKind::Muse
+        | AgentKind::Custom
+        | AgentKind::Generic => false,
+    }
+}
+
+/// Whether Farhelm finds the conversation file at `path`, as
 /// [`unsaved_conversation_check`] uses it: `false` only when nothing exists
 /// there.
 ///
-/// Claude writes the transcript once the first prompt is submitted, before
-/// the first turn completes, so a missing file means there is nothing
-/// `claude --resume` could reopen. A regular file resumes. Any other answer
-/// (a permission error, a directory or a symlink where the file should be)
-/// also resumes, as Restart did before this check existed: the check picks
-/// between two commands and must never be the reason a Restart that worked
-/// before now starts over. Only existence is checked; the file is never read
-/// or parsed. Opened without following a symlink and without blocking on a
-/// FIFO (`records::open_regular_file`).
+/// Claude writes the transcript once the first prompt is submitted, before the
+/// first turn completes. A missing file is therefore the sign that there is
+/// nothing `claude --resume` could reopen, though not proof: the file may have
+/// moved, or a wrapper may hide it. The check is only asked while no finished
+/// turn is recorded, and the fresh start it leads to names the conversation it
+/// gives up (R-KFY26). A regular file resumes. Any other answer (a permission
+/// error, a directory or a symlink where the file should be) also resumes, as
+/// Restart did before this check existed: the check picks between two commands
+/// and must never be the reason a Restart that worked before now starts over.
+/// Only existence is checked; the file is never read or parsed. Opened without
+/// following a symlink and without blocking on a FIFO
+/// (`records::open_regular_file`).
 pub async fn conversation_saved(path: &Path) -> bool {
     !matches!(records::open_regular_file(path).await, Ok(None))
 }

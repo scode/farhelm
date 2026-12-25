@@ -1605,6 +1605,12 @@ retired: R-ZP6WB
   and the 2026-12-08 reading that it tells the user nothing; source: triage outcomes
   `claude-moved-transcript-restarts-fresh.md`, `claude-restart-blank-behind-home-wrapper.md` and
   `claude-remapped-home-restart-starts-fresh.md`.
+- 2026-12-24 (R-KFY26, R-JVJKA, R-D91AD, R-8DKG3, R-NWSAY, R-75ND8, R-R4BC1, R-JB9SF, R-G0FD4, R-XT70F, R-MY1TD,
+  R-F3C0Y): the maintainer decided that after a finished turn Restart resumes a Claude conversation by its ID without
+  looking for its file, so a conversation that Claude has removed ends in Claude's error. This replaces, for that case,
+  the 2026-11-26 decision to start fresh instead of failing to resume; source: triage outcomes
+  `claude-restart-blank-behind-home-wrapper.md` and `claude-remapped-home-restart-starts-fresh.md`, and the maintainer's
+  answer when this plan was made.
 - 2026-10-14 (R-BPTZ2, R-Q6EV7, R-J0AV3): confirmed the brief window after a replaced conversation, that a conversation
   never learned long term is a defect, and that resuming a recorded conversation after tracking silently stopped is an
   accepted consequence; source: P0429.1-P0429.3.
