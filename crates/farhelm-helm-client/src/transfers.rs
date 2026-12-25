@@ -107,7 +107,8 @@ pub enum TransferError {
     /// 401 (a refused credential) it is a fixed sentence instead, since that body is JSON for code.
     #[error("the helm refused with HTTP {status}: {message}")]
     Refused { status: u16, message: String },
-    /// The request never reached the helm: nothing was listening, or it could not be built.
+    /// The request never reached the helm: nothing was listening, or it could not be built. The latter includes a
+    /// configuration file or an export's destination whose path is not valid UTF-8, refused before any I/O (R-039HR).
     #[error("the request did not reach the helm: {0}")]
     NotSent(String),
     /// The request went out and no complete answer came back: the connection died, or this crate's runtime stopped.
@@ -123,10 +124,13 @@ pub enum TransferError {
     #[error("the file is larger than {max_bytes} bytes")]
     TooLarge { max_bytes: usize },
     /// An upload's local file could not be opened or read, or changed size while it was read. Its bytes never all
-    /// reached the helm. For configuration bundles, also a local path that is not valid UTF-8 (refused before any I/O,
-    /// R-039HR) and an export that could not be written to its destination (nothing is left there).
+    /// reached the helm. A configuration file to inspect or import ends the same way.
     #[error("the file could not be read: {0}")]
     File(String),
+    /// A configuration export arrived whole but could not be written to its destination, which keeps what it held.
+    /// Kept apart from [`TransferError::File`] so that a full disk or a read-only folder isn't blamed on reading.
+    #[error("the file could not be saved: {0}")]
+    NotSaved(String),
 }
 
 /// What a failed upload says about the attachment, as R-632BV requires every failure to state.
@@ -151,8 +155,8 @@ impl TransferError {
     /// unread, and hyper may report the failed send rather than the answer. That reads as unknown: truthful, but
     /// without the helm's words.
     ///
-    /// [`TransferError::TooLarge`] belongs to downloads of bytes and no upload ends with it. It reads as unknown, the
-    /// reading that never promises more than is known.
+    /// [`TransferError::TooLarge`] belongs to downloads of bytes and [`TransferError::NotSaved`] to exports, and no
+    /// upload ends with either. They read as unknown, the reading that never promises more than is known.
     pub fn upload_outcome(&self) -> UploadOutcome {
         match self {
             TransferError::NotSent(_) | TransferError::File(_) => UploadOutcome::NotPublished,
@@ -162,7 +166,8 @@ impl TransferError {
             TransferError::Refused { .. }
             | TransferError::Lost(_)
             | TransferError::BadReply(_)
-            | TransferError::TooLarge { .. } => UploadOutcome::Unknown,
+            | TransferError::TooLarge { .. }
+            | TransferError::NotSaved(_) => UploadOutcome::Unknown,
         }
     }
 }
@@ -417,7 +422,9 @@ async fn serve(endpoint: HelmEndpoint, mut requests: mpsc::UnboundedReceiver<Req
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .map_err(|error| TransferError::NotSent(format!("could not set up HTTP: {error}")));
+        .map_err(|error| {
+            TransferError::NotSent(format!("could not set up HTTP: {}", cause(error)))
+        });
     while let Some(request) = requests.recv().await {
         tokio::spawn(run(client.clone(), endpoint.clone(), request));
     }
@@ -588,12 +595,20 @@ fn invalid_path(error: crate::PathError) -> TransferError {
     TransferError::NotSent(format!("invalid request path: {error}"))
 }
 
+/// What went wrong with a request, as text for the user: reqwest's own phrase and every cause under it.
+///
+/// `reqwest::Error`'s own `Display` does the opposite of what a user needs. It names the URL, which here is always the
+/// app's internal loopback address, and leaves out the cause, such as a refused connection.
+fn cause(error: reqwest::Error) -> String {
+    format!("{:#}", anyhow::Error::new(error.without_url()))
+}
+
 /// Classify a request that got no response. Only a failed connect proves the helm saw nothing of it.
 fn send_failed(error: reqwest::Error) -> TransferError {
     if error.is_connect() || error.is_builder() {
-        TransferError::NotSent(error.to_string())
+        TransferError::NotSent(cause(error))
     } else {
-        TransferError::Lost(error.to_string())
+        TransferError::Lost(cause(error))
     }
 }
 
@@ -675,7 +690,7 @@ async fn read_capped(
     while let Some(chunk) = response
         .chunk()
         .await
-        .map_err(|error| TransferError::Lost(error.to_string()))?
+        .map_err(|error| TransferError::Lost(cause(error)))?
     {
         if body.len() + chunk.len() > max_bytes {
             return Err(over_cap());
@@ -751,11 +766,12 @@ async fn upload(
 // ---------------------------------------------------------------------------
 
 /// Refuse a local path that is not valid UTF-8 before touching it (R-039HR), naming it with the bytes it cannot decode
-/// replaced; that text is only shown, never used as a path.
+/// replaced; that text is only shown, never used as a path. The refusal is [`TransferError::NotSent`], whose words are
+/// right for a file to import and for a destination to export to alike.
 fn utf8_path(path: &Path) -> Result<&Path, TransferError> {
     match path.to_str() {
         Some(_) => Ok(path),
-        None => Err(TransferError::File(format!(
+        None => Err(TransferError::NotSent(format!(
             "the path {} is not valid UTF-8, which Farhelm does not support",
             path.display()
         ))),
@@ -782,8 +798,8 @@ async fn export_config(
     // temporary file is always either renamed or removed.
     tokio::task::spawn_blocking(move || write_private_atomically(&destination, &bundle))
         .await
-        .map_err(|error| TransferError::File(error.to_string()))?
-        .map_err(|error| TransferError::File(error.to_string()))
+        .map_err(|error| TransferError::NotSaved(error.to_string()))?
+        .map_err(|error| TransferError::NotSaved(error.to_string()))
 }
 
 /// Write `bytes` to `destination` as a mode-0600 file that appears whole or not at all.

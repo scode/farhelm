@@ -708,7 +708,11 @@ fn may_have_replaced(result: &Result<ConfigImportResult, TransferError>) -> bool
         Err(TransferError::Refused { status, .. }) => *status >= 500,
         Err(TransferError::Lost(_) | TransferError::BadReply(_)) => true,
         Err(
-            TransferError::NotSent(_) | TransferError::TooLarge { .. } | TransferError::File(_),
+            TransferError::NotSent(_)
+            | TransferError::TooLarge { .. }
+            | TransferError::File(_)
+            // Only an export ends this way.
+            | TransferError::NotSaved(_),
         ) => false,
     }
 }

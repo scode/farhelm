@@ -1706,9 +1706,6 @@ consequences.
 - [`trailing-bounded-cmd-ended-skips-kill-group.md`](trailing-bounded-cmd-ended-skips-kill-group.md) —
   run_until_answered leaves same-group descendants running when the probe exits without answering.
 
-- [`trailing-config-export-wrong-read-error-msg.md`](trailing-config-export-wrong-read-error-msg.md) — Export write
-  failures and non-UTF-8 destination refusals report 'the file could not be read'.
-
 - [`trailing-config-replaced-stale-refusals.md`](trailing-config-replaced-stale-refusals.md) —
   `SettingsDialog::configuration_replaced` leaves stale switch/radio and `idle_auto_suspend` (`#5840`) refusals and
   lacks a generation guard for in-flight spare/trust/hook reads.
@@ -3365,9 +3362,9 @@ consequences.
   `a_failed_export_leaves_the_destination_alone` (`transfers/tests.rs:905`) fail before the file is created, so removing
   the partial credential file (`R-BX66A`) is untested.
 
-- [`lost-transfer-error-shows-loopback-url.md`](lost-transfer-error-shows-loopback-url.md) — `send_failed` and
-  `read_capped` (`transfers.rs:592`, `:666`) show reqwest's own text, so a broken upload, download, copy, hover check or
-  import names a loopback URL and drops the cause, against `R-0GZCQ`.
+- [`cut-short-copy-blames-helm.md`](cut-short-copy-blames-helm.md) — When a remote host drops while a file's contents
+  are being copied, `read_capped` (`farhelm-helm-client/src/transfers.rs`) reports a lost connection to the helm, which
+  is fine, instead of the host (`R-0GZCQ`).
 
 - [`real-helm-tests-skip-collections-and-config.md`](real-helm-tests-skip-collections-and-config.md) — Test gap:
   `tests/real_helm.rs:188` claims all pushed collections and transfer routes but omits `SshQuestions`,

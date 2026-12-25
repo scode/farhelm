@@ -170,6 +170,16 @@ fn endpoint(addr: SocketAddr) -> HelmEndpoint {
     HelmEndpoint::new(addr, SECRET)
 }
 
+/// Check that a failure's words tell the user the cause (`cause`, in part, since the rest is the libraries' wording)
+/// and nothing of the request's internal address, which is what `reqwest::Error` prints on its own.
+fn assert_says(error: &TransferError, cause: &str, addr: SocketAddr) {
+    let text = error.to_string();
+    assert!(text.contains(cause), "{text}");
+    for internal in ["http://", &addr.ip().to_string(), &addr.port().to_string()] {
+        assert!(!text.contains(internal), "{internal} in {text}");
+    }
+}
+
 async fn bounded<T>(work: impl Future<Output = T>) -> T {
     tokio::time::timeout(Duration::from_secs(60), work)
         .await
@@ -377,7 +387,8 @@ async fn download_bytes_stops_reading_at_the_cap() {
 /// words: a plain-text refusal arrives as its status and trimmed words, one with no words as an empty message (for
 /// the GUI's own fallback), and a refused credential as the fixed sentence rather than the 401's JSON. A chunked body
 /// whose connection closes before its terminating chunk, which is how the helm reports a host read failing after its
-/// headers, is a lost connection, never a short file passed off as the whole one.
+/// headers, is a lost connection, never a short file passed off as the whole one. Its words say that the answer ended
+/// early, without the internal address it came from.
 #[tokio::test]
 async fn download_bytes_reports_refusals_and_a_cut_short_body() {
     bounded(async {
@@ -411,6 +422,7 @@ async fn download_bytes_reports_refusals_and_a_cut_short_body() {
             .await
             .unwrap_err();
         assert!(matches!(error, TransferError::Lost(_)), "{error:?}");
+        assert_says(&error, "unexpected EOF", stub.addr);
         stub.request().await;
     })
     .await;
@@ -499,7 +511,8 @@ async fn a_refusal_carries_the_helms_status_and_words() {
 
 /// A connection that dies fails visibly instead of hanging, and an upload's failure says how far it got: one the
 /// helm took whole and never answered may have been published, while one that could not connect at all, or whose
-/// local file could not be opened, definitely was not.
+/// local file could not be opened, definitely was not. A refused connection says so, and names no internal address
+/// (R-0GZCQ).
 #[tokio::test]
 async fn a_dead_connection_fails_visibly_and_says_whether_an_upload_may_have_landed() {
     bounded(async {
@@ -508,7 +521,8 @@ async fn a_dead_connection_fails_visibly_and_says_whether_an_upload_may_have_lan
         std::fs::write(&file, b"hello").unwrap();
 
         let stub = Stub::start(Script::Drop).await;
-        let error = spawn(endpoint(stub.addr))
+        let addr = stub.addr;
+        let error = spawn(endpoint(addr))
             .upload("s1", file.clone(), "a.txt")
             .await
             .unwrap_err();
@@ -518,6 +532,7 @@ async fn a_dead_connection_fails_visibly_and_says_whether_an_upload_may_have_lan
             "the premise: the helm got the whole body"
         );
         assert!(matches!(error, TransferError::Lost(_)), "{error:?}");
+        assert_says(&error, "connection closed", addr);
         assert_eq!(error.upload_outcome(), UploadOutcome::Unknown);
 
         let stub = Stub::start(Script::Drop).await;
@@ -537,6 +552,7 @@ async fn a_dead_connection_fails_visibly_and_says_whether_an_upload_may_have_lan
             .await
             .unwrap_err();
         assert!(matches!(error, TransferError::NotSent(_)), "{error:?}");
+        assert_says(&error, "refused", closed);
         assert_eq!(error.upload_outcome(), UploadOutcome::NotPublished);
 
         let error = spawn(endpoint(closed))
@@ -935,10 +951,36 @@ async fn a_failed_export_leaves_the_destination_alone() {
     .await;
 }
 
+/// Why: a full disk or a read-only folder used to read as "the file could not be read", which sent the user looking at
+/// the wrong thing.
+/// Specifies: an export that arrives whole but cannot be written there fails as not saved, in those words. The
+/// destination's directory does not exist, which fails the same way for every user, root included.
+#[tokio::test]
+async fn an_export_that_cannot_be_written_says_it_was_not_saved() {
+    bounded(async {
+        let dir = tempfile::tempdir().unwrap();
+        let stub = Stub::start(Script::Bytes(200, b"bundle".to_vec())).await;
+        let error = spawn(endpoint(stub.addr))
+            .export_config(false, false, dir.path().join("gone/farhelm.tar.gz"))
+            .await
+            .unwrap_err();
+        stub.request().await;
+        assert!(matches!(error, TransferError::NotSaved(_)), "{error:?}");
+        assert!(
+            error
+                .to_string()
+                .starts_with("the file could not be saved: "),
+            "{error}"
+        );
+    })
+    .await;
+}
+
 /// Why: R-039HR forbids acting on a path that is not valid UTF-8, and an export into a mangled name or an upload of a
 /// file reached through one would do exactly that.
-/// Specifies: export, inspection and import each refuse such a path as a local file error naming it, before any
-/// request (the endpoint has no listener, so an attempted request would fail as not sent instead).
+/// Specifies: export, inspection and import each refuse such a path as not sent, naming it, before any request. The
+/// endpoint has no listener, and an attempted request would fail as not sent too, so it is the words that show which
+/// of the two happened.
 #[tokio::test]
 async fn paths_that_are_not_utf8_are_refused_before_any_request() {
     bounded(async {
@@ -969,8 +1011,8 @@ async fn paths_that_are_not_utf8_are_refused_before_any_request() {
                 .unwrap_err(),
         ];
         for error in errors {
-            let TransferError::File(message) = &error else {
-                panic!("expected a local file refusal, got {error:?}");
+            let TransferError::NotSent(message) = &error else {
+                panic!("expected a refused path, got {error:?}");
             };
             assert!(message.contains("not valid UTF-8"), "{message}");
             assert!(message.contains("farhelm-\u{fffd}.tar.gz"), "{message}");
