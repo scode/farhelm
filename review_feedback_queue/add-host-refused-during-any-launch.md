@@ -26,8 +26,7 @@ Confidence: Confirmed from source.
 
 Possible cover: R-0762X and R-XTSRJ specify that launches and host changes exclude each other, without a reason. R-X9EF2
 says that 'host changes elsewhere' proceed during a pending launch, which is not what happens here.
-`sign-in-button-silent-during-launch.md` and `host-command-refusal-hidden-from-rail.md` cover refusals that are not
-shown; this one is about the refusal itself.
+`sign-in-button-silent-during-launch.md` covers a refusal that is not shown; this one is about the refusal itself.
 
 From the whole-product user-experience review at the reviewed commit. Source reading only; nothing was built or run. The
 code on the main branch of 2026-12-24 still behaves this way.

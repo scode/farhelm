@@ -39,7 +39,8 @@
 //!   pushed phase, "Suspending…" or "Resuming…", until it settles.
 //! - **A refusal** opens the host refusal dialog ([`super::refusal`], "Suspend host · <name>" or "Resume host ·
 //!   <name>") through the mark of the press, as the old app showed it, and is then dropped from the store's record
-//!   under the host's key; one that opened no dialog (the user moved on) stays under the row, which opens for it.
+//!   under the host's key; one that opened no dialog (the user moved on) stays under the row, which opens for it, and
+//!   gets a window notice while Hosts is closed ([`super::status::announce`]).
 //!
 //! A launch targeting this host in this window holds its lifecycle controls. The helm's lifecycle lock still
 //! arbitrates requests from other windows and the CLI.
@@ -49,6 +50,7 @@ use gpui::{AnyElement, AnyWindowHandle, App, FocusHandle, IntoElement as _, Shar
 
 use super::identity::{display_name, row_name};
 use super::offers::{self, Lifecycle};
+use super::status::{self, About};
 use super::{listed, refusal};
 use crate::components::{Button, HoverHelp, Role, Tier};
 use crate::environment_ui::ProviderUi;
@@ -120,6 +122,7 @@ pub(super) fn button(
 
 /// Resume `host`, pressed with `mark` taken in its handler (the module docs): at once, with no question.
 pub(super) fn resume(host: i64, mark: Mark, window: &mut Window, cx: &mut App) {
+    status::command_chosen(host, cx);
     send(host, Lifecycle::Resume, mark, window.window_handle(), cx);
 }
 
@@ -130,6 +133,7 @@ pub(super) fn suspend(host: i64, mark: Mark, window: &mut Window, cx: &mut App) 
     if offering_suspend(host, cx).is_none() {
         return;
     }
+    status::command_chosen(host, cx);
     let handle = window.window_handle();
     environment::read_activity(host, None, cx, move |activity_asks, cx| {
         if !activity_asks {
@@ -231,7 +235,8 @@ pub(crate) fn show_suspend_question_for_golden(host: i64, window: &mut Window, c
 }
 
 /// Say under `host`'s row that its Suspend's read answered after the user moved on, in the words a session's row uses,
-/// unless other work holds the host's key now, which a note would outlive (`crate::operations::Operations::note`).
+/// and in a window notice while Hosts is closed, unless other work holds the host's key now, which a note would outlive
+/// (`crate::operations::Operations::note`).
 fn moved_on(host: i64, cx: &mut App) {
     let Some(operations) = session::current_operations(cx) else {
         return;
@@ -244,6 +249,7 @@ fn moved_on(host: i64, cx: &mut App) {
     operations.update(cx, |operations, cx| {
         operations.note(&key, Work::Suspend, words, cx)
     });
+    status::announce(About::Host(host), cx);
 }
 
 /// Send `verb` for `host` on its key, pressed with `mark` in `window` (the module docs): nothing when the window is
@@ -282,7 +288,10 @@ fn send(host: i64, verb: Lifecycle, mark: Mark, window: AnyWindowHandle, cx: &mu
                 return;
             };
             if refusal.status != CARRIES_ON {
-                refusal::show_and_forget(host, action, refusal, &refused_key, &mark, window, cx);
+                if !refusal::show_and_forget(host, action, refusal, &refused_key, &mark, window, cx)
+                {
+                    status::announce(About::Host(host), cx);
+                }
             } else if let Some(operations) = session::current_operations(cx) {
                 // The change carries on past the bound: the pushed phase shows it, not a failure.
                 operations.update(cx, |operations, cx| operations.forget(&refused_key, cx));

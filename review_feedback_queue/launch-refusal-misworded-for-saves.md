@@ -28,7 +28,7 @@ Bucket: `other`. It misleads for a moment, and pressing Save again after the lau
 
 Confidence: confirmed from source and tests. The cited code is unchanged on main at `f3cacd97a`.
 
-Possible cover: R-0762X and R-9XYC5 cover the refusal itself, not its words. The stale lines in the Hosts panel are
-added to `host-command-refusal-hidden-from-rail.md`.
+Possible cover: R-0762X and R-9XYC5 cover the refusal itself, not its words. The stale lines in the Hosts panel are in
+`launch-refusal-line-outlives-launch.md`.
 
 From the whole-product user-experience review at the reviewed commit. Source reading only; nothing was run.

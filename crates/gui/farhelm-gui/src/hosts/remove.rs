@@ -26,12 +26,14 @@
 //!   key, and the row neither shows it again nor opens for it. One refusal does not stay: when no saved Tensorlake key
 //!   can confirm the deletion of a sandbox, a second question takes the first one's place and offers to forget it
 //!   ([`ask_forget`], R-ZSN74), unless the user has moved on, when nothing may open and the first question keeps the
-//!   reason (R-TRBNN). A removal without asking has no question, so its refusal
-//!   is the store's record, which the Hosts panel shows under the host's row, opening it.
+//!   reason (R-TRBNN). A removal without asking has no question, so its refusal opens the short host refusal dialog,
+//!   "Remove host · <name>" ([`super::refusal`]), through the press's mark. Once the user has moved on it stays under the
+//!   host's row, opening it, with a window notice while Hosts is closed.
 //! - **A removal that carries on.** The helm answers within its reply bound, and one still running then gets a 504 that
-//!   says so ([`CARRIES_ON`]). Nothing was refused, so the question closes (R-TRBNN). A machine being deleted shows
-//!   that on its row, from the pushed hosts list, and the record is dropped as for Suspend and Resume. An SSH host has
-//!   no such state to show, so its row keeps the helm's words, whether or not the removal asked.
+//!   says so ([`CARRIES_ON`]). Nothing was refused, so the question closes (R-TRBNN) and no refusal dialog opens. A
+//!   machine being deleted shows that on its row, from the pushed hosts list, and the record is dropped as for Suspend
+//!   and Resume. An SSH host has no such state to show, so its row keeps the helm's words, whether or not the removal
+//!   asked, with the same window notice.
 //! - **A container host in use.** The helm refuses to remove a host that containers or recipe images need, and marks
 //!   that refusal. It shows like any other, and [`super::forget`] then asks the helm whether the host can be forgotten
 //!   with them, which can open **Forget this host** over this question (R-S6JK2).
@@ -39,7 +41,8 @@
 //!   work in flight (the store's refusal, "Not started:" and the store's shared reason), or a session launch is in
 //!   flight ([`super::launch_in_flight`], shared with Add host, setup and Re-run). An answer on the question says it
 //!   inside the question, which stays up as for a refusal; the menu's Remove and a removal without asking say it on the
-//!   Hosts panel's line until the next Remove or a reset ([`panel_lines`]). The launch rule is the migration's, decided
+//!   Hosts panel's line until the next Remove or a reset ([`panel_lines`]), and while Hosts is closed a window notice
+//!   leads there. The launch rule is the migration's, decided
 //!   by its orchestrator on 2026-11-14 after the old app refused a host change during a launch and the reverse: each
 //!   side refuses its own action while the other's work is in flight in the operation store, with a reason, and no
 //!   shared lock.
@@ -55,12 +58,11 @@
 //!   until the next permanent answer, a reset, or the preference turning on. While Hosts is closed a window notice says
 //!   so as well and opens the setting ([`super::save_permanent_answer`]).
 //!
-//! NOTE: Three of the recorded deviations (`docs/gpui/parity/settings-and-hosts.md`). The old dialog turned its summary
+//! NOTE: Two of the recorded deviations (`docs/gpui/parity/settings-and-hosts.md`). The old dialog turned its summary
 //! into a red "Farhelm refused this action" and drew the reason below the explanation in the body's ink; the prompt's
 //! summary is frozen, so those words lead the reason, which the prompt draws in its amber at the frame's text size.
-//! With the preference on, the old app opened a short refusal dialog, which is not ported yet; that refusal shows under
-//! the row. And the old header drew the phase with its colored dot; the prompt's summary is a line of text, so the
-//! phase words and build are drawn in the summary's ink.
+//! And the old header drew the phase with its colored dot; the prompt's summary is a line of text, so the phase words
+//! and build are drawn in the summary's ink.
 //!
 //! A Tensorlake or container host's removal deletes its machine. The menu offers it as the provider's own command,
 //! Delete sandbox or Delete container ([`super::offers::HostKind::provider`]), which takes the same path with the
@@ -91,7 +93,9 @@ use super::forget::{self, Origin};
 use super::identity::{display_name, host_mark, phase};
 use super::listed;
 use super::offers;
+use super::refusal;
 use super::setup::UNDO_NOTE;
+use super::status::{self, About};
 use crate::assets;
 use crate::components::{HoverHelp, Tier};
 use crate::environment_ui::{ProviderUi, tensorlake_unconfirmed};
@@ -172,14 +176,12 @@ pub(super) fn start_shown(
     }
     // A line from an earlier Remove belongs to that attempt; this one says its own.
     show(cx, |lines| lines.not_started = None);
+    status::command_chosen(view.id, cx);
     if super::launch_in_flight(cx) {
         not_started(&removal, Refusal::LaunchInFlight, None, cx);
     } else if removal.deletes.is_some() || asks {
         let _ = ask_shown(view, mark, window, cx);
     } else if offered.remove == Some(true) {
-        // TODO: with the preference on, the old app showed a refusal of this removal in the short host refusal dialog
-        // ("Remove host · <name>", Close), opened through `mark`; it shows under the row until this opens that dialog
-        // (`super::refusal`, which Update's refusals brought).
         submit(&removal, None, Origin::new(*mark, window), cx);
     } else if offered.remove == Some(false) {
         not_started(&removal, Refusal::Busy, None, cx);
@@ -458,14 +460,14 @@ fn remove_command(host: i64, forget: bool) -> Result<Command, PathError> {
 /// `attempt` is the confirmation's, which stays up until it settles; `None` is a removal without asking. With an
 /// attempt, every outcome settles it: a removal not started, or one the helm refused, fails it with the reason, which
 /// the question then shows, and the helm's answer otherwise succeeds it, the one that the removal carries on included.
-/// Without one, a removal not started says why on the panel's line, and the store's record of a refusal under the host's
-/// key is the report, where the Hosts panel shows it.
+/// Without one, a removal not started says why on the panel's line, and a refusal opens the host refusal dialog, or
+/// stays under the host's row and is announced ([`super::status::announce`]) once the user has moved on.
 ///
-/// `origin` is the press that sent the removal, and any further question opens there. A refusal that offers to forget
-/// the sandbox replaces this question with that offer ([`ask_forget`]); if the user has moved on since the press,
-/// nothing may open, so this question stays with the reason, and pressing its answer again asks (R-TRBNN). A refusal for
-/// the host's containers or recipe images makes the app ask whether the host can be forgotten with them
-/// ([`super::forget`]).
+/// `origin` is the press that sent the removal, through which that dialog and any further question open. A refusal that
+/// offers to forget the sandbox replaces this question with that offer ([`ask_forget`]); if the user has moved on since
+/// the press, nothing may open, so this question stays with the reason, and pressing its answer again asks (R-TRBNN). A
+/// refusal for the host's containers or recipe images makes the app ask whether the host can be forgotten with them,
+/// over the question or the dialog ([`super::forget`]).
 fn submit(removal: &Removal, attempt: Option<Attempt>, origin: Origin, cx: &mut App) -> bool {
     if super::launch_in_flight(cx) {
         not_started(removal, Refusal::LaunchInFlight, attempt, cx);
@@ -513,11 +515,14 @@ fn submit(removal: &Removal, attempt: Option<Attempt>, origin: Origin, cx: &mut 
                     if let Some(attempt) = attempt {
                         attempt.succeeded(cx);
                     }
+                    if !deletes_machine {
+                        status::announce(About::Host(host), cx);
+                    }
                     deletes_machine
                 }
                 // Shown inside the question, which is still up: it closes mid-attempt only when its host is gone, and
                 // then no row draws the record either, or on a reset, which runs no completion. Without a question the
-                // record is the report.
+                // refusal dialog shows it and drops the record itself, or the record stays as the report.
                 Outcome::Refused(refusal) => match attempt {
                     Some(attempt) => {
                         let offers = may_offer
@@ -538,7 +543,20 @@ fn submit(removal: &Removal, attempt: Option<Attempt>, origin: Origin, cx: &mut 
                         }
                         true
                     }
-                    None => false,
+                    None => {
+                        if !refusal::show_and_forget(
+                            host,
+                            "Remove host",
+                            refusal,
+                            &refused_key,
+                            &origin.mark,
+                            origin.window,
+                            cx,
+                        ) {
+                            status::announce(About::Host(host), cx);
+                        }
+                        false
+                    }
                 },
                 Outcome::Done(_) | Outcome::Accepted(_) => {
                     if let Some(attempt) = attempt {
@@ -679,23 +697,27 @@ const BUSY_LEAD_IN: &str = "Not started: ";
 
 /// What the Hosts panel's line shows for removals: a Remove that was not started, and a refused permanent answer's
 /// words. Each carries the entity id of the operation store current when it was recorded and shows only while that is
-/// the current store: a reset drops everything that came from the helm (R-XC6EG),
-/// and a new store has a new id. The panel redraws when it changes ([`observe_panel_lines`]).
+/// the current store: a reset drops everything that came from the helm (R-XC6EG), and a new store has a new id. The
+/// panel redraws when it changes ([`observe_panel_lines`]). The Remove that was not started also keeps its host's id,
+/// for the window notice that leads to it ([`has_line`]).
 #[derive(Default)]
 struct PanelLines {
-    not_started: Option<(EntityId, HostSentence)>,
+    not_started: Option<(EntityId, i64, HostSentence)>,
     stop_asking: Option<(EntityId, HostSentence)>,
 }
 
 impl Global for PanelLines {}
 
-/// Change the panel's lines with `change`.
+/// Change the panel's lines with `change`, the only way they change, so that no window notice outlives the line it
+/// leads to ([`super::status::settle_notices`]).
 fn show(cx: &mut App, change: impl FnOnce(&mut PanelLines)) {
     change(cx.default_global::<PanelLines>());
+    status::settle_notices(cx);
 }
 
 /// Say that `removal` was not started, for `why`: inside the confirmation by failing its `attempt`, or, for a Remove
-/// that asked nothing, on the panel's line. The words are the same in both places, under an id of each place's own.
+/// that asked nothing, on the panel's line, which is announced while Hosts is closed. The words are the same in both
+/// places, under an id of each place's own.
 fn not_started(removal: &Removal, why: Refusal, attempt: Option<Attempt>, cx: &mut App) {
     let line = |id: &'static str| {
         HostSentence::new(SharedString::from(id))
@@ -711,7 +733,10 @@ fn not_started(removal: &Removal, why: Refusal, attempt: Option<Attempt>, cx: &m
         return;
     };
     let line = line("hosts-remove-not-started");
-    show(cx, |lines| lines.not_started = Some((store, line)));
+    show(cx, |lines| {
+        lines.not_started = Some((store, removal.host, line))
+    });
+    status::announce(About::Host(removal.host), cx);
 }
 
 /// Redraw the Hosts panel whenever its removal lines change, for as long as it keeps the subscription: the global
@@ -731,12 +756,21 @@ pub(super) fn panel_lines(cx: &App) -> Vec<HostSentence> {
     let not_started = lines
         .not_started
         .as_ref()
-        .filter(|(store, _)| Some(*store) == current)
-        .map(|(_, line)| line.clone());
+        .filter(|(store, _, _)| Some(*store) == current)
+        .map(|(_, _, line)| line.clone());
     let stop_asking = lines
         .stop_asking
         .as_ref()
         .filter(|(store, _)| Some(*store) == current && asks_first(cx))
         .map(|(_, line)| line.clone());
     not_started.into_iter().chain(stop_asking).collect()
+}
+
+/// Whether the panel's line says that a Remove of `about` was not started: what a window notice leads to, judged as
+/// [`panel_lines`] judges the line.
+pub(super) fn has_line(about: About, cx: &App) -> bool {
+    let current = super::current_operations_id(cx);
+    cx.try_global::<PanelLines>()
+        .and_then(|lines| lines.not_started.as_ref())
+        .is_some_and(|(store, host, _)| Some(*store) == current && About::Host(*host) == about)
 }

@@ -25,7 +25,7 @@ Bucket: `other`. It passes by itself, and the ring usually explains it.
 
 Confidence: confirmed from source. The cited code is unchanged on main at `f3cacd97a`.
 
-Possible cover: none found. `host-command-refusal-hidden-from-rail.md` is about commands that stay enabled during a
-session launch.
+Possible cover: none found. The plan `host-setup-questions-hold` gives a session launch as the reason in this menu, but
+not the host's own work.
 
 From the whole-product user-experience review at the reviewed commit. Source reading only; nothing was run.

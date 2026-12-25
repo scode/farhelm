@@ -833,10 +833,10 @@ Replacing tests, in `crates/gui/farhelm-gui/src/hosts/remove/tests.rs` unless na
   `a_refusal_after_the_user_moved_on_leaves_focus_where_they_put_it` (see Deviations); Cancel after it,
   `cancel_after_a_refusal_returns_focus_to_the_rows_toggle`;
   `a_permanent_answer_whose_removal_the_helm_refuses_keeps_the_question_up` (the preference stays on, and pressing the
-  answer again saves nothing more); with the preference on,
-  `without_asking_a_refused_removal_shows_under_the_hosts_row`. An answer that the removal carries on, which is no
-  refusal, `a_late_removal_closes_the_question_and_says_so_under_the_row`. The helm's success closing the question
-  without a host list, `the_helms_success_closes_the_question_without_a_host_list`. A refused permanent answer,
+  answer again saves nothing more); with the preference on, `without_asking_a_refused_removal_opens_the_refusal_dialog`.
+  An answer that the removal carries on, which is no refusal,
+  `a_late_removal_closes_the_question_and_says_so_under_the_row`. The helm's success closing the question without a host
+  list, `the_helms_success_closes_the_question_without_a_host_list`. A refused permanent answer,
   `a_refused_permanent_answer_shows_on_the_panels_line` and, refused by the operation store while another preference
   save was in flight, `a_permanent_answer_refused_by_another_preference_save_says_so`.
 - A Remove refused before anything is sent: `a_session_launch_in_flight_refuses_remove_with_a_reason` (a launch, a
@@ -1446,8 +1446,8 @@ replaced: every case is replaced, superseded or dropped, as its entry says.
 - "Remove keeps its dialog open through a refused request: ${dismissal}": `remove/tests.rs`
   `a_refused_removal_keeps_the_question_up_with_the_reason`, with Escape and Cancel pressed while the removal's request
   is out leaving the question open and sending nothing; there is no header close (Deviations, "Remove host").
-- "a refused Remove without confirmation opens a host dialog": the refusal shows under the host's row instead,
-  `remove/tests.rs` `without_asking_a_refused_removal_shows_under_the_hosts_row` (Deviations, "Remove host").
+- "a refused Remove without confirmation opens a host dialog": `remove/tests.rs`
+  `without_asking_a_refused_removal_opens_the_refusal_dialog`.
 - "remove-skip-confirmation: a saved answer removes directly": `remove/tests.rs`
   `the_permanent_answer_also_stops_asking` and `with_the_preference_on_remove_goes_without_asking`.
 - "add-host-sends-no-install-paths: the dialog's probe omits both paths rather than sending them empty": `add/tests.rs`
@@ -2056,9 +2056,6 @@ Where the port does not match the old app, and why. Each stays until the work na
 - **A Remove refused before anything is sent, answered on the question, says why inside it.** The question stays up with
   the line the Hosts panel would show ("Remove <name>: ..."), focus on Cancel, as for the helm's refusal. The old app
   ignored such a press (its page lock); see the panel-line item below for the menu's Remove.
-- Interim: **with "Remove hosts without asking" on, a refusal shows under the row.** The old app opened its short host
-  refusal dialog ("Remove host · <name>", Close); Update's refusals brought that dialog (`hosts::refusal`), and Remove
-  does not open it yet.
 - **The header's phase has no colored dot.** The old header drew the host's phase with its dot in the phase's color,
   then the build. A question of the prompt has a one-line text summary, so the phase words and build are drawn in the
   summary's quiet ink ("Connected · Farhelm 0.0.0-unreleased"), frozen as the question opened. Drawing the dot needs a

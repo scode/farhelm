@@ -67,7 +67,7 @@ use crate::session;
 use crate::session_list::menu::{LAUNCH_PENDING, waiting_for_launch};
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 /// Describe what the user can edit. Name refers to the Alias field in
 /// Connection. Only SSH can be retargeted. An unfamiliar host kind
@@ -854,7 +854,7 @@ fn still_at(host: i64, address: Option<&str>, command: &str, cx: &mut App) -> bo
         .text(format!("{command} "))
         .host(&display_name(&view))
         .text(format!(": {ADDRESS_CHANGED}"));
-    super::setup::not_started(super::status::About::ListedHosts, line, cx);
+    super::setup::not_started(super::status::About::Host(host), line, cx);
     false
 }
 

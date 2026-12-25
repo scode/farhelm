@@ -1505,6 +1505,14 @@ pub(crate) fn open_hosts(window: &mut Window, cx: &mut App) {
     }
 }
 
+/// [`open_hosts`] with registered host `host`'s row in view and its menu button focused, unless the user acts again
+/// after `mark`, the press's own.
+pub(crate) fn open_host(host: i64, mark: Mark, window: &mut Window, cx: &mut App) {
+    if let Some(list) = window_list(window, cx) {
+        list.update(cx, |list, cx| list.reveal_host(host, mark, window, cx));
+    }
+}
+
 /// Give an Escape intercepted ahead of Dismiss the same effect on a grip drag
 /// or a Shift sweep as one that reaches the list, including restoring the old marks.
 pub(crate) fn cancel_drag(window: &Window, cx: &mut App) {

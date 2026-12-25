@@ -612,8 +612,9 @@ impl SessionList {
         self.close_marked_menu(window, cx);
     }
 
-    /// Open Hosts at the row requested by an attention row, its Details button or the rail's metered-hosts count.
-    /// All three acknowledge warnings through [`SessionList::show_hosts`] and focus the row's menu toggle.
+    /// Open Hosts at the row requested by an attention row, its Details button, the rail's metered-hosts count or the
+    /// window notice about a command on the host ([`super::open_host`]). All of them acknowledge warnings through
+    /// [`SessionList::show_hosts`] and focus the row's menu toggle.
     /// The session filter, the sort and the open session stay as they are.
     pub(super) fn reveal_host(
         &mut self,

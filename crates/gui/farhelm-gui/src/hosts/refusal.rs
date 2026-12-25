@@ -9,16 +9,21 @@
 //! "Remove hosts without asking" on, the removal itself. The helm sets that marker only on an uninstall plan's
 //! refusals, so an Update's refusal shows Close alone.
 //!
-//! So far an Update's refused plan ([`super::update`]), an uninstall's refused plan or confirmation
-//! ([`super::uninstall`], "Uninstall Farhelm"), a refused Retry or Adopt ([`super::remedies`]) and a refused Suspend or
-//! Resume ([`super::lifecycle`]) open it, all but the uninstall's through [`show_and_forget`]; the old app also opened
-//! it for a refused setup and, with "Remove hosts without asking" on, Remove, which take it as their pieces of the port
-//! arrive ([`Refusal::of`] takes the action's words).
+//! An Update's refused plan ([`super::update`]), an uninstall's refused plan or confirmation ([`super::uninstall`],
+//! "Uninstall Farhelm"), a refused Retry or Adopt ([`super::remedies`]), a refused Suspend or Resume
+//! ([`super::lifecycle`]) and, with "Remove hosts without asking" on, a refused Remove ([`super::remove`]) open it, all
+//! but the uninstall's through [`show_and_forget`]. The old app also opened it for a refused setup, which here reopens
+//! Add host or shows in Hosts ([`super::setup`]).
+//!
+//! It opens only for a user who is still waiting for the result. Otherwise the refusal stays under the host's row, and
+//! while Hosts is closed the command's module posts the window notice that leads there ([`super::status::announce`]).
+//! An Update's raises the host's warning mark instead.
 //!
 //! Close in the footer and the header's × dismiss the refusal. Remove takes its confirmation choice from the
 //! presented footer, and waits for a session launch in flight as the host menu's does (R-X9EF2), while Close stays
-//! available. The refusal keeps the host snapshot from when it opened, so it stays readable if the registry stops listing
-//! the host meanwhile.
+//! available. The refusal keeps the host snapshot from when it opened, so it stays readable if the registry stops
+//! listing the host meanwhile. One kind closes with its host: a Remove refused for the host's containers, over which
+//! **Forget this host** can open ([`super::forget`]). Forgetting the host there settles what it says.
 
 use farhelm_proto::host_appearance::{HostColor, HostIcon};
 use farhelm_proto::ui_channel::{HelmMarker, HostView};
@@ -33,7 +38,7 @@ use crate::assets;
 use crate::components::{Button, DialogFrame, HoverHelp, Role, Tier};
 use crate::focus::{Mark, ReturnTo};
 use crate::host_text::{self, HostSentence, HostText};
-use crate::layers::{self, Dialog, LayerId};
+use crate::layers::{self, Dialog, LayerId, Subject};
 use crate::operations::OpKey;
 use crate::prompt::ActionFrame;
 use crate::session_list::menu::{LAUNCH_PENDING, waiting_for_launch};
@@ -79,6 +84,8 @@ pub(crate) struct Refusal {
     reason: HostText,
     /// Whether the helm marked the refusal "remove instead", which draws Remove.
     remove_instead: bool,
+    /// Whether the helm marked the refusal as one that forgetting the host can settle (the module docs).
+    forgettable: bool,
 }
 
 impl Refusal {
@@ -97,6 +104,7 @@ impl Refusal {
             color: view.color,
             reason: refusal.words.clone(),
             remove_instead: refusal.has(HelmMarker::RemoveHostInstead),
+            forgettable: refusal.has(HelmMarker::CheckForgetHost),
         }
     }
 }
@@ -109,6 +117,14 @@ pub(crate) fn open(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<LayerId> {
+    let subject = if refusal.forgettable {
+        crate::session::current_store(cx).map(|store| {
+            let key = HostView::key(refusal.host.id);
+            Subject::when(store, move |store, _| super::settings::gone(store, &key))
+        })
+    } else {
+        None
+    };
     let dialog = cx.new(|cx| RefusalDialog {
         refusal,
         close: cx.focus_handle().tab_stop(true),
@@ -132,7 +148,7 @@ pub(crate) fn open(
             container,
             // Close, as the old dialog's focus started there.
             start: dialog.read(cx).close.clone(),
-            subject: None,
+            subject,
             main_action: Some(main_action),
             // R-K8WN2: the dialogs that share the host and Settings installer keep focus on the
             // control in use when their empty space is clicked.
@@ -153,9 +169,12 @@ pub(crate) fn open(
 /// Show `refusal`, the helm's refusal of `action` on `host`, in the dialog through `mark` in `window`, with the host as
 /// the registry lists it now, then drop the store's record of it under `key`, so the row neither shows it again nor
 /// opens for it, as the old app kept a refusal in its dialog alone. Nothing opens once the user has moved on since
-/// `mark`, the window is gone, or the registry no longer lists the host, and the record then stays under the row, the
-/// one place left to show it. How the Hosts panel's commands show a refusal (`super::lifecycle`,
-/// `super::remedies`, `super::update`).
+/// `mark`, the window is gone, or the registry no longer lists the host, and the record then stays under the row. How
+/// the Hosts panel's commands show a refusal (`super::lifecycle`, `super::remedies`, `super::remove`, `super::update`).
+///
+/// Whether the dialog opened. When it didn't and Hosts is closed, nobody sees the row, so the caller announces the
+/// message ([`super::status::announce`]) unless the refusal raises the host's warning.
+#[must_use]
 pub(super) fn show_and_forget(
     host: i64,
     action: &'static str,
@@ -164,9 +183,9 @@ pub(super) fn show_and_forget(
     mark: &Mark,
     window: AnyWindowHandle,
     cx: &mut App,
-) {
+) -> bool {
     let Some(view) = super::listed(host, cx) else {
-        return;
+        return false;
     };
     let shown = window
         .update(cx, |_, window, cx| {
@@ -178,6 +197,7 @@ pub(super) fn show_and_forget(
     if shown && let Some(operations) = crate::session::current_operations(cx) {
         operations.update(cx, |operations, cx| operations.forget(key, cx));
     }
+    shown
 }
 
 /// The open dialog.

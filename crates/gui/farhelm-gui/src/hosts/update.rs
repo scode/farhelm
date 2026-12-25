@@ -145,8 +145,8 @@ pub(crate) fn available(
 
 /// Update host `host`, pressed with `mark` taken in the press's handler: the plan request, then the confirming request
 /// (the module docs). While a session launch is in flight it sends nothing and the Hosts panel's line says "Update
-/// <host>: not started, …"; a press that meets other work on the host's key sends and records nothing; nothing happens
-/// when the window is inert.
+/// <host>: not started, …", with a window notice while Hosts is closed; a press that meets other work on the host's key
+/// sends and records nothing; nothing happens when the window is inert.
 pub(crate) fn start(host: i64, mark: Mark, window: &mut Window, cx: &mut App) {
     start_as("Update ", host, mark, window, cx);
 }
@@ -159,13 +159,14 @@ pub(crate) fn rerun(host: i64, mark: Mark, window: &mut Window, cx: &mut App) {
 
 /// [`start`] for a press named `verb` (with its trailing space) on the panel's line when a launch holds it back.
 fn start_as(verb: &'static str, host: i64, mark: Mark, window: &mut Window, cx: &mut App) {
+    super::status::command_chosen(host, cx);
     if super::launch_in_flight(cx) {
         let Some(name) = listed(host, cx).map(|view| display_name(&view)) else {
             return;
         };
         let line = not_started_line().text(verb).host(&name);
         let line = line.text(format!(": {}", super::LAUNCH_IN_FLIGHT));
-        super::setup::not_started(About::ListedHosts, line, cx);
+        super::setup::not_started(About::Host(host), line, cx);
         return;
     }
     if start_with(
@@ -224,7 +225,7 @@ pub(crate) fn start_all(hosts: &[i64], mark: Mark, window: &mut Window, cx: &mut
     // One line for the press, not one per host it would have updated.
     if super::launch_in_flight(cx) {
         let line = not_started_line().text(format!("Update all: {}", super::LAUNCH_IN_FLIGHT));
-        super::setup::not_started(About::ListedHosts, line, cx);
+        super::setup::not_started(About::AllHosts, line, cx);
         return;
     }
     let Some(operations) = session::current_operations(cx) else {
@@ -242,6 +243,7 @@ pub(crate) fn start_all(hosts: &[i64], mark: Mark, window: &mut Window, cx: &mut
                 })
                 .is_ok()
         {
+            super::status::command_chosen(host, cx);
             waiting.push_back(host);
         }
     }
@@ -315,10 +317,10 @@ fn start_with(
                 // The dialog opens only through the press's mark, which the layer manager refuses once the user has
                 // moved on. Shown there, the refusal is dropped from the store's record under the host's key, so the
                 // row neither shows it again nor opens for it, as the old app kept it in the dialog alone; not shown,
-                // it stays under the row, the one place left to show it.
+                // it stays under the row. The host's warning leads the user there, so it needs no window notice.
                 Outcome::Refused(refusal) => {
                     super::status::failed(host, super::status::Action::Update, cx);
-                    refusal::show_and_forget(
+                    let _ = refusal::show_and_forget(
                         host,
                         "Update host",
                         refusal,

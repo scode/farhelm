@@ -68,8 +68,9 @@ itself in the session-list part.
 - R-JB20V: Host and session reading, sounds and in-flight host work continue while Hosts conceals them; rail menus and
   host dialogs stay available over Sessions.
 - R-TK8NV: Hosts never opens by itself.
-- R-1AZV3: While Hosts is closed, a new host's setup that didn't start posts a notice, if its message shows only in
-  Hosts; the notice's button opens Hosts.
+- R-1AZV3: While Hosts is closed, a host setup or host command that was refused, didn't start, didn't finish in time or
+  has to be chosen again posts a notice, if its message shows only in Hosts; the notice's button opens Hosts. A refusal
+  that raises the setup or Update warning mark posts none.
 - R-VQBJT: Hosts has one header row with the host count, an unpersisted details switch, the secondary add action and
   Update all.
 - R-NBDPZ: Every expanded host row shows phase words (Connected included); actions open from the row or avatar menu;
@@ -399,8 +400,11 @@ enforced_by: review
 
 ### R-1AZV3: A refusal waiting in Hosts is announced
 
-The notice says that there is a message, without repeating it. It goes when Hosts opens, when its message is replaced or
-cleared (opening Add host from the rail or Hosts clears it), or on a reset.
+The notice says that there is a message, without repeating it, and names the host when it is one that Hosts lists.
+Opening it brings that host's row into view. It goes when Hosts opens, when its message is replaced or cleared, when the
+user starts another command on that host, when the host is gone, or on a reset. A line at the top of Hosts is shared by
+all hosts, so work on another host, or opening Add host, can clear it. A warning mark left by an earlier result doesn't
+hold a notice back (R-6V03Q).
 
 Why: Hosts never opens by itself (R-TK8NV), so a message drawn only there would go unseen.
 
@@ -408,7 +412,16 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/setup/tests.rs::a_refused_setup_of_a_new_host_posts_a_notice_that_opens_hosts,
 test:crates/gui/farhelm-gui/src/hosts/setup/tests.rs::a_refused_setup_posts_no_notice_while_hosts_shows,
 test:crates/gui/farhelm-gui/src/hosts/setup/tests.rs::a_setup_held_back_by_a_launch_posts_the_notice,
-test:crates/gui/farhelm-gui/src/hosts/setup/tests.rs::the_setup_notice_goes_with_its_line, review
+test:crates/gui/farhelm-gui/src/hosts/setup/tests.rs::the_setup_notice_goes_with_its_line,
+test:crates/gui/farhelm-gui/src/hosts/notice_tests.rs::a_late_result_posts_a_notice_that_opens_the_hosts_row,
+test:crates/gui/farhelm-gui/src/hosts/notice_tests.rs::a_removal_still_running_past_its_reply_posts_a_notice,
+test:crates/gui/farhelm-gui/src/hosts/notice_tests.rs::a_command_held_back_by_a_launch_posts_a_notice,
+test:crates/gui/farhelm-gui/src/hosts/notice_tests.rs::a_refusal_that_raises_the_warning_posts_no_notice,
+test:crates/gui/farhelm-gui/src/hosts/notice_tests.rs::nothing_is_posted_while_hosts_shows,
+test:crates/gui/farhelm-gui/src/hosts/notice_tests.rs::choosing_another_command_takes_the_notice_away,
+test:crates/gui/farhelm-gui/src/hosts/notice_tests.rs::the_notice_goes_with_its_message,
+test:crates/gui/farhelm-gui/src/hosts/notice_tests.rs::a_notice_goes_when_another_hosts_command_replaces_its_line,
+test:crates/gui/farhelm-gui/src/hosts/remove/tests.rs::without_asking_a_refused_removal_opens_the_refusal_dialog, review
 
 ### R-VQBJT: The Hosts header
 

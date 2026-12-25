@@ -22,8 +22,8 @@ Coverage check when recorded: not covered.
   the send in `hosts/lifecycle.rs` is silent on a launch, but its plan, `bulk-actions-cover-what-you-see`, doesn't
   change that.
 - `opening-hosts-cancels-marked-suspend-silently.md` is about suspending marked sessions.
-- `host-command-refusal-hidden-from-rail.md` lists only the Suspend whose check answered after the user moved on. The
-  plan `host-setup-questions-hold` shows that message elsewhere, but not this silent return.
+- The plan `host-setup-questions-hold` posts a notice for a Suspend whose check answered after the user moved on, but
+  not for this silent return.
 - No TODO.md or BUGS.md entry covers it.
 
 Location: `crates/gui/farhelm-gui/src/hosts/lifecycle.rs:135` (`suspend`), `:176` (`ask`) and `:257` (`send`)

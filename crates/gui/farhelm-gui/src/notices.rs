@@ -12,8 +12,10 @@
 //!
 //! A notice can carry the host values it names. The banners for an interrupted upload, an ended download and a refused
 //! tab close keep the session's title, and the file names, the saved path or the host's message, as host text, so they
-//! remain safe to draw after the session row and terminal are gone.
+//! remain safe to draw after the session row and terminal are gone. The one for a host command keeps the host's name as
+//! its row in Hosts shows it.
 
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -72,6 +74,12 @@ pub enum Notice {
     /// says why, which was closed (R-1AZV3). `hosts::status` posts it, and withdraws it when Hosts opens or that line
     /// goes.
     HostSetupNotStarted,
+    /// A command on a host that Hosts lists was refused, didn't start, didn't finish in time or has to be chosen again,
+    /// and only Hosts says so, which was closed (R-1AZV3). Posted and withdrawn by `hosts::status`, as
+    /// [`Notice::HostSetupNotStarted`] is.
+    HostCommand(Rc<HostCommand>),
+    /// The same for Update all, whose message is about no one host.
+    UpdateAllNotStarted,
     /// A host question's "don't ask again" was not saved while Hosts, where a line reports it, was closed (R-GP73S). It
     /// says all there is to do, so opening Hosts leaves it. `hosts` withdraws it once the question is off, or when a
     /// later "don't ask again" of the same kind goes out.
@@ -187,6 +195,10 @@ impl Notice {
             Notice::HostSetupNotStarted => {
                 "Host setup didn't start. Open Hosts to see why.".into()
             }
+            Notice::HostCommand(command) => command.sentence().accessible_name(),
+            Notice::UpdateAllNotStarted => {
+                "Update all didn't start. Open Hosts to see why.".into()
+            }
             Notice::HostQuestionStays(HostQuestion::Setup) => {
                 "Couldn't turn on \"Set up new hosts without asking\". Try again under Settings → Hosts."
                     .into()
@@ -205,6 +217,53 @@ pub(crate) fn microphone_sentence(action: &'static str, reason: &HostText) -> Ho
     HostSentence::new(SharedString::from(format!("{action} {reason:?}")))
         .text(format!("{action} "))
         .host(reason)
+}
+
+/// The host a [`Notice::HostCommand`] is about, which is also the notice's identity: a second message about the same
+/// host says nothing new in the same words, so it replaces the first instead of stacking, also when the host was
+/// renamed in between.
+#[derive(Debug)]
+pub struct HostCommand {
+    host: i64,
+    name: HostSentence,
+}
+
+impl PartialEq for HostCommand {
+    fn eq(&self, other: &Self) -> bool {
+        self.host == other.host
+    }
+}
+
+impl Eq for HostCommand {}
+
+impl Hash for HostCommand {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.host.hash(state);
+    }
+}
+
+impl HostCommand {
+    /// A notice about registered host `host`, named as its row in Hosts names it (R-3YMM2). That name is a sentence and
+    /// stays one, since it can mix the app's words with the host's (R-N9C6S).
+    pub(crate) fn new(host: i64, name: HostSentence) -> Self {
+        Self { host, name }
+    }
+
+    /// The host's registry id, which leads the banner's button to its row and tells its controls apart.
+    pub(crate) fn host(&self) -> i64 {
+        self.host
+    }
+
+    /// The whole message. The words fit every reason, because the reason itself can be long text from the host and is
+    /// kept in Hosts.
+    pub(crate) fn sentence(&self) -> HostSentence {
+        let id = SharedString::from(format!("notice-host-command-{}", self.host));
+        self.name
+            .clone()
+            .with_id(id)
+            .prepend_text("An action on ")
+            .text(" didn't finish. Open Hosts for details.")
+    }
 }
 
 /// One interruption of files with the same outcome from one session. Each occurrence has its own identity so a

@@ -414,10 +414,6 @@ consequences.
   (`direct_agent/slash.rs:426`) prefers an exact name only for choices, so typing `/review` in full and Enter runs
   `/review-pr` if the agent lists that first.
 
-- [`host-command-refusal-hidden-from-rail.md`](host-command-refusal-hidden-from-rail.md) — During a session launch,
-  Update, Re-run, Uninstall, Remove, Retry, Adopt and Take over chosen from a sidebar host do nothing, with the reason
-  only in the closed Hosts panel (`hosts/remedies.rs:225`; borderline `high`/`other`).
-
 - [`clone-and-browse-folders-not-tied-to-machine.md`](clone-and-browse-folders-not-tied-to-machine.md) — Clone
   (launcher/draft.rs:625) and Browse (view/browse.rs:138) leave folder_install empty, so a refused launch reopened after
   its host was adopted onto another machine starts in the same-named folder there (R-YX48Z, R-EJQPF).
@@ -4308,6 +4304,10 @@ consequences.
 - [`host-settings-close-dead-during-save.md`](host-settings-close-dead-during-save.md) — While Host settings is saving,
   which can take 20 seconds, Close, the x and Escape do nothing and nothing says why; for a destination or alias the
   dialog does not even say that it is saving.
+
+- [`launch-refusal-line-outlives-launch.md`](launch-refusal-line-outlives-launch.md) — A line at the top of Hosts that
+  says a command can't start while a session is launching stays after that launch has ended (`panel_lines`,
+  `hosts/setup.rs`).
 
 - [`launch-refusal-misworded-for-saves.md`](launch-refusal-misworded-for-saves.md) — Saving a destination, tunnels or
   the Tailscale switch while a session launches answers that it "can't start while a session is launching"; it never

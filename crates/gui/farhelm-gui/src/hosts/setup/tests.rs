@@ -1509,7 +1509,11 @@ fn a_setup_held_back_by_a_launch_posts_the_notice(cx: &mut TestAppContext) {
                 crate::hosts::update::start_all(&[2], focus::Mark::take(cx), window, cx);
             });
             settle(cx);
-            assert_eq!(posted(cx), [], "its line was replaced");
+            assert_eq!(
+                posted(cx),
+                [Notice::UpdateAllNotStarted],
+                "its line was replaced, and the new one has a notice of its own"
+            );
         }
     }
     click(cx, OPEN_HOSTS);
