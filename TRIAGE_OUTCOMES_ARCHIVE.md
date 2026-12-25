@@ -82769,3 +82769,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   the session gone. About 80 lines, tests included.
 - Execution: Fixed as decided. Change `zluqnxtrxrml`, bookmark `plan/replies-match-session-changes/04-tunnels-close`,
   [#6715](https://github.com/scode/farhelm/pull/6715/changes).
+
+## agent-creates-evict-recent-setups.md
+
+- Outcome: `fix spec+code`
+- Assessment: The New session dialog offers the user's recent setups. If agents start many sessions, those are not
+  listed there, but they still use up the space, so the user's own recent setups disappear. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. In crates/farhelm-helm/src/sessions.rs, record_created_history
+  skips agent creates only when they start a new environment. In store.rs ~11060-11205 every other create takes a place
+  in a shared window of 100, and recent setups outside that window are deleted. The folder history also makes no
+  distinction by origin. R-0S4WZ says that anything an agent creates does not qualify, while R-6AHDZ describes the
+  shared window on purpose, so the two pull apart. Not verified: How often agents start enough sessions for the user's
+  setups to fall out. Not executed. Bucket: `other`. Top of 'other': plausible for heavy agent use, but only a
+  convenience list is lost.
+- Decision: One question settled 21 findings: "Should Farhelm always use what you typed or chose last, and never take it
+  away?" The maintainer chose "Fix them all" on 2026-12-24: Your last choice wins, Launch waits for or includes what you
+  see being filled in, and focus and typed text stay where they are. For this finding that means `fix spec+code`. Rules
+  to change: R-6AHDZ.
+- Completion criteria: Shapes: (a) keep the newest 100 recent setups by their own count and use the shared window only
+  to recognize repeats (~70 lines); (b) say in the rule that agent sessions use up the window. About 70 lines, tests
+  included. The rule states the behavior.
+- Execution: Fixed as decided. Change `rqyllustzyxq`, bookmark `plan/replies-match-session-changes/05-recent-setups`,
+  [#6716](https://github.com/scode/farhelm/pull/6716/changes).

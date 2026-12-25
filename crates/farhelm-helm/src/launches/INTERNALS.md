@@ -129,8 +129,9 @@ the helm store (`crates/farhelm-helm/src/store.rs`, `crates/farhelm-helm/src/sto
 
 **Composer history**
 
-- R-6AHDZ: Composer history is one 100-record unique-create window per host installation; each accepted session ID
-  enters it once, agent or command launch, and suggestions are projections of the surviving rows.
+- R-6AHDZ: Per host installation, composer history keeps the user's newest 100 own agent or shell launches, which the
+  recent setups are grouped from (R-SDCQG), and one window of the newest 100 creates of any kind, which each accepted
+  session ID enters once and which recognizes repeats; a kept launch's row in it stays past those 100.
 - R-4G3AJ: Folder suggestions are bounded separately, at 100 canonical destinations.
 - R-VBKH2: Records sort by `creation_seq` until a sequence-less legacy record enters, which switches the whole partition
   and its cutoff to `(created_at, session_id)` order.
@@ -537,13 +538,22 @@ Why: a template is applied whole and never queried by field, and the set of laun
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::migrating_from_v37_adds_the_launch_templates_table, review
 
-### R-6AHDZ: One bounded create window
+### R-6AHDZ: The create window and the recent launches
 
-The window is per host installation and holds 100 records. Agent-launch suggestions are projections of the surviving
-admission rows, so 100 later command launches evict an earlier agent-launch setup and remove its frequency weight.
+Only the user's own agent and shell launches count toward recent setups (R-0S4WZ, R-B94ZK), and on one installation only
+newer ones of those push an older one out and remove its frequency weight. Command launches and sessions that agents
+start use up the window and never such a launch. A launch's admission row stays as long as the launch does, because it
+holds a fresh checkout's repository (R-S3MJX). Keeping it does not change which repeated creates are refused: when it
+leaves the newest 100, it counts for the eviction cutoff like any other row (R-2BTA1). Recent folders have a bound of
+their own, which every create that records a folder counts against. Setups for new environments are bounded separately
+(R-A5HE0).
 
 enforced_by: test:crates/farhelm-helm/src/store.rs::create_history_admits_each_structured_session_once,
-test:crates/farhelm-helm/src/store.rs::raw_creates_evict_structured_projections_from_the_shared_window
+test:crates/farhelm-helm/src/store.rs::other_creates_leave_recent_setups,
+test:crates/farhelm-helm/src/store.rs::the_users_own_101st_setup_pushes_out_the_oldest,
+test:crates/farhelm-helm/src/store.rs::a_checkout_setup_keeps_its_repository_behind_the_window,
+test:crates/farhelm-helm/src/store.rs::replays_behind_the_window_record_nothing_beside_a_kept_setup,
+test:crates/farhelm-helm/src/store.rs::setups_behind_the_window_survive_the_switch_to_time_order
 
 ### R-4G3AJ: Folders are bounded separately
 

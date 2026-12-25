@@ -1391,10 +1391,6 @@ consequences.
   `farhelm helm checkout-config` names its settings differently from the app and does not say that checkouts are refused
   while no folder is set.
 
-- [`agent-creates-evict-recent-setups.md`](agent-creates-evict-recent-setups.md) — Agent creates and plain Replaces
-  enter the 100-launch window (`sessions.rs:2290`, `store.rs:11190`), so they evict the user's recent setups from New
-  and add their folders; `R-0S4WZ` and `R-6AHDZ` disagree.
-
 - [`host-setup-probe-hides-hello-error.md`](host-setup-probe-hides-hello-error.md) — When a shell startup file on a host
   prints text, the host can't be added or updated, and the error neither names that likely cause nor says what to do; it
   can even call the operating system unsupported (`provisioning/backend.rs`).
