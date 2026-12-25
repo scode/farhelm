@@ -11604,9 +11604,10 @@ impl Supervisor {
             // leaving it would strand a session in the list that can never
             // resolve.
             //
-            // Only while it is still the untouched attempt: a Restart (or a
-            // Delete) since then owns the row. Nothing is recorded then, so
-            // the reply says the key is not spent.
+            // Only while the row still looks like that untouched attempt
+            // (R-DS43B): a session that has run, or was restarted or deleted
+            // since, is no longer this retry's to remove. Nothing is recorded
+            // then, so the reply says the key is not spent.
             Reserved::Retry(reservation) => {
                 let settlement = Settlement {
                     intent_key: reservation.intent_key.clone(),
@@ -11618,7 +11619,8 @@ impl Supervisor {
                         return Err(unrecorded_outcome(
                             refusal,
                             anyhow::anyhow!(
-                                "skipped: the session was restarted or deleted meanwhile"
+                                "the session already ran, or was restarted or deleted in \
+                                 the meantime"
                             ),
                         ));
                     }
@@ -34163,6 +34165,116 @@ exit 1
             ),
             "the refused retry must settle its intent as Failed"
         );
+    }
+
+    /// A refused repeat of a create leaves a session that has run where it is,
+    /// and says that the refusal was not recorded (R-DS43B, R-1F0W7).
+    ///
+    /// The key can still be pending for such a session: saving that its agent had
+    /// started failed, and the user went on using it. The store's own tests cover
+    /// every sign of a launch. This one covers what the user gets: the session
+    /// must stay in the supervisor's list as well as in the database, and the
+    /// reply must not claim that the key is spent.
+    ///
+    /// Specified: the first attempt's session was stopped after it ran, its key is
+    /// pending and it has no terminal address. A repeat whose folder has since
+    /// been repointed is answered as an internal error that quotes the refusal
+    /// and says that the key is not spent. The row, the list entry and the pending
+    /// key are unchanged.
+    #[farhelm_testtrace::test]
+    async fn a_refused_repeat_keeps_a_session_that_has_run() {
+        let state = StateDir::new();
+        let original = state.path().join("original");
+        let replacement = state.path().join("replacement");
+        std::fs::create_dir(&original).expect("original target");
+        std::fs::create_dir(&replacement).expect("replacement target");
+        let link = state.path().join("work");
+        std::os::unix::fs::symlink(&original, &link).expect("symlink");
+        let cwd = link.to_string_lossy().to_string();
+        let claim = || IntentClaim {
+            intent_key: "key".to_string(),
+            fingerprint: command_fingerprint(&cwd, "agent", None),
+            dedup_scope: DedupScope::Permanent,
+        };
+
+        let first = Supervisor::new_with_exe(state.path(), dummy_exe())
+            .await
+            .expect("supervisor");
+        first
+            .store
+            .insert_session(
+                StoredSession {
+                    persistent_hook_setup: Default::default(),
+                    setup_persistent_hooks_on_create: false,
+                    conversation_source: None,
+                    capture_ownership_version: 0,
+                    omp_reporter_asset: None,
+                    omp_launch_program: None,
+                    launch_hooked: false,
+                    handoff_marker_expected: false,
+                    launch_boot_ended: false,
+                    failed_before_host: false,
+                    id: "used".to_string(),
+                    title: "used".to_string(),
+                    created_at: now_unix(),
+                    last_activity_at: now_unix(),
+                    last_work_started_at: 0,
+                    creation_seq: 0,
+                    cwd: cwd.clone(),
+                    launch: farhelm_proto::SessionLaunch::Legacy {
+                        invocation: "agent".to_string(),
+                        agent_kind: farhelm_proto::AgentKind::Generic,
+                        resume_template: None,
+                    },
+                    terminal_address: String::new(),
+                    terminal_kind: crate::store::TerminalKind::Host,
+                    outcome: LastOutcome::Exited {
+                        exit_code: Some(0),
+                        annotation: Some(farhelm_proto::STOP_ANNOTATION.to_string()),
+                    },
+                    canonical_cwd: Some(
+                        std::fs::canonicalize(&original)
+                            .expect("canonicalize")
+                            .to_string_lossy()
+                            .into_owned(),
+                    ),
+                    captured_conversation: None,
+                    generation: 0,
+                    launch_scoped: false,
+                },
+                Some(claim()),
+            )
+            .await
+            .expect("seed the session that ran");
+        drop(first);
+        // A second supervisor over the same state lists the seeded session.
+        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+            .await
+            .expect("supervisor");
+        assert!(
+            sup.sessions.lock().await.contains_key("used"),
+            "fixture premise: the session is listed"
+        );
+        let before = sup.store.session("used").await.unwrap().unwrap();
+        assert_eq!(before.generation, 0, "fixture premise");
+        std::fs::remove_file(&link).expect("unlink");
+        std::os::unix::fs::symlink(&replacement, &link).expect("re-link");
+
+        let refusal = sup
+            .create_session_without_overrides(&cwd, "agent", None, 80, 24, Some(claim()))
+            .await
+            .expect_err("the repeat no longer agrees with the session's folder");
+
+        assert_eq!(error_kind(&refusal), ErrorKind::Internal);
+        let rendered = format!("{refusal:#}");
+        assert!(
+            rendered.contains(&*replacement.to_string_lossy()) && rendered.contains("NOT spent"),
+            "{rendered}"
+        );
+        assert_eq!(sup.store.session("used").await.unwrap(), Some(before));
+        assert!(sup.sessions.lock().await.contains_key("used"));
+        let reservation = sup.store.reservation("key").await.unwrap().unwrap();
+        assert_eq!(reservation.outcome, ReservationOutcome::Pending);
     }
 
     /// A retry adopts the title its TAKEOVER preserved, not the value its

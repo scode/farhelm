@@ -611,10 +611,6 @@ consequences.
   cell-extras cap, a widened keycap base becomes a wide ASCII cell that `row_from_cells` (`grid_output.rs:210`) cannot
   encode, so every attach fails and the app reattaches twice a second.
 
-- [`refused-create-retry-deletes-used-session.md`](refused-create-retry-deletes-used-session.md) — `rollback_delete`
-  (`supervisor/src/store.rs:7078`) checks only the pending key and generation 0, so a refused create retry can delete a
-  session that ran and was stopped (several faults; `R-XJFA6` may accept it).
-
 - [`app-started-in-session-dies-with-it.md`](app-started-in-session-dies-with-it.md) — The desktop app starts its
   supervisor without removing inherited session markers (`farhelm-desktop/src/lib.rs:1407`), so ending the session it
   was started from makes the sweep signal the supervisor and the app.

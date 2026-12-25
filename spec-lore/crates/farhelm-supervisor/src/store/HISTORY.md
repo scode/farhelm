@@ -56,6 +56,13 @@ retired: R-BB46B
 - undated (R-09180, R-3D9K1, R-AGESK, R-E4DAG, R-YHZGJ): the writable-open cleanup of reservations replaced an older
   startup digest sweep, without a schema change; source: I0377.6
 
+## Refused create retries
+
+- 2026-12-24 (R-DS43B): the maintainer approved that a refused retry removes the earlier attempt's session only while
+  its row shows no sign of a launch, and accepted as a known gap that a session that ran without leaving one is still
+  removed. Until then only a later generation kept it; source: the maintainer's planning answers of 2026-12-24 for the
+  `checkout-spares-never-block` plan (triage outcome `refused-create-retry-deletes-used-session.md`).
+
 ## Profiles and launch kinds (protocols 38 and 39, schemas 25 and 26)
 
 - undated (R-FBGS0, R-J3J0B, R-ZR9C0): across profile removal (protocol 38), a raw create into an existing directory,

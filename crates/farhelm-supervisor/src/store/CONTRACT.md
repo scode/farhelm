@@ -133,7 +133,8 @@ durability-and-upgrades and session-creation parts; the rules for changing the s
 - R-TCFSK: `create_unaccepted` is reply metadata only: the stored refusal and its replay do not change, and missing
   proof, including a failed proof lookup, stays inconclusive.
 - R-DS43B: Rollback settles a reservation `Failed` only after confirming the session's terminal is gone, and never for a
-  session kept as a launching record; a failed session that is kept gives no refusal proof (R-FVQNC).
+  session kept as a launching record; a failed session that is kept gives no refusal proof (R-FVQNC). A refused retry
+  removes the earlier attempt's session only while its row has none of the signs of a launch listed in the detail.
 - R-C927G: Accepted gap: the refusal proof (R-FVQNC) does not mean nothing of the failed launch survived: a process that
   left its scope, or that Farhelm cannot identify on an unscoped launch, can run on beside the fresh attempt.
 
@@ -489,7 +490,13 @@ enforced_by: test:crates/farhelm-proto/src/lib.rs::create_refusal_proof_defaults
 This applies to the ordinary rollback paths. A launching record stays pending. A kept failed session settles `Failed`,
 but does not qualify for the refusal proof while it exists.
 
-enforced_by:
+For a refused retry, the signs of a launch are a recorded address, a conversation report, a later generation, or an
+outcome other than launching, interrupted or error. With any of them the session and its pending reservation stay, and
+the reply says that the refusal was not recorded. Activity times are not among the signs. Known gap: a session that ran
+can show none of them, for example when a reboot interrupted it before its launch was confirmed, and is then removed.
+
+enforced_by: test:crates/farhelm-supervisor/src/store.rs::a_refused_retry_rollback_spares_a_session_that_shows_a_launch,
+test:crates/farhelm-supervisor/src/store.rs::a_refused_retry_rollback_spares_a_restarted_session,
 test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_failed_confirmation_with_an_unconfirmed_scope_keeps_its_session_until_its_delete,
 test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_failed_create_whose_host_cannot_be_ended_stays_an_unconfirmed_launch,
 review
