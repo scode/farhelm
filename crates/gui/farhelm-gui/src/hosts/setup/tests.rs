@@ -141,6 +141,7 @@ pub(crate) fn reference_offer(opener: gpui::FocusHandle, mark: crate::focus::Mar
     };
     let steps = PlanSteps {
         lead: "Farhelm will set up dev@new-box (ubuntu, x86_64):".into(),
+        warning: None,
         steps: vec![
             step(
                 "create-directories",

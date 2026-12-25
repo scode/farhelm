@@ -13,9 +13,10 @@
 //!   helm answers within its host-wait bound with a one-use plan, or refuses.
 //! - **The confirmation** ([`confirm`]) is a question of the prompt frozen on the plan ([`Plan`]): "Uninstall Farhelm ·
 //!   <name>", the host's phase and build, the helm's numbered plan as its body with what stays (the data directory) in
-//!   its own amber note ([`super::setup::PlanBody`], the body the setup confirmation draws), and Cancel, where focus
-//!   starts because the plan arrives later than the press (R-DJG9G, R-YNKQ8), and Uninstall in the danger tier. It
-//!   opens only through the mark taken at the press: a plan that arrives after the user moved on opens nothing and says
+//!   its own amber note ([`super::setup::PlanBody`], the body the setup confirmation draws), above the steps a warning
+//!   in the same kind of note when the host's sessions couldn't be checked (R-C8FF5), and Cancel, where focus starts
+//!   because the plan arrives later than the press (R-DJG9G, R-YNKQ8), and Uninstall in the danger tier. It opens only
+//!   through the mark taken at the press: a plan that arrives after the user moved on opens nothing and says
 //!   so under the row ([`MOVED_ON`]). It closes by itself if the host goes meanwhile.
 //! - **The run.** Uninstall sends the same route naming the plan, which the helm accepts (202) once the run has started;
 //!   its progress is the pushed host progress, which the row shows as it shows a setup's: the running row opens once,

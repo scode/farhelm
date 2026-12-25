@@ -502,6 +502,11 @@ mod step_path_tests {
     }
 }
 
+/// What the confirmation of an uninstall says when nothing could tell whether sessions are running on the host: the
+/// run's stop step ends them, and the user is the only one left who can know about them (R-C8FF5).
+const SESSIONS_UNCHECKED: &str =
+    "Farhelm couldn't check this host for running sessions. Any still running there will end.";
+
 /// The frozen value both the confirmation text and the executor consume.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub(crate) struct ProvisioningPlan {
@@ -518,6 +523,12 @@ pub(crate) struct ProvisioningPlan {
     pub(super) host_distro_id: String,
     /// The approved native target. Mac Setup and Update revalidate it when no supervisor answers.
     pub(super) host_arch: PayloadTarget,
+    /// Whether this uninstall was planned without asking the host which sessions run there
+    /// ([`UninstallFacts::sessions_unchecked`]); false for every other plan. Frozen with the rest because it decides
+    /// what the confirmation warns about: confirming plans again and requires the same plan, so an answer given under
+    /// the warning can't run a plan that has none, or the other way around.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) sessions_unchecked: bool,
 }
 
 impl ProvisioningPlan {
@@ -538,7 +549,8 @@ impl ProvisioningPlan {
     /// distro-agnostic provisioning still gives the user a chance to notice
     /// an unexpected host before authorizing its durable changes.
     ///
-    /// UNINSTALL's kept-data note is separate: no action touches that path.
+    /// UNINSTALL's kept-data note is separate: no action touches that path. So is its warning about unchecked
+    /// sessions, which is a consequence to agree to and no detail of the step that ends them.
     pub(super) fn steps(&self) -> PlanSteps {
         let lead = format!(
             "Farhelm will {} {} ({}, {}):",
@@ -566,6 +578,9 @@ impl ProvisioningPlan {
         });
         PlanSteps {
             lead,
+            warning: self
+                .sessions_unchecked
+                .then(|| SESSIONS_UNCHECKED.to_string()),
             steps: self
                 .actions
                 .iter()
@@ -580,6 +595,9 @@ impl ProvisioningPlan {
     pub(super) fn confirmation(&self) -> String {
         let steps = self.steps();
         let mut rendered = format!("{}\n", steps.lead);
+        if let Some(warning) = steps.warning {
+            rendered.push_str(&format!("{warning}\n"));
+        }
         for step in steps.steps {
             rendered.push_str(&format!("- {}\n", step.name));
             for path in step.paths {
@@ -623,6 +641,9 @@ pub(super) struct UninstallFacts {
     pub(super) state_dir: ResolvedPath,
     /// Mount points under the asked paths (`UninstallInspection::mounts`).
     pub(super) mounts: Vec<PathBuf>,
+    /// Whether the host's sessions could not be listed, because no supervisor there is connected. Terminal hosts outlive
+    /// their supervisor, so even a host where nothing answers can still run sessions the uninstall would end.
+    pub(super) sessions_unchecked: bool,
 }
 
 /// A path as named to the user, beside where it really leads on the host.
@@ -812,6 +833,7 @@ impl PlanLayout {
                 host_home: reach.home.clone(),
                 host_distro_id: reach.distro_id.clone(),
                 host_arch: reach.arch,
+                sessions_unchecked: false,
             });
         }
         let content = supervisor_unit(&farhelm_path, &state_dir)?;
@@ -850,6 +872,7 @@ impl PlanLayout {
             host_home: reach.home.clone(),
             host_distro_id: reach.distro_id.clone(),
             host_arch: reach.arch,
+            sessions_unchecked: false,
         })
     }
 
@@ -1066,6 +1089,7 @@ impl PlanLayout {
                 host_home: reach.home.clone(),
                 host_distro_id: reach.distro_id.clone(),
                 host_arch: reach.arch,
+                sessions_unchecked: facts.sessions_unchecked,
             });
         }
         let mut actions = Vec::new();
@@ -1104,6 +1128,7 @@ impl PlanLayout {
             host_home: reach.home.clone(),
             host_distro_id: reach.distro_id.clone(),
             host_arch: reach.arch,
+            sessions_unchecked: facts.sessions_unchecked,
         })
     }
 
@@ -1228,7 +1253,14 @@ mod macos_plan_tests {
     }
 
     /// Mac uninstall keeps the shared containment guarantees but has no
-    /// disable override or reload to run.
+    /// disable override or reload to run. Its plan is built apart from the
+    /// Linux one, so it could lose the warning about sessions nobody could
+    /// check on its own (R-C8FF5): a plan with unchecked sessions carries the
+    /// warning in its steps and right after the first line of its copied
+    /// text, and one whose sessions were checked says nothing of it. The two
+    /// are different plans although they do the same things: a confirmation
+    /// runs only the plan it showed, so an answer given while the sessions
+    /// were checked can't start an uninstall that couldn't check them.
     #[test]
     fn mac_uninstall_removes_plist_before_stopping_and_keeps_data() {
         let layout = PlanLayout::production("/local/state".into());
@@ -1246,15 +1278,23 @@ mod macos_plan_tests {
             farhelm: Some(resolved(paths.lib_dir.join("farhelm"))),
             state_dir: resolved(reach.home.join(".local/state/farhelm")),
             mounts: vec![],
+            sessions_unchecked: false,
         };
-        let plan = layout
-            .plan_uninstall(
-                ProvisioningTarget::ssh("mac.example"),
-                &reach,
-                &paths,
-                &facts,
-            )
-            .unwrap();
+        let plan = |facts: &UninstallFacts| {
+            layout
+                .plan_uninstall(
+                    ProvisioningTarget::ssh("mac.example"),
+                    &reach,
+                    &paths,
+                    facts,
+                )
+                .unwrap()
+        };
+        let unchecked = plan(&UninstallFacts {
+            sessions_unchecked: true,
+            ..facts.clone()
+        });
+        let plan = plan(&facts);
         assert_eq!(
             plan.actions
                 .iter()
@@ -1270,5 +1310,19 @@ mod macos_plan_tests {
         let text = plan.confirmation();
         assert!(text.contains("Kept: the host's Farhelm data"));
         assert!(!text.contains("tmux") && !text.contains("systemd"));
+        assert_eq!(plan.steps().warning, None, "sessions were checked");
+        assert!(!text.contains(SESSIONS_UNCHECKED), "{text}");
+
+        assert_eq!(
+            unchecked.steps().warning.as_deref(),
+            Some(SESSIONS_UNCHECKED)
+        );
+        assert_eq!(
+            unchecked.confirmation(),
+            text.replacen(":\n", &format!(":\n{SESSIONS_UNCHECKED}\n"), 1),
+            "the copied text differs by the warning after its first line alone"
+        );
+        assert_eq!(unchecked.actions, plan.actions);
+        assert_ne!(unchecked, plan, "confirming one never runs the other");
     }
 }

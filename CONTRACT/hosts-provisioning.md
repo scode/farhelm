@@ -111,7 +111,8 @@ the attention list show this work is in part `hosts-ui`; Tensorlake sandboxes ad
 - R-ZCG2R: Setup and uninstall planning show in the folded row; confirming expands the run once, the user may fold it,
   success folds the row and failure opens it.
 - R-SJSYW: Uninstall refuses, naming them, while the host has any session not ended (unknown counts) or open terminal
-  tab, and checks again at confirmation (accepted gap in detail).
+  tab, and checks again at confirmation (accepted gap in detail; an offline retry, which can't check, warns instead:
+  R-C8FF5).
 - R-X4H7J: Uninstall refuses a disconnected host (offline retry: R-C8FF5), a supervisor running outside Farhelm's lib
   directory, and a lib directory that is a symbolic link (a link further up is not refused).
 - R-RZVT2: Removing a host from the list never touches it and stays available whatever its layout; uninstall refusals
@@ -119,7 +120,8 @@ the attention list show this work is in part `hosts-ui`; Tensorlake sandboxes ad
 - R-8E8F5: A successful uninstall removes the host and its cached sessions from the list and shows a dismissible
   one-line notice naming the kept data directory.
 - R-C8FF5: A partly failed uninstall keeps the host listed and continues on retry; an offline retry needs the unit file
-  or plist gone and the unit not running or the job not loaded.
+  or plist gone and the unit not running or the job not loaded. The offline retry's confirmation says that sessions
+  couldn't be checked and any still running will end.
 - R-EZXJ6: Uninstall leaves the user's linger setting on Linux as it is.
 - R-KA1G1: The helm's own machine has no uninstall in the hosts panel; Farhelm there is removed with
   `farhelm uninstall`.
@@ -488,8 +490,15 @@ able to start even with no running process, so deleting its plist alone does not
 
 Why: a running or startable supervisor may have sessions the retry cannot check.
 
+Sessions can outlive a stopped supervisor, and without a connection Farhelm can't list them. The offline retry's
+confirmation therefore warns that the host couldn't be checked and that any session still running will end. It warns
+rather than refuses, because refusing could leave the host impossible to finish. A retry on a connected host checks its
+sessions as usual (R-SJSYW) and has no such warning.
+
 enforced_by: test:crates/farhelm-helm/src/provisioning.rs::a_failed_uninstall_keeps_the_host_and_a_retry_finishes_it,
 test:crates/farhelm-helm/src/provisioning.rs::an_unconnected_host_is_refused_unless_its_unit_file_is_gone,
+test:crates/farhelm-helm/src/provisioning/plan.rs::mac_uninstall_removes_plist_before_stopping_and_keeps_data,
+test:crates/gui/farhelm-gui/src/hosts/uninstall/tests.rs::a_plan_with_unchecked_sessions_warns_above_its_steps,
 test:crates/farhelm-helm/src/provisioning/macos.rs::inspection_keeps_idle_jobs_active_and_preserves_path_spaces
 
 ### R-EZXJ6: Linger stays

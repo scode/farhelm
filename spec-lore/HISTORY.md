@@ -51,6 +51,14 @@ where a later entry describes one of those decisions at more length, it repeats 
   nothing is hidden, over one that comes and goes and would move the answers. It counts as a pinned part (R-AVDHZ,
   R-83KZX). Source: the triage outcome `approval-card-hides-initial-prompt.md` and the planning page of the
   `approvals-show-hidden-text` plan.
+- 2026-12-24 (R-C8FF5, R-SJSYW): the maintainer decided that an uninstall Farhelm continues on a host it isn't connected
+  to says that sessions there couldn't be checked and any still running will end. The rules had treated a stopped
+  supervisor as proof that no session runs, but sessions outlive it, and the uninstall ended them without a word. The
+  plan warns rather than refuses or looks for live sessions, because the decision was to say it, what is left on the
+  host can't settle whether one still runs, and a refusal could leave the host impossible to finish. The decision was
+  one rule for eleven findings, "Always show it or say so": approvals mark hidden text, and warnings name the full
+  consequence. Source: the triage outcome of `offline-uninstall-ends-surviving-sessions.md` and the
+  `warnings-name-the-loss` plan.
 - 2026-12-24 (R-D49ES): the maintainer decided that the question before a configuration import says in one fixed
   sentence that it also replaces folder trust, what agents on imported SSH hosts may do without asking, and the commands
   run in new checkouts. It had named only "checkout settings", which doesn't tell someone importing a file from somebody

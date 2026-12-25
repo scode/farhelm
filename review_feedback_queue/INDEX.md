@@ -196,10 +196,6 @@ consequences.
   Uninstall's mount check (`provisioning/macos.rs:407`) silently skips a volume whose mount line has a second `on` or
   ` (`, so `rm -rf` deletes the files on it when it sits in Farhelm's folder (`R-KKKEH`).
 
-- [`offline-uninstall-ends-surviving-sessions.md`](offline-uninstall-ends-surviving-sessions.md) — With the supervisor
-  stopped and its unit file gone, Uninstall (`provisioning/service.rs:2522`) skips the session check and ends terminals
-  and agents that outlived it, without a warning (`R-SJSYW`; `R-C8FF5` leaves it open).
-
 - [`guarded-replace-remembers-host-chosen-wrapper.md`](guarded-replace-remembers-host-chosen-wrapper.md) — Replace as
   guarded instead sends the listed row's settings as the user's own (`replace_yolo.rs:275`, `sessions.rs:5174`), so a
   wrapper command a remote host or an agent chose becomes the helm-wide default (`R-0S4WZ`).
