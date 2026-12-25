@@ -393,9 +393,13 @@ pub struct TerminalView {
 
 impl TerminalView {
     /// Draw at `metrics` from now on: the text size changed ([`text_size`]). The owner refits the grid to it.
+    ///
+    /// Every row is shaped anew here, rather than as the program redraws its screen for the refitted grid: a
+    /// disconnected terminal gets no such output, and must still show the new size at once (R-KG94Z).
     pub fn set_metrics(&mut self, metrics: CellMetrics, cx: &mut Context<Self>) {
         if self.metrics != metrics {
             self.metrics = metrics;
+            self.invalidate_shapes();
             cx.notify();
         }
     }
@@ -1015,7 +1019,9 @@ impl TerminalView {
         changed
     }
 
-    /// Drop every row's shaped glyphs: the default colors changed, and glyph colors are part of the shape.
+    /// Drop the shaped glyphs of the screen's rows and the shown history's, so the next draw shapes them again. For a
+    /// change that the rows' own contents don't show: the default colors, which are part of the shape, or the text
+    /// size, at which the glyphs were laid out.
     fn invalidate_shapes(&self) {
         for row in self.rows.iter().chain(self.history_rows.values()) {
             row.shaped.replace(None);

@@ -2287,10 +2287,6 @@ consequences.
   (`terminal/attachments.rs:1073`) carries cut-off uploads across a reset and reports each, as `R-6YTCT` requires, while
   `R-2N7QS` and `R-EYM56` allow only the generic notice.
 
-- [`text-size-step-garbles-kept-screen.md`](text-size-step-garbles-kept-screen.md) — `TerminalView::set_metrics`
-  (`terminal.rs:396`) keeps the shaped rows, so a text size step on a terminal that is not live draws old-size glyphs in
-  new-size cells until it reattaches (`R-1G35Z`).
-
 - [`copy-key-suppresses-drag-notice.md`](copy-key-suppresses-drag-notice.md) — Any key within 1.5 s of a drag cancels
   the drag-copy notice (`terminal/attached.rs:3627`), just when the user tries to copy; `R-5QGED` says it shows on every
   such drag, `R-35JH4` causes the refusal.

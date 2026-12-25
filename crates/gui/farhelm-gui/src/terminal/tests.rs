@@ -592,6 +592,68 @@ fn the_view_scrolls_into_history_and_stays_on_its_lines(cx: &mut TestAppContext)
     assert!(terminal.read_with(cx, |view, _| view.is_following()));
 }
 
+/// A new text size must show at once in a terminal that gets no more output, a disconnected one (R-KG94Z). Rows keep
+/// their shaped glyphs between frames, and ones laid out for the old size but painted in cells of the new one overlap or
+/// stand apart, so the last thing the agent said becomes hard to read.
+///
+/// Specified: with three history lines and the first screen row shown and drawn, a change of the metrics alone, with no
+/// output, draws every shown row's text at the new font size. So does a screen row that was off view meanwhile, once the
+/// view is back at the bottom.
+#[gpui::test]
+fn a_new_text_size_redraws_kept_rows_without_output(cx: &mut TestAppContext) {
+    let terminal = attached_with_history(cx);
+    terminal.update(cx, |view, cx| view.scroll_lines(-3, cx));
+    cx.run_until_parked();
+    let sizes = |cx: &mut TestAppContext| -> Vec<f32> {
+        terminal.read_with(cx, |view, _| {
+            view.shown
+                .iter()
+                .filter_map(|row| match row {
+                    ShownRow::Line(row) => Some(row),
+                    _ => None,
+                })
+                .flat_map(|row| {
+                    let shaped = row.shaped.borrow();
+                    let runs = shaped.as_ref().expect("the premise: the row was drawn");
+                    runs.iter()
+                        .flat_map(|run| &run.pieces)
+                        .map(|piece| f32::from(piece.line.font_size))
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        })
+    };
+    let old = metrics();
+    let before = sizes(cx);
+    assert!(
+        !before.is_empty() && before.iter().all(|size| *size == old.font_size),
+        "the premise: drawn at the old size, {before:?}"
+    );
+    assert_eq!(
+        shown_lines(&terminal, cx),
+        ["", "three", "four", "$ echo"],
+        "the premise: the screen's second row is off view"
+    );
+    terminal.read_with(cx, |view, _| {
+        let drawn = view.rows[1].shaped.borrow().is_some();
+        assert!(drawn, "the premise: that row has glyphs of the old size");
+    });
+
+    let new = CellMetrics::new(
+        old.char_width * 2.,
+        old.char_height * 2.,
+        old.font_size * 2.,
+    )
+    .unwrap();
+    terminal.update(cx, |view, cx| view.set_metrics(new, cx));
+    cx.run_until_parked();
+    assert_eq!(sizes(cx), vec![new.font_size; before.len()]);
+    terminal.update(cx, |view, cx| view.follow(cx));
+    cx.run_until_parked();
+    assert!(shown_lines(&terminal, cx)[1].starts_with("hello"));
+    assert!(sizes(cx).iter().all(|size| *size == new.font_size));
+}
+
 /// When recovery lost some history, the notice "Some earlier output could not be recovered" is the line above the
 /// oldest history line (R-RVW58; the old app's view), reached by scrolling to the top, and
 /// never on the alternate screen, which shows no history.
