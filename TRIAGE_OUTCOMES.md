@@ -400,20 +400,6 @@
   fragment), execution blocks and brings the item back to the maintainer.
 - Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
 
-## trailing-model-enter-empty-leaves-stale-row-error.md
-
-- Outcome: `fix code`
-- Assessment: A model you highlighted disappears from the list and an error says so. You clear the field and press
-  Enter; the list closes but the error stays, and Restart with stays blocked by it. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. launcher/view/model_field.rs:204 sets the error. The empty case
-  (about 216) only calls close_model_list (282), which does not clear it. The field reports itself pending while an
-  error is set (138), which blocks Restart with. Bucket: `other`. `other` fits: choosing any model clears it.
-- Decision: One question settled 22 findings: "Should what's on screen catch up once the situation it describes is
-  over?" The maintainer chose "Fix them all" on 2026-12-24: A message is tied to what it is about and goes away with it.
-  For this finding that means `fix code`.
-- Completion criteria: Clear the error when Enter on an empty field closes the list. About 10 lines, tests included.
-- Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
-
 ## trailing-closed-run-cutoff-retraction-maybe-sent.md
 
 - Outcome: `fix spec+code`
@@ -717,60 +703,6 @@
   see being filled in, and focus and typed text stay where they are. For this finding that means `fix code`.
 - Completion criteria: Ignore focus changes caused by the window losing or regaining activation, so the typed text and
   list state stay as they were. About 50 lines, tests included.
-- Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
-
-## model-list-does-not-reopen.md
-
-- Outcome: `fix code`
-- Assessment: You pick a model and then want a different one. Clicking the field again or pressing Down does nothing;
-  you have to type something or leave the field and return. Confirmed. Checked on main (`230cbcdb1`) by reading the
-  code, not reproduced. launcher/view/model_field.rs opens the list only when the field gains focus (143) or its text
-  changes (158). model_arrow (168) acts only while the list is open. Focus stays in the field after a pick, as
-  launcher/view_tests.rs (about 2432) shows, so neither route fires. A test comment says typing rather than a click
-  reopens the list, so the click half was carried over from the old interface. The folder field's arrow handler
-  (folder_list.rs:203) does open its list. Bucket: `other`. `other` fits by harm, but it is the most commonly met item
-  in this batch.
-- Decision: One question settled 20 findings: "Should everything work with only the keyboard, and be read out by a
-  screen reader?" The maintainer chose "Fix them all" on 2026-12-24: Includes telling screen readers which controls are
-  unavailable, everywhere (about 120 lines and an addition to the interface toolkit). For this finding that means
-  `fix code`.
-- Completion criteria: Open the list on a click in the already focused field and on Up or Down while it is closed, as
-  the folder field does for the arrows. About 45 lines, tests included.
-- Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
-
-## model-typing-joins-harness-default-label.md
-
-- Outcome: `fix code`
-- Assessment: After closing the model list the field reads "Harness default" or the current model. If you keep typing,
-  your text is added to those words, and Enter stores the combination as a model name, which the launch then rejects or
-  passes on to the agent. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. close_model_list
-  (launcher/view/model_field.rs:282) writes the displayed name into the text field while focus stays there. model_typed
-  (158) does not empty it, so typing extends it. Enter with no matching row is taken as a custom model and stored
-  unchecked. The helm refuses names with spaces (crates/farhelm-helm/src/launches.rs:1590-1607), which catches "Harness
-  default" joins, but a join such as "gpt-5opus" would pass that check. Bucket: `other`. `other` fits: the wrong name is
-  visible in the field.
-- Decision: One question settled 21 findings: "Should Farhelm always use what you typed or chose last, and never take it
-  away?" The maintainer chose "Fix them all" on 2026-12-24: Your last choice wins, Launch waits for or includes what you
-  see being filled in, and focus and typed text stay where they are. For this finding that means `fix code`.
-- Completion criteria: Select or empty the displayed text when typing starts again after a pick, so new typing replaces
-  it. About 35 lines, tests included.
-- Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
-
-## model-refusal-outlives-its-fix.md
-
-- Outcome: `fix code`
-- Assessment: You type a model that belongs to another agent and get an error. You fix it by choosing the right agent,
-  resetting, or applying a template, but the error stays, and Restart with still refuses and asks you to choose a model.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The error is cleared only inside
-  launcher/view/model_field.rs (144, 159, 220, 250, 263, 307). Choosing an agent, resetting the choices and applying a
-  template (view.rs:1189) change the draft without clearing it. The field counts as pending while an error is set (138),
-  so Restart with refuses with "Choose a model before restarting". The field's own comment says the error is "cleared by
-  the next completed choice". Bucket: `other`. `other` fits: focusing the model field clears it.
-- Decision: One question settled 22 findings: "Should what's on screen catch up once the situation it describes is
-  over?" The maintainer chose "Fix them all" on 2026-12-24: A message is tied to what it is about and goes away with it.
-  For this finding that means `fix code`.
-- Completion criteria: Clear the model error whenever a completed choice changes the agent or the model, whichever
-  control made it. About 35 lines, tests included.
 - Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
 
 ## launch-without-setup-does-nothing-silently.md

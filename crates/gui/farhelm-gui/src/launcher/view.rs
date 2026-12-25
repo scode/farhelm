@@ -47,6 +47,7 @@
 //! floating lists under the model, folder, search and repository fields share `field_list`, and the debounced reads
 //! (the checkout's and the folder check's) share `latest`.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -768,6 +769,11 @@ pub(crate) struct Launcher {
     opened: shown_text::Opened,
     /// The model field's list and what the user is doing in it.
     model_field: model_field::ModelField,
+    /// How tall the footer's lines were last drawn, zero without any. A press outside the model field can apply the
+    /// text there, and an edit takes away what the footer said about the last press. While that press is held the lines
+    /// go on taking this much room, so that the main action above them does not move from under the pointer
+    /// ([`model_field::ModelField::press_held`]).
+    footer_lines_height: Rc<Cell<gpui::Pixels>>,
     /// The composer search box's text: what the user is searching for, emptied when they take a row.
     pub(super) search: TextInputState,
     /// The search box's open results, highlight and last refusal (`search`).
@@ -926,6 +932,8 @@ impl Launcher {
         // The model field is not a plain text edit: what is typed filters its list, and Enter, focus and blur drive it
         // (`model_field`), so it has its own subscriptions.
         let model_input = field(&model_field::model_display(&draft), window, cx);
+        // What the draft holds stays in view while the field is empty for typing.
+        model_input.set_placeholder(model_field::model_display(&draft), window, cx);
         let custom_model = field(draft.agent.model.as_deref().unwrap_or_default(), window, cx);
         let custom_effort = field(&draft.agent.custom_effort, window, cx);
         custom_model.set_placeholder("Agent default", window, cx);
@@ -1123,6 +1131,7 @@ impl Launcher {
             custom_effort,
             opened,
             model_field: model_field::ModelField::default(),
+            footer_lines_height: Rc::default(),
             search,
             search_box: search::SearchBox::default(),
             host_picker: host_picker::HostPicker::default(),
@@ -1387,7 +1396,7 @@ impl Launcher {
                 self.sync_fields(window, cx);
                 // A new agent type, or the Agent tab coming back, can let through model text that could not be applied.
                 if (self.draft.tab, self.draft.agent.harness) != agent_before {
-                    self.retry_typed_model(now, window, cx);
+                    self.follow_agent_choice(agent_before.1, now, window, cx);
                 }
                 let unchanged = asked.is_some() && asked == self.request(false, source, cx);
                 let kept = if unchanged { self.yolo.take() } else { None };
@@ -1482,10 +1491,7 @@ impl Launcher {
                 state.set_text(value, window, cx);
             }
         }
-        // The model field shows the chosen model only while its list is closed; open, it holds what is being typed.
-        if !self.model_list_open(window, cx) && !self.keeps_typed_model() {
-            self.show_chosen_model(window, cx);
-        }
+        self.sync_model_field(window, cx);
     }
 
     /// The hosts as the store holds them, the catalog as read, for the draft's launch check.
@@ -1909,6 +1915,7 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) {
         self.refresh_custom_capabilities(cx);
+        self.model_field.forget_press();
         self.refused = None;
         self.yolo = None;
         self.yolo_setting_result = None;
@@ -3358,6 +3365,7 @@ impl Render for Launcher {
             .children(fields);
         let results_open = self.search_open(window, cx);
         let body = div()
+            .child(Self::model_release_watch(cx))
             .flex()
             .flex_col()
             .gap(px(SECTION_GAP))
@@ -3510,7 +3518,13 @@ impl Render for Launcher {
                     .cloned()
                     .map(IntoElement::into_any_element)
             });
-        let notices = (warning.is_some()
+        let held_height = if self.model_field.press_held() {
+            self.footer_lines_height.get()
+        } else {
+            px(0.)
+        };
+        let notices = (held_height > px(0.)
+            || warning.is_some()
             || note.is_some()
             || hook_saved.is_some()
             || yolo_setting_result.is_some()
@@ -3520,7 +3534,15 @@ impl Render for Launcher {
             || registration_status.is_some())
         .then(|| {
             let last = question.or(alert);
+            let height = self.footer_lines_height.clone();
+            let measure = gpui::canvas(
+                move |bounds, _, _| height.set(bounds.size.height),
+                |_, _, _, _| (),
+            );
             div()
+                .relative()
+                .min_h(held_height)
+                .child(measure.absolute().top_0().left_0().size_full())
                 .flex()
                 .flex_col()
                 .gap(px(6.))
@@ -3532,6 +3554,9 @@ impl Render for Launcher {
                 .children(registration_status)
                 .children(last)
         });
+        if notices.is_none() {
+            self.footer_lines_height.set(px(0.));
+        }
 
         // Cancel and Close refuse while the YOLO question's host write or Save as template's save is out
         // (`Launcher::cancel`), and are drawn busy then.

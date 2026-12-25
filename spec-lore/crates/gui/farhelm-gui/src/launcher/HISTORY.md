@@ -38,3 +38,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   now set a permission over an agent that Farhelm no longer offers, and old Cursor never offered Guarded. Compared by
   its effective permission, a switch from that Guarded to an agent in YOLO would have raised no notice. Source: plan
   `launcher-finds-agents-and-models`.
+- 2026-12-24 (R-CE2QH): the maintainer decided that everything works with only the keyboard, and that what the user
+  typed last wins. Until then Up and Down did nothing in a focused model field whose list was closed, and text typed
+  after Escape could join the words "Harness default". The plan made those words, and the spelled-out form of an id with
+  invisible characters, a placeholder, because neither is an id. A real id stays editable in place. Source: triage
+  outcomes `model-list-does-not-reopen.md` and `model-typing-joins-harness-default-label.md`, plan
+  `launcher-finds-agents-and-models`.
