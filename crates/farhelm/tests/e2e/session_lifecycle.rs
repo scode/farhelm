@@ -10,6 +10,7 @@
 //! friends) because nothing outside this module ever calls them.
 
 use crate::harness::*;
+use crate::host_tabs::ignores_hangup;
 
 /// A duplex endpoint whose write direction can fail independently.
 ///
@@ -3034,7 +3035,9 @@ async fn restart_gap_is_decided_per_session() {
 /// spawner process itself, the `sh` it forks, and the `sleep` `sh` forks
 /// in turn. The `spawner` fixture exists exactly for this — a plain
 /// script has nothing whose death would prove tree-kill rather than
-/// single-process kill.
+/// single-process kill. The `sh` and the `sleep` ignore SIGHUP, which the
+/// test checks first: otherwise the kernel's hangup after the agent's death
+/// would end them, and a stop that killed only the agent would pass.
 ///
 /// Also covers stop's other headline properties in the same run: the
 /// session stays listed (both through this process's own client AND a
@@ -3058,6 +3061,7 @@ async fn stop_kills_the_whole_process_tree() {
         )
         .await
         .expect("create");
+    let _cleanup = MarkerCleanupGuard::new(session.id.clone());
 
     let (chan, rx_replay, mut rx) = h
         .client
@@ -3073,6 +3077,10 @@ async fn stop_kills_the_whole_process_tree() {
         "test fixture must report two distinct pids"
     );
     let grandchild_pid = wait_for_child(child_pid, 10).await;
+    assert!(
+        ignores_hangup(grandchild_pid),
+        "premise: only the stop may end the agent's descendants, not the terminal's hangup"
+    );
 
     h.client.stop_session(&session.id).await.expect("stop");
 
@@ -3722,9 +3730,12 @@ async fn delete_works_on_a_terminal_less_session() {
 /// Delete's process-tree reaping is the same `kill_process_tree` stop
 /// uses, but exercised on its own path (delete's handler, not stop's) and
 /// down to the same three-level chain — every discovered descendant
-/// (agent, its `sh` child, that child's own `sleep`) must actually be
-/// gone once delete returns, not merely the terminal removed around
-/// them.
+/// (agent, its `sh` child, that child's own `sleep`) must be gone, not
+/// merely the terminal removed around them. The test polls after delete
+/// returns, so it does not show the order R-W1MDY promises. Removing the
+/// terminal hangs its processes up, so the test first checks that the
+/// descendants ignore that; a delete that swept nothing below the agent
+/// would otherwise pass.
 #[farhelm_testtrace::test]
 async fn delete_kills_the_whole_process_tree() {
     let h = harness().await;
@@ -3740,6 +3751,7 @@ async fn delete_kills_the_whole_process_tree() {
         )
         .await
         .expect("create");
+    let _cleanup = MarkerCleanupGuard::new(session.id.clone());
 
     let (_chan, rx_replay, mut rx) = h
         .client
@@ -3751,6 +3763,10 @@ async fn delete_kills_the_whole_process_tree() {
     let self_pid = extract_pid(&seen, "SELF-PID:");
     let child_pid = extract_pid(&seen, "CHILD-PID:");
     let grandchild_pid = wait_for_child(child_pid, 10).await;
+    assert!(
+        ignores_hangup(grandchild_pid),
+        "premise: only the delete may end the agent's descendants, not the terminal's hangup"
+    );
 
     h.client.delete_session(&session.id).await.expect("delete");
 
@@ -5111,6 +5127,9 @@ async fn a_failed_scope_wrapper_classifies_as_error_rather_than_a_plain_exit() {
 /// rcfile keeps the fixture independent of the operator's startup files.
 /// Its own explanation must survive removal of the dead terminal: persisting
 /// the verdict alone would lose the useful part of this startup diagnosis.
+/// The supervisor looks at the session again once the terminal is gone, and
+/// neither what it lists nor what it stored may change to something vaguer
+/// for want of the output it once read.
 #[farhelm_testtrace::test]
 async fn an_unscoped_login_shell_startup_failure_classifies_as_error() {
     use std::os::unix::fs::PermissionsExt;
@@ -5198,6 +5217,16 @@ async fn an_unscoped_login_shell_startup_failure_classifies_as_error() {
         "the quote must be durable, not only a live-terminal diagnostic"
     );
     end_agent_terminal(Some(&h.sup), h.state.path(), &session.id).await;
+    // Nothing looks at sessions by itself in this harness, so without this
+    // pass the checks below would only read the same row again.
+    h.sup.reconcile_for_test().await;
+    let listing = h.client.list_sessions().await.expect("list").sessions;
+    let listed = listing.iter().find(|row| row.id == session.id).unwrap();
+    assert!(
+        matches!(&listed.status, SessionStatus::Error { detail: listed, .. } if listed == detail),
+        "without its terminal the session must still list its startup error, got {:?}",
+        listed.status
+    );
     assert_eq!(
         store.session(&session.id).await.unwrap().unwrap().outcome,
         LastOutcome::Error {

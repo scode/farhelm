@@ -63,6 +63,7 @@ use crate::harness::*;
 use crate::hook_identity::{
     ServeTask, attach_ready, hook_harness, hook_log, report as report_conversation,
 };
+use crate::host_tabs::ignores_hangup;
 use crate::structured_launches::{fake_harness_with_script, observed_argv};
 
 // ---------------------------------------------------------------------
@@ -804,9 +805,11 @@ async fn a_wrapper_gets_the_literal_spelling_at_create_and_the_verified_path_on_
 /// that claim is pinned.
 ///
 /// The whole four-level chain is asserted rather than just the two ends.
-/// The `spawner` fixture forks `sh -c 'sleep 3600'`, which forks the
-/// `sleep` in turn, so under the wrapper the tree is wrapper → agent →
-/// `sh` → `sleep`. Checking only the wrapper and the agent would let a
+/// The `spawner` fixture forks a shell, which forks a `sleep` in turn, so
+/// under the wrapper the tree is wrapper → agent → `sh` → `sleep`. The last
+/// two ignore SIGHUP (checked before the stop), so the kernel's hangup after
+/// the wrapper's death doesn't end them for the sweep. Checking only the
+/// wrapper and the agent would let a
 /// sweep that stopped descending — at a depth limit, or at the first
 /// process it could not classify — pass while leaking the leaves, and the
 /// extra level a wrapper adds is exactly the kind of change that would
@@ -834,6 +837,7 @@ async fn stopping_a_wrapper_session_reaps_the_wrapper_and_the_agent() {
         .create_session(&work.path().to_string_lossy(), &invocation, None, 80, 24)
         .await
         .expect("create a wrapper session running the spawner fixture");
+    let _cleanup = MarkerCleanupGuard::new(session.id.clone());
 
     let (_chan, mut seen, mut rx) = h
         .client
@@ -847,6 +851,10 @@ async fn stopping_a_wrapper_session_reaps_the_wrapper_and_the_agent() {
     // so it has to be discovered — and waited for, since `spawn()`
     // returning says nothing about how far the child has gotten.
     let grandchild_pid = wait_for_child(child_pid, 10).await;
+    assert!(
+        ignores_hangup(grandchild_pid),
+        "premise: only the stop may end the agent's descendants, not the terminal's hangup"
+    );
 
     let (_agent_comm, wrapper_pid) = comm_and_ppid(agent_pid);
     let (wrapper_comm, _) = comm_and_ppid(wrapper_pid);

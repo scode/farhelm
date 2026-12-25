@@ -3107,49 +3107,6 @@
   the session row stays; repeat for a shell tab's record. About 50 lines, tests included.
 - Execution: planned in `plans/queue/tests-supervisor-sessions.md`
 
-## process-tree-tests-pass-on-hangup.md
-
-- Outcome: `fix code`
-- Assessment: Stop and Delete must end everything an agent started, and they do. The two tests named as proof would pass
-  even if Farhelm ended only the agent, because the system ends those particular child processes by itself. Other tests
-  do prove the promise, but someone could remove them while trusting these. Confirmed. Checked on main (`230cbcdb1`) by
-  reading the code, not reproduced. stop_kills_the_whole_process_tree
-  (crates/farhelm/tests/e2e/session_lifecycle.rs:3037) and delete_kills_the_whole_process_tree (:3719) use a fixture
-  whose child does not ignore the hangup (crates/farhelm-fixtures/src/fake_agent.rs:314), then poll for up to 15
-  seconds. The fixture's own comment beside it describes that hangup (:316-320). R-5FYAM, R-6EZDQ, R-B6ZV0 and R-W1MDY
-  cite them. Real proof exists in crates/farhelm/tests/e2e/host_terminals.rs:
-  stop_kills_a_host_agents_tree_and_leaves_the_host_showing_its_screen and delete_guards_roots_and_ends_a_host_agent,
-  both with a grandchild that ignores the hangup. The wrapper test (crates/farhelm/tests/e2e/wrapper_launch.rs:826) has
-  the same weakness. Not verified: Not run against a Stop that ends only the agent. Bucket: `other`. `other` is right:
-  only a test is affected and the shipped code reads correct.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Make the fixture's child ignore the hangup, which strengthens all three tests at once, and
-  correct their docs. The alternative is to cite the two stronger tests in the rules. About 20 lines, tests included.
-- Execution: planned in `plans/queue/tests-end-to-end.md`
-
-## startup-failure-excerpt-check-inert.md
-
-- Outcome: `fix code`
-- Assessment: Your shell fails before the agent starts, and Farhelm keeps an explanation that quotes the shell's last
-  output. It must stay after the terminal is gone, and it does. The test's last step only reads the same saved text
-  twice, so it adds no protection. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  an_unscoped_login_shell_startup_failure_classifies_as_error (crates/farhelm/tests/e2e/session_lifecycle.rs:5105)
-  asserts the stored error, ends the terminal and asserts the same stored value again. end_agent_terminal only waits for
-  the runtime to see the terminal gone (crates/farhelm/tests/e2e/harness.rs:2026), and no background observer runs in
-  these tests, so nothing could rewrite the row in between. The first read does show that the text is saved. The line
-  numbers in the finding moved by about 80. R-J7NRA cites the test for the classification, which it does check. Bucket:
-  `other`. `other` is right: only a test is affected and the shipped code reads correct. Low end.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: After ending the terminal, run the existing observation helper and check the listed status as
-  well as the stored one. About 12 lines, tests included.
-- Execution: planned in `plans/queue/tests-end-to-end.md`
-
 ## omp-permission-test-checks-helper.md
 
 - Outcome: `fix spec+code`
@@ -3260,28 +3217,6 @@
 - Completion criteria: Have the concurrent task also run the supervisor's reconciliation step on each turn, and correct
   the description, which names listing as the observer. About 20 lines, tests included.
 - Execution: planned in `plans/queue/tests-supervisor-sessions.md`
-
-## tab-marker-scrub-untested.md
-
-- Outcome: `fix spec+code`
-- Assessment: Farhelm labels the processes it starts so that Stop can tell an agent from a terminal tab, and it removes
-  the wrong label when a tab opens. If that removal disappeared, no test would fail. No harm to a user was found if it
-  did. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. R-17VA6 cites
-  the_marked_decoy_scrubs_inherited_kind_markers_from_its_child (crates/farhelm/tests/e2e/marker_model.rs:152) and
-  sleeper_command_scrubs_ambient_markers_but_keeps_declared_ones (crates/farhelm-supervisor/src/procs.rs:1864). Both
-  inspect test-only command builders. The agent half has an uncited test (launch.rs:4860, assertion at 4905). The tab
-  half is exec_tab_shell (launch.rs:2375-2386). The test R-KEMQY cites checks only the helper's arguments
-  (launch.rs:4971), and a_tab_started_through_the_forwarder_hands_a_clean_shell_its_folder
-  (crates/farhelm/tests/version_lock_forwarder.rs) runs the real helper from a cleared environment and does not report
-  this label. Bucket: `other`. `other` is right: only a test is affected and the shipped code reads correct. Low end.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix spec+code`. Rules to change: R-17VA6.
-- Completion criteria: In the forwarder test, set the agent label in the child's environment and have the stand-in shell
-  report it as unset. Cite that test and the launch.rs unit test in R-17VA6 instead of the two helper tests. About 15
-  lines, tests included. The rule states the behavior.
-- Execution: planned in `plans/queue/tests-end-to-end.md`
 
 ## vanished-directory-restart-liveness-untested.md
 

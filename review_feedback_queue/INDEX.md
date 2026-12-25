@@ -1758,14 +1758,6 @@ consequences.
   Delete must refuse on an unreadable launch record, but its tests cover only decoding and direct agents, not the
   terminal and tab branch (`session_hosts.rs:437`).
 
-- [`process-tree-tests-pass-on-hangup.md`](process-tree-tests-pass-on-hangup.md) — Test evidence: the Stop, Delete and
-  wrapper process-tree tests (`session_lifecycle.rs:3723`, `:3037`, `wrapper_launch.rs:830`) use children the terminal
-  hangup ends anyway; four rules cite two of them.
-
-- [`startup-failure-excerpt-check-inert.md`](startup-failure-excerpt-check-inert.md) — Test gap: the last step of
-  `an_unscoped_login_shell_startup_failure_classifies_as_error` (`session_lifecycle.rs:5106`) rereads a stored value
-  that nothing in between could change.
-
 - [`omp-permission-test-checks-helper.md`](omp-permission-test-checks-helper.md) — Test evidence:
   `omp_approval_mode_witness_rejects_wrong_shapes` (`structured_launches.rs:2908`), cited by `R-Z7D9B`, never runs
   launch code and expects `yolo` as the default where the product uses `write`.
@@ -1785,9 +1777,6 @@ consequences.
 - [`stop-annotation-race-test-inert.md`](stop-annotation-race-test-inert.md) — Test: `boot_id_durable_outcome.rs:594`
   races Stop against listings, which no longer record exits; other tests cover the behavior, but `R-V9P78` cites this
   one.
-
-- [`tab-marker-scrub-untested.md`](tab-marker-scrub-untested.md) — Test evidence: `R-17VA6` cites `marker_model.rs:152`
-  and a `procs.rs` test that never call shipped launch code; no test was found that a tab drops `FARHELM_AGENT_ID`.
 
 - [`vanished-directory-restart-liveness-untested.md`](vanished-directory-restart-liveness-untested.md) — Test gap: both
   tests of a Restart refused because the folder vanished or was repointed (`restart_with_resume.rs:1083`,

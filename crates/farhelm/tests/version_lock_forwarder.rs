@@ -468,13 +468,16 @@ fn a_program_started_through_the_forwarder_holds_its_version_while_it_runs() {
 /// A terminal tab started through the forwarder (as the supervisor starts
 /// one in the app's version layout) reaches its shell in the tab's folder,
 /// and the shell inherits neither the claim's descriptor nor its variable,
-/// so nothing holds the version once the shell runs.
+/// so nothing holds the version once the shell runs. Nor does it inherit the
+/// variable that marks an agent's processes.
 ///
 /// Why: tabs start the tab helper through the forwarder so their version is
 /// claimed from before the helper runs (a tab's terminal host can start its
 /// child after its supervisor has stopped); the helper must then hand over a clean
 /// shell, because a tab shell that kept the lock would hold its version for
 /// as long as the tab stays open and stop installs from ever pruning it.
+/// The agent marker must go too (R-17VA6). Only the tab helper removes it
+/// here: the forwarder passes the environment on.
 /// The stand-in shell reports what it was given and waits on its input, so
 /// the observation is taken while it runs.
 #[farhelm_testtrace::test]
@@ -489,7 +492,8 @@ fn a_tab_started_through_the_forwarder_hands_a_clean_shell_its_folder() {
         "#!/bin/sh\n\
          fd8=closed\n\
          if (: <&8) 2>/dev/null; then fd8=open; fi\n\
-         printf '%s|%s|%s\\n' \"$(pwd -P)\" \"${FARHELM_VERSION_LOCK_FD:-unset}\" \"$fd8\"\n\
+         printf '%s|%s|%s|%s\\n' \"$(pwd -P)\" \"${FARHELM_VERSION_LOCK_FD:-unset}\" \"$fd8\" \\\n\
+         \"${FARHELM_AGENT_ID:-unset}\"\n\
          read -r _ || :\n",
     )
     .expect("fixture: the stand-in shell");
@@ -503,6 +507,7 @@ fn a_tab_started_through_the_forwarder_hands_a_clean_shell_its_folder() {
             .arg(&shell)
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
+            .env("FARHELM_AGENT_ID", "an-outer-agent")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -516,8 +521,9 @@ fn a_tab_started_through_the_forwarder_hands_a_clean_shell_its_folder() {
     let expected_folder = folder.canonicalize().expect("canonical folder");
     assert_eq!(
         report.trim_end(),
-        format!("{}|unset|closed", expected_folder.display()),
-        "the shell runs in the tab's folder with no claim descriptor or variable"
+        format!("{}|unset|closed|unset", expected_folder.display()),
+        "the shell runs in the tab's folder with no claim descriptor or variable and no agent \
+         marker"
     );
     assert!(
         !version_is_held(&program),

@@ -46,6 +46,11 @@ pub enum Script {
     MouseModes,
     /// Spawns a child process and prints both pids, for process-tree-kill
     /// tests.
+    ///
+    /// The child and the `sleep` it runs ignore SIGHUP. The kernel hangs up
+    /// the terminal's foreground process group when the terminal's own process
+    /// dies, and that would end them whether or not Farhelm did anything about
+    /// them. Both still end on SIGTERM.
     Spawner,
     /// Accepts `spawn <cwd>` on stdin and runs this binary's `spawn`
     /// command as the current session, reporting the child id. The
@@ -58,10 +63,8 @@ pub enum Script {
     /// idle until driven, which keeps the fixture deterministic instead of
     /// recursively creating descendants on launch.
     Spawn,
-    /// Like `Spawner`, but the child ignores SIGTERM (and the SIGHUP the
-    /// kernel sends the terminal's foreground process group once the
-    /// terminal's own process dies, which would otherwise end it moments
-    /// after the sweep's SIGTERM anyway) — the acceptance subject for the SIGKILL half of
+    /// Like `Spawner`, but the child ignores SIGTERM as well as SIGHUP
+    /// — the acceptance subject for the SIGKILL half of
     /// `kill_process_tree`'s sequence, and the fixture that holds a stop
     /// inside its grace for the whole bound. Its child writes
     /// `stubborn-ready` in the session's working directory once the trap
@@ -310,8 +313,9 @@ pub fn run(
         Script::FloodMemoryProducer => flood_memory_producer(),
         Script::MouseModes => mouse_modes(),
         // The trailing command prevents shells such as bash from replacing
-        // themselves with sleep; tests require an intermediate shell.
-        Script::Spawner => spawn_and_echo("sleep 3600; exit $?", "spawner"),
+        // themselves with sleep; tests require an intermediate shell. `sleep`
+        // inherits the ignored hangup.
+        Script::Spawner => spawn_and_echo("trap '' HUP; sleep 3600; exit $?", "spawner"),
         Script::Spawn => spawn_session(),
         Script::SpawnerStubborn => spawn_and_echo(
             // HUP as well as TERM: the terminal's own process dies to the
