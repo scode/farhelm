@@ -322,6 +322,7 @@ pub(crate) fn status(
         | Work::AdoptHost
         | Work::TakeOverHost { .. }
         | Work::RemoveHost
+        | Work::ForgetHost
         | Work::Save
         | Work::Rename
         | Work::Delete(_)

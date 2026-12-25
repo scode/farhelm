@@ -242,6 +242,12 @@ pub enum Work {
     /// It changes the host registry: the import replaces every remote SSH host, so while it is out the launcher
     /// refuses a launch, and it in turn is refused while a launch is out (R-0762X). It creates no session.
     ImportConfig,
+    /// The confirmed **Forget this host** (`POST /api/hosts/{id}/forget`), under the host's key: the helm drops a
+    /// container host whose machine cannot be cleaned up, with every container and recipe image recorded there
+    /// (`hosts::forget`). Not supersedable: the answer covers one list. It changes the host registry as a removal does.
+    /// It is unordered, unlike [`Work::RemoveHost`], because the helm first asks the machine once more, which can take
+    /// seconds, and commands for other hosts must not wait for that (R-AHFM9).
+    ForgetHost,
 }
 
 /// The two halves of R-0762X, "Launches and host-registry changes exclude each other". Each side refuses
@@ -300,6 +306,7 @@ impl Work {
             Work::StopAndSuspend => Lane::Unordered,
             Work::EnvironmentDelete => Lane::Unordered,
             Work::ImportConfig => Lane::Ordered,
+            Work::ForgetHost => Lane::Unordered,
         }
     }
 
@@ -344,6 +351,7 @@ impl Work {
             Work::StopAndSuspend => false,
             Work::EnvironmentDelete => false,
             Work::ImportConfig => false,
+            Work::ForgetHost => false,
         }
     }
 
@@ -388,6 +396,7 @@ impl Work {
             Work::StopAndSuspend => false,
             Work::EnvironmentDelete => false,
             Work::ImportConfig => true,
+            Work::ForgetHost => true,
         }
     }
 }
@@ -1036,7 +1045,9 @@ impl Operations {
         self.in_flight.get(key).map(|running| running.work)
     }
 
-    /// A Remove on the host's key can pass its detached SSH sign-in hold. A command on the wire still owns the key.
+    /// A Remove on the host's key can pass its detached SSH sign-in hold, and so can the Forget that follows a refused
+    /// one: a host that never answers may be the very one whose sign-in is waiting. A command on the wire still owns
+    /// the key.
     pub(crate) fn can_remove_during_setup_sign_in(&self, key: &OpKey) -> bool {
         matches!(key.0, Key::Host(_))
             && self
@@ -1077,16 +1088,17 @@ impl Operations {
         cx: &mut Context<Operations>,
         on_settled: impl FnOnce(&Settled, &mut App) + 'static,
     ) -> Result<(), NotStarted> {
-        let setup_sign_in =
-            if command.work == Work::RemoveHost && self.can_remove_during_setup_sign_in(key) {
-                self.failures.remove(key);
-                self.in_flight
-                    .get(key)
-                    .and_then(|entry| entry.setup_sign_in)
-            } else {
-                self.admit(key)?;
-                None
-            };
+        let setup_sign_in = if matches!(command.work, Work::RemoveHost | Work::ForgetHost)
+            && self.can_remove_during_setup_sign_in(key)
+        {
+            self.failures.remove(key);
+            self.in_flight
+                .get(key)
+                .and_then(|entry| entry.setup_sign_in)
+        } else {
+            self.admit(key)?;
+            None
+        };
         let mark = Mark::take(cx);
         let Command {
             work,

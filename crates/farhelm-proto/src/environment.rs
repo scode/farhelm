@@ -541,6 +541,78 @@ pub struct ContainerLeftoverView {
     pub host: Option<i64>,
 }
 
+/// The reply of `POST /api/hosts/{id}/forget-check`: whether a container host
+/// that Remove refused can be forgotten with everything recorded there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForgetHostCheck {
+    /// Absent when the machine can still be cleaned up, or when nothing needs
+    /// the host any more. Remove is the way on in both cases.
+    pub offer: Option<ForgetHostOffer>,
+}
+
+/// What a check found at a container host, and what forgetting it would drop.
+/// The user's answer covers this and nothing else, so the app sends it back
+/// ([`ForgetHostOffer::request`]) for the helm to compare.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForgetHostOffer {
+    /// The host's entry as it was checked. Opaque to the app.
+    pub entry: String,
+    /// The SSH destination that was checked.
+    pub destination: String,
+    pub finding: GoneHostFinding,
+    pub containers: Vec<ForgottenContainer>,
+    /// Names of the recipes with images or helpers there.
+    pub recipes: Vec<String>,
+}
+
+impl ForgetHostOffer {
+    /// The confirmation of exactly this offer.
+    pub fn request(&self) -> ForgetHostRequest {
+        ForgetHostRequest {
+            entry: self.entry.clone(),
+            containers: self
+                .containers
+                .iter()
+                .map(|container| container.name.clone())
+                .collect(),
+            recipes: self.recipes.clone(),
+        }
+    }
+}
+
+/// A container that would be forgotten. The exact resource name finds it on
+/// the machine later, and `label` is what the hosts list calls it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForgottenContainer {
+    pub name: String,
+    pub label: String,
+}
+
+/// Why a container host cannot be cleaned up right now. None of these proves
+/// that the machine is gone, so the question must not claim it. Reasons are
+/// host text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum GoneHostFinding {
+    /// Nothing answered. The machine may only be switched off.
+    NoAnswer { reason: String },
+    /// Something answered and refused the sign-in, or its host key was not
+    /// accepted. The check never asks for a password, so a host that needs one
+    /// ends here too.
+    SignInRefused { reason: String },
+    /// Something answered without proving the recorded machine and account.
+    Unconfirmed,
+}
+
+/// The body of `POST /api/hosts/{id}/forget`: what the question showed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForgetHostRequest {
+    pub entry: String,
+    pub containers: Vec<String>,
+    pub recipes: Vec<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

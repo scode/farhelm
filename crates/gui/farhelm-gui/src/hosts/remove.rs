@@ -25,6 +25,9 @@
 //!   Remove pressed again retries. The question shows it, so it is dropped from the store's record under the host's
 //!   key, and the row neither shows it again nor opens for it. A removal without asking has no question, so its refusal
 //!   is the store's record, which the Hosts panel shows under the host's row, opening it.
+//! - **A container host in use.** The helm refuses to remove a host that containers or recipe images need, and marks
+//!   that refusal. It shows like any other, and [`super::forget`] then asks the helm whether the host can be forgotten
+//!   with them, which can open **Forget this host** over this question (R-S6JK2).
 //! - **Not started.** A Remove refused before anything is sent says why, naming the host: the host's key already has
 //!   work in flight (the store's refusal, "Not started:" and the store's shared reason), or a session launch is in
 //!   flight ([`super::launch_in_flight`], shared with Add host, setup and Re-run). An answer on the question says it
@@ -65,19 +68,20 @@
 //! how it ends.
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::ProviderKind;
-use farhelm_proto::ui_channel::{HostView, PREFERENCES_KEY, Preferences};
+use farhelm_proto::ui_channel::{HelmMarker, HostView, PREFERENCES_KEY, Preferences};
 use gpui::{
     App, AppContext as _, Context, EntityId, Global, IntoElement, ParentElement as _, Render,
     SharedString, Styled as _, Subscription, Window, div, px,
 };
 
+use super::forget::{self, Origin};
 use super::identity::{display_name, host_mark, phase};
 use super::listed;
 use super::offers;
@@ -166,7 +170,7 @@ pub(super) fn start_shown(
         // TODO: with the preference on, the old app showed a refusal of this removal in the short host refusal dialog
         // ("Remove host · <name>", Close), opened through `mark`; it shows under the row until this opens that dialog
         // (`super::refusal`, which Update's refusals brought).
-        submit(&removal, None, cx);
+        submit(&removal, None, Origin::new(*mark, window), cx);
     } else if offered.remove == Some(false) {
         not_started(&removal, Refusal::Busy, None, cx);
     }
@@ -294,13 +298,14 @@ fn ask_shown(view: &HostView, mark: &Mark, window: &mut Window, cx: &mut App) ->
                 HoverHelp::tooltip("Remove it, and remove hosts without asking from now on"),
                 Tier::DangerOutline,
             ),
-            |removal, attempt, _, cx| {
+            |removal, attempt, window, cx| {
                 // The preference follows the removal it answers once that is sent: a removal refused before it was
                 // sent changes nothing, and one the helm then refuses leaves the preference on (the module docs). A
                 // retry after that refusal saves nothing once the helm lists the preference on, since a second save
                 // would only repeat the first. Before then it still sends one, which the store may refuse as busy
                 // while the first is out.
-                if submit(&removal, Some(attempt), cx) && asks_first(cx) {
+                let origin = Origin::new(Mark::take(cx), window);
+                if submit(&removal, Some(attempt), origin, cx) && asks_first(cx) {
                     stop_asking(cx);
                 }
             },
@@ -322,8 +327,9 @@ fn ask_shown(view: &HostView, mark: &Mark, window: &mut Window, cx: &mut App) ->
         question,
         Some(subject),
         mark,
-        |removal, attempt, _, cx| {
-            submit(&removal, Some(attempt), cx);
+        |removal, attempt, window, cx| {
+            let origin = Origin::new(Mark::take(cx), window);
+            submit(&removal, Some(attempt), origin, cx);
         },
         window,
         cx,
@@ -363,7 +369,10 @@ fn remove_command(host: i64) -> Result<Command, PathError> {
 /// the question then shows, and the helm's answer otherwise succeeds it. Without one, a removal not started says why on
 /// the panel's line, and the store's record of a refusal under the host's key is the report, where the Hosts panel
 /// shows it.
-fn submit(removal: &Removal, attempt: Option<Attempt>, cx: &mut App) -> bool {
+///
+/// `origin` is the press that sent the removal. A refusal for the host's containers or recipe images makes the app ask
+/// whether the host can be forgotten with them, and that question opens there ([`super::forget`]).
+fn submit(removal: &Removal, attempt: Option<Attempt>, origin: Origin, cx: &mut App) -> bool {
     if super::launch_in_flight(cx) {
         not_started(removal, Refusal::LaunchInFlight, attempt, cx);
         return false;
@@ -391,8 +400,14 @@ fn submit(removal: &Removal, attempt: Option<Attempt>, cx: &mut App) -> bool {
     let attempt = Rc::new(Cell::new(attempt));
     let settling = Rc::clone(&attempt);
     let refused_key = key.clone();
+    let host = removal.host;
     let started = operations.update(cx, |operations, cx| {
         operations.start(&key, command, cx, move |settled, cx| {
+            if let Outcome::Refused(refusal) = &settled.outcome
+                && refusal.has(HelmMarker::CheckForgetHost)
+            {
+                forget::check_after_refusal(host, origin, cx);
+            }
             let Some(attempt) = settling.take() else {
                 return;
             };

@@ -4,7 +4,7 @@
 use super::*;
 use crate::environment::podman_probe::{
     CONTAINER_PLACE_UNVERIFIED, PlaceCommands, TEST_PLACE_IDENTITY, parse_place_identity,
-    simulate_verified_place,
+    simulate_verified_place, ssh_place_unverified,
 };
 use std::sync::Mutex;
 
@@ -592,7 +592,7 @@ async fn lost_session_create_records_login_and_refuses_an_automatic_second_run()
         .await
         .err()
         .expect("an explicit retry must not send the create to the new endpoint");
-    assert_eq!(error.to_string(), CONTAINER_PLACE_UNVERIFIED);
+    assert_eq!(error.to_string(), ssh_place_unverified());
     assert_eq!(commands.endpoint_identity(), MOVED_ENDPOINT);
     let pending = commands.session_row(host).await.podman.unwrap();
     assert_eq!(pending.place_identity, Some(original_endpoint()));
@@ -787,7 +787,7 @@ async fn moved_container_place_keeps_the_session_and_offers_delete_retry() {
     let error = crate::sessions::finish_seal_locked(&harness.state, host, provisioning)
         .await
         .unwrap_err();
-    assert_eq!(error.to_string(), CONTAINER_PLACE_UNVERIFIED);
+    assert_eq!(error.to_string(), ssh_place_unverified());
     assert!(matches!(
         harness.manager.state(host),
         Some(crate::manager::HostState::Deleting { failure: Some(reason) })
@@ -1744,8 +1744,7 @@ async fn recipe_artifacts_keep_their_place_reachable_until_cleanup() {
             .await
             .unwrap_err()
             .to_string(),
-        "This host still has recipe images or build containers for dev. Clean them up on this host \
-         first."
+        "This host still has recipe images or build containers for dev. Clean them up first."
     );
     let refusal = provider
         .0
@@ -2296,7 +2295,7 @@ async fn moved_place_refuses_build_and_preserves_recipe_artifacts() {
         )
         .await
         .unwrap_err();
-    assert_eq!(error.to_string(), CONTAINER_PLACE_UNVERIFIED);
+    assert_eq!(error.to_string(), ssh_place_unverified());
     assert!(
         provider
             .state("dev", place)
@@ -2319,7 +2318,7 @@ async fn moved_place_refuses_build_and_preserves_recipe_artifacts() {
             .await
             .unwrap_err()
             .to_string(),
-        CONTAINER_PLACE_UNVERIFIED
+        ssh_place_unverified()
     );
     assert_eq!(
         provider
@@ -2327,7 +2326,7 @@ async fn moved_place_refuses_build_and_preserves_recipe_artifacts() {
             .await
             .unwrap_err()
             .to_string(),
-        CONTAINER_PLACE_UNVERIFIED
+        ssh_place_unverified()
     );
     let saved = provider.state("dev", place).await.unwrap();
     assert_eq!(saved.builder_container_id.as_deref(), Some(ID));
@@ -2389,7 +2388,7 @@ async fn leftover_cleanup_is_bound_to_the_claim_stored_before_the_route_moved() 
         };
         assert_eq!(
             refusal.map(|error| error.to_string()).as_deref(),
-            Some(CONTAINER_PLACE_UNVERIFIED),
+            Some(ssh_place_unverified().as_str()),
             "{operation}"
         );
         assert!(
@@ -2423,7 +2422,7 @@ async fn cold_recipe_cleanup_uses_the_place_claim_it_establishes() {
     }
 
     let error = provider.retire_images("dev", place).await.unwrap_err();
-    assert_eq!(error.to_string(), CONTAINER_PLACE_UNVERIFIED);
+    assert_eq!(error.to_string(), ssh_place_unverified());
     assert_eq!(
         store.podman_place_identity(place).await.unwrap(),
         Some(original_endpoint())

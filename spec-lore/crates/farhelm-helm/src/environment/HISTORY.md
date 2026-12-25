@@ -11,6 +11,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-24 (R-JXX48): an automatic start refused because the container's host was busy no longer uses up the one
   attempt. Before, the container then stayed stopped until the user pressed Resume. The maintainer's decision is in the
   root history (R-3B3G0); source: triage outcome `container-auto-start-spent-on-busy-host.md`.
+- 2026-12-24 (R-6MRBP, R-HMJBJ, R-5TAAM, R-A7P8K): forgetting a gone container host was added as the one way to drop a
+  container's row without proof that the container is gone. It was kept out of host removal's own path, which still
+  demands that proof, rather than passing it a made-up one. The maintainer approved the wording of the first three;
+  source: the `containers-leave-nothing-behind` plan.
 - 2026-12-24 (R-Q0BDK): the maintainer decided that a proxy password with a special character is hidden too ("Hide
   everything before the @"). Until then the login was looked for only in the URL's host part, so a password containing
   `/`, `?` or `#` was shown. This adds to the 2026-12-19 confirmation and keeps its accepted gap for transformed

@@ -1711,39 +1711,6 @@
   show the link clearly. About 180 lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/ssh-sign-in-completes.md`
 
-## gone-container-host-cannot-be-removed.md
-
-- Outcome: `fix spec+code`
-- Assessment: You run a container session on a remote machine, and later that machine dies, is returned or is
-  reinstalled. Remove host is refused and tells you to clean up the recipes there first, but deleting the recipe or the
-  session is refused too, because Farhelm can't reach the machine. The dead host, its sessions and the recipe stay in
-  your lists for good, and importing a configuration is refused as well. Confirmed. Checked on main (`230cbcdb1`) by
-  reading the code, not reproduced. Any environment row or recipe record at the place refuses removal and retargeting
-  (crates/farhelm-helm/src/store/podman.rs:332, 350-389). A recipe's record of a place is dropped only after that
-  place's remote cleanup succeeded (environment/podman/build.rs:1053-1085); needs_cleanup is true for any recorded image
-  (environment/recipes.rs:94). Deleting a container session needs an answer from the host unless no create was ever sent
-  (environment/podman.rs:1716-1759). Commands are bound to the recorded machine and account, so a reinstalled machine at
-  the same address is refused with 'Restore the original destination, then try again' (environment/podman_probe.rs:66).
-  Import is blocked by the same records (store/config_bundle.rs:3159-3209). I found no forced route. R-5P8XB says a gone
-  host's sessions are disposed of by removing the host, which can't happen here. Not verified: Not run. Whether every
-  container launch leaves a recipe image recorded was taken from the finding; the container's own row blocks removal
-  regardless. Bucket: `high`. high is right: a permanent dead end after an ordinary event, with nothing the user owns
-  lost.
-- Decision: One question settled 26 findings: "Should adding, updating, removing and resuming a host work from the
-  host's real state, and never leave you stuck?" The maintainer chose "Fix all, and let a container host's address
-  change" on 2026-12-24: Includes a clearly worded “Forget this host” for a machine that is gone, which also drops
-  Farhelm's record of the containers and images there. If the machine only got a new address, you can enter it, and
-  Farhelm accepts it once it has confirmed the same machine and account. Nobody has worked out the size of that last
-  part. For this finding that means `fix spec+code`. Rules to change: R-S6JK2, R-KWVGX, R-HMJBJ.
-- Completion criteria: Add an explicit, strongly worded 'Forget this host' choice that appears when the host can't be
-  reached or is a different machine, names the containers and images Farhelm stops tracking, and drops the environment
-  rows, recipe records and place claim in one transaction. Also let the user change a container host's address while
-  containers, leftovers or recipe images refer to it: Farhelm accepts the new address once it has confirmed the same
-  machine and account, and otherwise says why it refuses. That reverses the refusal in R-S6JK2. The address change is
-  not in the estimate, because nobody has worked out its size. About 350 lines, tests included. The rule states the
-  behavior.
-- Execution: planned in `plans/queue/containers-leave-nothing-behind.md`
-
 ## mac-sessions-lack-utf-locale.md
 
 - Outcome: `fix spec+code`

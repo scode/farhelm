@@ -174,6 +174,7 @@ pub fn live(progress: Option<&ProvisioningView>, in_flight: Option<Work>) -> Opt
         | Work::TakeOverHost { .. }
         | Work::Probe
         | Work::RemoveHost
+        | Work::ForgetHost
         | Work::Save
         | Work::Rename
         | Work::Delete(_)

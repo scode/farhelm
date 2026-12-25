@@ -2505,13 +2505,26 @@ impl ProvisioningService {
     /// Refuse to uninstall from a host that containers or recipe images still
     /// refer to, in the words Remove uses for the same reason. A failed read is
     /// an error of its own, never taken for "nothing there".
-    async fn refuse_uninstall_of_referenced_place(&self, host: HostId) -> anyhow::Result<()> {
-        match self.store.referenced_place_reason(host).await? {
-            Some(reason) => Err(anyhow::Error::new(ProvisioningRequestError::Refused(
-                reason,
-            ))),
-            None => Ok(()),
-        }
+    ///
+    /// Cleaning up needs the host to answer. When it is not `connected` the
+    /// machine may be gone for good, so the refusal also offers Remove, which
+    /// can lead to **Forget this host** (R-RZVT2).
+    async fn refuse_uninstall_of_referenced_place(
+        &self,
+        host: HostId,
+        connected: bool,
+    ) -> anyhow::Result<()> {
+        let Some(reason) = self.store.referenced_place_reason(host).await? else {
+            return Ok(());
+        };
+        Err(anyhow::Error::new(if connected {
+            ProvisioningRequestError::Refused(reason)
+        } else {
+            ProvisioningRequestError::RemoveInstead(format!(
+                "{reason}{}",
+                crate::environment::podman_probe::GONE_HOST_REMEDY
+            ))
+        }))
     }
 
     /// Decide whether Farhelm may be removed from `row`'s host right now,
@@ -2542,8 +2555,8 @@ impl ProvisioningService {
     /// A host that containers or recipe images refer to is refused before
     /// anything else is asked of it (R-S6JK2): it could not be forgotten at the
     /// end, which would leave it listed with Farhelm already gone. A host in
-    /// one of the broken states above gets that state's refusal instead, since
-    /// that one offers Remove (R-RZVT2).
+    /// one of the broken states above gets that state's refusal instead, which
+    /// says what is wrong with it (R-RZVT2).
     async fn uninstall_plan(
         &self,
         host: HostId,
@@ -2561,7 +2574,8 @@ impl ProvisioningService {
         let mut target = self.probe_target_for_row(row).await?;
         let (dialed, state_dir) = match &client {
             Some(client) => {
-                self.refuse_uninstall_of_referenced_place(host).await?;
+                self.refuse_uninstall_of_referenced_place(host, true)
+                    .await?;
                 self.pin_uninstall_target(&mut target.transport, expected)
                     .await?;
                 require_no_running_sessions(client, &target.transport).await?;
@@ -2649,7 +2663,8 @@ impl ProvisioningService {
                         )));
                     }
                 }
-                self.refuse_uninstall_of_referenced_place(host).await?;
+                self.refuse_uninstall_of_referenced_place(host, false)
+                    .await?;
                 self.pin_uninstall_target(&mut target.transport, expected)
                     .await?;
                 self.sign_in_for_uninstall(&target.transport, row, expected.is_some())
@@ -3697,7 +3712,11 @@ impl ProvisioningService {
                 // Asked once more, last: the replan can wait minutes for the
                 // user to sign in, and a launch that puts a container on this
                 // host meanwhile takes no lock here (R-S6JK2).
-                self.refuse_uninstall_of_referenced_place(host)
+                let connected = self
+                    .manager
+                    .status(host)
+                    .is_some_and(|status| status.client.is_some());
+                self.refuse_uninstall_of_referenced_place(host, connected)
                     .await
                     .map_err(|error| BackendFailure::new(format!("{error:#}"), ""))?;
                 // The confirmed commands must use the peer just verified by this replan.

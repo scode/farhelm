@@ -1181,7 +1181,7 @@ async fn leaves_a_referenced_place(
 /// they have to leave time for the refusal to arrive inside the host reply bound
 /// (`crate::sessions::HOST_REPLY_BOUND`). The user's time to answer an SSH
 /// question is not in it.
-const ADDRESS_CHECK: std::time::Duration = std::time::Duration::from_secs(10);
+pub(crate) const ADDRESS_CHECK: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The reply for a confirmed address whose save is still running at the host
 /// reply bound. The check cannot be what is late, since [`ADDRESS_CHECK`] ends
@@ -1228,10 +1228,10 @@ async fn move_referenced_place(
 /// Farhelm finds a Tailscale host only by the name Tailscale assigned (R-8NGCK).
 /// After a rename in Tailscale the saved name finds nothing, or finds another
 /// machine. Nothing can confirm a new address here, and deleting the containers
-/// needs the host to be reachable (R-S6JK2), so only a rename back gets the user
-/// out. Farhelm can't tell why the user is changing the address, so the sentence
-/// is conditional, and it doesn't promise that the user may rename machines
-/// there.
+/// needs the host to be reachable, so apart from forgetting the host (R-S6JK2)
+/// only a rename back gets the user out. Farhelm can't tell why the user is
+/// changing the address, so the sentence is conditional, and it doesn't promise
+/// that the user may rename machines there.
 ///
 /// A host saved by IP address has no name to give back and gets the plain
 /// refusal. Where the control server assigns no names, Farhelm goes by the name
@@ -1307,7 +1307,7 @@ async fn confirm_new_address(
         .identify(
             &route,
             crate::ssh::SharedConnection::Provisioning,
-            &identity,
+            Some(&identity),
             deadline,
         )
         .await
@@ -1318,7 +1318,9 @@ async fn confirm_new_address(
              new address reaches the same machine and account."
                 .into(),
         )),
-        PlaceAnswer::NoAnswer(reason) => Err(unreachable(reason)),
+        PlaceAnswer::NoAnswer(reason)
+        | PlaceAnswer::SignInRefused(reason)
+        | PlaceAnswer::SessionRefused(reason) => Err(unreachable(reason)),
     }
 }
 
@@ -1820,6 +1822,11 @@ pub(crate) async fn registry_row(state: &AppState, host: HostId) -> anyhow::Resu
 /// a long time. Otherwise removal takes the provisioning lock and then the
 /// cache-write lock, deletes the row, and purges that host's retained
 /// progress, confirmation ids, and detached-task handle together.
+///
+/// A container host that containers or recipe images still need is refused from
+/// the registry alone, without asking the host anything ([`removal_refusal`]).
+/// Whether it can be forgotten instead is a request of its own
+/// ([`crate::environment::forget_host::check`]), because that asks the machine.
 pub(crate) async fn remove_host(
     State(state): State<Arc<AppState>>,
     AxPath(host): AxPath<HostId>,
@@ -1828,7 +1835,7 @@ pub(crate) async fn remove_host(
         async move {
             match remove_host_for(&state, host).await {
                 Ok(()) => axum::Json(serde_json::json!({})).into_response(),
-                Err(e) => http_error(e),
+                Err(e) => removal_refusal(e),
             }
         },
         format!(
@@ -1944,6 +1951,35 @@ pub(crate) async fn finish_sealed_environment(
     .await
 }
 
+/// The reply to a refused Remove, as every other failure is replied to, except
+/// that a container host still in use gets the way on to **Forget this host**
+/// (R-S6JK2): the marker makes the app ask whether that applies, and the text
+/// says so, because the refusal cannot be reworded once the answer is in.
+///
+/// Only the user's own Remove comes through here. An agent's removal
+/// ([`remove_host_checked`]) shows the plain reason.
+fn removal_refusal(error: anyhow::Error) -> axum::response::Response {
+    let referenced = matches!(
+        error.downcast_ref::<HostStoreError>(),
+        Some(HostStoreError::PlaceStillNeeded(_))
+    );
+    if !referenced {
+        return http_error(error);
+    }
+    let mut response = http_error(anyhow::Error::new(HostStoreError::PlaceStillNeeded(
+        format!(
+            "{error:#} If that machine is gone, Farhelm may be able to forget this host with \
+             everything recorded there. It is checking now. If it does not ask you about that, \
+             choose Remove again."
+        ),
+    )));
+    let (name, value) = farhelm_proto::ui_channel::HelmMarker::CheckForgetHost.header();
+    response
+        .headers_mut()
+        .insert(name, axum::http::HeaderValue::from_static(value));
+    response
+}
+
 /// The host's provisioning lock, taken without waiting, or removal's
 /// "busy" refusal while a setup, update or uninstall holds it; see
 /// [`remove_host`] for why removal never waits.
@@ -1953,7 +1989,7 @@ pub(crate) async fn finish_sealed_environment(
 /// answer, a retry after a timed-out removal of a machine-deleting host meets
 /// this refusal while the first removal is still deleting the machine, so the
 /// words name that case alongside the others.
-fn provision_lock_or_busy(
+pub(crate) fn provision_lock_or_busy(
     state: &AppState,
     host: HostId,
 ) -> anyhow::Result<crate::manager::ProvisionLockGuard> {

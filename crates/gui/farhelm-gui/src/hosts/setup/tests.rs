@@ -753,15 +753,13 @@ fn choose_rerun(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> u64 {
     one_probe(helm).0
 }
 
-/// A detached question must leave Remove available while the host is asking. A Ready that arrives during a refused
-/// Remove still belongs to the same host and must replay once the Delete reply frees the command slot.
-#[gpui::test]
-fn remove_starts_during_host_setup_sign_in_and_defers_ready_replay(cx: &mut TestAppContext) {
+/// Re-run `build-box`'s failed setup and leave its check waiting for the SSH question it asked, with the question's
+/// popover closed so that the host's menu can be reached. The caller has to have attached [`crate::sign_in::SignIn`].
+/// Returns the question's id; [`answer_registered_question`] ends the wait.
+fn wait_on_registered_question(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> String {
     use farhelm_proto::ui_channel::{SshConnectionPurpose, SshQuestion};
 
-    let (mut helm, cx) = panel_with_a_failed_setup(cx, false);
-    let _sign_in = cx.update(crate::sign_in::SignIn::attach);
-    let probe = choose_rerun(&mut helm, cx);
+    let probe = choose_rerun(helm, cx);
     helm.reply(probe, 202, Some(json!({"attempt": "registered-check"})));
     settle(cx);
     let key = OpKey::host("2");
@@ -805,21 +803,17 @@ fn remove_starts_during_host_setup_sign_in_and_defers_ready_replay(cx: &mut Test
         "closing the popover leaves the check pending"
     );
     assert_eq!(work(&key, cx), Some(Work::Probe));
-    click(cx, "host-menu-toggle-2");
-    click(cx, "host-menu-remove");
-    assert_eq!(
-        label(cx, "prompt").as_deref(),
-        Some("Remove host · build-box")
-    );
-    click(cx, "prompt-confirm");
-    let (removal, _) = one_command(&mut helm, Method::Delete, "/api/hosts/2");
-    assert_eq!(work(&key, cx), Some(Work::RemoveHost));
+    question.id
+}
 
+/// The user answered the question from [`wait_on_registered_question`]: the helm takes it away and reports the check
+/// ready.
+fn answer_registered_question(helm: &mut FakeHelm, question: String, cx: &mut VisualTestContext) {
     helm.push(CollectionChanges {
         collection: Collection::SshQuestions,
         meta: meta(&[]),
         upsert: Vec::new(),
-        remove: vec![question.id],
+        remove: vec![question],
     });
     helm.push(CollectionChanges {
         collection: Collection::SshSignInCompletions,
@@ -831,6 +825,27 @@ fn remove_starts_during_host_setup_sign_in_and_defers_ready_replay(cx: &mut Test
         remove: Vec::new(),
     });
     settle(cx);
+}
+
+/// A detached question must leave Remove available while the host is asking. A Ready that arrives during a refused
+/// Remove still belongs to the same host and must replay once the Delete reply frees the command slot.
+#[gpui::test]
+fn remove_starts_during_host_setup_sign_in_and_defers_ready_replay(cx: &mut TestAppContext) {
+    let (mut helm, cx) = panel_with_a_failed_setup(cx, false);
+    let _sign_in = cx.update(crate::sign_in::SignIn::attach);
+    let question = wait_on_registered_question(&mut helm, cx);
+    let key = OpKey::host("2");
+    click(cx, "host-menu-toggle-2");
+    click(cx, "host-menu-remove");
+    assert_eq!(
+        label(cx, "prompt").as_deref(),
+        Some("Remove host · build-box")
+    );
+    click(cx, "prompt-confirm");
+    let (removal, _) = one_command(&mut helm, Method::Delete, "/api/hosts/2");
+    assert_eq!(work(&key, cx), Some(Work::RemoveHost));
+
+    answer_registered_question(&mut helm, question, cx);
     assert!(
         helm.commands().is_empty(),
         "a Ready waits for the removal reply"
@@ -865,6 +880,67 @@ fn remove_starts_during_host_setup_sign_in_and_defers_ready_replay(cx: &mut Test
     );
     settle(cx);
     assert_eq!(work(&key, cx), None);
+}
+
+/// The host to forget is one that does not answer, so it may well be the one whose sign-in is still waiting (R-7G71N).
+/// If only Remove could pass that wait, **Forget this host** would be offered and then refused as busy on exactly the
+/// host it is for.
+///
+/// Specified: with a setup check waiting for its SSH answer, a Remove refused with the offer leaves the check waiting;
+/// the confirmed Forget is then sent under the host's key. A Ready that arrives while it is out sends nothing, and after
+/// a refused Forget the check goes out again for the same host.
+#[gpui::test]
+fn forget_starts_during_host_setup_sign_in_and_defers_ready_replay(cx: &mut TestAppContext) {
+    use farhelm_proto::ui_channel::HelmMarker;
+
+    let (mut helm, cx) = panel_with_a_failed_setup(cx, false);
+    let _sign_in = cx.update(crate::sign_in::SignIn::attach);
+    let question = wait_on_registered_question(&mut helm, cx);
+    let key = OpKey::host("2");
+
+    click(cx, "host-menu-toggle-2");
+    click(cx, "host-menu-remove");
+    click(cx, "prompt-confirm");
+    let (removal, _) = one_command(&mut helm, Method::Delete, "/api/hosts/2");
+    helm.reply_marked(
+        removal,
+        409,
+        vec![HelmMarker::CheckForgetHost],
+        Some(json!("containers are still on it")),
+    );
+    settle(cx);
+    assert_eq!(work(&key, cx), Some(Work::Probe), "the check still waits");
+    let (check, _) = one_command(&mut helm, Method::Post, "/api/hosts/2/forget-check");
+    helm.reply(
+        check,
+        200,
+        Some(json!({ "offer": {
+            "entry": "entry-token",
+            "destination": "dev@build-box",
+            "finding": { "kind": "no_answer", "reason": "No route to host" },
+            "containers": [{ "name": "farhelm-sess-gone", "label": "parser work" }],
+            "recipes": [],
+        }})),
+    );
+    settle(cx);
+    click(cx, "prompt-confirm");
+    let (forget, _) = one_command(&mut helm, Method::Post, "/api/hosts/2/forget");
+    assert_eq!(work(&key, cx), Some(Work::ForgetHost));
+
+    answer_registered_question(&mut helm, question, cx);
+    assert!(
+        helm.commands().is_empty(),
+        "a Ready waits for the Forget reply"
+    );
+    assert_eq!(work(&key, cx), Some(Work::ForgetHost));
+
+    helm.reply(forget, 409, Some(json!("work on recipe dev is running")));
+    settle(cx);
+    let (_, body) = one_probe(&mut helm);
+    assert_eq!(
+        body["target"],
+        json!({"kind": "ssh-host", "host": 2, "destination": "dev@build-box"})
+    );
 }
 
 /// R-0JSSM: "an existing entry is set up again from its own row", and the old app's rerun probed "the

@@ -142,6 +142,7 @@ fn each_work_kind_uses_its_declared_channel_lane(cx: &mut TestAppContext) {
         ("retry", Work::RetryHost, Lane::Unordered),
         ("rename", Work::Rename, Lane::Ordered),
         ("remove-host", Work::RemoveHost, Lane::Ordered),
+        ("forget-host", Work::ForgetHost, Lane::Unordered),
     ];
     assert!(
         fake.commands().is_empty(),

@@ -138,6 +138,7 @@ R-..." adds only what this module does past that product rule.
 - R-S8F1D: An ordinary SSH host Farhelm no longer reaches (removed; uninstalled, which keeps the data directory; or the
   old machine after the host's entry adopts another machine's identity) keeps the credential files Farhelm delivered in
   its supervisor's state directory until a helm connects that supervisor again and reconciles them (accepted).
+  Containers dropped by **Forget this host** (R-S6JK2) keep theirs too, and no helm may ever reconcile them (accepted).
 
 **Warnings**
 
@@ -553,6 +554,9 @@ nothing to the old machine.
 No helm starts a new process there until a helm connects that supervisor again, and that connection reconciles them: as
 an ordinary SSH host by its first delivery pass (R-HK5RP), after a take-over by R-VFXDK, and as the local host by
 R-VFXDK's removals.
+
+Forgetting a container host sends nothing to it, so its containers keep the credentials delivered to them. A user who
+does not trust whoever holds that machine revokes them with the vendor.
 
 enforced_by: review
 

@@ -5,10 +5,10 @@ Reviewed commit: a81241ccde7526f6b3020e5624c9e9c6accffef9
 ## TLDR
 
 The user no longer wants to use a working machine for containers and removes it from Hosts. Farhelm refuses: "This host
-still has recipe images or helpers for rust. Clean them up on this host first." There is no button that does this. The
-only action that removes the images is to delete the whole recipe, and that is refused while any container on any
-machine uses it. To retire one machine, the user has to delete containers on another, with the work in them, and then
-write the recipe again.
+still has recipe images or build containers for rust. Clean them up first." There is no button that does this. The only
+action that removes the images is to delete the whole recipe, and that is refused while any container on any machine
+uses it. To retire one machine, the user has to delete containers on another, with the work in them, and then write the
+recipe again.
 
 ## Details
 
@@ -30,13 +30,12 @@ after a confirmation. Images still in use by a container on that host must be re
 
 Confidence: confirmed from source, and unchanged on the main branch checked while recording.
 
-Possible cover: `gone-container-host-cannot-be-removed.md` covers a machine that no longer answers. The planned
-`containers-leave-nothing-behind` shortens this refusal and adds 'Forget this host' for such machines only. Its offer is
-not made when the recorded machine answers, so a working host stays stuck.
+Possible cover: **Forget this host** (R-S6JK2) is offered only for a machine that does not answer, refuses the sign-in
+or cannot be confirmed, so a working host stays stuck.
 
 One ordinary launch leaves a host in this state (`needs_cleanup`,
 `crates/farhelm-helm/src/environment/recipes.rs:94-102`), also after all of its containers have been deleted. Changing
-the host's address is refused for the same reason. The only button beside the image is Rebuild
-(`crates/gui/farhelm-gui/src/settings/recipes/places.rs:373-380`). At the least, the refusal should say that deleting
-the recipe is what frees the host. R-S6JK2 requires the refusal to name what is in the way and does not accept the
-missing cleanup.
+the host's address is accepted only for an address confirmed to reach the same machine and account (R-S6JK2). The only
+button beside the image is Rebuild (`crates/gui/farhelm-gui/src/settings/recipes/places.rs:373-380`). At the least, the
+refusal should say that deleting the recipe is what frees the host. R-S6JK2 requires the refusal to name what is in the
+way and does not accept the missing cleanup.

@@ -73,6 +73,14 @@ pub const YOLO_CONFIRMATION_REQUIRED: &str = "confirmation-required";
 pub const UNINSTALL_REMEDY_HEADER: &str = "x-farhelm-uninstall-remedy";
 /// The one value of [`UNINSTALL_REMEDY_HEADER`].
 pub const UNINSTALL_REMEDY_REMOVE: &str = "remove-host";
+/// Marks a refused host removal whose reason is the containers or recipe images
+/// that need the host. The client may then ask whether the host can be forgotten
+/// with them (`POST /api/hosts/{id}/forget-check`). Only the user's Remove gets
+/// it, and only from the helm's own typed refusal, so no agent and no text from
+/// a host can lead to that question.
+pub const REMOVE_REMEDY_HEADER: &str = "x-farhelm-remove-remedy";
+/// The one value of [`REMOVE_REMEDY_HEADER`].
+pub const REMOVE_REMEDY_CHECK_FORGET: &str = "check-forget";
 /// Marks a Suspend or Resume refused only because another operation on that
 /// host (setup, an update, removal, an edit, another Suspend or Resume) still
 /// holds it: the one lifecycle refusal that waiting can clear, which is what a

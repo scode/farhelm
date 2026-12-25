@@ -733,6 +733,14 @@ fn api_router(state: Arc<AppState>) -> Router {
         )
         .route("/api/hosts/{id}", axum::routing::delete(hosts::remove_host))
         .route(
+            "/api/hosts/{id}/forget-check",
+            axum::routing::post(environment::forget_host::check),
+        )
+        .route(
+            "/api/hosts/{id}/forget",
+            axum::routing::post(environment::forget_host::forget),
+        )
+        .route(
             "/api/hosts/{id}/podman-probe",
             get(hosts::podman_probe).post(hosts::refresh_podman_probe),
         )
@@ -1787,6 +1795,8 @@ fn error_kind(e: &anyhow::Error) -> ErrorKind {
             | store::HostStoreError::AliasTaken(_)
             | store::HostStoreError::AlreadyAdded(_)
             | store::HostStoreError::LocalHostImmutable
+            | store::HostStoreError::PlaceStillNeeded(_)
+            | store::HostStoreError::ForgetChanged
             | store::HostStoreError::DestinationManaged
             | store::HostStoreError::AddressNotConfirmed(_)
             | store::HostStoreError::SshModeChanged(_)

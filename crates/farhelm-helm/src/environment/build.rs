@@ -334,6 +334,29 @@ impl RecipeBuilds {
         Self::busy_recipes(&self.registry())
     }
 
+    /// A recipe with work under way that still needs container host `place`: a
+    /// job there, or the Delete of one of `recipes`, which cleans up at every
+    /// place. Stale once it returns; a job admitted later finds no host to act
+    /// for once the host's row is gone, because its writes need that row.
+    pub(crate) fn recipe_busy_at(
+        &self,
+        place: crate::store::HostId,
+        recipes: &[String],
+    ) -> Option<String> {
+        let registry = self.registry();
+        registry
+            .podman_jobs
+            .keys()
+            .find(|(_, host)| *host == place)
+            .map(|(recipe, _)| recipe)
+            .or_else(|| {
+                recipes
+                    .iter()
+                    .find(|recipe| registry.deleting.contains(*recipe))
+            })
+            .cloned()
+    }
+
     /// Every recipe with a build, preparation, place job or Delete in this
     /// registry, sorted and deduplicated.
     fn busy_recipes(registry: &Registry) -> Vec<String> {

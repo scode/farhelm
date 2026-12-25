@@ -23,7 +23,7 @@
 //!   [`crate::sign_in`], which is what would let the popover take focus by itself.
 //!
 //! The wait holds the host's operation key, as every setup sign-in does ([`Waiting`]), so another save on this host
-//! says that one is in progress. Only Remove passes the hold.
+//! says that one is in progress. Only Remove, and the Forget that can follow it, pass the hold.
 
 use std::rc::Rc;
 

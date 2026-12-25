@@ -117,6 +117,10 @@ apply to that provider. Holding a host's actor during removal and the in-memory 
   unverified-identity refusals.
 - R-67PGC: Recipe base pulls, helper starts, captures and cleanup use the durable place claim when present, fixed while
   the recipe has artifacts at that place.
+- R-6MRBP: Forgetting a gone container host takes host removal's locks for the host and each of its containers, and the
+  place-claim publication lock, in R-DRTZS's order and without waiting for a provisioning lock. It checks the machine
+  again before it takes the locks other hosts share, so a machine that does not answer holds up no other host. One
+  full-sync transaction rechecks what the user was shown before it deletes anything.
 
 **Podman identity checks**
 
@@ -180,7 +184,8 @@ apply to that provider. Holding a host's actor during removal and the in-memory 
   pair and records the superseded images.
 - R-JG8M4: A failed Rebuild removes its staged images and keeps the previous pair, subject to the ordinary freshness and
   existence checks; a ready place also reports the Rebuild failure.
-- R-5TAAM: Recipe deletion cleans owned images at every place before forgetting their records.
+- R-5TAAM: Recipe deletion cleans owned images at every place it still records before forgetting their records;
+  forgetting a gone host has already dropped that place's.
 
 **Podman leftovers**
 
@@ -530,6 +535,22 @@ test:crates/farhelm-helm/src/environment/podman_probe.rs::unreadable_identity_on
 enforced_by: test:podman/tests.rs::recipe_artifacts_keep_their_place_reachable_until_cleanup,
 test:podman/tests.rs::cold_recipe_cleanup_uses_the_place_claim_it_establishes,
 test:podman/tests.rs::moved_place_refuses_build_and_preserves_recipe_artifacts
+
+### R-6MRBP: Forgetting a gone container host
+
+It refuses while a recipe job runs at that place, or while a recipe with images or helpers there is being deleted. The
+transaction deletes the container rows, the place's entry in every recipe's state, the claim and the host row, and
+retires emptied groups (R-C17C9). It refuses if the containers, the recipes or the claim differ from those shown.
+Teardown is all of host removal's, for each deleted ID (R-74XK6, R-GNCXH), including closing its localhost tunnels and
+forgetting its seal record (R-9WKD8). Tailscale routes are retired last, after the shared locks are released, as R-DRTZS
+does.
+
+enforced_by: test:forget_host/tests.rs::work_in_progress_refuses_a_forget_at_once,
+test:forget_host/tests.rs::a_slow_forget_holds_up_no_other_host,
+test:forget_host/tests.rs::a_change_during_the_last_check_is_caught_by_the_write,
+test:forget_host/tests.rs::a_confirmed_forget_leaves_nothing_of_the_host,
+test:forget_host/tests.rs::a_failed_write_drops_nothing,
+test:forget_host/tests.rs::a_podman_check_in_flight_is_withdrawn_with_the_host
 
 ### R-DJVBD: Identity before the first create
 

@@ -63,7 +63,7 @@ impl PlaceCommands for NewAddress {
         route: &BaseRoute,
         argv: &[String],
         _timeout: Duration,
-        _proof: &str,
+        _proof: Option<&str>,
     ) -> anyhow::Result<CommandResult> {
         assert!(
             matches!(route, BaseRoute::Ssh { destination, .. } if destination == NEW),

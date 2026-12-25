@@ -112,6 +112,7 @@
 //! remedy instead, and no probe is planned.
 
 pub mod add;
+pub(crate) mod forget;
 pub(crate) mod identity;
 mod lifecycle;
 mod menu;

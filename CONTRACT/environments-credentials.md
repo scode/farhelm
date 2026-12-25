@@ -85,7 +85,8 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
 - R-42X20: Removing a credential from Farhelm is best effort: clearing it in a connected ordinary SSH host's settings
   pushes the removal within 20 s, while recipe edits and disconnected hosts reconcile Farhelm-managed credential files
   at their next connection. Removal includes copies an interrupted delivery left; after the update that added this, each
-  sandbox and container is checked once.
+  sandbox and container is checked once. Containers dropped by **Forget this host** (R-S6JK2) keep theirs, and may never
+  be reconciled (accepted).
 - R-QXX9C: Taking over this machine's local host, where Farhelm delivers no credentials, removes the GitHub token and
   API endpoint files another Farhelm delivered there, so sessions started there afterwards no longer get them. It is
   best effort and tried again at each connection until both removals are confirmed, also after Farhelm restarts. Local
@@ -384,6 +385,10 @@ are written or removed to match the current choices, and leftover copies of them
 written or removed then is tried again at a later connection (R-JP9V3, R-JGYNP). Where a file is written rather than
 removed on a sandbox or container, cleaning up its leftover copies is best effort: a failure is only logged, and the
 next write or removal of that file tries again. The check does not resume or start anything.
+
+Forgetting a container host (R-S6JK2) sends nothing to it. Its containers keep the credentials Farhelm delivered, and
+agents still running there keep using them until the container is deleted on that machine or the credentials are revoked
+with the vendor. If the machine may be in someone else's hands, revoke them (R-76Y51).
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_removal_is_not_done_while_a_leftover_copy_stays,
