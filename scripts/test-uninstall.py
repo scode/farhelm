@@ -233,7 +233,9 @@ class InstalledUninstall(unittest.TestCase):
 
     def test_fresh_preview_and_remove(self):
         """Dry-run is read-only; confirmed removal retains data and unrelated
-        files, and removes the Running record a supervisor of this app left."""
+        files, and removes the Running record a supervisor of this app left.
+        Both name the data folder that stays, which the user may want to delete
+        (R-S2GM6)."""
         cli = self.install()
         sentinel = self.install_dir / "unrelated"
         sentinel.write_bytes(b"leave me alone")
@@ -243,8 +245,12 @@ class InstalledUninstall(unittest.TestCase):
         preview = self.run_child([str(cli), "uninstall", "--dry-run"])
         self.assert_success(preview)
         self.assertIn(str(self.bundle).encode(), preview.stdout + preview.stderr)
+        kept = str(self.data.parent).encode()
+        self.assertIn(kept, preview.stdout)
         self.assertEqual(snapshot(self.home), before)
-        self.assert_success(self.run_child([str(cli), "uninstall", "--yes"]))
+        removed = self.run_child([str(cli), "uninstall", "--yes"])
+        self.assert_success(removed)
+        self.assertIn(kept, removed.stdout.partition(b"Farhelm uninstalled.")[2])
         self.assert_removed()
         self.assertFalse(running.exists())
         self.assertEqual(sentinel.read_bytes(), b"leave me alone")

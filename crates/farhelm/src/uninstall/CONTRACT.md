@@ -1,7 +1,7 @@
 +++
 summary = "farhelm uninstall: ownership evidence, locks, removal order, never ending sessions."
 depends = ["crates/farhelm-helm","crates/farhelm-proto","crates/farhelm-supervisor/src/installation"]
-wire_depends = ["packaging/installer"]
+wire_depends = ["packaging/installer","crates/farhelm-helm/src/provisioning"]
 implements = ["install-local","durability-and-upgrades"]
 
 [[owns]]
@@ -35,7 +35,7 @@ part; the rules here add how this command keeps them.
 - R-FNGF0: Uninstall targets come only from fixed names and the installer's layout and must be user-owned regular files
   or real directories; records must not be group or world writable.
 - R-MD97T: On macOS uninstall must run as a versioned program inside the app; otherwise it refuses and names
-  ~/.local/bin/farhelm uninstall.
+  ~/.local/bin/farhelm uninstall, or, for the program host setup installed, the host's menu in the app (detail).
 - R-X6NCV: On macOS the ownership evidence is the app's record plus an exact layout check at every level; any file the
   installer never writes refuses the whole uninstall (installer temporaries: R-8XQS6).
 - R-8XQS6: On macOS, uninstall accepts either app record shape and the installer's own regular `.farhelm-new.*`
@@ -78,7 +78,7 @@ part; the rules here add how this command keeps them.
 - R-PNM5T: The supervisor stop is SIGTERM with a grace longer than its shutdown budget, never a kill; a stop that cannot
   be confirmed refuses with nothing removed.
 - R-5P1FX: Only after the stop does uninstall take the supervisor locks; a holder then is reported as usually a
-  supervisor it did not stop, with an `lsof` command.
+  supervisor it did not stop, with an `lsof` command (or only the path: R-697Z8).
 - R-TN1R7: A refusal after a supervisor stop says it was stopped and that opening Farhelm starts it again; once removal
   has begun, the failure says that finishing the uninstall or reinstalling is the way on instead.
 
@@ -98,7 +98,7 @@ removal. On macOS the evidence is the app's record and its exact layout (R-X6NCV
 receipt.
 
 enforced_by: test:crates/farhelm/src/uninstall/app.rs::the_record_must_be_this_layouts_and_private,
-test:crates/farhelm/src/uninstall/ownership.rs::missing_flat_record_names_the_installer_repair_path, review
+test:crates/farhelm/src/uninstall/ownership.rs::missing_flat_record_names_the_ways_to_remove_it, review
 
 ### R-FNGF0: What may be a target
 
@@ -116,7 +116,12 @@ On macOS the installation is the app (`crates/farhelm/src/uninstall/app.rs`). Th
 Contents/Versions/<version>/farhelm inside it, which is what ~/.local/bin/farhelm uninstall reaches through the
 forwarder.
 
+The program that the app put on a Mac it set up as a host (R-24ZQJ) is refused with the host's menu as the way on, since
+that Mac need not have the Terminal command. The refusal also says that Farhelm.app, if present, has to go first
+(R-5SQ6A).
+
 enforced_by: test:crates/farhelm/src/uninstall/app.rs::a_cli_outside_the_app_layout_refuses,
+test:crates/farhelm/src/uninstall/app.rs::a_hosts_program_refuses_with_the_hosts_menu,
 test:scripts/test-uninstall.py::test_cli_outside_the_app_names_the_installed_command
 
 ### R-X6NCV: The Mac app's ownership evidence
@@ -194,8 +199,7 @@ enforced_by: test:scripts/test-uninstall.py::test_fresh_preview_and_remove, revi
 
 Beyond R-WHK6T: the report names concrete paths and operation errors.
 
-enforced_by:
-test:crates/farhelm/src/uninstall/removal.rs::every_failure_before_the_retry_command_is_retryable,
+enforced_by: test:crates/farhelm/src/uninstall/removal.rs::every_failure_before_the_retry_command_is_retryable,
 test:crates/farhelm/src/uninstall.rs::a_supervisor_that_does_not_stop_refuses_with_nothing_removed,
 test:crates/farhelm/src/uninstall.rs::failing_to_record_the_removal_is_a_refusal_not_an_incomplete_uninstall, review
 
@@ -250,9 +254,10 @@ test:crates/farhelm/src/uninstall.rs::the_apps_own_supervisor_is_stopped_and_the
 
 ### R-5P1FX: Supervisor locks after the stop
 
-The `lsof` command shows which process holds the lock.
+The `lsof` command shows which process holds the lock. R-697Z8 says when only the path is given.
 
-enforced_by: test:crates/farhelm/src/uninstall.rs::a_held_supervisor_lock_refuses_without_removing, review
+enforced_by: test:crates/farhelm/src/uninstall.rs::a_held_supervisor_lock_refuses_without_removing,
+test:crates/farhelm/src/uninstall/locks.rs::runtime_locks_refuse_while_held_and_lock_a_missing_state_dir, review
 
 ### R-TN1R7: Saying the supervisor was stopped
 
@@ -260,8 +265,7 @@ This includes a refusal because a second supervisor did not stop. Removal has be
 then does the report call the uninstall incomplete. Opening Farhelm is not offered then, since the app may be partly
 gone.
 
-enforced_by:
-test:crates/farhelm/src/uninstall.rs::a_refusal_after_the_stop_says_the_supervisor_was_stopped,
+enforced_by: test:crates/farhelm/src/uninstall.rs::a_refusal_after_the_stop_says_the_supervisor_was_stopped,
 test:crates/farhelm/src/uninstall.rs::a_removal_that_fails_after_the_stop_does_not_advise_opening_the_app,
 test:crates/farhelm/src/uninstall.rs::a_second_supervisor_that_does_not_stop_reports_the_first_one_stopped
 

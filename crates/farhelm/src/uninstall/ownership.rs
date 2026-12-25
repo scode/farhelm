@@ -127,23 +127,35 @@ fn inspect_flat(
         .ok_or_else(|| anyhow!("{} has no installation directory", path_text(&executable)))?
         .to_path_buf();
     let metadata = root.join(FLAT_RECORD);
-    let fields = match read_record(&metadata, &[4], inputs.effective_uid, true, classifier) {
+    let fields = match read_record(
+        &metadata,
+        &[4],
+        inputs.effective_uid,
+        true,
+        classifier,
+        RecordKind::Flat,
+    ) {
         Ok(fields) => fields,
         Err(error)
             if error
                 .downcast_ref::<std::io::Error>()
                 .is_some_and(|io| io.kind() == ErrorKind::NotFound) =>
         {
-            return repair_refusal(&metadata, "it is missing");
+            return repair_refusal(RecordKind::Flat, &metadata, "it is missing");
         }
         Err(error) => return Err(error),
     };
     if fields[0] != b"farhelm-standalone" {
-        return repair_refusal(&metadata, "its magic field is not farhelm-standalone");
+        return repair_refusal(
+            RecordKind::Flat,
+            &metadata,
+            "its magic field is not farhelm-standalone",
+        );
     }
     let recorded_root = field_path(&fields[1], &metadata, "flat directory")?;
     if recorded_root.as_os_str().as_bytes() != root.as_os_str().as_bytes() {
         return repair_refusal(
+            RecordKind::Flat,
             &metadata,
             "its flat directory does not match the running CLI",
         );
@@ -151,6 +163,7 @@ fn inspect_flat(
     let cli_hash = digest_field(&fields[2], &metadata, "CLI digest")?;
     if !fields[3].is_empty() {
         return repair_refusal(
+            RecordKind::Flat,
             &metadata,
             "its desktop digest does not match this platform's artifact set",
         );
@@ -186,12 +199,68 @@ fn inspect_flat(
     })
 }
 
-/// Turn a receipt failure into the repair direction old installs need.
-pub(super) fn repair_refusal<T>(path: &Path, reason: &str) -> Result<T> {
+/// Whose ownership record a check reads, which decides the way on when it
+/// refuses. Passed by the caller: both records have the same file name, and
+/// the tests run both layouts on one machine, so neither the path nor the
+/// build platform says which one it is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum RecordKind {
+    /// The Mac app's record, which rerunning the installer writes again.
+    App,
+    /// The Linux bin directory's record. The installer refuses Linux now, so
+    /// nothing can repair it.
+    Flat,
+}
+
+/// Turn a receipt failure into the way on that works for its installation.
+pub(super) fn repair_refusal<T>(kind: RecordKind, path: &Path, reason: &str) -> Result<T> {
+    let advice = match kind {
+        RecordKind::App => {
+            "Rerun the installer, or upgrade once to a release that writes uninstall metadata."
+                .to_string()
+        }
+        RecordKind::Flat => linux_way_on(path),
+    };
     bail!(
-        "cannot verify installer ownership record {}: {reason}; rerun the installer, or upgrade once to a release that writes uninstall metadata",
+        "Cannot verify installer ownership record {}: {reason}. {advice}",
         path_text(path)
     )
+}
+
+/// How to remove a Linux installation that uninstall refuses, given the place
+/// of its record.
+///
+/// A host the app set up has the program without a record, and the app's own
+/// uninstall removes it completely, so that comes first.
+fn linux_way_on(record: &Path) -> String {
+    format!(
+        "If the Farhelm app set this computer up as a host, choose Uninstall in this host's menu in \
+         that app. Otherwise, {}.",
+        remove_by_hand(record)
+    )
+}
+
+/// The by-hand removal of the Linux installation that has its record at
+/// `record`: the program and, of what installers put beside it, whatever is
+/// there. The lock folder and the previous program are what an interrupted
+/// installer leaves.
+pub(super) fn remove_by_hand(record: &Path) -> String {
+    let mut paths = vec![path_text(&record.with_file_name(CLI))];
+    for name in [FLAT_RECORD, super::locks::INSTALL_LOCK, ".farhelm.old"] {
+        let path = record.with_file_name(name);
+        if fs::symlink_metadata(&path).is_ok() {
+            paths.push(path_text(&path));
+        }
+    }
+    format!("stop Farhelm, then delete {} by hand", and_list(&paths))
+}
+
+/// `items` as a list in a sentence: "A", "A and B" or "A, B, and C".
+fn and_list(items: &[String]) -> String {
+    match items {
+        [rest @ .., last] if rest.len() > 1 => format!("{}, and {last}", rest.join(", ")),
+        few => few.join(" and "),
+    }
 }
 
 /// Read a bounded NUL record without following its final directory entry,
@@ -202,6 +271,7 @@ pub(super) fn read_record(
     uid: u32,
     private: bool,
     classifier: &impl MetadataClassifier,
+    kind: RecordKind,
 ) -> Result<Vec<Vec<u8>>> {
     let (mut file, metadata) = open_regular(path, uid, classifier)?;
     if private && metadata.mode() & 0o022 != 0 {
@@ -211,7 +281,7 @@ pub(super) fn read_record(
         );
     }
     if metadata.len() > RECORD_LIMIT {
-        return repair_refusal(path, "it exceeds the 64 KiB record limit");
+        return repair_refusal(kind, path, "it exceeds the 64 KiB record limit");
     }
     let mut bytes = Vec::with_capacity(metadata.len() as usize + 1);
     file.by_ref()
@@ -219,14 +289,18 @@ pub(super) fn read_record(
         .read_to_end(&mut bytes)
         .with_context(|| format!("reading ownership record {}", path_text(path)))?;
     if bytes.len() as u64 > RECORD_LIMIT {
-        return repair_refusal(path, "it exceeds the 64 KiB record limit");
+        return repair_refusal(kind, path, "it exceeds the 64 KiB record limit");
     }
     let fields: Vec<Vec<u8>> = bytes
         .split_inclusive(|byte| *byte == 0)
         .map(|field| field[..field.len() - 1].to_vec())
         .collect();
     if !bytes.ends_with(&[0]) || !counts.contains(&fields.len()) {
-        return repair_refusal(path, "it is not the expected NUL-terminated field layout");
+        return repair_refusal(
+            kind,
+            path,
+            "it is not the expected NUL-terminated field layout",
+        );
     }
     Ok(fields)
 }
@@ -273,7 +347,11 @@ fn digest_field(bytes: &[u8], record: &Path, name: &str) -> Result<[u8; 32]> {
             .iter()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
     {
-        return repair_refusal(record, &format!("its {name} is not lowercase SHA-256 hex"));
+        return repair_refusal(
+            RecordKind::Flat,
+            record,
+            &format!("its {name} is not lowercase SHA-256 hex"),
+        );
     }
     let mut digest = [0; 32];
     for (index, pair) in bytes.as_chunks::<2>().0.iter().enumerate() {
@@ -283,6 +361,7 @@ fn digest_field(bytes: &[u8], record: &Path, name: &str) -> Result<[u8; 32]> {
     Ok(digest)
 }
 /// Require the physical path spelling the installer recorded, preserving Unix bytes.
+/// Only the Linux record holds such a path.
 ///
 /// Executable aliases are resolved at the invocation boundary. Receipts have a
 /// stricter contract: accepting an alias here would make their meaning depend
@@ -290,21 +369,31 @@ fn digest_field(bytes: &[u8], record: &Path, name: &str) -> Result<[u8; 32]> {
 /// components, so compare the canonical spelling as bytes.
 pub(super) fn field_path(bytes: &[u8], record: &Path, name: &str) -> Result<PathBuf> {
     if bytes.is_empty() || bytes.contains(&0) {
-        return repair_refusal(record, &format!("its {name} is empty or contains NUL"));
+        return repair_refusal(
+            RecordKind::Flat,
+            record,
+            &format!("its {name} is empty or contains NUL"),
+        );
     }
     let path = PathBuf::from(OsString::from_vec(bytes.to_vec()));
     if !path.is_absolute() {
-        return repair_refusal(record, &format!("its {name} is not absolute"));
+        return repair_refusal(
+            RecordKind::Flat,
+            record,
+            &format!("its {name} is not absolute"),
+        );
     }
-    let canonical = fs::canonicalize(&path).with_context(|| {
-        format!(
-            "resolving {name} {} from ownership record {}; rerun the installer to repair metadata",
+    let canonical = fs::canonicalize(&path).map_err(|error| {
+        anyhow!(
+            "Resolving {name} {} from ownership record {} failed: {error}. {}",
             path_text(&path),
-            path_text(record)
+            path_text(record),
+            linux_way_on(record)
         )
     })?;
     if canonical.as_os_str().as_bytes() != bytes {
         return repair_refusal(
+            RecordKind::Flat,
             record,
             &format!("its {name} is not the physical canonical path"),
         );
@@ -313,6 +402,7 @@ pub(super) fn field_path(bytes: &[u8], record: &Path, name: &str) -> Result<Path
 }
 
 /// Check one claimed file against its receipt digest while streaming its bytes.
+/// Only the Linux record holds digests.
 fn verify_payload(
     path: &Path,
     expected: &[u8; 32],
@@ -332,16 +422,16 @@ fn verify_payload(
         hash.update(&buffer[..read]);
     }
     let actual: [u8; 32] = hash.finalize().into();
-    // The advice matters as much as the refusal. The installer publishes the
+    // The advice matters as much as the refusal. The installer published the
     // record just after committing new binaries, so an install or update
-    // interrupted in between leaves new files beside the old record, and a
-    // bare "does not match" reads like tampering. Re-running the installer
-    // republishes the record for what is installed.
+    // interrupted in between left new files beside the old record, and a
+    // bare "does not match" reads like tampering.
     if &actual != expected {
         bail!(
-            "{} does not match its recorded SHA-256 digest; if an install or update was interrupted, \
-             rerun the installer to record the files it installed, then run uninstall again",
-            path_text(path)
+            "{} does not match its recorded SHA-256 digest (an interrupted install or update leaves \
+             that too). {}",
+            path_text(path),
+            linux_way_on(&path.with_file_name(FLAT_RECORD))
         );
     }
     Ok(())
@@ -420,6 +510,19 @@ pub(crate) fn path_text(path: &Path) -> String {
     }
     result.push('\"');
     result
+}
+
+/// `path` as text a shell command can carry exactly, or `None` when it is not
+/// UTF-8 or holds a control character. [`path_text`]'s escapes are for
+/// reading: pasted, they name another file (R-039HR).
+pub(super) fn pasteable(path: &Path) -> Option<&str> {
+    path.to_str()
+        .filter(|text| !text.chars().any(char::is_control))
+}
+
+/// The `lsof` command that shows what holds `path`, if one can be printed.
+pub(super) fn lsof_command(path: &Path) -> Option<String> {
+    pasteable(path).map(|path| format!("lsof {}", farhelm_proto::text::shell_quote(path)))
 }
 
 #[cfg(test)]
@@ -547,18 +650,39 @@ pub(crate) mod tests {
         Fixture::write(&record, &vec![b'x'; RECORD_LIMIT as usize + 1]);
         assert!(inspect(&fixture.inputs(PlatformArtifacts::Linux)).is_err());
     }
-    /// A missing receipt is an upgrade-repair problem, not a permission to infer ownership.
+    /// The two ways on a Linux refusal has to name, and the one it must not:
+    /// the installer refuses Linux, so "rerun the installer" leads nowhere.
+    fn assert_linux_way_on(error: &str) {
+        assert!(
+            error.contains(
+                ". If the Farhelm app set this computer up as a host, choose Uninstall in this \
+                 host's menu in that app. Otherwise, stop Farhelm, then delete "
+            ),
+            "{error}"
+        );
+        assert!(error.ends_with(" by hand."), "{error}");
+        assert!(!error.contains("erun the installer"), "{error}");
+    }
+    /// A missing receipt is not a permission to infer ownership. It is what a
+    /// host the app set up looks like, so the refusal points to the app's own
+    /// uninstall, and it names no record to delete, since there is none.
     #[test]
-    fn missing_flat_record_names_the_installer_repair_path() {
+    fn missing_flat_record_names_the_ways_to_remove_it() {
         let fixture = Fixture::new();
         Fixture::write(&fixture.install.join(CLI), b"cli");
         let error = inspect(&fixture.inputs(PlatformArtifacts::Linux))
             .expect_err("missing receipt")
             .to_string();
-        assert!(error.contains("rerun the installer"), "{error}");
+        assert_linux_way_on(&error);
+        let program = path_text(&fixture.install.join(CLI));
+        assert!(
+            error.ends_with(&format!("then delete {program} by hand.")),
+            "{error}"
+        );
     }
     /// A syntactically valid digest is still not authority over changed bytes,
-    /// and the refusal says how an interrupted install is repaired.
+    /// and the refusal says how to remove the installation anyway, naming what
+    /// the interrupted installer left beside it when that is there.
     ///
     /// The advice is the point for the common cause: an install or update
     /// interrupted between committing its binaries and publishing their record
@@ -569,11 +693,33 @@ pub(crate) mod tests {
         let fixture = Fixture::new();
         fixture.flat(None);
         Fixture::write(&fixture.install.join(CLI), b"changed");
-        let error = inspect(&fixture.inputs(PlatformArtifacts::Linux))
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("digest"), "{error}");
-        assert!(error.contains("rerun the installer"), "{error}");
+        let leftovers = [super::super::locks::INSTALL_LOCK, ".farhelm.old"];
+        let mut names = vec![CLI, FLAT_RECORD];
+        for leftover in [None, Some(leftovers[0]), Some(leftovers[1])] {
+            if let Some(name) = leftover {
+                Fixture::write(&fixture.install.join(name), b"left");
+                names.push(name);
+            }
+            let error = inspect(&fixture.inputs(PlatformArtifacts::Linux))
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("digest"), "{error}");
+            assert_linux_way_on(&error);
+            let paths: Vec<String> = names
+                .iter()
+                .map(|name| path_text(&fixture.install.join(name)))
+                .collect();
+            let list = match &paths[..] {
+                [cli, record] => format!("{cli} and {record}"),
+                [cli, record, lock] => format!("{cli}, {record}, and {lock}"),
+                [cli, record, lock, old] => format!("{cli}, {record}, {lock}, and {old}"),
+                other => panic!("the fixture names two to four files: {other:?}"),
+            };
+            assert!(
+                error.ends_with(&format!("then delete {list} by hand.")),
+                "{error}"
+            );
+        }
     }
     /// Group-writable receipts could be rewritten by another account and therefore grant no authority.
     #[test]
@@ -654,8 +800,26 @@ pub(crate) mod tests {
                 error.contains("canonical") || error.contains("absolute"),
                 "{error}"
             );
-            assert!(error.contains("rerun the installer"), "{error}");
+            assert_linux_way_on(&error);
         }
+        // A recorded folder that is gone: the system's reason belongs to the
+        // sentence about the folder, before the advice.
+        let gone = fixture.install.join("gone");
+        Fixture::replace_field(&record, 1, gone.as_os_str().as_bytes());
+        let error = format!(
+            "{:#}",
+            inspect(&fixture.inputs(PlatformArtifacts::Linux)).unwrap_err()
+        );
+        assert!(
+            error.starts_with(&format!(
+                "Resolving flat directory {} from ownership record {} failed: {}. If the",
+                path_text(&gone),
+                path_text(&record),
+                std::io::Error::from_raw_os_error(libc::ENOENT)
+            )),
+            "{error}"
+        );
+        assert_linux_way_on(&error);
     }
 
     /// FIFO and dangling-link metadata must refuse on type, before reading bytes;
