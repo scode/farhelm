@@ -5540,6 +5540,67 @@ fn an_event_before_the_snapshot_restarts_the_stream(cx: &mut TestAppContext) {
     assert_eq!(h.opened.count.get(), 2, "the restart opened a new stream");
 }
 
+/// Why: a snapshot begins an attachment. Applying one rebuilds the transcript, drops the user's selection and starts a new
+/// connection's state, none of which may happen under a user who is reading. No supervisor sends a second one, so it is
+/// a fault like any other breach of the catch-up (R-48NJ4).
+///
+/// Spec: with the view live on a first snapshot, a second one on the same connection closes the stream and shows the
+/// reconnect card, and what the second one held is not in the transcript. After the first rung's wait exactly one new
+/// stream opens.
+#[gpui::test]
+fn a_second_snapshot_restarts_the_stream(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let holding = |text: &str| {
+        let text = text.into();
+        let reply = DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
+            text,
+        };
+        snapshot(vec![reply], None, Vec::new())
+    };
+    let shows = |h: &mut Harness<'_>, words: &str| {
+        let (texts, _) = h.painted();
+        texts.iter().any(|text| text.contains(words))
+    };
+    h.attach(holding("the first"));
+    assert!(
+        shows(&mut h, "the first") && !h.read(|view, _| view.reconnecting()),
+        "the premise: live on the first snapshot"
+    );
+    h.send(holding("the second"));
+    assert!(
+        h.fake().received().contains(&FakeDirectAgentRequest::Close),
+        "the faulted stream is closed"
+    );
+    assert!(shows(&mut h, "the first"), "the first one's text stays");
+    assert!(!shows(&mut h, "the second"), "nothing of the second");
+    h.restart_after(1, RUNGS[0]);
+}
+
+/// Why: the marker says that the catch-up is complete, which it can't be before its snapshot. Taken at its word, the view
+/// would go live as soon as a snapshot came, with the rest of the catch-up still on its way (R-48NJ4).
+///
+/// Spec: with the connection open and nothing received, the end-of-replay marker closes the stream and shows the
+/// reconnect card. After the first rung's wait exactly one new stream opens.
+#[gpui::test]
+fn an_end_marker_before_the_snapshot_restarts_the_stream(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.fake().attach();
+    settle(h.cx);
+    assert!(
+        !h.read(|view, _| view.reconnecting()),
+        "the premise: nothing has faulted yet"
+    );
+    // The stream announces the attachment with the first thing it receives, here the marker.
+    h.fake().replay_complete();
+    settle(h.cx);
+    assert!(
+        h.fake().received().contains(&FakeDirectAgentRequest::Close),
+        "the faulted stream is closed"
+    );
+    h.restart_after(1, RUNGS[0]);
+}
+
 /// Why: the Farhelm interface shows the terminal's reconnect card and keeps its own copy of what the card says, so it
 /// could drop the reason a refused attach gave, or keep it past the attempt it was for (R-48MNQ). The words can be a
 /// host's, so what is invisible in them must show (R-07RYQ).
@@ -14370,7 +14431,7 @@ fn an_image_beside_a_text_label_pastes_as_the_image(cx: &mut TestAppContext) {
 /// left and the clipboard arriving leave `abc`; with the caret back at the end, a Paste whose text the view hands back,
 /// the caret moved left and the editor's own read arriving leave `abc`; with the caret at the end again, two Pastes and
 /// then both reads arriving put `late` in once (`abclate`); a Paste, Shift+Tab to the transcript and the clipboard
-/// arriving leave `abclate`; and a view made again opens on `abclate`.
+/// arriving leave `abclate`, and that paste reads the clipboard no further; and a view made again opens on `abclate`.
 ///
 /// [`PasteTarget`]: crate::components::PasteTarget
 #[gpui::test]
@@ -14445,6 +14506,13 @@ fn a_late_paste_is_dropped_once_the_user_moved_on_and_one_that_lands_is_kept(
         draft(&mut h).as_deref(),
         Some("abclate"),
         "the field was left"
+    );
+    // Handed back to the editor's own paste, it would be waiting on the other program again, and the text would land
+    // or not only once that answers.
+    assert_eq!(
+        h.cx.answer_clipboard_reads(),
+        0,
+        "a dropped paste reads nothing more"
     );
 
     h.remount();
@@ -33480,8 +33548,11 @@ fn a_hidden_surface_holds_no_clock_or_spinner(cx: &mut TestAppContext) {
 /// A dictation count above the composer is a running count like any other, so it must join the view's one
 /// clock rather than start its own beside the 30-second age clock (R-S3PJN, R-EF4P7). Reply ages and
 /// dictation came from separate plans; combined, the view first kept the age clock while the recording
-/// started a second, one-second clock. Since the view lends its one-second clock to the recording, the
-/// view holding exactly that clock is what keeps the recording from taking another.
+/// started a second, one-second clock. The view must hold the one-second clock and also lend it: a recording
+/// that isn't lent one starts its own, which the view's own handles don't show.
+///
+/// Specified: a finished reply alone takes the age clock. While a recording shows as well, the view holds the
+/// one-second clock instead, and that is the only holder of it in the app.
 #[gpui::test]
 fn a_recording_beside_reply_ages_shares_the_one_second_clock(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -33495,11 +33566,18 @@ fn a_recording_beside_reply_ages_shares_the_one_second_clock(cx: &mut TestAppCon
     h.send(turn_one_done());
     h.present();
     assert_eq!(h.clock_handles(), (0, 1), "ages alone use the age clock");
+    let holders = |h: &mut Harness<'_>| h.read(|_, cx| crate::ticker::second_clock_holders(cx));
+    assert_eq!(holders(&mut h), 0, "the premise: nothing counts seconds");
     h.show_recording(Recording::HandsFree);
     assert_eq!(
         h.clock_handles(),
         (1, 0),
         "the recording's count moves the view to the one-second clock"
+    );
+    assert_eq!(
+        holders(&mut h),
+        1,
+        "the recording counts on the view's clock"
     );
 }
 

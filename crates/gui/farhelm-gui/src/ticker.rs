@@ -672,3 +672,16 @@ pub(crate) fn clock_holders(view: EntityId, cx: &App) -> (usize, usize) {
     let ticker = installed::<Ticker>(cx).expect("ticker installed by the test harness");
     (count(&ticker.seconds), count(&ticker.ages))
 }
+
+/// Live one-second handles of every view together. [`clock_holders`] asks about one view, so it can't tell that
+/// something else on screen counts seconds on a clock of its own.
+#[cfg(test)]
+pub(crate) fn second_clock_holders(cx: &App) -> usize {
+    let ticker = installed::<Ticker>(cx).expect("ticker installed by the test harness");
+    ticker
+        .seconds
+        .holders
+        .iter()
+        .filter(|holder| holder.alive.strong_count() > 0)
+        .count()
+}

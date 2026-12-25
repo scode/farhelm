@@ -848,8 +848,8 @@ fn a_heading_names_its_state_counts_and_failures(cx: &mut TestAppContext) {
 ///
 /// Spec: as the pane gets narrower at the largest text, the heading first says one count for several, then cuts what
 /// the work is, and only then says no more of the failures than how many. Those are in view in full at every width,
-/// down to the pane's 320 px, on one line. What follows them, such as a call that never finished, is the last to be
-/// cut. A copy has the whole heading there, and not a line of what it holds.
+/// down to the pane's 320 px, on one line. What follows them, here a call that never finished, is whole through all of
+/// that. Only then is it cut, and at last gone. A copy has the whole heading there, and not a line of what it holds.
 #[test]
 fn a_narrow_heading_keeps_its_failures_and_copies_everything() {
     crate::launcher::view_tests::with_real_text_system(|cx| {
@@ -862,29 +862,31 @@ fn a_narrow_heading_keeps_its_failures_and_copies_everything() {
                 trace.snapshot(23_000),
                 RETRY,
                 &[
-                    ("13 reads · 2 commands", "1 failed"),
-                    ("15 calls", "1 failed"),
-                    ("…", "1 failed"),
+                    ("13 reads · 2 commands", "1 failed", ""),
+                    ("15 calls", "1 failed", ""),
+                    ("…", "1 failed", ""),
                 ][..],
             ),
             (
                 trace.snapshot(END),
                 DONE,
                 &[
-                    ("Worked for 48s", "1 failed command"),
-                    ("…", "1 failed command"),
-                    ("Worked for 48s", "1 failed"),
-                    ("…", "1 failed"),
+                    ("Worked for 48s", "1 failed command", ""),
+                    ("…", "1 failed command", ""),
+                    ("Worked for 48s", "1 failed", ""),
+                    ("…", "1 failed", ""),
                 ],
             ),
             (
                 as_snapshot(unfinished),
                 "Worked for 48s · 1 failed command · 1 unfinished",
                 &[
-                    ("Worked for 48s", "1 failed command"),
-                    ("…", "1 failed command"),
-                    ("Worked for 48s", "1 failed"),
-                    ("…", "1 failed"),
+                    ("Worked for 48s", "1 failed command", "1 unfinished"),
+                    ("…", "1 failed command", "1 unfinished"),
+                    ("Worked for 48s", "1 failed", "1 unfinished"),
+                    ("…", "1 failed", "1 unfinished"),
+                    ("…", "1 failed", "…"),
+                    ("…", "1 failed", ""),
                 ],
             ),
         ] {
@@ -933,19 +935,40 @@ fn a_narrow_heading_keeps_its_failures_and_copies_everything() {
                         text != "▸" && !text.starts_with('·') && !text.contains("failed")
                     })
                     .unwrap_or_else(|| panic!("{width}: {texts:?}"));
-                let name = if name.text.ends_with('…') {
-                    "…"
-                } else {
-                    &name.text
+                let or_cut = |text: &str| {
+                    let text = if text.ends_with('…') { "…" } else { text };
+                    text.to_owned()
                 };
-                let state = (name.to_owned(), failed.text.to_string());
+                // A short remainder can be the ellipsis alone, so it is known by its place and not by its dot.
+                let trail: Vec<_> = texts
+                    .iter()
+                    .filter(|text| text.bounds.left() >= failed.bounds.right() - px(0.5))
+                    .collect();
+                for text in &trail {
+                    assert!(
+                        text.visible_bounds.size.width + px(0.5) >= text.bounds.size.width,
+                        "{width}: {text:?}"
+                    );
+                }
+                let trail: String = trail.iter().map(|text| text.text.as_ref()).collect();
+                let state = (
+                    or_cut(&name.text),
+                    failed.text.to_string(),
+                    or_cut(trail.trim_start_matches([' ', '·'])),
+                );
                 if seen.last() != Some(&state) {
                     seen.push(state);
                 }
             }
             let expected: Vec<_> = states
                 .iter()
-                .map(|(name, failed)| ((*name).to_owned(), (*failed).to_owned()))
+                .map(|(name, failed, trail)| {
+                    (
+                        (*name).to_owned(),
+                        (*failed).to_owned(),
+                        (*trail).to_owned(),
+                    )
+                })
                 .collect();
             assert_eq!(seen, expected);
             let heading = format!("{words}, collapsed");
