@@ -60,6 +60,29 @@ pub enum Notice {
     /// The text identifies the notice to withdraw when the host confirms a
     /// suspension after the session disconnected.
     VoiceInputFailed(SharedString),
+    /// A configuration export or import that Settings dropped after the user had chosen its file, at a moment when
+    /// Export & import could not say so itself. Withdrawn once the user starts the same thing again, or it would still
+    /// say that nothing was imported beside the result of the next import.
+    TransferDropped(DroppedTransfer),
+}
+
+/// Which file choice Settings dropped, and why.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DroppedTransfer {
+    /// The file to import was chosen while a question, dialog or menu was open over Settings, or a leftover list's
+    /// Delete waited or ran (R-818J3).
+    ImportCovered,
+}
+
+impl DroppedTransfer {
+    fn text(self) -> &'static str {
+        match self {
+            DroppedTransfer::ImportCovered => {
+                "Nothing was imported because something else was open or still running. \
+                 Finish or close it, then import again."
+            }
+        }
+    }
 }
 
 impl Notice {
@@ -102,6 +125,7 @@ impl Notice {
             Notice::InterruptedUpload(upload) => upload.sentence().accessible_name(),
             Notice::KeptRecording(kept) => kept.sentence().accessible_name(),
             Notice::VoiceInputFailed(message) => message.clone(),
+            Notice::TransferDropped(dropped) => dropped.text().into(),
             Notice::UpgradeHighlightsOptOutFailed => {
                 "Couldn't turn off What's new popups. Try again under Settings → App.".into()
             }

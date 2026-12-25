@@ -29,6 +29,7 @@ use super::{
     ntfy::NtfyAlerts,
     recipes,
     tensorlake_key::{Place, TensorlakeKey},
+    transfer,
 };
 use crate::components::{Button, HoverHelp, Tier};
 use crate::focus::{self, Mark};
@@ -595,7 +596,9 @@ impl CloseRefusal {
 }
 
 /// How a page shown for a close's refusal is scrolled once it is drawn: to its bottom, then, when the refused control
-/// has a focus handle, to that control by the least distance (`focus::reveal_control`, which moves no focus).
+/// has a focus handle, to that control by the least distance (`focus::reveal_control`, which moves no focus). An
+/// import's outcome, the last line of Export & import, is brought into view the same way
+/// ([`SettingsDialog::show_import_outcome`]).
 ///
 /// Starting from the bottom is what makes the plain reveal enough to show the failure line under the control, without
 /// a reveal of its own for that line. A control above the bottom view is revealed at the view's top, with its line
@@ -864,7 +867,7 @@ impl SettingsDialog {
             };
             if !approval.permits(&next, cx) {
                 if close {
-                    self.reveal_save_failure(next.section(), window, cx);
+                    self.show_page(next.section(), window, cx);
                 }
                 continue;
             }
@@ -992,7 +995,7 @@ impl SettingsDialog {
     fn reveal_key_conflict(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.key_conflict = true;
         self.show_credential_key(cx);
-        self.reveal_save_failure(Section::Credentials, window, cx);
+        self.show_page(Section::Credentials, window, cx);
     }
 
     fn show_credential_key(&mut self, cx: &mut Context<Self>) {
@@ -1015,10 +1018,12 @@ impl SettingsDialog {
             }
             _ => {}
         }
-        self.reveal_save_failure(edit.section(), window, cx);
+        self.show_page(edit.section(), window, cx);
     }
 
-    fn reveal_save_failure(
+    /// Show `section`, leaving search if its results are up. A page already shown stays where it is scrolled. Focus on
+    /// a control this takes off the screen goes to the closest one left, by the focus coordinator's own recovery.
+    pub(super) fn show_page(
         &mut self,
         section: Section,
         window: &mut Window,
@@ -1113,12 +1118,26 @@ impl SettingsDialog {
 
     /// Stay open on the top of the Credentials overview, where a save's missed hosts are listed.
     fn show_delivery_reports(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.search.clear(window, cx);
-        if self.shown != Section::Credentials {
-            self.show(Section::Credentials, window, cx);
-        }
+        self.show_page(Section::Credentials, window, cx);
         self.page_scroll.set_offset(gpui::Point::default());
-        cx.notify();
+    }
+
+    /// Bring the line that says how an import is going, or how it went, into view, if Export & import is on screen. The
+    /// line is that page's last, so it scrolls the way a close's refusal there does ([`CloseScroll`]).
+    pub(super) fn show_import_outcome(&mut self, cx: &mut Context<Self>) {
+        if self.shown == Section::Transfer && !self.search.active() {
+            self.close_scroll = self.reveal_scroll(Target::Transfer(transfer::Control::Import), cx);
+            cx.notify();
+        }
+    }
+
+    /// Something the user did since takes back a close that is still under way: one waiting for work to settle, and one
+    /// whose own Save is out. The saves go on, each telling its own outcome.
+    pub(super) fn take_back_close(&mut self) {
+        self.close_waiting = None;
+        if let Some(save_loop) = &mut self.save_loop {
+            save_loop.close = None;
+        }
     }
 
     /// A pending close owns its completed saves. A newer interactive child needs its own answer before Settings closes.
@@ -1239,7 +1258,7 @@ impl SettingsDialog {
         // Show the affected page only when there is one; with several, stay where the person is.
         let section = edits[0].section();
         if edits.iter().all(|edit| edit.section() == section) {
-            self.reveal_save_failure(section, window, cx);
+            self.show_page(section, window, cx);
         }
         let approved: Vec<_> = edits.iter().map(|edit| edit.approval(cx)).collect();
         let discard = cx.weak_entity();
@@ -1388,7 +1407,7 @@ impl SettingsDialog {
                 .and_then(|id| self.loaded(cx).into_iter().find(|edit| edit.id() == id));
             match refused {
                 Some(edit) => self.reveal_edit_failure(&edit, window, cx),
-                None => self.reveal_save_failure(refusal.section.clone(), window, cx),
+                None => self.show_page(refusal.section.clone(), window, cx),
             }
             self.scroll_to_close_refusal(&refusal, cx);
         } else if self.delivery_generation(cx) > pending.delivery_generation {

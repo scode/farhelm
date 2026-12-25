@@ -113,9 +113,10 @@ error rule and its full list of best-effort exceptions are in the global part.
   (defaults, locking and warnings in detail). Only same-version imports are guaranteed, and an import whose outcome is
   unknown is reported as one that may have replaced the configuration.
 - R-818J3: An import is refused while a Settings save, Test, Clear or Delete a close waits for, a leftover list's Delete
-  question or Delete, a launch or a host-registry change is in flight, a launch is refused while an import is out, a
-  path that is not valid UTF-8 is refused before sending, and a blocker only a deletion clears withholds the confirming
-  answer.
+  question or Delete, a launch or a host-registry change is in flight, or, once its file is chosen, while a question,
+  dialog or menu is open over Settings; a launch is refused while an import is out. Choosing the file otherwise shows
+  Export & import again and takes back a close of Settings still under way. A path that is not valid UTF-8 is refused
+  before sending, and a blocker only a deletion clears withholds the confirming answer.
 
 ## Rules
 
@@ -561,11 +562,17 @@ review
 Clear or Delete that a close of Settings waits for (R-NR1D5), a launch or a host-registry change is in flight (R-0762X);
 while an import is out, the launcher refuses a launch in turn. An inline Delete question open in the Containers or
 Tensorlake leftover list, or a Delete it started that is still out, refuses them too, since the import drops those pages
-and would dismiss the question unanswered (R-2805S, R-56SP9). A file or destination path that is not valid UTF-8 is
-refused before sending. If the user moves on during the inspection, no question opens and the page says so (R-51X61). A
-recipe build or Delete does not refuse the press; the helm's inspection names it as work to wait for (R-TV26A). A
-blocker only a deletion clears (a sandbox, a container, a recipe's built images or unfinished work) withholds the
-confirming answer, since the open question leaves no way to delete it (R-D49ES).
+and would dismiss the question unanswered (R-2805S, R-56SP9). Settings can stay usable behind the Open panel. If a
+question, dialog or menu is open over Settings when the file is chosen, such as the question about unsaved changes, or a
+leftover list has an inline Delete question open or a Delete still out, nothing is imported and a notice says so, since
+a line on the page could be out of view or go with Settings. Otherwise choosing the file shows Export & import again, so
+the question opens over that page and its outcome is in view. It also takes back a close of Settings that is still
+waiting for work (R-NR1D5) or for its own saves (R-MBG7X), since the choice is newer; those saves go on. A file or
+destination path that is not valid UTF-8 is refused before sending. If the user moves on during the inspection, no
+question opens and the page says so (R-51X61). A recipe build or Delete does not refuse the press; the helm's inspection
+names it as work to wait for (R-TV26A). A blocker only a deletion clears (a sandbox, a container, a recipe's built
+images or unfinished work) withholds the confirming answer, since the open question leaves no way to delete it
+(R-D49ES).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::an_import_is_refused_at_the_answer_and_at_the_press_while_other_work_is_out,
@@ -573,4 +580,13 @@ test:crates/gui/farhelm-gui/src/settings/tests.rs::idle_auto_suspend_saves_only_
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::an_import_is_refused_while_a_leftover_delete_question_is_open,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_path_that_is_not_utf8_is_refused_before_anything_is_sent,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_blocker_the_user_must_delete_withholds_the_confirming_answer,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::choosing_a_file_shows_export_and_import_again,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_chosen_file_the_helm_refuses_says_so_in_view,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_file_chosen_under_the_close_question_imports_nothing_and_says_so,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_save_refused_under_the_import_question_does_not_hide_the_result,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_save_refused_while_the_file_is_checked_does_not_hide_the_answer,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::choosing_a_file_takes_back_a_close_whose_save_is_out,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::choosing_a_file_takes_back_a_close_that_is_still_waiting,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_file_chosen_under_an_approval_cards_dialog_imports_nothing,
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_file_chosen_while_a_leftover_delete_question_waits_imports_nothing,
 review

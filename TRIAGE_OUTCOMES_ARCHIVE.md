@@ -68160,3 +68160,30 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   included.
 - Execution: Fixed as decided. Change `pvvvxowl`, bookmark `plan/config-transfer-is-safe/05-refusal-in-view`,
   [#6264](https://github.com/scode/farhelm/pull/6264/changes).
+
+## trailing-config-import-modeless-open-panel.md
+
+- Outcome: `fix code`
+- Assessment: On a Mac you press Import configuration and, while the file window is open, click another Settings page.
+  Choosing the file then asks about the import over that other page. After you confirm, the page goes blank, and the
+  message saying what was imported, or that the import may have replaced your setup, sits on a page you are not looking
+  at. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. import() checks for blocking work
+  before opening the panel and takes the moved-on mark only after the file is chosen (settings/transfer.rs:425-497), so
+  clicks made while the panel is open do not count. holds_close is false while choosing (transfer.rs:243-248), so the
+  close question can open too. configuration_replaced (settings.rs:2042-2073) drops the lazily made pages but leaves the
+  shown page as it is; pages are made only in show() (settings.rs:1084 on) and body() draws only those that exist, for
+  example Recipes at settings.rs:2021-2025, so a visible one goes blank. The outcome line belongs to the Export & import
+  page (transfer.rs:615-656). replace() rechecks blocking work before sending (transfer.rs:553-557), so nothing unsafe
+  is sent. Clicking the page in the sidebar again brings it back. Not verified: That macOS leaves Settings usable behind
+  the Open panel was not observed; the code opens it with beginWithCompletionHandler, and R-5YFKT and the export
+  comments assume Settings stays usable. On Linux it depends on the desktop honoring a modal request. Bucket: `high`.
+  Borderline: rare and undone by one click, so `other` is arguable. The hidden warning that the setup may have been
+  replaced is what supports `high`.
+- Decision: One question settled 21 findings: "Should Farhelm always use what you typed or chose last, and never take it
+  away?" The maintainer chose "Fix them all" on 2026-12-24: Your last choice wins, Launch waits for or includes what you
+  see being filled in, and focus and typed text stay where they are. For this finding that means `fix code`.
+- Completion criteria: Either show the Export & import page again when the import question opens, or remake the visible
+  page after an import. Both are small; the first also puts the result line in view. Also ask nothing if another
+  question is open once the file is chosen. About 80 lines, tests included.
+- Execution: Fixed as decided. Change `rwrlruwz`, bookmark `plan/config-transfer-is-safe/06-import-page`,
+  [#6265](https://github.com/scode/farhelm/pull/6265/changes).

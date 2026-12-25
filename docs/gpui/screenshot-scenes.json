@@ -2596,7 +2596,7 @@
     },
     {
       "golden": "notice-banner",
-      "title": "The notice banner, its button focused",
+      "title": "The banner with two notices, the first one's button focused",
       "reference": "terminal-detached-banner"
     },
     {

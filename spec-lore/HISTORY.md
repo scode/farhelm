@@ -41,6 +41,12 @@ where a later entry describes one of those decisions at more length, it repeats 
   the alternative the outcome allowed; the plan chose asking, because a stored version would miss an update made from
   another computer. The outcome lets the owner check stay out for an Update of a host where nothing answers. Source:
   triage outcome `update-downgrades-stopped-host.md`, plan `host-updates-land-safely`.
+- 2026-12-24 (R-818J3): the maintainer decided that an import asks nothing when another question is open once its file
+  is chosen, and that either Export & import is shown again for the import question or the visible page is remade after
+  the import. Until then the question could open over any page or question, and the import then blanked the page on
+  screen. The plan chose to show Export & import again, because that also puts the result in view, and to say in a
+  notice that nothing was imported. Source: triage outcome `trailing-config-import-modeless-open-panel.md`, plan
+  `config-transfer-is-safe`.
 - 2026-12-24 (R-QTED7): the maintainer decided that Claude's `--settings` is reserved in Custom permission flags too, as
   Grok's leader flags and Codex's profile flag already were. Farhelm passes that flag itself, and a user's own beside it
   could leave one of the two unused with nothing said. Which one Claude honors was not checked; refusing is right either
