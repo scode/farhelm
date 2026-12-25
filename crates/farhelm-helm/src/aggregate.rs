@@ -318,8 +318,8 @@ pub(crate) fn sort_rows(rows: &mut [SessionRow], sort: store::ListSort) {
 /// complete order, which under `created` is the oldest rows and under
 /// `title` is the end of the alphabet. Under `activity` the inactive rows
 /// go first, but the cut is not confined to them: when the active group
-/// alone exceeds the cap, active rows are omitted too. That is what "could
-/// not read to the end" means to the client that sees the flag.
+/// alone exceeds the cap, active rows are omitted too. That is what the
+/// cut-list notice (R-39S32) means to the client that sees the flag.
 fn assemble(
     view: Vec<SessionRow>,
     filter: &store::SessionFilter,
@@ -1194,8 +1194,8 @@ mod tests {
 
     /// The cap cuts a SORTED, FILTERED array and says so; a host's own cap
     /// flag carries through; landing exactly on the cap is not a cut.
-    /// These are the whole of what R-39S32's "could not read to the end"
-    /// notice means, so each half is pinned: the filter applies before the
+    /// These are the whole of what the cut-list notice (R-39S32) means, so
+    /// each half is pinned: the filter applies before the
     /// cap (or `matching` would describe rows the client cannot see), the
     /// cut keeps what sorts FIRST in the requested order, and the flag is
     /// never raised over a list the client did read to the end.

@@ -2096,6 +2096,9 @@ retired: R-ZP6WB
   only the check of its saved records may have failed. It now says that no saved conversation was found, in the words
   that Restart with… already used. Source: triage outcome `trailing-grok-build-ended-never-captured-wording.md`, plan
   `agents-start-behind-wrappers`.
+- 2026-12-24 (R-CYJQ1, R-XDAA9): the promise of a warning about an unsupported filter was removed. It answered an old
+  helm that ignored a filter; today's helm applies the list's query or refuses it; source: triage outcome
+  `cut-session-list-wording-differs-from-spec.md`.
 
 ## Deleting sessions
 

@@ -1719,26 +1719,6 @@
   to the maintainer.
 - Execution: planned in `plans/queue/screen-readers-hear-changes.md`
 
-## cut-session-list-wording-differs-from-spec.md
-
-- Outcome: `fix spec`
-- Assessment: When the session list is too long to show in full, the app says it is truncated. The rules quote different
-  words, and also promise a warning about unsupported filters that the app no longer has. A reader could "fix" the app
-  back to the old text. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The app says
-  "(list truncated)" (session_list.rs, about 1497 and 1501; the sentence at session_list/filters.rs:98-99). R-39S32
-  (CONTRACT/session-list.md:272, also :1225) and R-CTQCG (crates/farhelm-helm/src/ui_channel/CONTRACT.md:301) still say
-  it could not be read to the end. R-CYJQ1 (session-list.md:28) and R-XDAA9 (:425) promise the unsupported-filter
-  warning, which filters.rs:55 notes is gone. Test comments at filters/tests.rs (about 364-367) and order/tests.rs
-  (about 741) are stale too. The app's wording was changed deliberately in #5669. Bucket: `other`. `other` is right: no
-  user effect.
-- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
-  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
-  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
-  For this finding that means `fix spec`. Rules to change: R-39S32, R-CTQCG, R-CYJQ1, R-XDAA9.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Update the
-  four rules and the stale test comments to the current behaviour. No code change.
-- Execution: planned in `plans/queue/rules-sessions-and-launching.md`
-
 ## compact-row-hides-failed-environment-delete.md
 
 - Outcome: `fix code`

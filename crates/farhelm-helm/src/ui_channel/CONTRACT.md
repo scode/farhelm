@@ -306,8 +306,8 @@ enforced_by: test:crates/farhelm-helm/src/ui_channel_tests.rs::an_empty_selected
 Each supervisor lists only its newest 500 sessions, so the one-session read, scoped to the session's host, can still
 miss it. When the read finds nothing and its host's list was cut, the metadata says so (`selected_cut`), because an old
 session the cap left out and a deleted one look the same there. It is a fact about the open session, not the list, so
-`truncated` stays the query's own: under a host filter naming another host the list was read whole, and the list's
-"could not read to the end" would be false.
+`truncated` stays the query's own: under a host filter naming another host the list was read whole, and the list's "list
+truncated" would be false.
 
 Why: without the flag, a whole list missing the open session would read as proof that it was deleted.
 

@@ -797,7 +797,7 @@ pub struct SessionList {
     /// list was cut at the wire's cap (a fact kept with that host's cache,
     /// so it holds for a host that has since gone down and across a helm
     /// restart), or the merged, filtered, sorted array hit the cap. This is
-    /// the one signal behind R-39S32's "could not read to the end" notice;
+    /// the one signal behind the cut-list notice (R-39S32);
     /// nothing else produces it.
     pub truncated: bool,
 }

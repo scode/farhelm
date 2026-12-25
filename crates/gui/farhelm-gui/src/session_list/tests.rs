@@ -1597,8 +1597,8 @@ fn only_a_complete_available_empty_listing_is_an_empty_fleet() {
     assert_eq!(session_pane::empty_state(None), EmptyState::Blank);
 }
 
-/// The count never claims completeness for a cut list: a truncated listing trades the count for the warning, in
-/// R-CYJQ1's words. Ported from the old app's `count_banner`.
+/// The count never claims completeness for a cut list: a truncated listing trades the count for the warning (R-CYJQ1),
+/// in R-39S32's words. Ported from the old app's `count_banner`.
 #[test]
 fn the_count_line_says_n_or_n_of_m_and_a_cut_list_warns() {
     let counts = |total, matching, truncated| CollectionMeta {

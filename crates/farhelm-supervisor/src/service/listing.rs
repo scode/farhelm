@@ -49,8 +49,7 @@ fn list_order_key(info: &SessionInfo) -> (std::cmp::Reverse<i64>, &str) {
 /// is how an item exposes the record the order reads. The flag is true
 /// only when rows were actually dropped — a fleet that lands exactly on
 /// the cap is complete, and saying otherwise would make every client
-/// show a "could not read to the end" notice over a list it did read to
-/// the end.
+/// show the cut-list notice (R-39S32) over a list it did read to the end.
 fn order_and_cut<T>(mut items: Vec<T>, info: impl Fn(&T) -> &SessionInfo) -> (Vec<T>, bool) {
     items.sort_by(|a, b| list_order_key(info(a)).cmp(&list_order_key(info(b))));
     let truncated = items.len() > LIST_SESSIONS_CAP;
@@ -204,8 +203,8 @@ mod tests {
 
     /// The cap keeps the NEWEST rows and says so; a fleet that lands
     /// exactly on the cap is complete. Both halves matter to what a client
-    /// shows: the flag is the only thing behind R-39S32's "could not read
-    /// to the end" notice, so a false positive at the boundary would put
+    /// shows: the flag is the only thing behind the cut-list notice
+    /// (R-39S32), so a false positive at the boundary would put
     /// that notice over a list the client did read to the end, and a cut
     /// that kept the oldest rows would hide exactly the sessions a person
     /// is looking for.

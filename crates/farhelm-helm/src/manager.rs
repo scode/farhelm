@@ -1082,8 +1082,8 @@ struct ActorStatus {
     live_sessions: Option<Arc<Vec<SessionInfo>>>,
     /// Whether this host's most recent successful drain was cut at the
     /// wire's cap (`farhelm_proto::LIST_SESSIONS_CAP`) — the per-host half
-    /// of R-39S32's "could not read to the end" notice, which the merged
-    /// list raises when any contributing host says so.
+    /// of the cut-list notice (R-39S32), which the merged list raises when
+    /// any contributing host says so.
     ///
     /// Refresh state: the last successful drain's own
     /// word, kept across a failed refresh (which produced no word). For a
@@ -16057,8 +16057,8 @@ mod tests {
     /// refresh.
     ///
     /// The flag's journey is the one piece of state machinery the whole-
-    /// list change added, and it is what every client's "could not read to
-    /// the end" notice hangs on. Pinned through the actor rather than at
+    /// list change added, and it is what every client's cut-list notice
+    /// (R-39S32) hangs on. Pinned through the actor rather than at
     /// `drain_sessions` alone because the actor is where the word could be
     /// dropped (a `RefreshStep` built without it) or wrongly cleared (a
     /// failed refresh that reset it), and neither shows at the drain.

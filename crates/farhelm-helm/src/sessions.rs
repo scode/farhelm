@@ -708,7 +708,7 @@ fn list_sort(q: &ListQuery) -> anyhow::Result<store::ListSort> {
 /// are applied. `truncated` means the
 /// client is not looking at the whole view — some host's reply or the
 /// merge hit `farhelm_proto::LIST_SESSIONS_CAP` — and is the only thing
-/// behind R-39S32's "could not read to the end" notice.
+/// behind the cut-list notice (R-39S32).
 ///
 /// The filter parameters narrow the list server-side, which is what makes
 /// "N matching of M" a claim about the whole view rather than about the

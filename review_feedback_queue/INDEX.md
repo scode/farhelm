@@ -1524,10 +1524,6 @@ consequences.
   (`session_list/attention.rs:1070`) draws 'Sessions stay unreachable until this host is updated.' with no role or name,
   so screen readers never get it (`R-R6TZG`).
 
-- [`cut-session-list-wording-differs-from-spec.md`](cut-session-list-wording-differs-from-spec.md) — Spec text:
-  `R-39S32` (`CONTRACT/session-list.md:1222`) and `R-CTQCG` promise 'could not read to the end' for a cut list, but
-  since #5669 the app says 'list truncated' (`session_list.rs:1497`).
-
 - [`compact-row-hides-failed-environment-delete.md`](compact-row-hides-failed-environment-delete.md) — The compact row
   (`session_list/row.rs:505`) draws only the generic 'Host being deleted' cause, so a failed sandbox or container
   deletion never shows as failed or says to retry in Hosts.

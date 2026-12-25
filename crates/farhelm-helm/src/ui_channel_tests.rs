@@ -3518,8 +3518,8 @@ async fn the_open_session_rides_outside_the_listing_cap() {
 /// is read whole, so without a word about the open session the GUI, which
 /// takes a missing open session as deleted only from an uncut listing, would
 /// read a cut-away session as deleted. The word must not be the list's
-/// `truncated`: that list was read to the end, and the GUI says "could not
-/// read the list to the end" from it. Specified, with host A uncut and host B
+/// `truncated`: that list was read to the end, and the GUI shows the cut-list
+/// notice (R-39S32) from it. Specified, with host A uncut and host B
 /// past its cap: the open session cut from B's list is marked `selected_cut`
 /// while the host-A counts stay uncut; an open session B does list is
 /// carried and not marked, although its own read was cut; and an open

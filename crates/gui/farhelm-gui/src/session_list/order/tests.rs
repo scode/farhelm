@@ -738,7 +738,7 @@ fn two_fields_queued_behind_a_third_write_go_out_one_after_the_other(cx: &mut Te
 /// A bare number beside the title says nothing to a screen reader, so the old count was named, and helped on hover,
 /// "Sessions: <count>"; a cut listing's warning took the same name in place of the count. Specified: over two sessions
 /// the count is named "Sessions: 2" and shows that as its hover help; over a listing the helm's cap cut at one of five
-/// sessions, the warning is named "Sessions: Showing 1 of 5 sessions — could not read the list to the end".
+/// sessions, the warning is named "Sessions: Showing 1 of 5 sessions (list truncated)".
 #[gpui::test]
 fn the_count_is_named_and_helped_as_sessions_and_its_text(cx: &mut TestAppContext) {
     let (mut fake, _main, cx) = open(cx);
