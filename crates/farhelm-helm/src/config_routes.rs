@@ -447,7 +447,7 @@ async fn import_bundle(
     // Tunnel consent was reset, so the next tunnel asks its warning again
     // (R-Z0J91); a listener left open would outlive the consent it had. This
     // also closes removed hosts' localhost tunnels, still under the gate, as
-    // host removal does for one host (`hosts::close_removed_host_locked`).
+    // Remove and uninstall do for one host (`hosts::close_removed_host_locked`).
     state.tunnels.close_all_locked().await;
     drop(recipes);
     drop(publication);
@@ -494,7 +494,7 @@ async fn tear_down_removed_hosts(state: &AppState, applied: &ConfigImportApplied
             .provisioning
             .forget_deleted_host_locked(removed, crate::provisioning::RunTask::Abort)
             .await;
-        crate::hosts::forget_removed_host_seal(state, removed);
+        crate::hosts::forget_removed_host_seal(&state.manager, removed);
         // A Podman check of the removed host's endpoint means nothing now.
         state.podman_places.invalidate_check(removed);
         tracing::info!(

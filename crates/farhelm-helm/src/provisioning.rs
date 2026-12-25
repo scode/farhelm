@@ -8834,10 +8834,11 @@ master.touch()
     /// UNINSTALL ends: its progress view goes with the row, so
     /// [`wait_finished`] has nothing to read.
     ///
-    /// The oracle is the LAST effect of the run's removal sequence, the
-    /// connection actor gone, not the row: the row is deleted first, and a
-    /// test that asserted the purge right after seeing it gone could catch
-    /// the run between the two.
+    /// The oracle is the connection actor gone, not the row: the row is
+    /// deleted first, and a test that asserted the purge right after seeing
+    /// it gone could catch the run between the two. The Tailscale cleanup and
+    /// the closing of the host's tunnels still come after the actor, so a
+    /// test about those has to wait for them itself.
     async fn wait_forgotten(harness: &Harness, host: HostId) {
         let forgotten = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
@@ -9100,6 +9101,75 @@ master.touch()
         assert!(!memory.busy.contains(&host));
         assert!(!memory.plans.contains_key(&second.probe_id));
         drop(probe);
+    }
+
+    /// A tunnel outlives its session's agent, so a host with only ended
+    /// sessions can be uninstalled while one of its tunnels still listens.
+    /// The app would then offer no way to close that one port: the host and
+    /// its sessions have left it.
+    ///
+    /// Spec: a tunnel opened from an ended session accepts connections until
+    /// its host is uninstalled, and afterwards its port refuses them
+    /// (R-C5RDQ, R-790N1).
+    #[farhelm_testtrace::test]
+    async fn a_confirmed_uninstall_closes_the_hosts_tunnels() {
+        let exited = farhelm_proto::SessionStatus::Exited { exit_code: Some(0) };
+        let ended = uninstall_session("ended", exited, 0);
+        let (harness, host, _root, _backend, service) =
+            uninstall_fixture(vec![ended.clone()], false).await;
+        let session = crate::store::SessionKey::new(host, ended.id);
+        let mut state = AppState::with_provisioning(
+            Arc::clone(&harness.manager),
+            harness.store.clone(),
+            Arc::clone(&service),
+        );
+        state.link_opener = Some(Arc::new(|_| Ok(())));
+        let state = Arc::new(state);
+        harness
+            .store
+            .update_preferences(crate::store::PreferencePatch {
+                tunnel_consent: Some(Some(true)),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let tunnel = crate::tunnels::open_url(&state, &session, "http://localhost:3000/")
+            .await
+            .unwrap()
+            .tunnel;
+        let local = (std::net::Ipv4Addr::LOCALHOST, tunnel.local_port);
+        tokio::net::TcpStream::connect(local)
+            .await
+            .expect("control: the tunnel listens before the uninstall");
+
+        let planned = service.plan_uninstall(host).await.unwrap();
+        service
+            .start_uninstall(
+                host,
+                ProvisionRequest {
+                    probe_id: planned.probe_id,
+                },
+            )
+            .await
+            .unwrap();
+        wait_forgotten(&harness, host).await;
+        // Closing the tunnels is the last thing the run does, after what
+        // `wait_forgotten` sees, so the port is asked until it refuses.
+        let ended = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Err(error) = tokio::net::TcpStream::connect(local).await {
+                    return error;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the uninstalled host's tunnel still accepts connections");
+        assert_eq!(
+            ended.kind(),
+            std::io::ErrorKind::ConnectionRefused,
+            "the port is closed, not merely failing: {ended}"
+        );
     }
 
     /// Prepare real SSH pins from an isolated status command while the fixture simulates removal.

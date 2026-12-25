@@ -2954,10 +2954,6 @@ consequences.
   `child_capture_bounds_output_and_reaps_timeouts` (`provisioning.rs:9922`) promises that a timed-out or oversized
   command is killed and reaped but asserts only the error text, so removing the kill would pass.
 
-- [`uninstall-leaves-host-tunnels-listening.md`](uninstall-leaves-host-tunnels-listening.md) — Uninstall's last step
-  (`provisioning/service.rs:4063`) forgets the host without closing its sessions' tunnels, as Remove does, so a dead
-  port keeps listening on the user's Mac with no control left to close it (`R-790N1`).
-
 - [`linux-setup-skips-host-recheck.md`](linux-setup-skips-host-recheck.md) — At confirmation only Macs are inspected
   again (`provisioning/service.rs:3378`, `:3524`), so a Linux host whose home or processor changed gets the old plan and
   fails at the last step without naming the cause (`R-1NQV8`, `R-FPR86`).

@@ -4,7 +4,7 @@ depends = ["crates/farhelm-common","crates/farhelm-helm/src/agent_requests","cra
 wire_depends = ["crates/farhelm-supervisor","website"]
 exports = ["crates/farhelm-helm/src/launches"]
 implements = ["helm-connection","durability-and-upgrades","security","destructive-consent","notifications-alerts","feedback-announcements-help","sessions-lifecycle","hosts-connection","environments-credentials","notifications-notices"]
-implements_rules = ["R-RAVMJ","R-Z0J91","R-09A25","R-VCJH0","R-5YFKT","R-818J3","R-AM9XZ","R-655AB","R-Q8HQG"]
+implements_rules = ["R-RAVMJ","R-Z0J91","R-09A25","R-VCJH0","R-5YFKT","R-818J3","R-AM9XZ","R-655AB","R-C5RDQ","R-Q8HQG"]
 mixed = ["crates/farhelm-helm/src","crates/farhelm-helm/src/ssh","crates/farhelm-helm/src/ssh_sign_in","crates/farhelm-helm/tests/fixtures/release","crates/farhelm-helm/tests/fixtures/release/variants/legacy-signature","crates/farhelm-helm/tests/fixtures/release/variants/other-version","crates/farhelm-helm/tests/fixtures/release/variants/two-member","crates/farhelm-helm/tests/fixtures/release/variants/without-linux-aarch64","crates/farhelm-helm/units"]
 
 [[owns]]

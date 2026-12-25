@@ -43,6 +43,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 - 2026-12-24 (R-H041Z, R-T1YQK, R-2FVZK): the maintainer approved the wording under which a resize's redraw is not work
   for sessions read by counting changes, plain shells included. R-2FVZK follows from it. Source: triage outcome
   `viewer-resize-counts-as-agent-activity.md`, plan `status-follows-the-agent`.
+- 2026-12-24 (R-790N1, R-C5RDQ): uninstalling a host closes its localhost tunnels, as Remove already did. R-C5RDQ had
+  named neither, and an uninstall left the ports listening for sessions the app no longer listed, until Farhelm quit or
+  all tunnels were closed. Source: triage outcome `uninstall-leaves-host-tunnels-listening.md`, planning of
+  `host-uninstall-is-complete`.
 - 2026-12-24 (R-V7BFG, R-YMYVG): the 2026-12-08 exception that keeps a custom agent's conversation reporter quiet
   through the Mac forwarder now also covers agent hooks, and R-7340V and R-N2MA1 follow. The rules for hooks already
   promised silence, but the forwarder's error reached the agent's terminal while Farhelm was being uninstalled. The

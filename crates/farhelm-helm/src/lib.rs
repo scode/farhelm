@@ -443,7 +443,9 @@ struct AppState {
     /// helm; tests may leave it `None`.
     link_opener: Option<LinkOpener>,
     /// Session-owned native TCP listeners; shutdown closes accepted relays too.
-    tunnels: tunnels::TunnelManager,
+    /// The same manager as `provisioning`'s, whose removal of a host closes
+    /// that host's listeners.
+    tunnels: Arc<tunnels::TunnelManager>,
     /// Native saves are an embedded-app capability, never a server-helm flag.
     /// The desktop resolves its account's Downloads folder at startup; tests
     /// inject a private directory without changing the process environment.
@@ -574,9 +576,9 @@ impl AppState {
             store,
             auth: auth::AuthState::new(),
             trash_requests: Arc::default(),
+            tunnels: provisioning.tunnels(),
             provisioning,
             link_opener: None,
-            tunnels: tunnels::TunnelManager::default(),
             downloads_dir: None,
             file_opener: None,
             // Test-built helms never reach the production endpoint; a

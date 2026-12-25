@@ -391,6 +391,11 @@ pub(crate) struct ProvisioningService {
     backend: Arc<dyn ProvisioningBackend>,
     pub(super) setup_sign_in: Option<Arc<super::setup_sign_in::SetupSignIn>>,
     delivery: Arc<CredentialDelivery>,
+    /// The localhost tunnels of the helm's application state, which takes
+    /// them from here ([`Self::tunnels`]), so that forgetting a host closes
+    /// its tunnels whoever forgets it (R-C5RDQ). The listeners hold the
+    /// application state only weakly, so sharing them keeps no helm alive.
+    tunnels: Arc<crate::tunnels::TunnelManager>,
     payloads: Arc<dyn PayloadSource>,
     store: HelmStore,
     pub(super) manager: Arc<ConnectionManager>,
@@ -1022,6 +1027,7 @@ impl ProvisioningService {
             backend: sources.backend,
             setup_sign_in: sources.setup_sign_in,
             delivery: sources.delivery,
+            tunnels: Arc::default(),
             payloads: sources.payloads,
             store,
             manager,
@@ -1063,6 +1069,7 @@ impl ProvisioningService {
     ) -> Arc<Self> {
         Arc::new(Self {
             delivery: CredentialDelivery::new(store.clone(), Arc::clone(&backend)),
+            tunnels: Arc::default(),
             backend,
             setup_sign_in: None,
             payloads,
@@ -3178,7 +3185,8 @@ impl ProvisioningService {
     ///
     /// Reserve the Tailscale destination before taking the cache-write lock. Keep the cache-write lock across
     /// deleting the row, purging the helm's host memory and stopping its actor. Retire the masters after dropping
-    /// the cache-write lock, while the destination is still reserved for cleanup.
+    /// the cache-write lock, while the destination is still reserved for cleanup. Close the host's localhost tunnels
+    /// last.
     /// Detached sign-in checks are cancelled after commit. Discovery can finish on its own schedule because its
     /// registration transaction checks the identity of the host it probed.
     ///
@@ -3201,6 +3209,12 @@ impl ProvisioningService {
         if let Some(files) = destination {
             self.cleanup_tailscale_route(&row, files, true).await;
         }
+        // The tunnel gate comes before any cache-write lock (R-DRTZS), so it
+        // is taken only here, where that lock is dropped. It cannot move into
+        // `forget_deleted_host_locked`: a configuration import calls that
+        // with the gate already held.
+        let _mutation = self.tunnels.mutation.lock().await;
+        crate::hosts::close_removed_host_locked(&self.tunnels, &self.manager, host).await;
         Ok(stopped)
     }
 
@@ -3275,6 +3289,11 @@ impl ProvisioningService {
     /// Test composition and Tensorlake hooks must use this service's backend.
     pub(crate) fn credential_delivery(&self) -> Arc<CredentialDelivery> {
         Arc::clone(&self.delivery)
+    }
+
+    /// The one tunnel manager of this helm, for the application state to use.
+    pub(crate) fn tunnels(&self) -> Arc<crate::tunnels::TunnelManager> {
+        Arc::clone(&self.tunnels)
     }
 
     /// The same state directory used for provisioning SSH access and the local supervisor.
