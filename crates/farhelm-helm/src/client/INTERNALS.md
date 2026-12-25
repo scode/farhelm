@@ -57,8 +57,7 @@ retired, and how the writer queues are shaped.
 
 - R-YRG4X: Writer queues differ by direction: helm to supervisor is one 64-frame FIFO with heartbeats first and four
   shared upload and relay permits; supervisor to helm is strict priority, ordinary, then bulk.
-- R-WNJAK: The supervisor's bulk queue, each upload's receiving queue and the helm's download receiver hold
-  `ceil(window / chunk) + 1` frames (129).
+- R-WNJAK: The supervisor's bulk queue and the helm's download receiver hold `ceil(window / chunk) + 1` frames (129).
 - R-01V2W: The closing cancellation also interrupts a frame mid-write; frame synchronization does not justify keeping
   the transport.
 
@@ -228,8 +227,8 @@ test:/crates/farhelm-helm/src/client.rs::a_control_frame_does_not_queue_behind_a
 
 ### R-WNJAK: Window-derived queue depths
 
-The supervisor's bulk queue and each upload's receiving queue use `ceil(window / chunk) + 1`: 129 frames, about 4 MiB of
-full-sized payload. The helm's download receiver uses the same derivation.
+The supervisor's bulk queue and the helm's download receiver use `ceil(window / chunk) + 1`: 129 frames, about 4 MiB of
+full-sized payload.
 
 enforced_by: review
 

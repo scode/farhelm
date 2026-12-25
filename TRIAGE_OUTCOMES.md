@@ -6927,33 +6927,6 @@
   from it is refused with no card and nothing sent. About 25 lines, tests included.
 - Execution: planned in `plans/queue/tests-agent-requests.md`
 
-## upload-short-frames-overflow-receive-queue.md
-
-- Outcome: `fix code`
-- Assessment: You drop a file of more than about 4 MB into a session. If the machine's disk is briefly slower than the
-  transfer, the attachment fails with an obscure message about queued upload data, although nothing is wrong. You have
-  to try again, and on a machine with a slow disk it can keep failing. Confirmed. Checked on main (`230cbcdb1`) by
-  reading the code, not reproduced. The sender limits bytes, not pieces (crates/farhelm-helm/src/client.rs:4633-4672).
-  The receiver's queue holds 129 pieces, and its own comment says a legal sender with small pieces can fill it
-  (crates/farhelm-supervisor/src/service/uploads.rs:35-54). A full queue ends the transfer (service/connection.rs,
-  around 440). Each piece is acknowledged only after its disk write. The relay sends whatever it holds whenever no more
-  body data is ready (crates/farhelm-helm/src/uploads.rs, around 230). hyper 1.12.0 waits for the handler to take one
-  body item before it reads the next (proto/h1/dispatch.rs:225-252), so each read normally ends in a short piece.
-  Tunnels already limit by bytes (crates/farhelm-proto/src/tcp_relay.rs:1-5). R-YQ1ZW sets no piece count, so the
-  receiver ends transfers that kept the rules. Not verified: How large the reads are in practice and how often a disk
-  pause is long enough. An upload of well over 4 MB through a real HTTP connection with a delayed write would settle it.
-  No existing test sends more than 4 MiB of short pieces. Bucket: `other`. other while the frequency is unknown. This is
-  the finding of the batch most likely to deserve high: size and trigger are ordinary, and it can repeat on a slow disk.
-- Decision: One question settled 29 findings: "Should one slow, failed or oversized thing be kept from breaking or
-  blocking everything around it?" The maintainer chose "Fix all" on 2026-12-24: Farhelm retries a failed check before
-  giving up, does slow work without holding up other actions, and refuses an oversized request instead of dropping the
-  connection. Whatever it does to be faster falls back to the slower way when it fails. For this finding that means
-  `fix code`.
-- Completion criteria: Limit the receiver's queue by bytes, as tunnels do, or merge small pieces into the last queued
-  one, and add a test with a held write and many short pieces. Fixing the receiving side also covers older helms. About
-  130 lines, tests included.
-- Execution: planned in `plans/queue/host-commands-do-not-wait.md`
-
 ## open-url-lost-answer-says-retry-free.md
 
 - Outcome: `fix spec`

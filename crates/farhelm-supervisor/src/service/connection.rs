@@ -14,7 +14,7 @@ use super::channels::ConnectionChannels;
 use super::core::{Supervisor, error_kind};
 use super::handlers::{handle_control, handle_restricted_control};
 use super::terminals::{ActiveAttach, AttachInput, AttachmentKey, TerminalId, join_forwarder};
-use super::uploads::{UPLOAD_PRIORITY_QUEUE, UploadCommand, UploadRoute, UploadSignal};
+use super::uploads::{UPLOAD_PRIORITY_QUEUE, UploadRoute, UploadSignal};
 use anyhow::Context;
 use farhelm_proto::grid::GridInput;
 use farhelm_proto::io::{
@@ -408,63 +408,19 @@ where
                 // channel is only ever one stream (the begin and
                 // attach handlers each refuse a channel the other holds).
                 //
-                // Nothing here awaits. Chunk delivery is a `try_send` and
-                // every rejection is a decision rather than a wait,
-                // because this loop is also the only thing that can
-                // deliver the `AbortUpload` or the `Detach` that would
-                // resolve the situation: a read loop parked on a full
-                // upload queue cannot read the frame that would drain it.
+                // Nothing here awaits: `UploadRoute::receive` turns every
+                // rejection into a decision, because this loop is also the
+                // only thing that can deliver the `AbortUpload` or the
+                // `Detach` that would resolve the situation.
                 farhelm_proto::FrameKind::Data
                     if channels
                         .upload(frame.channel)
                         .is_some_and(UploadRoute::is_live) =>
                 {
-                    let channel = frame.channel;
                     let route = channels
-                        .upload(channel)
+                        .upload(frame.channel)
                         .expect("the guard above matched this channel");
-                    // Size is checked HERE rather than in the transfer's
-                    // task, and the difference is memory: a frame handed
-                    // to the queue has already been allocated, and
-                    // `UPLOAD_CHUNK_QUEUE` slots of `MAX_FRAME_LEN`
-                    // frames is orders of magnitude more than the credit
-                    // window this connection is supposed to cost. Rejected
-                    // the channel-correlated way (`UPLOAD_CHUNK_BYTES`'s
-                    // own contract): a data frame has no `req_id` to hang
-                    // an `Error` on.
-                    if frame.body.len() > farhelm_proto::UPLOAD_CHUNK_BYTES {
-                        let _ = route.signals.try_send(UploadSignal {
-                            reason: format!(
-                                "an upload chunk of {} bytes exceeds the {}-byte chunk limit",
-                                frame.body.len(),
-                                farhelm_proto::UPLOAD_CHUNK_BYTES
-                            ),
-                            tell_client: true,
-                            session_gone: false,
-                        });
-                        continue;
-                    }
-                    match route.commands.try_send(UploadCommand::Chunk(frame.body)) {
-                        Ok(()) => {}
-                        // More queued than the credit window can justify
-                        // (see `UPLOAD_CHUNK_QUEUE`): this transfer is
-                        // ended rather than allowed to buffer without
-                        // bound, and the client is told on its channel.
-                        Err(mpsc::error::TrySendError::Full(_)) => {
-                            let _ = route.signals.try_send(UploadSignal {
-                                reason: "this connection queued more upload data than it could \
-                                         be credited for"
-                                    .to_string(),
-                                tell_client: true,
-                                session_gone: false,
-                            });
-                        }
-                        // The transfer ended between the guard above and
-                        // this send; the bytes belong to nothing. Its
-                        // route stays as a tombstone until the task
-                        // publishes its ending.
-                        Err(mpsc::error::TrySendError::Closed(_)) => {}
-                    }
+                    route.receive(&frame.body);
                 }
                 farhelm_proto::FrameKind::Data => {
                     // Route input only if this channel is still the live
@@ -832,7 +788,8 @@ where
     // nobody will ever commit — the signal is selected on first, so the
     // transfer stops where it stands and removes its staging file
     // (PLAN_M4.md item 4's channel-loss cleanup). Dropping the routes
-    // afterwards closes the command channels behind it.
+    // afterwards ends each inbox and closes its commit channel, so a transfer
+    // that missed the signal still ends.
     for route in channels.uploads() {
         let _ = route.signals.try_send(UploadSignal {
             reason: "the client's connection closed".to_string(),

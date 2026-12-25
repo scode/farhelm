@@ -765,6 +765,9 @@ async fn an_oversized_chunk_aborts_the_transfer() {
 /// Injected through the write seam because a genuine ENOSPC around a temp
 /// directory is neither portable nor deterministic, and because what needs
 /// exercising is the supervisor's reaction rather than the kernel's.
+///
+/// The chunks are full-sized because the supervisor may join shorter ones
+/// into one write, and this test needs a second write to fail.
 #[farhelm_testtrace::test]
 async fn a_storage_failure_mid_stream_aborts_the_transfer_and_publishes_nothing() {
     use farhelm_supervisor::files::{FaultSeam, RealFs};
@@ -798,10 +801,12 @@ async fn a_storage_failure_mid_stream_aborts_the_transfer_and_publishes_nothing(
     let (session, _work) = basic_session(&h).await;
     let mut peer = RawPeer::connect(&h.sup).await;
 
-    let started = peer.begin(1, &session.id, 1, "big.bin", 256).await;
+    let started = peer
+        .begin(1, &session.id, 1, "big.bin", 2 * UPLOAD_CHUNK_BYTES as u64)
+        .await;
     assert!(matches!(started, ControlMsg::UploadStarted { .. }));
-    peer.chunk(1, vec![b'x'; 128]).await;
-    peer.chunk(1, vec![b'x'; 128]).await;
+    peer.chunk(1, vec![b'x'; UPLOAD_CHUNK_BYTES]).await;
+    peer.chunk(1, vec![b'x'; UPLOAD_CHUNK_BYTES]).await;
 
     let outcome = peer.next_outcome(20).await;
     let ControlMsg::UploadAborted { channel, reason } = outcome else {
@@ -1824,16 +1829,21 @@ async fn a_commit_time_filesystem_fault_is_a_correlated_error_with_no_debris() {
 /// (with `UploadAborted`) would leave that request pending forever, so
 /// the paste would hang rather than fail — the one outcome R-EDBS2's
 /// "upload failures must be visible" rules out.
+///
+/// The chunks are full-sized because the supervisor may join shorter ones
+/// into one write, and it is the second write that fails here.
 #[farhelm_testtrace::test]
 async fn a_commit_queued_behind_a_failing_chunk_is_still_answered() {
     let h = upload_harness(FailingFs::seam("write", 1), SupervisorTimeouts::default()).await;
     let (session, _work) = basic_session(&h).await;
     let mut peer = RawPeer::connect(&h.sup).await;
 
-    let started = peer.begin(1, &session.id, 1, "shot.png", 16).await;
+    let started = peer
+        .begin(1, &session.id, 1, "shot.png", 2 * UPLOAD_CHUNK_BYTES as u64)
+        .await;
     assert!(matches!(started, ControlMsg::UploadStarted { .. }));
-    peer.chunk(1, vec![b'x'; 8]).await;
-    peer.chunk(1, vec![b'x'; 8]).await;
+    peer.chunk(1, vec![b'x'; UPLOAD_CHUNK_BYTES]).await;
+    peer.chunk(1, vec![b'x'; UPLOAD_CHUNK_BYTES]).await;
     peer.control(&ControlMsg::CommitUpload {
         req_id: 2,
         channel: 1,
@@ -1867,7 +1877,9 @@ async fn a_commit_queued_behind_a_failing_chunk_is_still_answered() {
 /// slow disk, seconds of pointless writes after the user cancelled, and
 /// on a session delete, writes into a directory that is being taken
 /// away. Measured by counting the acks that keep arriving after the
-/// abort: each one is a chunk that was written anyway.
+/// abort: each one is a chunk that was written anyway. That count needs
+/// full-sized chunks, since the supervisor may join shorter ones into one
+/// write with one ack.
 #[farhelm_testtrace::test]
 async fn an_abort_stops_a_transfer_with_chunks_still_queued() {
     let h = upload_harness(
@@ -1880,11 +1892,17 @@ async fn an_abort_stops_a_transfer_with_chunks_still_queued() {
 
     let chunks = 12usize;
     let started = peer
-        .begin(1, &session.id, 1, "shot.png", (chunks * 8) as u64)
+        .begin(
+            1,
+            &session.id,
+            1,
+            "shot.png",
+            (chunks * UPLOAD_CHUNK_BYTES) as u64,
+        )
         .await;
     assert!(matches!(started, ControlMsg::UploadStarted { .. }));
     for _ in 0..chunks {
-        peer.chunk(1, vec![b'x'; 8]).await;
+        peer.chunk(1, vec![b'x'; UPLOAD_CHUNK_BYTES]).await;
     }
     peer.control(&ControlMsg::AbortUpload { channel: 1 }).await;
 

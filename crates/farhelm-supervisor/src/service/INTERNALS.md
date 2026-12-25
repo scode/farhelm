@@ -1,7 +1,8 @@
 # The supervisor's protocol server: internals
 
-Rules for changing the server's connection handling and the TCP relay pumps. Several of them protect code that looks
-like multi-UI or multi-helm support and is not: a cleanup that removes it breaks reconnects and older helms.
+Rules for changing the server's connection handling, the TCP relay pumps and attachment uploads. Several of them protect
+code that looks like multi-UI or multi-helm support and is not: a cleanup that removes it breaks reconnects and older
+helms.
 
 ## Summary
 
@@ -23,6 +24,10 @@ like multi-UI or multi-helm support and is not: a cleanup that removes it breaks
   cancellation ends parked work.
 - R-XETRS: Relays have no idle timer; task ownership and transport teardown cancel them, and shared-writer stall limits
   still apply to transport writes.
+
+**Uploads**
+
+- R-00NAE: An upload's receiving queue is bounded by bytes, one credit window, never by a number of frames.
 
 ## Rules
 
@@ -72,3 +77,12 @@ review
 Why: an idle WebSocket is healthy.
 
 enforced_by: review
+
+### R-00NAE: The upload queue counts bytes
+
+A sender may fill its window with short frames (R-YQ1ZW sets no minimum), so many frames are not misbehavior. Data
+beyond the window ends that upload alone, and the connection's reader never waits for the disk (R-PG6P2).
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/uploads.rs::short_pieces_within_the_window_never_overflow_the_queue,
+test:crates/farhelm-supervisor/src/service/uploads.rs::data_beyond_the_window_ends_the_upload, review
