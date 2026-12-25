@@ -394,10 +394,10 @@ linux/launcher-custom-yolo-question--dark.png 9a92096eea2fa29f15d946faf2b9cb90ba
 linux/launcher-custom-yolo-question--light.png 2a7701ade25a41b707f5f56f972a32497abfd025
 linux/launcher-deleted-custom-quick-launch--dark.png 784d2f7909e1cd8cf50960d5f0f92f6bedb21393
 linux/launcher-deleted-custom-quick-launch--light.png 8cdb68b265b2dab02ccd7ccd22f91d1403244082
-linux/launcher-experimental-agent--dark.png 4aaf46be2184464d444f1ed60a0378c014da4b45
-linux/launcher-experimental-agent--light.png 9a326dc4b9821b442f76b72f4bca4c1f3bad9f0f
-linux/launcher-experimental-agent-narrow--dark.png ba591cb9dbd0ee0be7b091b87e3b6ae361e76d01
-linux/launcher-experimental-agent-narrow--light.png 77bcf3a8df59d808a060ff3f00df82bba7d0994b
+linux/launcher-experimental-agent--dark.png 81fac851d6b642656d1344938d10b25bdba0bba8
+linux/launcher-experimental-agent--light.png 38d448dc32656a6ec76c46f97b6a8c9eafc699ae
+linux/launcher-experimental-agent-narrow--dark.png 3a03cbe2379fd656f9ee50295f99ead0b9251dbc
+linux/launcher-experimental-agent-narrow--light.png b840ea9767d7ae4c3d51af7b974178dce19f7e17
 linux/launcher-held-host-help--dark.png 4f23ab2516cc34d504f3acce26f446353f94825b
 linux/launcher-held-host-help--light.png a66935ee201f01efc3b95ff529fc35206ce4de1e
 linux/launcher-hook-setup--dark.png 969e3228e02902a203fec4108eeb070aa18d3b44

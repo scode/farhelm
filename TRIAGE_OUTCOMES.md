@@ -2912,24 +2912,6 @@
   wheel, and a new gesture or pointer move that ends the previous claim. About 45 lines, tests included.
 - Execution: planned in `plans/queue/tests-direct-agent.md`
 
-## experimental-badge-highlight-not-pictured.md
-
-- Outcome: `fix code`
-- Assessment: The Experimental badge changes color on a highlighted row so it stays readable. No reference picture is
-  made to show that, so the badge could become unreadable there without anyone noticing. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. crates/gui/farhelm-gui/src/goldens/launcher.rs:903-916 describes
-  and sets up the scenes, and `show_experimental` (:2223-2268) waits only for the badge to be visible, never for its row
-  to be highlighted. The badge is drawn at launcher search.rs:1380, 1405, 1531 and start.rs:547, 735. R-X7A0R requires
-  the inverse contrast; R-ZXHK1 leaves golden coverage to review. The captures in tests/goldens.txt:389-392 have changed
-  since the finding was written. Not verified: I did not look at the pictures themselves. Bucket: `other`.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Highlight the badged row in the narrow scene and the recent setup in the wide one, require the
-  highlight before capture, and re-capture. About 25 lines, tests included.
-- Execution: planned in `plans/queue/tests-launcher-and-templates.md`
-
 ## flags-block-and-divider-ring-not-pictured.md
 
 - Outcome: `fix code`

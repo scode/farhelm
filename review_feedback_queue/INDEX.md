@@ -1734,10 +1734,6 @@ consequences.
   phase or a pointer move to table panning (`direct_agent/view.rs:7677`, `:9244`), so that wiring could break unnoticed
   (`R-PW8TS`).
 
-- [`experimental-badge-highlight-not-pictured.md`](experimental-badge-highlight-not-pictured.md) — Test gap: the
-  experimental-agent launcher scenes (`goldens/launcher.rs:879`) claim to pin the inverse badge on a marked or
-  highlighted row, but never highlight one.
-
 - [`flags-block-and-divider-ring-not-pictured.md`](flags-block-and-divider-ring-not-pictured.md) — Test gap:
   `CustomFlags` (`components/custom_flags.rs:26`) and the divider's focus ring (`components/divider.rs:229`) have no
   golden, although `R-ZXHK1` says every component has one.
