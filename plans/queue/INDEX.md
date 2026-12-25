@@ -24,7 +24,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `tests-launcher-and-templates.md` — Keep a quick launch's suggested name selected when the session is renamed, and repair launcher and template tests.
 - [complete] `tests-helm-store.md` — Repair twelve tests for saved hosts, settings import, containers and sandboxes that miss the faults they are meant to catch.
 - [complete] `settings-pages-keep-edits.md` — Clear stale messages in Settings, make Discard final, and leave you where you are when a page's save is refused.
-- [in-flight ae7e87] `host-setup-questions-hold.md` — Make host questions, menus and Retry do what they showed, and report refused host work in a notice when Hosts is closed. (after `menus-act-on-what-you-chose.md`)
+- [complete] `host-setup-questions-hold.md` — Make host questions, menus and Retry do what they showed, and report refused host work in a notice when Hosts is closed. (after `menus-act-on-what-you-chose.md`)
 - [complete] `terminal-links-open-whole.md` — Open printed web addresses and file paths whole, and make a click in the terminal do only one thing.
 - [blocked] `launcher-environments-explain.md` — Make the launcher explain failed saves and unavailable recipes, ignore outdated presses, and find sessions by "local".
 - [pending] `recipes-and-containers-settings.md` — Show the current state of recipe builds, leftover containers and failed deletions, and guard paid build buttons. (after `host-commands-do-not-wait.md`, `containers-leave-nothing-behind.md`)
