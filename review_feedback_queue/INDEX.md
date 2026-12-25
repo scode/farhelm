@@ -527,10 +527,6 @@ consequences.
   so opening another session on the host redirects the launch into its folder; only host-resuming launches are
   protected.
 
-- [`zshenv-path-breaks-proxyjump-sign-in.md`](zshenv-path-breaks-proxyjump-sign-in.md) — Interactive sign-in finds its
-  jump helper only through PATH (`ssh_sign_in.rs:242`), so a `~/.zshenv` that sets PATH outright makes every ProxyJump
-  host unreachable from Farhelm, though plain ssh works.
-
 - [`tailscale-ssh-browser-check-link-hidden.md`](tailscale-ssh-browser-check-link-hidden.md) — Sign-in turns only
   askpass requests into questions (`ssh_sign_in.rs:794`), so the browser-check link a Tailscale SSH server prints
   appears only in the timeout error, after Farhelm has ended the attempt.

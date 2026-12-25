@@ -26,7 +26,8 @@ use crate::feed::FleetEvents;
 
 /// OpenSSH calls the executable with just its question. The private symlink gives the CLI an unambiguous entry point.
 pub const ASKPASS_PROGRAM_NAME: &str = "farhelm-askpass";
-/// OpenSSH uses this slash-free program name when it generates the command for a jump host.
+/// The last part of the path that OpenSSH is called by during sign-in. It repeats that path in the command it generates
+/// for a jump host, and the CLI recognizes this name in it.
 pub const ASKPASS_JUMP_PROGRAM_NAME: &str = "farhelm-ssh-jump";
 pub(crate) const ASKPASS_SOCKET_ENV: &str = "FARHELM_SSH_ASKPASS_SOCKET";
 pub(crate) const ASKPASS_SSH_PROGRAM_ENV: &str = "FARHELM_SSH_ASKPASS_PROGRAM";
@@ -218,14 +219,46 @@ pub fn run_askpass(question: &std::ffi::OsStr) -> std::io::Result<()> {
 }
 
 /// The generated ProxyJump command omits the parent client's `-o` flags. Supply the same one-try limit to each hop,
-/// with the original argv forwarded intact. The program name comes from the helm-owned launch environment.
-pub fn run_askpass_jump(args: impl IntoIterator<Item = std::ffi::OsString>) -> std::io::Result<()> {
+/// with the original argv forwarded intact. The program name comes from the helm-owned launch environment. `called_as`
+/// is the name this process was called by.
+pub fn run_askpass_jump(
+    called_as: &std::ffi::OsStr,
+    args: impl IntoIterator<Item = std::ffi::OsString>,
+) -> std::io::Result<()> {
     use std::os::unix::process::CommandExt as _;
 
     let program = std::env::var_os(ASKPASS_SSH_PROGRAM_ENV).ok_or(std::io::ErrorKind::NotFound)?;
-    Err(std::process::Command::new(program)
-        .arg0(ASKPASS_JUMP_PROGRAM_NAME)
+    Err(jump_client(&program, called_as)
         .args(["-o", crate::ssh::SSH_ONE_PASSWORD_PROMPT])
         .args(args)
         .exec())
+}
+
+/// The jump's own ssh can have a further jump to start, and builds that command from its name too. Passing on the whole
+/// path keeps the helper in the chain whatever a shell's startup file did to PATH.
+fn jump_client(program: &std::ffi::OsStr, called_as: &std::ffi::OsStr) -> std::process::Command {
+    use std::os::unix::process::CommandExt as _;
+
+    let mut ssh = std::process::Command::new(program);
+    ssh.arg0(called_as);
+    ssh
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A chain of jump hosts starts one ssh from another. If a link were called by the bare helper name, the next one
+    /// would depend on PATH again, which a shell's startup file may have replaced.
+    #[farhelm_testtrace::test]
+    fn a_jump_client_keeps_the_name_the_helper_was_called_by() {
+        let called_as = "/private/ask-1/farhelm-ssh-jump";
+        // `sh -c` reports its own argv[0] as `$0`. A script could not, because the kernel replaces it.
+        let output = jump_client("/bin/sh".as_ref(), called_as.as_ref())
+            .args(["-c", r#"printf %s "$0""#])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), called_as);
+    }
 }

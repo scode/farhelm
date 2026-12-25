@@ -242,25 +242,15 @@ impl SignIn {
         let helper = private.path().join(askpass::ASKPASS_PROGRAM_NAME);
         let cli = std::path::absolute(&self.cli)?;
         symlink(&cli, &helper).context("locating the SSH sign-in helper")?;
-        symlink(
-            &cli,
-            private.path().join(askpass::ASKPASS_JUMP_PROGRAM_NAME),
-        )
-        .context("locating the SSH jump helper")?;
+        let jump = private.path().join(askpass::ASKPASS_JUMP_PROGRAM_NAME);
+        symlink(&cli, &jump).context("locating the SSH jump helper")?;
         let listener = UnixListener::bind(&socket).context("opening the SSH sign-in socket")?;
         std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
 
         let interactive = ssh::ssh_sign_in_args(destination, &self.state_dir, connection, &access)?;
-        // OpenSSH generates ProxyJump using argv[0]. A unique name resolved by this client's PATH avoids inserting
-        // a user path into a shell command. The directory has no `ssh` entry to shadow the original program.
-        let path = std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
-        let search = std::env::join_paths(
-            std::iter::once(private.path().to_path_buf()).chain(std::env::split_paths(&path)),
-        )
-        .context("setting the SSH jump helper's path")?;
         let mut command = Command::new(program);
+        name_for_jumps(&mut command, &jump);
         command
-            .arg0(askpass::ASKPASS_JUMP_PROGRAM_NAME)
             .args(interactive)
             .arg("true")
             .env("SSH_ASKPASS", &helper)
@@ -268,7 +258,6 @@ impl SignIn {
             .env_remove("SSH_ASKPASS_PROMPT")
             .env(askpass::ASKPASS_SOCKET_ENV, &socket)
             .env(askpass::ASKPASS_SSH_PROGRAM_ENV, program)
-            .env("PATH", search)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -357,6 +346,23 @@ impl SignIn {
             evidence = evidence.and_then_command(check);
         }
         Err(attach(error, evidence))
+    }
+}
+
+/// Call `ssh` by the path of the jump `helper`, so that the client OpenSSH starts for a `ProxyJump` is the helper.
+///
+/// OpenSSH builds the jump's command from its own name (`argv[0]`) and runs it with `$SHELL -c`. The name must be an
+/// absolute path, because a startup file such as `~/.zshenv` can replace PATH before that shell looks a bare name up.
+/// It must also mean the same to every shell and in OpenSSH's own `%` expansion, so a path with any other character is
+/// not used. Then ssh keeps its own name. The jump still works and its questions still reach the app, without the
+/// limit of one password prompt that the helper adds.
+fn name_for_jumps(ssh: &mut Command, helper: &Path) {
+    let plain = helper.to_str().is_some_and(|path| {
+        path.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._+-".contains(c))
+    });
+    if plain {
+        ssh.arg0(helper);
     }
 }
 
