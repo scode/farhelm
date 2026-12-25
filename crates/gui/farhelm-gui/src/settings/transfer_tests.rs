@@ -1023,12 +1023,13 @@ fn searching_for_a_locked_opt_in_shows_it_without_moving_focus_later(cx: &mut Te
 }
 
 /// R-0CP42 and R-HXPNJ: Skip session confirmations never skips the configuration import question, and its help must
-/// say so, or someone who turned it on could expect an import to replace everything without asking. Its exception for
+/// say so, or someone who turned it on could expect an import to replace everything without asking. The Mac's Cmd+W
+/// after a closed tab (R-X3S14) is named too, or its question would look like the switch not working. Its exception for
 /// open terminal tabs has to be as wide as the behavior (R-PAD9D, R-CR7XB): every Delete or Replace of a session with
 /// open tabs asks, and help that named Delete alone, or said "a single session", would tell someone that the others
 /// close their terminals unasked. Specified: in both states the switch's help names config imports and says that
 /// deleting or replacing a session with open terminal tabs still asks, without limiting that to a single session, and
-/// searching the import words finds the switch.
+/// that Cmd+W right after a tab closes asks; and searching the import words finds the switch.
 #[gpui::test]
 fn the_skip_confirmations_help_names_configuration_import(cx: &mut TestAppContext) {
     for on in [false, true] {
@@ -1039,6 +1040,10 @@ fn the_skip_confirmations_help_names_configuration_import(cx: &mut TestAppContex
         );
         assert!(
             help.contains("Deleting or replacing a session with open terminal tabs"),
+            "help with the switch {on}: {help}"
+        );
+        assert!(
+            help.contains("On a Mac, pressing ⌘W right after a terminal tab closes also asks"),
             "help with the switch {on}: {help}"
         );
         assert!(

@@ -1706,8 +1706,9 @@ pub(crate) fn idle_option_help(minutes: u32, label: &str) -> String {
 }
 
 /// Settings' help under Skip session confirmations: what the switch skips, and the confirmations that still ask
-/// (R-0CP42). Deleting or replacing a session with terminal tabs open still asks (R-PAD9D, R-CR7XB), and so does
-/// deleting any session in a disposable environment, whichever provider runs it (R-KZ5JW). The sentence names
+/// (R-0CP42). Deleting or replacing a session with terminal tabs open still asks (R-PAD9D, R-CR7XB), and so do deleting
+/// any session in a disposable environment, whichever provider runs it (R-KZ5JW), and the Mac's Cmd+W right after a
+/// shown terminal tab went (R-X3S14). The sentence names
 /// every provider's sessions at once, so it is chosen here rather than in the settings code (AGENTS.md, "Code rules"):
 /// its one arm lists every provider, and a new provider fails to compile here until someone adds it to the arm, which
 /// is the moment to make the sentence name that provider's sessions too.
@@ -1717,6 +1718,7 @@ pub(crate) fn skip_session_confirmations_help() -> &'static str {
         ProviderKind::Tensorlake | ProviderKind::Podman => {
             "Stop, delete, replace, restart, and close terminal tabs on the first click. Deleting or replacing a \
              session with open terminal tabs, or deleting any sandbox or container session, still asks to confirm. \
+             On a Mac, pressing ⌘W right after a terminal tab closes also asks. \
              Stop and suspend skips only the warning about open tabs. Farhelm still asks before suspending if work \
              may be active or sessions will be skipped. Other prompts (YOLO mode, hosts, trash, and config imports) \
              aren't affected."

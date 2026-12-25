@@ -230,7 +230,7 @@ impl SessionList {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(ask) = begin(target, false, cx) {
+        if let Some(ask) = begin(target, Asks::WhenAlive, cx) {
             let again = self.ask_again_at_row(window, cx);
             self.ask_about_row(&target.key, ask, mark, confirming(Some(again)), window, cx);
         }
@@ -267,23 +267,35 @@ impl SessionList {
     }
 }
 
+/// How readily a Delete asks where it was pressed, beyond the Deletes that ask from everywhere ([`asks_row`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Asks {
+    /// Only when the row shows something alive, and not while the preference skips questions: a session's menu and the
+    /// marked bar.
+    WhenAlive,
+    /// Unless the preference skips questions: the header's Delete and its shortcut (R-PWN9D).
+    UnlessSkipped,
+    /// Whatever the preference says: the Mac's Cmd+W right after a shown terminal tab went, which was most likely meant
+    /// for that tab (R-X3S14).
+    Always,
+}
+
 /// Whether the drawn Delete requires confirmation, before anything is sent: [`asks_row`] for one session's own
-/// Delete. The header and its shortcut set `ask_when_nothing_alive`; the row menu does not.
-pub(super) fn asks(target: &menu::Actionable, ask_when_nothing_alive: bool) -> bool {
+/// Delete. `pressed` says where it was pressed.
+pub(super) fn asks(target: &menu::Actionable, pressed: Asks) -> bool {
     asks_row(
         &target.row,
         target.environment_delete.is_some(),
         target.skips_questions,
-        ask_when_nothing_alive,
+        pressed,
     )
 }
 
 /// The one policy for whether a Delete of `row` asks, shared by the single Delete ([`asks`]) and each row of a bulk
 /// Delete (`super::bulk`), so that no way to delete a session can miss the Deletes that always ask (R-PAD9D): an
 /// environment session's (`is_environment`, in either lane) and one with open terminal tabs
-/// ([`asks_despite_skipping`]). Anything else asks only while the preference does not skip questions
-/// (`skips_questions`), and then only when the row shows something alive or the caller asks regardless
-/// (`ask_when_nothing_alive`, the one part that differs by where Delete was pressed).
+/// ([`asks_despite_skipping`]). Anything else depends on where Delete was pressed (`pressed`, [`Asks`]) and on whether
+/// the preference skips questions (`skips_questions`).
 ///
 /// Every argument must come from the frame the user pressed in, the preference included: the answer decides whether
 /// that press alone is the user's consent (R-MSEN9).
@@ -291,11 +303,15 @@ pub(super) fn asks_row(
     row: &SessionRow,
     is_environment: bool,
     skips_questions: bool,
-    ask_when_nothing_alive: bool,
+    pressed: Asks,
 ) -> bool {
     is_environment
         || asks_despite_skipping(row)
-        || (!skips_questions && (ask_when_nothing_alive || !shows_nothing_alive(row)))
+        || match pressed {
+            Asks::WhenAlive => !skips_questions && !shows_nothing_alive(row),
+            Asks::UnlessSkipped => !skips_questions,
+            Asks::Always => true,
+        }
 }
 
 /// Whether a Delete or a Replace of `row` asks even while **Skip session confirmations** is on: whenever the row lists
@@ -320,13 +336,13 @@ pub(crate) fn asks_despite_skipping(row: &SessionRow) -> bool {
 /// builder for [`confirm`] or [`confirming`]. Otherwise send at once with the guard of the row as drawn.
 pub(crate) fn begin<'a>(
     target: &'a menu::Actionable,
-    ask_when_nothing_alive: bool,
+    pressed: Asks,
     cx: &mut App,
 ) -> Option<impl Fn() -> Question<Frozen> + 'a> {
     let (key, row) = (&target.key, &target.row);
     let guard = guard(row);
     let environment = &target.environment_delete;
-    if !asks(target, ask_when_nothing_alive) {
+    if !asks(target, pressed) {
         send_delete(key, guard, cx);
         return None;
     }

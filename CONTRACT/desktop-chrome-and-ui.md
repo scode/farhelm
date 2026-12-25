@@ -84,8 +84,9 @@ keyboard-focus part; the session list's own rows and filters are in the session-
   R-6VHWT.
 - R-8CDKF: New's hover text names the Cmd+N shortcut in the Mac desktop app only; the Linux app has no New shortcut.
 - R-X3S14: Cmd+W (Mac) or Ctrl+Shift+Backspace (Linux) invokes the open session's header Delete with its usual
-  confirmation; on Mac with a shell tab shown it closes that tab; with no session open it does nothing. These key
-  actions apply only to presses and repeats that dictation has not consumed under R-6VHWT.
+  confirmation (and always asking right after a shown shell tab went, on Mac); on Mac with a shell tab shown it closes
+  that tab; with no session open it does nothing. These key actions apply only to presses and repeats that dictation has
+  not consumed under R-6VHWT.
 - R-QZBPF: The Linux Delete chord leaves text editors other than the terminal alone, and a visible modal keeps keyboard
   ownership.
 - R-JV4T2: Cmd+L (Mac) or Ctrl+Shift+L (Linux) opens Rename for the open session, even if its row is filtered out;
@@ -428,9 +429,22 @@ These key actions apply only to presses and repeats that dictation has not consu
 The shortcut keeps the header Delete's ordinary confirmation and busy rules. In the Mac app it deletes while the
 session's main terminal is shown; with a shell tab shown, Cmd+W closes that tab instead (the terminal-tabs part).
 
+When the shown shell tab goes and the main terminal takes its place, a Cmd+W pressed before any other key press or click
+asks before deleting, even with Skip session confirmations on. A Cmd+W that did nothing because the main terminal was
+not on screen yet (R-M0DN7) does not end this. Why: the press was meant for the tab, and it would end the session
+unasked.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::the_delete_shortcut_from_a_focused_terminal_asks_and_never_reaches_the_program,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_delete_shortcut_closes_the_shown_tab_on_a_mac_and_deletes_elsewhere,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::with_confirmations_skipped_cmd_w_asks_after_the_shown_tab_exits,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::with_confirmations_skipped_cmd_w_asks_after_it_closed_the_shown_tab,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::with_confirmations_skipped_cmd_w_asks_after_a_remembered_tab_refuses_its_attach,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_refused_cmd_w_does_not_use_up_the_question,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::after_another_key_cmd_w_deletes_at_once_again,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::after_a_click_cmd_w_deletes_at_once_again,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_refused_cmd_w_does_not_bring_back_a_question_another_key_ended,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::when_another_tab_takes_over_cmd_w_closes_it_unasked,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_delete_shortcut_asks_the_headers_question_even_with_nothing_alive,
 review
 

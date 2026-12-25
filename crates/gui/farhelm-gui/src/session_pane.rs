@@ -866,6 +866,34 @@ impl SessionPane {
         set.is_some_and(|set| TerminalSet::close_shown(&set, window, cx))
     }
 
+    /// The Mac's Cmd+W: close the shown shell tab as Close terminal tab's shortcut does, and otherwise run the header's
+    /// Delete. The Delete asks even with **Skip session confirmations** on when nothing else was pressed since a shown
+    /// shell tab went and left the main terminal in its place, since the press was most likely meant for that tab
+    /// ([`TerminalSet::cmd_w_follows_a_tab`], R-X3S14). Decided here, on the shortcut's own path, so that a click on
+    /// the header's Delete keeps following the preference: the user aimed that click at Delete.
+    pub(crate) fn close_tab_or_delete(
+        pane: &Entity<SessionPane>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        // Asked before the press is handled, and for every press: one that does nothing must not use up the question.
+        let follows_a_tab = pane
+            .read(cx)
+            .mounted_set(cx)
+            .is_some_and(|set| set.update(cx, |set, cx| set.cmd_w_follows_a_tab(cx)));
+        if SessionPane::close_shown_terminal_tab(pane, window, cx) {
+            return;
+        }
+        let mark = Mark::take(cx);
+        pane.update(cx, |pane, cx| {
+            if follows_a_tab {
+                pane.delete_always_asking(&mark, window, cx);
+            } else {
+                pane.header_action(header::Action::Delete, &mark, window, cx);
+            }
+        });
+    }
+
     /// The open session's terminals under the current UI session, for tests.
     #[cfg(test)]
     pub(crate) fn terminal_set(&mut self, cx: &App) -> Option<Entity<TerminalSet>> {

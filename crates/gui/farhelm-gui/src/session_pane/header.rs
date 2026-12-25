@@ -45,18 +45,18 @@
 //!   three as New handoffs on 2026-11-16; the interrupted card's Replace with…, which took the same path in the old
 //!   app, is one too, applied by the sidebar-and-session-view area on 2026-11-17, `super::card`). A refused one leaves
 //!   the panel as it was.
-//! - **The row's code does the work.** The toolbar and each open caret menu capture their own
-//!   [`OfferSnapshot`] from [`SessionAvailability`]. A press has to pass both the shown-frame check and the
-//!   live check for that command. Each action reads the open session's row as the session list reads it and calls
-//!   the same `begin` and `confirm` the row's menu calls (`session_list::stop`, `replace`, `delete`), which hold each
-//!   action's ask-or-send rule: the same questions, the same frozen preconditions, the same commands, the same pending
-//!   lines and refusal words. Restart, which the old row menu never had, is `session_list::restart`. What is the
-//!   header's own: where each question is anchored, and two decisions that differ from the row's because R-PWN9D and
-//!   R-46TP5 say so: Delete asks even for a session with nothing alive (`delete::begin`'s flag), and Restart's button
-//!   is greyed but focusable, its hover help and accessible name saying why, when the session cannot resume
-//!   ([`crate::components::Button::busy`]).
-//! - **The Delete shortcut** is this Delete (R-X3S14): the main view hands it to
-//!   [`SessionPane::header_action`].
+//! - **The row's code does the work.** The toolbar and each open caret menu capture their own [`OfferSnapshot`] from
+//!   [`SessionAvailability`]. A press has to pass both the shown-frame check and the live check for that command. Each
+//!   action reads the open session's row as the session list reads it and calls the same `begin` and `confirm` the
+//!   row's menu calls (`session_list::stop`, `replace`, `delete`), which hold each action's ask-or-send rule: the same
+//!   questions, the same frozen preconditions, the same commands, the same pending lines and refusal words. Restart,
+//!   which the old row menu never had, is `session_list::restart`. What is the header's own: where each question is
+//!   anchored, and two decisions that differ from the row's because R-PWN9D and R-46TP5 say so: Delete asks even for a
+//!   session with nothing alive (`delete::Asks::UnlessSkipped`), and Restart's button is greyed but focusable, its
+//!   hover help and accessible name saying why, when the session cannot resume ([`crate::components::Button::busy`]).
+//! - **The Delete shortcut** is this Delete (R-X3S14): the main view hands it to [`SessionPane::header_action`]. On a
+//!   Mac it goes through [`SessionPane::close_tab_or_delete`], which closes a shown shell tab instead, and right after
+//!   one went asks even with questions skipped (`delete::Asks::Always`).
 //! - **Exclusion.** While the session has any request in flight, or the YOLO question its Replace met or the
 //!   interrupted card's Replace question is open, every action is unavailable, carets and Clone included, as the row's
 //!   menu items are (`session_list::menu::refused`), and Restart and Replace also wait for a host change
@@ -734,12 +734,54 @@ impl SessionPane {
         }
     }
 
-    /// Run the activated header action or the plain choice from its caret menu. Hang a question under the main button
-    /// only while the pane still owns that target. Live state may block a pending, stale or retired action.
+    /// The header's Delete, asking whatever **Skip session confirmations** says, for the Mac's Cmd+W right after a
+    /// shown terminal tab went ([`SessionPane::close_tab_or_delete`]). Otherwise as [`Self::header_action`]'s Delete.
+    pub(super) fn delete_always_asking(
+        &mut self,
+        mark: &Mark,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(target) = self.header.action().as_ref().and_then(ShownAction::shown) {
+            self.act(
+                Action::Delete,
+                target,
+                delete::Asks::Always,
+                mark,
+                window,
+                cx,
+            );
+        }
+    }
+
+    /// Run the activated header action or the plain choice from its caret menu, with Delete asking as the header's
+    /// does.
     pub(super) fn act_from_header(
         &mut self,
         action: Action,
         target: &menu::Actionable,
+        mark: &Mark,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.act(
+            action,
+            target,
+            delete::Asks::UnlessSkipped,
+            mark,
+            window,
+            cx,
+        );
+    }
+
+    /// Run a header action. Hang a question under the main button only while the pane still owns that target. Live
+    /// state may block a pending, stale or retired action. `delete_asks` says how readily a Delete asks; the other
+    /// actions don't read it.
+    fn act(
+        &mut self,
+        action: Action,
+        target: &menu::Actionable,
+        delete_asks: delete::Asks,
         mark: &Mark,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -803,7 +845,7 @@ impl SessionPane {
             Action::Delete => {
                 // R-PWN9D: the header's Delete "asks first in the same anchored way, even for a session that has
                 // ended", unlike the row's, which deletes a session with nothing alive unasked.
-                if let Some(ask) = delete::begin(target, true, cx) {
+                if let Some(ask) = delete::begin(target, delete_asks, cx) {
                     let again = self.ask_delete_again(window, cx);
                     self.ask(asking, ask, delete::confirming(Some(again)), window, cx);
                 }

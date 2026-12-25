@@ -385,6 +385,15 @@ pub(crate) fn press_began_after(mark: &Mark, cx: &App) -> bool {
     began > mark.0
 }
 
+/// Whether the press being handled is the user's first input since `mark` was taken. For a handler that must know that
+/// nothing else was pressed between a change on screen and the key it is handling. [`has_moved_on`] can't tell it: a
+/// key-down is counted before its handler runs ([`note_press`]), so the key itself already counts as moving on.
+///
+/// Also true when no input was counted at all, as when a menu bar item runs the action with no key-down.
+pub(crate) fn is_first_input_since(mark: &Mark, cx: &App) -> bool {
+    Mark::take(cx).0.saturating_sub(mark.0) <= 1
+}
+
 /// Record a key-down for "the user moved on" and as the keyboard in use ([`last_input_was_keyboard`]), and say whether
 /// it is swallowed by the closing guard ([`Closing`]). Return the event time even for a swallowed or held key
 /// so [`note_voice_escape`] can time a cancellation. Every key-down marks the keyboard in use. Each fresh press
