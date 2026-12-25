@@ -465,8 +465,8 @@ fn a_timed_out_delete_reads_nothing_until_the_trash_epoch_moves(cx: &mut TestApp
 /// Why this matters: R-WC0GZ: "Trash refusals the helm reports stay visible on the next dialog opening, and the trash
 /// button's tooltip says to open the trash to see why", and a later delete of another checkout must not settle that
 /// refusal. Specified: a delete the helm answers with a timeout leaves a notice under the host saying the reply could
-/// not be confirmed, with the helm's words, and the button's help points into the dialog; Escape closes the dialog and
-/// returns focus to the button; reopened, the notice is still there; a successful delete of `b` keeps it.
+/// not be confirmed, with the helm's words, and the button's help begins by pointing into the dialog; Escape closes the
+/// dialog and returns focus to the button; reopened, the notice is still there; a successful delete of `b` keeps it.
 #[gpui::test]
 fn a_refused_delete_stays_visible_on_the_next_opening(cx: &mut TestAppContext) {
     let (mut helm, button, cx) = opened(cx);
@@ -487,7 +487,7 @@ fn a_refused_delete_stays_visible_on_the_next_opening(cx: &mut TestAppContext) {
         snapshot(&button, cx)
             .help()
             .accessible_name()
-            .ends_with("Open the trash to see why.")
+            .starts_with("Some checkouts could not be deleted. Open the trash to see why. ")
     );
 
     test_support::keys(cx, "escape");
@@ -738,11 +738,12 @@ fn deletes(commands: &[FakeCommand]) -> Vec<(i64, Value)> {
 /// above the footer, focus on Delete permanently, naming three checkouts on this machine and build-box with their
 /// partial size, then the warning; a new checkout `d` listed on the local host meanwhile changes neither the question
 /// nor what is sent: confirming closes the dialog at once and sends one delete for the local host naming `a` and `b`
-/// and one for build-box naming `c`, each on its host's connection, and none for the unreachable `gpu-1`; the local
-/// host's answer settles its own trash key while build-box's delete is still out.
+/// and one for build-box naming `c`, each on its host's connection, and none for the unreachable `gpu-1`; while both
+/// answers are out, both hosts count as freeing space; the local host's answer settles its own trash key while
+/// build-box's delete is still out.
 #[gpui::test]
 fn delete_all_sends_one_frozen_delete_per_reachable_host(cx: &mut TestAppContext) {
-    let (mut helm, _, cx) = opened(cx);
+    let (mut helm, button, cx) = opened(cx);
     test_support::click(cx, "trash-delete-all");
     assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
     let asked =
@@ -774,6 +775,14 @@ fn delete_all_sends_one_frozen_delete_per_reachable_host(cx: &mut TestAppContext
         "the premise: the listing moved under the question"
     );
     assert_eq!(label(&nodes, "trash-confirm-checkouts"), asked);
+    let freeing = |cx: &mut VisualTestContext| -> Vec<i64> {
+        let shown = snapshot(&button, cx);
+        shown.freeing().iter().map(|host| host.id).collect()
+    };
+    assert!(
+        freeing(cx).is_empty(),
+        "the premise: no listing reports a removal, so only a delete can name a host"
+    );
 
     test_support::click(cx, "prompt-confirm");
     assert!(!test_support::any_open(cx), "confirming closed the dialog");
@@ -791,6 +800,7 @@ fn delete_all_sends_one_frozen_delete_per_reachable_host(cx: &mut TestAppContext
             ),
         ]
     );
+    assert_eq!(freeing(cx), [1, 2], "both replies are held");
     // Answer the local host while the remote host's cleanup still holds its own key.
     let local_delete = sent.iter().find(|command| {
         command

@@ -349,6 +349,7 @@ review
 ### R-WC0GZ: Refusals stay visible
 
 enforced_by: test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_refused_delete_stays_visible_on_the_next_opening,
+test:crates/gui/farhelm-gui/src/trash/listing/tests.rs::the_summary_and_help_say_what_the_trash_holds_and_who_frees_space,
 review
 
 ### R-4D4AN: What removes a host's trash notices
@@ -362,7 +363,7 @@ Its tooltip names the hosts freeing space.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/trash/tests.rs::the_can_bobs_while_space_is_freed_and_stands_still_under_reduced_motion,
-review
+test:crates/gui/farhelm-gui/src/trash/listing/tests.rs::the_help_names_every_connected_host_a_delete_runs_on, review
 
 ### R-HHXP7: Only removing hosts are rechecked
 

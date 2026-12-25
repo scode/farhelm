@@ -375,7 +375,10 @@ pause, and no animation under Reduce Motion. Its tooltip names the hosts freeing
 retained cleanup issues.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/trash/tests.rs::the_can_bobs_while_space_is_freed_and_stands_still_under_reduced_motion
+test:crates/gui/farhelm-gui/src/trash/tests.rs::the_can_bobs_while_space_is_freed_and_stands_still_under_reduced_motion,
+test:crates/gui/farhelm-gui/src/trash/listing/tests.rs::the_help_names_every_connected_host_a_delete_runs_on,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::delete_all_sends_one_frozen_delete_per_reachable_host,
+test:crates/gui/farhelm-gui/src/trash/listing/tests.rs::the_summary_and_help_say_what_the_trash_holds_and_who_frees_space
 
 ### R-Y84VP: Issues are cleared only by their own IDs
 

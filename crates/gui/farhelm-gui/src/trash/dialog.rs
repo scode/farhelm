@@ -549,7 +549,7 @@ impl Render for TrashDialog {
         let shown: Vec<_> = snapshot
             .hosts
             .iter()
-            .filter(|host| shows_host_section(host, &snapshot))
+            .filter(|host| shows_host_section(host))
             .collect();
         let is_shown = |id| shown.iter().any(|host| host.id == id);
         let subject_gone = self.asked.as_ref().is_some_and(|asked| match asked.host {
@@ -776,9 +776,10 @@ fn has_settled_empty_listing(host: &HostSnapshot) -> bool {
             .is_some_and(|listing| listing.checkouts.is_empty() && listing.issues.is_empty())
 }
 
-/// A settled, connected host with an empty listing and no kept notices has no card or confirmation opener.
-fn shows_host_section(host: &HostSnapshot, snapshot: &Snapshot) -> bool {
-    snapshot.deleting == Some(host.id)
+/// A settled, connected host with an empty listing and no kept notices has no card or confirmation opener, unless a
+/// delete of this window's still runs on it.
+fn shows_host_section(host: &HostSnapshot) -> bool {
+    host.deleting
         || !host.connected
         || !has_settled_empty_listing(host)
         || !host.notices.is_empty()

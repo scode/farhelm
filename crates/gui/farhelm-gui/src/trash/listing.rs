@@ -374,8 +374,6 @@ pub(crate) struct Snapshot {
     /// Whether a trash delete of this window's is in flight. One at a time: the trash control prevents overlapping
     /// deletes of its own (R-1BFZ9), so every entry's Delete waits for it.
     pub delete_in_flight: bool,
-    /// The registered host that delete runs on, when the registry still lists it.
-    pub deleting: Option<i64>,
 }
 
 impl Snapshot {
@@ -425,6 +423,10 @@ pub(crate) struct HostSnapshot {
     /// No answer yet, or a read is out.
     pub pending: bool,
     pub removing: bool,
+    /// Whether a trash delete of this window's is in flight on this host. Kept per host because one Delete all runs on
+    /// several hosts at once and its replies arrive one by one, so a single "the host being deleted on" would leave out
+    /// all but one of them.
+    pub deleting: bool,
     pub notice_error: Option<HostText>,
     pub notices: Vec<Notice>,
     /// Other work holds the host's own key (its removal, say): the operation guard bulk cleanup shares.
@@ -503,10 +505,10 @@ impl HostSnapshot {
         })
     }
 
-    /// Whether this host freed space or this window's delete runs on it: what turns the can over and names the host
-    /// in the button's help. Only a connected host counts.
-    fn freeing(&self, deleting: Option<i64>) -> bool {
-        self.connected && (self.removing || deleting == Some(self.id))
+    /// Whether this host is freeing space, or a delete of this window's runs on it: what turns the can over and names
+    /// the host in the button's help. Only a connected host counts.
+    fn freeing(&self) -> bool {
+        self.connected && (self.removing || self.deleting)
     }
 }
 
@@ -587,10 +589,7 @@ impl Snapshot {
 
     /// The hosts freeing space, in registry order.
     pub(crate) fn freeing(&self) -> Vec<&HostSnapshot> {
-        self.hosts
-            .iter()
-            .filter(|host| host.freeing(self.deleting))
-            .collect()
+        self.hosts.iter().filter(|host| host.freeing()).collect()
     }
 
     /// Whether the can turns upside down: a delete of this window's is in flight, or a host reports freeing space.
@@ -606,13 +605,19 @@ impl Snapshot {
             .any(|host| !host.notices.is_empty() || host.notice_error.is_some())
     }
 
-    /// The button's hover help (the old tooltip's wording): what the trash holds and what a click does, led by the
-    /// hosts freeing space while the can is over, and followed by a pointer into the dialog while a refusal waits
-    /// there. Host names are host values, so the help is a sentence.
+    /// The button's hover help (the old tooltip's wording): a pointer into the dialog while a refusal waits there, the
+    /// hosts freeing space while the can is over, and then what the trash holds and what a click does. Host names are
+    /// host values, so the help is a sentence.
+    ///
+    /// The pointer goes first, not last as in the old tooltip: short help is cut after a few lines (R-AVV1M), and a
+    /// long list of hosts in front of the pointer would push it past the cut.
     pub(crate) fn help(&self) -> HostSentence {
         let (_, summary) = self.summary();
         let (count, unchecked) = self.count();
         let mut help = HostSentence::new("checkout-trash-help");
+        if self.has_refusals() {
+            help = help.text("Some checkouts could not be deleted. Open the trash to see why. ");
+        }
         if self.emptying() {
             let freeing = self.freeing();
             if freeing.is_empty() {
@@ -628,7 +633,7 @@ impl Snapshot {
                 help = help.text(". ");
             }
         }
-        help = help.text(if !self.all_ready() || unchecked {
+        help.text(if !self.all_ready() || unchecked {
             format!("Trash: {summary}. Click to open.")
         } else if count == 0 {
             "Trash: empty. When you delete the last session using a managed checkout, its folder moves here instead \
@@ -639,11 +644,7 @@ impl Snapshot {
                 "Trash: {summary}. Managed checkouts move here when their last session is deleted. Click to review or \
                  permanently delete them."
             )
-        });
-        if self.has_refusals() {
-            help = help.text(" Some checkouts could not be deleted. Open the trash to see why.");
-        }
-        help
+        })
     }
 
     /// The known bytes on reachable hosts, and whether that sum is partial: a host still being read, failed, or with an

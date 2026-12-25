@@ -42,6 +42,7 @@ fn shown(id: i64, name: &str, listing: CheckoutTrashListing) -> HostSnapshot {
         listing: Some(Ok(Rc::new(listing))),
         pending: false,
         removing: false,
+        deleting: false,
         notice_error: None,
         notices: Vec::new(),
         busy: false,
@@ -516,7 +517,8 @@ fn a_bulk_delete_answer_is_one_notice_that_later_reports_shrink() {
 /// freeing space"), and that a refusal waits in the dialog (R-WC0GZ: "the trash button's tooltip says to open the trash
 /// to see why"). Specified: an empty settled trash and a full one read as in the old app; an unanswered host makes the
 /// count known only; a host freeing space is named, escaped, and an unreachable one never; a delete in flight alone
-/// says it empties; a kept refusal adds the pointer into the dialog.
+/// says it empties; a kept refusal puts the pointer into the dialog before everything else, so the help's cut
+/// (R-AVV1M) never takes it.
 #[test]
 fn the_summary_and_help_say_what_the_trash_holds_and_who_frees_space() {
     let empty = Snapshot {
@@ -560,11 +562,9 @@ fn the_summary_and_help_say_what_the_trash_holds_and_who_frees_space() {
         message: HostText::from_host("refused"),
         unconfirmed: false,
     });
-    assert!(
-        full.help()
-            .accessible_name()
-            .ends_with(" Some checkouts could not be deleted. Open the trash to see why.")
-    );
+    assert!(full.help().accessible_name().starts_with(
+        "Some checkouts could not be deleted. Open the trash to see why. Emptying the trash: "
+    ));
 
     let mut waiting = empty.clone();
     waiting.hosts[0].pending = true;
@@ -581,5 +581,35 @@ fn the_summary_and_help_say_what_the_trash_holds_and_who_frees_space() {
         waiting.help().accessible_name().as_ref(),
         "Emptying the trash. Trash: 0 trashed checkouts found (some entries or hosts couldn't be checked). Click to \
          open."
+    );
+}
+
+/// Why this matters: Delete all runs on several hosts at once, and the button once named only the last of them as
+/// freeing space until the others had answered, although R-E07VN has its tooltip name the hosts freeing space.
+/// Specified: with this window's delete in flight on two connected hosts, neither yet reporting removal, the help names
+/// both in registry order; a third that a delete is also in flight on but that can't be reached is never named.
+#[test]
+fn the_help_names_every_connected_host_a_delete_runs_on() {
+    let deleting = |id: i64, name: &str| HostSnapshot {
+        deleting: true,
+        ..shown(id, name, CheckoutTrashListing::default())
+    };
+    let snapshot = Snapshot {
+        hosts_known: true,
+        hosts: vec![
+            deleting(1, "this machine"),
+            deleting(2, "build-box"),
+            HostSnapshot {
+                connected: false,
+                ..deleting(3, "gpu-1")
+            },
+        ],
+        delete_in_flight: true,
+        ..Snapshot::default()
+    };
+    let help = snapshot.help().accessible_name();
+    assert!(
+        help.starts_with("Emptying the trash: freeing space on this machine, build-box. Trash: "),
+        "{help}"
     );
 }
