@@ -1355,10 +1355,6 @@ consequences.
   hint's × says it hides the hint "for this session", though it returns once Farhelm is reopened (what is left of a
   finding fixed otherwise).
 
-- [`trailing-too-new-host-hover-drops-protocol-version.md`](trailing-too-new-host-hover-drops-protocol-version.md) —
-  `hosts/identity/phase.rs:233-244` dropped `PROTOCOL_VERSION` from the same-protocol "Too new" hover (violating
-  `R-15A3P`) and weakened its enforcing test (`phase/tests.rs:179-189`).
-
 - [`trailing-r-9a5tq-rewrite-and-r-bq832-miscitation.md`](trailing-r-9a5tq-rewrite-and-r-bq832-miscitation.md) — Spec
   text: `#5732` rewrote `R-9A5TQ` (`service/core/host_launch/CONTRACT.md:148-152,516-528`) to narrow direct-agent
   deleted-row cleanup to match code without a recorded decision and cited `R-BQ832` for an exemption `R-BQ832` does not
@@ -1513,18 +1509,6 @@ consequences.
   ends that turn as finished (`send_prompt`), so the work done for the first prompt is headed `Worked for 12s` although
   the agent hasn't answered it.
 
-- [`always-update-rule-describes-missing-save.md`](always-update-rule-describes-missing-save.md) — Spec text: `R-4NQ49`
-  (`CONTRACT/hosts-ui.md:785`) says Always update uses Settings' optimistic save, newest-choice rollback and corrective
-  read; none of these exists, and `R-898GY` rules them out.
-
-- [`step-explanation-rules-contradict.md`](step-explanation-rules-contradict.md) — Spec text: `R-CM77P` wants every
-  step's explanation on the progress card, while `R-EZSBF` and `R-38S1R` say only the snapshot step's enters live
-  progress; the code sends all of them.
-
-- [`progress-rule-cites-removed-check.md`](progress-rule-cites-removed-check.md) — Spec text: the `R-EZSBF` summary
-  (`hosts/INTERNALS.md:15`) ends with 'its displayed geometry counts in movement equality', a check that nothing
-  implements any more.
-
 - [`second-launch-press-contradicts-answered-launch.md`](second-launch-press-contradicts-answered-launch.md) — No
   drawing code reads the launch armed for a checkout preview (`launcher/view/checkout.rs`), so after "Start guarded
   session instead" the form looks as if nothing had been pressed for up to 20 seconds.
@@ -1592,10 +1576,6 @@ consequences.
 - [`required-update-consequence-not-accessible.md`](required-update-consequence-not-accessible.md) — `identity_line`
   (`session_list/attention.rs:1070`) draws 'Sessions stay unreachable until this host is updated.' with no role or name,
   so screen readers never get it (`R-R6TZG`).
-
-- [`attention-rule-lists-unrecognized-omits-ownership.md`](attention-rule-lists-unrecognized-omits-ownership.md) — Spec
-  text and test gap: `R-JPHQX` (`CONTRACT/hosts-ui.md:673`) lists 'Unrecognized', which no longer exists, and omits
-  'Managed by another Farhelm', which the attention list shows and no test there covers.
 
 - [`cut-session-list-wording-differs-from-spec.md`](cut-session-list-wording-differs-from-spec.md) — Spec text:
   `R-39S32` (`CONTRACT/session-list.md:1222`) and `R-CTQCG` promise 'could not read to the end' for a cut list, but

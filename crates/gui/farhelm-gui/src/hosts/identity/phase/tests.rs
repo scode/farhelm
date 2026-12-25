@@ -197,9 +197,9 @@ fn every_phase_has_its_words_and_tone() {
 
 /// Why this matters: a host running a newer Farhelm used to read "Needs update" or plain "Connected", inviting an
 /// Update that would install the helm's older build over it, and nothing said the helm was the side behind. R-15A3P:
-/// its hover names the host's version, the helm's, and their protocols. Specified: a connected newer host's hover names
-/// its build, this build and the shared protocol and says to update the helm; a skewed newer host's names both builds
-/// and both protocols; a host's build is escaped; an older skewed host's hover is its words.
+/// its hover names both versions, and both protocols when they differ. Specified: a connected newer host's hover names
+/// its build and this build but no protocol, and says to update the helm; a skewed newer host's names both builds and
+/// both protocols; a host's build is escaped; an older skewed host's hover is its words.
 #[test]
 fn a_newer_host_reads_too_new_with_both_versions_on_hover() {
     let hover =
@@ -223,6 +223,10 @@ fn a_newer_host_reads_too_new_with_both_versions_on_hover() {
         );
     }
     assert!(!text.contains('\u{202E}'));
+    assert!(
+        !text.contains("protocol"),
+        "the same on both sides: {text:?}"
+    );
     assert_eq!(
         hover(&skew(3, 2)).as_ref(),
         "This host runs Farhelm 9.0.0 (protocol 3), which is newer than your helm (0.16.0, protocol 2). Update Farhelm on this machine."

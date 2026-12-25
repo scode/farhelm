@@ -231,8 +231,8 @@ bound, counted from the handler's start.
   identities never become Duplicate; there is no identity reset.
 - R-A55N7: The free probe omits Prepare snapshot when the prepared record is fresh; execution re-inserts it if needed,
   keeping completed steps, without asking again only within the disclosed scope.
-- R-38S1R: Only the `prepare-snapshot` waiting explanation enters live progress; setup, Update and Uninstall
-  explanations stay confirmation detail.
+- R-38S1R: The helm sends every step's explanation with the live progress. The app's Hosts row shows only the
+  `prepare-snapshot` one (R-B2292); its progress hover card shows them all (R-CM77P).
 
 **Tensorlake hosts, Suspend and Resume**
 
@@ -562,11 +562,12 @@ enforced_by: test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::preparat
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::expired_preparation_uses_the_offered_limits_after_a_recipe_edit,
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::lazy_preparation_explains_its_wait_and_fresh_cache_skips_installation
 
-### R-38S1R: Which explanations enter progress
+### R-38S1R: Where step explanations show
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::lazy_preparation_explains_its_wait_and_fresh_cache_skips_installation,
-review
+test:crates/gui/farhelm-gui/src/hosts/progress/card/tests.rs::the_card_shows_the_host_its_count_time_and_every_step,
+test:crates/gui/farhelm-gui/src/hosts/tests.rs::the_step_list_explains_snapshot_preparation_and_no_other_step, review
 
 ### R-PDTPC: Per-kind decisions for a sandbox host
 

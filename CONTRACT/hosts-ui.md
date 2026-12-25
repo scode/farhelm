@@ -90,7 +90,7 @@ itself in the session-list part.
 - R-A3JGM: A compatible supervisor on an older build stays connected and usable, labelled `Old version`; an incompatible
   protocol remains `Needs update`.
 - R-15A3P: A supervisor newer than the helm (a newer build on the same protocol, or a higher protocol) reads `Too new`,
-  gets no Update, and its hover names both versions and protocols.
+  gets no Update, and its hover names both versions, and both protocols when they differ.
 - R-W45YC: If either build string is not a semantic version, or the helm is an unreleased dev build, build age is
   unknown and an otherwise connected row stays `Connected`; protocol skew still reads as R-A3JGM and R-15A3P say.
 - R-B6TC1: Remote hosts with Update available get an outlined ↑ Update button (amber optional, red required) that
@@ -498,8 +498,8 @@ enforced_by: test:crates/gui/farhelm-gui/src/hosts/identity/phase/tests.rs::ever
 ### R-15A3P: Too new
 
 A host whose supervisor is newer than the helm, by a newer build on the same protocol or a higher protocol version, says
-`Too new` instead, is not offered Update, and its hover names the host's version, the helm's, and their protocol
-versions.
+`Too new` instead, is not offered Update, and its hover names the host's version and the helm's. It adds their protocol
+versions only when they differ.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/identity/phase/tests.rs::a_newer_host_reads_too_new_with_both_versions_on_hover,
@@ -706,13 +706,14 @@ test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::rows_group_prob
 
 ### R-JPHQX: Problem rows
 
-Problem rows offer **Details**. The problem conditions are: Unreachable (worded **Unreachable, retrying**), Identity
-mismatch, Identity unverified, Duplicate, Retired, Unrecognized, a protocol skew without an available Update or with the
-host's higher protocol, **Credentials not delivered** on any host Farhelm delivers credentials to (an ordinary SSH host
-or an environment host), **Tunnels failed** on a connected ordinary SSH or environment host, an environment host's own
-trouble (**Resume failed**, **Stopped**, **Delete failed**), and an unacknowledged setup or Update warning, which reads
-**Setup or update needs attention**. A protocol skew whose required Update is on offer is an Update row (R-X9NQB), not a
-problem, even if **Credentials not delivered** or an unacknowledged setup or Update warning is also present; those
+Problem rows offer **Details**. Besides the SSH sign-in rows (R-9ZQ3Y), the problem conditions are: Unreachable (worded
+**Unreachable, retrying**), Identity mismatch, a host that another Farhelm owns (worded **Managed by another Farhelm**),
+Identity unverified, Duplicate, Retired (worded **Disconnected**), a protocol skew without an available Update or with
+the host's higher protocol, **Credentials not delivered** on any host Farhelm delivers credentials to (an ordinary SSH
+host or an environment host), **Tunnels failed** on a connected ordinary SSH or environment host, an environment host's
+own trouble (**Resume failed**, **Stopped**, **Delete failed**), and an unacknowledged setup or Update warning, which
+reads **Setup or update needs attention**. A protocol skew whose required Update is on offer is an Update row (R-X9NQB),
+not a problem, even if **Credentials not delivered** or an unacknowledged setup or Update warning is also present; those
 warnings stay visible in Hosts details (and an unacknowledged setup or Update warning still keeps the row's amber edge
 and accessible status). An environment being destroyed is a working **Deleting** row, with no button (R-EQYJ5).
 
@@ -823,9 +824,9 @@ review
 ### R-4NQ49: Always update
 
 While **Update remote hosts automatically** is off and at least one displayed row offers Update, the attention header
-also offers **Always update**. It requests the same displayed hosts as Update all, then turns that preference on using
-Settings' optimistic save, newest-choice rollback and corrective read. Its tooltip explains that later updates install
-without asking and that Settings → Hosts changes the choice.
+also offers **Always update**. It requests the same displayed hosts as Update all, then saves that preference once. The
+preference shows as on once it is stored, not before (R-898GY), and a failed save is reported (R-Q69SB). Its tooltip
+explains that later updates install without asking and that Settings → Hosts changes the choice.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::always_update_asks_for_the_displayed_hosts_and_the_preference,
