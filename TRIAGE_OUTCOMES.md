@@ -3043,27 +3043,6 @@
   included.
 - Execution: planned in `plans/queue/tests-supervisor-stops.md`
 
-## agent-relay-fixture-unused.md
-
-- Outcome: `fix spec+code`
-- Assessment: Nothing goes wrong in the app. The rules say there is a test in which an agent started by Farhelm reads
-  its start-up hint, reads the manual and copies itself to another machine, but no such test runs. Someone relying on
-  that text would think the whole chain is checked when only its separate steps are. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. A git grep for agent-relay, CLONED:, flood-gated, mouse-modes and
-  report-conversation outside lore, plans, frozen specs and the queue finds only the fixture itself
-  (crates/farhelm-fixtures/src/fake_agent.rs:472, 508, 542ff; main.rs:85) and R-1W173 (crates/INTERNALS.md:60, 205). No
-  test starts the script. R-1W173 is enforced by review only. The separate steps are covered by hook_identity.rs,
-  agent_relay.rs and agent_listing_real_stack.rs, as the finding says. Not verified: Whether any other coverage gap
-  follows from the missing end-to-end path was judged by search only. Bucket: `other`. other is right: no user effect.
-- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
-  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
-  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
-  For this finding that means `fix spec+code`. Rules to change: R-1W173.
-- Completion criteria: Remove the agent-relay script with its helpers and R-1W173 (mostly deletion). The alternative is
-  one Rust end-to-end test that drives the script, which is more work. About 380 lines, tests included. The rule states
-  the behavior.
-- Execution: planned in `plans/queue/tests-end-to-end.md`
-
 ## restart-seed-wait-untested.md
 
 - Outcome: `fix code`

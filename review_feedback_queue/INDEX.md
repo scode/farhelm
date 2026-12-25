@@ -1747,9 +1747,6 @@ consequences.
   (`grid_output.rs:541`) could swap mouse modes or always send Off unnoticed; the `mouse-modes` fixture written for it
   is unused.
 
-- [`agent-relay-fixture-unused.md`](agent-relay-fixture-unused.md) — Spec text and fixture: no test runs the fake
-  agent's `agent-relay` script (`fake_agent.rs:539`), which `R-1W173` calls the relay tests' only stand-in.
-
 - [`restart-seed-wait-untested.md`](restart-seed-wait-untested.md) — Test gap: `R-E956A` cites two tests
   (`host_relaunches.rs:1786` and a direct `history_seed` call), but neither depends on the wait in `restart_seed`, nor
   on its five-second bound.
