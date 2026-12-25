@@ -3432,3 +3432,19 @@ consequences.
 - [`spec-for-diff-fails-on-folder-named-branch.md`](spec-for-diff-fails-on-folder-named-branch.md) — Maintainer tooling:
   `diff_inputs` (`scripts/spec-for:2958`) calls `git diff` without `--`, so `--diff` with a branch named like a
   top-level folder ends in git's ambiguous-argument error.
+
+- [`input-method-typing-counts-as-idle.md`](input-method-typing-counts-as-idle.md) — `note_ime_press` (`focus.rs:455`)
+  doesn't record activity, so typing only through an input method on a Mac holds back the 15-minute update reminder
+  until the next click or ordinary key (R-EJ3YB).
+
+- [`linux-ctrl-alt-non-ascii-keys-dead.md`](linux-ctrl-alt-non-ascii-keys-dead.md) — On Linux, `map_key`
+  (`farhelm-input-mapping/src/keys.rs:175`) leaves Ctrl+Alt with a non-Latin or accented letter to text input, which
+  drops it, so the terminal gets nothing (R-CAP7W; not in R-PT2FR's list).
+
+- [`right-to-left-style-runs-misplaced.md`](right-to-left-style-runs-misplaced.md) — `paint_line`
+  (`vendor/gpui/src/text_system/line.rs:642`) only moves forward through the style runs, so a stretch of Hebrew or
+  Arabic text takes the color of its last part and underlines go missing (no rule covers it).
+
+- [`pushed-rename-moves-caret-in-rename-field.md`](pushed-rename-moves-caret-in-rename-field.md) — A rename pushed into
+  an untouched Rename field moves the caret to its start (`session_list/rename.rs:439`, `drafts.rs:291`), so the next
+  letters land there (R-W077Z, R-RBT5F; needs a small decision).
