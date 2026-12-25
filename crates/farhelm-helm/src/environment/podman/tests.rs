@@ -1985,7 +1985,7 @@ async fn a_first_rebuild_refused_at_admission_shows_its_reason_without_a_recipe_
     );
     let view = builds.place_view(
         "dev",
-        &recipe.base,
+        &recipe,
         &saved,
         Place::PodmanHost(place),
         Some("this host needs a Podman check".into()),
@@ -2006,7 +2006,7 @@ async fn a_first_rebuild_refused_at_admission_shows_its_reason_without_a_recipe_
         Some(failure.as_str()),
         "a failure after the first ownership write is stored as before"
     );
-    let view = builds.place_view("dev", &recipe.base, &saved, Place::PodmanHost(place), None);
+    let view = builds.place_view("dev", &recipe, &saved, Place::PodmanHost(place), None);
     assert_eq!(view.reason.as_deref(), Some(failure.as_str()));
 }
 
@@ -2070,7 +2070,7 @@ async fn an_unavailable_place_promises_no_renewal_of_an_old_image() {
     let view = |unavailable: Option<&str>| {
         provider.0.builds.place_view(
             "dev",
-            &recipe.base,
+            &recipe,
             &saved,
             Place::PodmanHost(place),
             unavailable.map(str::to_owned),
@@ -2087,6 +2087,114 @@ async fn an_unavailable_place_promises_no_renewal_of_an_old_image() {
         Some("Podman is not installed")
     );
     assert!(!unavailable.ready);
+}
+
+/// Saving a recipe rebuilds nothing, so a host's image can lack the packages
+/// the user just added while new containers still start from it. Nothing else
+/// tells the user that a rebuild is what their edit is waiting for.
+///
+/// Specified: the place carries the fact when the recipe's base or packages
+/// differ from what its image was built with, and not when they are the same,
+/// when only the packages' order changed, or when the new base cannot run in
+/// containers, where no rebuild could apply it. The fact changes nothing else:
+/// the place stays ready, an old image or a failed rebuild keeps its own words
+/// beside it, and an unavailable host keeps the fact, since it is still true.
+#[farhelm_testtrace::test]
+async fn a_place_says_when_its_recipe_changed_since_the_image_was_built() {
+    let (_directory, provider, _commands, place) = fixture().await;
+    let (image, prepared) = image_pair();
+    let save = async |change: fn(&mut recipes::PodmanRecipeState)| {
+        let (image, prepared) = (image.clone(), prepared.clone());
+        provider
+            .edit("dev", place, move |state| {
+                state.image = Some(image);
+                state.prepared = Some(prepared);
+                change(state);
+            })
+            .await
+            .unwrap();
+        provider
+            .0
+            .store
+            .tensorlake_recipe_row("dev")
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    let (recipe, saved) = save(|_| {}).await;
+    let view = |recipe: &Recipe, saved: &recipes::RecipeState, unavailable: Option<&str>| {
+        provider.0.builds.place_view(
+            "dev",
+            recipe,
+            saved,
+            Place::PodmanHost(place),
+            unavailable.map(str::to_owned),
+        )
+    };
+    let details = |changed_since_built| farhelm_proto::RecipePlaceDetails::Podman {
+        changed_since_built,
+    };
+    let with_packages = |packages: &[&str]| Recipe {
+        packages: packages.iter().map(|word| (*word).to_owned()).collect(),
+        ..recipe.clone()
+    };
+    let with_base = |base| Recipe {
+        base,
+        ..recipe.clone()
+    };
+    let added = with_packages(&["git", "ripgrep", "jq"]);
+    for (why, edited, changed) in [
+        ("nothing changed", recipe.clone(), false),
+        ("reordered", with_packages(&["ripgrep", "git"]), false),
+        ("a package added", added.clone(), true),
+        ("a package removed", with_packages(&["git"]), true),
+        (
+            "another container base",
+            with_base(RecipeBase::ContainerImage {
+                reference: "example.test/team/dev:latest".into(),
+                user: "dev".into(),
+            }),
+            true,
+        ),
+        (
+            "a base containers cannot run",
+            with_base(RecipeBase::TensorlakeImage {
+                image: "team-base".into(),
+            }),
+            false,
+        ),
+    ] {
+        let view = view(&edited, &saved, None);
+        assert_eq!(view.details, details(changed), "{why}");
+        assert!(view.ready, "{why}: the image still serves launches");
+        assert_eq!(view.reason, None, "{why}");
+    }
+
+    let unavailable = view(&added, &saved, Some("Podman is not installed"));
+    assert_eq!(unavailable.details, details(true));
+
+    let (_, old) = save(|state| {
+        state.prepared.as_mut().unwrap().prepared_at -= 25 * 60 * 60;
+    })
+    .await;
+    let old = view(&added, &old, None);
+    assert_eq!(old.details, details(true));
+    assert_eq!(
+        old.reason.as_deref(),
+        Some("Preparation is more than 24 hours old. It runs again at next launch")
+    );
+
+    let (_, failed) = save(|state| {
+        state.last_failure = Some("no such package".into());
+        state.last_failure_from_rebuild = true;
+    })
+    .await;
+    let failed = view(&added, &failed, None);
+    assert_eq!(failed.details, details(true));
+    assert_eq!(
+        failed.reason.as_deref(),
+        Some("Rebuild failed: no such package. New sessions use the previous image.")
+    );
 }
 
 /// Why this matters: the check that admits a preparation confirms one

@@ -244,9 +244,15 @@ impl Launcher {
     }
 
     /// The quiet note under Container host, for a provider whose places build the recipe (R-2D97P: "the note says
-    /// whether the recipe is ready there or builds on first launch"): the place's own reason first, then the recipe
-    /// place's as the helm pushes it, building, ready on the host, or building on first launch, and "Checking build
-    /// status…" before the place's state has arrived. Its words are the provider's ([`ProviderUi::launch_place_note`]).
+    /// whether the recipe is ready there or builds on first launch"): the place's own reason first, then running work,
+    /// then the recipe place's reason as the helm pushes it, ready on the host, or building on first launch, and
+    /// "Checking build status…" before the place's state has arrived. Its words are the provider's
+    /// ([`ProviderUi::launch_place_note`]).
+    ///
+    /// A recipe edited since the place's image was built adds that this launch still uses the old one (R-1Q83D), beside
+    /// whatever else the note says. An unavailable place and running work leave it out: what to deal with first is why
+    /// nothing can start there, and what the work will change is not known here. Running work comes before the recipe
+    /// place's reason because the helm keeps sending why an image is old while that very image is being replaced.
     ///
     /// No note while the chosen container host is no longer listed, as the old `PlacementPicker` drew none without a
     /// listed place; otherwise it would say "Checking build status…" about a host that is gone. The Container host
@@ -276,21 +282,32 @@ impl Launcher {
         let sentence = match (place_reason, build) {
             (Some(reason), _) => sentence.line(&reason),
             (None, None) => sentence.text(note.checking),
-            (None, Some(build)) => match (
-                build.reason.as_ref().or(build.unavailable_reason.as_ref()),
-                build.building,
-                build.ready,
-            ) {
-                (Some(reason), _, _) => sentence.host(&HostText::from_host(reason.as_str())),
-                (None, true, _) => sentence.text(note.building),
-                (None, false, true) => match &host_view {
-                    Some(host) => sentence
-                        .text(format!("{} ", note.ready_on))
-                        .host(&display_name(host)),
-                    None => sentence.text(note.ready_on),
-                },
-                (None, false, false) => sentence.text(note.first_launch),
-            },
+            (None, Some(build)) => {
+                let change = (build.unavailable_reason.is_none() && !build.building)
+                    .then(|| ProviderUi::recipe_change(&build.details, true))
+                    .flatten();
+                let sentence = match (
+                    build.reason.as_ref().or(build.unavailable_reason.as_ref()),
+                    build.building,
+                    build.ready,
+                ) {
+                    (_, true, _) => sentence.text(note.building),
+                    (Some(reason), false, _) => {
+                        sentence.host(&HostText::from_host(reason.as_str()))
+                    }
+                    (None, false, true) => match &host_view {
+                        Some(host) => sentence
+                            .text(format!("{} ", note.ready_on))
+                            .host(&display_name(host)),
+                        None => sentence.text(note.ready_on),
+                    },
+                    (None, false, false) => sentence.text(note.first_launch),
+                };
+                match change {
+                    Some(change) => sentence.text(format!(" · {change}")),
+                    None => sentence,
+                }
+            }
         };
         Some(
             div()

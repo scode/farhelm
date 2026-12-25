@@ -115,6 +115,25 @@ pub(crate) struct BuiltImage {
     pub(crate) codex_version: Option<String>,
 }
 
+impl BuiltImage {
+    /// Whether `recipe` now asks for other software than this image was built
+    /// with. Saving a recipe never rebuilds its images, so the two drift apart
+    /// until an explicit rebuild.
+    ///
+    /// Only what goes into the image counts. Credentials and tunnels reach a
+    /// container without a rebuild, Podman ignores the size (R-BDE4P), and a
+    /// label is only shown. The order of the packages does not count either, as
+    /// in the app's own comparison for a snapshot.
+    pub(crate) fn differs_from(&self, recipe: &Recipe) -> bool {
+        let sorted = |packages: &[String]| {
+            let mut packages = packages.to_vec();
+            packages.sort();
+            packages
+        };
+        self.base != recipe.base || sorted(&self.packages) != sorted(&recipe.packages)
+    }
+}
+
 /// A Podman installation checkpoint and the software image it was prepared from.
 /// Freshness uses the same three facts as Tensorlake preparation, age, Farhelm
 /// version and built-source identity. Credentials remain per-environment work.
@@ -466,7 +485,9 @@ pub(crate) fn example_place(
         },
         ProviderKind::Podman => ExamplePlace {
             place: Place::PodmanHost(HostId::MAX),
-            details: RecipePlaceDetails::Podman,
+            details: RecipePlaceDetails::Podman {
+                changed_since_built: false,
+            },
             count: container_hosts,
         },
     }

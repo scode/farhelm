@@ -126,7 +126,9 @@ Tensorlake hosts in the tensorlake-hosts part.
   warns when the disk is now smaller than the snapshot's. Before saving a smaller disk than the built snapshot needs,
   show both sizes and explain that new sandboxes require a compatible snapshot or a larger disk. After save, offer the
   explicit billed rebuild or retry in the recipe list. Surface the mismatch before new creation, including shortcuts,
-  and check again after joining a build.
+  and check again after joining a build. For containers, each host's line and the launcher warn when the base or
+  packages changed since that host's image was built (exceptions in detail), and launches keep using that image until a
+  rebuild.
 - R-9JRSS: A rebuild replaces the snapshot only once the new one is recorded, then deletes the old one; hosts already
   started from it keep running.
 - R-ZT96Z: A failed build leaves the previous snapshot in use and deletes its builder and the builder's snapshots.
@@ -641,6 +643,10 @@ small for the one it has before it registers a host, at Continue and again at Cr
 does not lift that refusal, nor a session launch's. Setup of a host that is already registered joins the rebuild instead
 and checks its result. Existing hosts keep the disk they were made with.
 
+A container host's warning also shows beside an old-image or failure text. In the launcher an unavailable host or
+running work takes its place. It is left out where the base cannot run in containers, and does not suggest a rebuild
+while the host is unavailable or work on the recipe is running there.
+
 Why: a host cannot start from a snapshot larger than its disk.
 
 enforced_by: test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::snapshot_status_follows_the_build_state,
@@ -654,7 +660,10 @@ test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_sessio
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_rebuild_on_a_smaller_disk_is_joined_and_then_used,
 test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_joined_build_too_large_for_the_new_disk_is_refused,
 test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::a_too_large_snapshot_keeps_its_warning_without_an_api_key,
-test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_failed_smaller_rebuild_keeps_the_old_snapshot_and_the_refusal
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_failed_smaller_rebuild_keeps_the_old_snapshot_and_the_refusal,
+test:crates/farhelm-helm/src/environment/podman/tests.rs::a_place_says_when_its_recipe_changed_since_the_image_was_built,
+test:crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs::a_host_line_says_when_the_recipe_changed_since_its_image_was_built,
+test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::the_note_says_when_the_recipe_changed_since_its_image_was_built
 
 ### R-9JRSS: Rebuilds replace safely
 

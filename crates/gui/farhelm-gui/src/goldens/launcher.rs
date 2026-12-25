@@ -1176,7 +1176,9 @@ fn ready_container_place(warns: bool) -> [CollectionState; 2] {
             HOST,
             true,
         )],
-        details: farhelm_proto::RecipePlaceDetails::Podman,
+        details: farhelm_proto::RecipePlaceDetails::Podman {
+            changed_since_built: false,
+        },
         recipe: "Development".into(),
         place: Place::PodmanHost(HOST),
         ready: true,

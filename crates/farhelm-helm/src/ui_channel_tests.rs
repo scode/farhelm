@@ -2523,7 +2523,12 @@ async fn recipe_places_keep_usable_history_and_single_provider_places() {
         .find(|view| view.recipe == "container" && view.place == Place::PodmanHost(local))
         .expect("the sole provider shows its check prerequisite");
     assert!(single.reason.is_none() && single.unavailable_reason.is_some());
-    assert_eq!(single.details, farhelm_proto::RecipePlaceDetails::Podman);
+    assert_eq!(
+        single.details,
+        farhelm_proto::RecipePlaceDetails::Podman {
+            changed_since_built: false
+        }
+    );
 
     // A recipe can retain a failure recorded before its current base was saved.
     for recipe in ["dev", "container", "sandbox"] {

@@ -3005,8 +3005,8 @@ consequences.
   although the same row says that base can't run there and offers no rebuild.
 
 - [`recipe-line-hides-running-preparation.md`](recipe-line-hides-running-preparation.md) — While a stale container image
-  is being prepared again, Settings (`recipes/places.rs:331`) and New container (`launcher/view/placement.rs:265`) still
-  say it "runs at next launch" instead of "Preparing…".
+  is being prepared again, Settings (`recipes/places.rs`, `image_line`) still says it "runs at next launch" instead of
+  "Preparing…".
 
 - [`recipe-editor-misses-new-credential.md`](recipe-editor-misses-new-credential.md) — The recipe editor reads saved
   credentials once (`settings/recipes/editor.rs:381`), so a token added in Credentials, as its own help directs, isn't
@@ -3326,10 +3326,6 @@ consequences.
 - [`import-digest-order-untested.md`](import-digest-order-untested.md) — Test gap:
   `an_import_refuses_a_bundle_other_than_the_confirmed_one` (`store/config_bundle.rs:5659`) uses a valid file, so it
   would also pass if the digest were compared only after unpacking (`R-XQSR9`).
-
-- [`container-recipe-ready-after-edit.md`](container-recipe-ready-after-edit.md) — After a recipe's base or packages
-  change, `place_view` (`environment/build.rs:552`) still says Ready for container hosts and new sessions run the old
-  image; only Tensorlake snapshots get a rebuild warning.
 
 - [`container-second-create-test-cannot-fail.md`](container-second-create-test-cannot-fail.md) — Test gap:
   `lost_session_create_records_login_and_refuses_an_automatic_second_run` (`podman/tests.rs:530`) retries with `None`,

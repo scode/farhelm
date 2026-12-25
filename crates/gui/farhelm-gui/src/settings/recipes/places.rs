@@ -326,6 +326,7 @@ impl Recipes {
         // Per-host history survives a base switch. Fresh images on that host
         // don't make the new base runnable there.
         let base_supported = base.supports(kind);
+        let can_rebuild = !place.building && place.unavailable_reason.is_none() && base_supported;
         let at = place.place.host()?;
         let id = format!("recipe-{}-place-{at}", place.recipe);
         let name = place_name(at, cx);
@@ -362,6 +363,11 @@ impl Recipes {
         } else if let Some(at) = place.built_at {
             sentence = sentence.text(format!(" · Built {}", local_time::stamp(at, zone)));
         }
+        // Last of what is said about the image. The date before it is usually when its preparation was last renewed,
+        // which can be later than the recipe's edit: a renewal does not build the image again.
+        if let Some(change) = ProviderUi::recipe_change(&place.details, can_rebuild) {
+            sentence = sentence.text(format!(" · {change}"));
+        }
         if place.cleanup_pending {
             sentence = sentence.text(format!(" · {}", words.cleanup_pending));
         }
@@ -394,7 +400,7 @@ impl Recipes {
         )
         .accessible_name(rebuild_name)
         .tier(Tier::Neutral)
-        .disabled(place.building || place.unavailable_reason.is_some() || !base_supported)
+        .disabled(!can_rebuild)
         .busy(in_flight)
         .on_click(move |_, _, cx| {
             let _ = weak.update(cx, |section, cx| section.rebuild(&recipe, target, cx));

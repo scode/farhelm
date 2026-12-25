@@ -481,7 +481,7 @@ impl RecipeBuilds {
             Some(current) => current.reason.clone(),
             None => Some("This place is no longer available.".into()),
         };
-        let mut view = self.place_view(name, &recipe.base, state, place, reason);
+        let mut view = self.place_view(name, recipe, state, place, reason);
         // Old artifacts remain visible for cleanup even after the base or
         // the place stops supporting new machines.
         let Some(current) = listed.filter(|_| recipe.base.supports(place.provider())) else {
@@ -493,7 +493,7 @@ impl RecipeBuilds {
             farhelm_proto::RecipePlaceDetails::Tensorlake(_) => {
                 &[CreationOwnership::Session, CreationOwnership::Standalone]
             }
-            farhelm_proto::RecipePlaceDetails::Podman => &[CreationOwnership::Session],
+            farhelm_proto::RecipePlaceDetails::Podman { .. } => &[CreationOwnership::Session],
         };
         for &ownership in modes {
             let scope = CreationScope::new(name, place, ownership, recipe.size);
@@ -524,17 +524,21 @@ impl RecipeBuilds {
     /// An image can stay fresh after the recipe switches to an incompatible
     /// base, and a place can become unavailable. Keep the image's history, but
     /// promise reuse or renewal only where a launch can happen.
+    ///
+    /// `recipe` is the definition as saved now. An image built from an earlier
+    /// one stays ready, because launches keep using it, and the difference
+    /// travels as its own fact.
     #[warn(clippy::wildcard_enum_match_arm)]
     pub(crate) fn place_view(
         &self,
         name: &str,
-        base: &farhelm_proto::recipes::RecipeBase,
+        recipe: &super::recipes::Recipe,
         state: &RecipeState,
         place: farhelm_proto::Place,
         unavailable_reason: Option<String>,
     ) -> farhelm_proto::recipes::RecipePlaceView {
         use farhelm_proto::RecipePlaceDetails;
-        let supported = base.supports(place.provider());
+        let supported = recipe.base.supports(place.provider());
         let (built_at, prepared_at, stale, building, step, failure, cleanup_pending, details) =
             match place {
                 farhelm_proto::Place::TensorlakeAccount => {
@@ -626,7 +630,13 @@ impl RecipeBuilds {
                         step,
                         failure,
                         cleanup_pending,
-                        RecipePlaceDetails::Podman,
+                        RecipePlaceDetails::Podman {
+                            // Only a base that runs here can be rebuilt here.
+                            changed_since_built: supported
+                                && current
+                                    .and_then(|state| state.image.as_ref())
+                                    .is_some_and(|image| image.differs_from(recipe)),
+                        },
                     )
                 }
             };

@@ -402,13 +402,15 @@ fn folder_field(cx: &mut gpui::VisualTestContext) -> String {
     read(cx, |launcher, _, cx| launcher.folder.text(cx).to_string())
 }
 
-/// `web` on host1's recipe place as the helm pushes it, `ready` there or not, building nothing, with no reason.
-fn push_web_place(helm: &mut FakeHelm, cx: &mut gpui::VisualTestContext, ready: bool) {
-    let view = RecipePlaceView {
+/// `web` on host1's recipe place as the helm lists it, `ready` there or not, building nothing, with no reason.
+fn web_place(ready: bool) -> RecipePlaceView {
+    RecipePlaceView {
         creation: vec![super::environment_tests::container_proposal(
             "web", 1, ready,
         )],
-        details: farhelm_proto::RecipePlaceDetails::Podman,
+        details: farhelm_proto::RecipePlaceDetails::Podman {
+            changed_since_built: false,
+        },
         recipe: "web".into(),
         place: Place::PodmanHost(1),
         ready,
@@ -419,7 +421,11 @@ fn push_web_place(helm: &mut FakeHelm, cx: &mut gpui::VisualTestContext, ready: 
         prepared_at: None,
         step: None,
         cleanup_pending: false,
-    };
+    }
+}
+
+/// Push `view` as the only recipe place there is, and draw what follows from it.
+fn push_place(helm: &mut FakeHelm, cx: &mut gpui::VisualTestContext, view: RecipePlaceView) {
     let key = RecipePlaceView::key(&view.recipe, view.place);
     helm.push(CollectionChanges {
         collection: Collection::RecipePlaces,
@@ -458,16 +464,100 @@ fn the_note_follows_the_recipe_place(cx: &mut TestAppContext) {
         Some("Checking build status…"),
         "the premise: nothing pushed about web on host1 yet"
     );
-    push_web_place(&mut helm, cx, false);
+    push_place(&mut helm, cx, web_place(false));
     assert_eq!(
         name_of(cx, "launcher-place-note").as_deref(),
         Some("Builds on first launch here (a few minutes)")
     );
-    push_web_place(&mut helm, cx, true);
+    push_place(&mut helm, cx, web_place(true));
     assert_eq!(
         name_of(cx, "launcher-place-note").as_deref(),
         Some("Ready on host1")
     );
+}
+
+/// R-1Q83D: an edit to a recipe reaches no container until its image is rebuilt, and the launcher is where a user would
+/// otherwise start one believing the new packages are in it. Specified: with `web` changed since host1's image was
+/// built, the note says so after "Ready on host1", after an old image's text and after a failed rebuild's, and Launch
+/// can still be pressed. While the recipe builds there, or host1 cannot be used, the note says that instead, and a build
+/// that replaces an old image is no exception, although the helm still sends the old image's text.
+#[gpui::test]
+fn the_note_says_when_the_recipe_changed_since_its_image_was_built(cx: &mut TestAppContext) {
+    let places = CollectionState {
+        collection: Collection::RecipePlaces,
+        meta: meta(&[]),
+        entries: Vec::new(),
+    };
+    let (mut helm, cx) = window_with_more(
+        cx,
+        command_draft(),
+        fixture_hosts(&[0, 1, 2]),
+        plain_preferences(),
+        vec![places],
+    );
+    answer_except(&mut helm, cx, |_| false);
+    pick_host_menu_row(cx, "launcher-host-option-New container");
+    let changed = || RecipePlaceView {
+        details: farhelm_proto::RecipePlaceDetails::Podman {
+            changed_since_built: true,
+        },
+        ..web_place(true)
+    };
+    const OLD: &str = "Preparation is more than 24 hours old. It runs again at next launch";
+    const FAILED: &str = "Rebuild failed: no such package. New sessions use the previous image.";
+    const CHANGED: &str = "Changed since this image was built; rebuild to apply";
+    for (view, note, usable) in [
+        (changed(), format!("Ready on host1 · {CHANGED}"), true),
+        (
+            RecipePlaceView {
+                ready: false,
+                reason: Some(OLD.into()),
+                ..changed()
+            },
+            format!("{OLD} · {CHANGED}"),
+            true,
+        ),
+        (
+            RecipePlaceView {
+                reason: Some(FAILED.into()),
+                ..changed()
+            },
+            format!("{FAILED} · {CHANGED}"),
+            true,
+        ),
+        (
+            RecipePlaceView {
+                building: true,
+                ..changed()
+            },
+            "Preparing…".into(),
+            false,
+        ),
+        (
+            RecipePlaceView {
+                ready: false,
+                building: true,
+                reason: Some(OLD.into()),
+                ..changed()
+            },
+            "Preparing…".into(),
+            false,
+        ),
+        (
+            RecipePlaceView {
+                unavailable_reason: Some("Podman is not installed".into()),
+                ..changed()
+            },
+            "Podman is not installed".into(),
+            false,
+        ),
+    ] {
+        push_place(&mut helm, cx, view);
+        assert_eq!(name_of(cx, "launcher-place-note"), Some(note.clone()));
+        if usable {
+            assert_eq!(takes_press(cx, "launcher-launch"), Some(true), "{note}");
+        }
+    }
 }
 
 /// A note about a host that is gone would say "Checking build status…" with nothing left to check; the old

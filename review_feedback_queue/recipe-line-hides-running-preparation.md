@@ -1,4 +1,4 @@
-# While a stale container image is prepared again, Settings and the launcher say it will run at the next launch
+# While a stale container image is prepared again, Settings says it will run at the next launch
 
 Reviewed commit: 4e37eb7dfda23b360aa77897bab84c00336c7631
 
@@ -6,7 +6,7 @@ Reviewed commit: 4e37eb7dfda23b360aa77897bab84c00336c7631
 
 A container host's recipe image is out of date and Farhelm is preparing it again, because you pressed Rebuild or
 launched a container. The whole time, Settings, Recipes says "Preparation is more than 24 hours old. It runs again at
-next launch" instead of "Preparing…". New container shows the same sentence with no sign that work is running.
+next launch" instead of "Preparing…".
 
 ## Details
 
@@ -19,8 +19,7 @@ and contract analysis only, unless the text says otherwise.
 
 Coverage check when recorded: R-Y8CT1 (crates/farhelm-helm/src/environment/CONTRACT.md) keeps a refusal apart from build
 failure and freshness and does not say which of freshness and a running job shows; R-2D97P and the code docs accept no
-false statement either. The queued trailing-stale-unavailable-place-promises-renewal.md is the same sentence on an
-unavailable host, not on a running job.
+false statement either. The same sentence on an unavailable host was fixed by plan `containers-leave-nothing-behind`.
 
 Location: `crates/gui/farhelm-gui/src/settings/recipes/places.rs:331`.
 
@@ -37,19 +36,16 @@ then gives the ordinary rebuild_help text. The sentence is also the row's access
 technology hears the same. R-7Y32C requires each place row to show build status. The account's prepared line does the
 opposite and gives running work precedence over the stale snapshot (prepared.rs, prepared_status).
 
-The launcher has the same order: `Launcher::place_note` (crates/gui/farhelm-gui/src/launcher/view/placement.rs, the
-match near line 265) shows `build.reason` before it looks at `build.building`, so its "Preparing…" words are unreachable
-whenever the pushed row has a reason, and it shows no step either. Its test `the_note_follows_the_recipe_place` pushes
-rows with building false and reason null only (crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs,
-push_web_place). Settings' tests push `building: true` with no reason
-(crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs:488, 527, 806). No test covers the combination.
+The launcher had the same order. Since plan `containers-leave-nothing-behind`, `Launcher::place_note` shows running work
+first, so only Settings is left. Settings' tests push `building: true` with no reason
+(crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs:488, 527, 806). No Settings test covers the combination.
 
 How to verify: source reading only, not executed. Push a Podman place with building true, reason 'Preparation is more
 than 24 hours old. It runs again at next launch' and a step; the line contains no 'Preparing…'.
 
-Fix: when `place.building`, use the building words first in both GUI matches (and give the disabled button a reason),
+Fix: when `place.building`, use the building words first in `image_line` (and give the disabled button a reason),
 keeping a stored failure or stale reason only when nothing runs. Or have the helm's `place_view` leave the freshness
-reason out while a job runs, which covers both surfaces. Add a test with building and reason both set.
+reason out while a job runs. Add a test with building and reason both set.
 
 Confidence: confirmed from source; not executed.
 
@@ -57,4 +53,4 @@ Possible cover: none that accepts it. R-Y8CT1 keeps a refusal apart from build f
 which of freshness and a running job is shown. R-P2A7C sets the order only for the prepared-snapshot line. R-2D97P
 (CONTRACT/launcher-flow.md) only requires the launcher's note to say whether the recipe is ready there or builds on
 first launch. The places.rs module doc says the disabled-button reason appears in hover help even with a stored build
-failure, and the doc comment on place_note describes the order as reason first.
+failure.

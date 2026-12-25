@@ -1084,8 +1084,7 @@ async fn launch_joins_rebuild_and_only_success_replaces_the_working_pair() {
             );
 
             let (recipe, saved) = f.store.tensorlake_recipe_row("dev").await.unwrap().unwrap();
-            let view =
-                builds.place_view("dev", &recipe.base, &saved, Place::PodmanHost(place), None);
+            let view = builds.place_view("dev", &recipe, &saved, Place::PodmanHost(place), None);
             assert!(view.ready);
             assert_eq!(
                 view.reason.as_deref(),
@@ -1096,7 +1095,7 @@ async fn launch_joins_rebuild_and_only_success_replaces_the_working_pair() {
             );
             let unavailable = builds.place_view(
                 "dev",
-                &recipe.base,
+                &recipe,
                 &saved,
                 Place::PodmanHost(place),
                 Some("the host is unavailable".into()),
@@ -1104,8 +1103,11 @@ async fn launch_joins_rebuild_and_only_success_replaces_the_working_pair() {
             assert_eq!(unavailable.reason.as_deref(), Some(outcome.as_str()));
             // Switching bases leaves both images intact. Their freshness alone
             // no longer warrants promising a fallback to the previous image.
-            let changed = farhelm_proto::recipes::RecipeBase::TensorlakeImage {
-                image: "team-base".into(),
+            let changed = crate::environment::recipes::Recipe {
+                base: farhelm_proto::recipes::RecipeBase::TensorlakeImage {
+                    image: "team-base".into(),
+                },
+                ..recipe.clone()
             };
             let retained =
                 builds.place_view("dev", &changed, &saved, Place::PodmanHost(place), None);
@@ -1190,7 +1192,7 @@ async fn rebuild_keeps_the_status_and_escaped_log_tail() {
     assert_eq!(f.commands.failed().as_deref(), Some("packages"));
     let (recipe, saved) = f.store.tensorlake_recipe_row("dev").await.unwrap().unwrap();
     let reason = builds
-        .place_view("dev", &recipe.base, &saved, place, None)
+        .place_view("dev", &recipe, &saved, place, None)
         .reason
         .unwrap();
     assert_eq!(saved.podman[&f.place].last_failure.as_ref(), Some(&reason));
