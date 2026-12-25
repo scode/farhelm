@@ -514,10 +514,6 @@ consequences.
   so opening another session on the host redirects the launch into its folder; only host-resuming launches are
   protected.
 
-- [`mac-sessions-lack-utf-locale.md`](mac-sessions-lack-utf-locale.md) — Sessions on a Mac, remote
-  (`provisioning/macos.rs:93`) or local, get no `LANG` or `LC_*` from Farhelm, so without one in startup files programs
-  likely run as plain ASCII, unlike over SSH (`R-06JRG`; macOS premise unverified).
-
 - [`update-installs-on-unverified-silent-host.md`](update-installs-on-unverified-silent-host.md) — Update never compares
   the recorded identity when no supervisor answers (`provisioning/service.rs:2091`, `3522`), so it can install Farhelm
   on another machine now behind the destination before failing with the identity message.

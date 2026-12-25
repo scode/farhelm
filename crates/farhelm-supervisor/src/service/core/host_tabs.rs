@@ -9,8 +9,9 @@
 //! `farhelm internal tab-shell`, which enters the session's directory and
 //! execs the user's login shell), inside the tab's own scope on Linux; its
 //! environment is a host child's (`host_launch::host_child_env`: the supervisor's
-//! environment with Farhelm's terminal variables), with the tab's markers
-//! and credential, which reach the child only. The host itself
+//! environment with Farhelm's terminal variables and, on a Mac, a default
+//! language), with the tab's markers and credential, which reach the child
+//! only. The host itself
 //! carries none, so no marker sweep ever ends it.
 //!
 //! Its client tag names the session, the tab's id, whether its child runs in

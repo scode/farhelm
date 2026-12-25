@@ -1116,32 +1116,6 @@
   lines, tests included.
 - Execution: planned in `plans/queue/launcher-lists-stay-steady.md`
 
-## mac-sessions-lack-utf-locale.md
-
-- Outcome: `fix spec+code`
-- Assessment: You open the Farhelm app from the Dock on a Mac and list a folder whose file names contain accents or
-  Japanese. Unless your shell's startup files set a language, tools like ls, less or git can show codes or question
-  marks. The same commands look right in Apple's Terminal and usually over SSH. Partly correct. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. Farhelm supplies no language setting on either Mac route. The
-  remote job sets only PATH (crates/farhelm-helm/src/provisioning/macos.rs:93-94), and a session's environment is the
-  supervisor's plus terminal variables, SHELL, PWD and PATH (host_child_env,
-  crates/farhelm-supervisor/src/service/core/host_launch.rs:136-165). A search for LANG and LC_ variables in the shipped
-  crates found none for sessions. R-06JRG names it: a session behaves as if the user had SSHed in, "PATH, rc-file
-  variables, locale", and none of its listed exceptions covers locale. The visible effect is the unproven part. Not
-  verified: That macOS gives neither the app nor a background job a language setting, and that Apple's stock startup
-  files set none. This is widely known, and other terminal apps set one themselves for this reason, but it was not
-  checked on a Mac. One `locale` command in a Farhelm tab would settle it. Many agents and newer Python versions use
-  UTF-8 regardless. Bucket: `high`. `high` is right if a check on a Mac confirms it, otherwise `other`.
-- Decision: One question settled 26 findings: "Should the terminal's keys, links, scrolling and text be right in the
-  cases programs really use?" The maintainer chose "Fix all but the four that need a rare mode or a half-erased wide
-  character" on 2026-12-24: Those four are added to the written list of accepted differences, so that they aren't
-  reported again. A paste in the first moment after a reconnect waits until Farhelm knows how the program wants it. For
-  this finding that means `fix spec+code`. Rules to change: R-C1KZ2.
-- Completion criteria: On a Mac, give sessions a UTF-8 default when none of the language variables is set, before the
-  user's startup files run so that those still win. Test the composed environment. Check first on a Mac. About 45 lines,
-  tests included. The rule states the behavior.
-- Execution: planned in `plans/queue/app-starts-and-explains.md`
-
 ## update-installs-on-unverified-silent-host.md
 
 - Outcome: `fix spec`

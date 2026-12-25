@@ -9,7 +9,8 @@
 //!
 //! - **What the child gets** ([`host_child_env`]): the supervisor's own
 //!   environment with the variables of Farhelm's terminal set over it
-//!   (`TERM_PROGRAM=farhelm` among them) and nothing that names a tmux
+//!   (`TERM_PROGRAM=farhelm` among them), a UTF-8 language on a Mac when
+//!   nothing chose one, and nothing that names a tmux
 //!   server or pane. The host itself starts with an
 //!   empty environment and only the socket on its command line
 //!   (`crate::hosts::spawn`), so the session's markers and credential,
@@ -91,6 +92,15 @@ pub const DEFAULT_SESSION_PATH: &str = "/usr/bin:/bin";
 /// after the app switches to the login PATH for its own tools.
 pub const SESSION_START_PATH_ENV: &str = "FARHELM_SESSION_START_PATH";
 
+/// `LANG` for a host's child on a Mac when nothing chose a language
+/// ([`add_mac_language`]).
+///
+/// One fixed value for every Mac, not the region from System Settings: what
+/// a program without a language lacks is UTF-8, and reading the region would
+/// take a lookup of its own. A startup file that sets a language only when
+/// none is set finds this one and leaves it.
+const MAC_DEFAULT_LANG: &str = "en_US.UTF-8";
+
 /// Variables a host's child never inherits from the supervisor, because
 /// they describe something the child is not part of.
 ///
@@ -128,7 +138,9 @@ const NOT_INHERITED: [&str; 6] = [
 /// own tmux) passes none of that terminal's claims to the child. Then
 /// `SHELL` (`shell`, the user's login shell) and `PWD` (`cwd`), and `PATH`
 /// when nothing gave one ([`DEFAULT_SESSION_PATH`]). The [`NOT_INHERITED`]
-/// variables are removed, also when `launch_env` sets them.
+/// variables are removed, also when `launch_env` sets them. On a Mac, a
+/// child for which neither layer chose a language gets a UTF-8 one
+/// ([`add_mac_language`]).
 ///
 /// Nothing here claims tmux: a host's child runs in no tmux, and a login
 /// shell's startup file that starts tmux when `TMUX` is unset runs as it
@@ -136,6 +148,26 @@ const NOT_INHERITED: [&str; 6] = [
 ///
 /// Sorted by name, so the same inputs give the same spec.
 pub(crate) fn host_child_env(
+    base: impl IntoIterator<Item = (OsString, OsString)>,
+    session_start_path: Option<&OsStr>,
+    launch_env: &[(String, String)],
+    shell: &str,
+    cwd: &str,
+) -> Vec<(OsString, OsString)> {
+    child_env_on(
+        cfg!(target_os = "macos"),
+        base,
+        session_start_path,
+        launch_env,
+        shell,
+        cwd,
+    )
+}
+
+/// [`host_child_env`] with the platform as an argument (`mac`), so that the
+/// tests cover what a Mac adds wherever they run.
+fn child_env_on(
+    mac: bool,
     base: impl IntoIterator<Item = (OsString, OsString)>,
     session_start_path: Option<&OsStr>,
     launch_env: &[(String, String)],
@@ -152,6 +184,9 @@ pub(crate) fn host_child_env(
     for name in NOT_INHERITED {
         env.remove(std::ffi::OsStr::new(name));
     }
+    if mac {
+        add_mac_language(&mut env);
+    }
     env.insert("TERM".into(), HOST_TERM.into());
     env.insert("COLORTERM".into(), HOST_COLORTERM.into());
     env.insert("TERM_PROGRAM".into(), HOST_TERM_PROGRAM.into());
@@ -164,6 +199,27 @@ pub(crate) fn host_child_env(
     env.insert("SHELL".into(), shell.into());
     env.insert("PWD".into(), cwd.into());
     env.into_iter().collect()
+}
+
+/// Set `LANG` to [`MAC_DEFAULT_LANG`] when `env` chooses no language, that is
+/// when `LC_ALL`, `LC_CTYPE` and `LANG` are each missing or empty (programs
+/// treat an empty one as not set).
+///
+/// macOS gives no language to a launchd job, as which a remote Mac's
+/// supervisor runs, or to an app opened from the Dock, whose supervisor
+/// inherits its environment, and programs without one garble text that is
+/// not ASCII. The value is a default for the user's
+/// startup files to change: it is in place before the login shell reads them,
+/// and it is `LANG` because `LC_ALL` and `LC_CTYPE` would win over a `LANG`
+/// set there.
+fn add_mac_language(env: &mut BTreeMap<OsString, OsString>) {
+    let chosen = ["LC_ALL", "LC_CTYPE", "LANG"].iter().any(|name| {
+        env.get(OsStr::new(name))
+            .is_some_and(|value| !value.is_empty())
+    });
+    if !chosen {
+        env.insert("LANG".into(), MAC_DEFAULT_LANG.into());
+    }
 }
 
 // ---- The launch record -------------------------------------------------------------
@@ -1236,11 +1292,11 @@ mod tests {
     /// through; and a terminal must not claim to be tmux or the terminal
     /// the supervisor happened to start from, since programs adapt to what
     /// these variables say. Spec: from a
-    /// supervisor environment holding `HOME`, `PATH`, a `FARHELM_` variable,
-    /// an outer tmux's `TMUX`/`TMUX_PANE`, an outer
+    /// supervisor environment holding `HOME`, `LANG`, `PATH`, a `FARHELM_`
+    /// variable, an outer tmux's `TMUX`/`TMUX_PANE`, an outer
     /// terminal's `TERM`, `TERM_PROGRAM`, `TERM_PROGRAM_VERSION` and
-    /// `COLORTERM`, and systemd's `LISTEN_*`, the child gets `HOME`, `PATH`
-    /// and the `FARHELM_` variable unchanged, `TERM=xterm-256color`,
+    /// `COLORTERM`, and systemd's `LISTEN_*`, the child gets `HOME`, `LANG`,
+    /// `PATH` and the `FARHELM_` variable unchanged, `TERM=xterm-256color`,
     /// `COLORTERM=truecolor`, `TERM_PROGRAM=farhelm`, `TERM_PROGRAM_VERSION`
     /// set to this build's version, `SHELL` and `PWD` from the arguments, and
     /// no `TMUX`, `TMUX_PANE` or `LISTEN_*`; the result is
@@ -1250,6 +1306,9 @@ mod tests {
         let child = host_child_env(
             env(&[
                 ("HOME", "/home/someone"),
+                // Keeps the comparison below the same on a Mac, which adds
+                // one when there is none.
+                ("LANG", "sv_SE.UTF-8"),
                 ("PATH", "/opt/bin:/usr/bin"),
                 ("FARHELM_AGENT_HOOKS", "off"),
                 ("TMUX", "/tmp/tmux-1000/default,42,0"),
@@ -1273,6 +1332,7 @@ mod tests {
                 ("COLORTERM", "truecolor"),
                 ("FARHELM_AGENT_HOOKS", "off"),
                 ("HOME", "/home/someone"),
+                ("LANG", "sv_SE.UTF-8"),
                 ("PATH", "/opt/bin:/usr/bin"),
                 ("PWD", "/work"),
                 ("SHELL", "/bin/zsh"),
@@ -1358,6 +1418,51 @@ mod tests {
             "/",
         );
         assert_eq!(get(&child, "PATH"), Some("/fixture/bin"));
+    }
+
+    /// On a Mac, a child for which nothing chose a language gets
+    /// `LANG=en_US.UTF-8`; any choice, from either layer, is left alone.
+    ///
+    /// Why: macOS gives a launchd job and an app opened from the Dock no
+    /// language, and programs without one show accents and Japanese as
+    /// question marks; but a default must never replace what the user or the
+    /// launch chose. Spec: with `LC_ALL`, `LC_CTYPE` and `LANG` missing, or
+    /// all three empty, the child's `LANG` is `en_US.UTF-8`. With any one of
+    /// them set to `C`, in the supervisor's environment or in the launch's,
+    /// the child gets that one unchanged and neither of the others: `C` is
+    /// not UTF-8, so this also shows that a choice counts whatever it is.
+    #[test]
+    fn a_mac_child_without_a_language_gets_a_utf8_one() {
+        const NAMES: [&str; 3] = ["LC_ALL", "LC_CTYPE", "LANG"];
+        let languages = |base: &[(&str, &str)], launch: &[(String, String)]| {
+            let child = child_env_on(true, env(base), None, launch, "/bin/zsh", "/");
+            NAMES.map(|name| get(&child, name).map(str::to_owned))
+        };
+        let default = Some("en_US.UTF-8".to_owned());
+        assert_eq!(languages(&[], &[]), [None, None, default.clone()]);
+        assert_eq!(
+            languages(&NAMES.map(|name| (name, "")), &[]),
+            [Some(String::new()), Some(String::new()), default]
+        );
+        for chosen in NAMES {
+            let expected = NAMES.map(|name| (name == chosen).then(|| "C".to_owned()));
+            assert_eq!(languages(&[(chosen, "C")], &[]), expected);
+            assert_eq!(languages(&[], &[(chosen.into(), "C".into())]), expected);
+        }
+    }
+
+    /// Off a Mac no language is added.
+    ///
+    /// Why: the missing language is macOS's own gap, and elsewhere
+    /// `en_US.UTF-8` need not be installed, so the default could name a
+    /// language the machine does not have.
+    /// Spec: with none of the three variables set, the child has none either.
+    #[test]
+    fn a_linux_child_gets_no_language_from_farhelm() {
+        let child = child_env_on(false, env(&[]), None, &[], "/bin/bash", "/");
+        for name in ["LC_ALL", "LC_CTYPE", "LANG"] {
+            assert_eq!(get(&child, name), None);
+        }
     }
 
     /// The app's starting PATH feeds the session's login shell once. Its
