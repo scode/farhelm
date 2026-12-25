@@ -76085,3 +76085,23 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   every place at once before the Linux release. About 250 lines, tests included.
 - Execution: Fixed as decided. Change `msyspmsmmvzp`, bookmark `plan/terminal-scrolls-and-draws/08-reading-order`,
   [#6519](https://github.com/scode/farhelm/pull/6519/changes).
+
+## right-to-left-row-cut-to-few-characters.md
+
+- Outcome: `fix code`
+- Assessment: In a directly integrated agent's session, a long folded line in Hebrew or Arabic can be cut to its first
+  few characters although there is room for much more. The reader cannot tell what the line says without opening it.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/gui/farhelm-gui/src/host_text.rs:747 (`folded_title`) finds the cut with `index_for_x` (vendor/gpui
+  line_layout.rs around :250-263), which walks glyphs in visual order. In right-to-left text the glyph at the right edge
+  is an early character, so the cut lands near the start. The function's comment knows about right-to-left text but
+  handles only a prefix that is too long. Caller: direct_agent/view.rs around :6774. R-Z6HX9 allows a cut only at the
+  pane's edge. Not verified: Read from the Linux text path; not run. The glyph order on macOS was not checked. Bucket:
+  `other`.
+- Decision: One question settled 24 findings: "Should these separate, ordinary bugs be fixed?" The maintainer chose "Fix
+  them all" on 2026-12-24: Right-to-left wrapping is the largest, at about 250 lines. For this finding that means
+  `fix code`.
+- Completion criteria: Search for the longest prefix whose measured width fits, instead of asking which character is at
+  the edge. About 45 lines, tests included.
+- Execution: Fixed as decided. Change `xtmyumznotow`, bookmark `plan/terminal-scrolls-and-draws/09-closed-row-cut`,
+  [#6520](https://github.com/scode/farhelm/pull/6520/changes).

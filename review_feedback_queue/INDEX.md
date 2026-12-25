@@ -2068,10 +2068,6 @@ consequences.
 - [`one-cpu-shown-as-plural.md`](one-cpu-shown-as-plural.md) — A one-CPU recipe or sandbox is listed as "1 CPUs" in the
   launcher's Recipe list (`environment_ui.rs:1088`) and in Hosts details (`hosts/identity/phase.rs:352`).
 
-- [`right-to-left-row-cut-to-few-characters.md`](right-to-left-row-cut-to-few-characters.md) —
-  `HostSentence::folded_title` (`host_text.rs:763`) cuts a right-to-left row at the text index under the right edge, so
-  a slightly long Hebrew or Arabic row keeps only its first few characters.
-
 - [`notifications-panel-not-keyboard-scrollable.md`](notifications-panel-not-keyboard-scrollable.md) — The sidebar's
   notifications panel (`rail_notices.rs:597`) has no scroll keys, so a keyboard user can't reach notices without a
   button; closing still marks them read (`R-W4PPP`; `R-R42A3` names only the session bell).

@@ -788,7 +788,7 @@ impl HostSentence {
         window: &Window,
     ) -> gpui::AnyElement {
         let (text, _, emphasized, _) = self.drawn_with_links();
-        let shape = |value: SharedString| {
+        let measured = |value: SharedString| {
             let run = gpui::TextStyle {
                 font_family: assets::TERMINAL_FONT.into(),
                 ..Default::default()
@@ -797,16 +797,13 @@ impl HostSentence {
             window
                 .text_system()
                 .shape_line(value, font_size, &[run], None)
+                .width
         };
-        let line = shape(text.clone());
-        if line.width <= width {
+        if measured(text.clone()) <= width {
             return self.into_any_element();
         }
-        let room = width - shape("…".into()).width;
-        // With right-to-left text the glyph at this x can be near the end of a very
-        // long string. Back off geometrically if the prefix doesn't fit.
-        let mut end = text.floor_char_boundary(line.index_for_x(room).unwrap_or(0));
-        let shown = loop {
+        // What a cut at `end` draws, and where in the title it really falls.
+        let cut = |mut end: usize| {
             // Only the host-text escape table can introduce "<U+" in a host presentation.
             if let Some(start) = text[..end].rfind('<')
                 && text[start..].starts_with("<U+")
@@ -819,13 +816,15 @@ impl HostSentence {
                 prefix.push(PDI);
             }
             prefix.push('…');
-            let candidate = SharedString::from(prefix);
-            // Cutting through a run can change its shaping. Check the candidate itself.
-            if end == 0 || shape(candidate.clone()).width <= width {
-                break candidate;
-            }
-            end = text.floor_char_boundary(end - (end / 4).max(1));
+            (end, SharedString::from(prefix))
         };
+        // Search by halves for the longest prefix that fits, measuring what would be drawn. The glyph at the room's
+        // edge can't tell where to cut: in right-to-left text it is one of the first characters read. Where letters
+        // join, one more letter can make the text a little narrower, so the search can stop a letter early. Going by
+        // grapheme keeps a flag or a letter with its vowel sign from turning into another character at the cut.
+        let ends: Vec<usize> = text.grapheme_indices(true).map(|(end, _)| end).collect();
+        let fitting = ends.partition_point(|&end| measured(cut(end).1) <= width);
+        let (end, shown) = cut(fitting.checked_sub(1).map_or(0, |last| ends[last]));
         // Preserve the tint of a path's ellipsis even when the pane cuts
         // the title farther to the right and adds its own ellipsis.
         let highlights = emphasized
@@ -2325,6 +2324,103 @@ pub(crate) mod tests {
                 line.bounds.right() <= nodes[index].visible_bounds.right() + gpui::px(1.),
                 "{id}: the ellipsis was clipped: {line:?}"
             );
+        }
+    }
+
+    /// Titles that need a cut, by element id. The control character in `escape` is drawn as `<U+001B>`, and each flag is
+    /// two characters.
+    const LONG_TITLES: [(&str, &str); 4] = [
+        ("hebrew", "נא לעדכן את כל הקבצים בתיקייה"),
+        ("english", "Update every file in the folder"),
+        ("escape", "Update \u{1b} every file"),
+        (
+            "flags",
+            "\u{1f1f8}\u{1f1ea}\u{1f1eb}\u{1f1f7}\u{1f1e9}\u{1f1ea}\u{1f1ee}\u{1f1f9}\u{1f1ea}\u{1f1f8}\u{1f1f3}\u{1f1f4} files changed",
+        ),
+    ];
+    /// Rooms from one that only the ellipsis fits to one that a few characters are missing from.
+    const TITLE_ROOMS: std::ops::Range<u16> = 1..25;
+
+    /// Every one of [`LONG_TITLES`] as a closed transcript row draws it, after the app's own words, in each of
+    /// [`TITLE_ROOMS`].
+    struct TitlesView;
+
+    impl gpui::Render for TitlesView {
+        fn render(&mut self, window: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let mut titles = Vec::new();
+            for (id, title) in LONG_TITLES {
+                for room in TITLE_ROOMS {
+                    let sentence = HostSentence::new(SharedString::from(format!("{id}-{room}")))
+                        .text("Run: ")
+                        .host(&HostText::from_host(title));
+                    let room = gpui::px(f32::from(room) * 10.);
+                    titles.push(sentence.folded_title(room, gpui::px(FLOW_SIZE), window));
+                }
+            }
+            div()
+                .font_family(assets::TERMINAL_FONT)
+                .text_size(gpui::px(FLOW_SIZE))
+                .children(titles)
+        }
+    }
+
+    /// Why this matters: a closed row used to be cut at the character under the pane's edge. In a Hebrew or Arabic title
+    /// that is one of the first characters read, so a title slightly too wide lost nearly all of its text.
+    ///
+    /// Specified, with the real shaper, for a Hebrew title, an English one, one with an escaped character and one that
+    /// starts with flags, in rooms from almost nothing to almost enough: the row draws the longest beginning of the title
+    /// that fits with its ellipsis, found here by trying every one. An escape or a flag is drawn whole or not at all.
+    #[test]
+    fn a_cut_title_keeps_as_much_as_fits() {
+        let (mut cx, window, nodes) = draw_real(linux_text_system(), || TitlesView);
+        for (id, title) in LONG_TITLES {
+            let shown = HostText::from_host(title).presentation();
+            let whole = format!("Run:{LRI} {shown}{PDI}");
+            // The title cut at each of `ends`, as the row would draw it, with its width.
+            let mut cuts = |ends: Vec<usize>| -> Vec<(String, gpui::Pixels)> {
+                ends.into_iter()
+                    .map(|end| &whole[..end])
+                    .filter(|kept| kept.matches('<').count() == kept.matches('>').count())
+                    .map(|kept| {
+                        let close = if kept.contains(LRI) { "\u{2069}" } else { "" };
+                        let text = format!("{kept}{close}…");
+                        let run = gpui::TextRun {
+                            font: gpui::font(assets::TERMINAL_FONT),
+                            ..ui_run(text.len())
+                        };
+                        let width = cx
+                            .update_window(window, |_, window, _| {
+                                let size = gpui::px(FLOW_SIZE);
+                                let text = text.clone().into();
+                                window.text_system().shape_line(text, size, &[run], None)
+                            })
+                            .unwrap()
+                            .width;
+                        (text, width)
+                    })
+                    .collect()
+            };
+            let candidates = cuts(whole.grapheme_indices(true).map(|(end, _)| end).collect());
+            if id == "flags" {
+                let by_char = cuts(whole.char_indices().map(|(end, _)| end).collect());
+                let splits_a_flag = |room: u16| {
+                    let width = gpui::px(f32::from(room) * 10.);
+                    let longest = by_char.iter().rfind(|(_, needed)| *needed <= width);
+                    longest.is_some_and(|cut| !candidates.contains(cut))
+                };
+                assert!(
+                    TITLE_ROOMS.into_iter().any(splits_a_flag),
+                    "the premise: some room has space for half a flag and not for the whole of it"
+                );
+            }
+            for room in TITLE_ROOMS {
+                let width = gpui::px(f32::from(room) * 10.);
+                let longest = candidates.iter().rfind(|(_, needed)| *needed <= width);
+                let (expected, _) = longest.unwrap_or(&candidates[0]);
+                let (_, texts) = painted(&nodes, &format!("{id}-{room}"));
+                assert_eq!(texts.len(), 1);
+                assert_eq!(texts[0].text.as_ref(), expected, "{id} in {width:?}");
+            }
         }
     }
 

@@ -20,8 +20,7 @@ Coverage check when recorded: not covered.
 - The order of wrapped lines is fixed (R-V21EK). PR 8 of the plan that did it,
   `plans/queue/terminal-scrolls-and-draws.md`, says that the colors and underlines of a styled part inside right-to-left
   text can still be wrong, "as today; that is not part of this".
-- `right-to-left-row-cut-to-few-characters.md` is about text that is cut off, and
-  `approval-hides-right-to-left-prompt.md` about the order of a sentence's parts within one row.
+- `approval-hides-right-to-left-prompt.md` is about the order of a sentence's parts within one row.
 - No TODO.md, BUGS.md or `TRIAGE_OUTCOMES.md` entry covers it.
 
 Location: `vendor/gpui/src/text_system/line.rs:642` (`paint_line`) and `:878` (`paint_line_background`)
