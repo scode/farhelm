@@ -3858,9 +3858,9 @@ consequences.
   refusals (`uninstall/locks.rs:91`, `ownership.rs:190`, `:342`) advise re-running the installer, which exits on Linux
   (`install.sh:715`); the route to this version is unverified (`R-K6457`).
 
-- [`host-setup-probe-hides-hello-error.md`](host-setup-probe-hides-hello-error.md) — `handshake_io_failure`
-  (`provisioning/backend.rs:2768`) treats every malformed or refused hello as a transport failure, so host setup reports
-  'closed before hello completion' and drops the real error.
+- [`host-setup-probe-hides-hello-error.md`](host-setup-probe-hides-hello-error.md) — When a shell startup file on a host
+  prints text, the host can't be added or updated, and the error neither names that likely cause nor says what to do; it
+  can even call the operating system unsupported (`provisioning/backend.rs`).
 
 - [`hello-helm-field-checks-untested.md`](hello-helm-field-checks-untested.md) — Test gap:
   `handshake_refuses_over_long_hello_fields` (`farhelm-proto/src/io.rs:723`) always sends `helm: None`, so none of the
