@@ -14,13 +14,12 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use farhelm_helm_client::fake::terminal::{FakePhase, FakeTerminal, FakeTerminalRequest};
-use farhelm_proto::DetachCode;
-use farhelm_proto::LifecycleDirection;
 use farhelm_proto::http::LOCAL_SUPERVISOR_NOT_RUNNING;
 use farhelm_proto::ui_channel::{
     Collection, CollectionChanges, CollectionState, ConnectionStage, HostStateView, HostView,
     KeyedEntry, RefreshView, SessionRow,
 };
+use farhelm_proto::{DetachCode, LifecycleDirection, SessionStatus};
 use std::time::Duration;
 
 use gpui::{Entity, TestAppContext, px, size};
@@ -39,6 +38,7 @@ use crate::local_time::{self, Zone};
 use crate::main_view::MainView;
 use crate::operations::{OpKey, Work};
 use crate::render_count;
+use crate::session_list::environment_tests::{Provider, deleting, environment_host, suspended_at};
 use crate::session_list::host_rail::tests::hover_help;
 use crate::session_list::menu_tests::{drawn, label_of, push, snapshot};
 use crate::session_list::status::HostLookup;
@@ -218,7 +218,8 @@ fn row_of(fixture: Fixture) -> SessionRow {
 /// startup, the pane opens no stream and draws no terminal and no strip; the card, named "Session unavailable", sits
 /// between the top row and the details bar with the heading, the explanation and the host's evidence line; the band
 /// names a's last-known Running and its age, whose stamp is the viewer's local time (the app's zone pinned five hours
-/// west of UTC), and the details bar names neither; the card holds focus.
+/// west of UTC), and the details bar names neither; the card holds focus. Once the helm lists a as exited, the card
+/// speaks of the host alone, so it does not say that a was running right under a band that says Exited.
 #[gpui::test]
 fn a_session_opened_unreachable_shows_the_card_and_mounts_no_terminal(cx: &mut TestAppContext) {
     let (mut main, pane) = open(cx, fleet(&[a(true), session("b")], unreachable()));
@@ -235,7 +236,7 @@ fn a_session_opened_unreachable_shows_the_card_and_mounts_no_terminal(cx: &mut T
     assert_eq!(
         label_of(main.cx, EXPLANATION_ID).as_deref(),
         Some(
-            "buildbox isn't responding. The session is still running there, and Farhelm will reconnect automatically."
+            "buildbox isn't responding. This session was running when last seen. Farhelm keeps trying to reconnect."
         )
     );
     assert_eq!(
@@ -262,6 +263,17 @@ fn a_session_opened_unreachable_shows_the_card_and_mounts_no_terminal(cx: &mut T
         "the bar leaves them to the band"
     );
     assert_eq!(focused_id(main.cx).as_deref(), Some(CARD_ID));
+
+    let exited = a(true).status(json!({"state": "exited", "exit_code": 0}));
+    push_a(&mut main, exited, unreachable());
+    assert_eq!(
+        label_of(main.cx, BAND_STATUS_ID).as_deref(),
+        Some("Exited (code 0)")
+    );
+    assert_eq!(
+        label_of(main.cx, EXPLANATION_ID).as_deref(),
+        Some("buildbox isn't responding. Farhelm keeps trying to reconnect.")
+    );
 }
 
 /// R-WHJ9X: "A terminal already open keeps its last screen and tab strip dimmed and inert beneath the card, clearly not
@@ -854,21 +866,27 @@ fn lines(notice: &Notice) -> (String, String, Option<String>) {
 /// [`notice_in`] with its times in UTC, so phase evidence can be compared without the viewer's time zone.
 fn notice<'a>(
     host_name: &str,
+    last: &SessionStatus,
     lookup: HostLookup<'_>,
     failure: Option<&str>,
     twin: impl Fn(i64) -> Option<&'a HostView>,
 ) -> Notice {
-    notice_in(host_name, lookup, failure, twin, Zone::UTC)
+    notice_in(host_name, last, lookup, failure, twin, Zone::UTC)
 }
 
-/// The card's words for `state` on the host named `buildbox`, with a duplicate's twin named `other-box`.
+/// The card's words for a session last seen running, with `state` on the host named `buildbox` and a duplicate's twin
+/// named `other-box`.
 fn words_for(state: HostStateView) -> (String, String, Option<String>) {
     let host = known(state);
     let mut twin = known(connected());
     twin.name = "other-box".into();
-    lines(&notice("buildbox", HostLookup::Known(&host), None, |_| {
-        Some(&twin)
-    }))
+    lines(&notice(
+        "buildbox",
+        &SessionStatus::Running,
+        HostLookup::Known(&host),
+        None,
+        |_| Some(&twin),
+    ))
 }
 
 /// A stopped machine need not have preserved its processes. The card names its provider's machine and says
@@ -887,7 +905,13 @@ fn the_stopped_card_names_the_machine_to_start() {
     ] {
         let host =
             crate::hosts::tests::host(2, kind, HostStateView::Stopped { start_failed: None });
-        let card = notice("buildbox", HostLookup::Known(&host), None, |_| None);
+        let card = notice(
+            "buildbox",
+            &SessionStatus::Running,
+            HostLookup::Known(&host),
+            None,
+            |_| None,
+        );
         assert_eq!(lines(&card).1, expected);
     }
 }
@@ -897,8 +921,15 @@ fn the_stopped_card_names_the_machine_to_start() {
 #[test]
 fn sign_in_uses_the_completed_attempt_or_only_the_known_phase() {
     let mut host = known(HostStateView::SignInNeeded);
-    let card =
-        |host: &HostView| lines(&notice("buildbox", HostLookup::Known(host), None, |_| None));
+    let card = |host: &HostView| {
+        lines(&notice(
+            "buildbox",
+            &SessionStatus::Running,
+            HostLookup::Known(host),
+            None,
+            |_| None,
+        ))
+    };
     assert_eq!(
         card(&host).2.as_deref(),
         Some("buildbox: SSH sign-in did not finish.")
@@ -932,7 +963,13 @@ fn a_standalone_sandbox_card_explains_idle_suspension() {
         },
     );
     assert!(!host.is_session_owned);
-    let card = notice("buildbox", HostLookup::Known(&host), None, |_| None);
+    let card = notice(
+        "buildbox",
+        &SessionStatus::Running,
+        HostLookup::Known(&host),
+        None,
+        |_| None,
+    );
     let (_, explanation, detail) = lines(&card);
     assert_eq!(
         explanation,
@@ -974,7 +1011,13 @@ fn the_card_names_the_provider_asked_to_change_the_host() {
                 starting: false,
             },
         );
-        let card = notice("buildbox", HostLookup::Known(&host), None, |_| None);
+        let card = notice(
+            "buildbox",
+            &SessionStatus::Running,
+            HostLookup::Known(&host),
+            None,
+            |_| None,
+        );
         assert_eq!(
             lines(&card).2,
             Some(format!(
@@ -984,20 +1027,21 @@ fn the_card_names_the_provider_asked_to_change_the_host() {
     }
 }
 
-/// The card's words are the only place a session on an unreachable host says why and what to do, and the old card's are
-/// pinned case for case (`hosts.rs`'s `stale_session_notice` at the reference commit), with the remedy and evidence the
-/// Hosts panel shows for the host. Specified: an unreachable host that is not answering, the local host with no
-/// supervisor (its remedy, to reopen the Farhelm app, as the explanation and the helm's dial failure as the
-/// diagnostics), a version skew (the helm's remedy verbatim), a duplicate (naming its twin), a connected host whose
-/// listing is catching up, a suspended, suspending and stopped environment, an unread host list, one not read yet, and
-/// a removed host, each with its heading, explanation and diagnostics.
+/// The card's words are the only place a session on an unreachable host says why and what to do, with the remedy and
+/// evidence the Hosts panel shows for the host. The cases began as the old card's (`hosts.rs`'s `stale_session_notice`
+/// at the reference commit); its words aren't kept where they claimed more than is known. Specified: an unreachable
+/// host that is not answering, the local host with no supervisor (its remedy, to reopen the Farhelm app, as the
+/// explanation and the helm's dial failure as the diagnostics), a version skew (the helm's remedy verbatim), a
+/// duplicate (naming its twin), a connected host whose listing is catching up, a suspended, suspending and stopped
+/// environment, an unread host list, one not read yet, and a removed host, each with its heading, explanation and
+/// diagnostics.
 #[test]
 fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
     assert_eq!(
         words_for(unreachable()),
         (
             WAITING.to_owned(),
-            "buildbox isn't responding. The session is still running there, and Farhelm will reconnect automatically.".to_owned(),
+            "buildbox isn't responding. This session was running when last seen. Farhelm keeps trying to reconnect.".to_owned(),
             Some(format!("buildbox: {REFUSED}")),
         )
     );
@@ -1085,6 +1129,7 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
     );
     let failed = notice(
         "buildbox",
+        &SessionStatus::Running,
         HostLookup::Failed,
         Some("the helm's registry is locked"),
         |_| None,
@@ -1098,7 +1143,13 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
         )
     );
     assert_eq!(
-        lines(&notice("buildbox", HostLookup::Pending, None, |_| None)),
+        lines(&notice(
+            "buildbox",
+            &SessionStatus::Running,
+            HostLookup::Pending,
+            None,
+            |_| None
+        )),
         (
             "Session unavailable — checking host".to_owned(),
             "Checking buildbox…".to_owned(),
@@ -1106,13 +1157,156 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
         )
     );
     assert_eq!(
-        lines(&notice("buildbox", HostLookup::Absent, None, |_| None)),
+        lines(&notice(
+            "buildbox",
+            &SessionStatus::Running,
+            HostLookup::Absent,
+            None,
+            |_| None
+        )),
         (
             "Session unavailable — host removed".to_owned(),
             "This host was removed from your list of hosts. Add it again to reconnect.".to_owned(),
             Some("buildbox".to_owned()),
         )
     );
+}
+
+/// Why this matters: the card used to say of every session that it was still running, right under a band saying that it
+/// had exited, and a user could wait for something that was never coming back (R-08DR0). Nobody can ask an unreachable
+/// host, so the last status is all there is to go by. Specified: on a host that is unreachable, connecting, suspended
+/// or suspending, a session last seen running is said to have been running, or to continue, and an exited one and one
+/// whose status nobody classified get the host's part of the sentence alone.
+#[test]
+fn the_card_speaks_of_a_running_session_only_after_a_live_status() {
+    let suspending = || HostStateView::EnvironmentChanging {
+        starting: false,
+        direction: LifecycleDirection::Suspending,
+        requested_at: Some(0),
+        observed_at: None,
+    };
+    let silent = (
+        "buildbox isn't responding. This session was running when last seen. Farhelm keeps trying to reconnect.",
+        "buildbox isn't responding. Farhelm keeps trying to reconnect.",
+    );
+    let connecting = HostStateView::Connecting {
+        attempt: 3,
+        stage: ConnectionStage::ConnectingToHost,
+        last_error: None,
+    };
+    let cases = [
+        (known(unreachable()), silent),
+        (known(connecting), silent),
+        (
+            known(suspended_at(0)),
+            (
+                "buildbox is suspended. This session will continue when it resumes.",
+                "buildbox is suspended.",
+            ),
+        ),
+        (
+            known(suspending()),
+            (
+                "buildbox is suspending. This session will continue when the host resumes.",
+                "buildbox is suspending.",
+            ),
+        ),
+        // A session's own sandbox has words of its own only once it is suspended.
+        (
+            environment_host(Provider::Sandbox, suspending()),
+            (
+                "buildbox is suspending. This session will continue when the host resumes.",
+                "buildbox is suspending.",
+            ),
+        ),
+    ];
+    for (host, (live, otherwise)) in &cases {
+        let words = |last: SessionStatus| {
+            lines(&notice(
+                "buildbox",
+                &last,
+                HostLookup::Known(host),
+                None,
+                |_| None,
+            ))
+            .1
+        };
+        let state = &host.state;
+        assert_eq!(words(SessionStatus::Running), *live, "{state:?}");
+        let exited = SessionStatus::Exited { exit_code: Some(0) };
+        assert_eq!(words(exited), *otherwise, "{state:?}");
+        assert_eq!(words(SessionStatus::Unknown), *otherwise, "{state:?}");
+    }
+}
+
+/// The kinds of last status a card can meet: running, ended, and one nobody classified.
+fn last_statuses() -> [SessionStatus; 3] {
+    [
+        SessionStatus::Running,
+        SessionStatus::Exited { exit_code: Some(0) },
+        SessionStatus::Unknown,
+    ]
+}
+
+/// Why this matters: a host that answers but may not be used has no reconnecting to wait for, so the sentence for a
+/// silent host would be false there. Nearly every such state has advice; these have none (R-08DR0, R-JWFRY).
+/// Specified: this computer listed twice beside a sandbox, where neither entry can be given up, and a version mismatch
+/// for which the helm sent no remedy each say only that the host isn't connected, over the evidence of why, whatever
+/// the session's last status was.
+#[test]
+fn a_refused_host_without_advice_is_said_to_be_unconnected() {
+    let duplicate = HostStateView::Duplicate {
+        twin: 5,
+        identity: "install-1".into(),
+    };
+    let skew = HostStateView::VersionSkew {
+        peer_protocol: 7,
+        peer_build: "0.39.0".into(),
+        our_protocol: 8,
+        our_build: "0.40.0".into(),
+        remediation: String::new(),
+        other_manager: None,
+    };
+    let sandbox = crate::hosts::tests::host(5, "tensorlake", connected());
+    for (state, evidence) in [
+        (duplicate, "points to the same machine as"),
+        (skew, "0.39.0"),
+    ] {
+        let host = crate::hosts::tests::host(2, "local", state);
+        for last in last_statuses() {
+            let (_, explanation, detail) = lines(&notice(
+                "buildbox",
+                &last,
+                HostLookup::Known(&host),
+                None,
+                |_| Some(&sandbox),
+            ));
+            assert_eq!(explanation, "buildbox isn't connected.");
+            assert!(
+                detail
+                    .as_ref()
+                    .is_some_and(|detail| detail.contains(evidence)),
+                "{detail:?}"
+            );
+        }
+    }
+}
+
+/// Why this matters: while a sandbox is being deleted at the user's request, the card said that its session was still
+/// running there and would come back (R-08DR0). A session's own sandbox had words for it already; one that stands on
+/// its own in Hosts did not. Specified: a standalone sandbox under deletion says that it is being deleted and that the
+/// session is unavailable for that reason, whatever the session's last status was.
+#[test]
+fn a_standalone_sandbox_being_deleted_says_so() {
+    let host = crate::hosts::tests::host(2, "tensorlake", deleting(None));
+    assert!(!host.is_session_owned, "the premise");
+    for last in last_statuses() {
+        let card = notice("buildbox", &last, HostLookup::Known(&host), None, |_| None);
+        assert_eq!(
+            lines(&card).1,
+            "buildbox is being deleted, so this session is unavailable."
+        );
+    }
 }
 
 /// A session the helm sent without a host name (one from before host names) is still named, in the old card's words,
@@ -1123,7 +1317,13 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
 #[test]
 fn a_session_without_a_host_name_is_still_named_and_a_name_is_escaped() {
     let host = known(unreachable());
-    let unnamed = lines(&notice("", HostLookup::Known(&host), None, |_| None));
+    let unnamed = lines(&notice(
+        "",
+        &SessionStatus::Running,
+        HostLookup::Known(&host),
+        None,
+        |_| None,
+    ));
     assert!(
         unnamed
             .1
@@ -1131,11 +1331,19 @@ fn a_session_without_a_host_name_is_still_named_and_a_name_is_escaped() {
     );
     assert_eq!(unnamed.2, Some(format!("This session's host: {REFUSED}")));
     assert_eq!(
-        lines(&notice("", HostLookup::Pending, None, |_| None)).1,
+        lines(&notice(
+            "",
+            &SessionStatus::Running,
+            HostLookup::Pending,
+            None,
+            |_| None
+        ))
+        .1,
         "Checking this session's host…"
     );
     let spoofed = lines(&notice(
         "evil\u{202e}box",
+        &SessionStatus::Running,
         HostLookup::Pending,
         None,
         |_| None,

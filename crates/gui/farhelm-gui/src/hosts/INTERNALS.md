@@ -64,11 +64,6 @@ these rules add to.
   guards in detail). Credentials and Tunnels follow pushes only for untouched drafts and freeze saves on identity
   change. Distinguish saving from delivery or live status, and warn about shared-host access (R-WTKZZ, R-35CEX).
 
-**The local host without a supervisor**
-
-- R-PJQMQ: For the local no-supervisor state, the Hosts panel and the unavailable-session card show only the app's
-  sentence as the remedy; the helm's dial failure is evidence.
-
 ## Rules
 
 ### R-WG0C4: Update all is per-host work
@@ -314,15 +309,3 @@ test:settings/tests.rs::a_save_started_under_the_question_takes_the_question_awa
 test:settings/tests/new_address.rs::editing_or_giving_up_the_address_ends_the_sign_in,
 test:settings/tests/new_address.rs::escape_in_the_question_cancels_only_the_question,
 test:settings/tests/new_address.rs::a_sign_in_that_succeeds_under_the_close_question_waits_for_its_answer, review
-
-### R-PJQMQ: The app's sentence is the local host's only remedy
-
-Beyond R-8E43S (the local row says to quit Farhelm and open it again, and any detail the helm gives is evidence, never
-the instruction): both surfaces take the remedy from the app's own sentence alone, and keep the helm's dial failure only
-as evidence, as the Hosts panel row's evidence line and as the unavailable-session card's diagnostics. The helm's side,
-a dial failure that names no remedy, is R-QG53M.
-
-enforced_by:
-test:identity/phase/tests.rs::the_local_remedy_is_the_apps_sentence_alone_and_the_helms_detail_stays_evidence,
-test:tests.rs::the_local_host_without_a_supervisor_opens_its_row_to_say_what_to_do,
-test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::the_cards_words_name_the_cause_the_remedy_and_the_evidence

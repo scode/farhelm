@@ -2202,9 +2202,9 @@ Where the port does not match the old app, and why. Each stays until the work na
   from the 504 until the push (the helm's lifecycle lock refuses a second request meanwhile). The header's control keeps
   its label and width while pending, with the spinner in its glyph's slot and "Suspending…" or "Resuming…" as its
   accessible name and help, where the old button read the words.
-- The unavailable card's "Resume host" has hover help, "Resume host: this session continues when its host resumes",
-  where the old button had none; every GPUI control has help. A refused Resume shows on the card, and the lines above
-  the terminal leave it out while the card shows it.
+- The unavailable card's "Resume host" has hover help, "Resume this host and continue its running processes" ("Start
+  this host again" for a stopped one), where the old button had none; every GPUI control has help. A refused Resume
+  shows on the card, and the lines above the terminal leave it out while the card shows it.
 - The interrupted card's Restart and Replace are the component layer's ordinary buttons, with 6 pixels of padding, where
   the old card's had 4. The product spec names no size for them; the component layer's condensed look, which gives up
   padding, is used only by the header, under a tunnel pill's pressure, which the card never meets.
