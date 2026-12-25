@@ -613,9 +613,11 @@ test:crates/farhelm-supervisor/src/agent_kind/codex.rs::a_verified_codex_locator
 The accepted sources are `cli`, `exec` or `vscode` (the source a Codex app-server stamps by default, whatever the
 conversation's `originator`), rather than `mcp`, `unknown` or an object-valued subagent, internal or custom source.
 Refusing `mcp` and `unknown` is R-WB6GW's accepted gap, not a finding that they are unsafe: the object-valued sources
-are what mark Codex's internal and sub-agent threads.
+are what mark Codex's internal and sub-agent threads. The record may be up to 1 MiB; other harnesses' first records are
+held to 64 KiB.
 
-enforced_by:
+enforced_by: test:crates/farhelm-supervisor/src/agent_kind/codex.rs::a_large_header_verifies_up_to_its_own_bound,
+test:crates/farhelm-supervisor/src/agent_kind/records.rs::pi_and_omp_headers_stop_at_the_shared_bound,
 test:crates/farhelm-supervisor/src/agent_kind/codex.rs::root_sources_including_app_server_parse_and_others_never_do,
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_requires_root_session_metadata_in_one_payload,
 test:crates/farhelm-supervisor/src/service/core.rs::codex_app_server_transcripts_are_admitted_and_pass_restarts_check

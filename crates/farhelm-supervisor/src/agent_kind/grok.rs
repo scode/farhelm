@@ -5,10 +5,9 @@
 //! the selection at the last check. The capture CAS commits both together
 //! so a newer, still unsaved conversation displaces a ready one at once.
 
-#[cfg(test)]
-use super::RECORD_PREFIX_BYTES;
 use super::{
-    MAX_LOCATOR_BYTES, MAX_SESSION_PATH_BYTES, is_plausible_conversation_id, parse_rfc3339,
+    MAX_LOCATOR_BYTES, MAX_SESSION_PATH_BYTES, RECORD_PREFIX_BYTES, is_plausible_conversation_id,
+    parse_rfc3339,
 };
 use anyhow::{Context, ensure};
 use serde::{Deserialize, Serialize};
@@ -301,7 +300,7 @@ impl GrokLocator {
             path.file_name().and_then(|name| name.to_str()) == Some("updates.jsonl"),
             "Grok callback path is not updates.jsonl"
         );
-        let Some(updates) = super::read_record_header(path).await? else {
+        let Some(updates) = super::read_record_header(path, RECORD_PREFIX_BYTES).await? else {
             return Ok(false);
         };
         let Some(first) = updates.lines().next() else {
@@ -563,6 +562,20 @@ mod tests {
             "{\"method\":\"_x.ai/session/update\",\"params\":{\"sessionId\":\"g-1\"}}\n",
         )
         .expect("restore supported update record");
+        // The first record is held to the shared bound too. The newline does
+        // not fit here, although everything before it is valid.
+        let supported = fs::read_to_string(&updates).expect("read the update record");
+        let padding = " ".repeat(RECORD_PREFIX_BYTES);
+        fs::write(
+            &updates,
+            supported.replacen('{', &format!("{{{padding}"), 1),
+        )
+        .expect("write an oversized update record");
+        locator
+            .verify_exact_files()
+            .await
+            .expect_err("an update record over the bound");
+        fs::write(&updates, supported).expect("restore the record that fits");
         let mut oversized = "{\"info\":{\"id\":\"g-1\"}}".to_string();
         oversized.push_str(&" ".repeat(RECORD_PREFIX_BYTES - oversized.len()));
         oversized.push('x');

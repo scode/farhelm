@@ -6,11 +6,22 @@ use serde_json::Value;
 use std::path::Path;
 
 use super::{
-    ConfigOverrides, MAX_LOCATOR_BYTES, MAX_SESSION_PATH_BYTES, RECORD_PREFIX_BYTES, hook_command,
+    ConfigOverrides, MAX_LOCATOR_BYTES, MAX_SESSION_PATH_BYTES, hook_command,
     is_plausible_conversation_id, resolve_trust_directory, toml_basic_string,
 };
 
 use farhelm_proto::conversation::CODEX_LOCATOR_PREFIX as PREFIX;
+
+/// Longest first record this build reads from a Codex transcript, newline
+/// included.
+///
+/// Larger than the 64 KiB the other vendors' first records are held to: a
+/// header observed with Codex's own instructions alone already took a third of
+/// that (`lore/2026-10-08-supervisor-idle-cpu.md`), and a conversation whose
+/// header does not fit has no Restart. It is read each time a report is
+/// judged, so again on every retry of a waiting report, and once per Restart.
+/// Nothing reads it while no report waits.
+const HEADER_BYTES: usize = 1024 * 1024;
 
 /// The vendor's own foreground-transition vocabulary: the hook `source`
 /// values a genuine foreground Codex lifecycle event carries.
@@ -161,7 +172,7 @@ impl CodexLocator {
         let Some(path) = &self.session_file else {
             return Ok(());
         };
-        let Some(text) = super::read_record_header(Path::new(path)).await? else {
+        let Some(text) = super::read_record_header(Path::new(path), HEADER_BYTES).await? else {
             return Ok(());
         };
         let Some((record, runtime)) = parse_record(&text)? else {
@@ -206,8 +217,8 @@ pub(super) fn parse_record(
 ) -> anyhow::Result<Option<(super::RecordCorrelators, Option<String>)>> {
     let Some((line, _)) = text.split_once('\n') else {
         ensure!(
-            text.len() < RECORD_PREFIX_BYTES,
-            "Codex metadata exceeds the record prefix bound"
+            text.len() < HEADER_BYTES,
+            "Codex metadata exceeds the record header bound"
         );
         return Ok(None);
     };
@@ -604,6 +615,55 @@ mod tests {
     use super::*;
     use crate::agent_kind::{CONVERSATION_PLACEHOLDER, IntegrationSnapshot, RestartOffer};
     use serde_json::json;
+
+    /// A long first record must not cost a conversation its Restart, and the
+    /// read still needs a ceiling. Specified, through the check that admission
+    /// and Restart share: a header just over the 64 KiB other vendors' records
+    /// are held to verifies, as does one that fills the 1 MiB bound with its
+    /// newline; one byte more is an error, not a record still being written.
+    #[farhelm_testtrace::test]
+    async fn a_large_header_verifies_up_to_its_own_bound() {
+        let dir = farhelm_teststate::tempdir().unwrap();
+        let path = dir.path().join("rollout.jsonl");
+        let header = |bytes: usize| {
+            let record = |padding: &str| {
+                format!(
+                    "{}\n",
+                    json!({"type": "session_meta", "timestamp": "2026-01-01T00:00:00Z", "payload": {
+                        "id": "thread", "session_id": "runtime", "source": "cli", "cwd": "/work",
+                        "base_instructions": {"text": padding},
+                    }})
+                )
+            };
+            let text = record(&"x".repeat(bytes - record("").len()));
+            assert_eq!(
+                text.len(),
+                bytes,
+                "the fixture has the length it is named by"
+            );
+            text
+        };
+        let locator = || {
+            CodexLocator::reported(
+                "runtime".into(),
+                Some(json!(path)),
+                Some(json!("SessionStart")),
+            )
+            .expect("a well-formed report")
+        };
+        for bytes in [crate::agent_kind::RECORD_PREFIX_BYTES + 1, HEADER_BYTES] {
+            std::fs::write(&path, header(bytes)).unwrap();
+            let mut locator = locator();
+            locator.verify().await.expect("a header within the bound");
+            assert!(locator.resumable, "{bytes} bytes");
+            assert_eq!(locator.thread_id.as_deref(), Some("thread"));
+        }
+        std::fs::write(&path, header(HEADER_BYTES + 1)).unwrap();
+        let mut locator = locator();
+        let error = locator.verify().await.expect_err("a header over the bound");
+        assert!(error.to_string().contains("exceeds"), "{error:#}");
+        assert!(!locator.resumable);
+    }
 
     /// A Codex session's snapshot whose resume command is `start` followed
     /// by `resume {conversation}`, the shape the helm composes.

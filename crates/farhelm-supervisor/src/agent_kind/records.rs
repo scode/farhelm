@@ -28,8 +28,10 @@ pub async fn read_record(
     path: &Path,
     integration: &dyn AgentIntegration,
 ) -> anyhow::Result<Option<RecordCorrelators>> {
-    let Some(text) =
-        read_header(path, |first| integration.record_header_has_prelude(first)).await?
+    let Some(text) = read_header(path, RECORD_PREFIX_BYTES, |first| {
+        integration.record_header_has_prelude(first)
+    })
+    .await?
     else {
         return Ok(None);
     };
@@ -89,26 +91,31 @@ pub(crate) async fn read_prefix(path: &Path) -> anyhow::Result<Option<String>> {
     Ok(Some(String::from_utf8_lossy(&buffer).into_owned()))
 }
 
-/// Read only the first record, retaining its newline when it fits under the cap.
+/// Read only the first record, retaining its newline when it fits under `limit`.
 ///
-/// Header verification needs none of the transcript's later records. The cap
-/// remains a byte ceiling, not a read target; incomplete final lines are left
+/// Each vendor names its own `limit`, since how large a first record gets is
+/// its format's business. A caller that has to tell a record cut off there
+/// from one still being written compares the length with the same value.
+///
+/// Header verification needs none of the transcript's later records. The limit
+/// is a byte ceiling, not a read target; incomplete final lines are left
 /// for the vendor parser to judge. Valid UTF-8 transfers its buffer into the
 /// String without another allocation. Malformed bytes keep the existing lossy
 /// decoding behavior, including a code point cut by the byte ceiling.
-pub(crate) async fn read_first_line(path: &Path) -> anyhow::Result<Option<String>> {
-    read_header(path, |_| false).await
+pub(crate) async fn read_first_line(path: &Path, limit: usize) -> anyhow::Result<Option<String>> {
+    read_header(path, limit, |_| false).await
 }
 
 /// Stop after the header, including one integration-authorized prelude.
 ///
 /// OMP's optional title precedes its actual session header. Reading that second
 /// line is necessary to keep its existing format contract; other integrations
-/// stop after the first newline. Both lines share one byte ceiling and one open
+/// stop after the first newline. Both lines share one byte ceiling (`limit`) and one open
 /// descriptor. Buffered I/O may fetch a small suffix beyond the last newline,
 /// but the returned buffer contains only the relevant records.
 async fn read_header(
     path: &Path,
+    limit: usize,
     has_prelude: impl FnOnce(&str) -> bool,
 ) -> anyhow::Result<Option<String>> {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
@@ -117,7 +124,7 @@ async fn read_header(
         return Ok(None);
     };
     let mut buffer = Vec::new();
-    let mut reader = BufReader::new(file.take(RECORD_PREFIX_BYTES as u64));
+    let mut reader = BufReader::new(file.take(limit as u64));
     reader.read_until(b'\n', &mut buffer).await.map_err(|e| {
         anyhow::Error::new(e).context(format!("reading header of {}", path.display()))
     })?;
@@ -312,7 +319,10 @@ mod tests {
         bytes.extend(vec![0xff; RECORD_PREFIX_BYTES]);
         std::fs::write(&path, bytes).unwrap();
         assert_eq!(
-            read_first_line(&path).await.unwrap().as_deref(),
+            read_first_line(&path, RECORD_PREFIX_BYTES)
+                .await
+                .unwrap()
+                .as_deref(),
             Some("header\n")
         );
     }
@@ -331,7 +341,10 @@ mod tests {
             let mut bytes = vec![b'x'; content_len];
             bytes.push(b'\n');
             std::fs::write(&path, &bytes).unwrap();
-            let actual = read_first_line(&path).await.unwrap().unwrap();
+            let actual = read_first_line(&path, RECORD_PREFIX_BYTES)
+                .await
+                .unwrap()
+                .unwrap();
             assert_eq!(
                 actual.as_bytes(),
                 &bytes[..bytes.len().min(RECORD_PREFIX_BYTES)]
@@ -346,10 +359,18 @@ mod tests {
     async fn a_record_header_preserves_lossy_decoding_and_missing_files() {
         let dir = farhelm_teststate::tempdir().unwrap();
         let path = dir.path().join("record.jsonl");
-        assert!(read_first_line(&path).await.unwrap().is_none());
+        assert!(
+            read_first_line(&path, RECORD_PREFIX_BYTES)
+                .await
+                .unwrap()
+                .is_none()
+        );
         std::fs::write(&path, b"\xff\n").unwrap();
         assert_eq!(
-            read_first_line(&path).await.unwrap().as_deref(),
+            read_first_line(&path, RECORD_PREFIX_BYTES)
+                .await
+                .unwrap()
+                .as_deref(),
             Some("\u{fffd}\n")
         );
     }
@@ -374,10 +395,12 @@ mod tests {
             bytes.extend_from_slice(header);
             bytes.extend(vec![0xff; RECORD_PREFIX_BYTES]);
             std::fs::write(&path, bytes).unwrap();
-            let text = read_header(&path, |first| omp.record_header_has_prelude(first))
-                .await
-                .unwrap()
-                .unwrap();
+            let text = read_header(&path, RECORD_PREFIX_BYTES, |first| {
+                omp.record_header_has_prelude(first)
+            })
+            .await
+            .unwrap()
+            .unwrap();
             assert_eq!(text.as_bytes(), [prelude.as_bytes(), header].concat());
             assert_eq!(
                 read_record(&path, omp).await.unwrap().unwrap().conversation,
@@ -393,6 +416,33 @@ mod tests {
                     read_record(&path, pi).await.is_err(),
                     "Pi cannot skip OMP's title slot"
                 );
+            }
+        }
+    }
+
+    /// Codex's larger header bound must not leak to the agents that share this
+    /// reader (R-B30XK). A Pi or OMP header whose JSON fills the shared bound
+    /// exactly verifies; one byte more cuts its closing brace off and is
+    /// refused.
+    #[farhelm_testtrace::test]
+    async fn pi_and_omp_headers_stop_at_the_shared_bound() {
+        let dir = farhelm_teststate::tempdir().unwrap();
+        let path = dir.path().join("session.jsonl");
+        let header = r#"{"type":"session","version":3,"id":"id-1","cwd":"/workspace","timestamp":"2026-09-17T00:00:00Z""#;
+        for kind in [farhelm_proto::AgentKind::Pi, farhelm_proto::AgentKind::Omp] {
+            let integration = super::super::integration_for(kind).unwrap();
+            for (bytes, fits) in [
+                (RECORD_PREFIX_BYTES, true),
+                (RECORD_PREFIX_BYTES + 1, false),
+            ] {
+                let padding = " ".repeat(bytes - header.len() - 1);
+                std::fs::write(&path, format!("{header}{padding}}}\n")).unwrap();
+                let read = read_record(&path, integration).await;
+                if fits {
+                    assert_eq!(read.unwrap().unwrap().conversation, "id-1", "{kind:?}");
+                } else {
+                    read.expect_err("a header over the bound");
+                }
             }
         }
     }

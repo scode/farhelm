@@ -148,8 +148,17 @@ impl Supervisor {
                     "the Codex reporting-process pin is invalid",
                 )
             })?;
-        let decision = super::judge_report_pin(pin.as_ref(), attribution.emitter, &chain, |_| None)
-            .map_err(|reason| RequestError::new(ErrorKind::Conflict, reason))?;
+        let decision = self
+            .judge_report_pin(pin.as_ref(), attribution.emitter, &chain)
+            .map_err(|reason| {
+                // An unreadable process is not a refusal yet (R-JZY2N).
+                let kind = if self.retry_failed_report_read(id) {
+                    ErrorKind::Internal
+                } else {
+                    ErrorKind::Conflict
+                };
+                RequestError::new(kind, reason)
+            })?;
         if decision == PinDecision::Refuse {
             if enrichment {
                 return Ok(ReportAdmission::Ignored);
@@ -214,8 +223,15 @@ impl Supervisor {
             locator.thread_id = previous.thread_id;
         }
         locator.verify().await.map_err(|error| {
+            // Only a failed read is worth another try. What the record says, or
+            // that it says nothing usable, is a verdict on this report.
+            let kind = if record_read_is_transient(&error) && self.retry_failed_report_read(id) {
+                ErrorKind::Internal
+            } else {
+                ErrorKind::InvalidRequest
+            };
             RequestError::new(
-                ErrorKind::InvalidRequest,
+                kind,
                 format!("the Codex report's exact record could not be verified: {error}"),
             )
         })?;

@@ -18,7 +18,8 @@ Rules for changing shared process-pin admission and per-harness report admission
 
 **Codex**
 
-- R-JZY2N: When pin liveness evidence is unavailable, the Codex report is refused and the current binding is kept.
+- R-JZY2N: When pin liveness evidence is unavailable, the current binding is kept and the Codex report is tried again
+  for a limited time (R-ARERC), then refused.
 - R-BPFYH: The first admitted selecting Codex report pins its emitter and records every ancestor through the terminal
   root by PID and kernel start token.
 - R-MCZ9D: Later Codex reports must come from the pinned emitter and keep the originally stored ancestry (exceptions:
@@ -127,9 +128,11 @@ test:crates/farhelm-supervisor/src/service/core.rs::the_capture_pass_mirrors_a_c
 test:crates/farhelm-supervisor/src/service/core.rs::pi_report_before_publication_and_missing_file_refresh_the_offer,
 test:crates/farhelm-supervisor/src/service/core.rs::grok_prepublication_binding_reconciles_and_file_loss_withdraws_resume
 
-### R-JZY2N: Unknown pin liveness refuses
+### R-JZY2N: Unknown pin liveness keeps the binding
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/report_retry.rs::a_report_waits_while_the_pinned_process_cannot_be_read,
+test:crates/farhelm-supervisor/src/service/core/tests/report_retry.rs::an_unreadable_process_settles_the_report_after_the_window
 
 ### R-BPFYH: The first selecting Codex report pins
 
@@ -250,7 +253,8 @@ review
 
 Beyond R-9V221 (Muse uses Claude's pin, correction, dead-pin release and relaunch rules): the shared rules include the
 capture claim, the authoritative kind and generation reload, the complete-binding-plus-pin CAS, preserved original
-ancestors, dead-pin release only outside the full incoming chain, and refusal on unknown liveness.
+ancestors, dead-pin release only outside the full incoming chain, and, on unknown liveness, keeping the binding and
+trying the report again for a limited time (R-ARERC) before refusing it.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/claude_pin.rs::muse_pin_refuses_descendants_rivals_and_reused_pids,

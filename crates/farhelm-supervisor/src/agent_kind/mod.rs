@@ -483,6 +483,7 @@ pub const INSTRUCTIONS_POINTER: &str = "farhelm: when the user writes \"$farhelm
 /// Maximum prefix read when verifying a reported record.
 /// Conversation files grow without bound, so verification must not read their
 /// whole history. Missing required metadata inside this prefix is a refusal.
+/// Codex's first record has a larger bound of its own (`codex::HEADER_BYTES`).
 const RECORD_PREFIX_BYTES: usize = 64 * 1024;
 
 use farhelm_proto::conversation::{
