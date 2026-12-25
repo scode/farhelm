@@ -49,7 +49,7 @@ after the app quits and how to end it. Use the same method the documentation get
 is to restart the Mac without opening Farhelm again. The new wording needs the user-facing text review.
 
 Confidence: the messages and their order against stopping the supervisor are confirmed from source; not executed.
-Whether a reinstalled app then really picks up the old supervisor is unresolved in
-`manual-reinstall-reuses-old-supervisor.md` and needs a Mac to check.
+Whether a reinstalled app then really picks up the old supervisor is unresolved (see
+`manual-reinstall-reuses-old-supervisor.md` in `TRIAGE_OUTCOMES_ARCHIVE.md`) and needs a Mac to check.
 
 Possible cover: none found.

@@ -67149,3 +67149,31 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `ttvvyknnxxlq`, bookmark
   `plan/host-updates-land-safely/08-failed-uninstall`,
   [#6205](https://github.com/scode/farhelm/pull/6205/changes).
+
+## manual-reinstall-reuses-old-supervisor.md
+
+- Outcome: `fix code`
+- Assessment: On a Mac you remove Farhelm by dragging it to the Trash, following the manual uninstall steps, and later
+  install it again. The old background service may still be running and get reused by the new app, so the problem you
+  reinstalled to fix can remain. Unresolved. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/farhelm-supervisor/src/managed_supervisor.rs:233-271 (observe) compares only the running program's path on
+  macOS (procs.rs:272-287, path read at procs.rs:1681). crates/farhelm-desktop/src/lib.rs:1162 treats a different
+  program as nothing to manage and logs nothing, and 958-972 reuses a supervisor that answers but is not the app's own.
+  Confirmed separately: the manual steps in docs/install_uninstall.md and
+  website/src/content/docs/docs/get-started/uninstall.md never mention the background supervisor, which outlives
+  quitting the app (R-QG9WJ). The test near managed_supervisor.rs:907 covers a replaced program file, not a moved parent
+  folder. Not verified: The central premise: that macOS reports the new path for a running program after its folder is
+  moved to the Trash. Only a test on a Mac can settle it. Bucket: `high`. `other` fits better until the Mac behavior is
+  shown.
+- Decision: One question settled 26 findings: "Should adding, updating, removing and resuming a host work from the
+  host's real state, and never leave you stuck?" The maintainer chose "Fix all, and let a container host's address
+  change" on 2026-12-24: Includes a clearly worded “Forget this host” for a machine that is gone, which also drops
+  Farhelm's record of the containers and images there. If the machine only got a new address, you can enter it, and
+  Farhelm accepts it once it has confirmed the same machine and account. Nobody has worked out the size of that last
+  part. For this finding that means `fix code`.
+- Completion criteria: Add ending the background service to the manual uninstall steps, with a note for the website page
+  in website/docs-notes.d/. Optionally, once the Mac behavior is confirmed, have the app recognise its own moved program
+  (about 60 more lines). About 10 lines, tests included.
+- Execution: Fixed as decided. Change `wsxuklnpvpzp`, bookmark
+  `plan/host-updates-land-safely/09-manual-removal`,
+  [#6206](https://github.com/scode/farhelm/pull/6206/changes).
