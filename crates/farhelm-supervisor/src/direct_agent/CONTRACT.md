@@ -975,6 +975,7 @@ test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::unreadable_
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_saved_input_refusal_never_reaches_a_snapshot,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_checkpoints_large_tool_events_are_kept_fitted,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_checkpoints_full_tool_body_is_fitted_valid,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_checkpoints_full_body_of_cut_diffs_is_fitted_valid,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restore_refuses_unbounded_counters_and_identifiers,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restore_refuses_a_state_whose_parts_contradict_each_other
 
@@ -995,11 +996,13 @@ sent live gives way in the order a snapshot's state does (R-ZE9PQ), since one pa
 viewer's attachment. Neither is kept in the transcript: every snapshot carries the current meta and plan beside it, so a
 kept update would only take room, and a run of large ones could push a conversation clear's discard counts and warnings
 (R-BWGME, R-650Q4) out of every snapshot. A restore drops one an earlier build kept there. A tool call event is measured
-as the whole encoded event: its paths, labels and escaped text count, and one that its paths still keep past the bound
-keeps the paths that fit and at most 64 of the parts that fit, and says how many it left out. An update that carries no
-body says nothing: its paths are cut without a count, since a body added to hold one would replace what the call's
-drawer shows. That cut is made before the event is kept or shown, so a checkpoint holds tool events as viewers saw them,
-and a restore fits each again and keeps it, whichever build wrote it.
+as the whole encoded event: its paths, labels and escaped text count, and one that its paths still keep past the bound,
+or whose body has more parts than the stream allows (R-77XBE) once the text part about a cut diff is added, as an older
+checkpoint's can, keeps the paths that fit and at most 64 of the parts that fit, and says how many it left out. The text
+part that says a diff was cut (R-BGGMT) comes last, uses up none of the 64 and never counts as left out. An update that
+carries no body says nothing: its paths are cut without a count, since a body added to hold one would replace what the
+call's drawer shows. That cut is made before the event is kept or shown, so a checkpoint holds tool events as viewers
+saw them, and a restore fits each again and keeps it, whichever build wrote it.
 
 Messages not yet written to the agent are bounded too (2 MiB and 4096 messages), whoever makes them: a viewer or another
 agent, and the driver's own replies to the agent's requests. Every step that can make messages (a line of the agent's
@@ -1048,8 +1051,10 @@ test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_transcript_dr
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::oversized_events_are_split_or_cut_to_fit,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_largest_answered_question_is_kept_whole,
 test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::a_tool_event_fits_the_bound_whole_paths_and_escaping_included,
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_sentence_about_a_cut_diff_is_no_part_of_the_call,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::large_tool_events_and_their_request_survive_a_checkpoint_as_shown,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_checkpoints_full_tool_body_is_fitted_valid,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_checkpoints_full_body_of_cut_diffs_is_fitted_valid,
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_older_checkpoints_large_tool_events_are_kept_fitted
 
 ### R-650Q4: Write-ahead delivery

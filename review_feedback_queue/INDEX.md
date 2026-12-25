@@ -647,8 +647,8 @@ consequences.
   written is missed, forgotten and billed out of sight.
 
 - [`cut-diff-shows-untouched-lines-changed.md`](cut-diff-shows-untouched-lines-changed.md) — `fit_body`
-  (`direct_agent/transcript.rs:206`) cuts a diff's old and new text separately before the desktop compares them, so an
-  edit to a file over about 16 KB can show untouched lines as changed or hide the edit.
+  (`direct_agent/transcript.rs`) drops a tool call's parts past the 64th without saying so, and gives every diff the
+  same share, so in a call with many files a long diff is cut although the others leave room.
 
 - [`echoed-prompt-lost-at-supervisor-stop.md`](echoed-prompt-lost-at-supervisor-stop.md) — `DirectAgentHandle::input`
   (`direct_agent/runtime.rs:3218`) shows a prompt as sent or queued before any checkpoint holds it, so one sent just

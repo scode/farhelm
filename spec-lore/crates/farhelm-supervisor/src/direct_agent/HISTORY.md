@@ -566,3 +566,6 @@ cited rule; nothing here is a current rule.
   has format 8's fields and exists so that this build's own requests keep Allow. What a loss does beyond that, ending
   the running calls and cancelling requests about unseen ones, still needs a sign of one. Source: triage outcome
   `trailing-upgraded-checkpoint-keeps-misread-approval-details.md`, plan `direct-approvals-show-the-action`.
+- 2026-12-25 (R-PS4ZX): the text part that says a diff was cut (R-BGGMT) stays out of the count of parts, so that a call
+  with the full 64 keeps them all and the count of parts left out names only the call's own. Source: triage outcome
+  `cut-diff-shows-untouched-lines-changed.md`, plan `direct-transcript-reads-right`.

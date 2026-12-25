@@ -2677,7 +2677,7 @@ fn tool_stat(call: &ToolCall) -> String {
 }
 
 /// The changed region of a diff: the lines between the longest common prefix and suffix of the old and new text
-/// ([`diff_common_lines`]). This is all a diff draws, by R-BGGMT: the supervisor sends a permission request's diff
+/// ([`diff_common_lines`]). This is all a diff draws, by R-BGGMT: the supervisor sends a diff
 /// without the byte-identical lines around this region (`farhelm_proto::direct_agent::diff_as_drawn`), so drawing
 /// anything more of a diff (context, line numbers) needs that reduction changed with it, under a protocol bump.
 ///
@@ -2700,7 +2700,7 @@ fn changed_region<'a, 'b>(
 /// empty text has no lines, so a new line in an empty file is one added line and nothing removed, and a final line
 /// that gained or lost its line break differs from what it was.
 ///
-/// The supervisor's reduction of a request's diff (`diff_as_drawn`, R-BGGMT) keeps every line that differs in any
+/// The supervisor's reduction of a diff (`diff_as_drawn`, R-BGGMT) keeps every line that differs in any
 /// byte and only drops lines identical to the byte around them, so this comparison finds the same changed lines in the
 /// reduced diff as in the whole one.
 fn diff_lines(text: &str) -> Vec<&str> {

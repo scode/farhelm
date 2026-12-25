@@ -3316,6 +3316,70 @@ fn an_older_checkpoints_full_tool_body_is_fitted_valid() {
     );
 }
 
+/// Why: a restore cuts the diffs of a saved event past the event bound, and
+/// a cut diff adds a sentence to the end of the call's body (R-BGGMT). Beside
+/// a full body that sentence is the 513th part, and the cut diffs can bring
+/// the event under the byte bound, so a check of the bytes alone would pass
+/// it on, and the restore would replace the whole edit with the unreadable
+/// notice (R-77XBE, R-HADPJ).
+///
+/// Specified: a format 2 checkpoint whose transcript holds a start with 512
+/// one-line diffs of about 130 bytes a side restores with that start kept
+/// and valid on the stream: the first 64 diffs, a part counting the ones
+/// left out, and last the sentence about cut changes.
+#[test]
+fn an_older_checkpoints_full_body_of_cut_diffs_is_fitted_valid() {
+    let mut body = with_older_driver(body_of(&encode(mid_turn_core().checkpoint_body())));
+    let parts: Vec<serde_json::Value> = (0..DIRECT_AGENT_MAX_LIST)
+        .map(|index| {
+            json!({ "t": "diff", "path": format!("/w/{index}"),
+                    "old_text": format!("old {}", "x".repeat(126)),
+                    "new_text": format!("new {}", "y".repeat(126)) })
+        })
+        .collect();
+    let started = json!({ "t": "tool_call_started", "id": "full", "kind": "edit",
+                          "title": "Edit", "locations": [], "body": parts });
+    let event: DirectAgentOutput =
+        serde_json::from_value(started.clone()).expect("premise: readable");
+    event.validate().expect("premise: valid as saved");
+    assert!(
+        encoded_len(&event) > MAX_EVENT_BYTES,
+        "premise: past the bound"
+    );
+    body["runtime"]["transcript"] = json!([started]);
+
+    let restored = decode(&blob_in(FORMAT_V2, &body)).expect("decodes");
+    let [fitted @ DirectAgentOutput::ToolCallStarted { id, body, .. }] =
+        restored.transcript.as_slice()
+    else {
+        panic!("the start is kept: {:.200?}", restored.transcript)
+    };
+    fitted.validate().expect("valid on the stream");
+    assert_eq!(id, "full");
+    let (diffs, texts) = body.split_at(MAX_KEPT_LIST);
+    assert!(
+        diffs
+            .iter()
+            .all(|part| matches!(part, ToolBody::Diff { .. })),
+        "{diffs:.200?}"
+    );
+    let [
+        ToolBody::Text { text: count },
+        ToolBody::Text { text: sentence },
+    ] = texts
+    else {
+        panic!("the count and the sentence end the body: {texts:?}")
+    };
+    assert!(
+        count.contains(&format!("{} parts", DIRECT_AGENT_MAX_LIST - MAX_KEPT_LIST)),
+        "{count}"
+    );
+    assert_eq!(
+        sentence,
+        "This edit is too long to show in full. Any +/− counts above only include the lines shown."
+    );
+}
+
 /// Why: a request held from a format 1 or 2 checkpoint kept its title
 /// alone, so its ask bar can offer only a refusal (R-2G0T3); shown without
 /// a reason, that reads as a broken question. The restore says why once:
