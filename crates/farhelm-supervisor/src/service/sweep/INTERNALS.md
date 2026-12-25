@@ -148,8 +148,8 @@ An agent launch removes `FARHELM_TAB_ID` from its environment, and a tab removes
 supervisor does not misclassify a new agent as an outer tab's process.
 
 enforced_by:
-test:crates/farhelm/tests/e2e/marker_model.rs::the_marked_decoy_scrubs_inherited_kind_markers_from_its_child,
-test:crates/farhelm-supervisor/src/procs.rs::sleeper_command_scrubs_ambient_markers_but_keeps_declared_ones
+test:crates/farhelm/tests/version_lock_forwarder.rs::a_tab_started_through_the_forwarder_hands_a_clean_shell_its_folder,
+test:crates/farhelm-supervisor/src/launch.rs::agent_command_injects_the_spawn_contract
 
 ### R-W2K13: The sweep's signals
 

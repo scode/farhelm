@@ -2684,11 +2684,11 @@ pub(crate) fn assert_stubborn_threads_premise(pid: u32, unit: Option<&str>) {
 
 /// Every currently-live pid whose parent is `parent`, read directly from
 /// `/proc`. Used to discover a grandchild the fake-agent `spawner`
-/// scripts never print themselves (only `SELF-PID`/`CHILD-PID`) — `sh -c
-/// 'sleep 3600'` genuinely forks (verified empirically; see that
-/// script's docs), so the process tree these tests kill is really three
-/// levels deep, and a test that only checks the two printed pids cannot
-/// tell "killed the tree" apart from "killed everything but the leaf".
+/// scripts never print themselves (only `SELF-PID`/`CHILD-PID`). Their
+/// child is a shell that forks its `sleep` rather than becoming it, so the
+/// process tree these tests kill is really three levels deep, and a test
+/// that only checks the two printed pids cannot tell "killed the tree"
+/// apart from "killed everything but the leaf".
 fn children_of(parent: u32) -> Vec<u32> {
     let mut children = Vec::new();
     let Ok(entries) = std::fs::read_dir("/proc") else {
