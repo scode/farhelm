@@ -2527,30 +2527,6 @@
   the hooks-off half. About 30 lines, tests included.
 - Execution: planned in `plans/queue/tests-real-agents.md`
 
-## codex-retirement-notice-read-as-composer.md
-
-- Outcome: `fix code`
-- Assessment: This affects only the maintainer's live checks of new agent versions. When Codex announces that the test
-  model is being retired, it asks whether to switch. Most checks take that question for the normal prompt, type into it
-  in the maintainer's own Codex, and report a misleading failure. One check reports success. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. The Codex readiness cues include "use existing model"
-  (crates/farhelm/tests/e2e/real_agent_capture/drift/mod.rs:226), so Terminal::ready accepts the notice. Only
-  model_selection.rs looks for it afterwards (:118, :155-178). check_tracked_restart, conversation_rotation,
-  named_conversation, permission_modes and subagent_rejection go on to type. For Codex YOLO, check_mode ends right after
-  ready, since Codex has no footer reader and the mode is not Custom, so it prints "permission mode confirmed"
-  (permission_modes.rs:91, 125-145). docs/harness-drift-tests.md, "Reading the result", names this notice as a COULD NOT
-  RUN case. I checked these callers and not each of the others the finding lists. Not verified: Whether a typed digit
-  chooses an option in that menu, and what Codex would then save. Bucket: `other`. `other` is right: the harm stays in
-  opt-in maintainer tooling. The most that could change is a saved model choice.
-- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
-  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
-  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
-  that means `fix code`.
-- Completion criteria: Make the shared readiness step return COULD NOT RUN while a known vendor question is up before
-  the first turn, and let model_selection use it. The Claude question in claude-bypass-question-typed-into.md fits the
-  same step. About 50 lines, tests included.
-- Execution: planned in `plans/queue/tests-real-agents.md`
-
 ## drift-stops-agent-mid-turn.md
 
 - Outcome: `fix code`
@@ -2612,28 +2588,6 @@
   `fix code`.
 - Completion criteria: For every offered mode, require a listed case unless it is the agent's default mode. About 12
   lines, tests included.
-- Execution: planned in `plans/queue/tests-real-agents.md`
-
-## claude-bypass-question-typed-into.md
-
-- Outcome: `fix code`
-- Assessment: This affects only the maintainer's live checks. On a machine where Claude never ran without permission
-  checks, Claude asks once whether to accept that. The check would type its test message at the question, which could
-  accept it on the maintainer's behalf or end Claude with a misleading failure. Partly correct. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. The missing guard is confirmed. subagent_rejection.rs launches
-  Claude in YOLO mode with the real configuration (execute). Terminal::ready accepts any "❯" as Claude's prompt
-  (crates/farhelm/tests/e2e/real_agent_capture/drift/mod.rs, profile). trust_answer handles only trust questions
-  (:582-612). seed_parent then types a prompt with a random label (subagent_rejection.rs:652-665), and type_text sends
-  the text before it looks for an echo. The vendor half was not confirmed here. The file records that the installed
-  2.1.357 contains the question's text. Not verified: Whether this launch shows the question, whether its options carry
-  that mark, and whether a typed digit answers it. Bucket: `other`. `other` is right for opt-in tooling. Accepting a
-  safety warning unasked is its worst case, and that route is not established.
-- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
-  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
-  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
-  that means `fix code`.
-- Completion criteria: Recognize the question in the shared readiness step and report COULD NOT RUN, together with
-  codex-retirement-notice-read-as-composer.md. About 20 lines, tests included.
 - Execution: planned in `plans/queue/tests-real-agents.md`
 
 ## codex-trust-drift-outside-git.md

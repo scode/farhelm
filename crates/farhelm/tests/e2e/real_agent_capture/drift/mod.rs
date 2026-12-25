@@ -218,12 +218,7 @@ fn profile(kind: LaunchHarness) -> Option<Harness> {
             // with `› 1. Trust and continue`, and its input hint can paint before that dialog appears. The segment
             // was missing from a private home holding only a dummy API key, so the `base` case's private-home
             // probes wait on their own cue (`base::codex_probe_ready`).
-            //
-            // "use existing model" ends the wait on Codex's model retirement notice, which draws no footer and stands
-            // in front of the composer until its user answers. The startup wait must hand that screen back so that
-            // the model-selection category reports it as COULD NOT RUN (`model_selection::startup_interruption`)
-            // instead of timing out; the `›` cue used to match it. The phrase appears in no trust or folder dialog.
-            &[" · context ", "use existing model"][..],
+            &[" · context "][..],
             Some(HookWitness::CommittedIdentity {
                 resumed_generation: None,
             }),
@@ -417,7 +412,8 @@ fn usage_block(text: &str) -> Option<&'static str> {
     .find(|marker| text.contains(marker))
 }
 
-/// A flag refusal takes precedence over an auth hint. After a successful turn every failure is actionable.
+/// A flag refusal takes precedence over an auth hint. After a successful turn every failure is actionable. A
+/// [`vendor_question`] ends the case either way, since nothing may be typed while it is up.
 fn refusal(text: &str, tail: &str, turned: bool) -> Option<DriftError> {
     let tail = tail.to_lowercase();
     if [
@@ -438,6 +434,13 @@ fn refusal(text: &str, tail: &str, turned: bool) -> Option<DriftError> {
             )
             .into(),
         );
+    }
+    if let Some(question) = vendor_question(text) {
+        return Some(if turned {
+            anyhow::anyhow!("after a successful turn, {question}\nscreen:\n{text}").into()
+        } else {
+            DriftError::CouldNotRun(question.to_owned())
+        });
     }
     if !turned && let Some(marker) = auth_block(text).or_else(|| auth_block(&tail)) {
         let line = marker_line(text, &tail, marker);
@@ -553,6 +556,28 @@ const TRUST_PROMPTS: [&str; 6] = [
 /// Distinguish the known workspace questions from composer banners containing an agent name.
 fn trust_prompt(text: &str) -> bool {
     TRUST_PROMPTS.iter().any(|marker| text.contains(marker))
+}
+
+/// How [`vendor_question`] names Codex's model retirement notice.
+const CODEX_RETIREMENT_NOTICE: &str = "Codex asks whether to switch from a model it is retiring";
+
+/// Names a question a vendor asks about its user's own account or settings, if one is on this lowercased screen.
+///
+/// The answer can be saved in the real configuration most cases run with, so it is never the test's to give, unlike a
+/// trust question about the test's own empty directory. These menus can also carry an agent's composer cue (Claude
+/// marks a selection with `❯`), so they have to be ruled out before a cue counts. Each needs several of its own phrases
+/// together: Claude's ordinary footer also mentions bypassing permissions.
+///
+/// Claude's strings were read out of the installed 2.1.357, whose question has not been seen on a screen here.
+fn vendor_question(text: &str) -> Option<&'static str> {
+    let shows = |phrases: &[&str]| phrases.iter().all(|phrase| text.contains(phrase));
+    if shows(&["try new model", "use existing model", "enter/esc confirm"]) {
+        Some(CODEX_RETIREMENT_NOTICE)
+    } else if shows(&["yes, i accept", "bypass permissions mode"]) {
+        Some("Claude asks whether to accept running without permission checks")
+    } else {
+        None
+    }
 }
 
 /// Whether an answered trust question has given way to the composer while staying in the screen's text. Cursor
@@ -704,8 +729,9 @@ impl<'a> Terminal<'a> {
         )
     }
 
-    /// Check startup refusals before interpreting any ready marker. Credential failures only count as an
-    /// unavailable prerequisite before this test has seen a successful vendor turn.
+    /// Check startup refusals before interpreting any ready marker. Credential failures only count as an unavailable
+    /// prerequisite before this test has seen a successful vendor turn. [`Self::type_text`] calls this right before it
+    /// types, which keeps a prompt out of a [`vendor_question`] that was drawn after [`Self::ready`] returned.
     async fn check(&mut self, text: &str, turned: bool) -> DriftResult {
         let ended = self.drain.is_finished()
             || !matches!(self.host.liveness(), Liveness::Running { child: Some(_) });
@@ -738,6 +764,9 @@ impl<'a> Terminal<'a> {
     /// same rendering is still on screen after TRUST_RETRY. The caller decides whether the workspace can be trusted
     /// or the prompt means the launch choice was ignored. Once an answer was sent, a composer drawn below the
     /// answered question also counts as ready (`composer_after_answered_prompt`).
+    ///
+    /// A question for the vendor's user ([`vendor_question`]) is never answered: [`Self::check`] ends the wait before
+    /// the menu's own marks can count as a composer.
     ///
     /// The retry exists because Claude Code 2.1.330 lost the answer twice in a row on 2026-11-22: once it reset the
     /// selection to "No, exit" after the Enter, and once the Down never registered. Answering each rendering only
@@ -2052,6 +2081,39 @@ mod wrapper_prefix;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A question for the vendor's user must be recognized as one, or the case types its prompt into a menu that can
+    /// change that user's settings. Specified: Codex's retirement notice and Claude's bypass question are each named,
+    /// Claude's ordinary bypass footer and a lone phrase are not, and Codex's composer cues do not match the notice.
+    /// Either question ends the case: as a missing prerequisite before a completed turn, as a failure after one.
+    #[farhelm_testtrace::test]
+    fn vendor_questions_are_told_apart_from_the_composer() {
+        let notice = "gpt-5.6 terra retires on december 23, 2026.\n\
+            › 1. try new model\n2. use existing model\nenter/esc confirm";
+        assert_eq!(vendor_question(notice), Some(CODEX_RETIREMENT_NOTICE));
+        let codex = profile(LaunchHarness::Codex).unwrap();
+        assert!(!codex.composer.iter().any(|cue| notice.contains(cue)));
+
+        let bypass = "warning: claude code running in bypass permissions mode\n❯ 1. no, exit\n2. yes, i accept";
+        assert!(vendor_question(bypass).is_some_and(|name| name.starts_with("Claude")));
+        for question in [notice, bypass] {
+            assert!(matches!(
+                refusal(question, "", false),
+                Some(DriftError::CouldNotRun(_))
+            ));
+            assert!(matches!(
+                refusal(question, "", true),
+                Some(DriftError::Failed(_))
+            ));
+        }
+        for ordinary in [
+            "❯\n⏵⏵ bypass permissions on (shift+tab to cycle)",
+            "claude code running in bypass permissions mode\n❯",
+            "use existing model",
+        ] {
+            assert_eq!(vendor_question(ordinary), None, "{ordinary}");
+        }
+    }
 
     /// A prompt echo must never pass for the reply: on screen when the echo wraps, and in a headless child's output
     /// where `codex exec` repeats its prompt (the subagent-rejection category). Specified: the reply
