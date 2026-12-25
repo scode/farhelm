@@ -53,7 +53,8 @@ The command line deliberately carries nothing else. A host lives for weeks and i
 the machine, while the child's environment may hold credentials. Everything about the child arrives on the host's stdin
 as the **child spec**: exactly one `Spawn` frame (kind 0x01, see "Framing"), after which stdin must reach end of file.
 It is the one frame not limited by `MAX_FRAME`: its length field may be up to `MAX_SPEC`, so the host reads at most
-`MAX_SPEC` + 4 bytes from stdin.
+`MAX_SPEC` + 5 bytes from stdin: the four of the length field, the frame, and one byte more that tells a spec past the
+limit from one exactly at it.
 
 `Spawn` fields, in order:
 

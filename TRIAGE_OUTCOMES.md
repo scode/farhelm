@@ -2931,23 +2931,6 @@
   included. The rule states the behavior.
 - Execution: planned in `plans/queue/replies-match-session-changes.md`
 
-## terminal-host-spec-read-limit-off-by-one.md
-
-- Outcome: `fix spec`
-- Assessment: Someone reading how a session's background process starts is told it reads one byte less than it really
-  does. They could write a wrong check or wrongly report a bug. Confirmed. Checked on main (`230cbcdb1`) by reading the
-  code, not reproduced. crates/terminal-host/SPEC.md:55-56 says 'at most MAX_SPEC + 4 bytes', and the comment at
-  protocol.rs:36-38 agrees. spawn.rs:52-61 reads one byte beyond the limit to detect oversize input. The agent host's
-  rule R-B3W16 already states + 5. Bucket: `other`. The bucket fits, text only.
-- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
-  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
-  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
-  For this finding that means `fix spec`.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Correct the
-  sentence in the terminal host's SPEC.md and the comment to say it reads one more byte to detect oversize input. No
-  code change.
-- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
-
 ## installer-recovery-order-rules-contradict.md
 
 - Outcome: `fix spec`
