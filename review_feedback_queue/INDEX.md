@@ -556,10 +556,6 @@ consequences.
   banner (`launcher/view/escalation.rs:218`), refused-launch alert, progress pill and upload failures set a role but no
   live priority, so no screen reader announces them (borderline `high`/`other`).
 
-- [`home-folder-template-keeps-old-repository.md`](home-folder-template-keeps-old-repository.md) — `replay`
-  (`templates/apply.rs:689`) calls `edit_folder`, which does nothing once an environment is chosen
-  (`launcher/draft.rs:1272`), so a template's home folder never clears a chosen repository and Launch clones it.
-
 - [`session-click-redirects-pending-quick-launch.md`](session-click-redirects-pending-quick-launch.md) —
   `settle_folder_default` (`launcher/view/history.rs:369`) reads the live selection while a hidden quick launch waits,
   so opening another session on the host redirects the launch into its folder; only host-resuming launches are

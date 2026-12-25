@@ -50,7 +50,8 @@ use farhelm_proto::{
 };
 
 use crate::launcher::draft::{
-    Catalog, Escalation, Field, Install, LaunchDraft, Mode, RunsOn, Tab, repo_identifier,
+    Catalog, DestinationKind, Escalation, Field, Install, LaunchDraft, Mode, RunsOn, Tab,
+    repo_identifier,
 };
 use crate::launcher::request::is_container_host;
 
@@ -704,7 +705,13 @@ fn replay(
         // refuses (R-EJQPF, R-N5PTQ). A folder alone, or with the host from another template, is bound to nothing.
         match named_host {
             Some(host) => draft.take_history_folder(folder.clone(), Install::of(host)),
-            None => draft.edit_folder(folder.clone()),
+            None => {
+                // In a new environment the fold has accepted only its home, where the folder already is, so
+                // `edit_folder` does nothing there. Choosing the Folder destination, as the form's own control does,
+                // is what puts aside a repository chosen before; left chosen, it would be cloned at Launch.
+                draft.choose_destination(DestinationKind::Folder);
+                draft.edit_folder(folder.clone());
+            }
         }
     }
     if let Some(name) = &fields.name {
