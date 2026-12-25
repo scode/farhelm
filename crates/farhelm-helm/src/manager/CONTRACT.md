@@ -115,8 +115,8 @@ module promises on top of that product rule.
   prompt shown before another entry recorded that identity becomes the duplicate state when its adoption is refused.
 - R-6E0GJ: A row with a recorded identity meeting a peer that reports none freezes as identity-unverified, connects
   nothing and keeps serving its cache stale.
-- R-DRFP1: Identity-unverified offers no adopt; its ways out are fixing the host, retargeting or removing the entry, and
-  it is re-probed automatically.
+- R-DRFP1: Identity-unverified offers no adopt; its ways out are fixing the host and, where its kind allows,
+  retargeting, removing or deleting the entry, and it is re-probed automatically.
 - R-VHDXM: An entry whose actor stopped (a panic, or an actor that outlived its row) reads as retired with no client,
   unless the actor was cancelled on purpose.
 - R-VDBMV: A host's state and its live client are read together, from one borrow; a client exists exactly while the
@@ -444,7 +444,9 @@ Unlike a mismatch it is re-probed automatically, because there is no human decis
 
 Why: offering the wrong remedy would be worse than offering none.
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/identity/phase/tests.rs::identity_advice_names_only_what_the_kind_of_host_has,
+review
 
 ### R-VHDXM: The retired state
 

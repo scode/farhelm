@@ -19,7 +19,9 @@ use farhelm_input_mapping::Platform;
 use farhelm_proto::provisioning::{
     PlanStepPath, ProvisioningOperation, ProvisioningView, RunStatus, StepStatus,
 };
-use farhelm_proto::ui_channel::{Availability, Collection, CollectionChanges, HostView};
+use farhelm_proto::ui_channel::{
+    Availability, Collection, CollectionChanges, HostStateView, HostView,
+};
 use gpui::{DriverNode, Role, TestAppContext, VisualTestContext, px, size};
 
 use super::{HostKind, settings_words};
@@ -29,6 +31,7 @@ use crate::hosts::tests::{
     aliased, connected, connected_with, connecting, host, hosts, local_down, open_panel,
     open_panel_in_column, progress, reference_hosts, run, start_work,
 };
+use crate::layers;
 use crate::operations::{Command, OpKey, Work};
 use crate::session;
 use crate::test_support::{self, any_open, bounds, center, click, focused_id, frame, keys};
@@ -420,6 +423,49 @@ fn a_sandbox_hosts_menu_offers_delete_sandbox_and_no_remove(cx: &mut TestAppCont
         node(&nodes, "host-menu-uninstall").is_none(),
         "R-8ZHNE: the panel offers no Uninstall for these hosts"
     );
+}
+
+/// Why this matters: Adopt resets more on an ordinary SSH host than on any other kind (R-NQMYN), and its help is the
+/// last thing the user reads before accepting the new install. Help that names credentials and tunnels on a sandbox
+/// warns of a loss that cannot happen; help that leaves them out on an SSH host hides one that does.
+///
+/// Specified: over Adopt in the open menu of a host whose identity changed, the help says that the permissions are reset
+/// to ask, and on `build-box`, an SSH host, also that its saved credentials and outbound tunnels are cleared; on a
+/// Tensorlake sandbox it says only the first.
+#[gpui::test]
+fn adopts_help_says_what_adopting_resets_on_this_kind_of_host(cx: &mut TestAppContext) {
+    let changed = || HostStateView::IdentityMismatch {
+        recorded: "old-id".into(),
+        reported: "new-id".into(),
+    };
+    let mut listed = reference_hosts();
+    listed[1].state = changed();
+    listed.push(host(4, "tensorlake", changed()));
+    let (_helm, _, cx) = open_panel_in_column(cx, vec![hosts(&listed)]);
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    test_support::settle(cx);
+    for (toggle, help) in [
+        (
+            "host-menu-toggle-2",
+            "Accept this host's new ID. This resets its permissions to ask and clears its saved credentials and \
+             configured outbound tunnels.",
+        ),
+        (
+            "host-menu-toggle-4",
+            "Accept this host's new ID. This resets its permissions to ask.",
+        ),
+    ] {
+        click(cx, toggle);
+        let adopt = bounds(cx, "host-menu-adopt");
+        cx.simulate_mouse_move(adopt.center(), None, gpui::Modifiers::none());
+        test_support::advance(cx, layers::HOVER_DELAY);
+        let shown = cx
+            .update(|window, cx| layers::shown_tooltip(window, cx))
+            .expect("Adopt's help shows over the open menu");
+        assert_eq!(shown.text.as_ref(), help, "{toggle}");
+        keys(cx, "escape");
+        assert!(!any_open(cx), "the menu closed before the next one opens");
+    }
 }
 
 /// Why this matters: the old toggle opened its menu from the keyboard with Down on the first command and Up on the

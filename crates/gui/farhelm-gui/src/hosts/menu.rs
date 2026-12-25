@@ -390,10 +390,10 @@ impl Render for HostMenu {
                     "host-menu-adopt",
                     Icon::Adopt,
                     "Adopt",
-                    HoverHelp::tooltip(
-                        "Accept this host's new ID. This resets its permissions to ask and clears its saved \
-                         credentials and configured outbound tunnels.",
-                    ),
+                    HoverHelp::tooltip(format!(
+                        "Accept this host's new ID. This resets its {}.",
+                        phase::adopting_resets(HostKind::of(&view))
+                    )),
                     Role::MenuItem,
                 )
                 .description_sentence(shown)
