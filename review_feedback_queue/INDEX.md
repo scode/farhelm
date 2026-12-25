@@ -3378,14 +3378,6 @@ consequences.
   clean up `write_private_atomically` (`transfers.rs:799`), so quitting mid-export can leave a hidden `.partial` file in
   the chosen folder, possibly with unencrypted credentials.
 
-- [`config-schema-check-folds-unicode-spaces.md`](config-schema-check-folds-unicode-spaces.md) — `normalize`
-  (`store/config_bundle.rs:1858`) folds Unicode spaces that SQLite reads as part of a name, so a crafted import can pass
-  the exact-schema check with a broken foreign key; no harm was found.
-
-- [`export-vacuum-spills-to-shared-temp-dir.md`](export-vacuum-spills-to-shared-temp-dir.md) — `build_bundle` runs a
-  plain `VACUUM` (`store/config_bundle.rs:976`), which spills copies over about 2 MB, saved secrets included, to
-  SQLite's default temporary directory, against `R-JVDBW`.
-
 - [`import-column-order-untested.md`](import-column-order-untested.md) — Test gap: the import binds grants, switches and
   35 preferences by position (`store/config_bundle.rs` near 3248), and the grant test only sums the five permissions, so
   a swap would pass.

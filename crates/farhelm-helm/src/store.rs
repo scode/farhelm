@@ -19701,12 +19701,13 @@ mod tests {
     /// `ALTER TABLE ADD COLUMN` also relocates whitespace before commas and
     /// closing parentheses; those differences do not change a constraint.
     /// This normalization is scoped to the DDL here: its string literals
-    /// contain neither `--` nor the punctuation/space pairs removed below.
+    /// contain neither `--` nor whitespace. An import checks a bundle's layout
+    /// with the same one (`check_schema` in `store/config_bundle.rs`).
     fn schema_objects(conn: &Connection) -> Vec<(String, String)> {
         fn normalize(sql: &str) -> String {
             sql.lines()
                 .map(|line| line.split("--").next().unwrap_or_default())
-                .flat_map(str::split_whitespace)
+                .flat_map(str::split_ascii_whitespace)
                 .collect::<Vec<_>>()
                 .join(" ")
                 .replace(" ,", ",")

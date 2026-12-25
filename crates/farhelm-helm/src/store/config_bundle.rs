@@ -946,6 +946,36 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 // ---- Export ----------------------------------------------------------------
 
+/// Open the exported copy at `copy` for the scrub and the compaction, set up
+/// so that what they remove is left neither in the file nor anywhere else.
+fn open_export_copy(copy: &Path) -> anyhow::Result<Connection> {
+    let conn = Connection::open_with_flags(
+        copy,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .context("opening the exported database copy")?;
+    // Before any other work: the compaction, and a statement journal during
+    // the scrub, otherwise go to a file in the machine's shared temporary
+    // directory once they grow (past the page cache, about 2 MB, for the
+    // compaction, and past 64 KiB for a statement journal), and may hold what
+    // the scrub is removing (R-JVDBW). A configuration is small enough for
+    // memory.
+    conn.pragma_update(None, "temp_store", "MEMORY")?;
+    // A rollback journal, so the bundle's file is complete on its own and
+    // the scrub leaves no `-wal` beside it.
+    let mode: String =
+        conn.pragma_update_and_check(None, "journal_mode", "DELETE", |row| row.get(0))?;
+    anyhow::ensure!(
+        mode.eq_ignore_ascii_case("delete"),
+        "the exported database copy kept journal mode {mode}"
+    );
+    // Zero what the scrub deletes, then rebuild the file in `build_bundle`, so
+    // no free page keeps a deleted secret or identity.
+    conn.pragma_update(None, "secure_delete", true)?;
+    conn.pragma_update(None, "foreign_keys", true)?;
+    Ok(conn)
+}
+
 /// Scrub, compact and pack the `VACUUM INTO` copy in `dir`.
 fn build_bundle(
     dir: &tempfile::TempDir,
@@ -956,23 +986,7 @@ fn build_bundle(
     std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o600))
         .context("restricting the exported database copy")?;
     let manifest = {
-        let mut conn = Connection::open_with_flags(
-            &copy,
-            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )
-        .context("opening the exported database copy")?;
-        // A rollback journal, so the bundle's file is complete on its own and
-        // the scrub leaves no `-wal` beside it.
-        let mode: String =
-            conn.pragma_update_and_check(None, "journal_mode", "DELETE", |row| row.get(0))?;
-        anyhow::ensure!(
-            mode.eq_ignore_ascii_case("delete"),
-            "the exported database copy kept journal mode {mode}"
-        );
-        // Zero what the scrub deletes, then rebuild the file below, so no
-        // free page keeps a deleted secret or identity.
-        conn.pragma_update(None, "secure_delete", true)?;
-        conn.pragma_update(None, "foreign_keys", true)?;
+        let mut conn = open_export_copy(&copy)?;
         let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         anyhow::ensure!(
             version == SCHEMA_VERSION,
@@ -1849,14 +1863,25 @@ fn check_schema(conn: &Connection) -> Result<(), ConfigBundleError> {
 /// test pins that the two agree after exactly this normalization (strip `--`
 /// comments, collapse whitespace, drop a space before `,` or `)`), which is
 /// safe for this schema because none of its string literals contain `--` or
-/// those pairs. A crafted file cannot use the normalization to hide a
-/// difference: a comment it strips is a comment to SQLite too, and anything
-/// else changes the text.
+/// whitespace.
+///
+/// A crafted file cannot use the normalization to hide a difference. Outside
+/// string literals, a comment it strips is a comment to SQLite too, and the
+/// whitespace it collapses is whitespace to SQLite too. That is why it splits on
+/// ASCII whitespace only: SQLite reads any other space, such as U+00A0, as
+/// part of a name. SQLite also stops reading at a NUL, even inside a comment,
+/// so a text with one is left as it is and matches nothing: normalized, what
+/// follows the NUL would count here and not for SQLite. Inside a literal it can
+/// fold repeated whitespace, but this schema has no literal where that would
+/// matter.
 fn schema_objects(conn: &Connection) -> rusqlite::Result<Vec<[String; 4]>> {
     fn normalize(sql: &str) -> String {
+        if sql.contains('\0') {
+            return sql.to_owned();
+        }
         sql.lines()
             .map(|line| line.split("--").next().unwrap_or_default())
-            .flat_map(str::split_whitespace)
+            .flat_map(str::split_ascii_whitespace)
             .collect::<Vec<_>>()
             .join(" ")
             .replace(" ,", ",")
@@ -4217,6 +4242,25 @@ mod tests {
 
     // ---- Export ------------------------------------------------------------
 
+    /// Why: a compaction that outgrows SQLite's cache writes a copy of the
+    /// configuration to a temporary file, which by default sits in the
+    /// machine's shared temporary directory (R-JVDBW).
+    /// Specifies: the connection an export is scrubbed and compacted on keeps
+    /// temporary data in memory (SQLite's setting 2). It asks the connection,
+    /// because seeing the file itself would need a different `TMPDIR` for this
+    /// process.
+    #[farhelm_testtrace::test]
+    fn the_exported_copys_connection_keeps_temporary_data_in_memory() {
+        let dir = tempfile::tempdir().expect("scratch directory");
+        let copy = dir.path().join(DATABASE_MEMBER);
+        std::fs::write(&copy, b"").expect("an empty database");
+        let conn = open_export_copy(&copy).expect("open");
+        let store: i64 = conn
+            .pragma_query_value(None, "temp_store", |row| row.get(0))
+            .expect("temp_store");
+        assert_eq!(store, 2);
+    }
+
     /// Why: the bundle's layout is the format another Farhelm reads, and a
     /// stray sidecar or extra member could carry what the scrub removed.
     /// Specifies: exactly `manifest.json` then `helm.db`, both regular files
@@ -5917,7 +5961,9 @@ mod tests {
     /// a gzip archive; a database without SQLite's header; a truncated
     /// database as damaged; a trigger or view as objects Farhelm never
     /// exports; and a dropped unique index (with the duplicate it admits), an
-    /// extra table or an extra index as a layout Farhelm does not export.
+    /// extra table, an extra index, a foreign key to a name that ends in a
+    /// no-break space, or a table whose `STRICT` follows a NUL in a comment, as
+    /// a layout Farhelm does not export.
     #[farhelm_testtrace::test]
     async fn hostile_archives_and_databases_are_refused() {
         const NOT_PLAIN: &str = "this configuration file holds something other than plain files";
@@ -6102,6 +6148,45 @@ mod tests {
             (
                 "extra index",
                 edited("CREATE INDEX planted ON hosts (alias);"),
+                LAYOUT,
+            ),
+            // SQLite accepts it and reads the space as part of the name, so
+            // the override's key points at no table.
+            (
+                "no-break space in a foreign key",
+                rewrite(&bundle.bytes, |conn, _| {
+                    conn.pragma_update(None, "writable_schema", true)
+                        .expect("allow the edit");
+                    let changed = conn
+                        .execute(
+                            "UPDATE sqlite_master
+                             SET sql = replace(sql, 'REFERENCES hosts (id)', 'REFERENCES hosts' || char(160) || '(id)')
+                             WHERE name = 'checkout_config_host' AND instr(sql, 'REFERENCES hosts (id)') > 0",
+                            [],
+                        )
+                        .expect("plant");
+                    assert_eq!(changed, 1, "premise: the key is spelled that way");
+                }),
+                LAYOUT,
+            ),
+            // SQLite reads the text up to the NUL, so the table loses STRICT
+            // although the word is still in its text.
+            (
+                "STRICT hidden behind a NUL in a comment",
+                rewrite(&bundle.bytes, |conn, _| {
+                    conn.pragma_update(None, "writable_schema", true)
+                        .expect("allow the edit");
+                    let changed = conn
+                        .execute(
+                            "UPDATE sqlite_master
+                             SET sql = substr(sql, 1, length(sql) - length('STRICT'))
+                                 || '--' || char(0) || char(10) || 'STRICT'
+                             WHERE name = 'checkout_config_host' AND sql LIKE '%) STRICT'",
+                            [],
+                        )
+                        .expect("plant");
+                    assert_eq!(changed, 1, "premise: the text ends in STRICT");
+                }),
                 LAYOUT,
             ),
         ];
