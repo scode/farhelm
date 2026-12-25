@@ -919,7 +919,9 @@ enforced_by: review
 
 ### R-GN80N: The amber key
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/host_rail/tests.rs::only_hosts_that_wait_for_or_need_a_sign_in_draw_the_key,
+test:crates/gui/farhelm-gui/src/session_list/host_rail/tests.rs::each_avatar_draws_its_dot_and_names_its_phase, review
 
 ### R-KX694: The sign-in chime
 

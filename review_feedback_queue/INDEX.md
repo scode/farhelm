@@ -1754,10 +1754,6 @@ consequences.
   picks reconnect or delete-again from live state at the press, so Retry on a sandbox or container can send the one the
   menu did not name (`R-DT3YT`; `R-NX2GG` may accept it).
 
-- [`host-phase-words-test-omits-sign-in.md`](host-phase-words-test-omits-sign-in.md) — Test gap:
-  `every_phase_has_its_words_and_tone` (`hosts/identity/phase/tests.rs:47`) claims every phase but has no case for a
-  host that needs or waits for SSH sign-in.
-
 - [`host-menu-items-move-under-click.md`](host-menu-items-move-under-click.md) — An open host menu rereads its commands
   on every draw (`hosts/menu.rs:311`), so items move as the host changes and a click aimed at Settings can start Update,
   which asks nothing.
@@ -1925,10 +1921,6 @@ consequences.
   `a_long_title_directory_and_error_stay_inside_the_row_at_the_narrowest_sidebar` (`session_list/row_tests.rs:690`)
   compares clipped bounds, so it passes even when a long title pushes the age out.
 
-- [`host-state-cause-test-skips-sign-in-states.md`](host-state-cause-test-skips-sign-in-states.md) — Test gap:
-  `each_host_state_names_its_cause` (`session_list/row_tests.rs:409`) omits both sign-in states, `OwnedElsewhere` and
-  the open-question override in `status::stale_cause`.
-
 - [`held-escape-after-drag-clears-marks.md`](held-escape-after-drag-clears-marks.md) — `catch_escape`
   (`session_list/pin_drag.rs:994`) cancels a grip drag without arming the held-key guard, so a held Escape's repeats go
   on to clear every mark.
@@ -1976,10 +1968,6 @@ consequences.
 - [`avatar-sign-in-words-hide-connected-phase.md`](avatar-sign-in-words-hide-connected-phase.md) — `state_words`
   (`host_rail/status.rs:69`) lets any open SSH question replace the host's phase, so a connected host with an update
   sign-in pending reads only 'Waiting for sign-in' (`R-CF9KE`).
-
-- [`avatar-marks-test-ignores-sign-in-key.md`](avatar-marks-test-ignores-sign-in-key.md) — Test gap:
-  `each_avatar_draws_its_dot_and_names_its_phase` (`host_rail/tests.rs:1778`) claims 'no other mark' but never checks
-  the sign-in key; only the opt-in goldens draw it.
 
 - [`one-cpu-shown-as-plural.md`](one-cpu-shown-as-plural.md) — A one-CPU recipe or sandbox is listed as "1 CPUs" in the
   launcher's Recipe list (`environment_ui.rs:1088`) and in Hosts details (`hosts/identity/phase.rs:352`).

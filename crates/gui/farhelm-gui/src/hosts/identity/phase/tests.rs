@@ -14,6 +14,7 @@ use crate::hosts::tests::{
     LOCAL_DIAL_FAILURE, aliased, connected, connecting, host, local_down, skew,
 };
 use crate::local_time::Zone;
+use crate::session_list::environment_tests::owned_elsewhere;
 
 /// The detail lines of `state` on an unaliased SSH host, each as (its kind, its accessible name), times in UTC.
 fn lines_of(state: HostStateView) -> Vec<(Kind, String)> {
@@ -66,6 +67,25 @@ fn every_phase_has_its_words_and_tone() {
         (connected_with(true, false), "Old version", Tone::Advisory),
         (connected_with(false, true), "Too new", Tone::Advisory),
         (connecting(2, None), "Connecting", Tone::Pending),
+        (
+            HostStateView::Connecting {
+                attempt: 1,
+                stage: ConnectionStage::WaitingForSignIn,
+                last_error: None,
+            },
+            "Waiting for sign-in",
+            Tone::Advisory,
+        ),
+        (
+            HostStateView::SignInNeeded,
+            "Sign-in needed",
+            Tone::Advisory,
+        ),
+        (
+            owned_elsewhere(None),
+            "Managed by another Farhelm",
+            Tone::Attention,
+        ),
         (
             HostStateView::Unreachable {
                 cause: "transport-failure".into(),

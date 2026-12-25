@@ -15,7 +15,8 @@ use std::time::Duration;
 
 use farhelm_helm_client::fake::FakeHelm;
 use farhelm_proto::ui_channel::{
-    Availability, CollectionState, HostView, Preferences, SIDEBAR_WIDTH_RANGE,
+    Availability, CollectionState, ConnectionStage, HostStateView, HostView, Preferences,
+    SIDEBAR_WIDTH_RANGE, SessionRow,
 };
 use gpui::{
     App, AppContext as _, DriverNode, Entity, HeadlessAppContext, Modifiers, Pixels, Point, Role,
@@ -25,6 +26,7 @@ use gpui_component::Root;
 use serde_json::{Value, json};
 
 use super::SessionList;
+use super::environment_tests::owned_elsewhere;
 use super::host_rail::tests::{hosts, local, remote};
 use super::row::{
     AGE_ID_SUFFIX, AGE_TRACK_ID_SUFFIX, CAUSE_ID_SUFFIX, ITEM_ID_PREFIX, Inks, ROW_ID_PREFIX,
@@ -37,6 +39,7 @@ use super::tests::{
 };
 use crate::main_view::MainView;
 use crate::session_pane::details::{AGE_ID as DETAILS_AGE_ID, COMMAND_ID as DETAILS_COMMAND_ID};
+use crate::sign_in::tests::{question, questions};
 use crate::test_support::{self, frame};
 use crate::{assets, bootstrap, layers, local_time, render_count, theme, ticker};
 
@@ -402,9 +405,11 @@ fn a_pushed_exit_ends_a_live_row_and_a_pushed_removal_drops_it(cx: &mut TestAppC
 /// it, or the headline would flicker with every attempt. Specified, for each host state (the helm's pinned host list
 /// where it has one): connecting and unreachable read `Waiting for supervisor`; connected `Refreshing session`; an older
 /// host refused at the handshake `Host needs update` and a newer one `Host is too new`; identity mismatch and unverified,
-/// duplicate, retired, suspended, stopped, suspending, resuming and deleting each their own words; no host list yet
-/// `Checking host`; a failed host list `Host state unavailable`; a host the list lacks `Host removed`. The hover help
-/// adds that this is the session's last-known state.
+/// waiting for a sign-in, needing one, managed by another Farhelm, duplicate, retired, suspended, stopped, suspending,
+/// resuming and deleting each their own words; no host list yet `Checking host`; a failed host list `Host state
+/// unavailable`; a host the list lacks `Host removed`. An open sign-in question for the host comes before its state, so
+/// a stale row on a host that needs a sign-in reads `Waiting for sign-in` while it can be answered. The hover help adds
+/// that this is the session's last-known state.
 #[test]
 fn each_host_state_names_its_cause() {
     let known = |state: Value| status::cause(HostLookup::Known(&host_in(state)));
@@ -417,6 +422,19 @@ fn each_host_state_names_its_cause() {
     assert_eq!(known(newer), "Host is too new");
     assert_eq!(known(pinned_state(4)), "Host identity mismatch");
     assert_eq!(known(pinned_state(5)), "Host identity unverified");
+    let sent = |state: HostStateView| serde_json::to_value(state).unwrap();
+    let waiting = HostStateView::Connecting {
+        attempt: 1,
+        stage: ConnectionStage::WaitingForSignIn,
+        last_error: None,
+    };
+    assert_eq!(known(sent(waiting)), "Waiting for sign-in");
+    let needed = sent(HostStateView::SignInNeeded);
+    assert_eq!(known(needed.clone()), "Sign-in needed");
+    assert_eq!(
+        known(sent(owned_elsewhere(None))),
+        "Host managed by another Farhelm"
+    );
     assert_eq!(known(pinned_state(6)), "Duplicate host");
     assert_eq!(known(pinned_state(7)), "Host connection stopped");
     assert_eq!(known(pinned_state(11)), "Host suspended");
@@ -460,6 +478,21 @@ fn each_host_state_names_its_cause() {
         "Waiting for supervisor"
     );
     assert_eq!(status::cause(HostLookup::of(&read, 9)), "Host removed");
+    for (open, words) in [
+        (
+            vec![question("q", 2, "Password:", false)],
+            "Waiting for sign-in",
+        ),
+        (Vec::new(), "Sign-in needed"),
+    ] {
+        let rows = collections(vec![
+            listing(&["s"], &[session("s").host(2).stale()]),
+            hosts_in(&[(2, needed.clone())]),
+            questions(&open),
+        ]);
+        let row = rows.get::<SessionRow>("s").expect("the row is listed");
+        assert_eq!(status::stale_cause(row, &rows), Some(words));
+    }
     assert_eq!(
         status::cause_help("Host removed"),
         "Host removed: this is the session's last-known state"
