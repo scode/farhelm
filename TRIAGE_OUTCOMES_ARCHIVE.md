@@ -67558,3 +67558,19 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `qxswosul`, bookmark
   `plan/restart-finds-the-conversation/07-claude-resume-by-id`,
   [#6231](https://github.com/scode/farhelm/pull/6231/changes).
+
+## lost-microphone-discards-dictation.md
+
+- Outcome: `fix spec+code`
+- Assessment: Your wireless microphone dies after minutes of dictation. Everything recorded on it is discarded, although
+  it is still intact in the app. Confirmed. Plausible: batteries and Bluetooth. Checked on main (`c755f4a1f`) by source
+  inspection, not reproduced.
+- Decision: One question settled 4 findings: "What should happen to dictated speech when something interrupts it?" The
+  maintainer chose "Keep it, even if you switch away or quit" on 2026-12-24: Only Escape, Cancel or Discard throws
+  speech away. Switching sessions while talking stops the microphone but keeps what you said. The recording is saved
+  privately on your computer until it's delivered, so quitting or a crash doesn't lose it. More than 600 lines, not
+  estimated further; it would go through a plan. Rules to change: R-PPJJJ and R-2P4J5.
+- Completion criteria: Keep what was recorded and offer Send; about 120–180 lines. Covered by a test. The rule states
+  the behavior.
+- Execution: Fixed as decided. Change `mrssrvty`, bookmark `plan/keep-dictated-speech/01-lost-microphone`,
+  [#6180](https://github.com/scode/farhelm/pull/6180/changes).

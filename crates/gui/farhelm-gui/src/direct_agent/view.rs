@@ -2338,6 +2338,8 @@ pub struct DirectAgentView {
     _store: session::ObservingCurrent,
     _size_steps: Subscription,
     _tunnels: Subscription,
+    /// Redraws the bar of a recording kept at this session.
+    _kept: Option<Subscription>,
     _attachments: Subscription,
     /// Uploads start from controls on a drawn surface. Their completion needs the window to update Kit's editor.
     _uploaded: Option<Subscription>,
@@ -2367,6 +2369,7 @@ impl DirectAgentView {
         ];
         let tunnels = Tunnels::for_session(&target.session, cx);
         let tunnel_watch = cx.observe(&tunnels, |_, _, cx| cx.notify());
+        let kept_watch = crate::voice::recordings::watch(cx);
         let store = session::observe_current(cx, |view: &mut Self, cx| view.follow_store(cx));
         let size_steps =
             cx.observe_global::<text_size::State>(|view, cx| view.follow_text_size(cx));
@@ -2476,6 +2479,7 @@ impl DirectAgentView {
             _store: store,
             _size_steps: size_steps,
             _tunnels: tunnel_watch,
+            _kept: kept_watch,
             _attachments: attachment_watch,
             _uploaded: None,
             voice_generation: 0,
@@ -5656,12 +5660,30 @@ impl DirectAgentView {
         if !self.is_live() || self.inert || self.composer.is_none() {
             return Err("Not connected to the agent. Try again once it reconnects.".into());
         }
+        self.voice_slot(cx)
+    }
+
+    /// A recording needs an attachment slot. Say so before the user dictates into a full prompt, and on a kept
+    /// recording's disabled Send.
+    fn voice_slot(&self, cx: &App) -> Result<(), String> {
         if self.free_attachment_slots(cx) == 0 {
             return Err(format!(
-                "All {DIRECT_AGENT_MAX_ATTACHMENTS} attachment slots are in use. Remove an attachment before recording."
+                "All {DIRECT_AGENT_MAX_ATTACHMENTS} attachment slots are in use. Remove an attachment first."
             ));
         }
         Ok(())
+    }
+
+    /// Whether a kept recording can be sent here or continued. The error is the help on its disabled buttons, so it says
+    /// what to do: nothing but a Restart brings an ended agent back, while a lost connection returns by itself.
+    pub(crate) fn voice_accepts_kept(&self, cx: &App) -> Result<(), String> {
+        if self.closed().is_some() {
+            return Err(crate::voice::overlay::RESTART_FIRST.into());
+        }
+        if !self.is_live() || self.inert || self.composer.is_none() {
+            return Err(crate::voice::overlay::RECONNECT_FIRST.into());
+        }
+        self.voice_slot(cx)
     }
 
     /// Use the same queue as a paste, including its visible refusal if the surface changed during capture.
@@ -10143,12 +10165,17 @@ impl Render for DirectAgentView {
                 .composer
                 .as_ref()
                 .is_some_and(|editor| editor.room_for_menu);
+        let kept = (voice.is_none() && !self.inert)
+            .then(|| crate::voice::recordings::kept(&self.target.session, cx))
+            .flatten();
         // Keep the activity line and the recording inside the slash menu's anchor so the menu can't cover either.
         // Like the draft it stays in full view while the transcript and permission details shrink.
         // A tap can replace the hint with buttons without changing the recording phase.
-        let voice_room = voice.as_ref().map_or(0., |status| {
-            crate::voice::overlay::composer_room(status, asking)
-        });
+        let voice_room = match (&voice, &kept) {
+            (Some(status), _) => crate::voice::overlay::composer_room(status, asking),
+            (None, Some(_)) => crate::voice::overlay::kept_room(asking),
+            (None, None) => 0.,
+        };
         let prompt_area = div()
             // The same id with and without an editor. A click on an open question form can be what takes the editor
             // away, and GPUI pairs a press with its release by the ids above the control: if one of them came or went
@@ -10175,6 +10202,18 @@ impl Render for DirectAgentView {
                     cx,
                 )
                 // Keep the indicator at the controls' line height even at maximum terminal zoom.
+                .line_height(px(17.))
+            }))
+            .children(kept.map(|kept| {
+                crate::voice::overlay::kept_bar(
+                    kept,
+                    self.voice_accepts_kept(cx),
+                    &crate::voice::overlay::Placement::AboveComposer {
+                        clock: None,
+                        asking,
+                    },
+                    cx,
+                )
                 .line_height(px(17.))
             }))
             .children(self.ask_bar(wait, window, cx))

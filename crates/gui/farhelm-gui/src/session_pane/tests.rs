@@ -40,7 +40,9 @@ use crate::notices::{self, Notice};
 use crate::operations::{Command, OpKey, Work};
 use crate::session::Connection;
 use crate::session_list::SessionList;
-use crate::session_list::host_rail::tests::{answer_everything, filtered, node, one_query};
+use crate::session_list::host_rail::tests::{
+    answer_everything, filtered, hover_help, node, one_query,
+};
 use crate::session_list::tests::{
     carrying, change, listing, listing_meta, painted, preferences, preferences_state, session,
 };
@@ -2170,7 +2172,7 @@ mod voice {
     use crate::test_support::{advance, press, release};
     use crate::voice::{
         self, InputDevice, Level, MAX_SAMPLES, Recording, VoiceEvent, VoiceEvents, VoiceRecorder,
-        controller,
+        controller, files::Stopped, recordings,
     };
     use farhelm_helm_client::fake::terminal::{FakeDirectAgent, FakeDirectAgentRequest};
     use farhelm_helm_client::fake::transfers::FakeAnswer;
@@ -2594,7 +2596,8 @@ mod voice {
     }
 
     /// Check both sides of the deadline. An expired pill alone wouldn't
-    /// tell us whether the helm can restart its idle interval.
+    /// tell us whether the helm can restart its idle interval. `expected`
+    /// is what the notice says became of the audio.
     fn expire_wait(fleet: &mut Fleet<'_>, remaining: Duration, expected: &str) {
         let last_second = Duration::from_secs(1);
         test_support::advance(fleet.cx, remaining - last_second);
@@ -2611,7 +2614,7 @@ mod voice {
         let posted = cx.update(|_, cx| notices::posted(cx));
         assert!(
             matches!(posted.as_slice(), [Notice::VoiceInputFailed(message)]
-            if message.contains("10 minutes") && message.contains("discarded") && message.contains(expected)),
+            if message.contains("10 minutes") && message.contains("microphone access") && message.contains(expected)),
             "{posted:?}"
         );
     }
@@ -2627,7 +2630,7 @@ mod voice {
         settle(fleet.cx);
         assert!(!fleet.cx.update(|window, _| window.is_window_active()));
         assert!(!mic.starts.borrow()[0].events.is_closed());
-        expire_wait(&mut fleet, Duration::from_secs(600), "microphone access");
+        expire_wait(&mut fleet, Duration::from_secs(600), "discarded");
         assert!(mic.starts.borrow()[0].events.is_closed());
         assert!(
             mic.starts.borrow()[0]
@@ -2636,7 +2639,7 @@ mod voice {
                 .is_err()
         );
         test_support::advance(fleet.cx, Duration::from_secs(9));
-        assert_timeout_notice(fleet.cx, "microphone access");
+        assert_timeout_notice(fleet.cx, "discarded");
         assert!(!fleet.cx.update(|_, cx| controller::active(cx)));
         assert_eq!(fleet.helm.recording_host(), None);
         assert!(transfers.take().is_empty());
@@ -2666,7 +2669,7 @@ mod voice {
         test_support::advance(fleet.cx, Duration::from_secs(1));
         assert_eq!(fleet.helm.recording_host(), None);
         assert!(mic.starts.borrow()[0].events.is_closed());
-        assert_timeout_notice(fleet.cx, "microphone access");
+        assert_timeout_notice(fleet.cx, "discarded");
         assert!(transfers.take().is_empty());
     }
 
@@ -2716,7 +2719,7 @@ mod voice {
         test_support::advance(fleet.cx, Duration::from_secs(2));
         fleet
             .cx
-            .update(|_, cx| controller::switch(Some("usb".into()), cx));
+            .update(|_, cx| choose_input(Some("usb".into()), cx));
         assert!(mic.starts.borrow()[0].stopped.get());
         test_support::advance(fleet.cx, Duration::from_secs(1));
         mic.starts.borrow()[0]
@@ -2734,67 +2737,91 @@ mod voice {
         )));
     }
 
-    /// A stalled switch discards earlier audio immediately. Another paused
-    /// retry would leave the host awake for a second interval.
+    /// A stalled switch must let the host sleep without costing the user what
+    /// they said before it. The microphone was the problem, so choosing one
+    /// afterwards continues the recording.
     #[gpui::test]
     fn voice_live_switch_opening_times_out(cx: &mut TestAppContext) {
         let (mut fleet, mic, mut transfers) = live(cx);
         switch_with_audio(&mut fleet, &mic);
-        expire_wait(&mut fleet, Duration::from_secs(599), "microphone access");
-        // Dismiss alone tells a screen reader nothing about the lost audio.
+        expire_wait(&mut fleet, Duration::from_secs(599), "kept in its session");
+        // Dismiss alone tells a screen reader nothing about the audio.
         let explanation = fleet.cx.update(|_, cx| notices::posted(cx)[0].text());
         assert!(frame(fleet.cx).iter().any(|node| {
             node.role == Some(gpui::Role::Label) && node.value.as_ref() == Some(&explanation)
         }));
         assert!(mic.starts.borrow()[1].events.is_closed());
-        fleet.cx.update(|_, cx| controller::switch(None, cx));
-        assert_eq!(mic.starts.borrow().len(), 2);
+        assert_eq!(kept(&mut fleet).unwrap().reason, Stopped::NotReady);
         assert!(transfers.take().is_empty());
+        fleet.cx.update(|_, cx| choose_input(None, cx));
+        assert_eq!(mic.starts.borrow()[2].remaining, MAX_SAMPLES - 1);
+        assert_eq!(kept(&mut fleet), None);
     }
 
-    /// A device error after the first segment leaves audio worth saving
-    /// and starts the wait for the user's choice of replacement.
-    fn pause_after_switch(fleet: &mut Fleet<'_>, mic: &Mic) {
+    /// Choose a microphone and have the helm save the choice at once.
+    fn choose_input(uid: Option<String>, cx: &mut gpui::App) {
+        controller::switch(uid, controller::choosing_for(cx), cx);
+    }
+
+    /// The recording waiting at the session the fleet opens first.
+    fn kept(fleet: &mut Fleet<'_>) -> Option<recordings::Kept> {
+        fleet.cx.update(|_, cx| recordings::kept("a", cx))
+    }
+
+    /// A device error after the first segment leaves audio worth saving.
+    fn keep_after_switch(fleet: &mut Fleet<'_>, mic: &Mic) {
         switch_with_audio(fleet, mic);
         mic.starts.borrow()[1]
             .events
             .try_send(VoiceEvent::Failed("Disconnected.".into()))
             .unwrap();
         settle(fleet.cx);
-        assert!(fleet.cx.update(|_, cx| matches!(
-            controller::status(cx).unwrap().phase,
-            controller::Phase::Error(_)
-        )));
+        assert_kept(fleet, "Disconnected.");
     }
 
-    /// The user gets a full ten minutes from the failure to retry. After
-    /// that, choosing an input can't resume or send the saved segment.
-    #[gpui::test]
-    fn voice_paused_retry_times_out(cx: &mut TestAppContext) {
-        let (mut fleet, mic, mut transfers) = live(cx);
-        pause_after_switch(&mut fleet, &mic);
-        expire_wait(
-            &mut fleet,
-            Duration::from_secs(600),
-            "replacement microphone",
+    /// The microphone is closed, the host may sleep, and the user is no longer
+    /// dictating. Only the recording is left, with the reason on its bar.
+    #[track_caller]
+    fn assert_kept(fleet: &mut Fleet<'_>, reason: &str) {
+        assert!(
+            fleet
+                .cx
+                .update(|_, cx| !controller::active(cx) && controller::status(cx).is_none())
         );
-        fleet.cx.update(|_, cx| controller::switch(None, cx));
-        assert_eq!(mic.starts.borrow().len(), 2);
+        assert_eq!(fleet.helm.recording_host(), None);
+        let words = test_support::label(fleet.cx, "voice-kept-status").unwrap();
+        assert!(words.starts_with(reason), "{words}");
+    }
+
+    /// Waiting for the user to choose another microphone used to run out after
+    /// ten minutes and take the audio along. It holds nothing now, so there is
+    /// nothing to run out, and the choice still continues the same recording.
+    #[gpui::test]
+    fn voice_kept_audio_waits_without_a_limit(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        keep_after_switch(&mut fleet, &mic);
+        fleet.cx.deactivate_window();
+        test_support::advance(fleet.cx, Duration::from_secs(60 * 60));
+        assert!(fleet.cx.update(|_, cx| notices::posted(cx)).is_empty());
+        assert_kept(&mut fleet, "Disconnected.");
+        fleet.cx.update(|_, cx| choose_input(None, cx));
+        assert_eq!(mic.starts.borrow()[2].remaining, MAX_SAMPLES - 1);
         assert!(transfers.take().is_empty());
     }
 
     /// Time spent choosing a replacement must not shorten the next
-    /// opening attempt. The paused deadline would fire halfway through.
+    /// opening attempt. The deadline of the failed one would fire halfway
+    /// through.
     #[gpui::test]
     fn voice_retry_gets_a_full_opening_wait(cx: &mut TestAppContext) {
         let (mut fleet, mic, mut transfers) = live(cx);
-        pause_after_switch(&mut fleet, &mic);
+        keep_after_switch(&mut fleet, &mic);
         test_support::advance(fleet.cx, Duration::from_secs(300));
-        fleet.cx.update(|_, cx| controller::switch(None, cx));
+        fleet.cx.update(|_, cx| choose_input(None, cx));
         settle(fleet.cx);
         assert_eq!(mic.starts.borrow().len(), 3);
         assert_eq!(mic.starts.borrow()[2].remaining, MAX_SAMPLES - 1);
-        expire_wait(&mut fleet, Duration::from_secs(600), "microphone access");
+        expire_wait(&mut fleet, Duration::from_secs(600), "kept in its session");
         assert!(transfers.take().is_empty());
     }
 
@@ -2813,7 +2840,7 @@ mod voice {
         );
         fleet
             .cx
-            .update(|_, cx| controller::switch(Some("usb".into()), cx));
+            .update(|_, cx| choose_input(Some("usb".into()), cx));
         {
             let starts = mic.starts.borrow();
             assert!(starts[0].stopped.get());
@@ -2923,6 +2950,36 @@ mod voice {
         FakeDirectAgent,
         FakeHelm,
     ) {
+        let (cx, view, mic, agent, helm, _) = open_chat(cx, shortcut, pending_permissions);
+        (cx, view, mic, agent, helm)
+    }
+
+    /// [`live_editor`] with uploads to look at.
+    fn live_chat(
+        cx: &mut TestAppContext,
+    ) -> (
+        &mut VisualTestContext,
+        Entity<DirectAgentView>,
+        Rc<Mic>,
+        FakeDirectAgent,
+        FakeHelm,
+        FakeTransfers,
+    ) {
+        open_chat(cx, None, vec![])
+    }
+
+    fn open_chat<'a>(
+        cx: &'a mut TestAppContext,
+        shortcut: Option<&str>,
+        pending_permissions: Vec<PermissionRequest>,
+    ) -> (
+        &'a mut VisualTestContext,
+        Entity<DirectAgentView>,
+        Rc<Mic>,
+        FakeDirectAgent,
+        FakeHelm,
+        FakeTransfers,
+    ) {
         use farhelm_proto::direct_agent::{
             DirectAgentOutput, DirectAgentPhase, DirectAgentSnapshot,
         };
@@ -2931,9 +2988,11 @@ mod voice {
         let mic = Rc::new(Mic::default());
         let stream = Rc::new(RefCell::new(None));
         let opened = stream.clone();
+        let (transfers, served) = FakeTransfers::new();
         cx.update(|cx| {
             voice::install(mic.clone(), cx);
             connection.update(cx, |connection, _| {
+                connection.serve_transfers(served);
                 connection.serve_direct_agents(move |attach| {
                     let (agent, handle, events) = FakeDirectAgent::open(&attach);
                     *opened.borrow_mut() = Some(agent);
@@ -2982,7 +3041,7 @@ mod voice {
         });
         settle(cx);
         assert!(cx.update(|window, cx| view.read(cx).voice_focused(window, cx)));
-        (cx, view, mic, agent, helm)
+        (cx, view, mic, agent, helm, transfers)
     }
 
     /// The slash menu leaves focus in the editor. Escape must discard
@@ -3817,7 +3876,7 @@ mod voice {
                     fleet
                         .cx
                         .update(|_, cx| crate::ticker::set_active_override(Some(false), cx));
-                    expire_wait(&mut fleet, Duration::from_secs(600), "microphone access");
+                    expire_wait(&mut fleet, Duration::from_secs(600), "discarded");
                 } else {
                     mic.starts.borrow()[0]
                         .events
@@ -3854,15 +3913,15 @@ mod voice {
     }
 
     /// Losing an input while switching leaves recoverable audio. A
-    /// stale key from that hold must not discard a hands-free retry.
+    /// stale key from that hold must not discard it once it's recording again.
     #[gpui::test]
     fn voice_retry_survives_the_original_modifier(cx: &mut TestAppContext) {
-        let (fleet, mic, mut transfers) = live(cx);
+        let (mut fleet, mic, mut transfers) = live(cx);
         fleet.cx.simulate_event(option(61, true));
         check_hint(fleet.cx, "Opening microphone…", true);
         fleet
             .cx
-            .update(|_, cx| controller::switch(Some("gone".into()), cx));
+            .update(|_, cx| choose_input(Some("gone".into()), cx));
         assert!(mic.starts.borrow()[0].stopped.get());
         mic.starts.borrow()[0]
             .events
@@ -3872,11 +3931,10 @@ mod voice {
             })
             .unwrap();
         settle(fleet.cx);
-        let status = fleet.cx.update(|_, cx| controller::status(cx).unwrap());
-        assert!(!status.cancel_hint() && matches!(status.phase, controller::Phase::Error(_)));
+        assert_kept(&mut fleet, "Microphone disconnected.");
         fleet
             .cx
-            .update(|_, cx| controller::switch(Some("usb".into()), cx));
+            .update(|_, cx| choose_input(Some("usb".into()), cx));
         check_hint(fleet.cx, "Opening microphone…", false);
         assert_eq!(mic.starts.borrow()[1].remaining, MAX_SAMPLES - 1);
         keys(fleet.cx, "alt-backspace");
@@ -3975,7 +4033,7 @@ mod voice {
         assert!(
             matches!(status.phase,controller::Phase::Error(reason) if reason.contains("disconnected"))
         );
-        fleet.cx.update(|_, cx| controller::switch(None, cx));
+        fleet.cx.update(|_, cx| choose_input(None, cx));
         assert!(fleet.cx.update(|_, cx| controller::status(cx).is_none()));
         assert!(mic.starts.borrow().is_empty());
         assert!(transfers.take().is_empty());
@@ -4190,7 +4248,7 @@ mod voice {
     /// An unplug between selecting an input and reopening it must neither
     /// upload half a prompt nor throw away the completed segment. A later
     /// failed open can report asynchronously and must keep the same audio.
-    /// The idle timer stays blocked between streams until the WAV handoff.
+    /// The idle timer is blocked only while a microphone is in use.
     #[gpui::test]
     fn voice_failed_switch_waits_for_a_device_before_resuming(cx: &mut TestAppContext) {
         let (mut fleet, mic, mut transfers) = live(cx);
@@ -4203,7 +4261,7 @@ mod voice {
         );
         fleet
             .cx
-            .update(|_, cx| controller::switch(Some("gone".into()), cx));
+            .update(|_, cx| choose_input(Some("gone".into()), cx));
         assert!(mic.starts.borrow()[0].stopped.get());
         mic.starts.borrow()[0]
             .events
@@ -4213,29 +4271,21 @@ mod voice {
             })
             .unwrap();
         settle(fleet.cx);
-        assert!(fleet.cx.update(|_, cx| matches!(
-            controller::status(cx).unwrap().phase,
-            controller::Phase::Error(_)
-        )));
-        fleet.cx.simulate_event(option(61, true));
-        fleet.cx.simulate_event(option(61, false));
         assert_eq!(mic.starts.borrow().len(), 1);
-        assert_eq!(fleet.helm.recording_host(), Some(2));
+        assert_kept(&mut fleet, "Microphone disconnected.");
         assert!(transfers.take().is_empty());
         fleet
             .cx
-            .update(|_, cx| controller::switch(Some("usb".into()), cx));
+            .update(|_, cx| choose_input(Some("usb".into()), cx));
         assert_eq!(mic.starts.borrow()[1].remaining, MAX_SAMPLES - 1);
         mic.starts.borrow()[1]
             .events
             .try_send(VoiceEvent::Failed("Disconnected.".into()))
             .unwrap();
         settle(fleet.cx);
-        assert!(fleet.cx.update(|_, cx| matches!(
-            controller::status(cx).unwrap().phase,
-            controller::Phase::Error(_)
-        )));
-        fleet.cx.update(|_, cx| controller::switch(None, cx));
+        assert_kept(&mut fleet, "Disconnected.");
+        fleet.cx.update(|_, cx| choose_input(None, cx));
+        assert_eq!(fleet.helm.recording_host(), Some(2));
         let starts = mic.starts.borrow();
         assert_eq!(starts[2].remaining, MAX_SAMPLES - 1);
         starts[2].events.try_send(VoiceEvent::Ready).unwrap();
@@ -4271,46 +4321,393 @@ mod voice {
         assert_eq!(fleet.helm.recording_host(), None);
     }
 
-    /// A failed switch can hold real audio even with the microphone off.
-    /// Offer Cancel but hide Send so a partial prompt can't be sent. Cancel, Escape,
-    /// blur and leaving the session must each remove the retry, so choosing
-    /// a device later cannot open it or send stale samples.
-    #[gpui::test]
-    fn voice_paused_audio_is_discarded_on_escape_blur_or_switch(cx: &mut TestAppContext) {
-        let (fleet, mic, mut transfers) = live(cx);
-        for index in 0..4 {
-            assert!(terminal_focused(fleet.cx));
-            assert!(fleet.cx.update(controller::press));
-            fleet.cx.update(controller::release);
-            fleet
-                .cx
-                .update(|_, cx| controller::switch(Some("gone".into()), cx));
-            mic.starts.borrow()[index]
-                .events
-                .try_send(VoiceEvent::Finished {
-                    samples: vec![1],
-                    capped: false,
-                })
+    /// Record two samples and lose the microphone. This is the finding this
+    /// behavior exists for: they used to be gone.
+    fn lose_the_microphone(fleet: &mut Fleet<'_>, mic: &Mic, index: usize) {
+        listen(fleet, mic, index);
+        {
+            let starts = mic.starts.borrow();
+            let events = &starts[index].events;
+            events.try_send(VoiceEvent::Samples(vec![1])).unwrap();
+            events.try_send(VoiceEvent::Samples(vec![2])).unwrap();
+            events
+                .try_send(VoiceEvent::Failed("Unplugged.".into()))
                 .unwrap();
-            settle(fleet.cx);
-            assert!(fleet.cx.update(|_, cx| matches!(
-                controller::status(cx).unwrap().phase,
-                controller::Phase::Error(_)
-            )));
-            assert!(fleet.cx.update(|_, cx| controller::active(cx)));
-            assert!(test_support::label(fleet.cx, "voice-send").is_none());
-            match index {
-                0 => keys(fleet.cx, "escape"),
-                1 => fleet.cx.update(|_, cx| controller::blur(cx)),
-                2 => click(fleet.cx, "voice-cancel"),
-                _ => click(fleet.cx, "session-row-b"),
+        }
+        settle(fleet.cx);
+        assert_kept(fleet, "Unplugged.");
+    }
+
+    /// Save recordings in a folder of the test's own.
+    fn save_recordings(cx: &mut VisualTestContext) -> tempfile::TempDir {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("voice-recordings");
+        cx.update(|_, cx| recordings::open(path, cx));
+        settle(cx);
+        folder
+    }
+
+    /// How many files are left in the folder, two per recording.
+    fn saved_files(folder: &tempfile::TempDir) -> usize {
+        std::fs::read_dir(folder.path().join("voice-recordings"))
+            .map(Iterator::count)
+            .unwrap_or_default()
+    }
+
+    /// A lost microphone must not cost the user what they said. They get it
+    /// back with the reason and can send it, and until then Farhelm sends
+    /// nothing by itself. Escape and blur are about dictation, which is over.
+    /// The program gets its Escape back and the recording stays.
+    #[gpui::test]
+    fn voice_lost_microphone_keeps_the_audio_to_send(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        fleet
+            .cx
+            .update(|_, cx| focus::set_click_focuses_controls(false, cx));
+        let folder = save_recordings(fleet.cx);
+        lose_the_microphone(&mut fleet, &mic, 0);
+        assert!(terminal_focused(fleet.cx));
+        assert_eq!(
+            test_support::label(fleet.cx, "voice-kept-status").as_deref(),
+            Some("Unplugged. Voice recording · 0:00 · Saved on this computer")
+        );
+        assert!(frame(fleet.cx).iter().any(|node| node.element_id.as_deref()
+            == Some("voice-kept-status")
+            && node.role == Some(gpui::Role::Status)));
+        fleet.cx.update(|_, cx| controller::blur(cx));
+        keys(fleet.cx, "escape");
+        settle(fleet.cx);
+        assert!(matches!(
+            fleet.input(0).as_slice(),
+            [(GridInput::Key { key, .. }, true)] if key == "Escape"
+        ));
+        assert_kept(&mut fleet, "Unplugged.");
+        assert_eq!(saved_files(&folder), 2);
+        assert!(transfers.take().is_empty());
+        // Two buttons that do more than their labels say: one opens a
+        // microphone, the other can't be undone.
+        assert_eq!(
+            hover_help(fleet.cx, "voice-kept-input").as_deref(),
+            Some("Choose a microphone and continue recording")
+        );
+        assert_eq!(
+            hover_help(fleet.cx, "voice-discard").as_deref(),
+            Some("Delete this recording permanently")
+        );
+
+        click(fleet.cx, "voice-kept-send");
+        settle(fleet.cx);
+        let [
+            FakeTransfer::Upload {
+                source: UploadSource::Bytes(bytes),
+                answer,
+                ..
+            },
+        ]: [FakeTransfer; 1] = transfers.take().try_into().unwrap()
+        else {
+            panic!("expected a recording upload");
+        };
+        assert_eq!(bytes, voice::wav(&[1, 2]));
+        assert_eq!(kept(&mut fleet), None);
+        assert!(test_support::label(fleet.cx, "voice-kept-status").is_none());
+        assert_eq!(saved_files(&folder), 0);
+        assert_delivery(&mut fleet, answer, true, "a kept recording");
+    }
+
+    /// Continue records on into the same prompt and the same ten minutes. The
+    /// pill is back meanwhile, hands-free, and the host stays awake again.
+    #[gpui::test]
+    fn voice_continue_adds_to_a_kept_recording(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        lose_the_microphone(&mut fleet, &mic, 0);
+        click(fleet.cx, "voice-continue");
+        settle(fleet.cx);
+        assert_eq!(mic.starts.borrow()[1].remaining, MAX_SAMPLES - 2);
+        assert_eq!(fleet.helm.recording_host(), Some(2));
+        assert_eq!(kept(&mut fleet), None);
+        assert!(test_support::label(fleet.cx, "voice-kept-status").is_none());
+        ready(&mut fleet, &mic, 1);
+        click(fleet.cx, "voice-send");
+        mic.starts.borrow()[1]
+            .events
+            .try_send(VoiceEvent::Finished {
+                samples: vec![3],
+                capped: false,
+            })
+            .unwrap();
+        settle(fleet.cx);
+        let sent = transfers.take();
+        assert!(
+            matches!(sent.as_slice(), [FakeTransfer::Upload { source: UploadSource::Bytes(bytes), .. }]
+                if *bytes == voice::wav(&[1, 2, 3])),
+            "{sent:?}"
+        );
+    }
+
+    /// Escape, Cancel and Discard are the ways to throw speech away, and they
+    /// have to mean it: nothing left to send, in memory or on disk. While a
+    /// kept recording is being added to, they throw away all of it.
+    #[gpui::test]
+    fn voice_discarding_deletes_the_recording_from_disk(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        fleet
+            .cx
+            .update(|_, cx| focus::set_click_focuses_controls(false, cx));
+        let folder = save_recordings(fleet.cx);
+        let mut index = 0;
+        for how in [
+            "Discard",
+            "Escape while recording",
+            "Cancel while recording",
+            "another key during a hold",
+            "Escape while continuing",
+            "Cancel while continuing",
+        ] {
+            match how {
+                "Discard" => lose_the_microphone(&mut fleet, &mic, index),
+                "Escape while recording" | "Cancel while recording" => {
+                    listen(&mut fleet, &mic, index)
+                }
+                "another key during a hold" => {
+                    fleet.cx.simulate_event(option(61, true));
+                    ready(&mut fleet, &mic, index);
+                }
+                _ => {
+                    lose_the_microphone(&mut fleet, &mic, index);
+                    index += 1;
+                    click(fleet.cx, "voice-continue");
+                    ready(&mut fleet, &mic, index);
+                }
+            }
+            if how != "Discard" {
+                mic.starts.borrow()[index]
+                    .events
+                    .try_send(VoiceEvent::Samples(vec![3]))
+                    .unwrap();
+                settle(fleet.cx);
+            }
+            assert_eq!(saved_files(&folder), 2, "{how}");
+            match how {
+                "Discard" => click(fleet.cx, "voice-discard"),
+                "another key during a hold" => {
+                    keys(fleet.cx, "alt-backspace");
+                    fleet.cx.simulate_event(option(61, false));
+                }
+                how if how.starts_with("Escape") => keys(fleet.cx, "escape"),
+                _ => click(fleet.cx, "voice-cancel"),
             }
             settle(fleet.cx);
+            assert_eq!(saved_files(&folder), 0, "{how}");
+            assert_eq!(kept(&mut fleet), None, "{how}");
             assert!(fleet.cx.update(|_, cx| controller::status(cx).is_none()));
-            fleet.cx.update(|_, cx| controller::switch(None, cx));
-            assert_eq!(mic.starts.borrow().len(), index + 1);
-            assert!(transfers.take().is_empty());
+            index += 1;
+            // Leave the half second in which Escape belongs to nobody.
+            test_support::advance(fleet.cx, Duration::from_millis(600));
         }
+        assert!(transfers.take().is_empty());
+    }
+
+    /// Saving a microphone choice takes a round trip to the helm. A user who
+    /// dealt with the recording meanwhile didn't choose for the next one, so
+    /// the reply must not open a microphone for it.
+    #[gpui::test]
+    fn voice_a_choice_continues_only_the_recording_it_was_made_for(cx: &mut TestAppContext) {
+        let (mut fleet, mic, _transfers) = live(cx);
+        fleet
+            .cx
+            .update(|_, cx| focus::set_click_focuses_controls(false, cx));
+        lose_the_microphone(&mut fleet, &mic, 0);
+        lose_the_microphone(&mut fleet, &mic, 1);
+        let first = fleet.cx.update(|_, cx| controller::choosing_for(cx));
+        assert_eq!(first, kept(&mut fleet).map(|kept| kept.id));
+        click(fleet.cx, "voice-discard");
+        settle(fleet.cx);
+        let second = kept(&mut fleet).unwrap();
+        fleet.cx.update(|_, cx| controller::switch(None, first, cx));
+        assert_eq!(mic.starts.borrow().len(), 2);
+        assert_eq!(kept(&mut fleet), Some(second));
+    }
+
+    /// The next recording's bar draws the same buttons in the same place. If
+    /// it takes over while Discard is held down (the older recording was
+    /// delivered, or its upload just failed), the release must not throw away
+    /// a recording the user never pressed on (R-G9KB0).
+    #[gpui::test]
+    fn voice_a_press_on_one_recordings_bar_spares_the_next(cx: &mut TestAppContext) {
+        let (mut fleet, mic, _transfers) = live(cx);
+        fleet
+            .cx
+            .update(|_, cx| focus::set_click_focuses_controls(false, cx));
+        lose_the_microphone(&mut fleet, &mic, 0);
+        lose_the_microphone(&mut fleet, &mic, 1);
+        let first = kept(&mut fleet).unwrap().id;
+        let at = test_support::center(fleet.cx, "voice-discard");
+        let (left, none) = (gpui::MouseButton::Left, gpui::Modifiers::none());
+        fleet.cx.simulate_mouse_down(at, left, none);
+        fleet.cx.update(|_, cx| recordings::take(first, cx));
+        settle(fleet.cx);
+        let second = kept(&mut fleet).unwrap();
+        assert_eq!(
+            test_support::center(fleet.cx, "voice-discard"),
+            at,
+            "the premise: the pointer is on the next recording's Discard"
+        );
+        fleet.cx.simulate_mouse_up(at, left, none);
+        settle(fleet.cx);
+        assert_eq!(kept(&mut fleet), Some(second));
+        // A whole press on it still works.
+        fleet.cx.simulate_click(at, none);
+        settle(fleet.cx);
+        assert_eq!(kept(&mut fleet), None);
+    }
+
+    /// Dictating again while a recording waits starts a second one. Neither
+    /// may end up in the other, and the older one is dealt with first.
+    #[gpui::test]
+    fn voice_new_dictation_leaves_a_kept_recording_alone(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        fleet
+            .cx
+            .update(|_, cx| focus::set_click_focuses_controls(false, cx));
+        lose_the_microphone(&mut fleet, &mic, 0);
+        let first = kept(&mut fleet).unwrap().id;
+        test_support::advance(fleet.cx, Duration::from_secs(1));
+        lose_the_microphone(&mut fleet, &mic, 1);
+        assert_eq!(mic.starts.borrow()[1].remaining, MAX_SAMPLES);
+        let words = test_support::label(fleet.cx, "voice-kept-status").unwrap();
+        assert!(words.contains("1 of 2 recordings"), "{words}");
+        assert_eq!(kept(&mut fleet).unwrap().id, first);
+        click(fleet.cx, "voice-discard");
+        settle(fleet.cx);
+        let second = kept(&mut fleet).unwrap();
+        assert_eq!(second.count, 1);
+        assert_ne!(second.id, first);
+        assert!(transfers.take().is_empty());
+    }
+
+    /// Without a live agent there is nobody to send to and no point in
+    /// recording more. Say what to do instead, and keep Discard working. The
+    /// recording itself outlasts the outage.
+    #[gpui::test]
+    fn voice_kept_buttons_wait_for_the_connection(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        lose_the_microphone(&mut fleet, &mic, 0);
+        fleet.opened.borrow_mut()[0]
+            .0
+            .detach(Some(DetachCode::Other), "connection lost");
+        settle(fleet.cx);
+        assert!(fleet.reconnecting());
+        for id in ["voice-kept-send", "voice-continue", "voice-kept-input"] {
+            click(fleet.cx, id);
+        }
+        settle(fleet.cx);
+        assert!(transfers.take().is_empty());
+        assert_eq!(mic.starts.borrow().len(), 1);
+        assert!(
+            !fleet
+                .cx
+                .update(|window, cx| crate::layers::focus_layer_open(window, cx))
+        );
+        assert_kept(&mut fleet, "Unplugged.");
+        click(fleet.cx, "voice-discard");
+        settle(fleet.cx);
+        assert_eq!(kept(&mut fleet), None);
+    }
+
+    /// A quit or crash ends the app without a word to the recording, so what a
+    /// start finds is a description that still says "recording". Offer it, send
+    /// nothing, and don't mistake a choice of microphone for wanting to go on.
+    #[gpui::test]
+    fn voice_start_offers_what_a_crash_cut_off(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        fleet
+            .cx
+            .update(|_, cx| focus::set_click_focuses_controls(false, cx));
+        let folder = save_recordings(fleet.cx);
+        listen(&mut fleet, &mic, 0);
+        mic.starts.borrow()[0]
+            .events
+            .try_send(VoiceEvent::Samples(vec![5, 6]))
+            .unwrap();
+        settle(fleet.cx);
+        // A second holder reads what the first one wrote, as the next launch would.
+        fleet.cx.update(|_, cx| {
+            recordings::install(cx);
+            recordings::open(folder.path().join("voice-recordings"), cx);
+            controller::cancel(cx);
+        });
+        settle(fleet.cx);
+        assert_kept(&mut fleet, "Farhelm closed while you were recording.");
+        // No microphone problem stopped it, so a choice only sets the input.
+        assert_eq!(
+            hover_help(fleet.cx, "voice-kept-input").as_deref(),
+            Some("Choose microphone")
+        );
+        fleet.cx.update(|_, cx| choose_input(None, cx));
+        settle(fleet.cx);
+        assert_eq!(mic.starts.borrow().len(), 1);
+        assert!(transfers.take().is_empty());
+        click(fleet.cx, "voice-kept-send");
+        settle(fleet.cx);
+        let sent = transfers.take();
+        assert!(
+            matches!(sent.as_slice(), [FakeTransfer::Upload { source: UploadSource::Bytes(bytes), .. }]
+                if *bytes == voice::wav(&[5, 6])),
+            "{sent:?}"
+        );
+        assert_eq!(saved_files(&folder), 0);
+    }
+
+    /// The files are read in the background, usually after the window has drawn
+    /// its first frame. The bar has to appear by itself then.
+    #[gpui::test]
+    fn voice_a_late_read_puts_the_bar_on_screen(cx: &mut TestAppContext) {
+        use farhelm_common::files::{RealFs, overwrite_private_file_sync};
+
+        let folder = tempfile::tempdir().unwrap();
+        let name = "00000000-0000-0000-0000-000000000001";
+        let description =
+            r#"{"version":1,"session":"a","title":"","preamble":"","started_at":1,"stopped":null}"#;
+        for (kind, bytes) in [("json", description.as_bytes()), ("pcm", &[5, 0])] {
+            let path = folder.path().join(format!("{name}.{kind}"));
+            overwrite_private_file_sync(&path, bytes, &RealFs).unwrap();
+        }
+        let (mut fleet, _mic, _transfers) = live(cx);
+        assert!(test_support::label(fleet.cx, "voice-kept-status").is_none());
+        fleet
+            .cx
+            .update(|_, cx| recordings::open(folder.path().to_owned(), cx));
+        settle(fleet.cx);
+        assert_kept(&mut fleet, "Farhelm closed while you were recording.");
+    }
+
+    /// In the chat view a kept recording goes through the same Send as anywhere
+    /// else. It becomes an attachment of the prompt with the audio intact.
+    #[gpui::test]
+    fn voice_kept_recording_sends_from_the_chat_view(cx: &mut TestAppContext) {
+        let (cx, _view, mic, _agent, _helm, mut transfers) = live_chat(cx);
+        assert!(cx.update(controller::press));
+        cx.update(controller::release);
+        for event in [
+            VoiceEvent::Ready,
+            VoiceEvent::Samples(vec![1, 2]),
+            VoiceEvent::Failed("Unplugged.".into()),
+        ] {
+            mic.starts.borrow()[0].events.try_send(event).unwrap();
+        }
+        settle(cx);
+        let words = test_support::label(cx, "voice-kept-status").unwrap();
+        assert!(words.starts_with("Unplugged."), "{words}");
+        assert!(transfers.take().is_empty());
+        click(cx, "voice-kept-send");
+        settle(cx);
+        let sent = transfers.take();
+        assert!(
+            matches!(sent.as_slice(), [FakeTransfer::Upload { source: UploadSource::Bytes(bytes), .. }]
+                if *bytes == voice::wav(&[1, 2])),
+            "{sent:?}"
+        );
+        assert!(test_support::label(cx, "voice-kept-status").is_none());
     }
 
     /// Tap to record and wait until the pill says Listening. `index` is the new stream's.
@@ -4552,9 +4949,9 @@ mod voice {
         }
     }
 
-    /// The microphone can fail after Send with earlier audio still worth keeping. The recording goes
-    /// back to waiting for another input, and the user may type before finishing it. Only what happens
-    /// after the second Send counts, or that prompt could never submit itself.
+    /// The microphone can fail after Send with earlier audio still worth keeping. The recording waits
+    /// for the user, who may type before finishing it. Only what happens after the second Send counts,
+    /// or that prompt could never submit itself.
     #[gpui::test]
     fn voice_retry_after_a_failed_send_watches_from_the_new_send(cx: &mut TestAppContext) {
         let (mut fleet, mic, mut transfers) = live(cx);
@@ -4567,13 +4964,11 @@ mod voice {
             .try_send(VoiceEvent::Failed("Disconnected.".into()))
             .unwrap();
         settle(fleet.cx);
-        assert!(fleet.cx.update(|_, cx| matches!(
-            controller::status(cx).unwrap().phase,
-            controller::Phase::Error(_)
-        )));
+        assert_kept(&mut fleet, "Disconnected.");
+        assert!(transfers.take().is_empty());
         keys(fleet.cx, "x");
         assert_eq!(fleet.input(0), [letter("x", 88)]);
-        fleet.cx.update(|_, cx| controller::switch(None, cx));
+        fleet.cx.update(|_, cx| choose_input(None, cx));
         ready(&mut fleet, &mic, 2);
         fleet.cx.update(|window, cx| controller::send(window, cx));
         assert_draining(&mut fleet, &mic, 2, &mut transfers);

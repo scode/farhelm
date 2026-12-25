@@ -1965,6 +1965,7 @@ version = "0.0.0-unreleased"
 dependencies = [
  "anyhow",
  "async-channel",
+ "farhelm-common",
  "farhelm-grid-model",
  "farhelm-helm-client",
  "farhelm-input-mapping",
@@ -1981,6 +1982,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "tempfile",
  "tracing",
  "unicode-segmentation",
  "url",

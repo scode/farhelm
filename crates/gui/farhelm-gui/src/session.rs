@@ -517,9 +517,7 @@ fn follow_store<V: 'static>(
 fn retire(session: &Entity<UiSession>, cx: &mut App) {
     session.update(cx, |session, cx| {
         session.retired.set(true);
-        session
-            .voice
-            .update(cx, |voice, _| *voice = Default::default());
+        session.voice.update(cx, |voice, cx| voice.retire(cx));
         session.pending.clear();
         session
             .operations

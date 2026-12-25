@@ -118,8 +118,7 @@ enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::what_counts_as_the_
 
 ### R-B6QNX: The after-close Escape guard
 
-When Escape cancels active dictation (including a pending microphone retry), arm the same guard as when it closes the
-last layer.
+When Escape cancels active dictation (opening or listening), arm the same guard as when it closes the last layer.
 
 Beyond R-REG31 (the half-second Escape guard): the keystroke interceptor swallows the second tap, and the 500 ms window
 (`CLOSING_REPEAT`) includes its endpoint. A fresh Escape can still dismiss the next layer if one stayed open or opened

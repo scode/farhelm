@@ -39,7 +39,7 @@ impl VoiceRecorder for Native {
 
 #[cfg(any(target_os = "macos", test))]
 mod capture {
-    use farhelm_gui::voice::MAX_SAMPLES;
+    use farhelm_gui::voice::{MAX_SAMPLES, VoiceEvent};
     use std::sync::{
         Arc,
         atomic::{AtomicBool, Ordering::Relaxed},
@@ -47,7 +47,8 @@ mod capture {
 
     use super::*;
 
-    /// Stop keeps the samples. Dropping the handle or quitting discards them,
+    /// Stop delivers the last samples. Dropping the handle or quitting drops
+    /// whatever hasn't been delivered (at most about a tenth of a second),
     /// including when authorization comes back after the user gave up.
     #[derive(Default)]
     pub(super) struct Control {
@@ -88,10 +89,19 @@ mod capture {
         }
     }
 
-    /// Only the audio callback appends. Preallocate the entire remaining
-    /// allowance so this never reallocates, even on the last partial buffer.
+    /// How often the GUI gets what was heard. It saves each delivery, so this
+    /// is also the most that a quit or a crash can cost here. An unplugged
+    /// microphone costs nothing: the rest is delivered before the error.
+    #[cfg(target_os = "macos")]
+    pub(super) const HANDOVER: std::time::Duration = std::time::Duration::from_millis(100);
+
+    /// Only the audio callback appends, and only the worker that runs it takes
+    /// the audio out again. Preallocate the entire remaining allowance so the
+    /// callback never reallocates, even if the worker falls behind.
     pub(super) struct Audio {
         pub samples: Vec<i16>,
+        /// Samples already delivered. They still count against the limit.
+        delivered: usize,
         limit: usize,
         level: Level,
     }
@@ -101,25 +111,66 @@ mod capture {
             let limit = remaining.min(MAX_SAMPLES);
             Self {
                 samples: Vec::with_capacity(limit),
+                delivered: 0,
                 limit,
                 level,
             }
         }
 
+        /// Everything heard so far, delivered or not.
+        pub fn heard(&self) -> usize {
+            self.delivered + self.samples.len()
+        }
+
         pub fn full(&self) -> bool {
-            self.samples.len() == self.limit
+            self.heard() == self.limit
+        }
+
+        /// The audio since the last delivery. This allocates, so it's for the
+        /// worker's loop. The callback's own buffer keeps its capacity.
+        pub fn take(&mut self) -> Vec<i16> {
+            let samples = self.samples.to_vec();
+            self.delivered += samples.len();
+            self.samples.clear();
+            samples
         }
 
         /// Empty callbacks aren't evidence of readiness. Silence (a buffer
         /// containing zero-valued samples) counts just like speech.
         pub fn append(&mut self, pcm: &[i16]) {
-            let take = pcm.len().min(self.limit - self.samples.len());
+            let take = pcm.len().min(self.limit - self.heard());
             if take > 0 {
                 let accepted = &pcm[..take];
                 self.samples.extend_from_slice(accepted);
                 self.level.publish(accepted);
             }
         }
+    }
+
+    /// End a capture that wasn't cancelled. The audio the last delivery missed
+    /// goes first, even on an error: a microphone that fails has still heard
+    /// everything until then, and the GUI keeps what it was given.
+    pub(super) fn finish(
+        result: Result<(), String>,
+        audio: Option<Audio>,
+        control: &Control,
+        mut deliver: impl FnMut(VoiceEvent),
+    ) {
+        if control.discard.load(Relaxed) {
+            return;
+        }
+        let capped = audio.as_ref().is_some_and(Audio::full);
+        let samples = audio.map(|mut audio| audio.take()).unwrap_or_default();
+        let last = match result {
+            Ok(()) => VoiceEvent::Finished { samples, capped },
+            Err(message) => {
+                if !samples.is_empty() {
+                    deliver(VoiceEvent::Samples(samples));
+                }
+                VoiceEvent::Failed(message)
+            }
+        };
+        deliver(last);
     }
 
     #[cfg(test)]
@@ -158,6 +209,83 @@ mod capture {
             assert!(audio.full());
             assert_eq!(audio.samples, [0, 1, -2]);
         }
+
+        /// Delivering audio early must not give the user more than ten
+        /// minutes, repeat a sample, or let the callback's buffer shrink.
+        #[farhelm_testtrace::test]
+        fn deliveries_count_against_the_cap() {
+            let mut audio = Audio::new(3, Level::default());
+            let capacity = audio.samples.capacity();
+            audio.append(&[1, 2]);
+            assert_eq!(audio.take(), [1, 2]);
+            assert!(audio.take().is_empty());
+            assert_eq!(audio.heard(), 2);
+            assert!(!audio.full());
+            audio.append(&[3, 4]);
+            assert!(audio.full());
+            assert_eq!(audio.take(), [3]);
+            assert!(audio.full());
+            assert_eq!(audio.samples.capacity(), capacity);
+        }
+
+        /// What the GUI receives from the end of a capture.
+        fn finished(
+            result: Result<(), String>,
+            audio: Audio,
+            control: &Control,
+        ) -> Vec<VoiceEvent> {
+            let mut events = Vec::new();
+            finish(result, Some(audio), control, |event| events.push(event));
+            events
+        }
+
+        /// An unplugged microphone used to take the whole recording with it.
+        /// What it heard since the last delivery has to arrive before the
+        /// error, because nothing after the error is read.
+        #[farhelm_testtrace::test]
+        fn a_failure_delivers_the_last_audio_first() {
+            let mut audio = Audio::new(MAX_SAMPLES, Level::default());
+            audio.append(&[1, 2]);
+            audio.take();
+            audio.append(&[3]);
+            let events = finished(Err("Unplugged.".into()), audio, &Control::default());
+            assert!(matches!(
+                events.as_slice(),
+                [VoiceEvent::Samples(samples), VoiceEvent::Failed(message)]
+                    if samples == &[3] && message == "Unplugged."
+            ));
+        }
+
+        /// The last delivery carries only what is new, and says when the
+        /// ten minutes ran out even if every sample had already gone.
+        #[farhelm_testtrace::test]
+        fn a_stop_delivers_only_the_rest() {
+            for (last_handover, rest) in [(1, vec![2]), (2, vec![])] {
+                let mut audio = Audio::new(2, Level::default());
+                for sample in [1, 2] {
+                    audio.append(&[sample]);
+                    if sample == last_handover {
+                        audio.take();
+                    }
+                }
+                let events = finished(Ok(()), audio, &Control::default());
+                assert!(matches!(
+                    events.as_slice(),
+                    [VoiceEvent::Finished { samples, capped: true }] if *samples == rest
+                ));
+            }
+        }
+
+        /// Cancel and Quit both end here. Neither may deliver anything
+        /// more, or a cancelled prompt could come back.
+        #[farhelm_testtrace::test]
+        fn a_discarded_capture_delivers_nothing() {
+            let mut audio = Audio::new(2, Level::default());
+            audio.append(&[1]);
+            let control = Control::default();
+            control.discard.store(true, Relaxed);
+            assert!(finished(Ok(()), audio, &control).is_empty());
+        }
     }
 }
 
@@ -180,7 +308,7 @@ mod mac {
     use objc2_foundation::{NSBundle, NSString};
 
     use super::{
-        capture::{Audio, Control, Handle},
+        capture::{Audio, Control, HANDOVER, Handle, finish},
         *,
     };
 
@@ -202,25 +330,12 @@ mod mac {
                 .name("voice".into())
                 .spawn(move || {
                     objc2::rc::autoreleasepool(|_| {
-                        let event = record(uid, remaining, level, &active, &events).unwrap_or_else(
-                            |message| {
-                                // A failed queue cannot contribute a partial prompt. Say
-                                // which audio was lost. Earlier segments may still be available.
-                                if INPUT
-                                    .take()
-                                    .is_some_and(|input| !input.audio.samples.is_empty())
-                                {
-                                    VoiceEvent::Failed(format!(
-                                        "{message} Audio from the interrupted part of the recording was discarded."
-                                    ))
-                                } else {
-                                    VoiceEvent::Failed(message)
-                                }
-                            },
-                        );
-                        if !active.discard.load(Relaxed) {
+                        let result = record(uid, remaining, level, &active, &events);
+                        // The queue is closed by now, so no callback can still append.
+                        let audio = INPUT.take().map(|input| input.audio);
+                        finish(result, audio, &active, |event| {
                             let _ = events.try_send(event);
-                        }
+                        });
                     });
                 })
                 .map_err(|error| {
@@ -667,7 +782,8 @@ mod mac {
         }
     }
 
-    /// Deliver a terminal event only after closing the queue. Stop during
+    /// Record until stopped, full or failed, delivering audio on the way. The
+    /// caller delivers the rest, after this has closed the queue. Stop during
     /// permission or device setup can legitimately yield an empty segment.
     fn record(
         uid: Option<String>,
@@ -675,25 +791,21 @@ mod mac {
         level: Level,
         control: &Arc<Control>,
         events: &VoiceEvents,
-    ) -> Result<VoiceEvent, String> {
-        let empty = || VoiceEvent::Finished {
-            samples: Vec::new(),
-            capped: false,
-        };
+    ) -> Result<(), String> {
         if stopping(control) {
-            return Ok(empty());
+            return Ok(());
         }
         authorize(control)?;
         if stopping(control) {
-            return Ok(empty());
+            return Ok(());
         }
         let (id, uid) = resolve(uid)?;
         if stopping(control) {
-            return Ok(empty());
+            return Ok(());
         }
         let mut queue = Queue::open(&uid, events)?;
         if stopping(control) {
-            return Ok(empty());
+            return Ok(());
         }
         INPUT.set(Some(Input {
             audio: Audio::new(remaining, level),
@@ -701,7 +813,7 @@ mod mac {
             status: 0,
         }));
         if stopping(control) {
-            return Ok(empty());
+            return Ok(());
         }
         // SAFETY: The queue is initialized with three empty buffers. A null
         // timestamp requests the earliest possible start.
@@ -712,6 +824,7 @@ mod mac {
         let mut previous = 0;
         let mut progress = Instant::now();
         let mut checked = progress;
+        let mut delivered = progress;
         while !stopping(control) {
             // SAFETY: This worker is the sole owner of the current run loop.
             // Bound idle waits so even a stalled mic can be promptly cancelled.
@@ -721,19 +834,30 @@ mod mac {
             let (len, full, status) = INPUT
                 .with_borrow(|slot| {
                     slot.as_ref()
-                        .map(|s| (s.audio.samples.len(), s.audio.full(), s.status))
+                        .map(|s| (s.audio.heard(), s.audio.full(), s.status))
                 })
                 .ok_or(MISSING)?;
             check(status, "continue recording")?;
             if len > previous {
                 if previous == 0 && events.try_send(VoiceEvent::Ready).is_err() {
-                    return Ok(empty());
+                    return Ok(());
                 }
                 progress = Instant::now();
                 previous = len;
             }
             if full {
                 break;
+            }
+            // Here on the worker, between callbacks, copying and sending can't
+            // hold up the audio.
+            if delivered.elapsed() >= HANDOVER {
+                delivered = Instant::now();
+                let samples = INPUT
+                    .with_borrow_mut(|slot| slot.as_mut().map(|input| input.audio.take()))
+                    .unwrap_or_default();
+                if !samples.is_empty() {
+                    let _ = events.try_send(VoiceEvent::Samples(samples));
+                }
             }
             // Some devices stop delivering buffers entirely on unplug. The
             // HAL alive flag also catches devices still delivering silence.
@@ -763,11 +887,6 @@ mod mac {
                 .ok_or(MISSING)?,
             "continue recording",
         )?;
-        queue.close()?;
-        let input = INPUT.take().ok_or(MISSING)?;
-        Ok(VoiceEvent::Finished {
-            capped: input.audio.full(),
-            samples: input.audio.samples,
-        })
+        queue.close()
     }
 }

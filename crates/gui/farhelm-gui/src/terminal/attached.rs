@@ -586,6 +586,8 @@ pub struct AttachedTerminal {
     frame: Option<HostColor>,
     /// Redraws the terminal when its tunnels change, since it draws their failure notice.
     _tunnels: Subscription,
+    /// Redraws the bar of a recording kept at this session.
+    _kept: Option<Subscription>,
     /// Follows the pushed state ([`AttachedTerminal::follow_store`]): reads the session's tunnels when they are due, and
     /// keeps the frame's color, as the terminal is made and whenever the store changes.
     _tunnel_reads: session::ObservingCurrent,
@@ -649,6 +651,7 @@ impl AttachedTerminal {
         super::text_size::enroll(cx.weak_entity(), cx);
         let tunnels = tunnels.unwrap_or_else(|| Tunnels::for_session(&target.session, cx));
         let tunnel_watch = cx.observe(&tunnels, |_, _, cx| cx.notify());
+        let kept_watch = crate::voice::recordings::watch(cx);
         let transfers = session.read(cx).transfers().cloned();
         let files = cx.new(|_| FileLinks::new(target.session.clone(), transfers.clone()));
         let files_watch = cx.observe(&files, |_, _, cx| cx.notify());
@@ -744,6 +747,7 @@ impl AttachedTerminal {
             card_scroll: ScrollHandle::new(),
             frame: None,
             _tunnels: tunnel_watch,
+            _kept: kept_watch,
             _tunnel_reads: tunnel_reads,
             _size_steps: size_steps,
             measured: None,
@@ -1747,6 +1751,25 @@ impl AttachedTerminal {
         Ok(())
     }
 
+    /// Whether a kept recording can be sent here or continued. The error is the help on its disabled buttons, so it says
+    /// what to do: nothing but a Restart brings an ended agent back, while a lost connection returns by itself.
+    pub(crate) fn voice_accepts_kept(&self, cx: &App) -> Result<(), String> {
+        if self.voice_destination_status(cx).is_some() {
+            return Ok(());
+        }
+        let ended = self
+            .committed
+            .as_ref()
+            .and_then(|view| view.read(cx).state.as_ref())
+            .is_some_and(|state| state.exit.is_some());
+        Err(if ended {
+            crate::voice::overlay::RESTART_FIRST
+        } else {
+            crate::voice::overlay::RECONNECT_FIRST
+        }
+        .into())
+    }
+
     /// The set is about to draw another tab, or the pane another session while it keeps this set mounted. This terminal
     /// keeps its stream but loses its mouse listeners, so it could miss the drag or release of a press held across the
     /// switch, and a later release here would open the link. The frame still on screen can deliver one more press, which
@@ -2457,18 +2480,32 @@ impl Render for AttachedTerminal {
         // While dictating, stack both in the same absolute box. A failure
         // can wrap to several lines and must not cover the Send button.
         let voice = crate::voice::overlay::for_surface(cx.entity_id(), cx).filter(|_| !self.inert);
-        let attachment_strip = self.attachments.read(cx).strip(voice.is_some(), cx);
-        let bottom = match voice {
-            Some(status) => Some(
+        // The agent's own terminal also shows a recording kept at this session, unless a live one needs the place.
+        let kept = (voice.is_none() && self.target.tab.is_none() && !self.inert)
+            .then(|| crate::voice::recordings::kept(&self.target.session, cx))
+            .flatten();
+        let voice = match (voice, kept) {
+            (Some(status), _) => Some(
                 crate::voice::overlay::indicator(
                     status,
                     crate::voice::overlay::Placement::Terminal,
                     window,
                     cx,
                 )
-                .children(attachment_strip)
-                .into_any_element(),
+                // A kept bar has an ID to tell its recording apart, and both have to be the same type here.
+                .id("voice-pill"),
             ),
+            (None, Some(kept)) => Some(crate::voice::overlay::kept_bar(
+                kept,
+                self.voice_accepts_kept(cx),
+                &crate::voice::overlay::Placement::Terminal,
+                cx,
+            )),
+            (None, None) => None,
+        };
+        let attachment_strip = self.attachments.read(cx).strip(voice.is_some(), cx);
+        let bottom = match voice {
+            Some(voice) => Some(voice.children(attachment_strip).into_any_element()),
             None => attachment_strip,
         };
         // The refused click's explanation and the tunnel notice, stacked at the top of the grid's area so neither

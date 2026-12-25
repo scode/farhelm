@@ -102,7 +102,7 @@ parts = ["sessions-restart","agent-integration","agent-cli-core","harness-claude
 
 [[docs]]
 page = "website/src/content/docs/docs/how-it-works/security-model.md"
-parts = ["global","security","direct-agents","open-url-and-tunnels","environments-credentials","durability-and-upgrades"]
+parts = ["global","security","direct-agents","open-url-and-tunnels","environments-credentials","durability-and-upgrades","voice-dictation"]
 
 [[docs]]
 page = "website/src/content/docs/docs/how-it-works/the-pieces.md"
@@ -110,7 +110,7 @@ parts = ["global","hosts-supported-setup","helm-connection","direct-agents"]
 
 [[docs]]
 page = "website/src/content/docs/docs/how-it-works/what-survives-what.md"
-parts = ["global","durability-and-upgrades","host-operation-waits","direct-agents"]
+parts = ["global","durability-and-upgrades","host-operation-waits","direct-agents","voice-dictation"]
 
 [[docs]]
 page = "website/src/content/docs/docs/index.mdx"

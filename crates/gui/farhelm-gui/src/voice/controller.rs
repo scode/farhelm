@@ -3,6 +3,11 @@
 //! samples and starts another stream, while cancellation drops the receiver too.
 //! The idle timer follows the whole recording. Only the explanation for
 //! a lost recording can outlive it, while the host status catches up.
+//!
+//! The controller owns the microphone and never the audio. [`recordings`] gets
+//! every buffer as it arrives, so a failed microphone costs none of it. A
+//! recording kept there has no capture here: it holds no microphone, keeps no
+//! host awake and takes no keys (R-Y35VV).
 
 use std::time::{Duration, SystemTime};
 
@@ -14,7 +19,9 @@ use gpui::{
     AnyWindowHandle, App, Context, Entity, EntityId, Global, Subscription, Task, WeakEntity, Window,
 };
 
-use super::{Level, MAX_SAMPLES, Recording, SAMPLE_RATE, VoiceEvent, recorder, wav};
+use super::files::Stopped;
+use super::recordings::{self, RecordingId, Subject};
+use super::{Level, MAX_SAMPLES, Recording, VoiceEvent, recorder, wav};
 use crate::direct_agent::DirectAgentView;
 use crate::notices::{self, Notice};
 use crate::session_pane::SessionPane;
@@ -87,6 +94,7 @@ enum Surface {
 /// One session row supplies both the destination and the host to keep awake.
 struct Agent {
     key: String,
+    title: String,
     host: i64,
 }
 
@@ -108,6 +116,7 @@ impl Surface {
             .filter(|row| set.shows_main() && !row.info.launch.is_shell())
             .map(|row| Agent {
                 key,
+                title: row.info.title.clone(),
                 host: row.host,
             });
         if let Some(t) = set.shown() {
@@ -155,6 +164,15 @@ impl Surface {
         match self {
             Self::Terminal(t) => t.read(cx).voice_ready(window, cx),
             Self::Direct(d) => d.read(cx).voice_ready(window, cx),
+        }
+    }
+
+    /// Whether a kept recording can be sent to this surface or continued on it. Unlike a fresh press, this doesn't
+    /// depend on focus: the user pressed a button that names what it does.
+    fn accepts_kept(&self, cx: &App) -> Result<(), String> {
+        match self {
+            Self::Terminal(t) => t.read(cx).voice_accepts_kept(cx),
+            Self::Direct(d) => d.read(cx).voice_accepts_kept(cx),
         }
     }
 
@@ -210,12 +228,26 @@ pub(crate) struct Status {
 
 impl Status {
     /// Only a hold on the initiating modifier can consume the next key.
-    /// A failed switch keeps the recording around, but a retry resumes
-    /// hands-free even if the original modifier is still down.
+    /// Continuing a kept recording is hands-free even if the original
+    /// modifier is still down.
     pub(crate) fn cancel_hint(&self) -> bool {
         self.lone_modifier
             && !self.toggle
             && matches!(self.phase, Phase::Opening | Phase::Listening { .. })
+    }
+
+    /// The pill of a recording that goes on from its bar. No key is held, and
+    /// the label stays empty until an input is looked up.
+    fn for_kept(target: EntityId, uid: Option<String>) -> Self {
+        Self {
+            target,
+            toggle: true,
+            lone_modifier: false,
+            uid,
+            label: String::new(),
+            stream: 0,
+            phase: Phase::Opening,
+        }
     }
 }
 
@@ -241,15 +273,16 @@ const TAP: Duration = Duration::from_millis(300);
 /// can still be billing for the entire wait (R-AM9XZ).
 const NON_LISTENING_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
-/// While stored in Controller, a missing stream means that a failed switch
-/// left earlier audio waiting for the user to choose an input or discard it.
+/// One open recording. While stored in Controller it always has a stream.
 struct Capture {
     /// Device enumeration can delay the first poll of the ticker task.
     /// Check the press time too so that delay cannot latch a long hold.
     pressed: SystemTime,
     status: Status,
-    preamble: String,
-    samples: Vec<i16>,
+    subject: Subject,
+    /// `None` until the first audio arrives. From then on the holder has
+    /// everything the user said, whatever happens to this capture.
+    recording: Option<RecordingId>,
     intent: Intent,
     /// The terminal as it was when the user chose Send. The last buffer can take a while to arrive
     /// after the controls disappear, and anything typed in between must hold back Enter (R-D30DP).
@@ -257,8 +290,8 @@ struct Capture {
     guard: Option<VoiceGuard>,
     stream: Option<Stream>,
     tap: Option<ticker::Deadline>,
-    /// Each opening or pause gets one deadline. Switching starts it
-    /// before the old input drains. Entering Listening cancels it.
+    /// Each opening gets one deadline. Switching starts it before the old
+    /// input drains. Entering Listening cancels it.
     wait_timeout: Option<ticker::Deadline>,
     destination: Destination,
     // A stream can come and go several times while the same prompt is open.
@@ -298,6 +331,13 @@ impl Destination {
                 .is_some_and(|row| row.stale)
         })
     }
+}
+
+/// What changes the state of a recording: every [`VoiceEvent`] except its audio, which goes straight to the holder.
+enum Report {
+    Ready,
+    Finished { samples: Vec<i16>, capped: bool },
+    Failed(String),
 }
 
 struct Stream {
@@ -348,7 +388,8 @@ pub(crate) fn show_listening(target: EntityId, held: bool, cx: &mut App) {
     });
 }
 
-/// Escape also discards the completed segments kept for a microphone retry.
+/// Whether the user is dictating right now, so that Escape is theirs to cancel
+/// with. A kept recording doesn't count, and neither does one already sent.
 pub(crate) fn active(cx: &App) -> bool {
     current(cx).is_some_and(|c| {
         c.read(cx)
@@ -415,7 +456,7 @@ fn press_shortcut(lone_modifier: bool, window: &mut Window, cx: &mut App) -> boo
     };
     controller.update(cx, |state, cx| {
         state.message = None;
-        let Some(Agent { key, host }) = agent else {
+        let Some(Agent { key, title, host }) = agent else {
             state.message(
                 status,
                 Phase::Error(
@@ -429,20 +470,9 @@ fn press_shortcut(lone_modifier: bool, window: &mut Window, cx: &mut App) -> boo
             state.message(status, Phase::Error(reason), cx);
             return;
         }
-        state.interrupted = None;
-        let destination = Destination {
-            key,
-            host,
-            _watch: session::observe_current(cx, Controller::host_changed),
-        };
-        if destination.suspended(cx) || destination.stale(cx) {
-            state.message(
-                status,
-                Phase::Error("Resume the host or reconnect before recording.".into()),
-                cx,
-            );
+        let Some(destination) = state.destination(&status, key.clone(), host, cx) else {
             return;
-        }
+        };
         let owner = cx.weak_entity();
         let pressed = ticker::wall_now(cx);
         let tap = ticker::after(TAP, cx, move |cx| {
@@ -458,8 +488,12 @@ fn press_shortcut(lone_modifier: bool, window: &mut Window, cx: &mut App) -> boo
             Capture {
                 pressed,
                 status,
-                preamble,
-                samples: Vec::new(),
+                subject: Subject {
+                    session: key,
+                    title,
+                    preamble,
+                },
+                recording: None,
                 intent: Intent::Record,
                 guard: None,
                 stream: None,
@@ -502,15 +536,15 @@ pub(crate) fn release(window: &mut Window, cx: &mut App) {
 }
 
 /// The OS may deliver the matching key-up to another app. Only a completed
-/// quick tap authorizes continuing to record in the background. A paused
-/// recording waiting for another device is discarded on blur too.
+/// quick tap authorizes continuing to record in the background.
 pub(crate) fn blur(cx: &mut App) {
     if active(cx) && status(cx).is_some_and(|s| !s.toggle) {
         cancel(cx);
     }
 }
 
-/// Discard the samples, including any stop reply still in flight. This
+/// Discard the whole recording, from disk too, and any stop reply still in
+/// flight. For a continued recording that includes what was kept before. This
 /// must run before a session switch can park the old surface.
 pub(crate) fn cancel(cx: &mut App) {
     discard(false, cx);
@@ -534,7 +568,7 @@ fn discard(lost_target: bool, cx: &mut App) {
             if let Some(capture) = state.capture.take() {
                 let id = capture.status.target;
                 App::notify(cx, id);
-                let destination = capture.destination;
+                let destination = capture.throw_away(cx);
                 if destination.suspended(cx) || destination.stale(cx) {
                     state.interrupt(destination, None, cx);
                 } else if lost_target {
@@ -590,40 +624,138 @@ pub(crate) fn send(window: &Window, cx: &mut App) {
 /// Only an explicit local selection may change the live input. A preference
 /// push alone must never open a microphone. Changing the pin after a failed
 /// initial start clears the error and leaves recording off until the next
-/// gesture. Resume paused audio only on its original surface. If we can't
-/// resolve it, leave the paused recording and its original deadline alone.
-/// Target loss has its own cancellation path.
-pub(crate) fn switch(uid: Option<String>, cx: &mut App) {
-    if let Some(c) = current(cx) {
-        c.update(cx, |state, cx| {
-            if let Some(mut capture) = state.capture.take() {
-                if capture.stream.is_some() {
-                    if capture.intent != Intent::Send && capture.status.uid != uid {
-                        capture.status.uid = uid;
-                        // Opening includes draining the old stream. Its final
-                        // buffer mustn't start a second ten-minute wait.
-                        capture.wait_timeout = Some(wait_deadline(cx));
-                        capture.stop(Intent::Switch, cx);
-                    }
-                } else if let Some((surface, Some(_))) = Surface::shown(cx)
-                    && surface.id() == capture.status.target
-                    && let Some(route) = cx.try_global::<Route>()
-                {
-                    // A release during the error must neither send partial
-                    // audio nor leave a hold waiting for a second release.
-                    capture.status.toggle = true;
-                    capture.status.phase = Phase::Opening;
-                    capture.wait_timeout = None;
-                    capture.status.uid = uid;
-                    state.open(capture, route.window, cx);
-                    return;
-                }
-                state.capture = Some(capture);
-            } else if let Some((status, _)) = state.message.take() {
-                App::notify(cx, status.target);
+/// gesture. `about` is what the user was looking at when they chose
+/// ([`choosing_for`]). If its microphone failed, the choice is their answer to
+/// that and continues it.
+pub(crate) fn switch(uid: Option<String>, about: Option<RecordingId>, cx: &mut App) {
+    let Some(controller) = current(cx) else {
+        return;
+    };
+    let idle = controller.update(cx, |state, cx| {
+        if let Some(capture) = &mut state.capture {
+            if capture.intent != Intent::Send && capture.status.uid != uid {
+                capture.status.uid = uid.clone();
+                // Opening includes draining the old stream. Its final
+                // buffer mustn't start a second ten-minute wait.
+                capture.wait_timeout = Some(wait_deadline(cx));
+                capture.stop(Intent::Switch, cx);
             }
-        });
+            return false;
+        }
+        if let Some((status, _)) = state.message.take() {
+            App::notify(cx, status.target);
+        }
+        true
+    });
+    if idle
+        && let Some(id) = about
+        && recordings::stopped(id, cx).is_some_and(|reason| reason.microphone())
+        && recordings::recorded(id, cx) < MAX_SAMPLES
+    {
+        reopen(id, uid, cx);
     }
+}
+
+/// The recording that a microphone choice made right now is about. Take it at
+/// the choice, not once the helm has saved it: by then the user can be in
+/// another session, and a microphone must not open there for them (R-06NS4).
+pub(crate) fn choosing_for(cx: &App) -> Option<RecordingId> {
+    if let Some(capture) = &current(cx)?.read(cx).capture {
+        return capture.recording;
+    }
+    let (_, agent) = Surface::shown(cx)?;
+    Some(recordings::kept(&agent?.key, cx)?.id)
+}
+
+/// Continue on the bar: record more of a kept recording, hands-free and on
+/// the microphone chosen in the preferences.
+pub(crate) fn resume(id: RecordingId, cx: &mut App) {
+    let uid = preference(cx, |p| p.voice_input_device_uid.clone());
+    reopen(id, uid, cx);
+}
+
+/// Open a microphone for a recording that already has audio. The bar can be a
+/// frame behind, so check everything it relied on again. A refusal keeps the
+/// recording exactly as it was.
+fn reopen(id: RecordingId, uid: Option<String>, cx: &mut App) {
+    let Some(session) = owner(cx) else {
+        return;
+    };
+    let Some(window) = cx.try_global::<Route>().map(|route| route.window) else {
+        return;
+    };
+    let (Some((surface, Some(agent))), Some(subject)) =
+        (Surface::shown(cx), recordings::subject(id, cx))
+    else {
+        return;
+    };
+    let controller = session.read(cx).voice.clone();
+    // The bar disables Continue while an earlier Send is still draining.
+    if subject.session != agent.key || controller.read(cx).capture.is_some() {
+        return;
+    }
+    controller.update(cx, |state, cx| {
+        let status = Status::for_kept(surface.id(), uid);
+        if let Err(reason) = surface.accepts_kept(cx) {
+            state.message(status, Phase::Error(reason), cx);
+            return;
+        }
+        let Some(destination) = state.destination(&status, agent.key, agent.host, cx) else {
+            return;
+        };
+        state.message = None;
+        recordings::resume(id, cx);
+        state.open(
+            Capture {
+                pressed: ticker::wall_now(cx),
+                status,
+                subject,
+                recording: Some(id),
+                intent: Intent::Record,
+                guard: None,
+                stream: None,
+                tap: None,
+                wait_timeout: None,
+                destination,
+                _activity: session.read(cx).recording_activity(agent.host),
+            },
+            window,
+            cx,
+        );
+    });
+}
+
+/// Send on the bar. This is a Send like any other, so what the user does from
+/// here on decides about Enter (R-D30DP). The upload queue takes over once the
+/// recording is in it.
+pub(crate) fn send_kept(id: RecordingId, window: &mut Window, cx: &mut App) {
+    let (Some((surface, Some(agent))), Some(subject)) =
+        (Surface::shown(cx), recordings::subject(id, cx))
+    else {
+        return;
+    };
+    if subject.session != agent.key {
+        return;
+    }
+    if let Err(reason) = surface.accepts_kept(cx) {
+        if let Some(controller) = current(cx) {
+            controller.update(cx, |state, cx| {
+                let status = Status::for_kept(surface.id(), None);
+                state.message(status, Phase::Error(reason), cx);
+            });
+        }
+        return;
+    }
+    let guard = surface.guard(window, cx);
+    if let Some((samples, preamble)) = recordings::take(id, cx) {
+        surface.attach(&samples, preamble, guard, window, cx);
+    }
+}
+
+/// Whether an earlier Send still waits for its last buffer. Its pill is gone,
+/// so nothing else on screen says that the microphone isn't free yet.
+pub(crate) fn draining(cx: &App) -> bool {
+    current(cx).is_some_and(|c| c.read(cx).capture.is_some())
 }
 
 /// Each wait owns its cancellation through Capture. Replacing or dropping
@@ -636,26 +768,52 @@ fn wait_deadline(cx: &mut Context<Controller>) -> ticker::Deadline {
             let Some(capture) = state.capture.take() else {
                 return;
             };
-            let message = if capture.stream.is_none() {
-                "Recording discarded after 10 minutes waiting for a replacement microphone. Choose a microphone and record again."
-            } else {
-                "Recording discarded because the microphone wasn't ready after 10 minutes. Check microphone access in macOS or choose another input and record again."
-            };
             App::notify(cx, capture.status.target);
-            // Release the activity hold and discard the native stream before
+            let recording = capture.recording;
+            // Release the activity hold and the native stream before
             // posting. A hands-free user may be away longer than the pill's
             // eight seconds, so leave a notice they can read on return.
             drop(capture);
+            let message = if let Some(id) = recording {
+                recordings::keep(id, Stopped::NotReady, cx);
+                "The microphone wasn't ready after 10 minutes. What you had already recorded is kept in its session. Check microphone access in macOS or choose another input."
+            } else {
+                "Recording discarded because the microphone wasn't ready after 10 minutes. Check microphone access in macOS or choose another input and record again."
+            };
             notices::post(Notice::VoiceInputFailed(message.into()), cx);
         });
     })
 }
 
 impl Capture {
+    /// Hand audio to the holder at once. Nothing redraws for it.
+    fn hear(&mut self, samples: Vec<i16>, cx: &mut App) {
+        if samples.is_empty() {
+            return;
+        }
+        match self.recording {
+            Some(id) => recordings::append(id, samples, cx),
+            None => self.recording = recordings::begin(self.subject.clone(), samples, cx),
+        }
+    }
+
+    /// How much of the ten minutes earlier microphones and takes have used, in samples.
+    fn recorded(&self, cx: &App) -> usize {
+        self.recording.map_or(0, |id| recordings::recorded(id, cx))
+    }
+
+    /// Delete everything that was said. Every other end of a capture leaves the recording with the
+    /// holder or hands it to the upload queue.
+    fn throw_away(self, cx: &mut App) -> Destination {
+        if let Some(id) = self.recording {
+            recordings::take(id, cx);
+        }
+        self.destination
+    }
+
     /// Every way for the user to send comes through here, so each one takes the terminal's snapshot
     /// before asking the recorder for its last buffer. `window` must be the pane's own, where the
-    /// terminal's dialogs open. A second Send keeps the first snapshot. Paused audio has no stream
-    /// to stop and stays paused, so it takes no snapshot either.
+    /// terminal's dialogs open. A second Send keeps the first snapshot.
     fn send(&mut self, window: &Window, cx: &mut App) {
         if self.stream.is_none() {
             return;
@@ -690,6 +848,40 @@ impl Capture {
 }
 
 impl Controller {
+    /// The session is resetting and takes its microphone along. A recording
+    /// under way goes with it, like on any other target loss.
+    pub(crate) fn retire(&mut self, cx: &mut Context<Self>) {
+        if let Some(capture) = std::mem::take(self).capture {
+            capture.throw_away(cx);
+        }
+    }
+
+    /// Start watching the host a recording depends on, or explain why there's
+    /// no point in opening a microphone for it.
+    fn destination(
+        &mut self,
+        status: &Status,
+        key: String,
+        host: i64,
+        cx: &mut Context<Self>,
+    ) -> Option<Destination> {
+        self.interrupted = None;
+        let destination = Destination {
+            key,
+            host,
+            _watch: session::observe_current(cx, Controller::host_changed),
+        };
+        if destination.suspended(cx) || destination.stale(cx) {
+            self.message(
+                status.clone(),
+                Phase::Error("Resume the host or reconnect before recording.".into()),
+                cx,
+            );
+            return None;
+        }
+        Some(destination)
+    }
+
     /// The unavailable card hides the recording pill. Use a window
     /// notice so the user can still tell what happened to the audio.
     fn interrupt(
@@ -719,7 +911,8 @@ impl Controller {
             && let Some(capture) = self.capture.take()
         {
             App::notify(cx, capture.status.target);
-            self.interrupt(capture.destination, None, cx);
+            let destination = capture.throw_away(cx);
+            self.interrupt(destination, None, cx);
         }
         let Some((destination, recovery)) = &mut self.interrupted else {
             return;
@@ -739,30 +932,19 @@ impl Controller {
         }
     }
 
-    /// Only completed segments can be recovered. A failed stream supplies
-    /// no samples, and a failed first start leaves no recording to resume.
-    /// Keep a partial recording off the upload path until an explicit retry.
-    /// The user gets a full ten minutes to choose a replacement input.
-    /// A failure can mean macOS couldn't confirm shutdown. Describe what
-    /// happened to the recording without claiming the microphone is off.
-    fn failed(&mut self, mut capture: Capture, reason: String, cx: &mut Context<Self>) {
-        if capture.samples.is_empty() {
-            self.message(capture.status, Phase::Error(reason), cx);
-            return;
-        }
-        capture.stream = None;
-        capture.tap = None;
-        capture.wait_timeout = Some(wait_deadline(cx));
-        capture.intent = Intent::Record;
-        // Resuming starts a new take. Its own Send, or the ten-minute limit, decides what counts as
-        // intervening input, so whatever the user types while it's paused must not hold back Enter.
-        capture.guard = None;
-        capture.status.toggle = false;
-        capture.status.phase = Phase::Error(format!(
-            "{reason} Recording paused. Choose a microphone to continue with your earlier audio, or press Escape to discard it."
-        ));
+    /// The microphone is gone and the capture with it, which also lets the
+    /// sandbox sleep. Whatever was heard stays with the holder, even if the
+    /// user had already pressed Send. They may have said more than we heard,
+    /// so sending the rest is up to them. A failed first start leaves nothing
+    /// to keep and only explains itself.
+    /// A failure can mean macOS couldn't confirm shutdown. Pass on the reason
+    /// without claiming the microphone is off.
+    fn failed(&mut self, capture: Capture, reason: String, cx: &mut Context<Self>) {
         App::notify(cx, capture.status.target);
-        self.capture = Some(capture);
+        match capture.recording {
+            Some(id) => recordings::keep(id, Stopped::Microphone(reason), cx),
+            None => self.message(capture.status, Phase::Error(reason), cx),
+        }
     }
 
     /// Keep errors on the affected surface briefly, without keeping the
@@ -792,6 +974,7 @@ impl Controller {
             .get_or_insert_with(|| wait_deadline(cx));
         let (tx, rx) = super::events(cx);
         let level = Level::default();
+        let remaining = MAX_SAMPLES.saturating_sub(capture.recorded(cx));
         let status = &mut capture.status;
         status.label = "Unavailable".into();
         let start = || {
@@ -808,12 +991,7 @@ impl Controller {
             } else {
                 "System Default".into()
             };
-            backend.start(
-                status.uid.clone(),
-                MAX_SAMPLES - capture.samples.len(),
-                level.clone(),
-                tx,
-            )
+            backend.start(status.uid.clone(), remaining, level.clone(), tx)
         };
         let handle = match start() {
             Ok(handle) => handle,
@@ -830,7 +1008,29 @@ impl Controller {
                 let event = rx.recv().await.unwrap_or_else(|_| {
                     VoiceEvent::Failed("Microphone stopped. Try recording again.".into())
                 });
-                let finished = !matches!(event, VoiceEvent::Ready);
+                // Audio needs no surface and no redraw. It counts whatever
+                // the stream was asked to do next.
+                let event = match event {
+                    VoiceEvent::Samples(samples) => {
+                        let heard = owner.update(cx, |state, cx| {
+                            if state.serial == serial
+                                && let Some(capture) = &mut state.capture
+                            {
+                                capture.hear(samples, cx);
+                            }
+                        });
+                        if heard.is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                    VoiceEvent::Ready => Report::Ready,
+                    VoiceEvent::Finished { samples, capped } => {
+                        Report::Finished { samples, capped }
+                    }
+                    VoiceEvent::Failed(reason) => Report::Failed(reason),
+                };
+                let finished = !matches!(event, Report::Ready);
                 if window
                     .update(cx, |_, window, cx| {
                         let _ = owner.update(cx, |state, cx| {
@@ -856,31 +1056,24 @@ impl Controller {
 
     /// Only Ready from the current stream can turn the indicator green.
     /// A late Ready after stop has no effect, even during a device switch.
-    fn event(
-        &mut self,
-        event: VoiceEvent,
-        level: &Level,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn event(&mut self, event: Report, level: &Level, window: &mut Window, cx: &mut Context<Self>) {
         let Some(mut capture) = self.capture.take() else {
             return;
         };
         let id = capture.status.target;
         App::notify(cx, id);
-        let Some((surface, Some(_))) = Surface::shown(cx) else {
-            return;
+        let surface = match Surface::shown(cx) {
+            Some((surface, Some(_))) if surface.id() == id => surface,
+            _ => {
+                capture.throw_away(cx);
+                return;
+            }
         };
-        if surface.id() != id {
-            return;
-        }
         match event {
-            VoiceEvent::Ready => {
+            Report::Ready => {
                 if capture.intent == Intent::Record {
                     capture.wait_timeout = None;
-                    let prior = Duration::from_secs_f64(
-                        capture.samples.len() as f64 / f64::from(SAMPLE_RATE),
-                    );
+                    let prior = recordings::length(capture.recorded(cx));
                     capture.status.phase = Phase::Listening {
                         since: ticker::wall_now(cx) - prior,
                         level: level.clone(),
@@ -888,26 +1081,16 @@ impl Controller {
                 }
                 self.capture = Some(capture);
             }
-            VoiceEvent::Failed(reason) => self.failed(capture, reason, cx),
-            VoiceEvent::Finished { samples, capped } => {
+            Report::Failed(reason) => self.failed(capture, reason, cx),
+            Report::Finished { samples, capped } => {
                 capture.stream = None;
-                if capture.samples.is_empty() {
-                    capture.samples = samples;
-                } else {
-                    capture.samples.extend(samples);
-                }
+                capture.hear(samples, cx);
                 if capture.intent == Intent::Switch && !capped {
                     capture.intent = Intent::Record;
                     self.open(capture, window.window_handle(), cx);
-                } else if capture.samples.is_empty() {
-                    self.message(
-                        capture.status,
-                        Phase::Error(
-                            "No audio recorded. Wait for Listening before speaking.".into(),
-                        ),
-                        cx,
-                    );
-                } else {
+                } else if let Some((samples, preamble)) =
+                    capture.recording.and_then(|id| recordings::take(id, cx))
+                {
                     if capped {
                         self.message(
                             capture.status,
@@ -921,11 +1104,13 @@ impl Controller {
                     // A paste could have taken the last attachment slot.
                     // Let the queue explain a refusal at this point, since
                     // the preflight advice applies only before recording.
-                    surface.attach(
-                        &capture.samples,
-                        capture.preamble,
-                        capture.guard,
-                        window,
+                    surface.attach(&samples, preamble, capture.guard, window, cx);
+                } else {
+                    self.message(
+                        capture.status,
+                        Phase::Error(
+                            "No audio recorded. Wait for Listening before speaking.".into(),
+                        ),
                         cx,
                     );
                 }

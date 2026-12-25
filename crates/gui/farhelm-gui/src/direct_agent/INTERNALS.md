@@ -130,8 +130,8 @@ links are found and followed.
 
 ### R-DBDAA: What Escape and Ctrl+C take back
 
-While voice dictation is active (including a pending microphone retry), Escape cancels it before the editor can retract
-a prompt or interrupt a turn (R-Y35VV, R-X7RG1).
+While voice dictation is active (opening or listening), Escape cancels it before the editor can retract a prompt or
+interrupt a turn (R-Y35VV, R-X7RG1).
 
 The editor's keys keep their usual guards and menu priority (R-REG31, R-51AQN). The held prompts Escape reads are the
 snapshot's `queued_prompts`, replaced whole by each live queue update, which the supervisor sends for every change to

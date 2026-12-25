@@ -79,6 +79,7 @@ each concern only through its owner:
 | Controls and theme (the component layer, over Kit) | `crates/gui/farhelm-gui/src/components`                |
 | Host-supplied text                                 | `crates/gui/farhelm-gui/src/components`                |
 | Animation time (the ticker) and clock times        | `crates/gui/farhelm-gui/src/components`                |
+| Unsent dictated recordings                         | `crates/gui/farhelm-gui/src/voice`                     |
 | Startup and quit (the bootstrap)                   | this crate (`crates/gui/farhelm-gui/src/bootstrap.rs`) |
 
 A child that owns a concern states its rules in its own spec files; this table only says where they are. Each owner's

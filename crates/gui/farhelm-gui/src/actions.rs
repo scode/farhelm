@@ -751,7 +751,7 @@ enum LonePress {
 
 impl LonePress {
     /// The controller can lose the microphone before the next key
-    /// arrives. A pause owns audio but accepts neither kind of release.
+    /// arrives. It then has nothing left to release.
     fn applies(&self, cx: &App) -> bool {
         controller::status(cx).is_some_and(|status| match self {
             Self::Started => status.cancel_hint(),
@@ -956,8 +956,8 @@ pub(crate) fn voice_modifiers(
             if press.is_some() {
                 voice_interaction(&path, window, cx);
             }
-            // A press during Send or a pause counts as interaction,
-            // but its release must never send a subsequent retry.
+            // A press during Send counts as interaction, but its
+            // release must never send a later recording.
             let pending = press.filter(|press| press.applies(cx));
             let keys = cx.default_global::<VoiceKeys>();
             keys.retire_trigger();

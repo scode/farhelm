@@ -49,7 +49,7 @@ keyboard-focus part, and how a question freezes what it showed is in the prompt'
 - R-YDC47: Work the helm already accepted carries on through a reset, and the session list shows its result.
 - R-EYM56: A file transfer still in flight when the window resets is covered by the generic notice.
 - R-TQH4R: A reset keeps the selected session by id if it still exists, and the app remembers the last terminal chosen
-  in each session.
+  in each session. Kept dictated recordings stay too (R-3J7J9).
 - R-F15FJ: The window itself, its size included, is outside the reset; settings come back with the rest of what the helm
   reports.
 - R-KD04V: Everything else starts over on a reset: open dialogs and menus, unsaved edits and half-typed launcher drafts

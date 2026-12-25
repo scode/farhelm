@@ -34,10 +34,6 @@ consequences.
   Multiple prompts in flight before `/clear` drop `before_clear[1..]` from `UNCERTAIN_ID` and `self.cleared`, and
   `direct_agent/tests.rs:9441` enshrines that omission.
 
-- [`lost-microphone-discards-dictation.md`](lost-microphone-discards-dictation.md) — If a microphone disconnects or
-  stalls mid-dictation, `voice.rs:205` drops up to ten minutes of recorded speech that is still intact in memory; no
-  rule lists this as a discard (borderline `highest`/`other`, raised from `other`).
-
 - [`ctrl-c-interrupts-next-queued-turn.md`](ctrl-c-interrupts-next-queued-turn.md) — `DirectAgentView::interrupt`
   (`direct_agent/view.rs:4084`) cancels whichever turn is live, so Ctrl+C aimed at a turn that just ended stops the
   queued prompt that replaced it (`R-HCKBW` describes this without accepting it).

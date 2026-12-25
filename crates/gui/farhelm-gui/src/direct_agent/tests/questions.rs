@@ -1398,6 +1398,19 @@ fn clear_goes_out_past_a_waiting_form_and_a_prompt_does_not(cx: &mut TestAppCont
     assert_eq!(h.sent(), [(DirectAgentInput::NewConversation, true)]);
 }
 
+/// Why: a kept recording can wait for days. If it counted as work in the editor, every question in that session would
+/// stay a strip until the user dealt with it (R-YC4WY).
+///
+/// Spec: a form opens by itself beside a kept recording, and the recording stays.
+#[gpui::test]
+fn a_form_opens_beside_a_kept_recording(cx: &mut TestAppContext) {
+    let mut h = Harness::waiting(cx);
+    h.keep_recording();
+    h.ask(coffee("q1"));
+    assert!(h.dock_drawn());
+    assert!(h.has_element("voice-kept-status"));
+}
+
 /// Why: a dictated prompt normally goes by itself once its recording is uploaded. While the agent waits for an answer it
 /// couldn't be read, and the user may have meant it as the answer.
 ///

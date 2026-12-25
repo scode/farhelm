@@ -1,7 +1,7 @@
 +++
 summary = "The desktop app process: embedded helm, the local supervisor it starts or adopts, startup refusals, window frame, native glue."
 depends = ["crates/farhelm-helm","crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-supervisor","crates/farhelm-supervisor/src/grid","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core/host_launch","crates/gui/farhelm-gui","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/voice"]
-implements_rules = ["R-WYD8B","R-PPJJJ","R-EF4P7","R-2P4J5","R-MC1DX","R-6VHWT"]
+implements_rules = ["R-WYD8B","R-PPJJJ","R-EF4P7","R-2P4J5","R-MC1DX","R-6VHWT","R-3J7J9"]
 wire_depends = ["crates/farhelm","packaging/installer"]
 exports = ["crates/farhelm-desktop/src/updater"]
 implements = ["helm-connection","desktop-chrome-and-ui","durability-and-upgrades","install-local","session-creation","notifications-alerts","terminal-links","file-links","attachments","security","keyboard-focus","app-updates","notifications-notices"]
@@ -125,6 +125,8 @@ The user-facing promises are in the product parts this module implements; the bu
   `FARHELM_DESKTOP_DEVBUILD=1` (`scripts/devbuild-mac.sh` only).
 - R-RAW9Z: `desktop.sock` (0600) is the Linux second-launch socket, active only while running; second launches pass
   their activation token and exit.
+- R-WDP2K: Unsent dictated recordings are in `voice-recordings` in the app's state directory. The app passes that folder
+  to the GUI.
 - R-PZE0Q: Standing brick-test filename announcements-test.json in `FARHELM_ANNOUNCEMENTS_PATH` reserves the pending
   announcement batch for the bell.
 
@@ -241,6 +243,13 @@ The socket is in the app's state directory. A second launch hands the app alread
 and exits.
 
 enforced_by: test:src/second_launch.rs::a_second_launch_hands_over_only_to_a_live_app_and_carries_its_token, review
+
+### R-WDP2K: The recordings folder
+
+The GUI's voice module owns what is in it (R-37E83). The folder needs no lock, since one app at a time uses the state
+directory.
+
+enforced_by: review
 
 ### R-PZE0Q: The brick test's announcements are for the bell
 

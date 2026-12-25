@@ -132,7 +132,7 @@ pub(super) fn voice_input(_: &SceneState, _: &mut Window, cx: &mut App) -> AnyEl
                 .flex()
                 .items_center()
                 .justify_end()
-                .child(overlay::Picker(None)),
+                .child(overlay::Picker::Details),
         )
         .into_any_element()
 }
