@@ -1001,3 +1001,45 @@ approved. Where another plan has changed the same sentence on `main` first, keep
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-25 (claim a421c2).
+
+### One of the eight fixes needs a check on a Mac, and the project's test Mac is offline
+
+**What is stuck.** When you open the Farhelm app from the Dock on a Mac, or use a remote Mac, a session may start
+without any language setting. Tools such as `ls`, `less` or `git` can then show codes or question marks for file names
+with accents or Japanese in them, unless your shell's startup files set a language. The same commands look right in
+Apple's Terminal. You decided on 2026-12-24 to fix this by giving a Mac session a UTF-8 language when none is set, in
+such a way that your startup files still win, and to check first on a Mac that the setting really is missing.
+
+That check could not run. The test Mac this project uses has been offline for 16 days, and agents are not cleared to use
+any other Mac. The finding rests on reading the code: Farhelm sets no language on either route. That macOS sets none
+either is widely known, but nobody has confirmed it for this finding.
+
+**What is done.** The other seven fixes of this plan do not depend on it. They are built as six draft PRs and have
+passed their reviews. They make the app open in cases where it now refuses, say what happened when it cannot, keep
+Farhelm's background process running on a Mac when you stop the session the Farhelm app was opened from, and show
+missing license notices.
+
+### The question
+
+May this fix be built without the check on a Mac?
+
+- **Build it now, unchecked (recommended).** On a Mac, a session gets `LANG=en_US.UTF-8` only when none of the variables
+  that choose a language (`LANG`, `LC_ALL`, `LC_CTYPE`) is set. That is US English whatever language the Mac itself is
+  set to; startup files can choose another, except those that set a language only when none is set, which would now keep
+  US English. If macOS does set a language after all, the new code does nothing, so a wrong guess costs a few unused
+  lines and changes nothing you would see. The written rule would say only what Farhelm does, and not claim what macOS
+  leaves out. The report would list the check as open. An agent can still run it once the test Mac is back, also after
+  the fix has shipped, because it does not go through Farhelm.
+- **Check it yourself now.** Restart your Mac, which also ends the programs running in your sessions, open Farhelm from
+  the Dock, and run `locale` in a terminal tab. An empty `LANG` together with `LC_CTYPE="C"` confirms the problem, and
+  the fix is built. If a language shows and your shell's startup files do not set one, the app is not affected. If they
+  do set one, the check settles nothing. Without the restart, Farhelm may still carry the language of a terminal it was
+  once started from. This covers only the app; a remote Mac needs the same `locale` in one of its tabs.
+- **Wait for the test Mac.** Turn it on, or tell an agent directly which other Mac it may use (its name stays out of
+  this file), and the check and the fix follow. The other seven fixes wait with it, because a plan lands as a whole.
+- **Leave this fix out of this plan.** The other seven are delivered and land without it. Your decision to fix this one
+  stays recorded, and it needs a new plan once a Mac is available.
