@@ -291,8 +291,8 @@ rule here that starts "Beyond R-..." adds to that product rule.
   plan made before the seal.
 - R-5PK8W: Provisioning bounds concurrent runs and planning probes across the fleet with background automatic updates
   kept in a separate 1-host-at-a-time budget (R-R4XDT) so automatic updates cannot starve interactive setups, manual
-  updates, uninstalls, probes or environment session launches; a scan's admission takes the automatic slot or declines
-  like a busy host, consuming no attempt, while an update whose sign-in check has just succeeded (normally on the user's
+  updates, uninstalls or environment session launches; a scan's admission takes the automatic slot or declines like a
+  busy host, consuming no attempt, while an update whose sign-in check has just succeeded (normally on the user's
   answer) starts beside a taken slot (in detail).
 
 **Adding and re-registering hosts**

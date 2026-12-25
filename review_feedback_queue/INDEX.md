@@ -1319,9 +1319,6 @@ consequences.
   over-declaration: prompt/CONTRACT.md adds whole-part `terminal-tabs` to `implements` instead of
   `implements_rules = ["R-M0DN7"]`.
 
-- [`trailing-r-5pk8w-still-promises-probe-isolation.md`](trailing-r-5pk8w-still-promises-probe-isolation.md) — R-5PK8W
-  summary still promises automatic updates cannot starve probes after #5512 narrowed R-WWEPC.
-
 - [`trailing-r-c6p0z-still-scopes-non-restartable.md`](trailing-r-c6p0z-still-scopes-non-restartable.md) — R-C6P0Z in
   CONTRACT/durability-and-upgrades.md still scopes interrupted-card Replace with to non-restartable legacy sessions.
 

@@ -80947,3 +80947,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `psowynyw`, bookmark
   `plan/rules-hosts-and-app/13-retry-and-host-sync`,
   [#6635](https://github.com/scode/farhelm/pull/6635/changes).
+
+## trailing-r-5pk8w-still-promises-probe-isolation.md
+
+- Outcome: `fix spec`
+- Assessment: The written rules say automatic updates never hold up the check Farhelm makes when you add a host. In fact
+  both share the same four places. In practice you'd have to have several unanswered sign-ins at once to notice, so this
+  mostly misleads readers of the rules. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  R-5PK8W's summary lists "probes"; its own detail and R-WWEPC cover only runs and launches. The four plan slots are
+  shared (crates/farhelm-helm/src/provisioning/service.rs:1111, 1953 for updates including automatic ones, 2326).
+  Automatic updates plan one host at a time, so alone they hold one slot. Bucket: `other`. `other` is right.
+- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
+  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
+  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
+  For this finding that means `fix spec`. Rules to change: R-5PK8W.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Remove
+  "probes" from the rule's summary. The larger alternative is a separate slot for automatic planning. No code change.
+- Execution: Fixed as decided. Change `rwousylt`, bookmark
+  `plan/rules-hosts-and-app/14-checks-share-their-places`,
+  [#6636](https://github.com/scode/farhelm/pull/6636/changes).
