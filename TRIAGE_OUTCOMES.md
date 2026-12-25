@@ -526,19 +526,6 @@
   turns out to need a lot of complexity for something rare that matters little, block and bring it back.
 - Execution: planned in `plans/queue/failed-restart-keeps-conversation.md`
 
-## interrupted-delivery-leaves-token-copy.md
-
-- Outcome: `fix code`
-- Assessment: Sending a credential is interrupted and leaves a hidden private copy on the host. Removing the credential
-  doesn't remove the copy. Confirmed. Agents aren't given the copy, but anything running as you there can read it.
-  Checked on main (`c755f4a1f`) by source inspection, not reproduced.
-- Decision: One question settled 17 findings: "Should Farhelm close the rare gaps that leave a secret or permission in
-  place, or destroy files and work?" The maintainer chose "Close them all" on 2026-12-24: Each gets its smallest fix.
-  Two credential gaps share one change, and so do the two checkout folder ones. About 14 changes, roughly 1,400 lines.
-- Completion criteria: Clean up copies on removal; about 80–120 lines, after the change above. Covered by a test.
-  Related fix: see `withdrawn-github-token-stays-after-failed-gh-setup.md` (here or in the archive).
-- Execution: planned in `plans/queue/removed-credentials-stay-removed.md`
-
 ## take-over-credential-cleanup-lost-on-restart.md
 
 - Outcome: `fix spec+code`
@@ -4101,24 +4088,6 @@
   For this finding that means `fix spec`.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add the
   module to the participants and the part to its manifest. No code change.
-- Execution: pending
-
-## trailing-agent-credentials-shared-omits-provisioning.md
-
-- Outcome: `fix spec`
-- Assessment: Nobody using Farhelm would notice. Someone changing the code that uploads your agent sign-ins to a host
-  isn't pointed to the shared rules about keeping them private, and could break one without knowing it. Confirmed.
-  Checked on main (`230cbcdb1`) by reading the code, not reproduced. The participants list in
-  crates/SHARED/agent-credentials.md:2 lacks crates/farhelm-helm/src/provisioning, although backend.rs there implements
-  the upload over standard input that R-Q5FB2, R-5XH5Y and R-EAJ19 describe. Running scripts/spec-for on
-  provisioning/backend.rs alone lists nothing from agent-credentials. credential_delivery.rs in the same directory is
-  claimed by the credentials module, which is listed. Bucket: `other`. `other` is right: no behavior is wrong today.
-- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
-  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
-  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
-  For this finding that means `fix spec`.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add the
-  provisioning module to the participants list. No code change.
 - Execution: pending
 
 ## trailing-5366-manifests-omit-direct-depends-edges.md

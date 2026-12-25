@@ -68,8 +68,8 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
   handing the token to those helpers to save. Logins that need no helper, helpers added with `git -c`, and supervisors
   not yet updated, are in detail.
 - R-YR3Z7: The GitHub token is never persisted in a session launch or passed on a command line.
-- R-GNY02: GitHub None removes only Farhelm's own token file; host environment and manually configured Git
-  authentication stay untouched.
+- R-GNY02: GitHub None removes only Farhelm's own token file and Farhelm's temporary copies of it; host environment and
+  manually configured Git authentication stay untouched.
 - R-JEW0T: Existing processes keep their environment when the GitHub token changes; older supervisors ignore the token
   file, or pass it on only as `GH_TOKEN` without R-AJ5AV's Git settings, and need setup or Update.
 - R-KD6JX: Farhelm-built snapshots include Ubuntu's gh package.
@@ -83,7 +83,8 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
 
 - R-42X20: Removing a credential from Farhelm is best effort: clearing it in a connected ordinary SSH host's settings
   pushes the removal within 20 s, while recipe edits and disconnected hosts reconcile Farhelm-managed credential files
-  at their next connection.
+  at their next connection. Removal includes copies an interrupted delivery left; after the update that added this, each
+  sandbox and container is checked once.
 - R-QXX9C: Taking over this machine's local host, where Farhelm delivers no credentials, removes the GitHub token and
   API endpoint files another Farhelm delivered there, so sessions started there afterwards no longer get them. Cleanup
   remains best effort on each connection. While this helm keeps running, it retries unfinished cleanup on subsequent
@@ -326,6 +327,7 @@ enforced_by: review
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::github_delivery_replaces_on_push_and_removes_on_reconnect,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_removal_is_not_done_while_a_leftover_copy_stays,
 review
 
 ### R-JEW0T: Token changes and older supervisors
@@ -346,9 +348,10 @@ enforced_by: review
 A GitHub-token delivery to an environment recipe host that has gh, and where Farhelm has no record of a delivered token,
 configures gh's own global Git credential helper for github.com, without supplying a token to that configuring command.
 So it can run once more on such a host whenever Farhelm no longer knows that it completed, for example after an
-interrupted delivery or a take-over. This is in addition to R-AJ5AV, for programs that read only Git's configuration
-files. An ordinary SSH host receives only the token file (R-865TB): Farhelm never runs `gh auth setup-git` there, so the
-user's own Git configuration files stay as they are, and Git uses the token through R-AJ5AV alone.
+interrupted delivery or a take-over, and at the one-time check of R-42X20. This is in addition to R-AJ5AV, for programs
+that read only Git's configuration files. An ordinary SSH host receives only the token file (R-865TB): Farhelm never
+runs `gh auth setup-git` there, so the user's own Git configuration files stay as they are, and Git uses the token
+through R-AJ5AV alone.
 
 enforced_by: review
 
@@ -370,7 +373,17 @@ ordinary SSH host that was disconnected when its credentials were saved. An ordi
 reaches (removed, uninstalled, or the old machine after adopting a new identity) keeps the files Farhelm delivered in
 its supervisor state directory until a helm connects that supervisor again (R-NJ35R, R-D9RM5).
 
-enforced_by: review
+Removing a credential file also removes Farhelm's own temporary copies of that file, and a removal that cannot do so has
+failed. After the update that added this, each sandbox and container is checked once, at its next connection: both files
+are written or removed to match the current choices, and leftover copies of them are cleaned up. A file that cannot be
+written or removed then is tried again at a later connection (R-JP9V3, R-JGYNP). Where a file is written rather than
+removed on a sandbox or container, cleaning up its leftover copies is best effort: a failure is only logged, and the
+next write or removal of that file tries again. The check does not resume or start anything.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_removal_is_not_done_while_a_leftover_copy_stays,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::schema_115_removes_credentials_an_earlier_release_left_behind_once,
+test:crates/farhelm-helm/src/provisioning.rs::removing_temporary_copies_is_narrow_and_reports_failure, review
 
 ### R-QXX9C: Taking over the local host removes delivered credentials
 

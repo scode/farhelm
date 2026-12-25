@@ -499,10 +499,17 @@ impl Fixture {
     /// A connection lease is a fixture premise, not a consequence of connect:
     /// the actor owns it before the hook starts reading selected credentials.
     async fn connected(&self) -> ConnectionLease {
+        let lease = self.connected_without_warning().await;
+        assert!(self.claude().await.contains(FIRST));
+        lease
+    }
+
+    /// Like [`Self::connected`], for a host whose choices may leave it with
+    /// no launch file at all.
+    async fn connected_without_warning(&self) -> ConnectionLease {
         let lease = self.delivery.enter(&self.row);
         self.delivery.connect(&self.row, &self.events).await;
         assert_eq!(self.delivery.warning(self.row.id), None);
-        assert!(self.claude().await.contains(FIRST));
         lease
     }
 
@@ -872,8 +879,9 @@ async fn schema_107_upgrade_clears_subscription_delivery_on_next_connect() {
 /// at all, because the Subscription stamp no longer exists. Reopening the store
 /// runs schema 107. Afterwards the stored JSON holds `"claude": "Cleared"`
 /// unchanged, a null `claude_environment` and no `codex_auth` key, and keeps
-/// every other field exactly as planted. Delivery's own reader decodes it with
-/// the legacy stamp Cleared, the launch stamp unknown and every sibling stamp
+/// every other field exactly as planted, except the GitHub stamp that schema
+/// 115 forgets on the way (R-FZTH7). Delivery's own reader decodes it with
+/// the legacy stamp Cleared, those two unknown and every other sibling stamp
 /// as planted. No connection runs: the test above covers what the next
 /// connection does with an unknown launch stamp.
 #[farhelm_testtrace::test]
@@ -946,6 +954,8 @@ async fn schema_107_clears_only_the_launch_stamp_of_a_cleaned_up_subscription_ho
     assert!(stored.get("codex_auth").is_none());
     let mut expected = planted.clone();
     expected["claude_environment"] = serde_json::Value::Null;
+    // Schema 115's one-time check, which the same upgrade runs through.
+    expected["github"] = serde_json::Value::Null;
     expected.as_object_mut().unwrap().remove("codex_auth");
     assert_eq!(
         stored, expected,
@@ -965,14 +975,7 @@ async fn schema_107_clears_only_the_launch_stamp_of_a_cleaned_up_subscription_ho
             credential: Some(f.stamp("work", 1).await),
         })
     );
-    assert_eq!(
-        migrated.github,
-        Some(GithubStamp::Token {
-            name: "git-work".into(),
-            revision: 3,
-            incarnation: "fixture-github".into(),
-        })
-    );
+    assert_eq!(migrated.github, None);
 }
 
 /// The previous helm stamped the same endpoint after sending an empty token.
@@ -1135,7 +1138,13 @@ async fn schema_109_clears_an_unrecorded_claude_login_once_lookup_recovers() {
         f.delivery.warning(f.row.id).as_deref(),
         Some("could not resolve the recipe's Codex endpoint credential")
     );
-    assert_eq!(f.operations(), before);
+    // Schema 115 forgot the GitHub slot on the same upgrade, and its removal
+    // does not wait for the launch file's lookup (R-NKVFJ).
+    let blocked = f.operations();
+    assert_eq!(
+        &blocked[before.len()..],
+        ["sweep-github-token-copies", "remove-github-token"]
+    );
     assert_eq!(f.claude().await, legacy);
     let pending = f.delivery.read_record(&f.row).await.unwrap();
     assert_eq!(pending.claude_environment, None);
@@ -1158,7 +1167,7 @@ async fn schema_109_clears_an_unrecorded_claude_login_once_lookup_recovers() {
     assert_eq!(settled.codex_environment, prior.codex_environment);
     let after = f.operations();
     assert_eq!(
-        &after[before.len()..],
+        &after[blocked.len()..],
         ["create-directories", "wrote-agent-credentials"]
     );
 
@@ -1817,6 +1826,161 @@ async fn setup_leaves_a_combined_launch_file_alone_after_a_lost_reply() {
         );
         assert_eq!(f.unknown_slots().await, (false, false));
     }
+}
+
+/// Why it matters: an install cut off halfway leaves the credential in a
+/// temporary copy. If a removal reported success with that copy still on a
+/// sandbox or container, the host would keep a secret the user withdrew and
+/// Farhelm would never look again (R-42X20).
+///
+/// Specified, for the launch credentials file and the GitHub token file: with
+/// a leftover copy of each beside the installed files, choosing None for a slot
+/// while its sweep fails still removes the file, warns, and leaves the slot
+/// unknown. The next connection removes the copy, clears the warning and
+/// records the slot. The other slot's copy and an unrelated dotfile stay.
+#[farhelm_testtrace::test]
+async fn a_removal_is_not_done_while_a_leftover_copy_stays() {
+    use CredentialFileSlot::{AgentCredentials, GithubToken};
+    for (slot, sweep) in [
+        (AgentCredentials, "sweep-agent-credentials-copies"),
+        (GithubToken, "sweep-github-token-copies"),
+    ] {
+        let f = Fixture::new(true).await;
+        f.github_credential().await;
+        let choose = async |none: Option<CredentialFileSlot>| {
+            let mut recipe = crate::environment::recipes::tests_support::save();
+            if none != Some(AgentCredentials) {
+                recipe.claude = Some(endpoint("https://first.example/v1", "work"));
+            }
+            if none != Some(GithubToken) {
+                recipe.github_token_credential = Some("git-work".into());
+            }
+            f.store
+                .update_tensorlake_recipe("recipe".into(), recipe)
+                .await
+                .unwrap()
+                .unwrap();
+        };
+        choose(None).await;
+        drop(f.connected().await);
+        let unknown = f.unknown_slots().await;
+        assert_eq!(unknown, (false, false), "premise: both are recorded");
+        let copy_of = |path: PathBuf| {
+            let name = path.file_name().unwrap().to_str().unwrap();
+            path.with_file_name(format!(".{name}.farhelm-tmp-{}", uuid::Uuid::new_v4()))
+        };
+        let (path, copy, others) = match slot {
+            AgentCredentials => (
+                f.claude_path(),
+                copy_of(f.claude_path()),
+                copy_of(f.github_path()),
+            ),
+            GithubToken => (
+                f.github_path(),
+                copy_of(f.github_path()),
+                copy_of(f.claude_path()),
+            ),
+        };
+        let unrelated = path.with_file_name(".unrelated");
+        for leftover in [&copy, &others, &unrelated] {
+            tokio::fs::write(leftover, "fictional-interrupted")
+                .await
+                .unwrap();
+        }
+        assert!(path.is_file(), "premise: {slot:?} is installed");
+
+        choose(Some(slot)).await;
+        *f.backend.fail.lock().unwrap() = Some(sweep.into());
+        let lease = f.delivery.enter(&f.row);
+        f.delivery.connect(&f.row, &f.events).await;
+        let warning = f.delivery.warning(f.row.id).expect("the removal failed");
+        assert!(
+            warning.contains(FileWording::of(slot).remove) && warning.contains(sweep),
+            "{warning}"
+        );
+        assert!(!path.exists(), "{slot:?}: new sessions must not get it");
+        assert!(copy.is_file(), "premise: the copy could not be removed");
+        assert_eq!(
+            f.unknown_slots().await,
+            (slot == AgentCredentials, false),
+            "{slot:?}: only Claude's launch stamp and the GitHub stamp can be unknown here"
+        );
+        assert_eq!(
+            f.delivery
+                .read_record(&f.row)
+                .await
+                .unwrap()
+                .github
+                .is_none(),
+            slot == GithubToken
+        );
+        drop(lease);
+
+        *f.backend.fail.lock().unwrap() = None;
+        let _lease = f.delivery.enter(&f.row);
+        f.delivery.connect(&f.row, &f.events).await;
+        assert_eq!(f.delivery.warning(f.row.id), None);
+        assert!(!copy.exists() && !path.exists(), "{slot:?}");
+        assert!(others.is_file() && unrelated.is_file(), "{slot:?}");
+        let record = f.delivery.read_record(&f.row).await.unwrap();
+        assert!(record.claude_environment.is_some() && record.github.is_some());
+    }
+}
+
+/// Why it matters: earlier releases could leave a withdrawn credential on a
+/// sandbox or container while the record said it was gone, so nothing would
+/// ever remove it. The upgrade's one-time check is what does (R-42X20,
+/// R-FZTH7).
+///
+/// Specified: a host whose record says None for every credential holds a stale
+/// token file and launch file, and a leftover copy of each. After the upgrade
+/// to schema 115, one ordinary connection removes all four and records both
+/// slots; reopening and connecting again does nothing on the host.
+#[farhelm_testtrace::test]
+async fn schema_115_removes_credentials_an_earlier_release_left_behind_once() {
+    let f = Fixture::new(false).await;
+    f.select_claude(false).await;
+    drop(f.connected_without_warning().await);
+    let record = f.delivery.read_record(&f.row).await.unwrap();
+    assert_eq!(record.claude_environment, Some(EndpointStamp::Cleared));
+    assert_eq!(record.github, Some(GithubStamp::Absent));
+    let state = f.github_path().parent().unwrap().to_owned();
+    tokio::fs::create_dir_all(&state).await.unwrap();
+    let id = uuid::Uuid::new_v4();
+    let stale = [
+        f.github_path(),
+        f.claude_path(),
+        state.join(format!(".github-token.farhelm-tmp-{id}")),
+        state.join(format!(".agent-credentials.farhelm-tmp-{id}")),
+    ];
+    for path in &stale {
+        tokio::fs::write(path, "fictional-withdrawn").await.unwrap();
+    }
+    let before = f.operations();
+    drop(f.connected_without_warning().await);
+    assert_eq!(f.operations(), before, "premise: the record hides them");
+    f.store
+        .conn()
+        .call("model a host from before the check", |conn| {
+            conn.execute_batch("PRAGMA user_version = 114;")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let f = f.reopen().await;
+    drop(f.connected_without_warning().await);
+    for path in &stale {
+        assert!(!path.exists(), "{} stayed", path.display());
+    }
+    let settled = f.delivery.read_record(&f.row).await.unwrap();
+    assert_eq!(settled.claude_environment, record.claude_environment);
+    assert_eq!(settled.github, record.github);
+
+    let after = f.operations();
+    let f = f.reopen().await;
+    drop(f.connected_without_warning().await);
+    assert_eq!(f.operations(), after, "the check runs once");
 }
 
 /// Recipe edits may legally release a catalog name before the old connection

@@ -5,6 +5,10 @@ or removing a cited rule; nothing here is a current rule.
 
 ## Agent credentials
 
+- 2026-12-24 (R-EAJ19, R-5XH5Y): the maintainer decided that removing a credential also removes the staged copies an
+  interrupted delivery left ("Clean up copies on removal"). Until then a removal unlinked only the file itself. Source:
+  triage outcome `interrupted-delivery-leaves-token-copy.md`.
+
 - 2026-12-19 (R-ZCNA5): the maintainer confirmed replacing the empty `ANTHROPIC_AUTH_TOKEN` with `farhelm-tokenless`
   when no token is selected for a Claude endpoint. The endpoint must ignore the resulting bearer header (R-K9KZ9).
   Source: planning of claude-tokenless-endpoint.

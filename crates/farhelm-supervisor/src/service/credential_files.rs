@@ -9,7 +9,8 @@
 //! installs or removes exactly one of those two files, and answers.
 //!
 //! What it never does is as important: it writes no path the request chooses (the request names a slot, never a
-//! path), it never touches a vendor's configuration (`~/.claude*`, `~/.codex`, `~/.gitconfig`), and no reply or
+//! path; besides the slot's file it removes only that file's own leftover staged copies), it never touches a vendor's
+//! configuration (`~/.claude*`, `~/.codex`, `~/.gitconfig`), and no reply or
 //! log line it produces carries the content. Only filesystem errors add detail to a refusal (R-4FXJF).
 //!
 //! The connection's pre-dispatch spawns [`sync`] on its own task set, like a file stat, so the fsyncs never hold the
@@ -291,13 +292,24 @@ async fn apply(
         // behind, an older request could then land over it. The helm's retry carries a higher order, and a new
         // owner's lower one gets Behind and resends above it, so nothing is lost by moving early.
         *last = order;
+        // A write killed halfway leaves the credential it carried in a staged copy beside the file, where a removal
+        // of the file alone would miss it. Writes clear such copies too, since a removal may never come. No write can
+        // be in progress here: every one for this slot runs under the lock held above. The directory sync that ends
+        // the operation below covers these removals. A failure is kept until after it, so the slot still gets what
+        // the user chose, and then fails the request, which makes the helm send again. The reply does not say that it
+        // was a copy, so the log does.
+        let swept =
+            crate::files::remove_staged_copies(&path, &crate::files::RealFs).inspect_err(|error| {
+                let error = farhelm_proto::text::escaped(&error.to_string());
+                warn!(?slot, %error, "could not remove an interrupted write's copy");
+            });
         let done = match content {
             Some(SecretText(text)) => {
                 crate::files::write_durable_sync(&path, text.as_bytes(), &crate::files::RealFs)
             }
             None => remove_durably(&path, &state_dir, &crate::files::RealFs),
         };
-        done.map(|()| Ok(Applied::Done))
+        done.and(swept).map(|()| Ok(Applied::Done))
     });
     // The OS error carries no credential bytes. A panic payload has no
     // such guarantee, so keep it out of both the reply and this log.
@@ -700,6 +712,150 @@ mod tests {
             ControlMsg::CredentialFileSynced { req_id: 4 }
         );
         assert!(!token.exists());
+    }
+
+    /// Plant a staged copy of `slot`'s file, as a write killed before its rename leaves it.
+    fn plant_staged_copy(state_dir: &std::path::Path, slot: CredentialFileSlot) -> PathBuf {
+        let name = slot_path(state_dir, slot);
+        let name = name.file_name().unwrap().to_str().unwrap();
+        let copy = state_dir.join(format!(".{name}.tmp-{}", uuid::Uuid::new_v4()));
+        std::fs::write(&copy, "fictional-interrupted").unwrap();
+        copy
+    }
+
+    /// A write killed halfway leaves its credential in a staged copy. Without a sweep, withdrawing the credential
+    /// would report success while the secret stayed in the state directory (R-4FXJF).
+    ///
+    /// Specified: for each slot, a removal and then a write each remove that slot's staged copy and answer
+    /// `CredentialFileSynced`, while the other slot's copy and an unrelated dotfile stay.
+    #[farhelm_testtrace::test]
+    async fn a_request_removes_its_slots_staged_copies() {
+        for (slot, other, content) in [
+            (
+                CredentialFileSlot::GithubToken,
+                CredentialFileSlot::AgentCredentials,
+                "fictional-token",
+            ),
+            (
+                CredentialFileSlot::AgentCredentials,
+                CredentialFileSlot::GithubToken,
+                AGENT_FILE,
+            ),
+        ] {
+            let (state, sup) = fixture().await;
+            let others = plant_staged_copy(state.path(), other);
+            let unrelated = state.path().join(".unrelated.tmp-file");
+            std::fs::write(&unrelated, b"keep").unwrap();
+            for (req_id, content) in [(1, None), (2, Some(content))] {
+                let copy = plant_staged_copy(state.path(), slot);
+                assert!(copy.is_file(), "premise: {slot:?} has a staged copy");
+                assert_eq!(
+                    request(&sup, req_id, slot, content).await,
+                    ControlMsg::CredentialFileSynced { req_id }
+                );
+                assert!(!copy.exists(), "{slot:?} request {req_id} left the copy");
+                assert_eq!(slot_path(state.path(), slot).exists(), content.is_some());
+            }
+            assert!(
+                others.is_file(),
+                "{other:?}'s copy is not {slot:?}'s to remove"
+            );
+            assert!(unrelated.is_file());
+        }
+    }
+
+    /// A request that must not touch the slot's file has no business deleting beside it either: the newer request
+    /// that beat it already cleared the slot.
+    ///
+    /// Specified: a removal answered `CredentialFileBehind`, and one answered `CredentialFileReplaced`, each leave a
+    /// staged copy of the slot's file in place.
+    #[farhelm_testtrace::test]
+    async fn a_request_that_is_not_tried_leaves_staged_copies() {
+        let slot = CredentialFileSlot::GithubToken;
+        let (state, sup) = fixture().await;
+        let mut old = connect(&sup, Some(helm('a'))).await;
+        let mut new = connect(&sup, Some(helm('a'))).await;
+        let (mut old_filed, mut new_filed) = (Vec::new(), Vec::new());
+        new.deliver(1, 10, Some("fictional-token")).await;
+        assert_eq!(
+            reply_to(&mut new.reader, &mut new_filed, 1).await,
+            ControlMsg::CredentialFileSynced { req_id: 1 }
+        );
+        let copy = plant_staged_copy(state.path(), slot);
+
+        new.deliver(3, 10, None).await;
+        assert_eq!(
+            reply_to(&mut new.reader, &mut new_filed, 3).await,
+            ControlMsg::CredentialFileBehind {
+                req_id: 3,
+                tried: 10
+            }
+        );
+        assert!(copy.is_file(), "a request behind must remove nothing");
+        old.deliver(1, 11, None).await;
+        assert_eq!(
+            reply_to(&mut old.reader, &mut old_filed, 1).await,
+            replaced(1)
+        );
+        assert!(
+            copy.is_file(),
+            "a replaced connection's must remove nothing"
+        );
+        assert!(slot_path(state.path(), slot).is_file());
+        old.close().await.expect("a clean client close");
+        new.close().await.expect("a clean client close");
+    }
+
+    /// The helm stops repeating a removal once it is reported done, so a copy that could not be removed has to fail
+    /// the request, or the secret would stay for good.
+    ///
+    /// Premise: the token file is absent and a staged copy sits in a state directory that refuses unlinks.
+    /// Specified: a removal at order 10 answers `Internal` with the OS error and the copy stays; once the directory
+    /// allows it, order 10 is answered `CredentialFileBehind` (the failed request counted as tried), and order 11
+    /// answers `CredentialFileSynced` with the copy gone.
+    #[farhelm_testtrace::test]
+    async fn a_staged_copy_that_cannot_be_removed_fails_the_request() {
+        let slot = CredentialFileSlot::GithubToken;
+        let (state, sup) = fixture().await;
+        let copy = plant_staged_copy(state.path(), slot);
+        assert!(!slot_path(state.path(), slot).exists());
+        let permissions = std::fs::metadata(state.path()).unwrap().permissions();
+        std::fs::set_permissions(state.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
+        assert!(
+            std::fs::remove_file(&copy).is_err(),
+            "premise: the directory refuses unlinks (not running as root)"
+        );
+
+        let reply = request_with_order(&sup, 1, 10, slot, None).await;
+        std::fs::set_permissions(state.path(), permissions).unwrap();
+        let ControlMsg::Error {
+            req_id: 1,
+            kind: ErrorKind::Internal,
+            message,
+            ..
+        } = reply
+        else {
+            panic!("unexpected reply: {reply:?}");
+        };
+        assert!(
+            message.contains("could not remove the managed credential file")
+                && message.contains("os error"),
+            "{message}"
+        );
+        assert!(copy.is_file());
+
+        assert_eq!(
+            request_with_order(&sup, 2, 10, slot, None).await,
+            ControlMsg::CredentialFileBehind {
+                req_id: 2,
+                tried: 10
+            }
+        );
+        assert_eq!(
+            request_with_order(&sup, 3, 11, slot, None).await,
+            ControlMsg::CredentialFileSynced { req_id: 3 }
+        );
+        assert!(!copy.exists());
     }
 
     /// A retried removal finds the file already unlinked, yet the unlink may not be on disk: the first attempt can

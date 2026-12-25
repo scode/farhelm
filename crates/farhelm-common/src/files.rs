@@ -282,15 +282,60 @@ impl Tier {
     }
 }
 
+/// What every staged temp file for `path` is named, up to the UUID that
+/// tells one write from another.
+fn staged_prefix(path: &Path) -> String {
+    format!(
+        ".{}.tmp-",
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("write")
+    )
+}
+
 /// A destination path's temp-staging name, shared by every tier so
 /// [`is_staged_temp_name`] recognizes debris from any of them.
 fn temp_path_for(path: &Path, dir: &Path) -> PathBuf {
-    let temp_name = format!(
-        ".{}.tmp-{}",
-        path.file_name().and_then(|n| n.to_str()).unwrap_or("write"),
-        uuid::Uuid::new_v4()
-    );
-    dir.join(temp_name)
+    dir.join(format!("{}{}", staged_prefix(path), uuid::Uuid::new_v4()))
+}
+
+/// Remove the staged copies that interrupted writes to `path` left beside it.
+///
+/// A write killed before it publishes leaves its content behind under a name
+/// nothing reads. For most files that is harmless debris, but a credential
+/// that is withdrawn must not survive in such a copy.
+///
+/// Because this deletes, it matches the whole name [`temp_path_for`] gives,
+/// this destination's own name and a canonical UUID, where
+/// [`is_staged_temp_name`] is content with a substring. Only regular files
+/// go: a symlink or directory by that name is not one this module made.
+///
+/// The caller must be keeping every other write to `path` out: the temp file
+/// of a write in progress looks no different, and would be removed under it.
+/// The removals are not synced, so a caller that needs them to survive a
+/// power loss syncs the directory afterwards. Every copy is tried, and the
+/// first failure is returned.
+pub fn remove_staged_copies(path: &Path, seam: &dyn FaultSeam) -> io::Result<()> {
+    let prefix = staged_prefix(path);
+    let mut result = Ok(());
+    for entry in fs::read_dir(parent_dir(path)?)? {
+        let removed = entry.and_then(|entry| {
+            let name = entry.file_name();
+            let ours = name
+                .to_str()
+                .and_then(|name| name.strip_prefix(&prefix))
+                .is_some_and(|id| {
+                    uuid::Uuid::parse_str(id).is_ok_and(|parsed| parsed.to_string() == id)
+                });
+            if !ours || !entry.file_type()?.is_file() {
+                return Ok(());
+            }
+            match seam.remove_temp(&entry.path()) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+                _ => Ok(()),
+            }
+        });
+        result = result.and(removed);
+    }
+    result
 }
 
 /// Whether a directory entry's name LOOKS LIKE this module's temp-staging
@@ -1624,6 +1669,77 @@ mod tests {
             ),
             other => panic!("the measurement child process failed: {other:?}"),
         }
+    }
+
+    /// Why it matters: the sweep deletes by name in a directory it shares
+    /// with other files, the supervisor's state directory among them. Too
+    /// loose a match would delete someone else's file; too strict a one would
+    /// leave a withdrawn credential behind.
+    ///
+    /// Specified: of the entries beside `token`, only regular files named
+    /// `.token.tmp-<uuid>`, with the UUID as a write spells it, are removed.
+    /// The file itself, another destination's staged copy, near misses, a
+    /// directory and a symlink stay, and so does what the symlink points at.
+    #[farhelm_testtrace::test]
+    fn removing_staged_copies_takes_only_this_destinations_own() {
+        const ID: &str = "550e8400-e29b-41d4-a716-446655440000";
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("token");
+        let mut keep = vec![
+            "token".to_owned(),
+            format!(".other.tmp-{ID}"),
+            format!(".token.tmp-{}", ID.to_uppercase()),
+            format!(".token.tmp-{ID}.bak"),
+            ".token.tmp-".to_owned(),
+            format!("token.tmp-{ID}"),
+        ];
+        for name in &keep {
+            std::fs::write(tmp.path().join(name), b"keep").unwrap();
+        }
+        let directory = format!(".token.tmp-{}", uuid::Uuid::new_v4());
+        std::fs::create_dir(tmp.path().join(&directory)).unwrap();
+        let link = format!(".token.tmp-{}", uuid::Uuid::new_v4());
+        std::os::unix::fs::symlink(&path, tmp.path().join(&link)).unwrap();
+        keep.extend([directory, link]);
+        let staged = [
+            tmp.path().join(format!(".token.tmp-{ID}")),
+            temp_path_for(&path, tmp.path()),
+        ];
+        for copy in &staged {
+            std::fs::write(copy, b"staged").unwrap();
+        }
+
+        remove_staged_copies(&path, &RealFs).unwrap();
+
+        let mut left: Vec<_> = std::fs::read_dir(tmp.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        keep.sort();
+        assert_eq!(left, keep);
+        assert_eq!(std::fs::read(&path).unwrap(), b"keep");
+    }
+
+    /// Why it matters: a caller withdrawing a credential reports success only
+    /// when no copy is left, so a copy that could not be removed must reach
+    /// it, and must not stop the others from going.
+    ///
+    /// Specified: with two staged copies and every removal failing, both are
+    /// tried and the failure is returned.
+    #[farhelm_testtrace::test]
+    fn a_staged_copy_that_cannot_be_removed_is_reported_after_trying_all() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("token");
+        for _ in 0..2 {
+            std::fs::write(temp_path_for(&path, tmp.path()), b"staged").unwrap();
+        }
+        let mut seam = TestSeam::failing_at("remove_temp");
+        seam.record_cleanup = true;
+
+        let error = remove_staged_copies(&path, &seam).expect_err("no copy could be removed");
+        assert!(error.to_string().contains("injected failure"), "{error}");
+        assert_eq!(seam.calls(), ["remove_temp", "remove_temp"]);
     }
 
     /// An `abandon` whose removal fails REPORTS the failure rather than

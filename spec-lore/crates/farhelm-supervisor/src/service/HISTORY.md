@@ -8,6 +8,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   so the helm can explain the failure. Refusals for invalid content still use fixed text to avoid echoing the
   credential.
 
+- 2026-12-24 (R-4FXJF): the maintainer decided that removing a credential also removes the staged copies an interrupted
+  write left for its slot ("Clean up copies on removal"). Source: triage outcome
+  `interrupted-delivery-leaves-token-copy.md`. That a write clears them too is the choice of the plan
+  `removed-credentials-stay-removed`, since a removal may never follow.
+
 - 2026-12-08 (R-B18YY): the maintainer accepted, as a known limitation with no code change, that an owed hint can stay
   owed behind terminal output on a saturated connection until the helm's 30-second backstop poll, so a host's session
   list can lag by up to about 30 seconds; preferred over queueing the owed hint in line with the output or the helm
