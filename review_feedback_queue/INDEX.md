@@ -1555,11 +1555,6 @@ consequences.
   `HostSentence::accessible_name()` into plain strings concatenated with app prose, dropping LRI/PDI BiDi isolation in
   picker tooltips and error banners (`R-7KPFS`, `R-BHA03`, `R-V21EK`, `R-N9C6S`, `R-95RYK`).
 
-- [`trailing-terminal-voice-fails-open-on-ended-status.md`](trailing-terminal-voice-fails-open-on-ended-status.md) —
-  `AttachedTerminal::voice_destination_status` and `upload_input` (`terminal/attached.rs:1707-1799`) do not check
-  `row.stale` or match `SessionStatus` exhaustively, failing open on `Exited`, `Error`, and `Interrupted` rows and
-  hiding the landed WAV path during exit races (`R-D30DP`).
-
 - [`trailing-direct-agent-clear-allows-voice-autosubmit.md`](trailing-direct-agent-clear-allows-voice-autosubmit.md) —
   `DirectAgentView` `/clear` (`direct_agent/view.rs:4238-4269,4488-4559`) empties the editor without bumping
   `voice_generation`, letting pre-`/clear` voice uploads auto-submit into the new conversation or cleared queue.

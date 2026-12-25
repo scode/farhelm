@@ -3492,6 +3492,33 @@ mod voice {
         );
     }
 
+    /// After a Restart the session's row can say exited until the host's next
+    /// refresh, while its terminal is already live again. The status alone must
+    /// not refuse a recording then. Delivery is the place that asks.
+    #[gpui::test]
+    fn voice_records_while_the_row_still_says_exited(cx: &mut TestAppContext) {
+        let (mut fleet, mic, _transfers) = live(cx);
+        let exited = serde_json::json!({"state": "exited", "exit_code": 0});
+        fleet.helm.push(change(
+            listing_meta(&["a", "b"], 2, false),
+            &[session("a").status(exited)],
+            &[],
+        ));
+        settle(fleet.cx);
+        let ended = fleet.cx.update(|_, cx| {
+            let store = crate::session::current_store(cx).unwrap().read(cx);
+            let row = store
+                .collections()
+                .get::<farhelm_proto::ui_channel::SessionRow>("a")
+                .unwrap();
+            matches!(row.info.status, farhelm_proto::SessionStatus::Exited { .. })
+        });
+        assert!(ended, "the premise: the row says exited");
+        listen(&mut fleet, &mic, 0);
+        say(&mut fleet, &mic, 0, vec![1]);
+        assert!(fleet.cx.update(|_, cx| controller::active(cx)));
+    }
+
     /// A shell tab hides the agent. The microphone may not go on listening
     /// behind it, and the notice leads back to the tab that has the bar.
     #[gpui::test]

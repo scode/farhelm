@@ -1,7 +1,7 @@
 +++
 summary = "A session terminal: the uncached renderer owning its grid model, the attached stream and its local fault restart, the tab strip, file and web link displays and clicks, file copy and download, attachments (uploads), tunnels, text size and frame color."
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-grid-model","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-input-mapping","crates/gui/farhelm-gui/src/voice"]
-wire_depends = ["crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel"]
+wire_depends = ["crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel"]
 implements = ["terminal-core","terminal-links","file-links","attachments","open-url-and-tunnels","session-view","keyboard-focus","desktop-chrome-and-ui","destructive-consent","sessions-delete","sessions-lifecycle","helm-connection","terminal-tabs","direct-agents","security"]
 implements_rules = ["R-VQKYV","R-B37QE","R-SD8RV","R-G048R","R-ZAXXN","R-9VCZC","R-6VHWT","R-EF4P7","R-2P4J5","R-MC1DX","R-D30DP","R-4MQ7F","R-3N5WK","R-8XZ82","R-A2RY0","R-3J7J9"]
 

@@ -1943,7 +1943,7 @@ impl AttachedTerminal {
 
     /// What to type for a finished recording. One input group keeps Enter behind the complete paste on the same
     /// attachment. The error says why it must not be typed: the user or the program has left the terminal it was sent
-    /// to, or the agent is waiting and might treat even the paste as an answer (R-D30DP).
+    /// to, the agent is waiting and might treat even the paste as an answer, or the session reads ended (R-D30DP).
     fn recording_input(
         &self,
         uploaded: &Uploaded,
@@ -1959,13 +1959,22 @@ impl AttachedTerminal {
         let Some(status) = self.voice_destination_status(cx) else {
             return Err(Undelivered::Disconnected);
         };
-        if *status == SessionStatus::Waiting {
-            return Err(Undelivered::Waiting);
-        }
+        // Only delivery asks whether the session reads ended. After a Restart the row can go on saying so until the
+        // host's next refresh, so asking before recording or Send would refuse a running agent. Here the same lag costs
+        // one more Send.
+        let may_submit = match status {
+            SessionStatus::Running | SessionStatus::Idle => true,
+            // Nobody can say whether a question is up, which Enter would answer.
+            SessionStatus::Unknown => false,
+            SessionStatus::Waiting => return Err(Undelivered::Waiting),
+            SessionStatus::Exited { .. }
+            | SessionStatus::Error { .. }
+            | SessionStatus::Interrupted => return Err(Undelivered::ReadEnded),
+        };
         let mut group = pasted_text(&format!("{preamble} {}", uploaded.typed()));
         // If we can't inspect the window, we can't rule out an intervening dialog. As with a known
         // dialog, leave Enter to the user.
-        if *status != SessionStatus::Unknown
+        if may_submit
             && guard.can_submit
             && guard.input == self.user_inputs
             && self.marked.is_none()

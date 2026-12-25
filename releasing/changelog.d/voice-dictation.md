@@ -20,12 +20,12 @@ Settings refuses Farhelm's fixed shortcuts for dictation, including those for Co
 keys that move the cursor in text, such as Cmd+Left, and dictation then takes them over in the prompt editor.
 
 Automatic submission depends on the terminal agent's reported status when the upload finishes. If its status reads
-**Waiting**, Farhelm types nothing and keeps the recording for you to send again. That needs no second upload. If the
-status is unknown, Farhelm pastes the prompt and leaves Enter to you. It also leaves Enter to you if you type in the
-terminal or open a dialog after sending the recording, or if you were composing text with an input method when you sent
-it, when the upload started or when it finished. Farhelm can miss a permission question, in which case the automatic
-Enter can still approve an action you didn't intend to allow. For a directly integrated agent, a pending permission
-request leaves the prompt in your draft.
+**Waiting** or says that the agent has ended, Farhelm types nothing and keeps the recording for you to send again. That
+needs no second upload. If the status is unknown, Farhelm pastes the prompt and leaves Enter to you. It also leaves
+Enter to you if you type in the terminal or open a dialog after sending the recording, or if you were composing text
+with an input method when you sent it, when the upload started or when it finished. Farhelm can miss a permission
+question, in which case the automatic Enter can still approve an action you didn't intend to allow. For a directly
+integrated agent, a pending permission request leaves the prompt in your draft.
 
 If something interrupts a recording, what you said is kept: the microphone fails, the agent exits, you switch to another
 session, the host disconnects or suspends, or Farhelm quits or crashes. It waits in its session with the reason. You can

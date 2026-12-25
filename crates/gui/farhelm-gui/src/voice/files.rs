@@ -66,7 +66,11 @@ pub(crate) enum Undelivered {
     Switched,
     /// The agent was waiting for an answer, which the prompt could have become.
     Waiting,
+    /// The surface lost its agent: it exited, its chat broke off, or the recovery card took its place.
     AgentEnded,
+    /// Only the session's status said that the agent had ended. Right after a Restart it can still say so although the
+    /// agent is running again, so this must not claim the end as a fact (R-D30DP).
+    ReadEnded,
     Disconnected,
     /// The chat's draft holds as many attachments as it can.
     Full,
@@ -138,6 +142,9 @@ impl Stopped {
                 "Not sent because the agent was waiting for an answer."
             }
             Self::NotSent(Undelivered::AgentEnded) => "Not sent because the agent ended.",
+            Self::NotSent(Undelivered::ReadEnded) => {
+                "Not sent because the session's status showed the agent had ended."
+            }
             Self::NotSent(Undelivered::Disconnected) => {
                 "Not sent to the agent because the session disconnected."
             }

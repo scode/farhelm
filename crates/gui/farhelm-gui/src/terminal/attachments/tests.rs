@@ -804,6 +804,55 @@ fn a_voice_upload_waits_instead_of_answering_a_waiting_agent(cx: &mut TestAppCon
     h.assert_delivered();
 }
 
+/// The host can report an agent as ended before its terminal shows an exit, or without one. Whatever still reads that
+/// terminal, a shell perhaps, must not get the prompt, let alone Enter. The recording waits with its path for the user,
+/// who can restart the agent and press Send again.
+#[gpui::test]
+fn a_voice_upload_types_nothing_for_an_ended_agent(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let statuses = [
+        SessionStatus::Exited { exit_code: Some(0) },
+        SessionStatus::Error {
+            detail: "no such program".into(),
+            failed_run: None,
+            agent_ended: false,
+        },
+        SessionStatus::Interrupted,
+    ];
+    for (index, ended) in statuses.into_iter().enumerate() {
+        h.agent_status(SessionStatus::Running);
+        let (_, wav) = h.dictate();
+        // Sending the kept recording again counts as an upload too.
+        let name = format!("voice-{}.wav", 2 * index + 1);
+        let answer = h.upload(UploadSource::Bytes(wav), &name);
+        h.agent_status(ended.clone());
+        h.cx.update(|_, cx| h.owner.read(cx).voice_accepts_kept(cx))
+            .expect("the terminal has seen no exit, and the status alone refuses no Send");
+        h.answer(answer, Ok("/state/voice.wav".into()));
+        assert_eq!(h.sent(), [], "{ended:?}");
+        let id = h.kept(Stopped::NotSent(Undelivered::ReadEnded));
+        // The agent may be running again by now, so the words must not claim that it ended.
+        let words = test_support::label(h.cx, "voice-kept-status").unwrap();
+        assert!(
+            words.starts_with("Not sent because the session's status showed the agent had ended."),
+            "{words}"
+        );
+
+        h.agent_status(SessionStatus::Idle);
+        assert_eq!(h.sent(), [], "nothing goes without a new Send");
+        h.send(id);
+        assert!(h.uploads().is_empty(), "the host already has the file");
+        assert_eq!(
+            h.sent(),
+            [
+                (typed("Listen. /state/voice.wav "), true),
+                (GridInput::Text { data: "\r".into() }, true),
+            ]
+        );
+        h.assert_delivered();
+    }
+}
+
 /// The finding this behavior exists for: a refused upload used to take the speech with it. The bar gives the host's
 /// words, which aren't trusted to be printable, and Send tries again.
 #[gpui::test]
