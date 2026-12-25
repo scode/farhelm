@@ -53,6 +53,7 @@
 //! explicitly cancellable at their registrations. Shared operation helpers
 //! also serve the agent relay, whose caller supplies its own ownership.
 
+use crate::approvals::LaunchWaits;
 use crate::manager;
 use crate::workspace_trust::{
     TrustDestination, TrustResolvedLaunch, configured_launch_workspace_trust,
@@ -4379,7 +4380,15 @@ async fn delete_session_teardown(
             "the target host's connection changed while this delete waited for approval; nothing was deleted, retry to approve its current state".to_string(),
         )));
     }
-    let _deleting = state.approvals.deny_session(key);
+    // The user's Delete waits in the supervisor for a command the session's
+    // agent has in flight, so it must not leave the helm holding one open for
+    // an environment launch. An agent's Delete never waits there.
+    let launch_waits = if agent_connection.is_none() {
+        LaunchWaits::End
+    } else {
+        LaunchWaits::Keep
+    };
+    let _deleting = state.approvals.deny_session(key, launch_waits);
     let outcome = client
         .delete_session_fenced(id, guard, agent_connection.is_some(), false)
         .await?;
@@ -5310,16 +5319,17 @@ async fn finish_replacement(
     guard: farhelm_proto::DeleteGuard,
     bulk: bool,
 ) -> anyhow::Result<Replaced> {
-    // As for an ordinary delete: requests the source has waiting for the
-    // user, or on their way to a card, would otherwise hold the delete behind
-    // their request fence. Held until the delete answers.
+    // As for the user's ordinary delete: requests the source has waiting for
+    // the user, on their way to a card, or waiting for an environment launch,
+    // would otherwise hold the delete behind their request fence. Held until
+    // the delete answers.
     let _deleting = {
         // Fence viewer writes before copying their state. The per-session
         // deletion mark keeps the fence through the supervisor call without
         // holding the shared mutation gate across that call.
         let _session_mutation = state.tunnels.mutation.lock().await;
         let source = store::SessionKey::new(claim.host, id);
-        let deleting = state.approvals.deny_session(&source);
+        let deleting = state.approvals.deny_session(&source, LaunchWaits::End);
         if state.store.inherit_viewer_state(
             &source,
             &store::SessionKey::new(claim.host, &created.id),

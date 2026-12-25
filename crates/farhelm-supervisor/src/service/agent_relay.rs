@@ -257,13 +257,15 @@ impl HelmLink {
     /// holds it until the pending entry resolves one way or the other — a
     /// late [`HelmLink::complete`], or the sender being dropped or
     /// completed by [`HelmLink::fail_all`] when the link dies. Every other
-    /// ending drops it immediately, and each is a point at which the
-    /// mutation provably cannot still be running: never queued, the queue
-    /// gone, or an answer already in hand. A fourth ending is a connection
-    /// loss after the request was queued but before an answer arrived; the
-    /// mutation may still be running on the helm, so the fence is not held
-    /// across that ending. That is a known gap accepted by this relay: the
-    /// connection loss is the only terminal event this side can observe.
+    /// ending drops it immediately: never queued, the queue gone, or an
+    /// answer already in hand. In the first two the mutation cannot be
+    /// running. An answer means the helm is done with it, except that an
+    /// environment launch the helm has stopped waiting for carries on by
+    /// itself (R-XMMNT). A fourth ending is a connection loss after the
+    /// request was queued but before an answer arrived; the mutation may
+    /// still be running on the helm, so the fence is not held across that
+    /// ending. That is a known gap accepted by this relay: the connection
+    /// loss is the only terminal event this side can observe.
     ///
     /// The hold is therefore bounded by the LINK's life rather than by any
     /// clock, and that is the intended shape rather than a leak: while a

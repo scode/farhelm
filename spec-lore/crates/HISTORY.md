@@ -44,6 +44,12 @@ or removing a cited rule; nothing here is a current rule.
   arguments for the destination and keeps the rest; both had said the helm launches the stored launch as is, leaving out
   the trust recompute R-89YGK already described. No behavior changed; source: plan `codex-guarded-review` and its
   landing spec review.
+- 2026-12-24 (R-4TE2D, R-MZC01, R-XMMNT): the maintainer approved the wording under which a user's Delete or a Replace
+  no longer waits out an environment launch that the asking agent started. Until then the Delete waited behind the
+  agent's request for as long as the environment took to set up, up to thirty minutes. The planner did not choose to
+  release the fence when the launch is handed to its own task, because an agent's Delete of the asking session, which
+  R-3GFG3 refuses while the fence is held, would then go through during the launch; source: the maintainer's planning
+  answers for the `deletes-finish-or-say-why` plan (triage outcome `delete-waits-for-agent-environment-launch`).
 
 ## Test support
 

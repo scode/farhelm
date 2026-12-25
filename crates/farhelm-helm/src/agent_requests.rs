@@ -4807,7 +4807,8 @@ async fn clone_environment_for_agent(
 /// agent-allowed variant, which only an Allow here produces.
 /// `own_host_session_action` is false and the kind requires the user's
 /// direct Allow, so no host setting skips it. The task belongs to the helm:
-/// if this request's relay gives up first, the launch carries on.
+/// if this request's relay gives up first, or the user deletes or replaces
+/// the asking session meanwhile, the launch carries on.
 async fn launch_environment_for_agent(
     state: &Arc<AppState>,
     origin: AgentOrigin,
@@ -4967,26 +4968,38 @@ async fn launch_environment_for_agent(
     // Planning before approval and registering the launch afterwards can
     // use up the relay's margin before this wait begins.
     // The launch task continues and the host's attention area shows progress.
-    let session =
-        match tokio::time::timeout(farhelm_proto::approvals::ENVIRONMENT_LAUNCH_WAIT, result).await
-        {
-            Ok(Ok(outcome)) => outcome?,
-            Ok(Err(_)) => anyhow::bail!(
-                "the launch task ended without a result; check farhelm agent sessions and the host \
+    //
+    // The asking session's supervisor holds its request fence until this
+    // answers, and a user's Delete or a Replace of that session waits behind
+    // the fence. So the wait also ends when one of those begins (R-GX2TV).
+    let asker = SessionKey::new(origin.host, asking_session);
+    let waited = tokio::time::timeout(farhelm_proto::approvals::ENVIRONMENT_LAUNCH_WAIT, async {
+        tokio::select! {
+            // A launch that has already ended is still answered with its own
+            // result, whatever else ended the wait.
+            biased;
+            ended = result => Some(ended),
+            () = state.approvals.launch_wait_ended(&asker) => None,
+        }
+    })
+    .await;
+    let session = match waited {
+        Ok(Some(Ok(outcome))) => outcome?,
+        Ok(Some(Err(_))) => anyhow::bail!(
+            "the launch task ended without a result; check farhelm agent sessions and the host \
              list before launching again"
-            ),
-            Err(_) => {
-                return Err(anyhow::Error::new(crate::SupervisorError::helm(
-                    ErrorKind::Timeout,
-                    format!(
-                        "the new sandbox or container is still being set up after {} minutes; it \
-                     carries on, and its session will appear in farhelm agent sessions once it \
-                     exists. Do not launch it again",
-                        farhelm_proto::approvals::ENVIRONMENT_LAUNCH_WAIT.as_secs() / 60
-                    ),
-                )));
-            }
-        };
+        ),
+        // One text for both endings of the wait, so it names neither.
+        Ok(None) | Err(_) => {
+            return Err(anyhow::Error::new(crate::SupervisorError::helm(
+                ErrorKind::Timeout,
+                "the new sandbox or container is still being set up; it carries on, and its \
+                 session will appear in farhelm agent sessions once it exists. Do not launch it \
+                 again"
+                    .to_string(),
+            )));
+        }
+    };
     // The new host normally has a published connection by now. If it was
     // lost in the moments since, the reply keeps the entry prefix and marks
     // itself stale rather than naming a host it cannot vouch for.
@@ -12179,6 +12192,29 @@ mod tests {
         }
     }
 
+    /// Poll `check` every 20 ms until it yields a value, failing after 20
+    /// seconds with what `failure` says then. For facts that have no change
+    /// signal of their own to wait on (see each caller).
+    async fn poll_until<T, Fut>(
+        mut check: impl FnMut() -> Fut,
+        failure: impl FnOnce() -> String,
+    ) -> T
+    where
+        Fut: std::future::Future<Output = Option<T>>,
+    {
+        let polled = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            loop {
+                if let Some(value) = check().await {
+                    return value;
+                }
+                // sleep-ok: polling interval, bounded by the timeout above.
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        polled.unwrap_or_else(|_| panic!("{}", failure()))
+    }
+
     /// Ordinary agent create and spawn both compose choices rather than
     /// inheriting a stored launch. Approval and dispatch must receive the
     /// same destination-normalized trust, including when an old client's
@@ -16089,6 +16125,9 @@ mod tests {
         /// while registration is still pending.
         next_place_read: std::sync::Mutex<Option<Arc<tokio::sync::Barrier>>>,
         builds: std::sync::atomic::AtomicUsize,
+        /// When set, a build waits here once counted, before it is refused, so
+        /// a test can act while an allowed launch is still being set up.
+        build_gate: std::sync::Mutex<Option<Arc<ProviderGate>>>,
         /// Makes `destroy` fail, for the environment Delete's failure path.
         fail_destroy: std::sync::atomic::AtomicBool,
         /// How many times `destroy` was asked, failed or not.
@@ -16096,14 +16135,14 @@ mod tests {
         /// When set, `destroy` waits here once counted (and before failing,
         /// if `fail_destroy` says so), so a test can hold a destruction past
         /// the host reply bound and then let it end.
-        destroy_gate: std::sync::Mutex<Option<Arc<DestroyGate>>>,
+        destroy_gate: std::sync::Mutex<Option<Arc<ProviderGate>>>,
     }
 
-    /// Where [`RunningContainers::destroy`] waits while a test holds it: it
-    /// signals `entered` on arrival and goes on once `release` is signalled.
-    /// Both are `Notify` permits, so either side may come first.
+    /// Where [`RunningContainers`]' build or `destroy` waits while a test holds
+    /// it: it signals `entered` on arrival and goes on once `release` is
+    /// signalled. Both are `Notify` permits, so either side may come first.
     #[derive(Default)]
-    struct DestroyGate {
+    struct ProviderGate {
         entered: tokio::sync::Notify,
         release: tokio::sync::Notify,
     }
@@ -16156,6 +16195,11 @@ mod tests {
         ) -> anyhow::Result<crate::environment::PreparedArtifact> {
             self.builds
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let gate = self.build_gate.lock().unwrap().clone();
+            if let Some(gate) = gate {
+                gate.entered.notify_one();
+                gate.release.notified().await;
+            }
             anyhow::bail!(STAND_IN_BUILD_REFUSAL)
         }
         async fn create(
@@ -17262,6 +17306,260 @@ mod tests {
             before,
             "the failed launch removed the environment it registered"
         );
+    }
+
+    /// An environment launch held while it is being set up, for the tests of
+    /// what ends the helm's wait for one.
+    struct HeldLaunch {
+        /// The supervisor of the asking session's host. It answers nothing by
+        /// itself, so a test decides when a Delete of the asker ends, as the
+        /// real one's request fence would.
+        supervisor: crate::rest_harness::FakeSupervisor,
+        /// The asking agent's request.
+        request: tokio::task::JoinHandle<AgentOutcome>,
+        /// Holds the launch's image build.
+        build: Arc<ProviderGate>,
+        /// The session-owned rows from before the launch registered its own.
+        rows_before: Vec<HostId>,
+    }
+
+    /// Have `remote-a` on `remote` ask for a new container on the local host,
+    /// allow it, and return once its image build is being held. The caller
+    /// holds the UI seat, without which no card is shown.
+    async fn hold_environment_launch(
+        h: &Harness,
+        remote: HostId,
+        containers: &RunningContainers,
+    ) -> HeldLaunch {
+        use crate::rest_harness::FakeSupervisor;
+
+        // The fleet's scripted host only lists sessions, so the asker's host
+        // reconnects to a supervisor that this test answers for.
+        let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
+        let supervisor = tokio::spawn(FakeSupervisor::accept(peer_side));
+        let incarnation = h.manager.status(remote).unwrap().incarnation;
+        h.fleet
+            .edit(remote, |script| script.peer = Some(client_side));
+        h.fleet.kill_connection(remote);
+        h.await_refreshed_after(remote, incarnation).await;
+        let supervisor = supervisor.await.unwrap();
+
+        put_recipe(h, "dev").await;
+        let build = Arc::new(ProviderGate::default());
+        *containers.build_gate.lock().unwrap() = Some(Arc::clone(&build));
+        let rows_before = owned_rows(h).await;
+        let place = listed_name(h, local_id(&h.store).await).await;
+        let handler = HelmAgentRequests::for_state(&h.state);
+        let origin = origin_of(h, remote);
+        let request = tokio::spawn(async move {
+            handler
+                .handle(
+                    origin,
+                    "remote-a",
+                    AgentVerb::CreateEnvironment {
+                        recipe: "dev".into(),
+                        container_host: Some(place),
+                        templates: Vec::new(),
+                        edits: environment_edits(),
+                    },
+                )
+                .await
+        });
+        await_card(h, &request).await;
+        assert_eq!(
+            answer_card(h, "allow").await,
+            axum::http::StatusCode::NO_CONTENT
+        );
+        tokio::time::timeout(std::time::Duration::from_secs(20), build.entered.notified())
+            .await
+            .expect("the allowed launch reached its image build");
+        assert!(
+            !request.is_finished(),
+            "premise: the agent is waiting for the launch"
+        );
+        HeldLaunch {
+            supervisor,
+            request,
+            build,
+            rows_before,
+        }
+    }
+
+    /// Why: the supervisor makes a user's Delete wait until the helm answers
+    /// the command the session's agent has in flight, and an environment can
+    /// take half an hour to set up. A user who deletes or replaces the session
+    /// must not wait for that, and the environment they allowed must not be
+    /// lost either.
+    ///
+    /// Spec: with an allowed launch still being set up, the user's Delete of
+    /// the asking session, and the Delete inside a Replace of it, end the
+    /// agent's wait before the supervisor has answered that Delete. The agent
+    /// hears an unknown outcome (`Timeout`) that says the launch carries on and
+    /// names no number of minutes. The launch does carry on: its environment
+    /// stays registered, and once the build is let go the launch task runs to
+    /// its own end (here a failure, which removes the environment).
+    #[farhelm_testtrace::test]
+    async fn a_users_delete_or_replace_ends_the_wait_for_an_environment_launch() {
+        use farhelm_proto::ControlMsg;
+        use tower::ServiceExt as _;
+
+        for replace in [false, true] {
+            let (h, _, remote, containers) = container_fleet().await;
+            let _gui = h.manager.ui_seat().hold();
+            let HeldLaunch {
+                mut supervisor,
+                request,
+                build,
+                rows_before,
+            } = hold_environment_launch(&h, remote, &containers).await;
+
+            let asker = h.session_ref(remote, "remote-a");
+            let (method, uri, body) = if replace {
+                ("POST", format!("/api/sessions/{asker}/replace"), "{}")
+            } else {
+                ("DELETE", format!("/api/sessions/{asker}"), "")
+            };
+            let router = h.router();
+            let deletion = tokio::spawn(
+                router.oneshot(
+                    axum::http::Request::builder()
+                        .method(method)
+                        .uri(uri)
+                        .header("host", "127.0.0.1:7433")
+                        .header("content-type", "application/json")
+                        .body(axum::body::Body::from(body))
+                        .unwrap(),
+                ),
+            );
+            if replace {
+                let ControlMsg::CreateSession { req_id, cwd, .. } = supervisor.recv().await else {
+                    panic!("Replace creates its new session first");
+                };
+                supervisor
+                    .send(&ControlMsg::SessionCreated {
+                        req_id,
+                        session: SessionInfo {
+                            cwd,
+                            ..session("replacement", 100)
+                        },
+                    })
+                    .await;
+            }
+            let ControlMsg::DeleteSession {
+                req_id, session_id, ..
+            } = supervisor.recv().await
+            else {
+                panic!("replace {replace}: expected the asking session's Delete");
+            };
+            assert_eq!(session_id, "remote-a");
+
+            let outcome = tokio::time::timeout(std::time::Duration::from_secs(20), request)
+                .await
+                .expect("the wait ends while the Delete is still unanswered")
+                .unwrap();
+            let (kind, message) = refused(outcome);
+            assert_eq!(kind, ErrorKind::Timeout, "replace {replace}: {message}");
+            assert!(message.contains("it carries on"), "{message}");
+            assert!(!message.contains("minutes"), "{message}");
+            assert_eq!(
+                owned_rows(&h).await.len(),
+                rows_before.len() + 1,
+                "replace {replace}: the launch still holds its environment"
+            );
+
+            supervisor
+                .send(&ControlMsg::SessionDeleted {
+                    req_id,
+                    archived: false,
+                    notice: None,
+                })
+                .await;
+            assert_eq!(
+                deletion.await.unwrap().unwrap().status(),
+                axum::http::StatusCode::OK,
+                "replace {replace}"
+            );
+            build.release.notify_one();
+            poll_until(
+                || async { (owned_rows(&h).await == rows_before).then_some(()) },
+                || format!("replace {replace}: the launch task did not run to its end"),
+            )
+            .await;
+            assert_eq!(
+                containers.builds.load(std::sync::atomic::Ordering::SeqCst),
+                1,
+                "replace {replace}: one launch ran, once"
+            );
+        }
+    }
+
+    /// Why: an agent's Delete of a session with a command in flight is refused
+    /// rather than made to wait (R-91RPV). If it also ended the wait, the
+    /// target's agent would lose the result of its launch to a Delete that
+    /// deleted nothing.
+    ///
+    /// Spec: another agent's Delete reaches the target's supervisor, which
+    /// refuses it as it does while the fence is held. The launch's agent then
+    /// still gets the launch's own result, not the unknown outcome.
+    #[farhelm_testtrace::test]
+    async fn an_agents_delete_leaves_the_wait_for_an_environment_launch_running() {
+        use farhelm_proto::ControlMsg;
+
+        let (h, local, remote, containers) = container_fleet().await;
+        let _gui = h.manager.ui_seat().hold();
+        let HeldLaunch {
+            mut supervisor,
+            request,
+            build,
+            ..
+        } = hold_environment_launch(&h, remote, &containers).await;
+
+        let handler = HelmAgentRequests::for_state(&h.state);
+        let origin = origin_of(&h, local);
+        let target = h.session_ref(remote, "remote-a");
+        let deletion = tokio::spawn(async move {
+            handler
+                .handle(
+                    origin,
+                    "local-live",
+                    AgentVerb::Delete {
+                        session_id: Some(target),
+                        stop_if_running: true,
+                    },
+                )
+                .await
+        });
+        let ControlMsg::DeleteSession {
+            req_id,
+            refuse_if_agent_request_in_flight,
+            ..
+        } = supervisor.recv().await
+        else {
+            panic!("expected the agent's Delete");
+        };
+        assert!(
+            refuse_if_agent_request_in_flight,
+            "premise: an agent's Delete asks not to wait"
+        );
+        supervisor
+            .send(&ControlMsg::Error {
+                req_id,
+                kind: ErrorKind::Conflict,
+                message: "the target session has a Farhelm command in flight".into(),
+                create_unaccepted: false,
+            })
+            .await;
+        let (kind, message) = refused(deletion.await.unwrap());
+        assert_eq!(kind, ErrorKind::Conflict, "{message}");
+
+        build.release.notify_one();
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(20), request)
+            .await
+            .expect("the launch ends")
+            .unwrap();
+        let (kind, message) = refused(outcome);
+        assert_ne!(kind, ErrorKind::Timeout, "{message}");
+        assert!(message.contains(STAND_IN_BUILD_REFUSAL), "{message}");
     }
 
     /// Allow stays bound to the container host through registration. A
@@ -20610,30 +20908,6 @@ mod tests {
             (status, String::from_utf8(body.to_vec()).unwrap())
         }
 
-        /// Poll `check` every 20 ms until it yields a value, failing after 20
-        /// seconds with what `failure` says then. The one polling loop of
-        /// these tests, for facts that have no change signal of their own to
-        /// wait on (see each caller).
-        async fn poll_until<T, Fut>(
-            mut check: impl FnMut() -> Fut,
-            failure: impl FnOnce() -> String,
-        ) -> T
-        where
-            Fut: std::future::Future<Output = Option<T>>,
-        {
-            let polled = tokio::time::timeout(std::time::Duration::from_secs(20), async {
-                loop {
-                    if let Some(value) = check().await {
-                        return value;
-                    }
-                    // sleep-ok: polling interval, bounded by the timeout above.
-                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-                }
-            })
-            .await;
-            polled.unwrap_or_else(|_| panic!("{}", failure()))
-        }
-
         /// Wait until what `host` SHOWS (`ConnectionManager::state`, which
         /// a sealed host's record overrides) satisfies `predicate`. Polled,
         /// because the override does not pass through the connection's own
@@ -21288,8 +21562,8 @@ mod tests {
         }
 
         /// Hold [`RunningContainers::destroy`] at a fresh gate from now on.
-        fn hold_destruction(containers: &RunningContainers) -> Arc<DestroyGate> {
-            let gate = Arc::new(DestroyGate::default());
+        fn hold_destruction(containers: &RunningContainers) -> Arc<ProviderGate> {
+            let gate = Arc::new(ProviderGate::default());
             *containers.destroy_gate.lock().unwrap() = Some(Arc::clone(&gate));
             gate
         }

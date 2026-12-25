@@ -361,6 +361,7 @@ enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::an_allowed_environm
 After Allow the helm gives the registered launch task up to thirty minutes to return a result. The command's own relay
 budget starts when the request is queued for the helm and includes the ordinary reply allowance, nine minutes for
 approval and thirty minutes for the launch. If either wait (the helm's or the command's) ends while the launch is still
-running, the command reports an unknown outcome; the task carries on and the session appears in listings once it exists.
+running, as the helm's does when the user deletes or replaces the asking session, the command reports an unknown
+outcome; the task carries on and the session appears in listings once it exists.
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::an_allowed_environment_launch_runs_the_launch_task, review

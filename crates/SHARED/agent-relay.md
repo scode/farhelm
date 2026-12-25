@@ -1,5 +1,5 @@
 +++
-participants = ["crates/farhelm/src/agent","crates/farhelm-supervisor/src/service","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-supervisor/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-supervisor/src/service/core"]
+participants = ["crates/farhelm/src/agent","crates/farhelm-supervisor/src/service","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/sessions","crates/farhelm-supervisor/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-supervisor/src/service/core"]
 parts = ["agent-cli-core","agent-cli-approvals","agent-cli-launch","agent-cli-environments","sessions-delete","session-identity","session-creation"]
 +++
 
@@ -286,8 +286,9 @@ A mutating verb is fenced against its own asker being deleted mid-flight. The cr
 is validated once, but a rename, stop or restart stays in flight to the helm and back for as long as the user takes to
 answer its card, up to nine and a half minutes, ample room for a `DeleteSession` to revoke that very credential
 underneath it. So the supervisor claims a per-asking-session fence (`Supervisor::agent_request_locks`) before it checks
-the credential, and `handle_delete_session` waits on the same key before tearing anything down. An agent delete does not
-wait: it tries the fence and is refused with Conflict when it is held (R-3GFG3).
+the credential, and `handle_delete_session` waits on the same key before tearing anything down. It does not wait out an
+environment launch: a user's Delete or a Replace ends the helm's wait for one, and the helm's answer releases the fence
+(R-XMMNT). An agent delete does not wait: it tries the fence and is refused with Conflict when it is held (R-3GFG3).
 
 Why: checking first and claiming after leaves a gap a whole delete fits inside.
 
@@ -302,14 +303,17 @@ test:crates/farhelm-supervisor/src/service/handlers.rs::agent_deletes_refuse_cro
 Beyond R-4TE2D: this is the same per-asking-session fence (`Supervisor::agent_request_locks`).
 
 Why: a create that completes while the asking credential is being invalidated would otherwise leave a session running
-that nobody was told about.
+that nobody was told about. An environment launch is the exception when the asking session is deleted: it carries on,
+and its host and session appear in the lists like any other.
 
 enforced_by: review
 
 ### R-XMMNT: The fence ends with the mutation
 
 The fence is released when the mutation ends, not when the CLI's answer budget does: a budget expiring says nothing
-about whether the helm is still working, so the guard is held until the helm answers or the connection dies.
+about whether the helm is still working, so the guard is held until the helm answers or the connection dies. For an
+environment launch the helm answers with an unknown outcome as soon as a user's Delete or a Replace of the asking
+session needs the fence; the launch runs on its own task and carries on. An agent's Delete does not cause this.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/agent_relay.rs::a_mutations_fence_outlives_the_answer_budget
 

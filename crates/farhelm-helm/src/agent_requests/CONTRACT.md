@@ -161,9 +161,9 @@ see on the command line is in the agent-cli parts. Rules for changing the verb h
   under the `launch_environment_v2` wire kind tag for all new-environment cards, which `requires_direct_allow` and which
   an older UI fails to decode.
 - R-4K56R: An agent's environment launch answer waits for the launch task's result.
-- R-GX2TV: The helm bounds its wait for an approved environment launch's task to `ENVIRONMENT_LAUNCH_WAIT` (thirty
-  minutes) after Allow, then answers `Timeout` saying the launch carries on; neither its expiry nor the relay's cancels
-  the helm-owned task.
+- R-GX2TV: The helm waits for an approved environment launch's task until `ENVIRONMENT_LAUNCH_WAIT` (thirty minutes)
+  after Allow, or until a user's Delete or a Replace of the asking session needs its fence (R-XMMNT), then answers
+  `Timeout` saying the launch carries on; no end of this wait, nor of the relay's, cancels the helm-owned task.
 - R-YJGJ9: Templates hold a recipe separately from the install-identity host field; both together make the Host field
   inapplicable.
 
@@ -637,9 +637,13 @@ enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::an_allowed_environm
 
 Beyond R-003Z9 (after Allow the helm runs the launcher's launch task): the allowance is the one the relay adds for
 environment launches (`ENVIRONMENT_LAUNCH_WAIT`), so the agent normally hears the helm's `Timeout` before its relay
-gives up.
+gives up. A user's Delete or a Replace's removal of the asking session ends the wait early with the same `Timeout` kind.
+An agent's Delete does not.
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::a_users_delete_or_replace_ends_the_wait_for_an_environment_launch,
+test:crates/farhelm-helm/src/agent_requests.rs::an_agents_delete_leaves_the_wait_for_an_environment_launch_running,
+test:crates/farhelm-helm/src/approvals.rs::only_a_mark_that_ends_launch_waits_ends_one, review
 
 ### R-YJGJ9: Recipe and host in templates
 
