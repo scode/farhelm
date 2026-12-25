@@ -70639,3 +70639,26 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   with an explanation", in the same way for both. (With `omp-custom-system-prompt-overridden.md`.)
 - Execution: Fixed as decided. Change `toomzwntywux`, bookmark `plan/agents-start-behind-wrappers/07-reserved-flags`,
   [#6364](https://github.com/scode/farhelm/pull/6364/changes).
+
+## trailing-grok-build-ended-never-captured-wording.md
+
+- Outcome: `fix spec+code`
+- Assessment: A Grok Build 2.x session ends before Farhelm could confirm its saved conversation. The Restart button, its
+  menu and the recovery card say Farhelm never captured the conversation, although Grok may have reported it and only
+  the check of its saved files failed. The neighbouring Restart with… gives a different and more accurate reason.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. session_list/restart.rs:268-285
+  (not_captured_clause) has the records-come-later case only for a running session; the ended arm at 279-281 says 'never
+  captured'. The supervisor's refusal does the same (farhelm-proto/src/lib.rs, unavailable_reason, the '(Some(name),
+  Some(_), true)' arm). launcher/entry.rs:497-499 already separates the case. Correction: its words have since changed
+  to 'Farhelm couldn't find a saved conversation to resume for this Grok session'. The app's text is followed by a note
+  about confirming Grok's saved conversation (restart.rs:152-170), which softens the contradiction. The current wording
+  follows the rule, so this is not only a code defect. Not verified: How often a Grok 2.x session ends with a reported
+  but unconfirmed conversation. Bucket: `other`. 'other' is right: wording only.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix spec+code`. Rules to change: R-1DHJ0, R-C34JG.
+- Completion criteria: Add a Grok Build 2.x case for ended sessions in both places, reusing the words Restart with…
+  already shows, and name the exception in R-1DHJ0. About 50 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `rpyypntnwnpy`, bookmark `plan/agents-start-behind-wrappers/08-grok-ended-words`,
+  [#6365](https://github.com/scode/farhelm/pull/6365/changes).

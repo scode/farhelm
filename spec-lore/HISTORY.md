@@ -1771,6 +1771,12 @@ retired: R-ZP6WB
   this narrows the focus rulebook confirmed on 2026-11-10: the card is home only while the main tab is shown, because a
   usable shell tab must hold focus. The maintainer approved the wording of R-KE5VJ, R-M0DN7 and R-X3S14. Source: triage
   and planning answers for the `tab-closes-ask-and-report` plan.
+- 2026-12-24 (R-1DHJ0, R-C34JG): asked whether every message that says something untrue should be corrected, the
+  maintainer chose "Fix them all". For an ended Grok Build 2.x session whose saved conversation Farhelm couldn't
+  confirm, the reason used to be that the conversation was never captured, although Grok reports its ID at startup and
+  only the check of its saved records may have failed. It now says that no saved conversation was found, in the words
+  that Restart with… already used. Source: triage outcome `trailing-grok-build-ended-never-captured-wording.md`, plan
+  `agents-start-behind-wrappers`.
 
 ## Deleting sessions
 

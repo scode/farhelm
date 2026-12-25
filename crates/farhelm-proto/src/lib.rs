@@ -1833,9 +1833,12 @@ impl RestartOffer {
     /// For [`RestartOffer::NotCaptured`] the reason says, for an agent that
     /// reports conversations, when Restart normally becomes available
     /// ([`AgentKind::restart_readiness`]), naming the agent, or for an ended
-    /// session that its conversation was never captured. "Normally" because
-    /// the supervisor answering here does not know whether the report is
-    /// still coming. It carries no invitation to send feedback: agents read
+    /// session that its conversation was never captured. An ended Grok Build
+    /// 2.x session's says instead that Farhelm couldn't find a saved
+    /// conversation: that agent reports its ID at startup, so the ID may well
+    /// have arrived and only the check of its saved records failed. "Normally"
+    /// because the supervisor answering here does not know whether the report
+    /// is still coming. It carries no invitation to send feedback: agents read
     /// it through the `farhelm` command, where the app's help menu means
     /// nothing.
     ///
@@ -1881,6 +1884,11 @@ impl RestartOffer {
                          can resume has been captured; for {name} sessions, Restart normally \
                          becomes available {}. Until then, Replace starts the session over",
                         readiness.clause(ReadinessWording::Neutral)
+                    ),
+                    (Some(name), Some(RestartReadiness::GrokBuild), true) => format!(
+                        "Restart needs this session's own conversation, and Farhelm couldn't \
+                         find a saved conversation to resume for this {name} session; Replace \
+                         starts the session over"
                     ),
                     (Some(name), Some(_), true) => format!(
                         "Restart needs this session's own conversation, and Farhelm never \
@@ -7095,6 +7103,10 @@ mod tests {
 
     /// Built-in reporters have a known readiness moment with wording for both readers.
     /// A user-provided reporter cannot predict when it writes a conversation.
+    /// Once the session has ended there is no timing to give (R-C34JG): the
+    /// refusal says that the conversation was never captured, or for Grok
+    /// Build 2.x that no saved conversation was found, because that agent's
+    /// report may have arrived and only its saved records are missing.
     ///
     /// Why: these are the one source of the "when does Restart become
     /// available" facts for the app, the supervisor's refusal and the agent
@@ -7176,11 +7188,20 @@ mod tests {
                 }
                 StreamKind::Grid => {}
             }
-            assert!(
-                ended.contains(&format!(
-                    "Farhelm never captured this {name} session's conversation"
-                )) && !ended.contains("becomes available"),
-                "an ended session will not report again: {ended}"
+            // Grok Build 2.x reports its ID before the saved records Restart needs, so an ended session's ID may
+            // have been captured.
+            let ended_reason = if readiness == RestartReadiness::GrokBuild {
+                format!("couldn't find a saved conversation to resume for this {name} session")
+            } else {
+                format!("never captured this {name} session's conversation")
+            };
+            assert_eq!(
+                ended,
+                format!(
+                    "Restart needs this session's own conversation, and Farhelm {ended_reason}; Replace starts the \
+                     session over"
+                ),
+                "an ended session will not report again"
             );
             assert!(
                 reason.contains(&format!(

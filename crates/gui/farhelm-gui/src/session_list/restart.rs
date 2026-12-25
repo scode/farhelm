@@ -232,6 +232,11 @@ pub(crate) fn offer_clause(
 /// timing, the one source of those facts); once the agent has ended that would be false, so it says the conversation
 /// was never captured. A kind that names no agent gets the same shape with no per-agent claim.
 ///
+/// An ended Grok Build 2.x session gets other words. That agent reports its conversation at startup, before the
+/// records Restart needs exist, so Farhelm may well have the ID when only the check of those records failed, and
+/// "never captured" would be false. Its reason says that no saved conversation was found, as a greyed Restart with…
+/// does for a command launch (`launcher/entry.rs`).
+///
 /// A directly integrated agent's reason is different (R-1DHJ0): running or ended, it says Farhelm has no conversation
 /// it can resume for the session, naming the agent, then [`restart_with_pointer`], then `start_over`, so the way back
 /// to a conversation comes before the way to start over. It states no timing and no capture, because its
@@ -275,6 +280,9 @@ fn not_captured_clause(
             ),
             (None, false) => format!(
                 "Restart becomes available once Farhelm captures this session's conversation; until then, {start_over}"
+            ),
+            (Some((name, _)), true) if info.launch.reports_before_records() => format!(
+                "Farhelm couldn't find a saved conversation to resume for this {name} session; {start_over}"
             ),
             (Some((name, _)), true) => format!(
                 "Farhelm never captured this {name} session's conversation, so Restart can't resume it; {start_over}"
@@ -829,6 +837,52 @@ mod tests {
         ] {
             assert!(installed.contains(words), "{installed}");
         }
+    }
+
+    /// Why this matters: Grok Build 2.x reports its conversation at startup, and Restart waits for the saved records.
+    /// When such a session ends without them, "Farhelm never captured this conversation" can be false.
+    /// Specified: ended or interrupted, the hover help and the menu's description say that no saved conversation was
+    /// found, then the way to start over, then the note on Grok's saved conversation and the invitation. While the
+    /// session runs, the timing stays.
+    #[test]
+    fn an_ended_grok_build_session_is_not_called_never_captured() {
+        let grok = |status: Value| {
+            let mut row = crate::session_list::tests::session("a")
+                .grok_agent("grok-build")
+                .status(status)
+                .row();
+            row.info.restart_offer = RestartOffer::NotCaptured;
+            row.info.persistent_hook_setup = farhelm_proto::PersistentHookSetup::Installed;
+            row
+        };
+        let reason = "Farhelm couldn't find a saved conversation to resume for this Grok Build 2.x session; Replace \
+                      starts the session over. Restart stays unavailable until Farhelm can confirm Grok's saved \
+                      conversation. Updates to Grok can occasionally break this until Farhelm is updated. (If you \
+                      expected Restart here, please send feedback from the Help (?) menu.)";
+        let exited = grok(json!({"state": "exited", "exit_code": 0}));
+        assert_eq!(
+            hover_help(&exited),
+            format!("Restart unavailable — {reason}")
+        );
+        assert_eq!(
+            menu_description(&exited).accessible_name().to_string(),
+            reason
+        );
+        let interrupted = grok(json!({"state": "interrupted"}));
+        for words in [
+            hover_help(&interrupted),
+            menu_description(&interrupted).accessible_name().to_string(),
+        ] {
+            assert!(words.ends_with(reason), "{words}");
+        }
+
+        let running = hover_help(&grok(json!({"state": "running"})));
+        assert!(
+            running.contains(
+                "for Grok Build 2.x sessions, Restart becomes available once the saved records"
+            ) && !running.contains("couldn't find"),
+            "{running}"
+        );
     }
 
     /// R-ZHVGQ: a working agent's Restart confirms, and an idle, waiting or unknown one does not, "because a prompt
