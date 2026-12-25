@@ -2159,10 +2159,6 @@ consequences.
   space, the Trash button's help is cut at 8 lines before its last sentence, that some checkouts could not be deleted
   (`trash/listing.rs:623`; widths estimated).
 
-- [`voice-send-waits-forever-for-microphone.md`](voice-send-waits-forever-for-microphone.md) — After Send, nothing
-  bounds the wait for the recorder to close the microphone (`voice/controller.rs:677`); if macOS blocks there, the
-  prompt never arrives and nothing says so (the hang itself is unverified).
-
 - [`deletion-failed-card-names-missing-retry.md`](deletion-failed-card-names-missing-retry.md) — After a sandbox or
   container Delete fails, the session's card (`session_pane/unavailable.rs:293`) reuses the Hosts text "Choose Retry",
   but it has no Retry and doesn't mention Hosts (`R-4S0RT`).

@@ -492,6 +492,11 @@ retired: R-KCWCF
   sandbox sessions trust their folder. Restart with and sandboxes created with Add host follow the switch, so both were
   wrong. The rewrite had also dropped the Command exclusion and the warning that an automatically approved agent can
   choose any folder; source: triage outcome `trailing-agent-trust-scope-disclosure-inaccurate.md`
+- 2026-12-24 (R-MC1DX): the maintainer chose to fix the rare cases where Farhelm "would act wrongly or leave you stuck".
+  Send waiting without end for macOS to close the microphone is one of them. Nobody has seen macOS hang there. The
+  planner chose the ten seconds, because closing can be slow and a report that comes too early costs another Send, and
+  chose to keep the recording without sending it, because its last moment may be missing. Source: triage outcome
+  `voice-send-waits-forever-for-microphone.md`, plan `voice-stops-and-sends`.
 - 2026-12-24 (R-27FD6): the maintainer went with the product council's opinion, which was to fix a dictated prompt that
   could send itself into the conversation a `/clear` had just opened. Such a prompt now waits in the draft. The planner
   counts the recording as under way from Send, including while the microphone delivers its last audio, and left alone

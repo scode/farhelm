@@ -21,8 +21,8 @@ Coverage check when recorded: not covered.
   `plans/queue/rules-hosts-and-app.md` (PR 11), changes R-2P4J5, R-22S1P and related rules, not R-AM9XZ.
 - `plans/queue/keep-dictated-speech.md` changes other sentences of R-AM9XZ. It repeats the outdated claim as a
   constraint (`:178`) and puts detecting such a microphone out of scope (`:318`).
-- `voice-send-waits-forever-for-microphone.md` is about the wait after Send, which this check doesn't reach. It quotes
-  the outdated sentence as possible cover.
+- `voice-send-waits-forever-for-microphone.md` (in `TRIAGE_OUTCOMES_ARCHIVE.md`) is about the wait after Send, which
+  this check doesn't reach. It quotes the outdated sentence as possible cover.
 - No TODO.md or BUGS.md entry covers it.
 
 Location: `CONTRACT/environments-sandbox-sessions.md:505` (R-AM9XZ, detail)

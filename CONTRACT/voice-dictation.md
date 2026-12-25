@@ -42,9 +42,10 @@ connection for dictation.
   the session is gone, the notice offers to send it to the open session. A kept recording is never sent unasked; one
   that is recording again still sends itself at ten minutes (R-MC1DX). It is saved privately on this computer until
   then.
-- R-MC1DX: Send closes the microphone and uploads a WAV as a session attachment. If the upload fails, keep the recording
-  with the reason, Send to retry and Discard. At ten minutes of audio send automatically and tell the user. Never upload
-  empty audio.
+- R-MC1DX: Send closes the microphone and uploads a WAV as a session attachment. If a listening microphone doesn't close
+  within ten seconds of Send, send nothing, keep the recording and say so (R-3J7J9). If the upload fails, keep the
+  recording with the reason, Send to retry and Discard. At ten minutes of audio send automatically and tell the user.
+  Never upload empty audio.
 - R-D30DP: Type nothing for a reported Waiting or ended status at delivery or after a switch, detach or inert state. An
   upload goes on after a switch. Keep the recording at its session, where a new Send inserts the uploaded path without
   uploading again unless the recording was continued. Otherwise paste the preamble and shell-safe path into the live
@@ -289,16 +290,22 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_recording_for_an_ended_
 
 ### R-MC1DX: From microphone to attachment
 
-On send, stop capture and remove the recording indicator immediately. Hand the audio to the ordinary attachment queue as
-`voice-<n>.wav` (16 kHz mono 16-bit PCM, encoded in memory). At ten minutes of audio stop and send what was recorded
-with a brief notice. Never upload an empty recording. The usual file lifetime on the host applies (R-3N6VC, R-A24HN,
-R-FGZ0Q). A failed or interrupted upload keeps the recording (R-3J7J9) instead of leaving a notice. Nothing retries it
-but the user's own Send. Give the host's own reason if there is one. When the outcome is unknown, say that sending again
-may add a second copy. Keep saying so if a later attempt fails too, until audio is added or the recording goes to
-another session.
+On send, stop capture and remove the recording indicator immediately. If macOS hasn't closed a listening microphone ten
+seconds after Send, treat it as a microphone that failed: nothing is sent, anything heard is kept, and the user can
+record again. The last moment of speech may be missing (accepted). The automatic stop at ten minutes of audio has no
+such limit (known gap). Its controls stay, and Send there starts the ten seconds. Send during opening keeps the
+opening's limit (R-2P4J5). Hand the audio to the ordinary attachment queue as `voice-<n>.wav` (16 kHz mono 16-bit PCM,
+encoded in memory). At ten minutes of audio stop and send what was recorded with a brief notice. Never upload an empty
+recording. The usual file lifetime on the host applies (R-3N6VC, R-A24HN, R-FGZ0Q). A failed or interrupted upload keeps
+the recording (R-3J7J9) instead of leaving a notice. Nothing retries it but the user's own Send. Give the host's own
+reason if there is one. When the outcome is unknown, say that sending again may add a second copy. Keep saying so if a
+later attempt fails too, until audio is added or the recording goes to another session.
 
 enforced_by: test:crates/gui/farhelm-gui/src/voice/tests.rs::ten_minute_limit,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_hold_waits_for_pcm_then_hands_off_one_wav,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_send_gives_up_on_a_microphone_that_never_closes,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_send_waits_for_a_slow_close,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_send_that_heard_nothing_still_explains_a_stuck_microphone,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_reset_during_an_upload_keeps_the_recording,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_quit_during_an_upload_offers_the_recording_again,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_delivery_deletes_the_saved_copy,

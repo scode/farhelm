@@ -326,6 +326,11 @@ const TAP: Duration = Duration::from_millis(300);
 /// Waiting for input consumes none of the sample budget, but the sandbox
 /// can still be billing for the entire wait (R-AM9XZ).
 const NON_LISTENING_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// How long Send waits for a listening microphone to close. Closing can be
+/// slow, and giving up too early costs the user another Send. Without a limit
+/// a recorder that never answers would leave no controls, a dead shortcut and
+/// an awake sandbox.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// One open recording. While stored in Controller it always has a stream.
 struct Capture {
@@ -345,7 +350,8 @@ struct Capture {
     stream: Option<Stream>,
     tap: Option<ticker::Deadline>,
     /// Each opening gets one deadline. Switching starts it before the old
-    /// input drains. Entering Listening cancels it.
+    /// input drains. Entering Listening cancels it, and Send from there starts
+    /// the shorter one for closing.
     wait_timeout: Option<ticker::Deadline>,
     destination: Destination,
     // A stream can come and go several times while the same prompt is open.
@@ -689,7 +695,11 @@ pub(crate) fn switch(uid: Option<String>, about: Option<RecordingId>, cx: &mut A
                 capture.status.uid = uid.clone();
                 // Opening includes draining the old stream. Its final
                 // buffer mustn't start a second ten-minute wait.
-                capture.wait_timeout = Some(wait_deadline(cx));
+                capture.wait_timeout = Some(wait_deadline(
+                    NON_LISTENING_TIMEOUT,
+                    Controller::never_ready,
+                    cx,
+                ));
                 capture.stop(Intent::Switch, cx);
             }
             return false;
@@ -839,26 +849,20 @@ pub(crate) fn draining(cx: &App) -> bool {
 /// Each wait owns its cancellation through Capture. Replacing or dropping
 /// the deadline cancels the callback even if a later recording uses the
 /// same surface. The wait can also span a change of stream serial.
-fn wait_deadline(cx: &mut Context<Controller>) -> ticker::Deadline {
+///
+/// `expired` gets the capture and has to end it. Dropping its stream makes any
+/// later answer from the recorder meaningless.
+fn wait_deadline(
+    limit: Duration,
+    expired: fn(&mut Controller, Capture, &mut Context<Controller>),
+    cx: &mut Context<Controller>,
+) -> ticker::Deadline {
     let owner = cx.weak_entity();
-    ticker::after(NON_LISTENING_TIMEOUT, cx, move |cx| {
+    ticker::after(limit, cx, move |cx| {
         let _ = owner.update(cx, |state, cx| {
-            let Some(capture) = state.capture.take() else {
-                return;
-            };
-            redraw(capture.status.target, cx);
-            let recording = capture.recording;
-            // Release the activity hold and the native stream before
-            // posting. A hands-free user may be away longer than the pill's
-            // eight seconds, so leave a notice they can read on return.
-            drop(capture);
-            let message = if let Some(id) = recording {
-                recordings::keep(id, Stopped::NotReady, cx);
-                "The microphone wasn't ready after 10 minutes. What you had already recorded is kept in its session. Check microphone access in macOS or choose another input."
-            } else {
-                "Recording discarded because the microphone wasn't ready after 10 minutes. Check microphone access in macOS or choose another input and record again."
-            };
-            notices::post(Notice::VoiceInputFailed(message.into()), cx);
+            if let Some(capture) = state.capture.take() {
+                expired(state, capture, cx);
+            }
         });
     })
 }
@@ -883,6 +887,9 @@ impl Capture {
     /// Every way for the user to send comes through here, so each one takes the surface's snapshot
     /// before asking the recorder for its last buffer. `window` must be the pane's own, where the
     /// terminal's dialogs open. A second Send keeps the first snapshot.
+    ///
+    /// Only a listening microphone gets the short deadline for closing. One that is still opening
+    /// or being switched may be waiting for the user or for macOS, and keeps the deadline it has.
     fn send(&mut self, window: &Window, cx: &mut Context<Controller>) {
         if self.stream.is_none() {
             return;
@@ -891,6 +898,9 @@ impl Capture {
             self.guard = Surface::shown(cx)
                 .filter(|(surface, _)| surface.id() == self.status.target)
                 .map(|(surface, _)| surface.guard(window, cx));
+        }
+        if self.intent == Intent::Record && matches!(self.status.phase, Phase::Listening { .. }) {
+            self.wait_timeout = Some(wait_deadline(CLOSE_TIMEOUT, Controller::never_closed, cx));
         }
         self.stop(Intent::Send, cx);
     }
@@ -1101,6 +1111,41 @@ impl Controller {
         }
     }
 
+    /// A microphone took too long to open, or a switch to finish. A hands-free
+    /// user may be away longer than the pill's eight seconds, so leave a notice
+    /// they can read on return.
+    fn never_ready(&mut self, capture: Capture, cx: &mut Context<Self>) {
+        redraw(capture.status.target, cx);
+        let recording = capture.recording;
+        // Release the activity hold and the native stream before posting.
+        drop(capture);
+        let message = if let Some(id) = recording {
+            recordings::keep(id, Stopped::NotReady, cx);
+            "The microphone wasn't ready after 10 minutes. What you had already recorded is kept in its session. Check microphone access in macOS or choose another input."
+        } else {
+            "Recording discarded because the microphone wasn't ready after 10 minutes. Check microphone access in macOS or choose another input and record again."
+        };
+        notices::post(Notice::VoiceInputFailed(message.into()), cx);
+    }
+
+    /// The recorder never reported the end after Send. The last moment of
+    /// speech may be missing from what was heard, so this is a failed
+    /// microphone: keep the recording and leave sending it to the user. The
+    /// stuck recorder has a thread of its own, so nothing here waits for it.
+    /// Whether macOS opens another microphone meanwhile is unknown.
+    ///
+    /// Reopening Farhelm may be the only way to free the microphone, but a
+    /// recording that couldn't be saved is lost on quitting. So say that there
+    /// is one, and to send it first.
+    fn never_closed(&mut self, capture: Capture, cx: &mut Context<Self>) {
+        let reason = if capture.recording.is_some() {
+            "The microphone didn't close in time, so nothing was sent. What was recorded so far is kept so you can send it. If your Mac still shows the microphone in use, send the recording first if you can, then quit and reopen Farhelm."
+        } else {
+            "The microphone didn't close in time, so nothing was recorded or sent. If your Mac still shows it in use, quit and reopen Farhelm."
+        };
+        self.failed(capture, reason.into(), cx);
+    }
+
     /// Keep errors on the affected surface briefly, without keeping the
     /// microphone or the Escape binding alive for the message's lifetime.
     fn message(&mut self, mut status: Status, phase: Phase, cx: &mut Context<Self>) {
@@ -1123,9 +1168,9 @@ impl Controller {
     /// A switch starts a new receiver with only the remaining sample budget.
     /// Keep the switch's deadline so draining the old stream counts too.
     fn open(&mut self, mut capture: Capture, window: AnyWindowHandle, cx: &mut Context<Self>) {
-        capture
-            .wait_timeout
-            .get_or_insert_with(|| wait_deadline(cx));
+        capture.wait_timeout.get_or_insert_with(|| {
+            wait_deadline(NON_LISTENING_TIMEOUT, Controller::never_ready, cx)
+        });
         let (tx, rx) = super::events(cx);
         let level = Level::default();
         let remaining = MAX_SAMPLES.saturating_sub(capture.recorded(cx));
