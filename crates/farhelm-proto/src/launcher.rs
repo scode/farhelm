@@ -1806,6 +1806,50 @@ mod tests {
     }
     use super::*;
 
+    /// Picking YOLO for one agent does not survive a detour through an agent
+    /// that runs YOLO by default: coming back selects the first agent's own
+    /// default.
+    ///
+    /// Why: at the agent in the middle, a chosen YOLO and the default one
+    /// look the same, so carrying it back would run the first agent without
+    /// approvals on a choice nobody can be shown to have made for it
+    /// (R-05AM3). Spec: from Codex with explicit YOLO, a switch to Goose, Pi
+    /// or OpenCode shows YOLO there, and the switch back to Codex gives
+    /// Guarded.
+    #[test]
+    fn explicit_yolo_does_not_survive_a_switch_through_a_default_yolo_harness() {
+        for through in [
+            crate::LaunchHarness::Goose,
+            crate::LaunchHarness::Pi,
+            crate::LaunchHarness::OpenCode,
+        ] {
+            let chosen = crate::LaunchSelection {
+                custom_agent: None,
+                harness: crate::LaunchHarness::Codex,
+                model: None,
+                effort: None,
+                permissions: Some(crate::LaunchPermission::Yolo),
+                permission_flags: None,
+                wrapper_prefix: None,
+                container: None,
+                workspace_trust: None,
+            };
+            let (there, owner) = reconcile_harness_selection(chosen, None, through, &[]);
+            assert_eq!(
+                there.permissions,
+                Some(crate::LaunchPermission::Yolo),
+                "premise: {through:?} runs YOLO"
+            );
+            let (back, _) =
+                reconcile_harness_selection(there, owner, crate::LaunchHarness::Codex, &[]);
+            assert_eq!(
+                back.permissions,
+                Some(crate::LaunchPermission::Guarded),
+                "back from {through:?}"
+            );
+        }
+    }
+
     /// Switching from an explicitly guarded agent to OMP must not enable
     /// approval-free execution. The source-default reset still applies; OMP's
     /// destination default now preserves the same effective Guarded choice.

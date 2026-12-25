@@ -9775,9 +9775,13 @@ mod tests {
     /// refuse an unrecognized `kind` outright, never silently default to
     /// `Agent`, or a real version skew would attach the wrong terminal
     /// instead of failing loudly.
+    ///
+    /// The same body with a known kind must decode: otherwise the refusal
+    /// could come from anything else in it, a required field added since
+    /// included, and the unknown kind would go untested.
     #[farhelm_testtrace::test]
     fn unknown_terminal_selector_kind_fails_decode() {
-        let frame = Frame {
+        let attach = |kind: &str| Frame {
             kind: FrameKind::Control,
             channel: 0,
             body: serde_json::json!({
@@ -9787,12 +9791,15 @@ mod tests {
                 "channel": 6,
                 "cols": 80,
                 "rows": 24,
-                "terminal": { "kind": "holo" },
+                "terminal": { "kind": kind },
+                "stream": "grid",
             })
             .to_string()
             .into_bytes(),
         };
-        crate::io::parse_control(&frame).expect_err(
+        crate::io::parse_control(&attach("agent"))
+            .expect("premise: the body decodes with a known kind");
+        crate::io::parse_control(&attach("holo")).expect_err(
             "an unrecognized TerminalSelector kind must be a decode error, not a tolerated \
              default",
         );

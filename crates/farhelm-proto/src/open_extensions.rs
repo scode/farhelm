@@ -180,12 +180,38 @@ mod tests {
 
     /// Final extensions have no inner dot, and bounded text prevents a
     /// preference write from filling the shared row with arbitrary input.
+    ///
+    /// The text and type limits are each tried at the limit and one past it
+    /// with input no other limit refuses: commas alone list nothing, and 33
+    /// short types are far from the text limit. The refusal must name its
+    /// own limit, or another check could be standing in for it.
     #[test]
     fn refuses_unmatchable_or_oversized_entries() {
         assert!(OpenExtensions::parse("tar.gz").is_err());
         assert!(OpenExtensions::parse("a/b").is_err());
         assert!(OpenExtensions::parse(&"x".repeat(MAX_ENTRY_BYTES + 1)).is_err());
-        assert!(OpenExtensions::parse(&"x".repeat(MAX_TEXT_BYTES + 1)).is_err());
+
+        let blank = OpenExtensions::parse(&",".repeat(MAX_TEXT_BYTES)).unwrap();
+        assert_eq!(blank.normalized(), "");
+        let too_long = OpenExtensions::parse(&",".repeat(MAX_TEXT_BYTES + 1)).unwrap_err();
+        assert!(
+            too_long.contains(&format!("{MAX_TEXT_BYTES} bytes")),
+            "{too_long}"
+        );
+
+        let types = |count: usize| {
+            (0..count)
+                .map(|index| format!("x{index}"))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let full = OpenExtensions::parse(&types(MAX_ENTRIES)).unwrap();
+        assert_eq!(full.entries().count(), MAX_ENTRIES);
+        let too_many = OpenExtensions::parse(&types(MAX_ENTRIES + 1)).unwrap_err();
+        assert!(
+            too_many.contains(&format!("{MAX_ENTRIES} types")),
+            "{too_many}"
+        );
     }
 
     /// Comma-space normalization may expand a valid raw input; accepting it
