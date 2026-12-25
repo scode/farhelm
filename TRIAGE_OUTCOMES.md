@@ -6849,23 +6849,6 @@
   included.
 - Execution: planned in `plans/queue/replies-match-session-changes.md`
 
-## workspace-trust-default-tests-check-retired-field.md
-
-- Outcome: `fix code`
-- Assessment: The tests claim to prove that an agent's choice to trust a folder is not remembered as the user's own.
-  They look at a value that is always empty, so a mistake there could go unnoticed. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-helm/src/sessions_tests.rs ~1961 and ~4811 assert
-  that remembered_workspace_trust differs from a value. The field is always empty (store.rs:7134) and is left out of
-  what the app receives (the protocol's ui_channel.rs ~892-900), so those assertions cannot fail. The permission
-  assertions beside them do test live behavior. Bucket: `other`. 'other' fits: test only.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Check the setting that now stores the trust choice, or delete the two dead assertions. About 15
-  lines, tests included.
-- Execution: planned in `plans/queue/tests-agent-requests.md`
-
 ## late-stop-drops-unclosed-tab-notice.md
 
 - Outcome: `fix spec+code`

@@ -1886,16 +1886,13 @@ async fn a_successful_structured_launch_remembers_its_permissions_choice() {
     peer.await.expect("join scripted supervisor");
 }
 
-/// Spec: remembered launch defaults come from what the user submitted, not
-/// from the supervisor's reply: a structured create that asked for the
-/// default permissions remembers no permission mode even when the reply
-/// claims `yolo` with workspace trust, and a raw create whose reply carries
-/// a launch moves nothing.
+/// Spec: remembered launch defaults come from what the user submitted, not from the supervisor's reply: a structured
+/// create that asked for the default permissions remembers no permission mode even when the reply claims `yolo`, and a
+/// raw create whose reply carries a launch moves nothing.
 ///
-/// Why: the reply is written by the remote host. A compromised host
-/// answering creates with `yolo` plus trust used to make those the helm-wide
-/// defaults the next New dialog preselects on every host. R-0S4WZ's rule is
-/// that only explicit GUI selections shape GUI defaults.
+/// Why: the reply is written by the remote host. A compromised host answering creates with `yolo` used to make that the
+/// helm-wide default the next New dialog preselects on every host. R-0S4WZ's rule is that only explicit GUI selections
+/// shape GUI defaults.
 #[farhelm_testtrace::test]
 async fn remembered_defaults_follow_the_submitted_launch_not_the_reply() {
     use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
@@ -1909,7 +1906,7 @@ async fn remembered_defaults_follow_the_submitted_launch_not_the_reply() {
         handshake(&mut reader, &mut writer, "supervisor")
             .await
             .expect("complete supervisor handshake");
-        // Every reply claims yolo with workspace trust, whatever was asked.
+        // Every reply claims yolo, whatever was asked.
         for (index, id) in ["structured-asked-default", "raw-create"]
             .into_iter()
             .enumerate()
@@ -1957,11 +1954,6 @@ async fn remembered_defaults_follow_the_submitted_launch_not_the_reply() {
         preferences.get("remembered_permissions"),
         None,
         "the user asked for the default, so the reply's yolo must not be remembered: {preferences}"
-    );
-    assert_ne!(
-        preferences.get("remembered_workspace_trust"),
-        Some(&serde_json::json!(true)),
-        "the reply's workspace trust must not become the default: {preferences}"
     );
 
     // An asserted-YOLO command is the strong case: the launch IS YOLO, but
@@ -5234,15 +5226,12 @@ async fn a_replace_dropped_after_its_create_still_deletes_the_source() {
     assert_eq!(deleted, "sess-1");
 }
 
-/// Spec: a plain Replace (no `with` body) of a session the host lists as a
-/// structured yolo launch with workspace trust records no remembered
-/// defaults and no recent setup.
+/// Spec: a plain Replace (no `with` body) of a session the host lists as a structured yolo launch records no remembered
+/// permissions and no recent setup.
 ///
-/// Why: a plain Replace copies the source row's settings, and that row is
-/// what the owning host listed, which a remote host controls. Recording
-/// them as the user's choice let a compromised host set the helm-wide
-/// defaults to yolo with trust just by listing such a row and waiting for
-/// the user to press Replace. Only settings the user chose in the GUI (the
+/// Why: a plain Replace copies the source row's settings, and that row is what the owning host listed, which a remote
+/// host controls. Recording them as the user's choice let a compromised host set the helm-wide default to yolo just by
+/// listing such a row and waiting for the user to press Replace. Only settings the user chose in the GUI (the
 /// launcher's Replace with, the composer) may do that.
 #[farhelm_testtrace::test]
 async fn a_plain_replace_records_no_launch_choices_from_the_listed_row() {
@@ -5328,11 +5317,6 @@ async fn a_plain_replace_records_no_launch_choices_from_the_listed_row() {
         preferences.get("remembered_permissions"),
         None,
         "a plain Replace must not remember the listed row's permissions: {preferences}"
-    );
-    assert_ne!(
-        preferences.get("remembered_workspace_trust"),
-        Some(&serde_json::json!(true)),
-        "a plain Replace must not remember the listed row's workspace trust: {preferences}"
     );
     assert!(
         harness
