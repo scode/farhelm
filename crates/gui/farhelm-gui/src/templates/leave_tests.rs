@@ -1162,6 +1162,52 @@ fn a_later_save_clears_an_undo_refusal(cx: &mut TestAppContext) {
     assert!(!painted(cx).contains("Can't restore"));
 }
 
+/// The other order of the case above, and the one that loses something: an editor's older message hid why Undo
+/// failed, so the user could believe the deleted template was back (R-0GZCQ: "Every failed operation surfaces a
+/// concrete, actionable error in the client"). Specified: with `codex-deep` deleted, a save of `webbuilder` is refused
+/// and says so; Undo, whose save the helm then refuses too, shows the helm's words for the Undo and not the save's;
+/// and once `codex-deep` is taken again, another Undo says it can't restore it.
+#[gpui::test]
+fn an_undo_refusal_replaces_an_earlier_save_refusal(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    open_editor(&mut helm, "template-open-codex-deep", cx);
+    delete_open(&mut helm, "codex-deep", &without("codex-deep"), cx);
+    click(cx, "template-open-webbuilder");
+    click(cx, "templates-command");
+    cx.simulate_input("x");
+    settle(cx);
+    click(cx, "templates-save");
+    let (id, _) = one(&mut helm, Method::Put, "/api/templates/webbuilder");
+    helm.reply(id, 503, Some(json!("fixture save refused")));
+    settle(cx);
+    assert!(
+        painted(cx).contains("fixture save refused"),
+        "the premise: the editor shows its refused save"
+    );
+    click(cx, "templates-undo");
+    let (id, _) = one(&mut helm, Method::Put, "/api/templates/codex-deep");
+    helm.reply(id, 503, Some(json!("fixture undo refused")));
+    settle(cx);
+    let text = painted(cx);
+    assert!(text.contains("fixture undo refused"), "{text}");
+    assert!(!text.contains("fixture save refused"), "{text}");
+
+    click(cx, "templates-save");
+    let (id, _) = one(&mut helm, Method::Put, "/api/templates/webbuilder");
+    helm.reply(id, 503, Some(json!("fixture save refused")));
+    settle(cx);
+    assert!(
+        painted(cx).contains("fixture save refused"),
+        "the premise again"
+    );
+    push(&mut helm, &templates(), Availability::Available, cx);
+    click(cx, "templates-undo");
+    let text = painted(cx);
+    assert!(text.contains("Can't restore"), "{text}");
+    assert!(!text.contains("fixture save refused"), "{text}");
+    assert!(helm.commands().is_empty(), "nothing was sent");
+}
+
 /// A rename is four writes (the new name, the mark, the key, the old name's deletion), and leaving through the
 /// question's Save must wait for the last: departing after the first would leave the rename half done under an editor
 /// that no longer shows it. Specified: renaming the marked `codex-deep`, which holds key 1, then asking to open

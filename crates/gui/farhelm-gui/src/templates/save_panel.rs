@@ -100,9 +100,10 @@ impl SavePanel {
     ) -> SavePanel {
         let name = TextInputState::new(window, cx);
         // Enter in the name field saves, and never reaches the launcher's Launch (R-THAAP: "Enter in the name field
-        // saves without launching").
+        // saves without launching"). Only a fresh press, as for Launch: Enter held a little too long would send a
+        // refused save again with every repeat.
         let name_events = name.subscribe(window, cx, |panel: &mut Self, event, window, cx| {
-            if let TextInputEvent::Submitted { .. } = event {
+            if let TextInputEvent::Submitted { held: false, .. } = event {
                 panel.save(window, cx);
             }
         });

@@ -176,13 +176,21 @@ pub fn may_mark(template: &LaunchTemplate) -> bool {
     quick_launch_eligible(&template.fields)
 }
 
-/// The mark can outlive the agent type. Keep the chord and the option to clear a lit bolt in the help
-/// even when the saved choice prevents launching (R-MMHY4).
+/// What a template needs before it can be marked ⚡, by its launch kind: the two are not alternatives for one template.
+/// The Templates list's bolt and the editor both say it.
+pub(super) const MARK_NEEDS: &str = "An agent template needs a built-in or registered custom agent, and a command \
+     template needs a command.";
+
+/// The bolt's hover help: what ⚡ does with this template, that only one template holds it, and what a click does
+/// (R-MMHY4). `eligible` is whether the template can launch on its own ([`may_mark`]). A mark can outlive that:
+/// saving a marked template without its agent or command keeps the mark, and the chord then opens New to complete it
+/// (R-4FH5Z), so the help must not promise a launch. `refusal` says why a template with a retired agent type cannot even
+/// be applied; the chord and the way to clear a lit bolt stay in the help then.
 pub fn bolt_help(marked: bool, eligible: bool, refusal: Option<&str>) -> String {
     let chord = super::QUICK_LAUNCH_SHORTCUT_NAME;
     if !marked && !eligible && refusal.is_none() {
         return format!(
-            "Can't mark for quick launch ({chord}). Choose a built-in or registered custom agent, or enter a command."
+            "Can't mark for quick launch yet. {MARK_NEEDS} Only one template can be marked ⚡ to launch with {chord}."
         );
     }
     let behavior = match refusal {
@@ -190,6 +198,10 @@ pub fn bolt_help(marked: bool, eligible: bool, refusal: Option<&str>) -> String 
             format!("{chord} is set to this template but can't launch it. {reason}")
         }
         Some(reason) => format!("{chord} can't launch this template. {reason}"),
+        // Marked, since an unmarked one has returned above.
+        None if !eligible => format!(
+            "{chord} opens the session launcher with this template applied, since it can't launch on its own."
+        ),
         None => {
             let source = if marked {
                 "this template"
@@ -209,8 +221,9 @@ pub fn bolt_help(marked: bool, eligible: bool, refusal: Option<&str>) -> String 
     format!("{behavior} Only one template can be marked ⚡. {state}")
 }
 
-/// A partial template can be combined with others. A refused one cannot even be applied, but its
-/// number key can still be assigned or moved like any other (R-MMHY4).
+/// The number key button's hover help: what the key does with this template, that a key belongs to one template (so
+/// giving it to this one takes it from another), and the current choice (R-MMHY4). A partial template can be combined
+/// with others. A refused one cannot even be applied, but its number key can still be assigned or moved like any other.
 pub fn key_help(launchable: bool, bound: Option<&str>, refusal: Option<&str>) -> String {
     let behavior = if let Some(reason) = refusal {
         format!("A number shortcut can't apply or launch this template. {reason}")
@@ -230,7 +243,7 @@ pub fn key_help(launchable: bool, bound: Option<&str>, refusal: Option<&str>) ->
         ),
         None => "Click to give this template a number key.".to_owned(),
     };
-    format!("{behavior} {state}")
+    format!("{behavior} Each key can only be assigned to one template. {state}")
 }
 
 /// The fixed-width cap shows a digit on Linux and Cmd plus the digit on macOS. The plus opens the same menu

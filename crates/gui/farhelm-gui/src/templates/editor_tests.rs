@@ -2360,11 +2360,14 @@ fn the_editor_groups_older_models_for_the_selected_agent(cx: &mut TestAppContext
     assert_eq!(draft(cx).fields.model, Some(Some("classic".into())));
 }
 
-/// The editor's quick-launch line tells the user what ⚡ does for the template in front of them, judging the mark on the
-/// stored name and eligibility on the draft, as the old editor did (the old "the template mark moves …" case read it).
-/// A wrong line would send the user to mark a template that is marked, or one that cannot launch. Specified: with ⚡ on
-/// `codex-deep`, its editor says it "starts a session from this saved template"; `webbuilder`'s says "Not the quick
-/// launch. The ⚡ in the list makes it one."; an agent template with no agent type says it "Can't be the quick launch".
+/// The editor's quick-launch line tells the user what ⚡ does for the template in front of them. A wrong line would send
+/// the user to mark a template that is marked, or one that cannot launch, or promise a launch where the shortcut opens
+/// New (R-4FH5Z). What ⚡ does now is judged on the stored template, which the shortcut uses until Save. Specified:
+/// with ⚡ on `codex-deep`, its editor says it "starts a session from this saved template"; `webbuilder`'s says it is
+/// not marked and how to mark it; an agent template with no agent type says it can't be used yet and what each launch
+/// kind needs; once ⚡ is on that one, it says the shortcut opens the session launcher, also after the draft is given
+/// an agent type that is not saved yet; and once an agent has given the stored one an agent type, it says that the
+/// shortcut starts a session.
 #[gpui::test]
 fn the_quick_launch_line_says_whether_the_template_holds_the_mark(cx: &mut TestAppContext) {
     let mut list = templates();
@@ -2379,7 +2382,8 @@ fn the_quick_launch_line_says_whether_the_template_holds_the_mark(cx: &mut TestA
     open_editor(&mut helm, "template-open-codex-deep", cx);
     let marked = "starts a session from this saved template";
     let unmarked = "Not marked for quick launch. Click ⚡ in the list to mark it.";
-    let ineligible = "Can't be used for quick launch yet";
+    let ineligible = "Can't be used for quick launch yet. An agent template needs a built-in or registered custom \
+                      agent, and a command template needs a command.";
     let shown = painted(cx);
     assert!(
         shown.contains(marked) && !shown.contains(unmarked),
@@ -2396,6 +2400,30 @@ fn the_quick_launch_line_says_whether_the_template_holds_the_mark(cx: &mut TestA
     assert!(
         shown.contains(ineligible) && !shown.contains(unmarked),
         "{shown}"
+    );
+    push_preferences(&mut helm, Some("no-agent"), &[], cx);
+    let incomplete = "Marked for quick launch, but it can't launch on its own.";
+    let shown = painted(cx);
+    assert!(
+        shown.contains(incomplete)
+            && shown.contains("opens the session launcher with it applied.")
+            && !shown.contains(marked),
+        "{shown}"
+    );
+    click(cx, "templates-add");
+    click(cx, "templates-add-agent");
+    assert!(
+        farhelm_proto::launcher::quick_launch_eligible(&draft(cx).fields),
+        "the premise: the draft could launch"
+    );
+    assert!(painted(cx).contains(incomplete), "{}", painted(cx));
+    let mut completed = list.clone();
+    completed.last_mut().unwrap().fields.agent = Some(LaunchHarness::Codex);
+    push(&mut helm, &completed, Availability::Available, cx);
+    let shown = painted(cx);
+    assert!(
+        shown.contains(marked) && !shown.contains(incomplete),
+        "an agent completed the stored template: {shown}"
     );
 }
 

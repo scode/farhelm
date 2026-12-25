@@ -3015,23 +3015,6 @@
   rules to match the shorter wording. About 25 lines, tests included.
 - Execution: planned in `plans/queue/menus-and-help-stay-clear.md`
 
-## trailing-template-shortcut-help-drops-uniqueness.md
-
-- Outcome: `fix code`
-- Assessment: You point at a template's number key or quick-launch mark to learn what it does. The help no longer says
-  that only one template can hold each key, so you may be surprised when giving a key to one template takes it from
-  another. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. templates/shortcuts.rs:229
-  key_help no longer has "Only one template can hold each key.", and bolt_help (196) returns early for a template that
-  cannot be marked. quick_state (editor.rs:1203) is similarly vague. Commit 6add9ae0f (copy pass) removed the words. The
-  key menu still names the current holder of each key (R-JPF35). Bucket: `other`. `other` fits: help wording.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Put the sentence back in the key's help, or drop uniqueness from R-MMHY4 for keys, since the menu
-  names each key's holder. Wording needs the user-facing text review. About 25 lines, tests included.
-- Execution: planned in `plans/queue/templates-apply-what-they-show.md`
-
 ## trailing-yolo-refusal-hardcodes-press-launch-again.md
 
 - Outcome: `fix code`
@@ -8828,24 +8811,6 @@
   sent" only for failures known to happen before the send. About 15 lines, tests included.
 - Execution: planned in `plans/queue/menus-and-help-stay-clear.md`
 
-## refused-template-undo-hidden-by-old-message.md
-
-- Outcome: `fix code`
-- Assessment: You delete a template and press Undo while the editor still shows an earlier save error. If Undo fails,
-  the old error stays and nothing says the template was not restored. You may believe it is back. Confirmed. Checked on
-  main (`230cbcdb1`) by reading the code, not reproduced. templates/dialog.rs:1473-1478 shows the editor's own status
-  first and the dialog's only when the editor has none. restore (741-810) writes only the dialog's status. The field's
-  doc (216-218) says the line clears when the next Save, Delete or Undo starts. leave_tests.rs:1060
-  a_later_save_clears_an_undo_refusal tests only the opposite order. Bucket: `other`. `other` fits because two failures
-  must meet, though the result is a template that is gone without notice. What settles it: R-0GZCQ: "Every failed
-  operation surfaces a concrete, actionable error in the client".
-- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
-  item": the text quoted above states the required behavior, and main contradicts it.
-- Completion criteria: Clear the editor's status when Undo starts, and test that order. About 30 lines, tests included.
-  Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue
-  removal or the changelog fragment), execution blocks and brings the item back to the maintainer.
-- Execution: planned in `plans/queue/templates-apply-what-they-show.md`
-
 ## refused-shortcut-tests-check-wrong-field.md
 
 - Outcome: `fix code`
@@ -8913,40 +8878,6 @@
   `fix code`.
 - Completion criteria: Check the status line's own words. About 5 lines, tests included.
 - Execution: planned in `plans/queue/tests-launcher-and-templates.md`
-
-## incomplete-marked-template-help-promises-launch.md
-
-- Outcome: `fix code`
-- Assessment: You mark a template for quick launch but it is missing something it needs to start. The help on its mark
-  says it starts right away, while using it actually opens the New dialog with a message about what is missing.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. bolt_help in
-  crates/gui/farhelm-gui/src/templates/shortcuts.rs:196-223: marked and not eligible with no refusal falls through to
-  the 'starts this template right away' text. Its caller is templates/dialog.rs ~885-895, and quick_state in
-  templates/editor.rs ~1204-1212 has the same gap. R-4FH5Z says such a template opens New with a banner. Bucket:
-  `other`. Other fits: misleading text, no harm.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Add a marked-but-incomplete case to both help texts, saying it opens New to be completed. Best
-  done together with the queued trailing-template-shortcut-help-drops-uniqueness.md. About 40 lines, tests included.
-- Execution: planned in `plans/queue/templates-apply-what-they-show.md`
-
-## held-enter-shows-template-name-error.md
-
-- Outcome: `fix code`
-- Assessment: You press Enter on Save as template and hold it slightly too long. The small form opens already
-  complaining that the name is missing. Holding Enter in its name field also sends the save again each time it is
-  refused. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. templates/save_panel.rs:105
-  accepts every Enter, held or not. New session, Settings search and sign-in ignore held repeats
-  (launcher/view.rs:907-910, settings/search.rs:745-746, sign_in_form.rs:45). Bucket: `other`. `other` fits: nothing is
-  lost.
-- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
-  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
-  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
-- Completion criteria: Ignore held repeats of Enter in this field, as the other forms do. About 15 lines, tests
-  included.
-- Execution: planned in `plans/queue/templates-apply-what-they-show.md`
 
 ## tab-switch-sends-no-focus-report.md
 

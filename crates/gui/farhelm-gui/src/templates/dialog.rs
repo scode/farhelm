@@ -747,6 +747,11 @@ impl TemplatesDialog {
         };
         let mut template = undo.template.clone();
         template.fields.workspace_trust = None;
+        // The status line shows the editor's sentence before the dialog's, so an earlier refused save would hide why
+        // this Undo failed and leave the user believing the template is back.
+        if let Some(editor) = self.editor.as_mut() {
+            editor.clear_status();
+        }
         let names = available_names(cx);
         let names: Option<Vec<&str>> = names
             .as_ref()
