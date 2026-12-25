@@ -1716,29 +1716,6 @@
   40 lines, tests included.
 - Execution: planned in `plans/queue/terminal-scrolls-and-draws.md`
 
-## spare-checkout-moved-tag-fails-launch.md
-
-- Outcome: `fix spec+code`
-- Assessment: Some repositories move a tag such as "nightly" to each new build. If a ready checkout was prepared before
-  the tag moved, creating a session from it fails at the clone step instead of starting. An ordinary clone would have
-  worked. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. Taking a spare runs fetch
-  --prune --prune-tags <remote> without force, and an error fails the clone stage with no fallback
-  (crates/farhelm-supervisor/src/spare_take.rs:88-104). The cache fetch does force tags (+refs/tags/*:refs/tags/*), so a
-  fresh clone is unaffected. Git 2.20 and later rejects an unforced update of an existing tag ("would clobber existing
-  tag") and exits with an error. R-E3XBD prescribes this exact command. The tests' SpareFixture::advance never moves an
-  existing tag. Not verified: Git's rejection is from its documented behavior, not run here. Running the same fetch
-  against a moved tag would settle it. Bucket: `high`. high fits.
-- Decision: One question settled 29 findings: "Should one slow, failed or oversized thing be kept from breaking or
-  blocking everything around it?" The maintainer chose "Fix all" on 2026-12-24: Farhelm retries a failed check before
-  giving up, does slow work without holding up other actions, and refuses an oversized request instead of dropping the
-  connection. Whatever it does to be faster falls back to the slower way when it fails. For this finding that means
-  `fix spec+code`. Rules to change: R-E3XBD.
-- Completion criteria: Force tag updates in the spare's fetch, with --force or an explicit forced tag refspec, and
-  update the rule and the test that pins the arguments. Falling back to an ordinary clone is the alternative. About 35
-  lines, tests included. The rule states the behavior. One fallback to an ordinary clone covers all three. (With
-  `spare-checkout-dirty-file-fails-launch.md`, `spare-checkout-signature-setting-fails-launch.md`.)
-- Execution: planned in `plans/queue/checkout-spares-never-block.md`
-
 ## refused-create-retry-deletes-used-session.md
 
 - Outcome: `fix code`

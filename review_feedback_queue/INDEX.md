@@ -615,10 +615,6 @@ consequences.
   cell-extras cap, a widened keycap base becomes a wide ASCII cell that `row_from_cells` (`grid_output.rs:210`) cannot
   encode, so every attach fails and the app reattaches twice a second.
 
-- [`spare-checkout-moved-tag-fails-launch.md`](spare-checkout-moved-tag-fails-launch.md) — The ready checkout's
-  `fetch --prune --prune-tags` (`spare_take.rs:88`) does not force tags, so a moved `nightly` or `v1` tag likely fails
-  the launch with no fallback clone (Git behavior read, not run).
-
 - [`refused-create-retry-deletes-used-session.md`](refused-create-retry-deletes-used-session.md) — `rollback_delete`
   (`supervisor/src/store.rs:7078`) checks only the pending key and generation 0, so a refused create retry can delete a
   session that ran and was stopped (several faults; `R-XJFA6` may accept it).

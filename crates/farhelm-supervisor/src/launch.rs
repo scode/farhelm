@@ -7220,8 +7220,9 @@ esac
     }
 
     impl SpareFixture {
-        /// Seed two branches and a tag so pruning assertions establish that
-        /// data existed before the take, rather than merely testing absence.
+        /// Seed two branches and two tags, so assertions about pruned and moved
+        /// refs establish that data existed before the take, rather than merely
+        /// testing absence. `advance` deletes `old-tag` and moves `moving-tag`.
         fn new() -> Self {
             let mut prep = PrepFixture::new("https://github.com/example/repo.git", None, "/bin/sh");
             prep.preparation.keep_spare = true;
@@ -7277,6 +7278,7 @@ esac
             fixture.command(&fixture.seed, &["commit", "-qm", "initial"]);
             fixture.command(&fixture.seed, &["branch", "obsolete"]);
             fixture.command(&fixture.seed, &["tag", "old-tag"]);
+            fixture.command(&fixture.seed, &["tag", "moving-tag"]);
             fixture.command(
                 &fixture.seed,
                 &["init", "--bare", "-q", fixture.upstream.to_str().unwrap()],
@@ -7352,13 +7354,14 @@ esac
                 quote(self.calls.to_str().unwrap()), quote(self.git.to_str().unwrap())));
         }
 
-        /// Advance the original branch and change both positive and negative
-        /// refs, while leaving the default branch unchanged for a valid take.
+        /// Advance the original branch and add, delete and move refs, while
+        /// leaving the default branch unchanged for a valid take.
         fn advance(&self) {
             std::fs::write(self.seed.join("changed.txt"), "after\n").unwrap();
             self.command(&self.seed, &["add", "changed.txt"]);
             self.command(&self.seed, &["commit", "-qm", "advance"]);
             self.command(&self.seed, &["tag", "new-tag"]);
+            self.command(&self.seed, &["tag", "--force", "moving-tag"]);
             self.command(
                 &self.seed,
                 &[
@@ -7366,6 +7369,7 @@ esac
                     self.upstream.to_str().unwrap(),
                     "trunk",
                     "refs/tags/new-tag",
+                    "+refs/tags/moving-tag",
                     ":obsolete",
                     ":refs/tags/old-tag",
                 ],
@@ -7456,8 +7460,8 @@ esac
             "{calls}"
         );
         assert!(
-            calls.lines().any(|line| line == "-c gc.auto=0 -c maintenance.auto=false -c remote.upstream.followRemoteHEAD=always fetch --prune --prune-tags upstream"),
-            "spare fetch must disable automatic cleanup: {calls}"
+            calls.lines().any(|line| line == "-c gc.auto=0 -c maintenance.auto=false -c remote.upstream.followRemoteHEAD=always fetch --force --prune --prune-tags upstream"),
+            "spare fetch must force moved tags and disable automatic cleanup: {calls}"
         );
         assert!(
             calls.lines().any(|line| line == "-c gc.auto=0 -c maintenance.auto=false merge --ff-only refs/remotes/upstream/trunk"),
@@ -7471,9 +7475,11 @@ esac
         );
     }
 
-    /// Ref pruning and final-folder filtering must coexist: unchanged files
-    /// retain old metadata, changed files run smudge, and post-merge precedes
-    /// the ordinary post-clone command and agent in the real shim.
+    /// Ref updates and final-folder filtering must coexist: deleted refs are
+    /// pruned, unchanged files retain old metadata, changed files run smudge,
+    /// and post-merge precedes the ordinary post-clone command and agent in the
+    /// real shim. A tag that upstream moved ends up where an ordinary clone
+    /// would have it; an unforced fetch fails on it and with it the launch.
     #[farhelm_testtrace::test]
     fn spare_take_updates_refs_filters_and_hooks_in_final_folder() {
         let mut fixture = SpareFixture::new();
@@ -7538,7 +7544,15 @@ esac
                 && !before_refs.contains("new-tag"),
             "{before_refs}"
         );
+        let old_commit = fixture.command(&fixture.slot, &["rev-parse", "HEAD"]);
+        assert_eq!(
+            fixture.command(&fixture.slot, &["rev-parse", "refs/tags/moving-tag"]),
+            old_commit,
+            "premise: the spare has the tag where it was before upstream moved it"
+        );
         fixture.advance();
+        let new_commit = fixture.command(&fixture.upstream, &["rev-parse", "refs/tags/moving-tag"]);
+        assert_ne!(new_commit, old_commit, "premise: upstream moved the tag");
         let (report, terminal, status) = fixture.prep.run_shim_in_child();
         assert!(status.success() && report.is_empty(), "{report} {terminal}");
         assert_eq!(fixture.prep.state().unwrap(), PreparationState::Ready);
@@ -7560,6 +7574,10 @@ esac
                 && !refs.contains("old-tag")
                 && !refs.contains("obsolete"),
             "{refs}"
+        );
+        assert_eq!(
+            fixture.command(cwd, &["rev-parse", "refs/tags/moving-tag"]),
+            new_commit
         );
         let events = std::fs::read_to_string(events).unwrap();
         assert_eq!(
