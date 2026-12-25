@@ -78,17 +78,28 @@ pub(super) async fn open_regular_file(path: &Path) -> anyhow::Result<Option<toki
 /// so truncation and a final partial UTF-8 code point are both expected here.
 /// `Ok(None)` means the path disappeared before it could be opened.
 pub(crate) async fn read_prefix(path: &Path) -> anyhow::Result<Option<String>> {
+    let start = read_start(path, RECORD_PREFIX_BYTES).await?;
+    Ok(start.map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
+}
+
+/// Read the first `limit` bytes of a regular file as they are, or all of a
+/// shorter one. `Ok(None)` means there is no file at the path.
+///
+/// For a caller that compares a file with bytes it expects: ask for one byte
+/// more than those, so that a longer file differs too. [`read_prefix`] is the
+/// same read decoded to text, which changes a character cut in half.
+pub(crate) async fn read_start(path: &Path, limit: usize) -> anyhow::Result<Option<Vec<u8>>> {
     use tokio::io::AsyncReadExt;
 
     let Some(file) = open_regular_file(path).await? else {
         return Ok(None);
     };
     let mut buffer = Vec::new();
-    file.take(RECORD_PREFIX_BYTES as u64)
+    file.take(limit as u64)
         .read_to_end(&mut buffer)
         .await
         .map_err(|e| anyhow::Error::new(e).context(format!("reading {}", path.display())))?;
-    Ok(Some(String::from_utf8_lossy(&buffer).into_owned()))
+    Ok(Some(buffer))
 }
 
 /// Read only the first record, retaining its newline when it fits under `limit`.

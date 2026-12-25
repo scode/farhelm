@@ -1739,30 +1739,6 @@
   `spare-checkout-dirty-file-fails-launch.md`, `spare-checkout-signature-setting-fails-launch.md`.)
 - Execution: planned in `plans/queue/checkout-spares-never-block.md`
 
-## torn-pi-omp-extension-never-repaired.md
-
-- Outcome: `fix code`
-- Assessment: A host loses power just after Farhelm first installs its small add-on for Pi or OMP, leaving that file
-  damaged. Every later Pi or OMP session on that host then starts without it, so Farhelm cannot link the session to its
-  conversation and Restart cannot resume it. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
-  reproduced. crates/farhelm-supervisor/src/pi_extension.rs:93-119 (materialize_asset) refuses an existing file whose
-  bytes differ and publishes a new one with no fsync (write_private_file, crates/farhelm-common/src/files.rs:57-70, 421,
-  487). The file name is fixed per release, so nothing replaces a damaged one until the name changes. The callers at
-  service/core.rs:13956 and 16316 warn and launch without the extension, and a notice is shown
-  (service/notifications.rs:258). The effect lasts on that host and reaches every later session, which is more than the
-  one conversation R-GC9N8 accepts. Not verified: That a power loss really leaves a torn or empty file on the
-  filesystems in use. Bucket: `high`. `other` is arguable: only Pi and OMP are affected, and it needs a power loss
-  within seconds of the first launch.
-- Decision: One question settled 14 findings: "Should Restart always bring back the right conversation with the right
-  settings, or say why it can't?" The maintainer chose "Fix all" on 2026-12-24: Restart resumes a conversation it once
-  saw. If it has to start fresh, it says so and names the conversation it dropped. A read that fails once is tried
-  again. This covers Grok, Pi and OMP too. For this finding that means `fix code`. In their feedback on the council's
-  opinion, which doesn't change the scope, they added: "I will say that the only caveat is if certain rare cases here
-  require extreme complexity, that would be a reason to decide otherwise."
-- Completion criteria: Sync the file to disk before publishing it, or replace an existing file that is empty or a
-  cut-off copy of the expected one. The second also repairs hosts already affected. About 55 lines, tests included.
-- Execution: planned in `plans/queue/agents-start-behind-wrappers.md`
-
 ## codex-wrapper-prompt-blocks-launch.md
 
 - Outcome: `fix spec+code`

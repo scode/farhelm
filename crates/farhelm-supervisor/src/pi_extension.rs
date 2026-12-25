@@ -3,14 +3,17 @@
 //! Each vendor's artifact lives under Farhelm's state rather than the vendor's
 //! configuration or project directories. A fixed versioned path is trusted
 //! only after its exact bytes have been checked through the same bounded,
-//! no-follow regular-file reader used for conversation records.
+//! no-follow regular-file reader used for conversation records. A copy that a
+//! power loss left empty or cut short is written again, since nothing else
+//! would ever replace it and every later launch would go without the reporter.
 
 use anyhow::Context as _;
 use std::path::{Path, PathBuf};
 
 /// One vendor's extension artifact: where it is published and what its exact
 /// bytes are. The artifact is compiled into this binary, so the bytes on disk
-/// are never "whatever is there" — a mismatched file is a collision to refuse.
+/// are never "whatever is there": a mismatched file is a collision to refuse,
+/// unless it is an incomplete copy of these bytes ([`materialize_asset`]).
 pub(crate) struct VendorAsset {
     /// The `integrations/` subdirectory this vendor's artifact publishes to.
     pub directory: &'static str,
@@ -32,7 +35,7 @@ pub(crate) struct VendorAsset {
 ///
 /// `v3` moves vendor getters and encoding inside the silent error guard.
 /// The identity must change whenever the bytes do: `v2` followed `v1` (#811, first in
-/// v0.13.0) and [`materialize_asset`] refuses a published file whose bytes
+/// v0.13.0) and [`materialize_asset`] refuses a complete file whose bytes
 /// differ: every host that had already published `v1` went on launching Pi
 /// without the extension. A new name publishes beside the old file instead.
 /// `published_assets_are_pinned_to_their_names` below keeps that from
@@ -88,8 +91,18 @@ pub(crate) fn reporter_asset(kind: farhelm_proto::AgentKind) -> Option<VendorAss
     }
 }
 
-/// Publish one vendor's extension once, or verify the exact safe artifact
-/// already there.
+/// Return the path of one vendor's extension with its exact bytes in place,
+/// writing the file when it is missing or incomplete.
+///
+/// Incomplete means empty or a shorter beginning of the expected bytes, which
+/// is what a power loss can leave of a file that had not reached the disk.
+/// Earlier releases published without syncing, so hosts can hold such a file.
+/// Any other content, and anything that is not a regular file (a link
+/// included), is refused and left alone.
+///
+/// Launches may run this at the same time for the same asset. All of them
+/// write the same bytes, each by renaming a complete file into place, so a
+/// reader sees either the old copy or a whole one.
 pub(crate) async fn materialize_asset(
     state_dir: &Path,
     asset: &VendorAsset,
@@ -97,24 +110,30 @@ pub(crate) async fn materialize_asset(
     let directory = state_dir.join("integrations").join(asset.directory);
     crate::ensure_private_dir(&directory).await?;
     let path = directory.join(asset.file_name);
-    match crate::files::write_private_file(&path, asset.source).await {
-        Ok(()) => return Ok(path),
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(error) => {
-            return Err(error)
-                .with_context(|| format!("publishing the {} extension", asset.directory));
-        }
-    }
-    let existing = crate::agent_kind::read_bounded_regular_file(&path)
+    // Compared as raw bytes: a cut can fall inside a character, and decoding
+    // would replace that character and hide that the file is a beginning of
+    // the expected one. One byte more than expected tells a longer file apart.
+    let existing = crate::agent_kind::read_file_start(&path, asset.source.len() + 1)
         .await
         .with_context(|| format!("verifying the existing {} extension", asset.directory))?
-        .ok_or_else(|| anyhow::anyhow!("the existing {} extension disappeared", asset.directory))?;
-    if existing.as_bytes() != asset.source {
+        .unwrap_or_default();
+    if existing == asset.source {
+        return Ok(path);
+    }
+    if !asset.source.starts_with(&existing) {
         anyhow::bail!(
             "the existing {} extension does not contain Farhelm's expected bytes",
             asset.directory
         );
     }
+    let destination = path.clone();
+    let source = asset.source;
+    tokio::task::spawn_blocking(move || {
+        crate::files::overwrite_private_file_sync(&destination, source, &crate::files::RealFs)
+    })
+    .await
+    .context("joining the extension's write")?
+    .with_context(|| format!("publishing the {} extension", asset.directory))?;
     Ok(path)
 }
 
@@ -170,6 +189,81 @@ mod tests {
             .await
             .expect_err("mismatched collision must be refused");
         assert!(format!("{error:#}").contains("does not contain Farhelm's expected bytes"));
+    }
+
+    /// A file that a power loss left empty or cut short is written again,
+    /// for both vendors, with the exact bytes and private permissions.
+    ///
+    /// Why it matters: earlier releases published without syncing, and such a
+    /// file was then refused at every later launch, so the host had no
+    /// conversation capture and no Restart until someone deleted it by hand.
+    /// The cut inside a character is its own case: read as text, that
+    /// character is replaced, and the copy no longer looks like a beginning
+    /// of the expected bytes.
+    #[farhelm_testtrace::test]
+    async fn an_incomplete_artifact_is_written_again() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let inside_a_character = |source: &[u8]| {
+            let first = source.iter().position(|byte| !byte.is_ascii())?;
+            Some(first + 1)
+        };
+        let omp_cut = inside_a_character(OMP_ASSET.source).expect("OMP's file has such characters");
+        assert!(std::str::from_utf8(&OMP_ASSET.source[..omp_cut]).is_err());
+        for (asset, lengths) in [
+            (PI_ASSET, vec![0, 1, PI_ASSET.source.len() - 1]),
+            (OMP_ASSET, vec![0, omp_cut, OMP_ASSET.source.len() - 1]),
+        ] {
+            let state = farhelm_teststate::tempdir().expect("state directory");
+            let path = materialize_asset(state.path(), &asset)
+                .await
+                .expect("first publish");
+            for length in lengths {
+                std::fs::write(&path, &asset.source[..length]).expect("cut the file short");
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))
+                    .expect("loosen the mode");
+                let repaired = materialize_asset(state.path(), &asset)
+                    .await
+                    .unwrap_or_else(|error| {
+                        panic!("{} cut to {length}: {error:#}", asset.directory)
+                    });
+                assert_eq!(repaired, path);
+                assert_eq!(std::fs::read(&path).expect("artifact bytes"), asset.source);
+                let mode = std::fs::metadata(&path)
+                    .expect("artifact metadata")
+                    .permissions()
+                    .mode();
+                assert_eq!(mode & 0o777, 0o600, "{} cut to {length}", asset.directory);
+            }
+        }
+    }
+
+    /// Only an incomplete copy is written again. A file with bytes after the
+    /// expected ones and a link, even to an empty file, are refused and left
+    /// as they were.
+    ///
+    /// Why it matters: repairing by name alone would let the repair overwrite
+    /// something Farhelm did not write.
+    #[farhelm_testtrace::test]
+    async fn only_an_incomplete_artifact_is_written_again() {
+        let state = farhelm_teststate::tempdir().expect("state directory");
+        let path = materialize(state.path()).await.expect("first publish");
+        let longer = [PI_ASSET.source, b"\n"].concat();
+        std::fs::write(&path, &longer).expect("append to the file");
+        materialize(state.path())
+            .await
+            .expect_err("a longer file must be refused");
+        assert_eq!(std::fs::read(&path).expect("artifact bytes"), longer);
+
+        let target = state.path().join("elsewhere");
+        std::fs::write(&target, b"").expect("empty target");
+        std::fs::remove_file(&path).expect("remove the file");
+        std::os::unix::fs::symlink(&target, &path).expect("link");
+        materialize(state.path())
+            .await
+            .expect_err("a link must be refused");
+        assert_eq!(std::fs::read_link(&path).expect("still a link"), target);
+        assert_eq!(std::fs::read(&target).expect("target bytes"), b"");
     }
 
     /// OMP's artifact materializes under its own directory under the same
