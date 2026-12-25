@@ -451,7 +451,9 @@ impl Supervisor {
         argv: &[String],
         cwd: &str,
     ) -> Result<(), super::RequestError> {
-        use crate::launch::{GROK_BUILD_REQUIRED, grok_restart_version_ok, requires_grok_build};
+        use crate::launch::{
+            GROK_RESTART_LIMITS, GrokCheckFailure, check_grok_restart_version, requires_grok_build,
+        };
         if !requires_grok_build(launch.agent_selection()) {
             return Ok(());
         }
@@ -466,15 +468,17 @@ impl Supervisor {
         );
         let mut command = std::process::Command::new(shell);
         command.current_dir(cwd).env_clear().envs(env);
-        if let Some(program) = argv.first()
-            && grok_restart_version_ok(command, cwd, self.session_bin_dir(), program).await
-        {
-            return Ok(());
-        }
-        Err(super::RequestError::new(
-            farhelm_proto::ErrorKind::Conflict,
-            GROK_BUILD_REQUIRED,
-        ))
+        let checked = match argv.first() {
+            Some(program) => {
+                let bin_dir = self.session_bin_dir();
+                check_grok_restart_version(command, cwd, bin_dir, program, GROK_RESTART_LIMITS)
+                    .await
+            }
+            None => Err(GrokCheckFailure::Unverified),
+        };
+        checked.map_err(|failure| {
+            super::RequestError::new(farhelm_proto::ErrorKind::Conflict, failure.to_string())
+        })
     }
 
     /// Start one launch's agent in a new terminal host, tagged with its

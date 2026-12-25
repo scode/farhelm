@@ -10,15 +10,18 @@
 //! Deliberate session/group escape is outside this contract. Each output stream
 //! is read up to a byte cap, and one byte past it counts as a refusal rather
 //! than a truncation. And the whole run, reading included, ends at a
-//! deadline. A program's stdin is the null device, except for
-//! [`run_until_answered`], which writes one request, keeps stdin open until
-//! stdout answers it, and only then closes it. Its diagnostic stderr
-//! alone may be truncated without failing the run.
+//! deadline. A program started through the user's login shell can instead get
+//! separate limits before and after a marker printed once the shell is ready
+//! ([`GroupChild::finish_after_marker`]). A program's stdin is the null device,
+//! except for [`run_until_answered`], which writes one request, keeps stdin
+//! open until stdout answers it, and only then closes it. Its diagnostic
+//! stderr alone may be truncated without failing the run.
 
-use std::io;
+use std::io::{self, Read as _};
+use std::os::fd::{AsFd as _, AsRawFd as _};
 use std::process::{ExitStatus, Output, Stdio};
 use tokio::io::{AsyncRead, AsyncReadExt as _};
-use tokio::process::{Child, ChildStdin, Command};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::time::{Duration, Instant};
 
 /// How much of each output stream a run keeps.
@@ -43,13 +46,47 @@ pub enum Ended {
     OutputOverCap,
 }
 
+/// The limits of a [`GroupChild::finish_after_marker`] run.
+///
+/// Startup and the program itself are limited apart, because startup runs the
+/// user's own shell files: how long they take and what they print says
+/// nothing about the program the run is for.
+#[derive(Debug, Clone, Copy)]
+pub struct MarkedLimits {
+    /// How long startup may take, up to the marker. What it prints is thrown
+    /// away and not limited.
+    pub startup: Duration,
+    /// How long the program may take, counted from the marker.
+    pub program: Duration,
+    /// The most stdout bytes accepted after the marker.
+    pub stdout: usize,
+}
+
+/// How a [`GroupChild::finish_after_marker`] run ended.
+#[derive(Debug, PartialEq, Eq)]
+pub enum MarkedEnd {
+    /// The leader exited within its limits. `output` is what stdout held after
+    /// the marker, or `None` when no marker came.
+    Exited {
+        status: ExitStatus,
+        output: Option<Vec<u8>>,
+    },
+    /// No marker came in time. The group was killed and reaped.
+    StartupTimedOut,
+    /// The leader was still running when the time after the marker was over.
+    /// The group was killed and reaped.
+    ProgramTimedOut,
+    /// More came after the marker than the limit accepts.
+    OutputOverCap,
+}
+
 /// A spawned program leading its own process group.
 ///
 /// Dropping one that has not been reaped signals the whole group. This is a
 /// termination request, not proof that every descendant has exited. Reaping the
 /// leader is then left to tokio (`kill_on_drop`), and the caller that needs
 /// to know the child is gone must reap it through [`GroupChild::kill_and_reap`]
-/// or [`GroupChild::finish`] instead of dropping it.
+/// or one of the `finish` methods instead of dropping it.
 #[derive(Debug)]
 pub struct GroupChild {
     child: Child,
@@ -187,6 +224,70 @@ impl GroupChild {
             stdout,
             stderr,
         }))
+    }
+
+    /// Wait for a leader that starts through the user's login shell and prints
+    /// a NUL byte when that is done, with separate limits before and after the
+    /// NUL. For a child spawned without stderr.
+    ///
+    /// The run ends when the leader exits, not when stdout does, unlike
+    /// [`Self::finish`]: startup files may leave a program running that holds
+    /// the pipe, and it is the user's, so it is neither waited for nor killed.
+    /// What the leader printed is in the pipe by then and is read before this
+    /// returns. While the leader is still running, a timeout, too much output
+    /// and a read error do end the whole group.
+    ///
+    /// Callable once, instead of [`Self::finish`]. An `Err` means the same as
+    /// there, except when reading what an exited leader left in the pipe
+    /// fails: the leader is reaped then and nothing was signalled.
+    pub async fn finish_after_marker(&mut self, limits: MarkedLimits) -> io::Result<MarkedEnd> {
+        assert!(self.stdout_open, "a GroupChild was finished twice");
+        self.stdout_open = false;
+        let mut stdout = self.child.stdout.take().expect("stdout is piped at spawn");
+        let mut deadline = Instant::now() + limits.startup;
+        let mut output: Option<Vec<u8>> = None;
+        let mut at_end = false;
+        let mut chunk = vec![0_u8; 4096];
+        loop {
+            // In this order, so that an exit counts even when its deadline has
+            // just passed, and startup that never stops printing still ends.
+            tokio::select! {
+                biased;
+                status = self.child.wait() => {
+                    let status = status?;
+                    self.reaped = true;
+                    keep_after_marker(&mut output, &read_waiting(&stdout)?);
+                    if output.as_ref().is_some_and(|kept| kept.len() > limits.stdout) {
+                        return Ok(MarkedEnd::OutputOverCap);
+                    }
+                    return Ok(MarkedEnd::Exited { status, output });
+                }
+                () = tokio::time::sleep_until(deadline) => {
+                    self.kill_and_reap().await?;
+                    return Ok(match output {
+                        None => MarkedEnd::StartupTimedOut,
+                        Some(_) => MarkedEnd::ProgramTimedOut,
+                    });
+                }
+                read = stdout.read(&mut chunk), if !at_end => {
+                    let read = match read {
+                        Ok(read) => read,
+                        Err(error) => {
+                            self.kill_group();
+                            return Err(error);
+                        }
+                    };
+                    at_end = read == 0;
+                    if keep_after_marker(&mut output, &chunk[..read]) {
+                        deadline = Instant::now() + limits.program;
+                    }
+                    if output.as_ref().is_some_and(|kept| kept.len() > limits.stdout) {
+                        self.kill_and_reap().await?;
+                        return Ok(MarkedEnd::OutputOverCap);
+                    }
+                }
+            }
+        }
     }
 
     /// Kill the whole group and wait for the leader.
@@ -474,6 +575,41 @@ async fn read_until_answer<T>(
     }
 }
 
+/// Add what `bytes` holds after the first NUL of the stream to `output`, which
+/// is `None` until that NUL has come. Returns whether it came in `bytes`.
+fn keep_after_marker(output: &mut Option<Vec<u8>>, bytes: &[u8]) -> bool {
+    if let Some(output) = output {
+        output.extend_from_slice(bytes);
+        return false;
+    }
+    let Some(marker) = bytes.iter().position(|&byte| byte == 0) else {
+        return false;
+    };
+    *output = Some(bytes[marker + 1..].to_vec());
+    true
+}
+
+/// Take the bytes that are in the pipe now, without waiting for more.
+///
+/// The kernel is asked how many there are, since the end of the stream may
+/// never come while another process holds the pipe, and one that keeps
+/// printing could make "until the pipe is empty" endless. A Tokio read would
+/// not do: it can report "nothing yet" for bytes its reactor has not been told
+/// about.
+fn read_waiting(stdout: &ChildStdout) -> io::Result<Vec<u8>> {
+    let mut waiting: libc::c_int = 0;
+    // SAFETY: FIONREAD writes one `int` through the pointer, which outlives
+    // the call, and `stdout` keeps the descriptor open.
+    if unsafe { libc::ioctl(stdout.as_raw_fd(), libc::FIONREAD, &mut waiting) } == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::from(stdout.as_fd().try_clone_to_owned()?)
+        .take(u64::try_from(waiting).unwrap_or(0))
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
 /// Read `stream` to its end and throw the bytes away, so a program that
 /// keeps printing after its answer never blocks on a full pipe while it
 /// winds down. A read error ends it like the end of the stream: either way
@@ -682,6 +818,58 @@ mod tests {
             );
             // sleep-ok: polling interval while the signalled descendant dies.
             tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// Spec: only what follows the marker counts. It is returned whole when
+    /// the leader exits, also while another process still holds stdout, and
+    /// one byte over the cap is a refusal, however much came before.
+    ///
+    /// The background sleeper is what makes this a test of the read at exit:
+    /// the stream never ends, so a run that waited for its end would time out,
+    /// and one that dropped what was still in the pipe would lose the answer.
+    #[farhelm_testtrace::test]
+    async fn a_marked_run_keeps_what_follows_the_marker() {
+        let limits = MarkedLimits {
+            startup: Duration::from_secs(60),
+            program: Duration::from_secs(60),
+            stdout: 16,
+        };
+        let noise = "0123456789abcdef0123456789abcdef";
+        for (script, expected) in [
+            (
+                format!("printf '{noise}\\000''0123456789abcdef'; exit 3"),
+                Some((3, Some("0123456789abcdef"))),
+            ),
+            (
+                format!("printf '{noise}\\000''0123456789abcdefX'; exit 3"),
+                None,
+            ),
+            (format!("printf {noise}; exit 3"), Some((3, None))),
+            ("printf '\\0'; exit 0".to_string(), Some((0, Some("")))),
+        ] {
+            let script = format!("sleep 300 & {script}");
+            let started = Instant::now();
+            let mut child = GroupChild::spawn(
+                &mut sh(&script),
+                OutputCaps {
+                    stdout: limits.stdout,
+                    stderr: None,
+                },
+            )
+            .unwrap();
+            let ended = child.finish_after_marker(limits).await.unwrap();
+            // The sleeper outlives a run that ended by an exit; end it here.
+            child.kill_group();
+            match (ended, expected) {
+                (MarkedEnd::Exited { status, output }, Some((code, kept))) => {
+                    assert_eq!(status.code(), Some(code), "{script}");
+                    assert_eq!(output.as_deref(), kept.map(str::as_bytes), "{script}");
+                }
+                (MarkedEnd::OutputOverCap, None) => {}
+                (ended, _) => panic!("{script}: {ended:?}"),
+            }
+            assert!(started.elapsed() < limits.startup, "{script}");
         }
     }
 

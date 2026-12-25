@@ -1640,10 +1640,6 @@ consequences.
   `session_list/restart.rs:279` (disagreeing with `launcher/entry.rs:477`) and `RestartOffer::unavailable_reason`
   (`proto/src/lib.rs:1761-1765`; `R-1DHJ0`/`R-C34JG` also omit an ended Grok Build carve-out).
 
-- [`trailing-grok-restart-version-4k-rc-stdout-cap.md`](trailing-grok-restart-version-4k-rc-stdout-cap.md) —
-  `grok_restart_version_ok` runs `-l -i -c` through `grok_version_output`'s 4096-byte stdout cap, so interactive rc
-  banners over 4 KiB trip `OutputOverCap` and refuse Restart on hosts where Create succeeded.
-
 - [`trailing-manifests-omit-grok-and-delete-consent.md`](trailing-manifests-omit-grok-and-delete-consent.md) — Spec
   routing: `session_list/CONTRACT.md` omits `harness-grok`, `sessions-restart`, and `crates/farhelm-proto/src/launch`
   after adding `R-BW23J`, `hosts/CONTRACT.md` omits `destructive-consent`, and it, `hosts/terminal/CONTRACT.md` and
@@ -4017,10 +4013,6 @@ consequences.
 - [`half-paste-tests-cancel-before-pump.md`](half-paste-tests-cancel-before-pump.md) — Test gap: both tests R-FV73M
   cites for unfinished pastes (`grid_stream/tests.rs:1091`) cancel the input pump before it first runs, so they would
   pass even if paste parts were written one by one.
-
-- [`grok-restart-refused-by-slow-shell.md`](grok-restart-refused-by-slow-shell.md) — `grok_version_output`
-  (`launch.rs:2252`) gives login-shell startup, `grok --version` and end of output one 5-second deadline, so slow or
-  backgrounding startup files make every Grok Restart fail with a misleading error.
 
 - [`spare-checkout-dirty-file-fails-launch.md`](spare-checkout-dirty-file-fails-launch.md) — `take_with_rename`
   (`spare_take.rs:182`) moves a ready checkout into place before `merge --ff-only` can fail on files the user's Git hook

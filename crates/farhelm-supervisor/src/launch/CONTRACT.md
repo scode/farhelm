@@ -1,6 +1,7 @@
 +++
 summary = "Starting a session's program: $SHELL -l -i -c, the exec shim and its preparation states (clone, hook, agent), launch specs/sentinels/waypoints, launch-failure classification, session environment and secrets delivery."
 depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store"]
+wire_depends = ["crates/farhelm-helm/src/sessions"]
 implements = ["session-creation","launcher-flow","sessions-lifecycle","checkouts","environments-sandbox-sessions","environments-containers","environments-credentials","security","agent-cli-core","sessions-restart","agent-integration","harness-codex","harness-goose","harness-pi","harness-omp","harness-grok","open-url-and-tunnels","terminal-core","session-status-row","terminal-tabs","harness-claude","direct-agents","checkouts-trash"]
 implements_rules = ["R-ERPMS","R-A2100","R-CEY1Z"]
 
@@ -233,13 +234,16 @@ enforced_by: review
 The check applies to the selected agent type (R-1HHAJ). A wrapper or a command declaring that type is the user's
 responsibility. Running either just to find the version could start the user's program.
 
-Restart runs login startup twice. It checks through a login shell with pipes before stopping the old agent. Startup
-files can set a different `PATH` in a terminal, and the installed executable can change between checks. So the launch
-shim checks the program it would exec with the actual launch `PATH` in the session's terminal. A failure there is a
-launch error (R-HWJTJ), even if the earlier check passed and Restart already stopped the old agent.
+Restart runs login startup twice. It checks through a login shell with pipes before stopping the old agent. There, shell
+startup has its own time limit and its output does not count; the version check's limits start once startup is over.
+Startup files can set a different `PATH` in a terminal, and the installed executable can change between checks. So the
+launch shim checks the program it would exec with the actual launch `PATH` in the session's terminal. A failure there is
+a launch error (R-HWJTJ), even if the earlier check passed and Restart already stopped the old agent.
 
 enforced_by: test:crates/farhelm-supervisor/src/launch.rs::grok_version_checks_only_unwrapped_structured_launches,
 test:crates/farhelm-supervisor/src/launch.rs::grok_version_preflight_separates_shell_startup_from_the_program,
+test:crates/farhelm-supervisor/src/launch.rs::grok_restart_refusals_name_what_was_slow,
+test:crates/farhelm-supervisor/src/bounded_command.rs::a_marked_run_keeps_what_follows_the_marker,
 test:crates/farhelm-supervisor/src/launch.rs::grok_version_gates_exec_in_the_launch_directory,
 test:crates/farhelm-supervisor/src/launch.rs::grok_version_uses_the_active_release_only, review
 

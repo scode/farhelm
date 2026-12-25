@@ -27,10 +27,9 @@ five seconds (try again), or version X found where 2.x is needed. The comment at
 shell output out of the message, and naming the kind of failure respects that. The test around `launch.rs:5997-6050`
 pins one message for all cases.
 
-Partly covered: a Restart refused because the login shell starts slowly is `grok-restart-refused-by-slow-shell.md`,
-planned in `plans/queue/restart-finds-the-conversation.md`, PR 3. That PR makes the Restart check return its reason and
-adds two timeout messages. It says that other failures keep the present text and that the check inside a launch is not
-changed, so this remainder is best done with it or right after it. R-XQKAZ requires a bounded check and a refusal and
-says nothing that accepts hiding the reason.
+Partly covered: Restart's version check now returns why it failed (`check_grok_restart_version`, `GrokCheckFailure`) and
+has its own messages for a slow shell and a slow `grok --version`. Its other failures, and every failure of the check
+inside a launch (`shim_grok_version_ok`), still give the one text, so this finding is about those. R-XQKAZ requires a
+bounded check and a refusal and says nothing that accepts hiding the reason.
 
 From the whole-product user-experience review at the reviewed commit. Source analysis only; nothing was run.
