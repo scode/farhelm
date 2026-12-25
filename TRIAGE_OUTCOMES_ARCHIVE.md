@@ -76842,3 +76842,42 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   included.
 - Execution: Fixed as decided. Change `supwywrmllyw`, bookmark `plan/tests-host-setup/06-real-process-tests`,
   [#6527](https://github.com/scode/farhelm/pull/6527/changes).
+
+## mac-supervisor-plist-test-omits-settings.md
+
+- Outcome: `fix code`
+- Assessment: On a Mac host, Farhelm's background service must start at login and find its tools. If a change dropped
+  the start-at-login setting, the tests would still pass, and after a restart your Mac host would stay offline.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The test at
+  crates/farhelm-helm/src/provisioning/macos.rs:560-575 checks AbandonProcessGroup, ExitTimeOut, SuccessfulExit, two
+  paths and the removal of FARHELM_SESSION_ID. It doesn't check RunAtLoad or the background setting (95-96), PATH (66),
+  or the agent and tab variables, and no other test mentions them. R-PRQAD and R-GGEHB name this test as their check.
+  The start without a refresh (R-5Z512) has no test either. Bucket: `other`. `other` is right: the shipped configuration
+  is correct.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Compare the whole generated configuration with an expected text. Leave the untested start variant
+  out. About 25 lines, tests included.
+- Execution: Fixed as decided. Change `vrllzyxplmnn`, bookmark `plan/tests-host-setup/07-mac-tests`,
+  [#6528](https://github.com/scode/farhelm/pull/6528/changes).
+
+## mac-reboot-measurement-last-observation-times-out.md
+
+- Outcome: `fix code`
+- Assessment: No Farhelm user sees this. A maintainer measuring how a Mac behaves after a reboot can get a failed run,
+  with the later measurements missing, just because the observation window reached its normal end. Confirmed. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-helm/src/provisioning/tests/macos_real_tests.rs
+  ~1160-1178 gives each observation whatever is left of the window as its budget, and the observation asserts that it
+  finished within the budget (~1034-1037). A last observation started with a fraction of a second left therefore panics,
+  which skips the later launch-agent and recovery measurements. Cleanup still runs. Not verified: How often the last
+  observation gets too small a budget; only a real Mac run shows that. Bucket: `other`. 'other' fits: test tooling only.
+- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
+  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
+  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
+  that means `fix code`.
+- Completion criteria: End the window when less than one observation's budget remains, or give every observation a fixed
+  budget. About 8 lines, tests included.
+- Execution: Fixed as decided. Change `vrllzyxplmnn`, bookmark `plan/tests-host-setup/07-mac-tests`,
+  [#6528](https://github.com/scode/farhelm/pull/6528/changes).

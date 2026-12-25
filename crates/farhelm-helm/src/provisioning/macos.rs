@@ -584,6 +584,15 @@ mod tests {
     }
 
     /// The job must preserve children and pass paths as individual XML arguments.
+    ///
+    /// The whole text is compared because launchd accepts a job that lost most
+    /// of these settings, and only the opt-in tests on a real Mac could notice
+    /// some of the losses: `RunAtLoad` starts the supervisor at once, `PATH`
+    /// covers Homebrew's programs as well as the system's, and
+    /// `AbandonProcessGroup` keeps its terminals when it is replaced.
+    /// `ExitTimeOut` is 60 because launchd records anything above
+    /// that as 60, so a larger value would only misstate the grace the
+    /// supervisor gets.
     #[test]
     fn plist_preserves_children_and_escapes_arguments() {
         let plist = supervisor_plist(
@@ -592,14 +601,42 @@ mod tests {
             "io.farhelm.test",
         )
         .unwrap();
-        assert!(plist.contains("<key>AbandonProcessGroup</key><true/>"));
-        // launchd records anything above 60 as 60, so a larger value would
-        // only misstate the grace the supervisor gets.
-        assert!(plist.contains("<key>ExitTimeOut</key><integer>60</integer>"));
-        assert!(plist.contains("<key>SuccessfulExit</key><false/>"));
-        assert!(plist.contains("<string>/owned/a &amp; b/farhelm</string>"));
-        assert!(plist.contains("<string>/owned/state &lt;one&gt;</string>"));
-        assert!(plist.contains("<string>FARHELM_SESSION_ID</string>"));
+        let expected = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+<key>Label</key><string>io.farhelm.test</string>
+<key>ProgramArguments</key>
+    <array>
+        <string>/usr/bin/env</string>
+        <string>-u</string>
+        <string>FARHELM_SESSION_ID</string>
+        <string>-u</string>
+        <string>FARHELM_AGENT_ID</string>
+        <string>-u</string>
+        <string>FARHELM_TAB_ID</string>
+        <string>/owned/a &amp; b/farhelm</string>
+        <string>supervisor</string>
+        <string>run</string>
+        <string>--state-dir</string>
+        <string>/owned/state &lt;one&gt;</string>
+    </array>
+<key>EnvironmentVariables</key>
+    <dict>
+<key>PATH</key><string>/owned/a &amp; b:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    </dict>
+<key>LimitLoadToSessionType</key><string>Background</string>
+<key>RunAtLoad</key><true/>
+<key>KeepAlive</key>
+    <dict>
+<key>SuccessfulExit</key><false/>
+    </dict>
+<key>AbandonProcessGroup</key><true/>
+<key>ExitTimeOut</key><integer>60</integer>
+</dict>
+</plist>
+"#;
+        assert_eq!(plist, expected);
     }
 
     /// Invalid service targets must fail before a host command can be formed.
