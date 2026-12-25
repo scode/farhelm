@@ -1766,10 +1766,6 @@ consequences.
   `assert_restart_with_refused` (`restart_with_resume.rs:588`) never checks process, status or generation, though
   `R-8J5JV` cites it for refusing "before anything is stopped".
 
-- [`ambient-tab-marker-test-inert.md`](ambient-tab-marker-test-inert.md) — Test gap: `marker_model.rs`'s agent never
-  carries the outer tab's marker its test is about, because the launch removes it; the wrapper Stop test in
-  `wrapper_launch.rs` cannot tell the process walk from the marker scan.
-
 - [`exit-code-classification-untested.md`](exit-code-classification-untested.md) — Test gap:
   `launch_sentinel_error_status.rs:226` lists sessions without reconciling, so nothing checks that a program exiting
   with 126 is not recorded as a failed launch; three rules cite the test.

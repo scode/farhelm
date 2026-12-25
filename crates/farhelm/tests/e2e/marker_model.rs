@@ -9,22 +9,22 @@ use crate::terminal_tabs::{listed_tabs, wait_for_shell};
 // The marker model (PLAN_M4.md item 2, positive selection)
 // ---------------------------------------------------------------------------
 
-/// An agent launched by a supervisor that is ITSELF running inside
-/// somebody's farhelm tab must still be reaped by its own session's stop —
-/// and a genuine tab of that same session must close through its own reap.
+/// A process of the agent that also carries some other tab's marker must
+/// still be reaped by its own session's stop — and a genuine tab of that same
+/// session must close through its own reap.
 ///
 /// This is the dogfooding hole positive marking exists to close. A
-/// supervisor started inside a tab inherits that tab's `FARHELM_TAB_ID`,
-/// and every inner agent inherits it from the supervisor's environment,
-/// which a host child's environment is built on;
-/// under the exclusion-based design that came first, every one of those
-/// inner agents looked like a tab process and escaped stop entirely.
-/// `launch_env` reproduces exactly that inheritance — it is layered over
-/// the supervisor's environment in the child's, which is the same route
-/// the real ambient value would take.
+/// supervisor started inside a tab inherits that tab's `FARHELM_TAB_ID` and
+/// can hand it on to what it starts. Under the exclusion-based design that
+/// came first, everything with a tab marker looked like a tab's process and
+/// escaped stop entirely.
 ///
-/// Both process kinds must be handled despite the inherited outer marker;
-/// neither the agent nor its own tab can be mistaken for the outer tab.
+/// The decoy is what shows it. `launch_env` offers the agent an outer tab's
+/// marker the way a supervisor inside a tab would, but the launch step
+/// removes that marker (R-17VA6), so the agent and its daemon never carry
+/// it and any selection would find them. Stop must not depend on that
+/// removal. The decoy carries both markers, outside the agent's tree, where
+/// only the selection by marker can reach it.
 #[farhelm_testtrace::test]
 async fn an_agent_wearing_an_ambient_tab_marker_and_its_own_tab_are_stopped() {
     // A plausible outer-tab id: minted-shaped, so it is the value a real
@@ -76,10 +76,22 @@ async fn an_agent_wearing_an_ambient_tab_marker_and_its_own_tab_are_stopped() {
         .expect("attach the tab");
     wait_for_shell(&h.client, tab_chan, &mut tab_rx, &mut tab_seen, "READY").await;
 
+    assert_ne!(
+        tab.id, ambient_tab,
+        "test setup: the marker must be foreign"
+    );
+    let decoy = MarkedDecoy::spawn_agent_with_foreign_tab(&session.id, &ambient_tab);
+    decoy
+        .wait_until_marked(&[
+            format!("FARHELM_SESSION_ID={}", session.id),
+            format!("FARHELM_AGENT_ID={}", session.id),
+            format!("FARHELM_TAB_ID={ambient_tab}"),
+        ])
+        .await;
+
     h.client.stop_session(&session.id).await.expect("stop");
 
-    // The inner agent and its reparented daemon are gone despite wearing
-    // (or having inherited into their window) an outer tab's marker.
+    wait_until_pid_gone(decoy.pid(), 15).await;
     wait_until_pid_gone(agent_pid, 15).await;
     wait_until_pid_gone(agent_daemon, 15).await;
     assert!(listed_tabs(&h.client, &session.id).await.is_empty());
@@ -127,10 +139,9 @@ async fn a_session_marked_process_with_no_kind_marker_is_still_reaped_by_stop() 
 
     let legacy = MarkedDecoy::spawn(&session.id);
     let legacy_pid = legacy.pid();
-    assert!(
-        !process_is_gone(legacy_pid) && marked_pids(&session.id).contains(&legacy_pid),
-        "test setup: the outside legacy process must be alive and carry this session's marker"
-    );
+    legacy
+        .wait_until_marked(&[format!("FARHELM_SESSION_ID={}", session.id)])
+        .await;
     h.client.stop_session(&session.id).await.expect("stop");
     wait_until_pid_gone(legacy_pid, 15).await;
 }

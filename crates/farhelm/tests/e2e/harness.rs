@@ -3026,6 +3026,58 @@ impl MarkedDecoy {
         )
     }
 
+    /// Launch a decoy that is this session's agent by its agent marker and a
+    /// tab's process by its tab marker.
+    ///
+    /// An agent of a Farhelm that runs inside a Farhelm tab would look like
+    /// this if its launch stopped removing the outer tab's marker (R-17VA6).
+    ///
+    /// `foreign_tab` must be no tab of the session. Stop also closes the
+    /// session's tabs, each by its own ID, so a decoy that named one of them
+    /// would be ended by that close and show nothing about the agent's sweep.
+    pub(crate) fn spawn_agent_with_foreign_tab(session_id: &str, foreign_tab: &str) -> MarkedDecoy {
+        MarkedDecoy(
+            Self::command(session_id)
+                .env("FARHELM_AGENT_ID", session_id)
+                .env("FARHELM_TAB_ID", foreign_tab)
+                .spawn()
+                .expect("spawning the marked decoy with a foreign tab marker"),
+        )
+    }
+
+    /// Wait until the decoy's environment shows every `NAME=value` entry in
+    /// `markers`, failing the test if it doesn't within ten seconds.
+    ///
+    /// For the premise of a sweep test: a decoy without the markers it was
+    /// given would be found, or missed, for another reason than the test's.
+    /// It polls because the decoy's shell may replace itself with its
+    /// `sleep`, and a read at that moment can show no environment.
+    pub(crate) async fn wait_until_marked(&self, markers: &[String]) {
+        let pid = self.pid();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let environ = std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+            let shown: Vec<_> = environ
+                .split(|&byte| byte == 0)
+                .map(String::from_utf8_lossy)
+                .filter(|entry| entry.starts_with("FARHELM_"))
+                .collect();
+            if markers
+                .iter()
+                .all(|marker| shown.iter().any(|entry| entry == marker))
+            {
+                return;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "test setup: decoy {pid} (gone: {}) shows {shown:?} instead of {markers:?}",
+                process_is_gone(pid)
+            );
+            // sleep-ok: nothing reports the end of a process's exec; recheck the decoy until the deadline.
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
     pub(crate) fn pid(&self) -> u32 {
         self.0.id()
     }
