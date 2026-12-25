@@ -2089,10 +2089,13 @@ fn a_credential_draft_cannot_follow_a_host_to_a_new_installation(cx: &mut TestAp
     assert_save_in_view(cx);
     click(cx, "host-credentials-save");
     assert_eq!(helm.commands(), [], "no choices sent for the replacement");
-    assert!(
-        label(cx, "host-credentials-error")
-            .is_some_and(|words| words.contains("Reopen Host settings")),
-        "the user can see how to choose for the new installation"
+    assert_eq!(
+        label(cx, "host-credentials-error").as_deref(),
+        Some(
+            "This host was replaced or reinstalled while settings were open. Reopen Host settings to configure \
+             credentials for the current host."
+        ),
+        "the user can see what happened and how to choose for the new installation"
     );
 
     keys(cx, "escape");
@@ -2108,6 +2111,9 @@ fn a_credential_draft_cannot_follow_a_host_to_a_new_installation(cx: &mut TestAp
 
 /// The helm can learn the host identity while refusing a save for an unrelated reason. Keep both the refusal
 /// and the remedy for the stale draft. Correcting the rejected choice alone would still leave Save unavailable.
+/// Before and after the refusal, the alert says that the host connected for the first time. Saying that it was replaced
+/// would be a false alarm about a host that merely came online, and the first contact can itself be why the helm
+/// refused, in words that call it a changed identity.
 #[gpui::test]
 fn a_save_refusal_keeps_the_instruction_to_reopen_after_first_contact(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_build_box_with_catalog(cx);
@@ -2116,9 +2122,12 @@ fn a_save_refusal_keeps_the_instruction_to_reopen_after_first_contact(cx: &mut T
     assert_eq!(body.get("expected_identity"), Some(&Value::Null));
     push_build_box(&mut helm, |host| host.identity = Some("first".into()), cx);
     assert_eq!(host_work(cx), Some(Work::Save));
-    assert!(
-        label(cx, "host-credentials-error")
-            .is_some_and(|words| words.contains("Reopen Host settings"))
+    assert_eq!(
+        label(cx, "host-credentials-error").as_deref(),
+        Some(
+            "This host connected for the first time while settings were open. Reopen Host settings to configure \
+             its credentials."
+        )
     );
 
     helm.reply(id, 409, Some(json!("the credential ci-token is in use")));
@@ -2129,7 +2138,13 @@ fn a_save_refusal_keeps_the_instruction_to_reopen_after_first_contact(cx: &mut T
         message.contains("the credential ci-token is in use"),
         "{message}"
     );
-    assert!(message.contains("Reopen Host settings"), "{message}");
+    assert!(
+        message.ends_with(
+            "This host connected for the first time while settings were open. Reopen Host settings to configure \
+             its credentials."
+        ),
+        "{message}"
+    );
     assert_eq!(drafted(cx), chosen());
     assert_save_in_view(cx);
     click(cx, "host-credentials-save");
@@ -2137,7 +2152,8 @@ fn a_save_refusal_keeps_the_instruction_to_reopen_after_first_contact(cx: &mut T
 }
 
 /// The save committed with no identity on record. First contact then records one, and the channel flushes that
-/// change before the reply. Even a stale form must report the result of this save (R-97RYH).
+/// change before the reply. Even a stale form must report the result of this save (R-97RYH), and it must call the first
+/// contact what it is, not a replacement.
 fn save_report_after_first_contact(
     cx: &mut TestAppContext,
     connected: bool,
@@ -2158,9 +2174,12 @@ fn save_report_after_first_contact(
     helm.reply(id, 200, Some(json!({ "host": host, "delivery": delivery })));
     settle(cx);
     assert_eq!(host_work(cx), None);
-    assert!(
-        label(cx, "host-credentials-error")
-            .is_some_and(|words| words.contains("Reopen Host settings to review"))
+    assert_eq!(
+        label(cx, "host-credentials-error").as_deref(),
+        Some(
+            "This host connected for the first time while settings were open. Reopen Host settings to review the \
+             current credentials."
+        )
     );
     let line = if matches!(delivery, HostCredentialDelivery::Failed(_)) {
         "host-credentials-undelivered"
@@ -2170,12 +2189,53 @@ fn save_report_after_first_contact(
     label(cx, line).expect("the save result alongside the instruction to reopen")
 }
 
-/// Delivery was confirmed for the save. The confirmation mustn't attribute it to the installation now on record.
+/// Delivery was confirmed for the save, to the only installation this host has ever had, so the confirmation must not
+/// speak of a host that changed.
 #[gpui::test]
 fn first_contact_before_a_save_reply_keeps_the_confirmation(cx: &mut TestAppContext) {
     assert_eq!(
         save_report_after_first_contact(cx, true, HostCredentialDelivery::Confirmed),
-        "Saved and delivered before the host changed."
+        "Credentials saved and delivered."
+    );
+}
+
+/// The counterpart for a host that already had an ID: the same confirmation and instruction must say that the host was
+/// replaced, or the user would take the delivery for one to the installation that is on record now.
+///
+/// Specified: `build-box` opens its settings under one ID, saves its credentials, and reports another ID before the
+/// reply confirms the delivery. The page says that the choices were delivered before the host changed, and that the
+/// host was replaced or reinstalled.
+#[gpui::test]
+fn a_replacement_before_a_save_reply_keeps_the_confirmation_apart(cx: &mut TestAppContext) {
+    let mut listed = reference_hosts();
+    listed[1].identity = Some("original".into());
+    let (mut helm, _, cx) = open_panel(cx, vec![hosts(&listed)]);
+    cx.simulate_resize(size(px(TALL.0), px(TALL.1)));
+    settle(cx);
+    open_with_catalog(&mut helm, cx, "host-menu-toggle-2", no_folder(), catalog());
+    show(cx, Page::Credentials);
+    make_chosen(cx);
+    let (id, body) = save_credentials(&mut helm, cx);
+    assert_eq!(body["expected_identity"], "original");
+    let mut host = build_box_with(chosen(), true);
+    host.identity = Some("replacement".into());
+    push_build_box(&mut helm, |view| *view = host.clone(), cx);
+    helm.reply(
+        id,
+        200,
+        Some(json!({ "host": host, "delivery": HostCredentialDelivery::Confirmed })),
+    );
+    settle(cx);
+    assert_eq!(
+        label(cx, "host-credentials-saved").as_deref(),
+        Some("Saved and delivered before the host changed.")
+    );
+    assert_eq!(
+        label(cx, "host-credentials-error").as_deref(),
+        Some(
+            "This host was replaced or reinstalled while settings were open. Reopen Host settings to review the \
+             current credentials."
+        )
     );
 }
 
@@ -3900,9 +3960,17 @@ fn a_credentials_refusal_is_pinned_above_the_footers_save(cx: &mut TestAppContex
 /// Start with one stored mapping so tests distinguish editing the loaded port from adding a draft row.
 fn open_tunnels(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
     let (mut helm, cx) = open_build_box(cx);
+    store_one_tunnel(&mut helm, None, cx);
+    (helm, cx)
+}
+
+/// Give `build-box`, whose settings are open, one stored mapping from port 8080, and show the Tunnels page. The push
+/// carries `identity`, which must be the one the settings opened with: any other freezes the page.
+fn store_one_tunnel(helm: &mut FakeHelm, identity: Option<&str>, cx: &mut VisualTestContext) {
     push_build_box(
-        &mut helm,
+        helm,
         |view| {
+            view.identity = identity.map(str::to_owned);
             view.outbound_tunnels = Some(vec![farhelm_proto::recipes::Tunnel {
                 sandbox_port: 8080,
                 host: "localhost".into(),
@@ -3917,7 +3985,6 @@ fn open_tunnels(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
         "8080",
         "the untouched page followed the push"
     );
-    (helm, cx)
 }
 
 /// Read the editor itself, so a test can tell a retained draft from a changed registry value.
@@ -3957,8 +4024,12 @@ fn type_remote_port(cx: &mut VisualTestContext, port: &str) {
     assert_eq!(tunnel_port(cx), port);
 }
 
-/// Adoption can change which machine gets access. Once the installation changes, even a return to the opening
-/// identity must not let this draft grant access. The warning applies even when the list is empty.
+/// First contact fixes which installation the entry stands for, and the draft was made before anyone knew. Once the
+/// host has reported its ID, even a push without one must not let this draft grant access. The page says that the host
+/// connected for the first time, not that it has a new identity, which would be a false alarm. The warning about shared
+/// hosts applies even when the list is empty.
+///
+/// [`a_replaced_host_freezes_the_tunnels_and_says_it_has_a_new_identity`] covers adoption, from one known ID to another.
 #[gpui::test]
 fn tunnels_follow_pushes_until_edited_and_freeze_on_identity_change(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_tunnels(cx);
@@ -3976,9 +4047,12 @@ fn tunnels_follow_pushes_until_edited_and_freeze_on_identity_change(cx: &mut Tes
     push_build_box(&mut helm, |_| {}, cx);
     show(cx, Page::Tunnels);
     assert_eq!(tunnel_port(cx), "8081");
-    assert!(
-        label(cx, "host-tunnels-reopen")
-            .is_some_and(|words| words.contains("Reopen Host settings"))
+    assert_eq!(
+        label(cx, "host-tunnels-reopen").as_deref(),
+        Some(
+            "This host connected for the first time while settings were open. Reopen Host settings to configure its \
+             tunnels."
+        )
     );
     click(cx, "host-tunnels-save");
     click(cx, "host-tunnels-discard");
@@ -3992,6 +4066,40 @@ fn tunnels_follow_pushes_until_edited_and_freeze_on_identity_change(cx: &mut Tes
         "{warning}"
     );
     assert!(helm.commands().is_empty());
+}
+
+/// Adoption can change which machine gets access, so a draft made for the old installation must not reach the new one,
+/// even if the old identity comes back (R-1Z8ZE). Unlike a first contact, this is a new identity, and the page says so.
+///
+/// Specified: `build-box`, known under one ID when its settings opened, reports another while a tunnel edit is unsaved.
+/// The page asks to reopen Host settings for the new host identity, keeps the edit, and its Save sends nothing. The same
+/// holds after the first ID is pushed again.
+#[gpui::test]
+fn a_replaced_host_freezes_the_tunnels_and_says_it_has_a_new_identity(cx: &mut TestAppContext) {
+    let mut listed = reference_hosts();
+    listed[1].identity = Some("original".into());
+    let (mut helm, _, cx) = open_panel(cx, vec![hosts(&listed)]);
+    cx.simulate_resize(size(px(TALL.0), px(TALL.1)));
+    settle(cx);
+    open_from_menu(&mut helm, cx, "host-menu-toggle-2");
+    store_one_tunnel(&mut helm, Some("original"), cx);
+    type_remote_port(cx, "8081");
+    assert_eq!(
+        label(cx, "host-tunnels-reopen"),
+        None,
+        "the premise: the page is not frozen while the identity is the one it opened with"
+    );
+    for identity in ["replacement", "original"] {
+        push_build_box(&mut helm, |view| view.identity = Some(identity.into()), cx);
+        assert_eq!(
+            label(cx, "host-tunnels-reopen").as_deref(),
+            Some("Reopen Host settings to configure tunnels for the new host identity."),
+            "{identity}"
+        );
+        click(cx, "host-tunnels-save");
+        assert_eq!(helm.commands(), [], "{identity}");
+        assert_eq!(tunnel_port(cx), "8081", "{identity}");
+    }
 }
 
 /// Reconnecting during a launch can interrupt it. Refuse until the launch settles, then send the entire list

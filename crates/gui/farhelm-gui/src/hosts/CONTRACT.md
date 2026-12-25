@@ -27,6 +27,11 @@ reason = "sign-in tests; move with sign_in.rs"
 
 [[allowance]]
 file = "INTERNALS.md"
+kind = "size"
+reason = "R-VJ0D4 alone takes well over a third of the file: how each host settings draft is kept, saved, asked about and closed over. Its cases refer to each other, so splitting them would hide which one wins."
+
+[[allowance]]
+file = "INTERNALS.md"
 kind = "summary"
 reason = "22 rule summaries come to 4.2 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++

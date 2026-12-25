@@ -352,7 +352,9 @@ impl HostTunnelsSection {
     }
 
     /// The pinned result stays visible even below a long list. First contact may race either outcome, so the
-    /// instruction to reopen stands on its own.
+    /// instruction to reopen stands on its own. It says why the page froze only for a first contact: nothing else on
+    /// the page would tell the user that the host has just come online, and calling that a new identity would be a false
+    /// alarm.
     pub(super) fn outcome_lines(&self, cx: &App) -> Vec<AnyElement> {
         let palette = theme::palette(cx);
         let mut lines = Vec::new();
@@ -381,12 +383,19 @@ impl HostTunnelsSection {
             );
         }
         if self.identity_changed {
-            let words = "Reopen Host settings to configure tunnels for the new host identity.";
+            let words = if self.expected_identity.is_some() {
+                "Reopen Host settings to configure tunnels for the new host identity.".to_owned()
+            } else {
+                format!(
+                    "{} Reopen Host settings to configure its tunnels.",
+                    super::FIRST_CONTACT
+                )
+            };
             lines.push(
                 div()
                     .id("host-tunnels-reopen")
                     .role(Role::Alert)
-                    .aria_label(words)
+                    .aria_label(words.clone())
                     .text_size(metrics::TEXT_SM)
                     .text_color(theme::color(palette.danger))
                     .child(words)
