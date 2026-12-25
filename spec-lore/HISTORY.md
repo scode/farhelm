@@ -441,6 +441,10 @@ retired: R-KCWCF
   follows the last tab while tabs fit. Pinning it across the empty space had kept a second click from closing the tab
   just opened. Instead, that tab ignores pointer closes until the pointer leaves it once. Keyboard access stays
   immediate.
+- 2026-12-24 (R-Z8SP5): the maintainer decided that the second click of a double-click closes no further tab while
+  session confirmations are skipped, and that slower deliberate clicks still close tab after tab. This adds to the
+  2026-12-19 confirmation of when a new tab's close button takes the pointer. Source: triage outcome
+  `second-close-click-ends-next-tab.md`, executed by the `questions-need-a-fresh-click` plan.
 
 - 2026-12-19 (R-K9KZ9): the maintainer confirmed that Claude Code should send a fixed placeholder to tokenless endpoints
   on recipe and SSH hosts, accepting that these endpoints must ignore the bearer header. Claude Code 2.1.353 refused
@@ -902,7 +906,8 @@ retired: R-976QA
 - 2026-12-24 (R-6V6DF): the maintainer decided that the second click of a double-click never answers a question
   (R-45WFZ), which narrows the ordinary input after a dismissal that they had confirmed on 2026-11-10; source: triage
   outcomes `double-click-launch-answers-its-warning.md` and `double-click-delete-session-deletes-sandbox.md`, executed
-  by the `questions-need-a-fresh-click` plan.
+  by the `questions-need-a-fresh-click` plan. The same decision stops such a click from closing a further tab (R-Z8SP5);
+  source: triage outcome `second-close-click-ends-next-tab.md`.
 
 ## Input that arrives before the screen catches up
 

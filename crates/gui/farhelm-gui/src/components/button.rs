@@ -682,8 +682,8 @@ impl Button {
     }
 
     /// Ignore the second and later clicks of a double-click. For a button that can appear under the pointer because of
-    /// the click before, so that the rest of a double-click can't press something the user has not looked at yet,
-    /// such as an answer of the question that click raised.
+    /// the click before, so that the rest of a double-click can't press something the user has not looked at yet:
+    /// an answer of the question that click raised, or the close button of the tab that slid into a closed one's place.
     ///
     /// The press is refused, not the click it would complete. A check in the click handler would come too late on
     /// Linux, where the press has focused the button by then, so the user's next Enter or Space would do what the
@@ -1579,6 +1579,11 @@ impl IconButton {
     /// See [`Button::keeps_focus_on_press`].
     pub fn keeps_focus_on_press(self) -> Self {
         IconButton(self.0.keeps_focus_on_press())
+    }
+
+    /// See [`Button::first_click_only`]: a shell tab's close button.
+    pub(crate) fn first_click_only(self, first_click_only: bool) -> Self {
+        IconButton(self.0.first_click_only(first_click_only))
     }
 
     /// See [`Button::compact`]: the session header's split carets.

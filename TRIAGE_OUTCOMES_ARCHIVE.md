@@ -61784,3 +61784,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   `double-click-launch-answers-its-warning.md` (here or in the archive).
 - Execution: Fixed as decided. Change `nxokzmow`, bookmark `plan/questions-need-a-fresh-click/02-double-click-delete`,
   [#6121](https://github.com/scode/farhelm/pull/6121/changes).
+
+## second-close-click-ends-next-tab.md
+
+- Outcome: `fix spec+code`
+- Assessment: With confirmations turned off, the first click closes a terminal tab, the next tab slides under the
+  pointer, and the second click ends that one too. Confirmed. Needs confirmations off and a fast close, which wasn't
+  timed. Checked on main (`c755f4a1f`) by source inspection, not reproduced.
+- Decision: One question settled 21 findings: "When a click or key lands on something other than what you aimed at,
+  should Farhelm ignore it?" The maintainer chose "Ignore stray input everywhere" on 2026-12-24: Fix all 21 with a
+  handful of small shared guards: a press counts only for what it began on, the second half of a double-click never
+  answers a question, a menu closes if its items change, and a held key counts only where it was first pressed. About 12
+  small changes, roughly 1,300 lines with tests. On the council's opinion they wrote: "As a principle, it is clearly
+  correct. The only reason we would not fix something like this is if the consequences are tiny and it's a ton of
+  complexity to actually make it completely correct." Rules to change: R-Z8SP5.
+- Completion criteria: The same guard on the close button; slower deliberate clicks still close tab after tab. Covered
+  by a test. The rule states the behavior. If this turns out to need a lot of complexity for a tiny consequence, block
+  and bring it back. Related fix: see `double-click-launch-answers-its-warning.md` (here or in the archive).
+- Execution: Fixed as decided. Change `vwyrmtzw`, bookmark `plan/questions-need-a-fresh-click/03-close-tab-once`,
+  [#6122](https://github.com/scode/farhelm/pull/6122/changes).
