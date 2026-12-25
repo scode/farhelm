@@ -2206,10 +2206,6 @@ consequences.
   enter the 100-launch window (`sessions.rs:2290`, `store.rs:11190`), so they evict the user's recent setups from New
   and add their folders; `R-0S4WZ` and `R-6AHDZ` disagree.
 
-- [`record-before-delete-tests-miss-order.md`](record-before-delete-tests-miss-order.md) — Test gap: three tests named
-  for recording an ID before a destructive Tensorlake call (`build_tests.rs:961`, `:2037`, `hosts_tests.rs:700`) check
-  only the end state and pass if the write comes after.
-
 - [`recipe-delete-create-wait-test-cannot-fail.md`](recipe-delete-create-wait-test-cannot-fail.md) — Test gap:
   `delete_waits_for_preparer_create_and_durable_record` (`tensorlake/prepared_tests.rs:616`) would still pass if
   deleting the recipe dropped the outstanding sandbox create it claims to protect.
