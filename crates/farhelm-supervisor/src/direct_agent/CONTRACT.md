@@ -1186,18 +1186,18 @@ is left out of the drawer's update.
 A request whose action cannot be held whole is answered cancelled at once, with a warning naming the cause: a tool call,
 or its ID, title, paths or content, given in a form Farhelm cannot read, a path the stream cannot carry, content it
 cannot show (a terminal, an image, a diff whose new text is missing or not text, or whose old text is neither text nor
-null), more than 512 paths or parts, more than the bounds above, a running call whose action was not kept (told apart
-from one with an earlier report Farhelm could not read or show), or an unestablished call while the lost-tool-state
-guard is active (naming whether an output gap, a message that Farhelm had to ignore, or an evicted running call caused
-the loss). A title, paths or content given in a form Farhelm cannot read never counts as left out, though a null does:
-in a request it cancels the request, and in a `tool_call` or `tool_call_update` it leaves the call with no kept action.
-A request restored without its action (one adopted from a format 1 or 2 checkpoint, which kept its title alone, or from
-a format 3 to 6 one whose open turn is marked uncertain or whose current run lost output, or may have, whose details are
-dropped, R-AE47K) is listed with that title and its refusing options alone, and an answer that approves is refused; with
-no refusing option, all are listed and choosing any of them answers the request cancelled, with a warning, so the ask
-bar never waits on an answer that can only fail. The adoption that restores such a request from the older checkpoint
-adds a warning saying why it can only be refused, or why any answer cancels it, once: a later adoption of the state it
-leaves says nothing again.
+null), more than 512 paths or parts, more than 64 options, an option whose wording is over 1 KiB, more than the bounds
+above, a running call whose action was not kept (told apart from one with an earlier report Farhelm could not read or
+show), or an unestablished call while the lost-tool-state guard is active (naming whether an output gap, a message that
+Farhelm had to ignore, or an evicted running call caused the loss). A title, paths or content given in a form Farhelm
+cannot read never counts as left out, though a null does: in a request it cancels the request, and in a `tool_call` or
+`tool_call_update` it leaves the call with no kept action. A request restored without its action (one adopted from a
+format 1 or 2 checkpoint, which kept its title alone, or from a format 3 to 6 one whose open turn is marked uncertain or
+whose current run lost output, or may have, whose details are dropped, R-AE47K) is listed with that title and its
+refusing options alone, and an answer that approves is refused; with no refusing option, all are listed and choosing any
+of them answers the request cancelled, with a warning, so the ask bar never waits on an answer that can only fail. The
+adoption that restores such a request from the older checkpoint adds a warning saying why it can only be refused, or why
+any answer cancels it, once: a later adoption of the state it leaves says nothing again.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_permission_request_after_a_gap_never_takes_a_lost_ones_number,
@@ -1225,6 +1225,7 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_about_a_
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_pending_request_keeps_the_action_it_was_asked_with,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_new_calls_request_with_paths_alone_starts_its_drawer,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_whose_action_cannot_be_shown_whole_is_cancelled,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_with_choices_that_cannot_all_be_shown_whole_is_cancelled,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_call_message_with_an_unreadable_field_leaves_no_action_to_approve,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_request_with_an_unreadable_field_is_cancelled_for_that_reason,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::running_calls_keep_their_actions_within_a_budget,

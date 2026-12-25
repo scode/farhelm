@@ -77,10 +77,15 @@ pub(crate) const PINNED_NOTICE_EVENTS: usize = 64;
 /// permission options, tool locations and body parts, modes, configuration
 /// options and choices, commands): well below the stream's own list bound,
 /// so the session's state always fits a snapshot with room for transcript.
+/// Most lists are cut to it. A permission request with more options is
+/// cancelled instead, and R-2G0T3 states the number, so changing it changes
+/// that rule.
 pub(crate) const MAX_KEPT_LIST: usize = 64;
 
 /// The most bytes kept of a short label the driver shows in structured
-/// controls (titles, names, option labels).
+/// controls (titles, names, option labels). Longer ones are cut, except in
+/// a waiting permission request: its title is held whole, and an option's
+/// wording past this cancels the request. R-2G0T3 states that number.
 pub(crate) const MAX_KEPT_LABEL: usize = 1024;
 
 /// `text` cut to at most `max` bytes at a character boundary, with a marker

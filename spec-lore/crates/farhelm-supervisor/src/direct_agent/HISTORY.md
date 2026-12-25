@@ -525,3 +525,9 @@ cited rule; nothing here is a current rule.
   confirmed; the maintainer decided on 2026-12-24 that whatever was dropped or refused is reported. Source: triage
   outcomes `trailing-config-update-clears-deferred-effort-unknown.md`, `trailing-clear-bare-model-skips-effort.md` and
   `trailing-acp-bare-mode-reply-omits-warning.md`, plan `direct-approvals-show-the-action`.
+- 2026-12-25 (R-2G0T3): a permission request with more than 64 options, or with an option whose wording is over 1 KiB,
+  is cancelled with a warning. Farhelm used to show the first 64 and cut the wording, so the user could pick an answer
+  without seeing all of it, against R-N40W8. The maintainer decided on 2026-12-24 that every question shows the whole
+  action and what it leads to, or says what it can't show, and approved this wording. The limits are the ones already
+  kept: no agent is known to come near them, and raising them would change what every list of answers may take up.
+  Source: triage outcome `permission-choices-cut-or-left-out.md`, plan `direct-approvals-show-the-action`.

@@ -4437,6 +4437,85 @@ fn the_prompt_queue_has_a_byte_budget() {
     assert_eq!(agent.driver.queued_prompts().len(), 3);
 }
 
+/// Why: a choice's wording can say what it allows beyond the action asked
+/// about ("always allow ..."). Farhelm cut a long one and left out every
+/// choice past the 64th without a word, so the user could approve what they
+/// were not shown (R-N40W8, R-2G0T3).
+///
+/// Specified: a request with 65 choices, and one with a choice whose wording
+/// is 1025 bytes, are each answered cancelled at once with a warning naming
+/// the cause, and never wait; one with 64 choices of 1024 bytes each waits
+/// with every one of them whole and in order. That holds for the last
+/// choice as for the first.
+#[test]
+fn a_request_with_choices_that_cannot_all_be_shown_whole_is_cancelled() {
+    let choices = |count: usize, last: usize| -> Vec<Value> {
+        (0..count)
+            .map(|index| {
+                let bytes = if index + 1 == count { last } else { 1024 };
+                let name = format!("{index:<bytes$}").replace(' ', "x");
+                json!({ "optionId": format!("c{index}"), "name": name, "kind": "allow_once" })
+            })
+            .collect()
+    };
+    let ask = |options: &[Value]| {
+        let mut agent = idle(plan());
+        agent.line(
+            json!({ "jsonrpc": "2.0", "id": 70, "method": "session/request_permission",
+                    "params": { "sessionId": "s1",
+                                "toolCall": { "toolCallId": "t1", "title": "Run it" },
+                                "options": options } }),
+        );
+        agent
+    };
+    for (options, why) in [
+        (choices(65, 1024), "with more choices than Farhelm can show"),
+        (
+            choices(64, 1025),
+            "with a choice too long for Farhelm to show",
+        ),
+        (
+            choices(1, 1025),
+            "with a choice too long for Farhelm to show",
+        ),
+    ] {
+        let agent = ask(&options);
+        assert_eq!(
+            agent.sent.last().expect("an answer"),
+            &json!({ "jsonrpc": "2.0", "id": 70,
+                     "result": { "outcome": { "outcome": "cancelled" } } }),
+            "{why}"
+        );
+        assert!(agent.driver.view().pending_permissions.is_empty(), "{why}");
+        assert_eq!(
+            agent.notices(),
+            [(
+                NoticeKind::Warning,
+                format!("the agent asked for permission {why}; the request was cancelled")
+            )]
+        );
+    }
+
+    let options = choices(64, 1024);
+    let agent = ask(&options);
+    let pending = agent.driver.view().pending_permissions;
+    let [request] = pending.as_slice() else {
+        panic!("the request waits: {:?}", agent.notices());
+    };
+    assert_eq!(
+        request
+            .options
+            .iter()
+            .map(|option| json!(option.label))
+            .collect::<Vec<_>>(),
+        options
+            .iter()
+            .map(|option| option["name"].clone())
+            .collect::<Vec<_>>()
+    );
+    assert!(agent.notices().is_empty(), "{:?}", agent.notices());
+}
+
 /// Why: every pending permission request is listed whole in each attach's
 /// snapshot (R-2G0T3), which must fit the stream's output bound. The count
 /// bound alone does not keep it there: one request may carry 64 options
