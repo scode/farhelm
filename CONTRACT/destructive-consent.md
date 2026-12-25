@@ -226,15 +226,17 @@ the running-program check of the marked bar's Restart/Replace Replace (the sessi
 on the first click through the ordinary action path, with consent from the state shown by that render.
 
 Exceptions: an environment session's Delete (R-KZ5JW); any session Delete (single or bulk) while a target has an open
-terminal tab (R-PAD9D, the sessions-delete part); and the questions of R-HXPNJ. For single and bulk Stop and suspend the
-switch skips only the open-tabs trigger.
+terminal tab (R-PAD9D, the sessions-delete part); a session's own Replace that would close an open terminal tab; and the
+questions of R-HXPNJ. For single and bulk Stop and suspend the switch skips only the open-tabs trigger.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::skip_session_confirmations_runs_bulk_stop_and_delete_unasked,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::with_confirmations_skipped_one_session_with_tabs_makes_a_bulk_delete_ask_about_all,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::skipped_confirmations_stop_and_replace_on_the_click_with_their_rows_guards,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::with_confirmations_skipped_replace_still_asks_about_open_tabs,
 test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::skipped_confirmations_delete_on_the_click_with_the_rows_guard,
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::skipped_confirmations_replace_from_the_card_at_once,
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::with_confirmations_skipped_the_card_still_asks_about_a_hidden_tab,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_skipped_restart_question_goes_ahead_with_consent_for_the_working_agent,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::the_delete_shortcut_with_questions_skipped_deletes_the_open_session_at_once,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::skipped_questions_close_at_once_side_by_side_and_a_refusal_shows_on_its_tab,
@@ -263,7 +265,8 @@ enforced_by: review
 
 Beyond R-CR7XB (what the switch skips): the switch is in Settings' Sessions section, off by default. Its help names
 Stop, Delete, Replace, Restart and tab Close and notes the exclusions: YOLO, host, trash and configuration-import
-questions, deleting a session with open terminal tabs (R-PAD9D), and deleting a sandbox or container session (R-KZ5JW).
+questions, deleting or replacing a session with open terminal tabs (R-PAD9D, R-CR7XB), and deleting a sandbox or
+container session (R-KZ5JW).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::each_switch_saves_its_own_preference_field_under_the_preferences_key,

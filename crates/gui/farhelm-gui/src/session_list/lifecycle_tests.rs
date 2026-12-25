@@ -277,26 +277,63 @@ fn replace_always_asks_and_carries_the_delete_guard_of_its_row(cx: &mut TestAppC
 }
 
 /// R-CR7XB: with **Skip session confirmations** on, row Stop and row Replace each run "on the first click through the
-/// ordinary action path, with consent from the state shown by that render", under the same guards. Specified: with the
-/// preference on, Stop on a running row with a tab and Replace on an ended row with a tab open no question, and send a
-/// Stop authorizing the tabs and a Replace guarded by the ended agent.
+/// ordinary action path, with consent from the state shown by that render", under the same guards. The maintainer keeps
+/// the questions that still come up with the preference on rare, so a Replace of a session that lists no terminal tab
+/// must not ask from anywhere, even one that stops a running agent. Specified: with the preference on, Stop on a
+/// running row with a tab, Replace from the menu of a running row without one, and Replace from the header of an ended
+/// session without one open no question, and send a Stop authorizing the tab, a Replace refused if a tab has opened,
+/// and a Replace that requires nothing alive.
 #[gpui::test]
 fn skipped_confirmations_stop_and_replace_on_the_click_with_their_rows_guards(
     cx: &mut TestAppContext,
 ) {
-    let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 1), (ended("b"), 1)], true));
+    let rows = [(ended("a"), 0), (session("b"), 0), (session("c"), 1)];
+    let (mut fake, cx) = open_main(cx, snapshot(&rows, true));
     pending(&mut fake);
-    choose(cx, "session-menu-a", "session-menu-stop");
+    choose(cx, "session-menu-c", "session-menu-stop");
     assert!(!any_layer(cx));
     choose(cx, "session-menu-b", "session-menu-replace");
+    assert!(!any_layer(cx));
+    test_support::click(cx, "session-header-replace");
     assert!(!any_layer(cx));
     assert_eq!(
         answered(&mut fake),
         [
-            stop("a", false, false),
-            replace("b", DeleteGuard::AgentEnded)
+            stop("c", false, false),
+            replace("b", DeleteGuard::NoTabs),
+            replace("a", DeleteGuard::NothingAlive),
         ]
     );
+}
+
+/// R-CR7XB, R-KJ5VF: with **Skip session confirmations** on, a Replace that would close an open terminal tab still
+/// asks, wherever it is pressed, as Delete does (R-PAD9D): the maintainer decided on 2026-12-24 that a click must not
+/// end programs in a tab the user may not be looking at. Specified: with the preference on, Replace of an ended session
+/// with two tabs asks from the row's menu and from the header, the question counts both tabs, and Cancel sends nothing;
+/// Confirm then sends one Replace whose guard lets it close the tabs the question named.
+#[gpui::test]
+fn with_confirmations_skipped_replace_still_asks_about_open_tabs(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_main(cx, snapshot(&[(ended("a"), 2), (session("b"), 0)], true));
+    pending(&mut fake);
+    let press = |from: &str, cx: &mut VisualTestContext| match from {
+        "menu" => choose(cx, "session-menu-a", "session-menu-replace"),
+        _ => test_support::click(cx, "session-header-replace"),
+    };
+    for from in ["menu", "header"] {
+        press(from, cx);
+        assert!(
+            texts(cx).iter().any(|text| text
+                == "2 terminal tabs are still open — replacing closes them and anything running inside. Replacing \
+                    discards the conversation; a fresh session with the same settings takes its place:"),
+            "{from}: the question names the tabs"
+        );
+        test_support::click(cx, "prompt-cancel");
+        assert!(!any_layer(cx), "{from}");
+        assert_eq!(pending(&mut fake), [], "{from}: Cancel sends nothing");
+    }
+    press("menu", cx);
+    test_support::click(cx, "prompt-confirm");
+    assert_eq!(answered(&mut fake), [replace("a", DeleteGuard::AgentEnded)]);
 }
 
 /// Skipping session confirmations still limits Stop and Replace to the displayed failed run. A later YOLO

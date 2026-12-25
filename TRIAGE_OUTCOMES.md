@@ -44,23 +44,6 @@
   test. The rule states the behavior. The added question must stay rare: ask only in the case described.
 - Execution: planned in `plans/queue/always-ask-before-hidden-loss.md`
 
-## card-replace-ends-hidden-shell-tabs.md
-
-- Outcome: `fix spec+code`
-- Assessment: A session's agent is gone but a shell tab still runs. The recovery card hides the tabs and doesn't mention
-  them; Replace kills them. Confirmed. A rule says a skipped question covers only what the screen showed. Checked on
-  main (`c755f4a1f`) by source inspection, not reproduced.
-- Decision: One question settled 4 findings: "With confirmations turned off, should Farhelm still ask before the most
-  damaging actions?" The maintainer chose "Ask in all four" on 2026-12-24: Replace asks when tabs are open, as Delete
-  does. Cmd+W asks once right after a tab vanishes. Deleting a credential asks, like deleting a recipe does. Roughly 350
-  lines. On the council's opinion they wrote: "as long as the circumstances under which we still require confirmation
-  are sufficiently rare, justified, not unreasonable, and not annoying, exceptions are acceptable." Rules to change:
-  R-CR7XB.
-- Completion criteria: The same change. Covered by a test. The rule states the behavior. The added question must stay
-  rare: ask only in the case described. Related fix: see `trailing-bulk-replace-skipped-confirm-closes-tabs.md` (here or
-  in the archive).
-- Execution: planned in `plans/queue/always-ask-before-hidden-loss.md`
-
 ## cmd-w-after-tab-exit-deletes-session.md
 
 - Outcome: `fix spec+code`

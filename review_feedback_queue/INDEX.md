@@ -66,10 +66,6 @@ consequences.
   (`farhelm-proto/src/lib.rs:3519`) and `stop::guard` protect open tabs only when the row listed none, so a second tab
   not listed yet is closed uncounted (`R-7KJS4` accepts nearly this).
 
-- [`card-replace-ends-hidden-shell-tabs.md`](card-replace-ends-hidden-shell-tabs.md) — With Skip session confirmations
-  on, Replace on the recovery card or in the header (`session_pane/card.rs:622`) ends running shell tabs that the card
-  itself hides, against `R-MSEN9`; `R-CR7XB` may cover it.
-
 - [`credential-delete-asks-nothing.md`](credential-delete-asks-nothing.md) — Credential Delete
   (`settings/credentials/editor.rs:255`) destroys a write-only saved token on one click, next to Cancel and Save, while
   recipe and custom agent Delete ask first (may be intended).
