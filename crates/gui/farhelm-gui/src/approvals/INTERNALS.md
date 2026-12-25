@@ -100,10 +100,13 @@ test:region_tests.rs::a_long_queue_scrolls_in_its_own_list_below_the_card_and_th
 ### R-83KZX: The whole-window fallback
 
 Beyond R-AVDHZ, the minimum is the card's fixed parts at its actual width with their spacing, plus the late notice and
-the waiting list, measured as drawn (wrapping decides them), with one more frame when a measurement changes.
+the waiting list, measured as drawn (wrapping decides them), with one more frame when a measurement changes. The line
+above the answers that says how much more there is counts toward this minimum on every card, blank or not, so that its
+coming and going can't move the region.
 
 enforced_by: test:region_tests.rs::a_short_pane_gives_the_region_the_window_and_a_tiny_one_scrolls_it,
-test:region_tests.rs::a_short_window_gives_the_region_the_whole_window_without_waiting
+test:region_tests.rs::a_short_window_gives_the_region_the_whole_window_without_waiting,
+test:region_tests.rs::the_line_above_the_answers_never_moves_the_region_back_and_forth
 
 ### R-CJBKS: An accepted warning keeps its claim until consent is saved
 

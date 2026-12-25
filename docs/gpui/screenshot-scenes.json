@@ -2645,6 +2645,11 @@
       "reference": null
     },
     {
+      "golden": "approval-more-below",
+      "title": "An approval card in a short window, saying in its heading and above its answers what is out of view",
+      "reference": null
+    },
+    {
       "golden": "terminal-styles",
       "title": "Terminal text styles, colors and box drawing",
       "reference": null

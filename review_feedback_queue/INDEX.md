@@ -83,10 +83,6 @@ consequences.
   stalls mid-dictation, `voice.rs:205` drops up to ten minutes of recorded speech that is still intact in memory; no
   rule lists this as a discard (borderline `highest`/`other`, raised from `other`).
 
-- [`approval-card-hides-initial-prompt.md`](approval-card-hides-initial-prompt.md) — In an ordinary window an approval
-  card can hide the whole first message an agent wants to send, with no sign that there is one, while Allow stays in
-  view (`approvals/card.rs:145`; heights estimated).
-
 - [`approval-buttons-shift-without-pause.md`](approval-buttons-shift-without-pause.md) — The approval card's 700 ms
   pause ignores moves (`approvals/answers.rs:73`), so when a band above the terminal goes away in a narrow pane, a click
   aimed at Allow can land on Always allow (positions not measured).

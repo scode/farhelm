@@ -256,22 +256,6 @@
   test. If this turns out to need a lot of complexity for a tiny consequence, block and bring it back.
 - Execution: planned in `plans/queue/chat-answers-match-the-screen.md`
 
-## approval-card-hides-initial-prompt.md
-
-- Outcome: `fix spec+code`
-- Assessment: In a short window the card shows host, folder and commands, while the message the agent wants to send is
-  below the fold with nothing to say it exists. Confirmed. Moderately likely. Heights are calculated. Checked on main
-  (`c755f4a1f`) by source inspection, not reproduced.
-- Decision: One question settled 11 findings: "Must a question or approval show everything you're agreeing to, or say
-  what it isn't showing?" The maintainer chose "Always show it or say so" on 2026-12-24: One rule for all 11: approvals
-  mark hidden text (“N more lines”), and warnings name the full consequence. Host setup and the container check also say
-  when your sessions may end at logout, and Farhelm offers to turn that off on a container host, but only if you choose
-  it. Roughly 900 lines. On the council's opinion they wrote: "If you're getting an approval card, the whole point of it
-  is to certify that what you're looking at is what you are agreeing with." Rules to change: R-2Q33Z.
-- Completion criteria: The same marker, plus “sends a first message” in the heading. Covered by a test. The rule states
-  the behavior. Related fix: see `approval-text-box-hides-lines-unmarked.md` (here or in the archive).
-- Execution: planned in `plans/queue/approvals-show-hidden-text.md`
-
 ## long-title-hides-sandbox-delete-warning.md
 
 - Outcome: `fix code`

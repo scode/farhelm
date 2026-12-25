@@ -92,8 +92,9 @@ inside a sandbox or container in agent-cli-environments.
   more there is.
 - R-J2DEK: The request region takes at most about three quarters of the main pane and the space below its anchor; the
   card's header and answer bar stay visible (short-viewport exception in R-AVDHZ).
-- R-ZGZWJ: Text boxes shrink to about two lines before the fact list scrolls; other requests scroll in their own list of
-  about three headers below the card; a late-answer notice stays above it.
+- R-ZGZWJ: Text boxes shrink to about two lines before the fact list scrolls, and a card with more below its visible
+  part says about how many lines directly above the answers (not when the region scrolls as a whole, R-AVDHZ); other
+  requests scroll in their own list of about three headers below the card; a late-answer notice stays above it.
 - R-ZT5HP: Deny sits apart at the right of the answer bar, and the buttons wrap in narrow panes without scrolling out of
   reach.
 - R-AVDHZ: When session chrome leaves too little room, the region uses the whole viewport; when even that is too short,
@@ -493,8 +494,14 @@ test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::long_boxes_give_way_b
 Except in a viewport too short for them (R-AVDHZ), the card's header and answer bar are pinned, apart from the fact list
 and its individually scrollable long-text boxes.
 
+The line that says how much more there is is pinned with the answers. Every card keeps its height, blank when nothing is
+hidden, so it never moves the answers or the region. When the region scrolls as a whole (R-AVDHZ) it is blank too: the
+answers then come after all of the card's text.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::long_boxes_give_way_before_the_body_scrolls_and_then_the_answers_stay,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_card_with_more_below_says_so_directly_above_its_answers,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::the_line_above_the_answers_never_moves_the_region_back_and_forth,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_long_queue_scrolls_in_its_own_list_below_the_card_and_the_notice,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::the_late_notice_shows_in_the_region_until_dismissed
 
@@ -506,13 +513,14 @@ review
 
 ### R-AVDHZ: When the pane is too short
 
-Too little room means less than the pinned header and answer bar need; the region may then cover the session chrome. A
-viewport shorter than those pinned controls is the one exception to keeping them pinned: the region then scrolls as a
-whole so every control stays reachable.
+Too little room means less than the pinned header, the line above the answers (R-ZGZWJ) and the answer bar need; the
+region may then cover the session chrome. A viewport shorter than those pinned parts is the one exception to keeping
+them pinned: the region then scrolls as a whole so every control stays reachable.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_short_pane_gives_the_region_the_window_and_a_tiny_one_scrolls_it,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_short_window_gives_the_region_the_whole_window_without_waiting,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_window_too_short_for_the_line_above_the_answers_scrolls_as_a_whole,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::in_a_tiny_window_the_wheel_scrolls_the_region_to_deny_and_deny_answers
 
 ### R-WSGMQ: The app stays usable

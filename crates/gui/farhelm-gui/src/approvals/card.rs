@@ -5,9 +5,9 @@
 //! single-line values that scroll sideways within themselves, URLs and permission flags wrapping in full, commands and
 //! prompts in bounded boxes that keep all their text, the Permissions chips, the notes, and the answer bar with Deny
 //! apart at the right and the buttons wrapping in a narrow pane. A box or a sideways value that doesn't fit says how
-//! much more there is (R-NXJE0), which the old card did not. Ported from the old app's `ApprovalCard`,
-//! `Requester`, `CardDetail` and `PermissionChips` and their rules in `app.css` (`.approval-card` and the rules after
-//! it, lines 8835-9147) at the reference commit.
+//! much more there is (R-NXJE0), and so does the body, in a line above the answers (R-ZGZWJ); the old card did
+//! neither. Ported from the old app's `ApprovalCard`, `Requester`, `CardDetail` and `PermissionChips` and their rules in
+//! `app.css` (`.approval-card` and the rules after it, lines 8835-9147) at the reference commit.
 //!
 //! The card is drawn afresh from the store on every frame, the way every store-fed view is: the region builds a
 //! [`Card`] from the pushed request each time it draws and hands it here, so nothing the card shows can go stale. What
@@ -22,8 +22,8 @@ use std::rc::Rc;
 use farhelm_proto::approvals::ApprovalAnswer;
 use gpui::{
     AnyElement, App, Axis, ElementId, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled, Window,
-    div, prelude::FluentBuilder as _, px, svg,
+    ParentElement, RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Styled, Window, div, prelude::FluentBuilder as _, px, svg,
 };
 
 use super::model::{
@@ -33,7 +33,7 @@ use super::model::{
 };
 use crate::assets;
 use crate::components::{
-    Button, HoverHelp, More, Ring, ScrollBox, StatusMark, Tier, copy_button, more_mark,
+    Button, HoverHelp, More, Ring, ScrollBox, StatusMark, Tier, copy_button, more_mark, rows_below,
     scroll_handle, scroll_stop_on_axis, units,
 };
 use crate::focus;
@@ -63,11 +63,12 @@ pub struct CardState {
     pub measure: Option<CardMeasure>,
     /// The body's scroll state, kept across frames by the region, through which a box Tab reaches below the body's fold
     /// is scrolled into view ([`crate::focus::scroll_region`]); `None` draws a plain scrolling body.
-    pub body_scroll: Option<gpui::ScrollHandle>,
+    pub body_scroll: Option<ScrollHandle>,
 }
 
-/// The heights of a card's fixed parts (the header, the From line and the answer bar) as they were last drawn: what
-/// the card needs however far its body gives way. The region places itself from them ([`super::region`]).
+/// The heights of a card's fixed parts (the header, the From line, and the answer bar with the line above it that says
+/// how much more there is) as they were last drawn: what the card needs however far its body gives way. The region
+/// places itself from them ([`super::region`]).
 #[derive(Clone, Default)]
 pub struct CardMeasure {
     header: Rc<Cell<gpui::Pixels>>,
@@ -167,7 +168,7 @@ pub fn card(card: &Card, state: &CardState, on_answer: OnAnswer, cx: &App) -> An
     div()
         .id(ElementId::Name(id("card")))
         .role(Role::Group)
-        .aria_label(SharedString::from(card.heading))
+        .aria_label(card.heading.clone())
         .flex()
         .flex_col()
         .flex_shrink_1()
@@ -198,7 +199,16 @@ pub fn card(card: &Card, state: &CardState, on_answer: OnAnswer, cx: &App) -> An
         ))
         .child(body)
         .child(measured(
-            answer_bar(card, state, on_answer, palette),
+            // One part with the answers, so that the region's placement counts the line in every card's minimum.
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .child(MoreBelow {
+                    id: id("more"),
+                    body: state.body_scroll.clone(),
+                })
+                .child(answer_bar(card, state, on_answer, palette)),
             state
                 .measure
                 .as_ref()
@@ -252,10 +262,10 @@ fn header(card: &Card, state: &CardState, palette: &Palette) -> impl IntoElement
                     card.id
                 ))))
                 .role(Role::Heading)
-                .aria_label(SharedString::from(card.heading))
+                .aria_label(card.heading.clone())
                 .min_w_0()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(card.heading),
+                .child(card.heading.clone()),
         )
         .child(
             div()
@@ -864,6 +874,57 @@ fn lead_note(card: &Card, lead: &LeadNote) -> AnyElement {
 }
 
 // ---- The answer bar --------------------------------------------------------------------------------------------------
+
+/// The height of the line above the answers, the same whether or not it says anything.
+const MORE_BELOW_HEIGHT: gpui::Pixels = px(19.);
+
+/// The line above the answers that says about how many lines of the card's body are below its visible part (R-ZGZWJ).
+/// With the answers pinned, a first message or a command further down is easy to miss: nothing else on the card says
+/// that the body goes on.
+///
+/// NOTE: the line is there on every card, blank when nothing is hidden. If it came and went, the answers would move
+/// under the pointer. It could also never settle in a pane where the fixed parts fit only without it: with the line the
+/// region takes the whole window, there the whole body shows, so the line goes and the region moves back.
+///
+/// The body's rows have different heights, so the number counts lines of the card's text and is approximate. It is
+/// never zero while a pixel or more is hidden. In a window where the region scrolls as a whole, the body has its full
+/// height and the line stays blank: the answers then come after all of the card's text (R-AVDHZ).
+#[derive(IntoElement)]
+struct MoreBelow {
+    id: SharedString,
+    /// The body's scroll state, or `None` for a card nothing scrolls (tests, screenshot scenes).
+    body: Option<ScrollHandle>,
+}
+
+impl RenderOnce for MoreBelow {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let row = window.pixel_snap(BODY_LINE);
+        let lines = move |body: &ScrollHandle| rows_below(body, px(0.), row);
+        let hidden = self.body.as_ref().map_or(0, lines);
+        let mark = more_mark(
+            self.id,
+            "Request",
+            More::Lines(hidden),
+            theme::palette(cx).fg_0,
+        );
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .h(MORE_BELOW_HEIGHT)
+            .children(mark)
+            .when_some(self.body, |line, body| {
+                // Laid out after the body, so its handle already holds this frame's extent here. The listener runs with
+                // the line blank too, which is when it has to notice that there is something to say.
+                line.on_children_prepainted(move |_, window, cx| {
+                    if lines(&body) != hidden {
+                        window.defer(cx, |window, _| window.refresh());
+                    }
+                })
+            })
+    }
+}
 
 /// The answer buttons, wrapping in a narrow pane, with the last (Deny or Dismiss) apart at the right
 /// (`.approval-card-actions`).
