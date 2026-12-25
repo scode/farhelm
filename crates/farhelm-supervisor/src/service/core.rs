@@ -13753,9 +13753,9 @@ impl Supervisor {
             return Err(RequestError::new(ErrorKind::Conflict, refusal).into());
         }
         // Whether the agent is gone for good, so a reporting agent's refusal
-        // can say the conversation was never captured rather than when it
-        // normally is (a directly integrated agent's reason reads the same
-        // either way).
+        // can say the conversation was never captured (for Grok Build 2.x,
+        // that no saved one was found) rather than when it normally is (a
+        // directly integrated agent's reason reads the same either way).
         let ended = matches!(
             *entry.run.outcome.lock().expect("outcome mutex poisoned"),
             LastOutcome::Exited { .. } | LastOutcome::Interrupted | LastOutcome::Error { .. }

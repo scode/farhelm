@@ -43,8 +43,8 @@ Suggested bucket: other. The state is uncommon and nothing is lost through the w
 user needs them. Confidence: confirmed from source.
 
 Possible cover: R-1DHJ0 (`CONTRACT/session-view.md`) specifies the words because Farhelm cannot tell a report still to
-come from one that never will. That reason does not fit a conversation Farhelm already knew. The queued item
-`trailing-grok-build-ended-never-captured-wording.md`, planned in `agents-start-behind-wrappers`, changes only the words
-for ended Grok Build sessions.
+come from one that never will. That reason does not fit a conversation Farhelm already knew. Triage outcome
+`trailing-grok-build-ended-never-captured-wording.md` changed only the words for ended Grok Build 2.x sessions, which
+now say that Farhelm couldn't find a saved conversation to resume.
 
 Found by the whole-product user-experience review of the commit above, by reading source and rules; nothing was run.

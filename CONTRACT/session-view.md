@@ -110,7 +110,8 @@ filters in the session-list part, and the terminal's own behavior in the termina
 - R-1DHJ0: Unavailable-Restart reasons name the agent and when Restart becomes available (or point to Restart with… for
   direct agents, or Replace with for incompatible old Grok Build 2.x sessions) and invite feedback (wording in detail).
 - R-C34JG: Supervisor refusals and agent instructions match the UI's timing or old-Grok 2.x compatibility explanation
-  without the feedback invitation (or name the kept conversation for a direct agent, R-A6JEC; detail).
+  without the feedback invitation, and refusals also its reason for an ended Grok Build 2.x session (or name the kept
+  conversation for a direct agent, R-A6JEC; detail).
 - R-CTR2H: An unavailable plain Restart does not hide an independently available Restart with; the menu stays available
   to inspect reasons.
 - R-GG433: Replace has its own anchored danger confirmation with neutral cancellation.
@@ -459,8 +460,9 @@ When compatibility prevents restarting an old Grok session, explain instead that
 2.x can reopen this conversation with its saved command and permissions. Point to Replace with where available and
 invite feedback. Otherwise, for an agent that reports conversations a running session's explanation says, naming the
 agent, when Restart normally becomes available for it (Codex, for instance, once the first prompt is submitted), and an
-ended session's explanation says its conversation was never captured. Both invite the user to send feedback if that is
-not what happened.
+ended session's explanation says its conversation was never captured. An ended Grok Build 2.x session's says instead
+that Farhelm couldn't find a saved conversation to resume, because Grok can have reported the conversation while only
+the check of its saved records failed. All of them invite the user to send feedback if that is not what happened.
 
 A directly integrated agent's explanation is the same whether the session runs or ended: it names the agent, says
 Farhelm has no conversation it can resume for the session, and says that Restart with… in the Restart menu can restart
@@ -473,6 +475,7 @@ never comes true, and for a session that kept an earlier run's capture, where "n
 Why: Farhelm cannot tell a report still to come from one that never will.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/restart.rs::an_ended_grok_build_session_is_not_called_never_captured,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::restart_says_why_it_is_unavailable_and_sends_nothing,
 test:crates/gui/farhelm-gui/src/session_list/restart.rs::old_grok_restart_refusal_does_not_promise_a_callback_will_help,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_direct_agents_unavailable_restart_points_to_restart_with,
@@ -484,7 +487,8 @@ review
 
 When 2.x compatibility prevents restarting old Grok, the supervisor and agent instructions explain the same restriction
 as the UI, without a timing claim or feedback invitation. Otherwise, a conversation-reporting agent other than a
-directly integrated one uses the same timing as the UI explanation of R-1DHJ0.
+directly integrated one uses the same timing as the UI explanation of R-1DHJ0. For an ended Grok Build 2.x session, the
+supervisor's refusal gives the same reason as the UI.
 
 A directly integrated agent's refusal states no timing. When the session kept a conversation its current run cannot
 continue, the refusal names that conversation (`crates/farhelm-supervisor/src/direct_agent`, R-A6JEC). The agent
@@ -493,7 +497,8 @@ instructions keep the agent's timing: they say what normally happens, before any
 Why: the same offer can stand for a run that has not reported yet and for one whose agent can continue no conversation,
 where the timing never comes true.
 
-enforced_by: test:crates/farhelm-proto/src/lib.rs::a_direct_agents_restart_refusal_names_no_timing,
+enforced_by: test:crates/farhelm-proto/src/lib.rs::every_reporting_kind_says_when_restart_becomes_available,
+test:crates/farhelm-proto/src/lib.rs::a_direct_agents_restart_refusal_names_no_timing,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::the_continues_none_refusal_names_the_kept_conversation,
 review
 
