@@ -9,7 +9,8 @@ use farhelm_proto::tensorlake::recipes::Tunnel;
 use farhelm_proto::ui_channel::{ConnectionStage, HostStateView, HostView, RefreshView};
 use farhelm_proto::{LifecycleDirection, TunnelState, TunnelView};
 
-use super::{Kind, Tone, detail_lines, host_tone, hover, tone, tunnel_warning, words};
+use super::{Kind, Tone, detail_lines, host_tone, tone, tunnel_warning, words};
+use crate::host_text::HostSentence;
 use crate::hosts::tests::{
     LOCAL_DIAL_FAILURE, aliased, connected, connecting, host, local_down, skew,
 };
@@ -201,6 +202,8 @@ fn every_phase_has_its_words_and_tone() {
 /// and both protocols; a host's build is escaped; an older skewed host's hover is its words.
 #[test]
 fn a_newer_host_reads_too_new_with_both_versions_on_hover() {
+    let hover =
+        |state: &HostStateView| super::hover(HostSentence::new("hover"), state).accessible_name();
     let connected_newer = HostStateView::Connected {
         identity: None,
         build_version: "9.0.0\u{202E}".into(),

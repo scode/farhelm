@@ -1494,6 +1494,10 @@ fn phase_status(
     // The host's tone, which turns amber for failed forwards beside a working connection ([`phase::host_tone`]).
     let tone = phase::host_tone(host);
     let ink = tone_ink(tone, palette);
+    let hover = phase::hover(
+        HostSentence::new(SharedString::from(format!("host-status-help-{}", host.id))),
+        &host.state,
+    );
     // `min_w_0` lets the status shrink below its words, so they are cut short rather than pushed out of the row.
     div()
         .min_w_0()
@@ -1501,7 +1505,7 @@ fn phase_status(
             StatusMark::new(
                 SharedString::from(format!("host-status-{}", host.id)),
                 words,
-                HoverHelp::tooltip(phase::hover(&host.state)).beside(),
+                HoverHelp::sentence(hover).beside(),
                 Role::Status,
                 words,
             )
