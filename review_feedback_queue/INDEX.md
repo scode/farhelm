@@ -1719,10 +1719,6 @@ consequences.
   Empty-field template rows (`launcher-template-{name}`) can collide with sibling `launcher-template-heading` element
   ID.
 
-- [`trailing-load-resume-skip-session-result.md`](trailing-load-resume-skip-session-result.md) — session/resume and
-  session/load still use parse() instead of session_result(), bypassing opening sessionId validation when another field
-  is malformed.
-
 - [`trailing-model-enter-empty-leaves-stale-row-error.md`](trailing-model-enter-empty-leaves-stale-row-error.md) —
   Pressing Enter on an empty model field after #5504's stale-row refusal closes the list while leaving STALE_ROW stuck
   under the field.
@@ -3820,10 +3816,6 @@ consequences.
   `a_reload_leaves_an_unconfirmed_launch_whose_first_stage_still_runs` (`service/core/tests/direct_agents.rs:7032`) uses
   a `sleep` that `terminate_verified` never signals, so it passes even if a start ends launches.
 
-- [`agent-protocol-version-not-checked.md`](agent-protocol-version-not-checked.md) — `on_response` opens the session
-  without reading the `protocolVersion` the agent answered (`direct_agent/acp.rs:3509`), so an incompatible agent is
-  driven as version 1 instead of refused (`R-EF0DR`; no such agent shown).
-
 - [`permission-after-turn-hides-reported-action.md`](permission-after-turn-hides-reported-action.md) —
   `cancel_running_calls` at the turn's end drops each call's kept action (`direct_agent/acp.rs:3436`), so a later
   permission request about such a call can show only its summary with Allow (`highest` if an agent sends one).
@@ -3831,10 +3823,6 @@ consequences.
 - [`permission-choices-cut-or-left-out.md`](permission-choices-cut-or-left-out.md) — `on_request` cuts option labels at
   1 KiB and drops options past 64 without a notice (`direct_agent/acp.rs:4004`), although `R-N40W8` promises exact
   untruncated options (`highest` if an agent puts the scope in such a label).
-
-- [`restart-adopts-different-conversation-silently.md`](restart-adopts-different-conversation-silently.md) — `opened`
-  takes whatever conversation ID a resume or load answer names (`direct_agent/acp.rs:2124`) without comparing it to the
-  one asked for, so Restart can move and re-record silently (`R-3VMY2`; no such agent shown).
 
 - [`bytes-cut-marker-reports-whole-size.md`](bytes-cut-marker-reports-whole-size.md) — `clamp_text`
   (`direct_agent/transcript.rs:92`) puts the text's whole length into "[N bytes cut]", so a label one byte over its

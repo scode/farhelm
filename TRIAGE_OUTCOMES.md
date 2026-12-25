@@ -3242,28 +3242,6 @@
 - Completion criteria: Give the section title an id that no template row can produce. About 6 lines, tests included.
 - Execution: planned in `plans/queue/launcher-lists-stay-steady.md`
 
-## trailing-load-resume-skip-session-result.md
-
-- Outcome: `fix code`
-- Assessment: You restart a chat session and the agent's reply is partly garbled and also names a different or unusable
-  conversation. Farhelm ignores that name and goes on as if the conversation you asked for had been reopened, instead of
-  failing the start with an explanation. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  The load and resume answers use plain parse (direct_agent/acp.rs:3662, 3685), which turns a reply with one unreadable
-  field into an empty one. New conversations use session_result (acp.rs:3636, 3648, 5726), which keeps the conversation
-  ID. opened (acp.rs:2201-2209) then falls back to the requested ID. Correction: the finding's example with a malformed
-  mode list is out of date, since that field is no longer read; the remaining trigger is unreadable `configOptions`, and
-  the reviewer's side remark about losing modes no longer applies. Not verified: No agent is known to send such a reply.
-  Bucket: `other`. `other` is right.
-- Decision: One question settled 14 findings: "Should Restart always bring back the right conversation with the right
-  settings, or say why it can't?" The maintainer chose "Fix all" on 2026-12-24: Restart resumes a conversation it once
-  saw. If it has to start fresh, it says so and names the conversation it dropped. A read that fails once is tried
-  again. This covers Grok, Pi and OMP too. For this finding that means `fix code`. In their feedback on the council's
-  opinion, which doesn't change the scope, they added: "I will say that the only caveat is if certain rare cases here
-  require extreme complexity, that would be a reason to decide otherwise."
-- Completion criteria: Use the same reader for resume and load replies as for new conversations. About 30 lines, tests
-  included.
-- Execution: planned in `plans/queue/direct-approvals-show-the-action.md`
-
 ## trailing-model-enter-empty-leaves-stale-row-error.md
 
 - Outcome: `fix code`
@@ -13529,24 +13507,6 @@
   included.
 - Execution: planned in `plans/queue/tests-supervisor-stops.md`
 
-## agent-protocol-version-not-checked.md
-
-- Outcome: `fix code`
-- Assessment: If a future agent update switches to a newer version of the protocol Farhelm uses to talk to it, starting
-  a chat would not say so. The session could fail with a confusing error or misbehave, instead of telling you that this
-  agent version is not supported. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. Farhelm
-  offers version 1 (direct_agent/acp.rs:174, 5037), but InitializeResult (acp.rs:1203) does not read the version the
-  agent answers with, and the session is opened whatever it was (acp.rs:3614-3627). Antigravity was recorded answering
-  version 1. Not verified: How a future agent would answer when offered version 1. Bucket: `other`. `other` is right
-  today.
-- Decision: One question settled 18 findings: "Can Farhelm ignore agent behavior that no agent has been seen to show?"
-  The maintainer chose "Fix the two that could mislead you, drop the rest" on 2026-12-24: Refuse an agent that speaks
-  another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
-  December 21 decision for those two. For this finding that means `fix code`.
-- Completion criteria: Read the answered version and fail the start with a clear message when it is not 1. About 40
-  lines, tests included.
-- Execution: planned in `plans/queue/direct-approvals-show-the-action.md`
-
 ## permission-after-turn-hides-reported-action.md
 
 - Outcome: `fix spec+code`
@@ -13589,25 +13549,6 @@
 - Completion criteria: Cancel a request with more than 64 options or an over-long label, with a warning, as is done for
   an action that does not fit. Alternative: keep labels up to the larger limit the app accepts and cancel only beyond
   it. About 40 lines, tests included.
-- Execution: planned in `plans/queue/direct-approvals-show-the-action.md`
-
-## restart-adopts-different-conversation-silently.md
-
-- Outcome: `fix code`
-- Assessment: You restart a chat session to continue its conversation. If the agent answers that it opened a different
-  one, Farhelm accepts that without a word: your next messages go there, and later Restarts continue that conversation
-  instead of the original. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. opened takes
-  whatever usable conversation ID a resume or load reply names (direct_agent/acp.rs:2201-2209) and never compares it
-  with the one asked for. That ID is then reported for capture and replaces the saved one. The protocol defines no such
-  field in these replies (efforts/direct-agent-experience.md, "Local ID restrictions"), so a correct agent sends none.
-  Not verified: No agent is known to return a different ID when reopening. Bucket: `other`. `other` fits what is
-  established. It would be `highest` (lost conversation) if an agent were shown doing it.
-- Decision: One question settled 18 findings: "Can Farhelm ignore agent behavior that no agent has been seen to show?"
-  The maintainer chose "Fix the two that could mislead you, drop the rest" on 2026-12-24: Refuse an agent that speaks
-  another protocol version, and refuse a Restart that lands in another conversation (about 80 lines). This reverses the
-  December 21 decision for those two. For this finding that means `fix code`.
-- Completion criteria: Fail the Restart, as when the conversation cannot be continued, if the reply names another
-  conversation. A reply that names none stays acceptable. About 40 lines, tests included.
 - Execution: planned in `plans/queue/direct-approvals-show-the-action.md`
 
 ## bytes-cut-marker-reports-whole-size.md

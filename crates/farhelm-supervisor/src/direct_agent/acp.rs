@@ -12,7 +12,8 @@
 //! 1. **Handshake**: `initialize` with protocol version 1 and client
 //!    capabilities that offer no file system and no terminal, so the agent
 //!    runs its tools itself, in its own working directory and process tree
-//!    (R-KT45S/R-BN9KY).
+//!    (R-KT45S/R-BN9KY). An answer with another protocol version fails the
+//!    run before anything is opened (`other_protocol_version`).
 //! 2. **Open**: `session/new`, or for a launch that continues a
 //!    conversation, `session/resume` when the agent advertises it,
 //!    `session/load` when it advertises that instead or the resume fails
@@ -23,10 +24,11 @@
 //!    showed are forgotten once it finishes, those left running reported
 //!    cancelled, so none lends its command, paths or diff to this run's
 //!    requests ([`AcpDriver::forget_replayed_calls`]). When the
-//!    conversation cannot be continued (neither is advertised, or the one
-//!    tried fails), the run opens nothing and fails: neither a named start
-//!    (R-JE2Q9) nor a Restart (R-75ND8) ever starts a new conversation in
-//!    place of the one it names (`AcpDriver::cannot_continue`). The
+//!    conversation cannot be continued (neither is advertised, the one
+//!    tried last fails, or the answer names another conversation), the run
+//!    fails: neither a named start (R-JE2Q9) nor a Restart (R-75ND8) ever
+//!    goes on in another conversation, new or old, in place of the one it
+//!    names (`AcpDriver::cannot_continue`). The
 //!    adapter's `_meta` rides on whichever call is made.
 //! 3. **Configure**: Guarded's mode, model and effort (saved choice IDs
 //!    on plain Restart when present, otherwise launch selectors), then
@@ -2104,6 +2106,11 @@ impl AcpDriver {
     /// A silent swap to a fresh conversation would look like the named one
     /// had lost its history. Any carried transcript stays (a failed load
     /// has already put it back).
+    ///
+    /// That covers an agent that opened another conversation instead
+    /// ([`Self::opened`]), so the error's fixed words don't claim that none
+    /// was opened, only that the session did not start.
+    ///
     /// When a resume or load failed, which may be passing, the session's
     /// capture is untouched, so the user can try Restart again; when the
     /// agent advertised neither, Farhelm knows no retry of this launch can
@@ -2115,7 +2122,8 @@ impl AcpDriver {
         let detail = if plan.restart {
             format!(
                 "Restart could not continue conversation {conversation}: {why}. Restart never \
-                 starts a new conversation, so none was opened; Replace starts the session over"
+                 switches to another conversation, so the session did not start. Replace starts \
+                 the session over."
             )
         } else {
             // Replace never sends an initial prompt again, so a prompt the
@@ -2126,9 +2134,9 @@ impl AcpDriver {
                 ""
             };
             format!(
-                "Could not continue conversation {conversation}: {why}. A start that names a \
-                 conversation never starts a new one, so none was opened{prompt}; Replace \
-                 starts the session over"
+                "Could not continue conversation {conversation}: {why}. Farhelm never switches to \
+                 a different conversation when you ask for a specific one, so the session did not \
+                 start{prompt}. Replace starts the session over."
             )
         };
         self.fail(detail, out);
@@ -2219,6 +2227,13 @@ impl AcpDriver {
     /// unbounded, and Farhelm could not record it for Restart either. Prompts held while the session started are
     /// dropped, each named in a warning, and a load's replay gives the
     /// carried transcript back, as for any failed load.
+    ///
+    /// An answer naming another conversation than the one the launch asked
+    /// for fails the start too ([`Self::cannot_continue`]). It is refused
+    /// before the run takes that conversation as its own, so nothing is sent
+    /// there and nothing is reported for capture: an earlier capture stays,
+    /// and Restart can still continue it (R-A6JEC, R-H4XZZ). An answer that
+    /// names none continues the one asked for.
     fn opened(&mut self, result: SessionResult, plan: &LaunchPlan, now_ms: u64, out: &mut Effects) {
         let conversation = match result.session_id {
             Some(id) => Some(id),
@@ -2243,10 +2258,7 @@ impl AcpDriver {
             Some(_) => None,
         };
         if let Some(why) = unusable {
-            // As below: the carried transcript goes back.
-            if out.rehydrate == Some(Rehydrate::Done) {
-                out.rehydrate = Some(Rehydrate::Failed);
-            }
+            take_back_load(out);
             self.fail(
                 format!(
                     "{why}, so the session did not start and no prompt was sent; Replace starts \
@@ -2259,12 +2271,7 @@ impl AcpDriver {
         if let Some(id) = &conversation
             && id.len() > MAX_SENT_CONVERSATION_ID
         {
-            // The load arm marked its replay finished before calling here;
-            // a start that fails puts the carried transcript back instead,
-            // as `abandon_load` does for a load still out.
-            if out.rehydrate == Some(Rehydrate::Done) {
-                out.rehydrate = Some(Rehydrate::Failed);
-            }
+            take_back_load(out);
             self.fail(
                 format!(
                     "The agent opened a conversation whose ID is {} bytes, longer than the \
@@ -2274,6 +2281,20 @@ impl AcpDriver {
                 ),
                 out,
             );
+            return;
+        }
+        if let (Some(asked), Some(opened)) = (&plan.conversation, &conversation)
+            && asked != opened
+        {
+            // No `session/load` after a `session/resume` that went astray:
+            // the agent has just opened the wrong conversation, and asking
+            // again would rest on a guess.
+            take_back_load(out);
+            let why = format!(
+                "the agent opened conversation {} instead, and Farhelm didn't send anything to it",
+                clamp_label(opened)
+            );
+            self.cannot_continue(why, plan, out);
             return;
         }
         self.state.session_id = conversation;
@@ -3633,6 +3654,28 @@ impl AcpDriver {
         let requested_mode = call.user_mode_switch(self.adapter.mode_config_option_id());
         match (call, result) {
             (Call::Initialize, Ok(result)) => {
+                // Nothing is opened over a protocol this driver doesn't
+                // know, and nothing is recorded: another version of the
+                // agent or of Farhelm may continue the conversation, so
+                // Restart stays offered (R-A6JEC). The error names the
+                // conversation the launch asked for, so that the user has
+                // its ID for Restart with, where the desktop sends a session
+                // without a capture (R-1DHJ0).
+                if let Some(version) = other_protocol_version(&result) {
+                    let outcome = plan.conversation.as_ref().map_or_else(
+                        || "The session did not start".to_string(),
+                        |id| format!("Conversation {} was not opened", clamp_label(id)),
+                    );
+                    return self.fail(
+                        format!(
+                            "The agent reported protocol version {}, but Farhelm only supports \
+                             version {ACP_PROTOCOL_VERSION}. {outcome} and no prompt was sent. \
+                             Update Farhelm or use a compatible version of the agent.",
+                            clamp_label(&version)
+                        ),
+                        out,
+                    );
+                }
                 let result: InitializeResult = parse(result);
                 self.state.load_session = result.agent_capabilities.load_session;
                 self.state.resume = result
@@ -3680,10 +3723,10 @@ impl AcpDriver {
                 out.rehydrate = Some(Rehydrate::Done);
                 let ended = self.forget_replayed_calls();
                 let at = out.events.len();
-                self.opened(parse(result), plan, now_ms, out);
+                self.opened(session_result(result), plan, now_ms, out);
                 // The replayed calls end in the replay they belong to, ahead
                 // of what the opening says. A start that fails here instead
-                // (`opened` refuses the conversation's ID) puts the carried
+                // (`opened` refuses the conversation) puts the carried
                 // transcript back, which holds none of those calls, so their
                 // endings are not reported at all.
                 if out.rehydrate == Some(Rehydrate::Done) {
@@ -3703,7 +3746,9 @@ impl AcpDriver {
                 };
                 self.cannot_continue(why, plan, out);
             }
-            (Call::ResumeSession, Ok(result)) => self.opened(parse(result), plan, now_ms, out),
+            (Call::ResumeSession, Ok(result)) => {
+                self.opened(session_result(result), plan, now_ms, out);
+            }
             (Call::ResumeSession, Err(message)) if self.state.load_session => {
                 let resume = clamp_label(&message);
                 out.notice(
@@ -5761,6 +5806,17 @@ impl DirectAgentDriver for AcpDriver {
 
 // ---- Mapping ACP onto the stream ------------------------------------------------------
 
+/// Take back a load whose answer the start is refused over: the arm that
+/// reads the answer has marked the replay finished
+/// ([`AcpDriver::on_response`]), but a start that fails puts the carried
+/// transcript back instead, as [`AcpDriver::abandon_load`] does for a load
+/// still out. Nothing changes for any other opening.
+fn take_back_load(out: &mut Effects) {
+    if out.rehydrate == Some(Rehydrate::Done) {
+        out.rehydrate = Some(Rehydrate::Failed);
+    }
+}
+
 /// Whether `id` is a conversation ID the driver sends back to the agent:
 /// not empty, within [`MAX_SENT_CONVERSATION_ID`], and free of control
 /// characters. An opening is refused one that fails (`opened`), and a run
@@ -5774,10 +5830,23 @@ fn parse<T: DeserializeOwned + Default>(value: Value) -> T {
     serde_json::from_value(value).unwrap_or_default()
 }
 
+/// The protocol version an `initialize` answer names, as the agent wrote it,
+/// when it is not the one this driver speaks ([`ACP_PROTOCOL_VERSION`]).
+/// Text is not a version, so `"1"` counts as another one.
+///
+/// Read from the raw answer, so that another field nobody can read doesn't
+/// hide it. An agent that names none, or `null`, is taken to speak ours
+/// (R-A6JEC).
+fn other_protocol_version(answer: &Value) -> Option<String> {
+    let version = answer.get("protocolVersion").filter(|v| !v.is_null())?;
+    (version.as_u64() != Some(ACP_PROTOCOL_VERSION)).then(|| version.to_string())
+}
+
 /// An opening's answer ([`parse`]d), keeping the conversation it names even
 /// when another field cannot be read. A malformed configuration must
-/// not read as an opening that named no conversation, which fails the start
-/// (`opened`) for the wrong reason.
+/// not read as an opening that named no conversation: that fails a
+/// `session/new` for the wrong reason, and lets a resume or load that opened
+/// another conversation pass as the one asked for (`opened`).
 fn session_result(value: Value) -> SessionResult {
     let session_id = value
         .get("sessionId")

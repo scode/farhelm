@@ -5,9 +5,9 @@ Reviewed commit: a81241ccde7526f6b3020e5624c9e9c6accffef9
 ## TLDR
 
 The user restarts a long-running chat while the network is down or a sign-in has expired. The session shows: 'Restart
-could not continue conversation <id>: <agent's error>. Restart never starts a new conversation, so none was opened;
-Replace starts the session over.' The only action named is the one that gives up the conversation. They press it and go
-on in an empty session. Pressing Restart again a minute later would have kept everything.
+could not continue conversation <id>: <agent's error>. Restart never switches to another conversation, so the session
+did not start. Replace starts the session over.' The only action named is the one that gives up the conversation. They
+press it and go on in an empty session. Pressing Restart again a minute later would have kept everything.
 
 A mistyped conversation ID in Restart with… ends the same way. The running agent is stopped, the new one can't find the
 ID, and the error again offers only Replace, although plain Restart goes back to the conversation the user was in.
@@ -39,9 +39,8 @@ say that Restart goes back to the earlier conversation. Keep today's ending for 
 
 Confidence: confirmed from source for the text and for Restart staying available. What a real agent answers when offline
 was not checked. Possible cover: `R-A6JEC` (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`) requires the error
-to name Replace and also says that such a failure 'may pass on another try'; it does not accept leaving that out.
-`plans/queue/direct-approvals-show-the-action.md` changes the middle of this text and keeps its ending, so coordinate
-with it.
+to name Replace and also says that such a failure 'may pass on another try'; it does not accept leaving that out. Plan
+`direct-approvals-show-the-action` changed the middle of this text and kept its ending.
 
 Restart stays offered beside the error, and its hover text says "restarting resumes this conversation". The line below
 the transcript names no remedy on purpose (`FAILED_TEXT`, `crates/gui/farhelm-gui/src/direct_agent/view.rs:501-505`), so

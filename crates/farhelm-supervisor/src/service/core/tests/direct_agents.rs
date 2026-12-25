@@ -1816,7 +1816,7 @@ async fn a_restart_never_carries_one_conversation_into_another() {
     // the capture takes only printable ASCII.
     let refused_id = "conversation-\u{e9}";
     let script = SH_AGENT.replacen(
-        "'{\"sessionId\":\"s1\"",
+        "'{\"sessionId\":\"'\"$session\"'\"",
         &format!("'{{\"sessionId\":\"{refused_id}\""),
         1,
     );
@@ -6131,6 +6131,105 @@ done
                 result.expect("the agent cannot continue any conversation");
             }
         }
+        runtime.close();
+        stored
+            .sup
+            .end_agent_host(&stored.socket, &stored.id)
+            .await
+            .expect("end the host");
+    }
+}
+
+/// Why: an agent that opens another conversation than the one asked for, or
+/// speaks another version of its protocol, may do better after an update. The
+/// recorded conversation must survive the failed start and Restart must go on
+/// offering it, or the user loses the way back (R-3VMY2, R-K9YVJ). A start
+/// that named a conversation has recorded none, and a typed ID is never a
+/// capture (R-C7SQB), so it has no Restart to offer (R-S249S).
+///
+/// Specified: a session captured as `c-1` whose Restart run fails because the
+/// agent answers its load with `c-2`, or its handshake with version 2, still
+/// holds `c-1` in its row after a commit and lists Resume. A session without
+/// a capture whose named start of `c-1` fails the first way still has none
+/// after a commit and lists NotCaptured.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_refused_opening_keeps_the_capture_and_records_none() {
+    use crate::direct_agent::driver::{DriverPhase, LaunchPlan};
+    const OPENS_ANOTHER: &str = r#"
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}\n' "$id" ;;
+    *'"method":"session/load"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"c-2"}}\n' "$id" ;;
+  esac
+done
+"#;
+    const SPEAKS_ANOTHER: &str = r#"
+while IFS= read -r line; do
+  case "$line" in
+    *'"method":"initialize"'*) printf '{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":2,"agentCapabilities":{"loadSession":true}}}\n' ;;
+  esac
+done
+"#;
+    let named_start = crate::direct_agent::initial_checkpoint(
+        farhelm_proto::AgentKind::AntigravityAcp,
+        LaunchPlan {
+            exact_config_overrides: false,
+            cwd: "/tmp".to_string(),
+            conversation: Some("c-1".to_string()),
+            model: None,
+            effort: None,
+            guarded: false,
+            initial_prompt: None,
+            system_prompt_append: None,
+            restart: false,
+        },
+        Vec::new(),
+        crate::direct_agent::TEST_RUN_TAG,
+    )
+    .expect("direct");
+    for (script, checkpoint, capture, why, offer) in [
+        (
+            OPENS_ANOTHER,
+            restart_of_c1(),
+            Some("c-1"),
+            "opened conversation c-2 instead",
+            RestartOffer::Resume,
+        ),
+        (
+            SPEAKS_ANOTHER,
+            restart_of_c1(),
+            Some("c-1"),
+            "protocol version 2",
+            RestartOffer::Resume,
+        ),
+        (
+            OPENS_ANOTHER,
+            named_start,
+            None,
+            "opened conversation c-2 instead",
+            RestartOffer::NotCaptured,
+        ),
+    ] {
+        let state = StateDir::new();
+        let stored = stored_direct_session_running(&state, script, checkpoint, capture).await;
+        let runtime = published_runtime(&stored.sup, &stored.id).await;
+        until(&runtime, "the run to fail for its own reason", |status| {
+            status.core.as_ref().is_some_and(
+                |core| matches!(&core.phase, DriverPhase::Failed(detail) if detail.contains(why)),
+            )
+        })
+        .await;
+        let entry = stored.sup.sessions.lock().await[&stored.id].clone();
+        stored.sup.commit_direct_conversation(&entry).await;
+        let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
+        assert_eq!(row.captured_conversation.as_deref(), capture, "{why}");
+        assert_eq!(
+            crate::service::status::session_restart_offer(&entry),
+            offer,
+            "{why}, captured {capture:?}"
+        );
         runtime.close();
         stored
             .sup

@@ -727,6 +727,178 @@ fn a_restart_whose_resume_and_load_fail_opens_no_conversation_and_fails() {
     }
 }
 
+/// Why: an agent asked to continue one conversation may answer that it opened
+/// another. Farhelm went on in that one: the user's prompts went to a
+/// conversation without the context they expected, and it replaced the
+/// recorded one, so no later Restart could return (R-A6JEC, R-3VMY2,
+/// R-H4XZZ). The protocol defines no such answer, and no agent is known to
+/// give one.
+///
+/// Specified: a Restart and a named start, each by `session/resume` (with a
+/// load also advertised) and by `session/load`, fail when the answer names
+/// another usable conversation. The error is the run's own and its one error
+/// notice, names both conversations, says that Farhelm sent the other one
+/// nothing and how to start over, and only a named start's says that the
+/// initial prompt was not sent. Nothing goes out after the opening, no load
+/// follows the resume, no conversation is reported for capture, Restart
+/// isn't withdrawn, and a load gives the carried transcript back.
+#[test]
+fn an_answer_opening_another_conversation_fails_the_start() {
+    let both = json!({ "loadSession": true, "sessionCapabilities": { "resume": {} } });
+    for restart in [true, false] {
+        for (capabilities, opening, rehydrate) in [
+            (both.clone(), "session/resume", vec![]),
+            (
+                json!({ "loadSession": true }),
+                "session/load",
+                vec![Rehydrate::Begin, Rehydrate::Failed],
+            ),
+        ] {
+            let case = format!("restart {restart}, {opening}");
+            let mut agent = Agent::new(LaunchPlan {
+                model: Some("pro".to_string()),
+                initial_prompt: (!restart).then(|| "go".to_string()),
+                ..continuing(restart)
+            });
+            agent.begin();
+            agent.answer("initialize", json!({ "agentCapabilities": capabilities }));
+            agent.answer(
+                opening,
+                json!({ "sessionId": "c-43", "configOptions": config() }),
+            );
+            let view = agent.driver.view();
+            let DriverPhase::Failed(detail) = &view.phase else {
+                panic!("{case}: {:?}", view.phase);
+            };
+            assert_eq!(errors(&agent), vec![detail.clone()], "{case}");
+            let expected = if restart {
+                "Restart could not continue conversation c-42: the agent opened conversation c-43 \
+                 instead, and Farhelm didn't send anything to it. Restart never switches to \
+                 another conversation, so the session did not start. Replace starts the session \
+                 over."
+            } else {
+                "Could not continue conversation c-42: the agent opened conversation c-43 instead, \
+                 and Farhelm didn't send anything to it. Farhelm never switches to a different \
+                 conversation when you ask for a specific one, so the session did not start and \
+                 the initial prompt was not sent. Replace starts the session over."
+            };
+            assert_eq!(detail, expected, "{case}");
+            assert_eq!(agent.methods(), ["initialize", opening], "{case}");
+            assert!(view.conversation.is_none(), "{case}: nothing to capture");
+            assert!(!view.continues_no_conversation, "{case}: Restart stays");
+            assert_eq!(agent.rehydrate, rehydrate, "{case}");
+        }
+    }
+}
+
+/// Why: `session/resume` and `session/load` answers were read whole or not
+/// at all, so one unreadable field hid the conversation named beside it. An
+/// agent that had opened another conversation, or named an unusable one, was
+/// then taken to have opened the one asked for (R-A6JEC).
+///
+/// Specified: beside a `configOptions` that is no list, a resume and a load
+/// answer naming an empty ID, one with a control character, one past the
+/// bound or another conversation each fail the start and report nothing for
+/// capture; one naming the conversation asked for opens it, and so does an
+/// empty answer.
+#[test]
+fn an_unreadable_field_hides_no_conversation_a_resume_or_load_names() {
+    let long = "c".repeat(MAX_SENT_CONVERSATION_ID + 1);
+    for (capabilities, opening) in [
+        (
+            json!({ "sessionCapabilities": { "resume": {} } }),
+            "session/resume",
+        ),
+        (json!({ "loadSession": true }), "session/load"),
+    ] {
+        let opened = |answer: Value| {
+            let mut agent = Agent::new(continuing(true));
+            agent.begin();
+            agent.answer("initialize", json!({ "agentCapabilities": capabilities }));
+            agent.answer(opening, answer);
+            agent.driver.view()
+        };
+        for (id, why) in [
+            ("", "empty conversation ID"),
+            ("c\u{1}", "holds control characters"),
+            (long.as_str(), "longer than"),
+            ("c-43", "the agent opened conversation c-43 instead"),
+        ] {
+            let view = opened(json!({ "sessionId": id, "configOptions": "no list" }));
+            let DriverPhase::Failed(detail) = &view.phase else {
+                panic!("{opening}, {why}: {:?}", view.phase);
+            };
+            assert!(detail.contains(why), "{opening}: {detail}");
+            assert!(view.conversation.is_none(), "{opening}, {why}");
+        }
+        for answer in [
+            json!({ "sessionId": "c-42", "configOptions": "no list" }),
+            json!({ "sessionId": "c-42" }),
+            json!({}),
+        ] {
+            let view = opened(answer.clone());
+            assert_eq!(view.phase, DriverPhase::Ready, "{opening}: {answer}");
+            assert_eq!(
+                view.conversation.as_deref(),
+                Some("c-42"),
+                "{opening}: {answer}"
+            );
+        }
+    }
+}
+
+/// Why: an agent offered version 1 may answer with another version it speaks
+/// instead. Farhelm drove it as version 1 all the same, leaving the user with
+/// whatever failed later instead of the reason (R-A6JEC, R-EF0DR).
+///
+/// Specified: an answer with version 2, or with the text `"1"`, fails the
+/// start even beside a field that cannot be read. The error, the run's one
+/// error notice, names both versions and the conversation asked for, says
+/// that no prompt was sent and what to do; nothing is opened, and Restart
+/// isn't withdrawn. Version 1, no version and `null` open the session.
+#[test]
+fn an_agent_speaking_another_protocol_version_fails_the_start() {
+    for (version, named) in [(json!(2), "2"), (json!("1"), "\"1\"")] {
+        let mut agent = Agent::new(LaunchPlan {
+            initial_prompt: Some("go".to_string()),
+            ..continuing(true)
+        });
+        agent.begin();
+        agent.answer(
+            "initialize",
+            json!({ "protocolVersion": version, "agentCapabilities": "unreadable" }),
+        );
+        let view = agent.driver.view();
+        let DriverPhase::Failed(detail) = &view.phase else {
+            panic!("{version}: {:?}", view.phase);
+        };
+        assert_eq!(errors(&agent), vec![detail.clone()], "{version}");
+        for words in [
+            &format!("protocol version {named}, but Farhelm only supports version 1. "),
+            "Conversation c-42 was not opened and no prompt was sent. ",
+            "Update Farhelm or use a compatible version of the agent.",
+        ] {
+            assert!(detail.contains(words), "{words}: {detail}");
+        }
+        assert_eq!(agent.methods(), ["initialize"], "{version}");
+        assert!(!view.continues_no_conversation, "{version}: Restart stays");
+    }
+    for answer in [
+        json!({ "protocolVersion": 1 }),
+        json!({}),
+        json!({ "protocolVersion": null }),
+    ] {
+        let mut agent = Agent::new(plan());
+        agent.begin();
+        agent.answer("initialize", answer.clone());
+        assert_eq!(
+            agent.methods(),
+            ["initialize", "session/new"],
+            "{answer} opens a session"
+        );
+    }
+}
+
 /// Why: a failed run stays failed (R-N0Z5E). A run fails while it starts,
 /// with its startup requests still out; an agent that answers one late
 /// (after the output gap that failed the run, say) must not carry on where

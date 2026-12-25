@@ -7690,18 +7690,28 @@ fn a_clear_stays_ready_unless_it_fails_the_run() {
 /// reports the option chosen. Guarded requests `auto` through the mode
 /// option. Keep answering `session/set_mode` too, since the frozen
 /// `clear-configuring` checkpoints have that request waiting to go out.
+///
+/// A new conversation is `s1`; a loaded one keeps the ID it was asked for,
+/// as a real agent's does, since an answer naming any other conversation
+/// fails the start (R-A6JEC). Everything the agent says afterwards names
+/// the conversation it is in.
 pub(crate) const SH_AGENT: &str = r#"
 reply() { printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$1" "$2"; }
-say() { printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"%s"}}}}\n' "$1"; }
+say() { printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"%s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"%s"}}}}\n' "$session" "$1"; }
 pending=
+session=s1
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
   case "$line" in
+    *'"method":"session/new"'*) session=s1 ;;
+    *'"method":"session/load"'*) session=$(printf '%s' "$line" | sed -n 's/.*"sessionId":"\([^"]*\)".*/\1/p') ;;
+  esac
+  case "$line" in
     *'"method":"initialize"'*) reply "$id" '{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}' ;;
-    *'"method":"session/new"'*|*'"method":"session/load"'*) reply "$id" '{"sessionId":"s1","configOptions":[{"id":"mode","name":"Mode","type":"select","currentValue":"default","options":[{"value":"default","name":"Default"},{"value":"auto","name":"Auto"}]}]}' ;;
+    *'"method":"session/new"'*|*'"method":"session/load"'*) reply "$id" '{"sessionId":"'"$session"'","configOptions":[{"id":"mode","name":"Mode","type":"select","currentValue":"default","options":[{"value":"default","name":"Default"},{"value":"auto","name":"Auto"}]}]}' ;;
     *'"method":"session/set_config_option"'*'"configId":"mode"'*)
       options='[{"id":"mode","name":"Mode","type":"select","currentValue":"auto","options":[{"value":"default","name":"Default"},{"value":"auto","name":"Auto"}]}]'
-      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"config_option_update","configOptions":%s}}}\n' "$options"
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"%s","update":{"sessionUpdate":"config_option_update","configOptions":%s}}}\n' "$session" "$options"
       reply "$id" "{\"configOptions\":$options}" ;;
     *'"method":"session/set_config_option"'*) reply "$id" '{}' ;;
     *'"method":"session/set_mode"'*) reply "$id" '{}' ;;
@@ -7709,7 +7719,7 @@ while IFS= read -r line; do
       case "$line" in
         *ask*)
           pending=$id
-          printf '{"jsonrpc":"2.0","id":"perm","method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"t1","title":"Run it"},"options":[{"optionId":"yes","name":"Yes","kind":"allow_once"},{"optionId":"no","name":"No","kind":"reject_once"}]}}\n' ;;
+          printf '{"jsonrpc":"2.0","id":"perm","method":"session/request_permission","params":{"sessionId":"%s","toolCall":{"toolCallId":"t1","title":"Run it"},"options":[{"optionId":"yes","name":"Yes","kind":"allow_once"},{"optionId":"no","name":"No","kind":"reject_once"}]}}\n' "$session" ;;
         *) say "echo $id"; reply "$id" '{"stopReason":"end_turn"}' ;;
       esac ;;
     *'"id":"perm"'*)
@@ -8652,9 +8662,8 @@ async fn prompt_answered(
 
 /// Adopt a golden `initial` blob, a launch's own first checkpoint: the
 /// runtime runs its launch plan, continuing conversation `conv-1` by
-/// `session/load` (which [`SH_AGENT`] answers as `s1`) and sending the
-/// initial prompt, and settles Idle in `s1` with that prompt in the
-/// transcript.
+/// `session/load` and sending the initial prompt, and settles Idle in that
+/// conversation with that prompt in the transcript.
 async fn adopts_golden_initial(blob: Vec<u8>) {
     let initial = host(SH_AGENT, blob).await;
     let handle = DirectAgentHandle::start(initial.config.clone());
@@ -8676,7 +8685,7 @@ async fn adopts_golden_initial(blob: Vec<u8>) {
             .core
             .and_then(|core| core.conversation)
             .as_deref(),
-        Some("s1")
+        Some("conv-1")
     );
     handle.close();
     drop(initial.dir);

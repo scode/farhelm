@@ -55,10 +55,11 @@ pub(crate) struct LaunchPlan {
     pub(crate) system_prompt_append: Option<String>,
     /// This run is a Restart continuing the session's own conversation
     /// (`conversation`), a named Restart with included, rather than a first
-    /// launch. Neither opens a new conversation in place of the one it
+    /// launch. Neither goes on in another conversation than the one it
     /// names (`CONTRACT.md`, R-A6JEC); this only picks the wording of the
     /// error when the agent cannot continue it, which for a Restart says
-    /// that Restart never starts a new conversation (R-75ND8, R-3XDE5).
+    /// that Restart never switches to another conversation (R-75ND8,
+    /// R-3XDE5).
     ///
     /// Added to format 1 after its other fields, so it is written only when
     /// set: a first launch's plan encodes as it always did, and a plan

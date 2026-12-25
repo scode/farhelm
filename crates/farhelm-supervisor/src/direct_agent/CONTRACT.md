@@ -654,7 +654,8 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
   that setting to the agent), and a fallback at Restart or `/clear` updates it only when setup finishes normally. Warn
   when any setting answer, the user's own included, reports another value or omits the requested choice. A named start
   continues by resume or load or fails (uncontinuable runs capture nothing new and withdraw Restart of that launch;
-  unusable or >128 B opening IDs fail; load replay, superseded changes and answer order in detail).
+  unusable or >128 B opening IDs, a resume or load answered with another conversation, and a protocol version other than
+  1 fail; load replay, superseded changes and answer order in detail).
 - R-GB1W8: Unhandled agent updates show once as a dim notice, unhandled agent requests are refused (except under a
   waiting request's ID, R-FW5K0), and non-protocol output is noticed a few times then skipped, though a broken JSON line
   can make later permission requests be cancelled (R-2G0T3; detail).
@@ -1284,24 +1285,27 @@ through its system-prompt extension unless agent instructions are off (R-035YF, 
 
 A launch that names a conversation, a named start (`--conversation`, R-JE2Q9) or a Restart, continues it by
 `session/resume` when the agent advertises that, and otherwise, or when the resume fails, by `session/load`. When
-neither is advertised, or the one tried last fails, the conversation cannot be continued. Neither launch then opens a
-new conversation in its place: a named start asks for that conversation (R-JE2Q9), and Restart always preserves it
-(R-75ND8, R-3XDE5). The run ends as a failed start (R-N0Z5E) whose error names the conversation, says why it could not
-be continued and that Replace starts the session over (a named start's, also that its initial prompt was not sent, when
-it had one); the session list keeps showing that error after the agent's process ends. A carried transcript stays, a
-failed load's included, and so does one whose load never finishes because the agent ends, its output is lost or a
-Restart interrupts it. That Restart carries it on, followed by the interrupted run's warnings
-(`CONTRACT/sessions-restart.md`, R-TK73X). A load's replay takes the carried transcript's place only after the current
-run's checkout-preparation notices, which stay (R-20EX4). A permission request still waiting when the load is sent, one
-the agent made while a resume that then failed was out, is answered cancelled before it, with a warning: the agent could
-not resume the conversation the request was made in, so what it asks about cannot be established. The replay is the
-earlier run's history, and the tool calls in it run nowhere now: a permission request the agent makes while it replays
-is answered cancelled, with a warning, and once the load finishes the run forgets the replayed calls, reporting any left
-running as cancelled. A form (R-FW5K0) is answered cancelled during setup, a resume that then fails included, and during
-a load's replay. A later start or permission request under one of their agent IDs names a new call, an update reaches
-only a call this run started under that ID (otherwise it is dropped), and none shows a replayed call's command, paths or
-diff (R-2G0T3, R-5B6V2). A resume or load that fails may pass on another try, so the session's captured conversation is
-untouched and Restart stays offered, as after R-816JY's read failure.
+neither is advertised, or the one tried last fails, the conversation cannot be continued. Nor can it when the answer to
+either names another conversation: the start fails at once, with no `session/load` tried after such an answer to
+`session/resume`. The error names both conversations. Farhelm sends the other one nothing and never reports it for
+capture, so an earlier capture stays and Restart stays offered on it. An answer that names none continues the one asked
+for. Neither launch then opens a new conversation in its place: a named start asks for that conversation (R-JE2Q9), and
+Restart always preserves it (R-75ND8, R-3XDE5). The run ends as a failed start (R-N0Z5E) whose error names the
+conversation, says why it could not be continued and that Replace starts the session over (a named start's, also that
+its initial prompt was not sent, when it had one); the session list keeps showing that error after the agent's process
+ends. A carried transcript stays, a failed load's included, and so does one whose load never finishes because the agent
+ends, its output is lost or a Restart interrupts it. That Restart carries it on, followed by the interrupted run's
+warnings (`CONTRACT/sessions-restart.md`, R-TK73X). A load's replay takes the carried transcript's place only after the
+current run's checkout-preparation notices, which stay (R-20EX4). A permission request still waiting when the load is
+sent, one the agent made while a resume that then failed was out, is answered cancelled before it, with a warning: the
+agent could not resume the conversation the request was made in, so what it asks about cannot be established. The replay
+is the earlier run's history, and the tool calls in it run nowhere now: a permission request the agent makes while it
+replays is answered cancelled, with a warning, and once the load finishes the run forgets the replayed calls, reporting
+any left running as cancelled. A form (R-FW5K0) is answered cancelled during setup, a resume that then fails included,
+and during a load's replay. A later start or permission request under one of their agent IDs names a new call, an update
+reaches only a call this run started under that ID (otherwise it is dropped), and none shows a replayed call's command,
+paths or diff (R-2G0T3, R-5B6V2). A resume or load that fails may pass on another try, so the session's captured
+conversation is untouched and Restart stays offered, as after R-816JY's read failure.
 
 The runtime reports the conversation it opened for capture (R-K32D7) only when the agent's `initialize` advertised
 resume or load, so an agent that can continue no conversation is never captured (R-3XDE5). A capture an earlier run made
@@ -1363,18 +1367,21 @@ the database, so catching up or taking another checkpoint must never advance the
 
 Every prompt, setting and cancel names the conversation, so its ID must be non-empty, free of control characters and at
 most 128 bytes, the size a conversation clear already requires of a new conversation (the capture's bound); the
-capture's other checks on the ID do not apply here. An agent that answers the opening (`session/new`, `session/resume`
-or `session/load`) with a longer ID, an empty one or one holding a control character, or whose `session/new` answer
-names no conversation, fails the start (R-N0Z5E) before anything else is sent: the error gives the cause (for a longer
-ID, its size and the bound) and says no prompt was sent, a load's carried transcript stays, and each prompt held while
-the session started is dropped with a warning that quotes its start, escaped and cut short, and counts its attachments,
-as every warning about a dropped held prompt does. A launch whose own named conversation is longer fails before opening,
-as one that cannot be continued. A run saved by a build without this bound, holding a longer ID, stays readable with its
-transcript: if its session is open, each prompt it holds is dropped with such a warning when it is restored, and a
-prompt, a cancel, a mode or a setting is refused afterwards, saying why, while a permission answer and a conversation
-clear, which do not name the conversation, still work; a clear is the way on within the run, and Replace starts over.
-Such a run saved while starting fails at its next setup step. A run an earlier build saved with an empty or
-control-character ID is handled the same way.
+capture's other checks on the ID do not apply here. An agent that answers `initialize` with a protocol version other
+than 1 fails the start before a conversation is opened. The error names both versions, says that no prompt was sent and
+says what to do. An earlier capture stays and Restart stays offered on it, since an update of the agent or of Farhelm
+can settle it. An agent that names no version is taken to speak version 1. An agent that answers the opening
+(`session/new`, `session/resume` or `session/load`) with a longer ID, an empty one or one holding a control character,
+or whose `session/new` answer names no conversation, fails the start (R-N0Z5E) before anything else is sent: the error
+gives the cause (for a longer ID, its size and the bound) and says no prompt was sent, a load's carried transcript
+stays, and each prompt held while the session started is dropped with a warning that quotes its start, escaped and cut
+short, and counts its attachments, as every warning about a dropped held prompt does. A launch whose own named
+conversation is longer fails before opening, as one that cannot be continued. A run saved by a build without this bound,
+holding a longer ID, stays readable with its transcript: if its session is open, each prompt it holds is dropped with
+such a warning when it is restored, and a prompt, a cancel, a mode or a setting is refused afterwards, saying why, while
+a permission answer and a conversation clear, which do not name the conversation, still work; a clear is the way on
+within the run, and Replace starts over. Such a run saved while starting fails at its next setup step. A run an earlier
+build saved with an empty or control-character ID is handled the same way.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_after_a_failed_delete_ended_the_host_keeps_what_the_user_last_did,
@@ -1395,6 +1402,10 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::saved_choices_keep
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_rejected_choice_updates_the_pair_only_after_setup,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_setting_answer_that_reports_another_value_warns,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_opening_without_a_usable_conversation_fails_the_start,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_answer_opening_another_conversation_fails_the_start,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_unreadable_field_hides_no_conversation_a_resume_or_load_names,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_agent_speaking_another_protocol_version_fails_the_start,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refused_opening_keeps_the_capture_and_records_none,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::no_instructions_means_no_meta,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_named_start_continues_by_resume_or_load_and_fails_when_it_cannot,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restart_whose_agent_cannot_continue_opens_no_conversation_and_fails,
