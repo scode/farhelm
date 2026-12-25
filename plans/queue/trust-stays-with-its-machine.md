@@ -409,89 +409,119 @@ confirmation or a choice this replaces, the entry says so (R-SMCM7, R-4DGJ9).
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-25 (claim 640fa9).
+### 2026-12-25: answer to a blocked question
 
-### The question
+The question, as the executor put it:
 
-This plan makes Farhelm find a Tailscale host only by the name Tailscale gave it. A container host saved under another
-name can't be reached, and Farhelm refuses to change its address while it holds containers. Is renaming the machine in
-Tailscale an acceptable way out, or should Farhelm allow the address change there?
+> Blocked on 2026-12-25 (claim 640fa9).
+>
+> ### The question
+>
+> This plan makes Farhelm find a Tailscale host only by the name Tailscale gave it. A container host saved under another
+> name can't be reached, and Farhelm refuses to change its address while it holds containers. Is renaming the machine in
+> Tailscale an acceptable way out, or should Farhelm allow the address change there?
+>
+> This is the one open decision. The four changes in the plan are otherwise built, tested and reviewed.
+>
+> ### What you decided
+>
+> You add a Tailscale host by a short name such as `dev`. Until now Farhelm also matched the hostname a machine reports
+> for itself, and any machine can report any name. Another machine calling itself `dev` could stop yours from
+> connecting. If yours was gone, Farhelm could connect to the other one and send it the password you type.
+>
+> On 2026-12-24 you chose to close this gap together with 16 others. For this one the outcome was to use Tailscale's own
+> unique name, and it named the cost: "Hosts added by the other name would need their address edited."
+>
+> ### What execution found
+>
+> For some hosts that edit isn't possible. This takes both of the following:
+>
+> - The host is saved under a short name that the machine reports for itself but that isn't its name in Tailscale. That
+>   happens when the machine was renamed in Tailscale, or when Tailscale added "-1" because the name was taken. It isn't
+>   only a problem at the update: renaming a container host in Tailscale later has the same effect.
+> - The host still holds a container session, a stopped container, or an image built for a recipe.
+>
+> None of such a host's sessions can be reached, in a container or not. They keep running, and nothing is deleted. What
+> the user sees depends on who has the saved name in Tailscale:
+>
+> - Nobody has it: the host used to connect and now stops. The app says that no Tailscale machine matches, and asks for
+>   another name or IP.
+> - Another machine has it: Farhelm now tries that machine. Until now it refused the name as ambiguous, so this host
+>   didn't connect before either.
+>
+> Either way the user then goes in a circle. Farhelm refuses to change the address, turn off the Tailscale setting or
+> remove the host until the containers and images are cleaned up, and that can't be done while the host is unreachable.
+> An older rule causes the refusal: it protects a container host's address so that its containers can always be cleaned
+> up.
+>
+> Renaming the machine in Tailscale to the saved name makes the host connect again. That works only while no other
+> machine holds the name. Otherwise that machine has to be renamed or removed first. The person also needs permission to
+> rename machines on that Tailscale network, and other devices then see the new name too.
+>
+> Networks where Tailscale gives no machine a name aren't affected.
+>
+> ### Options
+>
+> 1. **Accept the rename, and explain it only in the changelog.** No more code. The changelog note already says it.
+>    Someone who hasn't read it gets no hint from the app.
+> 2. **Accept the rename, and name it in the app (recommended).** When Farhelm refuses to change the address of a
+>    Tailscale host because of its containers, the message would add that renaming the machine in Tailscale to the saved
+>    name makes it reachable. This is a small change to the refusal's wording, and it ends the circle. The cases where
+>    the rename isn't possible stay stuck.
+> 3. **Allow the address change when the saved name finds no machine.** The user can then fix it inside Farhelm. This
+>    needs one more pull request and an exception to the rule that protects container hosts, for every Tailscale host
+>    whose name finds no machine, including one that has only left the network. A mistyped address could point the host
+>    at another machine. For containers with a recorded machine and account, cleanup would still refuse the wrong one.
+>    For images, today's address change erases that record, so this option must also keep it. It doesn't help when
+>    another machine has taken the name, because the name then finds that machine.
+>
+> I ruled out a fourth idea, to keep matching reported names for hosts that are already saved. It would leave the gap
+> you decided to close open for those hosts, password included.
+>
+> I recommend option 2. The case needs an unusual combination and deletes nothing, and a way out usually exists. What is
+> missing is that the app never mentions it. Option 3 makes sense if you expect people to run container hosts on
+> networks where they can't rename machines.
+>
+> ### What each answer changes in the rules
+>
+> - Options 1 and 2 add this to the rule that protects container hosts (`R-S6JK2`): "Known gap: a Tailscale host whose
+>   registered name is not, or is no longer, the one Tailscale assigned is not found by that name (R-8NGCK), and while
+>   it still holds such resources its address cannot be corrected either. Renaming the machine in Tailscale to the
+>   registered name restores the route, once no other machine holds that name." Option 2 also adds: "The refusal says
+>   so."
+> - Option 3 adds an exception to the same rule. Today it says: "A container host cannot be removed or retargeted while
+>   any environment row references it, including stopped environments and cleanup leftovers, or while recipe state
+>   records images or helpers there." It would gain: "The exception is a Tailscale host whose registered name finds no
+>   machine: its address can be changed, and the recorded machine and account are kept, so that cleanup still requires
+>   them."
+>
+> ### Where the work stands
+>
+> Four draft pull requests are open: #6147 (Replace as guarded instead), #6156 (container templates), #6157 (Tailscale
+> names) and #6160 (folder trust). Only #6157 depends on this answer. The others don't need it, but the plan lands as
+> one, so they wait with it.
 
-This is the one open decision. The four changes in the plan are otherwise built, tested and reviewed.
+The maintainer's answer:
 
-### What you decided
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". If the maintainer later decides differently, that is a follow-up, not a reason to stop this plan.
 
-You add a Tailscale host by a short name such as `dev`. Until now Farhelm also matched the hostname a machine reports
-for itself, and any machine can report any name. Another machine calling itself `dev` could stop yours from connecting.
-If yours was gone, Farhelm could connect to the other one and send it the password you type.
+**Accept renaming the machine in Tailscale as the way out, and name it in the app (option 2).** Farhelm keeps refusing
+to change the address of a host that still holds containers or recipe images. For a Tailscale host, that refusal also
+says that renaming the machine in Tailscale to the name saved in Farhelm makes it reachable again.
 
-On 2026-12-24 you chose to close this gap together with 16 others. For this one the outcome was to use Tailscale's own
-unique name, and it named the cost: "Hosts added by the other name would need their address edited."
-
-### What execution found
-
-For some hosts that edit isn't possible. This takes both of the following:
-
-- The host is saved under a short name that the machine reports for itself but that isn't its name in Tailscale. That
-  happens when the machine was renamed in Tailscale, or when Tailscale added "-1" because the name was taken. It isn't
-  only a problem at the update: renaming a container host in Tailscale later has the same effect.
-- The host still holds a container session, a stopped container, or an image built for a recipe.
-
-None of such a host's sessions can be reached, in a container or not. They keep running, and nothing is deleted. What
-the user sees depends on who has the saved name in Tailscale:
-
-- Nobody has it: the host used to connect and now stops. The app says that no Tailscale machine matches, and asks for
-  another name or IP.
-- Another machine has it: Farhelm now tries that machine. Until now it refused the name as ambiguous, so this host
-  didn't connect before either.
-
-Either way the user then goes in a circle. Farhelm refuses to change the address, turn off the Tailscale setting or
-remove the host until the containers and images are cleaned up, and that can't be done while the host is unreachable. An
-older rule causes the refusal: it protects a container host's address so that its containers can always be cleaned up.
-
-Renaming the machine in Tailscale to the saved name makes the host connect again. That works only while no other machine
-holds the name. Otherwise that machine has to be renamed or removed first. The person also needs permission to rename
-machines on that Tailscale network, and other devices then see the new name too.
-
-Networks where Tailscale gives no machine a name aren't affected.
-
-### Options
-
-1. **Accept the rename, and explain it only in the changelog.** No more code. The changelog note already says it.
-   Someone who hasn't read it gets no hint from the app.
-2. **Accept the rename, and name it in the app (recommended).** When Farhelm refuses to change the address of a
-   Tailscale host because of its containers, the message would add that renaming the machine in Tailscale to the saved
-   name makes it reachable. This is a small change to the refusal's wording, and it ends the circle. The cases where the
-   rename isn't possible stay stuck.
-3. **Allow the address change when the saved name finds no machine.** The user can then fix it inside Farhelm. This
-   needs one more pull request and an exception to the rule that protects container hosts, for every Tailscale host
-   whose name finds no machine, including one that has only left the network. A mistyped address could point the host at
-   another machine. For containers with a recorded machine and account, cleanup would still refuse the wrong one. For
-   images, today's address change erases that record, so this option must also keep it. It doesn't help when another
-   machine has taken the name, because the name then finds that machine.
-
-I ruled out a fourth idea, to keep matching reported names for hosts that are already saved. It would leave the gap you
-decided to close open for those hosts, password included.
-
-I recommend option 2. The case needs an unusual combination and deletes nothing, and a way out usually exists. What is
-missing is that the app never mentions it. Option 3 makes sense if you expect people to run container hosts on networks
-where they can't rename machines.
-
-### What each answer changes in the rules
-
-- Options 1 and 2 add this to the rule that protects container hosts (`R-S6JK2`): "Known gap: a Tailscale host whose
-  registered name is not, or is no longer, the one Tailscale assigned is not found by that name (R-8NGCK), and while it
-  still holds such resources its address cannot be corrected either. Renaming the machine in Tailscale to the registered
-  name restores the route, once no other machine holds that name." Option 2 also adds: "The refusal says so."
-- Option 3 adds an exception to the same rule. Today it says: "A container host cannot be removed or retargeted while
-  any environment row references it, including stopped environments and cleanup leftovers, or while recipe state records
-  images or helpers there." It would gain: "The exception is a Tailscale host whose registered name finds no machine:
-  its address can be changed, and the recorded machine and account are kept, so that cleanup still requires them."
-
-### Where the work stands
-
-Four draft pull requests are open: #6147 (Replace as guarded instead), #6156 (container templates), #6157 (Tailscale
-names) and #6160 (folder trust). Only #6157 depends on this answer. The others don't need it, but the plan lands as one,
-so they wait with it.
+- The case needs an unusual combination, deletes nothing, and usually has a way out that the app never mentioned.
+- Option 3 would loosen the rule that keeps a container host's address fixed so that its containers can always be
+  cleaned up, and a mistyped address could then point the host at another machine. That isn't worth it for this case.
+- Keep the message true where the rename isn't possible: it may say what renaming does, but must not promise that the
+  user can do it. If another machine holds the name, that machine has to give it up first. Say so in the changelog draft
+  if it doesn't fit in the message.
+- In the rule that protects container hosts (R-S6JK2), add the known gap as the question words it, with "The refusal
+  says so." Change nothing else in what that rule protects.
+- The message is user-visible wording that changed after the plan's wording review, if that review already ran. Run it
+  for the changed sentence as `.agents/user-facing-text-review.md` requires. If Antigravity is signed out where you are,
+  block again and quote the sentence.
+- In the report, under things the maintainer should know, say that a container host which can't be renamed stays
+  unreachable, and that this answer accepted it.
