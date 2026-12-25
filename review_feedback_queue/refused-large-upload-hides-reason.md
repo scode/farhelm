@@ -29,8 +29,7 @@ times over loopback and count the lost answers; a single run proves little.
 Confidence: likely. The race is confirmed from source and from the project's own note; how often the reason is lost is
 not known. Suggested bucket: `other`, or `high` if it proves frequent.
 
-Possible cover: none in the spec. R-0GZCQ asks for a concrete, actionable error.
-`lost-transfer-error-shows-loopback-url.md` removes the internal address from the same sentence and does not bring back
-the host's reason.
+Possible cover: none in the spec. R-0GZCQ asks for a concrete, actionable error. The internal address has since been
+removed from this sentence (plan `config-transfer-is-safe`), which does not bring back the host's reason.
 
 This came from the whole-product user-experience review at `a81241ccde7526f6b3020e5624c9e9c6accffef9`. Nothing was run.

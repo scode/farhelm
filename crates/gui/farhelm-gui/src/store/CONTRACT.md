@@ -81,7 +81,8 @@ code is `crates/gui/farhelm-gui/src/session.rs`, `crates/gui/farhelm-gui/src/sto
 **Reset and UI session**
 
 - R-PFA82: A reset drops the UI's async owners, not just data: transient stores and their tasks, subscriptions and
-  callbacks live under one UI-session owner, which is dropped, its queued callbacks rejected, before the new snapshot.
+  callbacks live under one UI-session owner, which is dropped, its queued callbacks rejected, before the new snapshot,
+  except the wait for Settings → Export & import's Save or Open panel (R-YBFYG).
 - R-XC6EG: Any break of the UI channel resets the whole UI through the same code: the window goes inert behind
   "Reconnecting to the helm…", drops everything that came from the helm, and rebuilds from the new snapshot.
 - R-TA0MY: A view that acts on pushed state as it changes follows each new UI session's store through
@@ -117,7 +118,8 @@ code is `crates/gui/farhelm-gui/src/session.rs`, `crates/gui/farhelm-gui/src/sto
 **Operation store**
 
 - R-1ASHS: The operation stores are app-level and outlive the views that start work.
-- R-6HJWY: Task handles are stored under the operation that owns them, not held by views or detached.
+- R-6HJWY: Task handles are stored under the operation that owns them, not held by views or detached, except that an
+  app-wide owner holds the wait for Settings → Export & import's Save or Open panel (R-YBFYG).
 - R-TS3PM: "Latest wins" applies only to work explicitly supersedable for the same resource; independent actions each
   keep their completion handling until they settle or the UI resets.
 - R-1ZM6T: Dropping a waiter never cancels work the helm accepted.
@@ -165,11 +167,13 @@ code is `crates/gui/farhelm-gui/src/session.rs`, `crates/gui/farhelm-gui/src/sto
 ### R-PFA82: The reset drops async owners
 
 The UI-session owner is `crates/gui/farhelm-gui/src/session.rs`; the UI channel's watchdog in
-`crates/farhelm-helm-client` detects the break.
+`crates/farhelm-helm-client` detects the break. The wait for the Save or Open panel of Settings → Export & import
+survives a reset, because the system can leave that panel usable. After a reset it can only post a notice (R-YBFYG).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_tests.rs::a_completion_queued_across_a_reset_never_reaches_the_new_session,
-test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_retired_surface_drops_its_waiting_paste_and_its_clock
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_retired_surface_drops_its_waiting_paste_and_its_clock,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_choice_made_after_a_reset_does_nothing_and_says_so
 
 ### R-XC6EG: One failure path
 
@@ -332,7 +336,8 @@ test:crates/gui/farhelm-gui/src/operations_tests.rs::work_started_from_a_view_se
 
 ### R-6HJWY: Task handles belong to operations
 
-The handle sits in the operation store, under the key of what the work acts on.
+The handle sits in the operation store, under the key of what the work acts on. The wait for the Save or Open panel of
+Settings → Export & import sits with an app-wide owner instead (R-YBFYG).
 
 enforced_by: review
 

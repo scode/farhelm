@@ -14,7 +14,7 @@ in Hosts as something like 'dev sandbox · a12f'. To see the list again they mus
 `blocker_line` (`crates/gui/farhelm-gui/src/settings/transfer.rs:1086-1115`) says 'Delete the sandbox or container
 <name> first.' or 'Delete the recipe <name> first: it still has built images or unfinished work.', without a place.
 Sandboxes and containers are deleted from the Hosts panel or with their session, recipes in Settings under Recipes. The
-line at 1022 says 'Cancel, delete these first, then choose Import configuration… again.'
+line at 1022 says 'Cancel, take care of these first, then choose Import configuration… again.'
 
 The name comes from `host_display_name` in `destination_blockers`
 (`crates/farhelm-helm/src/store/config_bundle.rs:3163-3190`), which without an alias is the exact resource name. A
@@ -31,8 +31,8 @@ both kinds of blocker.
 Confidence: confirmed from source. Suggested bucket: `other`; the import is refused safely and the suffix gives a clue.
 Possible cover: `R-818J3` and `R-D49ES` specify withholding the answer and showing the reason, not how the user finds
 the items afterwards. `R-3YMM2` keeps exact names wherever they identify the resource, which does not rule out showing
-both. The queued plan `config-transfer-is-safe` rewords the closing line so that it fits a new kind of blocker, and
-leaves the rest as it is.
+both. The plan `config-transfer-is-safe` reworded the closing line so that it fits a new kind of blocker, and left the
+rest as it was.
 
 This comes from the whole-product user-experience review. It was read from source, not run. The code was unchanged on
 main when this was recorded.

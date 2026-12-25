@@ -26,15 +26,16 @@
 //!   configuration resets every lazily loaded Settings section ([`SettingsDialog::configuration_replaced`]), so each
 //!   reads what the helm now holds the next time it shows, and closes the question; only a refusal given before
 //!   anything changed keeps it open. The line under the buttons records every outcome, so it survives a cancelled
-//!   question. An outcome that arrives after Settings closed is reported nowhere: the page and its line are gone, and
-//!   the next opening starts blank.
+//!   question. Settings stays open until a request that is out has settled, so only a reset can lose one's outcome,
+//!   and the notice about the lost connection covers that.
 //!
 //! Everything the bundle says about itself (its version, the names of what blocks an import) and every local path is
 //! untrusted display text: it reaches the screen and assistive technology only as [`HostText`] (R-07RYQ), never
 //! formatted into the app's own strings.
 //!
 //! A native panel is not a Settings control: while one is open the buttons show busy, the export opt-ins are locked
-//! (R-5YFKT), and a close of Settings does not wait for it (closing drops the page and with it the panel's answer).
+//! (R-5YFKT), and a close of Settings does not wait for it. The system can leave the panel up after the page has gone,
+//! so the wait for it belongs to the app ([`PanelWaits`]): a choice made there then does nothing and posts a notice.
 //! The export and the inspection, once sent, are work Settings waits for before it closes (R-NR1D5, R-4EZSC); so is
 //! the import, whose question already keeps Settings from closing while it is out.
 
@@ -48,10 +49,10 @@ use farhelm_proto::gui_api::config_bundle::{
     ExportConfigRequest, MAX_BUNDLE_BYTES,
 };
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Context, Div, ElementId, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render, Role,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Task, WeakEntity, Window,
-    div, px,
+    AnyWindowHandle, App, AppContext as _, Context, Div, ElementId, Entity, FocusHandle,
+    FontWeight, Global, InteractiveElement as _, IntoElement, ParentElement as _,
+    PathPromptOptions, Render, Role, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Task, WeakEntity, Window, div, px,
 };
 
 use super::{Section, SettingsDialog, card, choices, editing};
@@ -193,10 +194,79 @@ pub(super) struct Transfer {
     phase: Phase,
     /// The last export's or import's outcome, until the next press replaces it.
     outcome: Option<(HostSentence, Tone)>,
-    /// The panel, transfer and follow-up of whatever is out. Held here, so closing Settings drops it, and with it the
-    /// helm client's request (an export then writes nothing).
+    /// The export or inspection that is out, with its follow-up. Held here, so when the page goes it drops, and with it
+    /// the helm client's request (an export then writes nothing). The wait for a panel is not here but in
+    /// [`PanelWaits`], and the import itself belongs to the operation store.
     _work: Option<Task<()>>,
 }
+
+// ---- The file panels ------------------------------------------------------------------------------------------------
+
+/// The waits for the Save and Open panels this page opened, owned by the app instead of the page (R-YBFYG).
+///
+/// The system can leave a panel on screen, and usable, after Settings has closed or a reset has retired the UI session.
+/// A wait that went with the page or the session would drop what the user then chooses without a word (R-97RYH). This
+/// is an exception to the operation store owning the waits that outlive a view (R-6HJWY, R-PFA82). It holds no helm
+/// state, not even the client the transfer will use.
+///
+/// There can be several: Settings can be opened again, and ask for a file again, while an old panel is still up. A
+/// finished wait stays until the next one is added.
+#[derive(Default)]
+struct PanelWaits(Vec<Task<()>>);
+
+impl Global for PanelWaits {}
+
+impl PanelWaits {
+    /// Keep `wait` running until its panel is answered, whatever happens to the page.
+    fn hold(wait: Task<()>, cx: &mut App) {
+        let waits = &mut cx.default_global::<PanelWaits>().0;
+        waits.retain(|wait| !wait.is_ready());
+        waits.push(wait);
+    }
+}
+
+/// A panel that `page` opened was answered. Returns the page and the chosen path when the transfer can go on.
+///
+/// With the page still there, a cancel or a panel error settles it. With the page gone, a choice or an error posts the
+/// notice for `gone`, since nothing else is left to say that nothing happened; a cancel asked for nothing and says
+/// nothing. A panel that went away without an answer counts as a cancel. A page whose dialog has gone counts as gone
+/// too: nothing would show what came of the transfer.
+pub(super) fn answered<E: std::fmt::Display, Gone>(
+    answer: Result<Result<Option<PathBuf>, E>, Gone>,
+    page: &WeakEntity<Transfer>,
+    gone: DroppedTransfer,
+    cx: &mut App,
+) -> Option<(Entity<Transfer>, PathBuf)> {
+    let page = page
+        .upgrade()
+        .filter(|page| page.read(cx).dialog.upgrade().is_some());
+    match (answer, page) {
+        (Ok(Ok(Some(path))), Some(page)) => return Some((page, path)),
+        (Ok(Err(error)), Some(page)) => {
+            page.update(cx, |page, cx| page.panel_failed(&error.to_string(), cx));
+        }
+        (Ok(Ok(None)) | Err(_), Some(page)) => page.update(cx, |page, cx| page.idle(cx)),
+        (Ok(Ok(Some(_)) | Err(_)), None) => notices::post(Notice::TransferDropped(gone), cx),
+        (Ok(Ok(None)) | Err(_), None) => {}
+    }
+    None
+}
+
+/// Take down the notices about earlier dropped exports, or imports: from here on they would stand beside what comes of
+/// this one.
+fn forget_dropped(earlier: &[DroppedTransfer], cx: &mut App) {
+    for dropped in earlier {
+        notices::withdraw(Notice::TransferDropped(*dropped), cx);
+    }
+}
+
+/// Every way an export is dropped, for [`forget_dropped`].
+const DROPPED_EXPORTS: &[DroppedTransfer] = &[DroppedTransfer::ExportAfterClose];
+/// Every way an import is dropped.
+const DROPPED_IMPORTS: &[DroppedTransfer] = &[
+    DroppedTransfer::ImportCovered,
+    DroppedTransfer::ImportAfterClose,
+];
 
 /// What the import question's answer acts on, frozen when it opens: the file the helm inspected, the digest that binds
 /// the answer to that file (R-D49ES), and whether the question warned about a version mismatch, which is the only way
@@ -302,65 +372,64 @@ impl Transfer {
     /// (R-5YFKT, [`Self::choose`]): otherwise unchecking credentials would take the "Not encrypted." banner away while
     /// Save still wrote them.
     fn export(&mut self, options: ExportConfigRequest, cx: &mut Context<Self>) {
-        let ExportConfigRequest {
-            include_credentials,
-            include_ssh_host_tunnels,
-        } = options;
         if self.busy() {
             return;
         }
-        let Some(transfers) = transfers(cx) else {
+        if transfers(cx).is_none() {
             self.set_outcome(not_connected("Nothing was exported."), Tone::Failed, cx);
             return;
-        };
+        }
         // A box clicked just before Export, with no redraw between, has changed the page but not `options`. Go back to
         // what was shown, so the locked boxes and the banner describe the file being written.
         self.options = options;
+        forget_dropped(DROPPED_EXPORTS, cx);
         // The home directory is only where the panel starts; the user picks the destination.
         let directory = std::env::home_dir().unwrap_or_else(|| PathBuf::from("/"));
         let picked = cx.prompt_for_new_path(&directory, Some(&suggested_name()));
         self.phase = Phase::Choosing;
         self.outcome = None;
         cx.notify();
-        self._work = Some(cx.spawn(async move |this, cx| {
-            let destination = match picked.await {
-                Ok(Ok(Some(path))) => path,
-                Ok(Ok(None)) => {
-                    cx.update(|cx| this.update(cx, |page, cx| page.idle(cx)).ok());
-                    return;
+        let page = cx.weak_entity();
+        let wait = App::spawn(cx, async move |cx| {
+            let answer = picked.await;
+            cx.update(|cx| {
+                if let Some((page, destination)) =
+                    answered(answer, &page, DroppedTransfer::ExportAfterClose, cx)
+                {
+                    page.update(cx, |page, cx| page.write_export(options, destination, cx));
                 }
-                Ok(Err(error)) => {
-                    let error = error.to_string();
-                    cx.update(|cx| {
-                        this.update(cx, |page, cx| page.panel_failed(&error, cx))
-                            .ok()
-                    });
-                    return;
-                }
-                Err(_) => {
-                    cx.update(|cx| this.update(cx, |page, cx| page.idle(cx)).ok());
-                    return;
-                }
-            };
-            // Refused here, before anything is sent, as the helm client would refuse it (R-039HR): the line can then
-            // name the path the way the user chose it.
-            if destination.to_str().is_none() {
-                cx.update(|cx| {
-                    this.update(cx, |page, cx| page.not_utf8(&destination, cx))
-                        .ok()
-                });
-                return;
-            }
-            let started = cx.update(|cx| {
-                this.update(cx, |page, cx| {
-                    page.phase = Phase::Exporting;
-                    cx.notify();
-                })
-                .is_ok()
             });
-            if !started {
-                return;
-            }
+        });
+        PanelWaits::hold(wait, cx);
+    }
+
+    /// The Save panel returned `destination`: have the helm write the bundle with `options` there.
+    fn write_export(
+        &mut self,
+        options: ExportConfigRequest,
+        destination: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        // Again, not only at the press: an older panel can have been answered while this one was up.
+        forget_dropped(DROPPED_EXPORTS, cx);
+        // Refused here, before anything is sent, as the helm client would refuse it (R-039HR): the line can then name
+        // the path the way the user chose it.
+        if destination.to_str().is_none() {
+            self.not_utf8(&destination, cx);
+            return;
+        }
+        let Some(transfers) = transfers(cx) else {
+            self.idle(cx);
+            self.set_outcome(not_connected("Nothing was exported."), Tone::Failed, cx);
+            return;
+        };
+        let ExportConfigRequest {
+            include_credentials,
+            include_ssh_host_tunnels,
+        } = options;
+        self.phase = Phase::Exporting;
+        cx.notify();
+        self._work = Some(cx.spawn(async move |this, cx| {
             let result = transfers
                 .export_config(
                     include_credentials,
@@ -435,11 +504,11 @@ impl Transfer {
             self.set_outcome(HostSentence::new(OUTCOME_ID).text(reason), Tone::Failed, cx);
             return;
         }
-        let Some(transfers) = transfers(cx) else {
+        if transfers(cx).is_none() {
             self.set_outcome(not_connected("Nothing was imported."), Tone::Failed, cx);
             return;
-        };
-        notices::withdraw(Notice::TransferDropped(DroppedTransfer::ImportCovered), cx);
+        }
+        forget_dropped(DROPPED_IMPORTS, cx);
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -450,61 +519,54 @@ impl Transfer {
         self.outcome = None;
         cx.notify();
         let page = cx.weak_entity();
-        self._work = Some(cx.spawn(async move |this, cx| {
-            let file = match picked.await {
-                Ok(Ok(Some(mut paths))) if !paths.is_empty() => paths.swap_remove(0),
-                Ok(Err(error)) => {
-                    let error = error.to_string();
-                    cx.update(|cx| {
-                        this.update(cx, |page, cx| page.panel_failed(&error, cx))
-                            .ok()
-                    });
-                    return;
-                }
-                Ok(Ok(_)) | Err(_) => {
-                    cx.update(|cx| this.update(cx, |page, cx| page.idle(cx)).ok());
-                    return;
-                }
-            };
-            // First, so that whatever comes of the file (a refusal here, a failed check, the question) is in view.
-            let back = cx.update(|cx| {
-                let page = this.upgrade()?;
+        let wait = App::spawn(cx, async move |cx| {
+            let answer = picked
+                .await
+                .map(|answer| answer.map(|paths| paths.and_then(|paths| paths.into_iter().next())));
+            // Coming back is first, so that whatever comes of the file (a refusal here, a failed check, the question)
+            // is in view.
+            let chosen = cx.update(|cx| {
+                let (page, file) = answered(answer, &page, DroppedTransfer::ImportAfterClose, cx)?;
                 let window = page.read(cx).window;
                 window
                     .update(cx, |_, window, cx| come_back(&page, window, cx))
-                    .ok()
+                    .unwrap_or(false)
+                    .then_some((page, file))
             });
-            if back != Some(true) {
-                return;
+            // An update of its own, so the mark taken there comes after everything that showing the page set off.
+            if let Some((page, file)) = chosen {
+                cx.update(|cx| page.update(cx, |page, cx| page.inspect(file, cx)));
             }
-            if file.to_str().is_none() {
-                cx.update(|cx| {
-                    this.update(cx, |page, cx| {
-                        page.not_utf8(&file, cx);
-                        page.reveal_outcome(cx);
-                    })
-                    .ok()
-                });
-                return;
-            }
-            // R-P7CB7: the native panel was the user's last action, so the question may open only if nothing else
-            // happens between its answer and the helm's. The mark is taken now, after the panel, not at the press.
-            let (mark, started) = cx.update(|cx| {
-                let mark = Mark::take(cx);
-                let started = this
-                    .update(cx, |page, cx| {
-                        page.phase = Phase::Inspecting;
-                        cx.notify();
-                        // Only now does the page have the line that says the file is being checked: scrolled any
-                        // earlier, it would stop short of it.
-                        page.reveal_outcome(cx);
-                    })
-                    .is_ok();
-                (mark, started)
-            });
-            if !started {
-                return;
-            }
+        });
+        PanelWaits::hold(wait, cx);
+    }
+
+    /// The Open panel returned `file` and the page is shown again: have the helm inspect the file, then ask the import
+    /// question from that inspection.
+    fn inspect(&mut self, file: PathBuf, cx: &mut Context<Self>) {
+        // Again, as in `write_export`.
+        forget_dropped(DROPPED_IMPORTS, cx);
+        if file.to_str().is_none() {
+            self.not_utf8(&file, cx);
+            self.reveal_outcome(cx);
+            return;
+        }
+        let Some(transfers) = transfers(cx) else {
+            self.idle(cx);
+            self.set_outcome(not_connected("Nothing was imported."), Tone::Failed, cx);
+            self.reveal_outcome(cx);
+            return;
+        };
+        // R-P7CB7: the native panel was the user's last action, so the question may open only if nothing else happens
+        // between its answer and the helm's. The mark is taken now, after the panel, not at the press.
+        let mark = Mark::take(cx);
+        self.phase = Phase::Inspecting;
+        cx.notify();
+        // Only now does the page have the line that says the file is being checked: scrolled any earlier, it would stop
+        // short of it.
+        self.reveal_outcome(cx);
+        let page = cx.weak_entity();
+        self._work = Some(cx.spawn(async move |this, cx| {
             let inspected = transfers.inspect_config_import(file.clone()).await;
             cx.update(|cx| {
                 // Someone who has moved on keeps the page they went to.
@@ -659,8 +721,9 @@ impl Transfer {
 ///
 /// The top layer is compared, not the layers opened from Settings: a dialog opened from an approval card covers
 /// Settings but belongs to no layer.
-fn come_back(page: &gpui::Entity<Transfer>, window: &mut Window, cx: &mut App) -> bool {
+fn come_back(page: &Entity<Transfer>, window: &mut Window, cx: &mut App) -> bool {
     let Some(dialog) = page.read(cx).dialog.upgrade() else {
+        // `answered` has just seen the dialog, so this does not happen, and needs no notice of its own.
         return false;
     };
     let settings = dialog.read(cx);
@@ -939,7 +1002,7 @@ const MISMATCH_LEAD: &str = "Version mismatch — importing is not supported.";
 /// Ask whether to replace this Farhelm's configuration with the inspected file, as the centered, fallible question
 /// R-D49ES describes, unless the user has moved on since `mark`. It closes when the page goes (Settings closed).
 fn ask(
-    page: &gpui::Entity<Transfer>,
+    page: &Entity<Transfer>,
     file: PathBuf,
     inspection: ConfigBundleInspection,
     mark: &Mark,

@@ -61,8 +61,8 @@ pub enum Notice {
     /// suspension after the session disconnected.
     VoiceInputFailed(SharedString),
     /// A configuration export or import that Settings dropped after the user had chosen its file, at a moment when
-    /// Export & import could not say so itself. Withdrawn once the user starts the same thing again, or it would still
-    /// say that nothing was imported beside the result of the next import.
+    /// Export & import could not say so itself. Withdrawn once the user starts the same thing again, and once more
+    /// when that try's file is chosen, or it would still say that nothing was exported or imported beside the result.
     TransferDropped(DroppedTransfer),
 }
 
@@ -72,6 +72,11 @@ pub enum DroppedTransfer {
     /// The file to import was chosen while a question, dialog or menu was open over Settings, or a leftover list's
     /// Delete waited or ran (R-818J3).
     ImportCovered,
+    /// The Save panel was answered after the page that opened it had gone: Settings closed, or the connection was reset
+    /// (R-5YFKT).
+    ExportAfterClose,
+    /// The same for the Open panel.
+    ImportAfterClose,
 }
 
 impl DroppedTransfer {
@@ -80,6 +85,15 @@ impl DroppedTransfer {
             DroppedTransfer::ImportCovered => {
                 "Nothing was imported because something else was open or still running. \
                  Finish or close it, then import again."
+            }
+            // The panel can also have answered with an error, so these don't say that a file was chosen.
+            DroppedTransfer::ExportAfterClose => {
+                "Nothing was exported because Settings had already closed. \
+                 To try again, go to Settings → Export & import."
+            }
+            DroppedTransfer::ImportAfterClose => {
+                "Nothing was imported because Settings had already closed. \
+                 To try again, go to Settings → Export & import."
             }
         }
     }

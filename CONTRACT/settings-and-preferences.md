@@ -90,8 +90,8 @@ error rule and its full list of best-effort exceptions are in the global part.
   command.
 - R-NR1D5: Closing Settings first waits for an outstanding save, Test, Clear or Delete, or a configuration export or
   import inspection; a refusal keeps it open, and any input meanwhile cancels the close (exceptions in detail).
-- R-NS0X3: Closing Settings with unsaved changes asks once, naming the affected forms, with **Keep editing**,
-  **Discard** and **Save** (page shown in detail).
+- R-NS0X3: Closing Settings with unsaved changes asks once (again only if Discard had to wait for work, in detail),
+  naming the affected forms, with **Keep editing**, **Discard** and **Save** (page shown in detail).
 - R-MBG7X: A saving close sends saves one at a time; the first failure, a credential replacement that missed hosts while
   closing, or two different unsaved Tensorlake keys keep Settings open (details).
 - R-7HPJ6: Settings close answers and page Saves apply only to the drafts present when they started; new or changed
@@ -111,7 +111,8 @@ error rule and its full list of best-effort exceptions are in the global part.
 - R-5YFKT: Settings → Export & import saves this helm's configuration to a file and replaces it from one, to move to
   another machine. Credentials require an unencrypted opt-in and ordinary SSH host outbound tunnels a separate opt-in
   (defaults, locking and warnings in detail). Only same-version imports are guaranteed, and an import whose outcome is
-  unknown is reported as one that may have replaced the configuration.
+  unknown is reported as one that may have replaced the configuration. A destination or file chosen after Settings has
+  gone exports or imports nothing, and a notice says so.
 - R-818J3: An import is refused while a Settings save, Test, Clear or Delete a close waits for, a leftover list's Delete
   question or Delete, a launch or a host-registry change is in flight, or, once its file is chosen, while a question,
   dialog or menu is open over Settings; a launch is refused while an import is out. Choosing the file otherwise shows
@@ -454,11 +455,13 @@ test:crates/gui/farhelm-gui/src/settings/tests.rs::input_after_a_waiting_close_c
 
 After any outstanding work (R-NR1D5), closing with unsaved changes asks once. It names the affected forms, each custom
 agent draft by its own name. When the affected forms are on one page, that page is shown behind the question; otherwise
-the shown page stays.
+the shown page stays. If **Discard** is pressed while an export started under the question is still out, closing waits
+for it (R-NR1D5) and asks again once it has succeeded.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::the_close_question_names_each_custom_agent_draft_and_stays_put,
-test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::two_drafts_on_credentials_show_that_page_behind_the_close_question
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::two_drafts_on_credentials_show_that_page_behind_the_close_question,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::discard_waits_for_an_export_started_under_the_close_question
 
 ### R-MBG7X: A close that saves
 
@@ -523,8 +526,9 @@ enforced_by: review
 
 **Export configuration…** saves the file R-CC2S1 describes through the Save panel. Saved credentials go in only when
 **Include credentials (unencrypted)** is checked; it starts unchecked each time Settings opens, and while checked a
-danger banner says the file is not encrypted, what it holds, and to delete it after the move. The page warns that only
-same-version imports are guaranteed.
+danger banner says the file is not encrypted, what it holds, and to delete it after the move. If Settings closes or the
+window resets while the Save or Open panel is open, choosing a destination or a file there exports or imports nothing
+and a notice says so; cancelling the panel says nothing. The page warns that only same-version imports are guaranteed.
 
 Beside the credentials choice, **Include SSH host outbound tunnels** starts unchecked each time Settings opens. Explain
 that once the imported SSH hosts connect, they can reach those local services on the new machine. The explanation is
@@ -555,7 +559,11 @@ test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::the_export_opt_ins_a
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::an_opt_in_clicked_before_the_export_press_is_drawn_does_not_change,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::an_opt_in_unchecked_right_before_export_shows_what_the_export_carries,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::searching_for_a_locked_opt_in_shows_it_without_moving_focus_later,
-review
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_choice_made_after_settings_closed_does_nothing_and_says_so,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_choice_made_after_a_reset_does_nothing_and_says_so,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::an_old_panels_answer_leaves_a_new_opening_of_settings_alone,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_transfer_that_goes_ahead_takes_down_an_old_panels_notice,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::the_notices_about_a_dropped_transfer_are_spoken, review
 
 ### R-818J3: What refuses a configuration import
 
