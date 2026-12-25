@@ -15,7 +15,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 09851c] `sandbox-setup-recovers.md` — Let an interrupted Tensorlake sandbox setup be run again after a restart, with messages and questions that are true.
 - [pending] `replaced-key-keeps-sandboxes.md` — Keep track of every cloud sandbox through API key changes and failed checks, and correct advice that can't work. (after `deletes-spare-what-you-use.md`, `sandbox-setup-recovers.md`)
 - [in-flight 0f4bf7] `containers-leave-nothing-behind.md` — Let users forget a container host that is gone or give it a new address, and fix wrong or missing container and image messages.
-- [landing a3a4c4] `host-updates-land-safely.md` — Keep host updates from downgrading a stopped host, undoing a failed uninstall or reporting a success that didn't happen.
 - [pending] `launch-answers-tell-the-truth.md` — Make a launch use the model and template chosen last, and say truthfully when it fails, is dropped or may still start. (after `menus-act-on-what-you-chose.md`)
 - [pending] `tab-closes-ask-and-report.md` — Keep terminal tabs usable beside the recovery card, ask once before closing one, and always show why a close failed. (after `always-ask-before-hidden-loss.md`)
 - [in-flight 2da845] `files-arrive-whole.md` — Finish downloads after a session switch, and make every failed or withheld upload say truthfully what happened to the file.
