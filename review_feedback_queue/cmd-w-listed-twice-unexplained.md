@@ -28,8 +28,8 @@ skipped, a session that still lists a terminal tab, or that runs in a sandbox or
 without tabs can be deleted at once through this misunderstanding. Confidence: confirmed from source.
 
 Possible cover: R-X3S14 and R-453WA specify the shared chord, and R-8SP9C (all but R-453WA in
-`CONTRACT/desktop-chrome-and-ui.md`) says what the dialog lists. None addresses the unexplained pair.
-`cmd-w-after-tab-exit-deletes-session.md` is about a press right after a tab closed by itself.
+`CONTRACT/desktop-chrome-and-ui.md`) says what the dialog lists. None addresses the unexplained pair. A press right
+after the shown tab went now asks (R-X3S14), so it is not this case.
 
 This comes from the whole-product user-experience review at the reviewed commit, by source reading. Nothing was built or
 run.

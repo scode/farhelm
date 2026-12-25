@@ -227,8 +227,9 @@ Each skipped action runs on the first click through the ordinary action path, wi
 render.
 
 Exceptions: an environment session's Delete (R-KZ5JW); any session Delete (single or bulk) while a target has an open
-terminal tab (R-PAD9D, the sessions-delete part); a Replace, single or bulk, that would close an open terminal tab; and
-the questions of R-HXPNJ. For single and bulk Stop and suspend the switch skips only the open-tabs trigger.
+terminal tab (R-PAD9D, the sessions-delete part); a Replace, single or bulk, that would close an open terminal tab; the
+Mac's `Cmd+W` right after a shown terminal tab went (R-X3S14); and the questions of R-HXPNJ. For single and bulk Stop
+and suspend the switch skips only the open-tabs trigger.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::skip_session_confirmations_runs_bulk_stop_and_delete_unasked,
@@ -244,6 +245,8 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::skipped_questions_close_a
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::with_confirmations_skipped_each_request_carries_the_drawn_rows_consent,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::with_confirmations_skipped_a_press_that_would_close_tabs_still_asks,
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::with_confirmations_skipped_a_restarted_sessions_tabs_do_not_ask,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::with_confirmations_skipped_cmd_w_asks_after_the_shown_tab_exits,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::after_the_shown_tab_exits_the_headers_delete_still_follows_the_switch,
 review
 
 ### R-KZ5JW: Environment Delete always asks
@@ -268,8 +271,8 @@ enforced_by: review
 
 Beyond R-CR7XB (what the switch skips): the switch is in Settings' Sessions section, off by default. Its help names
 Stop, Delete, Replace, Restart and tab Close and notes the exclusions: YOLO, host, trash and configuration-import
-questions, deleting or replacing a session with open terminal tabs (R-PAD9D, R-CR7XB), and deleting a sandbox or
-container session (R-KZ5JW).
+questions, deleting or replacing a session with open terminal tabs (R-PAD9D, R-CR7XB), deleting a sandbox or container
+session (R-KZ5JW), and, on a Mac, the `Cmd+W` pressed right after a shown terminal tab went (R-X3S14).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::each_switch_saves_its_own_preference_field_under_the_preferences_key,

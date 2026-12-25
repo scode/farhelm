@@ -74,10 +74,6 @@ consequences.
   clears the parked set's `shown_choice` (`terminal/set.rs:2773`), so on return the close-tab shortcut can end a shell
   tab not yet on screen, unasked with confirmations skipped (`R-M0DN7`).
 
-- [`cmd-w-after-tab-exit-deletes-session.md`](cmd-w-after-tab-exit-deletes-session.md) — Once the main terminal has
-  shown for one frame, a Cmd+W aimed at a shell tab that just went deletes the session unasked with confirmations
-  skipped (`terminal/set.rs:2782`; `R-X3S14` and `R-M0DN7` may accept it).
-
 - [`mac-uninstall-deletes-oddly-named-mount.md`](mac-uninstall-deletes-oddly-named-mount.md) — On a remote Mac,
   Uninstall's mount check (`provisioning/macos.rs:407`) silently skips a volume whose mount line has a second `on` or
   ` (`, so `rm -rf` deletes the files on it when it sits in Farhelm's folder (`R-KKKEH`).

@@ -28,22 +28,6 @@
   the host keeping undelivered prompts is the same work: schedule them as one plan and remove both.
 - Execution: planned in `plans/queue/keep-typed-messages.md`
 
-## cmd-w-after-tab-exit-deletes-session.md
-
-- Outcome: `fix spec+code`
-- Assessment: On a Mac you type exit in your last shell tab, then press Cmd+W out of habit. The tab is already gone, so
-  Cmd+W deletes the whole session and ends its running agent. Confirmed. A plausible habit. Checked on main
-  (`c755f4a1f`) by source inspection, not reproduced.
-- Decision: One question settled 4 findings: "With confirmations turned off, should Farhelm still ask before the most
-  damaging actions?" The maintainer chose "Ask in all four" on 2026-12-24: Replace asks when tabs are open, as Delete
-  does. Cmd+W asks once right after a tab vanishes. Deleting a credential asks, like deleting a recipe does. Roughly 350
-  lines. On the council's opinion they wrote: "as long as the circumstances under which we still require confirmation
-  are sufficiently rare, justified, not unreasonable, and not annoying, exceptions are acceptable." Rules to change:
-  R-PAD9D or R-X3S14.
-- Completion criteria: The next Cmd+W after a shown tab vanishes asks first; about 95 lines. Covered by a test. The rule
-  states the behavior. The added question must stay rare: ask only in the case described.
-- Execution: planned in `plans/queue/always-ask-before-hidden-loss.md`
-
 ## credential-delete-asks-nothing.md
 
 - Outcome: `fix spec+code`

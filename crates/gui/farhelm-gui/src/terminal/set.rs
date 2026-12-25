@@ -1069,6 +1069,12 @@ pub struct TerminalSet {
     /// Successful sibling closes can arrive before the roster changes. These
     /// ids are ineligible for selection until the roster drops them.
     confirmed_closed: HashSet<String>,
+    /// The input as of when the shown shell tab went and the main terminal took its place, whichever way it went: its
+    /// shell exited, the user closed it, another window did, or it refused its first attach on this opening. Cmd+W on a
+    /// Mac then changed from closing that tab to deleting the session without the user choosing it, so the next one
+    /// asks ([`TerminalSet::cmd_w_follows_a_tab`], R-X3S14). Any other input ends that, which the mark itself says;
+    /// `None` when no tab has gone that way, or once that input was noticed.
+    main_took_over: Option<Mark>,
     /// The pending restore for this opening. An explicit choice takes precedence even if it chooses this same tab.
     restore: Option<Restore>,
     /// The hold every terminal's notices answer to.
@@ -1186,6 +1192,7 @@ impl TerminalSet {
             tabs: Vec::new(),
             chosen: None,
             confirmed_closed: HashSet::new(),
+            main_took_over: None,
             restore,
             hold,
             agent_focus: cx.focus_handle().tab_stop(true),
@@ -1482,6 +1489,29 @@ impl TerminalSet {
         self.show_tab(id, cx);
     }
 
+    /// The shown tab has gone, so show `fallback` in its place: an earlier tab, or the main terminal. The latter is
+    /// remembered, since it changes what the Mac's Cmd+W does under the user's hand ([`Self::cmd_w_follows_a_tab`]).
+    fn replace_gone_choice(&mut self, fallback: Option<String>, cx: &mut Context<Self>) {
+        self.main_took_over = fallback.is_none().then(|| Mark::take(cx));
+        self.set_choice(fallback, cx);
+    }
+
+    /// Whether the Mac's Cmd+W being handled is the first input since the shown shell tab went and the main terminal
+    /// took its place (R-X3S14). It was then most likely meant for that tab (its `exit` just typed, or a double tap),
+    /// so the caller asks before it deletes the session, whatever **Skip session confirmations** says.
+    ///
+    /// Only that shortcut may call this, since the press counts as no input of its own here: the next Cmd+W is still
+    /// the first. A press can do nothing, because the main terminal or the header's Delete is not on screen yet
+    /// (R-M0DN7), and the user then presses again; that press must ask too. A press that does ask loses nothing by it,
+    /// since answering or dismissing the question is input.
+    pub(crate) fn cmd_w_follows_a_tab(&mut self, cx: &App) -> bool {
+        self.main_took_over = self
+            .main_took_over
+            .filter(|mark| crate::focus::is_first_input_since(mark, cx))
+            .map(|_| Mark::take(cx));
+        self.main_took_over.is_some()
+    }
+
     /// Switch the drawn surface, including during automatic restoration. The hidden one stays mounted and live, but
     /// misses any mouse moves and releases until it's drawn again. End its gesture and invalidate its pending voice
     /// prompts as soon as the choice changes.
@@ -1600,7 +1630,7 @@ impl TerminalSet {
             && !listed_ids.contains(chosen.as_str())
         {
             let fallback = self.previous_surviving_tab(chosen, |id| listed_ids.contains(id));
-            self.set_choice(fallback, cx);
+            self.replace_gone_choice(fallback, cx);
         }
         // By id, so a long list from the supervisor costs one lookup per tab.
         let mut old: HashMap<String, Tab> = std::mem::take(&mut self.tabs)
@@ -1690,7 +1720,12 @@ impl TerminalSet {
         }
         match terminal.read(cx).initial_tab_attach() {
             InitialTabAttach::Pending => return,
-            InitialTabAttach::Refused => self.show_tab(None, cx),
+            InitialTabAttach::Refused => {
+                // Often the first sign that the tab's shell ended. Its row then goes later, with the main terminal
+                // already chosen, so the mark has to be taken here ([`Self::replace_gone_choice`]).
+                self.main_took_over = Some(Mark::take(cx));
+                self.show_tab(None, cx);
+            }
             InitialTabAttach::Settled => {}
         }
         self.restore = None;
@@ -2880,7 +2915,7 @@ impl TerminalSet {
                             }
                             if set.chosen.as_deref() == Some(closed.as_str()) {
                                 let fallback = set.previous_surviving_tab(&closed, |_| true);
-                                set.set_choice(fallback, cx);
+                                set.replace_gone_choice(fallback, cx);
                                 set.take_carried(cx);
                                 cx.notify();
                             }

@@ -1110,7 +1110,7 @@ impl DrawnAction {
                             row,
                             target.environment.is_some(),
                             skips_questions,
-                            false,
+                            delete::Asks::WhenAlive,
                         ),
                     };
                     DrawnTarget {

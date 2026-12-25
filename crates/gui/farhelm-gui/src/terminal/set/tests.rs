@@ -4690,9 +4690,9 @@ fn new_terminal_names_its_shortcut(cx: &mut TestAppContext) {
 /// This test leaves the close unanswered, so it says nothing about what follows it.
 /// [`a_cmd_w_after_its_tabs_close_lands_is_refused_until_the_main_terminal_shows`] covers the second moment: the close
 /// has landed and the main terminal is chosen, but its frame is not on screen yet (R-M0DN7). The third moment is
-/// once that frame is on screen, when no earlier tab survived to take over. There a Cmd+W is the session's Delete,
-/// which with confirmations skipped goes out without a question once the session's row lists no open tab, as the
-/// rules for Delete allow (R-PAD9D).
+/// once that frame is on screen, when no earlier tab survived to take over. There a Cmd+W is the session's Delete, and
+/// the first one asks even with confirmations skipped (R-X3S14):
+/// [`with_confirmations_skipped_cmd_w_asks_after_it_closed_the_shown_tab`].
 #[gpui::test]
 fn a_second_cmd_w_while_the_tabs_close_is_in_flight_does_nothing(cx: &mut TestAppContext) {
     use farhelm_input_mapping::Platform;
@@ -4976,6 +4976,236 @@ fn a_cmd_w_after_its_tabs_close_lands_is_refused_until_the_main_terminal_shows(
             .is_some_and(|title| title.starts_with("Delete")),
         "once the main terminal shows, Cmd+W deletes from it: {asked:?}"
     );
+}
+
+/// Press Cmd+W as a Mac user does, on any build: the key itself, which the input count sees before the shortcut's
+/// handler runs, and then the handler, which only a Mac build binds to that key. Unlike [`keys`], this puts no frame on
+/// screen first, so a test can press against a frame the user has not seen.
+fn type_mac_cmd_w(window: &mut Window) {
+    window.cx.simulate_keystrokes("cmd-w");
+    if crate::actions::THIS_PLATFORM == farhelm_input_mapping::Platform::Mac {
+        settle(window.cx);
+    } else {
+        press_mac_cmd_w(window);
+    }
+}
+
+/// The DELETE requests the window sent since the last call, as their paths. The rest (a seen mark, say) is answered,
+/// since the fake helm takes a test's replies only in the order the commands were sent.
+fn deletes_sent(window: &mut Window) -> Vec<String> {
+    let mut paths = Vec::new();
+    for command in window.helm.commands() {
+        if command.method == farhelm_helm_client::Method::Delete {
+            paths.push(command.path);
+        } else {
+            window.helm.reply(command.id, 200, None);
+        }
+    }
+    paths
+}
+
+/// With Skip session confirmations on, show `shown`, one of `tabs`, on screen: where the Cmd+W tests below start.
+fn skipping_with_shown<'a>(
+    cx: &'a mut TestAppContext,
+    tabs: &[&str],
+    shown: &'static str,
+) -> Window<'a> {
+    let mut window = open(cx, skipping(tabs));
+    click(window.cx, shown);
+    test_support::show_next_frame(window.cx);
+    assert!(
+        window.chosen().is_some(),
+        "the premise: a shell tab is shown"
+    );
+    deletes_sent(&mut window);
+    window
+}
+
+/// The open question asks to delete the session, and nothing was sent yet.
+fn assert_asks_to_delete(window: &mut Window) {
+    let (title, count) = window.questions();
+    assert!(
+        title
+            .as_deref()
+            .is_some_and(|title| title.starts_with("Delete")),
+        "the session's Delete asks: {title:?}"
+    );
+    assert_eq!(count, 1);
+    assert_eq!(deletes_sent(window), [""; 0], "nothing sent unasked");
+}
+
+/// The session's Delete went out with no question.
+fn assert_deleted_unasked(window: &mut Window) {
+    assert_eq!(window.questions(), (None, 0), "nothing asked");
+    let sent = deletes_sent(window);
+    assert!(
+        matches!(&sent[..], [path] if path.starts_with("/api/sessions/a") && !path.contains("/tabs/")),
+        "one Delete of the session: {sent:?}"
+    );
+}
+
+/// R-X3S14, R-CR7XB: the shell the user is looking at can end just before their Cmd+W (they typed `exit`, then closed
+/// the tab out of habit). The key then means the session's Delete, and with confirmations skipped it would end the
+/// session and its running agent on a press meant for a tab. Specified: with the switch on and t1 shown, a push that
+/// drops t1 leaves the main terminal on screen; Cmd+W then asks the Delete question and sends nothing.
+#[gpui::test]
+fn with_confirmations_skipped_cmd_w_asks_after_the_shown_tab_exits(cx: &mut TestAppContext) {
+    let mut window = skipping_with_shown(cx, &["t1"], T1_TAB);
+    window.push_tabs(&[]);
+    test_support::show_next_frame(window.cx);
+    assert_eq!(window.strip_on_screen(), Some(None), "the premise");
+    type_mac_cmd_w(&mut window);
+    assert_asks_to_delete(&mut window);
+}
+
+/// R-X3S14, R-CR7XB: the same after the user's own Cmd+W closed the tab, which is the slow double tap: the second press
+/// comes once the main terminal shows. The row has stopped listing the tab by then, so the rule that a session with
+/// open tabs always asks (R-PAD9D) no longer covers it. Specified: with the switch on and t1 shown, Cmd+W closes t1;
+/// the helm confirms it and the row drops t1; the next Cmd+W asks the Delete question and sends nothing.
+#[gpui::test]
+fn with_confirmations_skipped_cmd_w_asks_after_it_closed_the_shown_tab(cx: &mut TestAppContext) {
+    let mut window = skipping_with_shown(cx, &["t1"], T1_TAB);
+    type_mac_cmd_w(&mut window);
+    let sent = tab_requests(&mut window.helm);
+    assert_eq!(sent.len(), 1, "the premise: the first press closes t1");
+    window.helm.reply(sent[0].0, 200, None);
+    settle(window.cx);
+    window.push_tabs(&[]);
+    test_support::show_next_frame(window.cx);
+    assert_eq!(window.strip_on_screen(), Some(None), "the premise");
+    let set = window.set();
+    assert_eq!(
+        window.cx.update(|_, cx| set.read(cx).tab_ids()),
+        [""; 0],
+        "the premise: no open tab makes the Delete ask"
+    );
+    type_mac_cmd_w(&mut window);
+    assert_asks_to_delete(&mut window);
+}
+
+/// R-X3S14: reopening a session shows its remembered tab while that tab attaches, and a shell that has just ended
+/// refuses the attach before the session's row drops the tab. The main terminal has taken over by the time the row
+/// changes, so the row alone would not show that a tab went. Specified: with the switch on, a returns to t1, whose
+/// attach is refused; the row then drops t1, and Cmd+W asks the Delete question and sends nothing.
+#[gpui::test]
+fn with_confirmations_skipped_cmd_w_asks_after_a_remembered_tab_refuses_its_attach(
+    cx: &mut TestAppContext,
+) {
+    let mut window = skipping_with_shown(cx, &["t1"], T1_TAB);
+    click(window.cx, "session-row-b");
+    let first = window.opened.borrow().len();
+    click(window.cx, "session-row-a");
+    let shell = window.reopened_stream(first, Some("t1"));
+    assert_eq!(window.chosen().as_deref(), Some("t1"), "the premise");
+    {
+        let mut opened = window.opened.borrow_mut();
+        let terminal = &mut opened[shell].0;
+        terminal.attach();
+        terminal.refuse_tab_attach("The tab is closed");
+    }
+    settle(window.cx);
+    assert_eq!(window.chosen(), None, "the premise: the main terminal");
+    window.push_tabs(&[]);
+    test_support::show_next_frame(window.cx);
+    type_mac_cmd_w(&mut window);
+    assert_asks_to_delete(&mut window);
+}
+
+/// R-X3S14, R-M0DN7: a Cmd+W that does nothing, because the main terminal is not on screen yet, makes the user press
+/// again, and that press is as likely to be meant for the tab. If the refused one counted as other input, the question
+/// would be lost exactly when the user hurries. Specified: with the switch on, t1 goes and the main terminal is drawn
+/// but not on screen; two Cmd+W presses do nothing; once it is on screen, the next one asks and sends nothing.
+#[gpui::test]
+fn a_refused_cmd_w_does_not_use_up_the_question(cx: &mut TestAppContext) {
+    let mut window = skipping_with_shown(cx, &["t1"], T1_TAB);
+    window.push_tabs(&[]);
+    for _ in 0..2 {
+        assert_eq!(
+            window.strip_on_screen(),
+            None,
+            "the premise: the main terminal is drawn, not on screen"
+        );
+        type_mac_cmd_w(&mut window);
+        assert_eq!(window.questions(), (None, 0), "no question");
+        assert_eq!(deletes_sent(&mut window), [""; 0], "nothing sent");
+    }
+    test_support::show_next_frame(window.cx);
+    type_mac_cmd_w(&mut window);
+    assert_asks_to_delete(&mut window);
+}
+
+/// R-X3S14: the added question has to stay rare, so it ends with the first other key: the user has gone on in the main
+/// terminal, and a later Cmd+W is a Delete they chose to have without questions. Specified: with the switch on and t1
+/// gone, a letter typed into the main terminal and then Cmd+W sends the session's Delete with no question.
+#[gpui::test]
+fn after_another_key_cmd_w_deletes_at_once_again(cx: &mut TestAppContext) {
+    let mut window = skipping_with_shown(cx, &["t1"], T1_TAB);
+    window.push_tabs(&[]);
+    keys(window.cx, "x");
+    test_support::show_next_frame(window.cx);
+    type_mac_cmd_w(&mut window);
+    assert_deleted_unasked(&mut window);
+}
+
+/// R-X3S14: a click ends the added question as a key does. Specified: with the switch on and t1 gone, a click on the
+/// main terminal's tab and then Cmd+W sends the session's Delete with no question.
+#[gpui::test]
+fn after_a_click_cmd_w_deletes_at_once_again(cx: &mut TestAppContext) {
+    let mut window = skipping_with_shown(cx, &["t1"], T1_TAB);
+    window.push_tabs(&[]);
+    click(window.cx, AGENT_TAB_ID);
+    test_support::show_next_frame(window.cx);
+    type_mac_cmd_w(&mut window);
+    assert_deleted_unasked(&mut window);
+}
+
+/// R-X3S14: a refused Cmd+W keeps the question waiting ([`a_refused_cmd_w_does_not_use_up_the_question`]) but must not
+/// bring back one that another key had ended. Specified: with the switch on and t1 gone, a letter and then a Cmd+W
+/// that does nothing, both before the main terminal is on screen; once it is, Cmd+W sends the session's Delete with no
+/// question.
+#[gpui::test]
+fn a_refused_cmd_w_does_not_bring_back_a_question_another_key_ended(cx: &mut TestAppContext) {
+    let mut window = skipping_with_shown(cx, &["t1"], T1_TAB);
+    window.push_tabs(&[]);
+    window.cx.simulate_keystrokes("x");
+    assert_eq!(
+        window.strip_on_screen(),
+        None,
+        "the premise: the main terminal is drawn, not on screen"
+    );
+    type_mac_cmd_w(&mut window);
+    assert_eq!(window.questions(), (None, 0), "no question");
+    assert_eq!(deletes_sent(&mut window), [""; 0], "nothing sent");
+    test_support::show_next_frame(window.cx);
+    type_mac_cmd_w(&mut window);
+    assert_deleted_unasked(&mut window);
+}
+
+/// R-X3S14, R-CR7XB: only the shortcut asks, since only its meaning changed. A click on the header's Delete was aimed
+/// at Delete, and the user turned its question off. Specified: with the switch on and t1 gone, the header's Delete
+/// button sends the session's Delete with no question, as the first input after the tab went.
+#[gpui::test]
+fn after_the_shown_tab_exits_the_headers_delete_still_follows_the_switch(cx: &mut TestAppContext) {
+    let mut window = skipping_with_shown(cx, &["t1"], T1_TAB);
+    window.push_tabs(&[]);
+    click(window.cx, "session-header-delete");
+    settle(window.cx);
+    assert_deleted_unasked(&mut window);
+}
+
+/// R-X3S14, R-453WA: closing several tabs in a row must stay one press each. When another tab takes the place of the
+/// one that went, Cmd+W still closes a tab, so nothing has changed under the user's hand. Specified: with the switch
+/// on, t1 and t2 listed and t2 shown, a push that drops t2 shows t1; Cmd+W closes t1 with no question and leaves the
+/// session alone.
+#[gpui::test]
+fn when_another_tab_takes_over_cmd_w_closes_it_unasked(cx: &mut TestAppContext) {
+    let mut window = skipping_with_shown(cx, &["t1", "t2"], T2_TAB);
+    window.push_tabs(&["t1"]);
+    test_support::show_next_frame(window.cx);
+    assert_eq!(window.chosen().as_deref(), Some("t1"), "the premise");
+    type_mac_cmd_w(&mut window);
+    assert_eq!(window.questions(), (None, 0), "nothing asked");
+    assert_eq!(deletes_sent(&mut window), ["/api/sessions/a/tabs/t1"]);
 }
 
 /// R-XEHXG, R-TS3VJ: with a shell tab's close in flight the close chord does nothing, and the user saw that close's

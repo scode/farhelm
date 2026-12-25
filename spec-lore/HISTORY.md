@@ -921,6 +921,12 @@ retired: R-CVE73
   question follows a newer failed run whose words look the same: the maintainer accepted it for those questions only.
   Source: triage outcome `trailing-bulk-replace-skipped-confirm-closes-tabs.md`, executed by plan
   `always-ask-before-hidden-loss`.
+- 2026-12-24 (R-X3S14, R-CR7XB, R-0CP42): by the same decision ("The next Cmd+W after a shown tab vanishes asks first"),
+  the Mac's Cmd+W asks before deleting the session when it is the first input after the shown shell tab went and the
+  main terminal took its place, even with Skip session confirmations on. Before, only the moment until the main terminal
+  was on screen was guarded, which is shorter than a person can react, so a Cmd+W meant for a tab whose shell had just
+  exited could end the session unasked. Source: triage outcome `cmd-w-after-tab-exit-deletes-session.md`, executed by
+  plan `always-ask-before-hidden-loss`.
 
 ## Keyboard focus rulebook
 
