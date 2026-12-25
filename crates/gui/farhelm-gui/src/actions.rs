@@ -752,10 +752,11 @@ enum LonePress {
 
 impl LonePress {
     /// The controller can lose the microphone before the next key
-    /// arrives. It then has nothing left to release.
+    /// arrives, or refuse the press outright. It then has nothing left to
+    /// release, but the message about it must still go if another key joins.
     fn applies(&self, cx: &App) -> bool {
         controller::status(cx).is_some_and(|status| match self {
-            Self::Started => status.cancel_hint(),
+            Self::Started => status.cancel_hint() || status.lone_modifier_error(),
             Self::StopOnRelease => status.toggle,
         })
     }
@@ -790,15 +791,22 @@ pub(crate) fn cancel_modifier_combo(window: &Window, cx: &mut App) {
 }
 
 /// Return true only if the chord actually cancelled a recording. A
-/// remembered start can outlive a failed open or a timeout. During
+/// remembered start can outlive a refusal, a failed open or a timeout.
+/// Whoever joins another key to that press was typing, not dictating, so
+/// take down the message it left and let the key do its usual job. During
 /// hands-free recording, forget a possible stop and leave typing alone.
 fn discard_lone_press(cx: &mut App) -> bool {
     let press = cx.default_global::<VoiceKeys>().lone.take();
-    if let Some(LonePress::Started) = press.filter(|press| press.applies(cx)) {
-        controller::cancel(cx);
-        return true;
+    if !matches!(
+        press.filter(|press| press.applies(cx)),
+        Some(LonePress::Started)
+    ) {
+        return false;
     }
-    false
+    // Without a recording, this only takes down the message.
+    let recording = controller::active(cx);
+    controller::cancel(cx);
+    recording
 }
 
 /// Return true for a cancellation or a suppressed repeat that needs no

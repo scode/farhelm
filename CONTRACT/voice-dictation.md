@@ -12,11 +12,11 @@ connection for dictation.
 ## Summary
 
 - R-6VHWT: On macOS hold Right Option by default to talk or tap to toggle in the focused live agent terminal or prompt
-  editor outside IME composition. Ignore repeats. A chord or terminal grid press cancels the lone modifier gesture.
-  Consume the key that cancels an active hold and its repeats in Farhelm. This takes precedence over ordinary Farhelm
-  shortcuts and editing, after armed capture and Escape’s existing priorities (R-2P4J5). Mouse presses pass through. See
-  detail for system and input method limits. Leave a prompt already being sent alone. Keep typing live in hands-free
-  mode. Refuse shell tabs.
+  editor outside IME composition. Ignore repeats. A chord or terminal grid press cancels the lone modifier gesture and
+  clears any refusal or microphone error it left. Consume the key that cancels an active hold and its repeats in
+  Farhelm. This takes precedence over ordinary Farhelm shortcuts and editing, after armed capture and Escape’s existing
+  priorities (R-2P4J5). Mouse presses pass through. See detail for system and input method limits. Leave a prompt
+  already being sent alone. Keep typing live in hands-free mode. Refuse shell tabs.
 - R-AM5N4: Rebind in Settings to a side-specific modifier, modifier chord or F5–F12, excluding fixed shortcuts. Escape
   cancels rebinding without closing Settings. Keyboard shortcuts shows the current binding on macOS.
 - R-PPJJJ: Choose the system default or pin a microphone from the recording pill, session bar or Settings. Switching
@@ -80,6 +80,10 @@ a permission request or a form with that press. Fresh presses follow the usual r
 (R-REG31). Leave mouse input alone. This applies to keys Farhelm handles. It cannot prevent actions macOS or an input
 method already took.
 
+If that press was refused, or its microphone failed before any audio, clear the message as soon as the other key or
+press joins, since the user probably meant to type. Nothing was cancelled, so don't consume the key. A modifier pressed
+and released alone leaves the message up for its usual time.
+
 A fresh modifier gesture cannot cancel a prompt already draining its last buffer for sending. Ordinary typing stays live
 in hands-free mode. A chord there cancels only the pending stop. A lone modifier stops hands-free recording on release,
 once it is clear that it wasn't a chord.
@@ -89,6 +93,9 @@ test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_option_chords_cance
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancel_repeats_cannot_affect_the_next_hold,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_cancel_precedes_command_shortcuts,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_option_drag_disarms_only_the_lone_press,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_failed_hold_leaves_the_key_to_the_terminal,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_refusal_goes_when_a_key_or_press_joins,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_refusal_stays_after_a_lone_press,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_chord_ends_once_on_key_or_modifier_release,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_switch_keeps_the_audio_and_the_limit, review
 

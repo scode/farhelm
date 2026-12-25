@@ -27,8 +27,7 @@ it. The exception is an active Chinese, Japanese or Korean input source, where t
 character survives.
 
 Only the first key of each hold is lost. If the user keeps Option down and presses the key again, it arrives. It affects
-agent terminals and the prompt editor of a directly integrated agent. In a shell tab the character arrives, and
-`trailing-lone-modifier-chord-leaves-voice-error-pill.md` covers the message shown there.
+agent terminals and the prompt editor of a directly integrated agent. In a shell tab the character arrives.
 `voice_option_chords_cancel_only_a_live_hold` (`session_pane/tests.rs:4019`) pins that Option+Backspace sends nothing
 during a hold.
 

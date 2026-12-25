@@ -492,6 +492,12 @@ retired: R-KCWCF
   sandbox sessions trust their folder. Restart with and sandboxes created with Add host follow the switch, so both were
   wrong. The rewrite had also dropped the Command exclusion and the warning that an automatically approved agent can
   choose any folder; source: triage outcome `trailing-agent-trust-scope-disclosure-inaccurate.md`
+- 2026-12-24 (R-6VHWT): asked whether a group of separate, ordinary bugs should be fixed, the maintainer chose "Fix them
+  all". For a lone dictation modifier used to type a character or shortcut where dictation can't start, that means the
+  refusal goes as soon as the other key joins. Showing it only once the modifier is released alone was the other shape
+  the outcome allowed. The planner rejected it, because someone who presses the key and starts talking has to see at
+  once that nothing is recording. Source: triage outcome `trailing-lone-modifier-chord-leaves-voice-error-pill.md`, plan
+  `voice-stops-and-sends`.
 - 2026-12-24 (R-PPJJJ, R-2P4J5, R-3J7J9, R-6VHWT, R-EF4P7, R-E29QB, R-YC4WY, R-D30DP, R-TQH4R, R-AM9XZ, R-Y35VV,
   R-X7RG1, R-B6QNX, R-DBDAA, R-R3P45): asked what should happen to dictated speech when something interrupts it, the
   maintainer chose "Keep it, even if you switch away or quit". Only Escape, Cancel or Discard throws speech away. The

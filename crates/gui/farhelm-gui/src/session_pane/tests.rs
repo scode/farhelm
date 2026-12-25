@@ -4895,7 +4895,8 @@ mod voice {
     }
 
     /// After an opening failure or timeout there is no recording to
-    /// cancel, even if the tracker still remembers the press.
+    /// cancel, even if the tracker still remembers the press. The message a
+    /// failure left goes when the key joins.
     #[test]
     fn voice_failed_hold_leaves_the_key_to_the_terminal() {
         for timeout in [false, true] {
@@ -4920,6 +4921,10 @@ mod voice {
                 assert!(mic.starts.borrow()[0].events.is_closed());
                 assert!(terminal_focused(fleet.cx));
                 keys(fleet.cx, "alt-backspace");
+                assert!(
+                    fleet.cx.update(|_, cx| controller::status(cx).is_none()),
+                    "no message stays, whether or not the failure left one"
+                );
                 fleet.cx.simulate_event(option(61, false));
                 settle(fleet.cx);
                 assert!(
@@ -4927,6 +4932,133 @@ mod voice {
                 );
             });
         }
+    }
+
+    /// Show a live shell tab of session `a`, where dictation is refused, and
+    /// return the index of its stream.
+    fn open_shell(fleet: &mut Fleet<'_>) -> usize {
+        fleet.helm.push(change(
+            listing_meta(&["a", "b"], 2, false),
+            &[session("a").tabs(1)],
+            &[],
+        ));
+        settle(fleet.cx);
+        click(fleet.cx, "session-terminal-tab-tab-0");
+        settle(fleet.cx);
+        let shell = fleet
+            .opened
+            .borrow()
+            .iter()
+            .position(|(_, attach)| attach.tab.as_deref() == Some("tab-0"))
+            .expect("the shell tab attached");
+        fleet.go_live(shell);
+        assert!(terminal_focused(fleet.cx));
+        shell
+    }
+
+    /// Press Right Option where dictation can't start and check that the
+    /// refusal is on screen, which the next two tests depend on.
+    fn refused_press(cx: &mut VisualTestContext) {
+        cx.simulate_event(option(61, true));
+        settle(cx);
+        assert!(refusal_shown(cx));
+    }
+
+    fn refusal_shown(cx: &mut VisualTestContext) -> bool {
+        cx.update(|_, cx| {
+            controller::status(cx).is_some_and(
+                |status| matches!(status.phase, controller::Phase::Error(message) if message.contains("main tab")),
+            )
+        })
+    }
+
+    /// The dictation modifier also types characters and shortcuts. In a shell
+    /// tab the user of such a chord never asked to dictate, so the refusal has
+    /// to go as soon as the chord is evident, not when the modifier comes up.
+    /// Nothing was cancelled, so the key still reaches the shell.
+    #[gpui::test]
+    fn voice_refusal_goes_when_a_key_or_press_joins(cx: &mut TestAppContext) {
+        use crate::session_list::lifecycle_tests::node_bounds;
+        use gpui::{Modifiers, MouseButton};
+
+        let (mut fleet, mic, _transfers) = live(cx);
+        let shell = open_shell(&mut fleet);
+        fleet.input(shell);
+
+        refused_press(fleet.cx);
+        press(fleet.cx, "alt-backspace", false);
+        assert!(!refusal_shown(fleet.cx));
+        release(fleet.cx, "alt-backspace");
+        fleet.cx.simulate_event(option(61, false));
+        settle(fleet.cx);
+        assert!(!refusal_shown(fleet.cx));
+        let input = fleet.input(shell);
+        assert!(
+            matches!(input.as_slice(), [(GridInput::Key { key, .. }, true)] if key == "Backspace"),
+            "{input:?}"
+        );
+
+        // A second modifier, as in Option+Command+a key.
+        refused_press(fleet.cx);
+        let both = Modifiers {
+            alt: true,
+            platform: true,
+            ..Default::default()
+        };
+        fleet.cx.simulate_event(modifier(55, both));
+        settle(fleet.cx);
+        assert!(!refusal_shown(fleet.cx));
+        fleet.cx.simulate_event(option(55, true));
+        fleet.cx.simulate_event(option(61, false));
+
+        // A press on the grid, as at the start of an Option-drag.
+        refused_press(fleet.cx);
+        let at = node_bounds(fleet.cx, "terminal-grid").center();
+        fleet.cx.simulate_mouse_move(at, None, Modifiers::alt());
+        assert!(refusal_shown(fleet.cx), "moving the pointer joins nothing");
+        fleet
+            .cx
+            .simulate_mouse_down(at, MouseButton::Left, Modifiers::alt());
+        assert!(!refusal_shown(fleet.cx));
+        fleet
+            .cx
+            .simulate_mouse_up(at, MouseButton::Left, Modifiers::alt());
+        fleet.cx.simulate_event(option(61, false));
+        settle(fleet.cx);
+        assert!(mic.starts.borrow().is_empty());
+    }
+
+    /// Someone who presses the dictation key alone did ask, and has to be able
+    /// to read why nothing is recording. Only a key that joins the press takes
+    /// the message down, not one typed after it, and once the message has run
+    /// out the held modifier means nothing.
+    #[gpui::test]
+    fn voice_refusal_stays_after_a_lone_press(cx: &mut TestAppContext) {
+        let (mut fleet, _mic, _transfers) = live(cx);
+        let shell = open_shell(&mut fleet);
+        fleet.input(shell);
+
+        refused_press(fleet.cx);
+        fleet.cx.simulate_event(option(61, false));
+        settle(fleet.cx);
+        keys(fleet.cx, "x");
+        test_support::advance(fleet.cx, Duration::from_secs(7));
+        assert!(refusal_shown(fleet.cx));
+        test_support::advance(fleet.cx, Duration::from_secs(1));
+        assert!(!refusal_shown(fleet.cx));
+        assert_eq!(fleet.input(shell), [letter("x", 88)]);
+
+        refused_press(fleet.cx);
+        test_support::advance(fleet.cx, Duration::from_secs(8));
+        assert!(!refusal_shown(fleet.cx));
+        keys(fleet.cx, "alt-backspace");
+        fleet.cx.simulate_event(option(61, false));
+        settle(fleet.cx);
+        let input = fleet.input(shell);
+        assert!(
+            matches!(input.as_slice(), [(GridInput::Key { key, .. }, true)] if key == "Backspace"),
+            "{input:?}"
+        );
     }
 
     /// A displaced window loses the recording and its instruction
