@@ -19393,9 +19393,9 @@ pub(crate) mod tests {
 
     /// Extra instructions are this launch's only: never stored, never fingerprinted, so a retry of an interrupted
     /// create starts with the helm's current choice (the retry's own) instead of being refused as a changed request
-    /// because blocked alerts were switched in between. Specified: against a pending reservation for a create with a
-    /// prompt, retries carrying the same prompt with no, one, and another extra instruction are each accepted and
-    /// recover the retry's own extra instruction.
+    /// because blocked alerts were switched in between. Specified: against the stored session of an interrupted create
+    /// with a prompt, retries carrying the same prompt with no, one, and another extra instruction are each accepted
+    /// and recover the stored title with the retry's own prompt and extra instruction.
     #[farhelm_testtrace::test]
     async fn a_retry_takes_its_own_extra_instructions_and_is_not_refused_for_them() {
         let state = StateDir::new();
@@ -19406,13 +19406,16 @@ pub(crate) mod tests {
         std::fs::create_dir(&cwd).unwrap();
         let cwd = cwd.to_str().unwrap();
         let digest = "e".repeat(64);
-        let reservation = Reservation {
-            intent_key: "instructions-key".into(),
-            fingerprint: agent_create_fingerprint(&digest, Some("first message")),
-            session_id: "interrupted".into(),
-            dedup_scope: DedupScope::Permanent,
-            outcome: ReservationOutcome::Pending,
-        };
+        let reservation = seed_interrupted_create(
+            &sup,
+            "instructions-key",
+            &agent_create_fingerprint(&digest, Some("first message")),
+            "interrupted",
+            cwd,
+            "stored title",
+            &named_test_launch(),
+        )
+        .await;
         for extra in [None, Some("tell the user"), Some("something else")] {
             let recovered = sup
                 .validate_retry(
@@ -19432,6 +19435,11 @@ pub(crate) mod tests {
                 )
                 .await
                 .unwrap_or_else(|error| panic!("{extra:?} refused: {error:#}"));
+            assert_eq!(
+                recovered.title, "stored title",
+                "the retry sent no title, so only the stored session can give this one"
+            );
+            assert_eq!(recovered.prompt.as_deref(), Some("first message"));
             assert_eq!(recovered.extra_instructions.as_deref(), extra);
         }
     }
@@ -19462,14 +19470,16 @@ pub(crate) mod tests {
                 crate::store::tombstone_fingerprint(next)
             );
         }
-        let mut reservation = Reservation {
-            intent_key: "message-key".into(),
-            fingerprint: original,
-            session_id: "interrupted".into(),
-            dedup_scope: DedupScope::Permanent,
-            outcome: ReservationOutcome::Pending,
-        };
-        assert!(sup.store.session("interrupted").await.unwrap().is_none());
+        let mut reservation = seed_interrupted_create(
+            &sup,
+            "message-key",
+            &original,
+            "interrupted",
+            cwd,
+            "stored title",
+            &named_test_launch(),
+        )
+        .await;
         let inputs = |prompt: &str| CreateInputs {
             extra_instructions: None,
             setup_persistent_hooks: false,
@@ -19486,6 +19496,10 @@ pub(crate) mod tests {
             .validate_retry(inputs("first\nmessage"), &reservation)
             .await
             .unwrap();
+        assert_eq!(
+            recovered.title, "stored title",
+            "the retry sent no title, so only the stored session can give this one"
+        );
         assert_eq!(recovered.prompt.as_deref(), Some("first\nmessage"));
         assert!(
             !serde_json::to_string(&recovered.launch)
@@ -19608,6 +19622,91 @@ pub(crate) mod tests {
         }
     }
 
+    /// Store what a create interrupted before its terminal started leaves: a
+    /// launching session without a terminal, and the key that reserved it.
+    /// Returns that reservation, which is what a retry under the key resolves.
+    ///
+    /// The product commits both together, so a retry normally finds the row. A
+    /// retry accepted without one was recovered by the fallback for a missing
+    /// row, not from what the create stored. The row has no field for a first prompt
+    /// or an extra instruction, because the product stores neither (R-P62NG,
+    /// R-6K6BY); a retry has to bring them again.
+    async fn seed_interrupted_create(
+        sup: &Supervisor,
+        key: &str,
+        fingerprint: &str,
+        id: &str,
+        cwd: &str,
+        title: &str,
+        launch: &SessionLaunch,
+    ) -> Reservation {
+        // The product records where the folder resolves to, and a retry is
+        // refused unless it still resolves there.
+        let canonical_cwd = std::fs::canonicalize(cwd)
+            .expect("the folder exists")
+            .to_str()
+            .expect("UTF-8 folder")
+            .to_owned();
+        sup.store
+            .insert_session(
+                StoredSession {
+                    persistent_hook_setup: Default::default(),
+                    setup_persistent_hooks_on_create: false,
+                    id: id.into(),
+                    title: title.into(),
+                    created_at: now_unix(),
+                    last_activity_at: now_unix(),
+                    last_work_started_at: 0,
+                    creation_seq: 0,
+                    cwd: cwd.into(),
+                    launch: launch.clone(),
+                    terminal_address: String::new(),
+                    terminal_kind: crate::store::TerminalKind::Host,
+                    outcome: LastOutcome::Launching,
+                    canonical_cwd: Some(canonical_cwd),
+                    captured_conversation: None,
+                    conversation_source: None,
+                    capture_ownership_version: 0,
+                    generation: 0,
+                    launch_scoped: false,
+                    omp_reporter_asset: None,
+                    omp_launch_program: None,
+                    launch_hooked: false,
+                    handoff_marker_expected: false,
+                    launch_boot_ended: false,
+                    failed_before_host: false,
+                },
+                Some(IntentClaim {
+                    intent_key: key.into(),
+                    fingerprint: fingerprint.into(),
+                    dedup_scope: DedupScope::Permanent,
+                }),
+            )
+            .await
+            .expect("store the interrupted create");
+        let reservation = sup
+            .store
+            .reservation(key)
+            .await
+            .expect("read the reservation")
+            .expect("the key is reserved");
+        assert_eq!(
+            reservation.outcome,
+            ReservationOutcome::Pending,
+            "fixture premise: the create never finished"
+        );
+        assert_eq!(
+            sup.store
+                .session(&reservation.session_id)
+                .await
+                .expect("read the row")
+                .expect("fixture premise: the reservation names a stored session")
+                .outcome,
+            LastOutcome::Launching
+        );
+        reservation
+    }
+
     /// Pending retries reconstruct the ordinary launch from SQLite, so they
     /// must explicitly retain the same-fingerprint named argv from the retry.
     /// Otherwise a lost first reply can silently turn a named start fresh.
@@ -19628,44 +19727,16 @@ pub(crate) mod tests {
                 .unwrap(),
         };
         let fingerprint = named_create_fingerprint(&cwd, &ordinary, Some("named"), &named, None);
-        sup.store
-            .insert_session(
-                StoredSession {
-                    persistent_hook_setup: Default::default(),
-                    setup_persistent_hooks_on_create: false,
-                    id: "named".into(),
-                    title: "named".into(),
-                    created_at: now_unix(),
-                    last_activity_at: now_unix(),
-                    last_work_started_at: 0,
-                    creation_seq: 0,
-                    cwd: cwd.clone(),
-                    launch: ordinary.clone(),
-                    terminal_address: String::new(),
-                    terminal_kind: crate::store::TerminalKind::Host,
-                    outcome: LastOutcome::Launching,
-                    canonical_cwd: Some(cwd.clone()),
-                    captured_conversation: None,
-                    conversation_source: None,
-                    capture_ownership_version: 0,
-                    generation: 0,
-                    launch_scoped: false,
-                    omp_reporter_asset: None,
-                    omp_launch_program: None,
-                    launch_hooked: false,
-                    handoff_marker_expected: false,
-                    launch_boot_ended: false,
-                    failed_before_host: false,
-                },
-                Some(IntentClaim {
-                    intent_key: "named-key".into(),
-                    fingerprint: fingerprint.clone(),
-                    dedup_scope: DedupScope::Permanent,
-                }),
-            )
-            .await
-            .unwrap();
-        let reservation = sup.store.reservation("named-key").await.unwrap().unwrap();
+        let reservation = seed_interrupted_create(
+            &sup,
+            "named-key",
+            &fingerprint,
+            "named",
+            &cwd,
+            "named",
+            &ordinary,
+        )
+        .await;
         assert_eq!(
             reservation.fingerprint, fingerprint,
             "fixture binds the original named request"
