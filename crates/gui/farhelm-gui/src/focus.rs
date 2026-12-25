@@ -253,6 +253,8 @@ const CLOSING_REPEAT: Duration = Duration::from_millis(500);
 ///   only the case where focus fell to the page.
 /// - A close after which a layer opens ([`enter_layer`]), such as a menu item opening its question: the new layer starts
 ///   where the next press is meant to go.
+/// - Escape closing a layer that takes no focus, such as a list under a launcher field: focus never left the control
+///   below, where a new Escape is meant. One that counts as a menu gets the full guard ([`layers::Dismissal`]).
 /// - A key that ends an armed launch sequence (R-22S0V). No layer closes, since the sequence never takes focus, so the
 ///   sequence's own handler arms this. The user may let go of the prefix's Cmd or Ctrl before its letter, which is why a
 ///   held repeat is matched by its key alone.
@@ -302,7 +304,8 @@ impl Closing {
 /// menu). Only Escape gets fresh-press suppression. Enter goes directly to the new focus ([`Closing`]).
 /// Cancelling dictation with Escape arms this same guard, since another tap
 /// would otherwise reach the agent just as it would after a dialog closed. A key that ends an armed launch sequence
-/// arms it from the sequence's handler, with `held_only` set (R-22S0V).
+/// arms it from the sequence's handler, with `held_only` set (R-22S0V). The layer manager calls this directly for a
+/// dismissed layer that takes no focus.
 ///
 /// The press is the last one, not one known to be in flight: GPUI has no hook at the end of a key's handling, and a
 /// close the key causes may run later in the same update (an event a control emits). A layer that closes on its own

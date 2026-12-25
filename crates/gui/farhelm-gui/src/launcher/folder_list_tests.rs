@@ -16,10 +16,11 @@ use serde_json::json;
 use super::draft::LaunchDraft;
 use super::view::{recent_folders_for_tests as recent_folders, tail_label_for_tests as tail_label};
 use super::view_tests::{
-    click_in_body, codex, draft, fixture_hosts, launcher_with_hosts, name_of, read, shown_refusal,
+    click_in_body, codex, draft, fixture_hosts, has_node, launcher_with_hosts, name_of, read,
+    shown_refusal,
 };
 use crate::layers;
-use crate::test_support::{self, keys, settle};
+use crate::test_support::{self, keys, press, settle};
 
 // ---- The rules -----------------------------------------------------------------------------------------------------
 
@@ -689,6 +690,31 @@ fn escape_and_tab_close_the_list_first(cx: &mut TestAppContext) {
         cx.update(|_, cx| layers::last_opened::<super::view::Launcher>(cx).is_none()),
         "a second Escape closes the launcher"
     );
+}
+
+/// Escape held a moment too long used to close the list and then the launcher, with everything typed in it (R-X7RG1).
+/// Specified for the folder list and the host picker: a fresh Escape closes the list, its held repeat nothing more, and
+/// a fresh one after that closes the launcher, however soon (R-RPNXY).
+#[gpui::test]
+fn a_held_escape_closes_one_list_and_keeps_the_launcher(cx: &mut TestAppContext) {
+    let (_helm, cx) = launcher_with_history(cx, &["/src/new"]);
+    click_in_body(cx, "launcher-name");
+    cx.simulate_input("typed");
+    settle(cx);
+    for (field, list) in [
+        ("launcher-folder", "launcher-folder-list"),
+        ("launcher-host", "launcher-host-list"),
+    ] {
+        click_in_body(cx, field);
+        assert!(has_node(cx, list), "the premise: {list} is open");
+        press(cx, "escape", false);
+        assert!(!has_node(cx, list), "Escape closes {list}");
+        press(cx, "escape", true);
+        assert!(test_support::any_open(cx), "the launcher stays: {list}");
+        assert_eq!(draft(cx).name.value(), "typed");
+    }
+    press(cx, "escape", false);
+    assert!(!test_support::any_open(cx), "a fresh Escape closes it");
 }
 
 /// A folder taken from the composer search's "Use this path" is a pick too: after typing in the folder and then taking

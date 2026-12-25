@@ -367,6 +367,7 @@ reopens it. An Enter that submits a launch also closes the list, whether the lau
 refused launch's controls reachable.
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::escape_and_tab_close_the_list_first,
+test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::a_held_escape_closes_one_list_and_keeps_the_launcher,
 test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::typing_filters_reopens_and_drops_the_highlight, review
 
 ### R-N11FS: No folder dropdown for managed checkouts

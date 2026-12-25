@@ -79150,3 +79150,27 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   lines, tests included.
 - Execution: Fixed as decided. Change `osmzkwnx`, bookmark `plan/launcher-environments-explain/03-answers-in-full-view`,
   [#6593](https://github.com/scode/farhelm/pull/6593/changes).
+
+## held-escape-on-launcher-list-discards-draft.md
+
+- Outcome: `fix code`
+- Assessment: You are filling in the launcher with a list of folders or models open, and press Escape a little too long.
+  The list closes, and then the launcher closes too, taking everything you had filled in. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. crates/gui/farhelm-gui/src/layers.rs:~1703-1714 (close_taking) arms
+  the guard against repeats of the closing key only for submenus, not for the floating lists the launcher's fields open
+  (launcher/view/field_list.rs). focus.rs:~348 (note_press) then lets the auto-repeat through, and dismiss_top
+  (focus.rs:1034) closes the launcher (launcher/view.rs:~230-255). Existing guards cover other inner regions of the
+  launcher, not this one. plans/queue's held-keys plan does not cover it, since focus never leaves the field. Not
+  verified: Needs a platform that marks repeats, which macOS and Wayland do. Not run. Bucket: `high`. High fits: it
+  loses a draft, which can be typed again, so not highest. What settles it: R-X7RG1: "Escape closes only the topmost
+  layer, which may be a never-focus popover over it that closes alone (R-RWZ0K, R-NE0C2), one layer per press
+  (R-RPNXY)". The maintainer's 2026-12-24 ruling: "a held key counts only where it was first pressed". The same fix was
+  ordered for the launcher's other inner regions on 2026-11-25.
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Arm the existing repeat guard when Escape closes a floating list, as is already done for
+  submenus, with a test. About 30 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests
+  and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings
+  the item back to the maintainer.
+- Execution: Fixed as decided. Change `tvytumqy`, bookmark `plan/launcher-environments-explain/04-held-escape-one-list`,
+  [#6594](https://github.com/scode/farhelm/pull/6594/changes).

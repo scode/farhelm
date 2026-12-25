@@ -16484,6 +16484,27 @@ fn a_link_refusal_and_the_tunnel_notice_are_drawn_together(cx: &mut TestAppConte
     );
 }
 
+/// Why: a link's display is no dialog or menu, so a user who puts it away and then wants to stop the agent must not lose
+/// the second Escape. The held first one must still not stop the agent by itself (R-6V6DF, R-B6QNX).
+///
+/// Spec: Escape closes the display. With a turn started since, the held key's repeat sends nothing, and a fresh Escape
+/// right after it sends `CancelTurn`.
+#[gpui::test]
+fn a_quick_escape_after_a_link_display_still_interrupts(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.tunnel_consent(true);
+    h.tunnel_offered();
+    h.choose();
+    assert!(h.hint().is_some(), "the premise: the display is open");
+    press_shown(h.cx, "escape", false);
+    assert_eq!(h.hint(), None, "Escape closed the display");
+    h.send(turn_one_started());
+    press_shown(h.cx, "escape", true);
+    assert_eq!(h.sent(), [], "the held key interrupts nothing");
+    press_shown(h.cx, "escape", false);
+    assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+}
+
 /// Why: R-KJ5VF and R-99F5K: after a refused click a terminal keeps the link's display closed until the pointer reaches
 /// another cell, so the refusal stands. The transcript used to reopen a refused web address's display at once under the
 /// still pointer, and a second click there could open the address once whatever hid the first display went away,
@@ -19304,8 +19325,9 @@ fn tab_completes_the_open_menus_row_and_shift_tab_still_reaches_the_transcript(
 /// brings it back.
 ///
 /// Spec: with turn 1 running and the host holding `first`, `/mo` opens the menu; Escape closes it, leaving the draft
-/// `/mo`, `first` held and nothing sent (no take-back, no cancel); the agent advertising again does not reopen it;
-/// typing `d` does.
+/// `/mo`, `first` held and nothing sent (no take-back, no cancel); a held repeat and a quick second tap go nowhere, not
+/// even to a tooltip, which a later Escape closes (R-REG31); the agent advertising again does not reopen it; typing `d`
+/// does.
 #[gpui::test]
 fn escape_closes_the_menu_and_keeps_the_draft_and_the_turn(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -19317,8 +19339,15 @@ fn escape_closes_the_menu_and_keeps_the_draft_and_the_turn(cx: &mut TestAppConte
     assert_eq!(h.held(), ["first"]);
     h.type_in("/mo");
     assert!(h.menu_open());
-    keys(h.cx, "escape");
+    press_shown(h.cx, "escape", false);
     assert!(!h.menu_open(), "Escape closed the menu");
+    let _tip = h.show_tooltip();
+    press_shown(h.cx, "escape", true);
+    press_shown(h.cx, "escape", false);
+    assert!(h.tooltip_shown(), "neither went past the closed menu");
+    advance(h.cx, Duration::from_millis(501));
+    press_shown(h.cx, "escape", false);
+    assert!(!h.tooltip_shown(), "the premise: a later Escape goes on");
     assert_eq!(h.read(|view, cx| view.draft(cx)), Some("/mo".into()));
     assert_eq!(h.held(), ["first"]);
     assert!(h.sent().is_empty(), "no take-back or cancel went out");

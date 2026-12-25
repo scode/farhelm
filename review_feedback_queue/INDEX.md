@@ -407,10 +407,6 @@ consequences.
   150% scaling, a link preview pushed against the right edge rounds a pixel past it, so the click is refused every time
   as 'preview isn't visible' (`layers.rs:2990`; not observed running).
 
-- [`held-escape-on-launcher-list-discards-draft.md`](held-escape-on-launcher-list-discards-draft.md) — Holding Escape to
-  close New session's folder, model, host or branch list goes on to close the dialog and discards the draft, a typed
-  prompt included (`layers.rs:1704`; `R-X7RG1`).
-
 - [`delete-notice-band-drops-left-behind-paths.md`](delete-notice-band-drops-left-behind-paths.md) — An unread 'checkout
   was not archived' notice is lost when the window's connection to the helm resets, and is kept nowhere else
   (`session_list/delete_notice.rs`; `R-74JV4` allows it today; borderline `high`/`other`).
