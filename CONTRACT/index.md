@@ -169,6 +169,11 @@ kind = "summary"
 reason = "54 rule summaries come to 8.2 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
 
 [[allowance]]
+file = "CONTRACT/notifications-alerts.md"
+kind = "size"
+reason = "what counts as a host's silent first list, with its accepted gaps kept whole, takes the part just past 25.0 KB"
+
+[[allowance]]
 file = "CONTRACT/notifications-notices.md"
 kind = "size"
 reason = "what the dropped-conversation notification says for each kind of session, with its accepted gap kept whole, takes the part past 25.0 KB"

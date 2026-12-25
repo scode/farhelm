@@ -9,6 +9,16 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-24 (R-J5VZS): the maintainer decided that a remote host's old news no longer rings at startup, and allowed
+  either recording each session's first live status silently or treating a last-known status as unknown. The plan chose
+  the first, per host: a host's first session list belongs to the silent startup state. The other would also have
+  silenced later reconnects. Until then the first snapshot alone was silent, which holds a remote host's sessions as
+  they last were, so old news rang once the host had connected. The accepted gaps are not the maintainer's. The plan
+  took the first: the helm reads sessions just before hosts, and the other order would make that case the common one.
+  The others were added while the change was made. A supervisor that has only just started does not yet know its
+  sessions' live statuses, and closing that gap would need a new mark on such rows. And because the silence covers the
+  whole host, a blocked report sent before its first list is silent too. Source: triage outcome
+  `startup-chime-for-old-remote-status.md`, plan `status-follows-the-agent`.
 - 2026-12-24 (R-91S3P, R-S6QD9, R-G6GBH, R-KD04V): the maintainer decided that a Mark unread on the open session
   survives a reconnect and a restart of the app. Until then both opened the session again and marked it read. The app
   decides alone, from the seen record and the visit history the helm already sends, so a session that was never marked

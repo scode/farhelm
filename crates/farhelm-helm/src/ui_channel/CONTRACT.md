@@ -2,7 +2,7 @@
 summary = "The helm's side of the UI channel: the seat (one UI per helm, displacement), pushed collections and how changes are found by re-running GETs, re-diff before each reply, the session-list query state."
 depends = ["crates/farhelm-helm/src/manager","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api"]
 implements = ["helm-connection","session-list","session-identity","terminal-core","session-view","settings-and-preferences"]
-implements_rules = ["R-AM9XZ","R-2P4J5","R-7Y32C"]
+implements_rules = ["R-AM9XZ","R-2P4J5","R-7Y32C","R-J5VZS"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/ui_channel_tests.rs"
@@ -17,7 +17,7 @@ reason = "module file beside its directory"
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "26 rule summaries come to 4.4 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+reason = "27 rule summaries come to 4.6 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 
 [[allowance]]
 file = "CONTRACT.md"
@@ -53,6 +53,8 @@ live in `crates/farhelm-proto/src/ui_channel.rs`.
 - R-SHJD9: Pushed collections are the helm-local data the fleet feed already invalidates (list in detail).
 - R-ZE775: Each pushed collection is read through its existing GET route under one fixed key per entry; preferences and
   the announcement queue travel as one entry each (routes and keys in detail).
+- R-DZ3NE: The helm reads and pushes the session list before the host list, so a host's first successful list does not
+  reach the window ahead of the sessions it brought (R-J5VZS has the accepted exception).
 - R-9V3WW: The snapshot sent when a UI channel opens never waits on a remote host.
 - R-W9HNJ: Pushed collections carry their metadata: completeness or unavailability, counts and order.
 - R-EH422: Changes are sent per collection, keyed by id, and an entry is always replaced whole; there are no field-level
@@ -176,6 +178,13 @@ channel's (the `Collection` variants there).
 
 enforced_by: test:crates/farhelm-helm/src/ui_channel_tests.rs::the_snapshot_on_open_holds_every_collection_as_served,
 test:crates/farhelm-helm/src/ui_channel_tests.rs::every_pushed_collection_round_trips_through_its_proto_type
+
+### R-DZ3NE: Sessions are pushed before hosts
+
+Why: the status sounds record a host's sessions silently until they see its first list succeed (R-J5VZS). With hosts
+first, old news would ring each time a host first connects.
+
+enforced_by: test:crates/farhelm-helm/src/ui_channel_tests.rs::the_snapshot_on_open_holds_every_collection_as_served
 
 ### R-9V3WW: The opening snapshot never waits on a host
 

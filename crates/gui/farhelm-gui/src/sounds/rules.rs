@@ -10,13 +10,16 @@
 //! is consumed silently: an observation always becomes the baseline for the next, whether or not it played, so turning
 //! a switch on or moving the window's focus never replays an earlier event.
 //!
-//! Three things make an observation silent for statuses while approvals are still judged:
+//! Four things keep statuses silent while approvals are still judged:
 //!
 //! - The first observation of a UI session is the snapshot the window started or reset with, and records sessions
 //!   and approvals without a sound.
 //! - A change of the sidebar's view (its host selector or status filter) records the new view's statuses without a
 //!   sound, because sessions entering the view were not seen changing. Approval requests are not filtered by the view
 //!   (R-2KP80: "approval cards are always shown"), so a new one in the same observation still rings.
+//! - A session of a host whose first list this UI session has not heard yet ([`Observation::unlisted`]) is recorded
+//!   without a sound: that list belongs to the state already there at startup (R-J5VZS). Other sessions in the same
+//!   observation are judged.
 //! - A session that disappears raises nothing; only status edges of visible sessions do.
 //!
 //! A new SSH question can ring even in the first snapshot. It is a host request with a deadline, independent of
@@ -150,6 +153,9 @@ pub struct Observation {
     pub quiet: Option<String>,
     /// Sessions whose shared mute silences the turn-finished sound only.
     pub muted: HashSet<String>,
+    /// Sessions whose statuses are recorded without a sound because their host had not yet been seen connected with a
+    /// session list before this observation. Which hosts those are is the owner's to know.
+    pub unlisted: HashSet<String>,
     /// The switches as they are now. A disabled event is consumed like a played one.
     pub switches: Switches,
 }
@@ -226,7 +232,8 @@ impl SoundRules {
     /// The events between `previous` statuses (`None` when the view changed) and `current`.
     ///
     /// A session absent from `previous` counts as not waiting and not running, so a newly visible session rings only
-    /// when it is already waiting: idle alone is no evidence this client saw a turn finish.
+    /// when it is already waiting: idle alone is no evidence this client saw a turn finish. A session named in
+    /// [`Observation::unlisted`] yields no status event; its approval requests do.
     fn events<'a>(
         &self,
         previous: Option<&BTreeMap<String, Status>>,
@@ -244,6 +251,7 @@ impl SoundRules {
             current
                 .statuses
                 .iter()
+                .filter(|(session, _)| !current.unlisted.contains(*session))
                 .filter_map(move |(session, &status)| {
                     let before = previous.get(session).copied();
                     let sound = match status {
@@ -309,6 +317,7 @@ mod tests {
             quiet: None,
             ssh_questions: Vec::new(),
             muted: HashSet::new(),
+            unlisted: HashSet::new(),
             switches: Switches::default(),
         }
     }
@@ -376,6 +385,50 @@ mod tests {
             });
             assert_eq!(sound, expected, "{before:?} -> {now:?}");
         }
+    }
+
+    /// What a host's first list says happened before the app could hear it, so it must not ring, and must not hide what
+    /// did just happen elsewhere (R-J5VZS). Specified: a session of a host not listed yet starting to wait plays
+    /// nothing alone; when another session finishes a turn in the same observation, that plays; the unlisted session's
+    /// approval request plays; and its silent wait is consumed, so staying waiting once its host is listed plays
+    /// nothing, while running and waiting again plays.
+    #[test]
+    fn a_session_of_a_host_not_listed_yet_is_recorded_silently() {
+        let unlisted = |observation: Observation| Observation {
+            unlisted: HashSet::from(["far".to_owned()]),
+            switches: all_on(),
+            ..observation
+        };
+        let running = || unlisted(obs(&[("far", Running), ("near", Running)], &[]));
+        let mut rules = after(running());
+        assert_eq!(
+            rules.observe(unlisted(obs(&[("far", Waiting), ("near", Running)], &[]))),
+            None
+        );
+
+        let mut rules = after(running());
+        assert_eq!(
+            rules.observe(unlisted(obs(&[("far", Waiting), ("near", Idle)], &[]))),
+            Some(Sound::TurnFinished),
+            "another session is judged"
+        );
+        assert_eq!(
+            rules.observe(unlisted(obs(
+                &[("far", Waiting), ("near", Idle)],
+                &[("ask", "far")]
+            ))),
+            Some(Sound::Approval)
+        );
+        assert_eq!(
+            rules.observe(obs(&[("far", Waiting), ("near", Idle)], &[("ask", "far")])),
+            None,
+            "still waiting is no new edge"
+        );
+        rules.observe(obs(&[("far", Running)], &[]));
+        assert_eq!(
+            rules.observe(obs(&[("far", Waiting)], &[])),
+            Some(Sound::Waiting)
+        );
     }
 
     /// A session that appears (created, or matching a status filter now) has no witnessed history: it rings only when

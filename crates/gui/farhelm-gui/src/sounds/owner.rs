@@ -14,6 +14,17 @@
 //!   name at most one sound, which goes to the installed player ([`super::play`]).
 //! - **Startup baseline.** A fresh UI session records existing sessions and approvals silently. A new SSH question
 //!   can ring in that first snapshot because its answer is still due. A reset starts the history over.
+//! - **A host's first list is news to the app, not to the user.** The helm's first snapshot does not wait for hosts to
+//!   connect. It lists their sessions as they last were, and the live statuses arrive once each host has connected and
+//!   answered. A session that began waiting while Farhelm was closed would then ring as if it had just happened. So
+//!   until the owner has seen a host connected with a list in this UI session ([`Heard::listed`]), the statuses of its
+//!   sessions are recorded without a sound, that first list included (R-J5VZS). A later reconnect sounds as before: the
+//!   user was running the app and has not heard of what changed meanwhile. NOTE: Two rare cases can still ring once
+//!   for old news. The helm reads sessions just before hosts, so a first list can land between the two reads: the
+//!   sessions then come after a push that already called the host listed. Reading hosts first would turn that rare case
+//!   into the common one. And a supervisor that has just started itself does not know its sessions' live statuses until
+//!   it has fresh evidence of them (R-GPJJR). A list from that time succeeds, but its statuses are the helm's old ones,
+//!   and no row says so.
 //! - **An unreadable listing is an unknown view.** While the helm reports the sessions collection unavailable, and
 //!   once more when it is readable again, observations record statuses without judging them
 //!   ([`StatusSounds::listing`]).
@@ -34,9 +45,12 @@
 #[cfg(test)]
 mod tests;
 
+use std::collections::{BTreeMap, HashSet};
+
 use farhelm_proto::approvals::PendingApproval;
 use farhelm_proto::ui_channel::{
-    Availability, Collection, PREFERENCES_KEY, Preferences, SessionRow, SshQuestion,
+    Availability, Collection, HostStateView, HostView, PREFERENCES_KEY, Preferences, RefreshView,
+    SessionRow, SshQuestion,
 };
 use gpui::{AnyWindowHandle, Context, Entity, Subscription, WeakEntity, Window};
 
@@ -68,6 +82,10 @@ struct Heard {
     /// The view number the rules last saw. The owner moves it whenever the list's answer differs from the last one or
     /// is unknown, so the rules record those observations' statuses without a sound.
     view: u64,
+    /// The hosts seen connected with a successful session list, by registry id. It never shrinks: a host that drops
+    /// out and comes back has had its baseline. A host whose list never succeeds is not in it, so its sessions'
+    /// statuses stay silent.
+    listed: HashSet<i64>,
 }
 
 impl StatusSounds {
@@ -129,8 +147,18 @@ impl StatusSounds {
             .unwrap_or(false);
         let quiet = active.then(|| local_state::selected(cx)).flatten();
         let collections = store.read(cx).collections();
-        let mut statuses = std::collections::BTreeMap::new();
-        let mut muted = std::collections::HashSet::new();
+        let heard = self.heard.current(cx);
+        let mut statuses = BTreeMap::new();
+        let mut muted = HashSet::new();
+        let mut unlisted = HashSet::new();
+        // Only hosts the collection holds: nothing would ever say that any other has answered, so a session of one is
+        // judged, or it would stay silent for good.
+        let awaited: HashSet<i64> = collections
+            .ordered::<HostView>()
+            .into_iter()
+            .map(|host| host.id)
+            .filter(|id| !heard.listed.contains(id))
+            .collect();
         for row in collections.ordered::<SessionRow>() {
             // A blocked session is a wait for the sounds as for every other surface, so it rings the waiting chime
             // when it becomes blocked, under the same switch and quiet-session rules; the rules themselves see only
@@ -144,7 +172,27 @@ impl StatusSounds {
             if crate::session_list::status::muted(row) {
                 muted.insert(row.info.id.clone());
             }
+            if awaited.contains(&row.host) {
+                unlisted.insert(row.info.id.clone());
+            }
         }
+        // After the sessions above: the helm pushes a host's first list and its success one after the other, and an
+        // observation that covers both must still record the list silently.
+        heard.listed.extend(
+            collections
+                .ordered::<HostView>()
+                .into_iter()
+                .filter(|host| {
+                    matches!(
+                        host.state,
+                        HostStateView::Connected {
+                            refresh: RefreshView::Ok { .. },
+                            ..
+                        }
+                    )
+                })
+                .map(|host| host.id),
+        );
         let approvals = collections
             .ordered::<PendingApproval>()
             .into_iter()
@@ -155,7 +203,6 @@ impl StatusSounds {
             .collect();
         let switches = Switches::from_preferences(collections.get::<Preferences>(PREFERENCES_KEY));
 
-        let heard = self.heard.current(cx);
         if listing.is_none() || heard.listing != Some(listing) {
             heard.view += 1;
         }
@@ -171,6 +218,7 @@ impl StatusSounds {
                 .collect(),
             quiet,
             muted,
+            unlisted,
             switches,
         });
         if let Some(sound) = sound {
