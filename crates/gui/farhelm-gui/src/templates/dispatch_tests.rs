@@ -2185,6 +2185,239 @@ fn enter_on_a_recent_setup_that_drops_a_template_launches_nothing(cx: &mut TestA
     assert_eq!(body["cwd"], json!("/tmp"));
 }
 
+/// `draft` open with `history` and the catalog read, so that a template applies the moment it is picked, and with the
+/// last frame shown.
+fn open_with_the_catalog_read(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    draft: launcher::draft::LaunchDraft,
+    history: &serde_json::Value,
+) {
+    open_with_the_catalog_out(helm, cx, draft, history);
+    assert!(creates(helm, cx).is_empty());
+    test_support::show_next_frame(cx);
+}
+
+/// Apply the marked template and hand over `key` before the frame that shows the template is on screen. GPUI draws a
+/// changed window before it dispatches a key, so the frame is drawn by then, which is not enough (R-TS3VJ).
+fn key_before_the_template_shows(cx: &mut VisualTestContext, key: &str) {
+    cx.update(crate::templates::quick_launch);
+    cx.simulate_keystrokes(key);
+    settle(cx);
+}
+
+/// A template applies when the model list answers, which can be just before a press the user aimed at the settings they
+/// still saw. That press must not launch the template's, a YOLO one's least of all (R-TZDNA). Specified, in New and in
+/// Clone, complete and with the catalog read: `model-only` applied and Launch clicked before any redraw sends nothing and
+/// leaves the launcher open; the next click, on a frame that shows the template, sends one create with its model. The
+/// template must leave the folder alone, since a changed default folder stops such a click by a guard of its own.
+#[gpui::test]
+fn a_click_on_the_form_before_a_template_launches_nothing(cx: &mut TestAppContext) {
+    for mode in [
+        launcher::draft::Mode::New,
+        launcher::draft::Mode::Clone { source: "a".into() },
+    ] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = window(&mut app, Some("model-only"));
+        let mut draft = codex_draft();
+        draft.mode = mode;
+        open_with_the_catalog_read(&mut helm, cx, draft, &json!({}));
+        let at = test_support::center(cx, "launcher-launch");
+        cx.update(|window, cx| {
+            crate::templates::quick_launch(window, cx);
+            test_support::click_before_redraw(at, window, cx);
+        });
+        settle(cx);
+        assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
+        assert!(any_open(cx), "the launcher stays");
+        assert_eq!(
+            launcher::view_tests::draft(cx).agent.model.as_deref(),
+            Some("gpt-x"),
+            "the premise: the template had applied"
+        );
+        test_support::click(cx, "launcher-launch");
+        let sent = creates(&mut helm, cx);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(
+            sent[0].body.clone().unwrap_or_default()["launch"]["model"],
+            json!("gpt-x")
+        );
+    }
+}
+
+/// A click acts when the mouse button comes up, by which time a template that applied under the held button may already
+/// be on screen. The press was still aimed at the form without it (R-TZDNA). Specified, in New, Clone and Replace with:
+/// the button goes down on Launch, `model-only` applies and its frame is shown, and the button comes up; nothing is
+/// sent. A whole click after that sends one request with the template's model.
+#[gpui::test]
+fn a_click_held_while_a_template_appears_launches_nothing(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton};
+    for mode in [
+        launcher::draft::Mode::New,
+        launcher::draft::Mode::Clone { source: "a".into() },
+        launcher::draft::Mode::ReplaceWith { source: "a".into() },
+    ] {
+        let path = match mode {
+            launcher::draft::Mode::ReplaceWith { .. } => "/api/sessions/a/replace",
+            _ => "/api/sessions",
+        };
+        let mut app = cx.new_app();
+        let (mut helm, cx) = window(&mut app, Some("model-only"));
+        let mut draft = codex_draft();
+        draft.mode = mode;
+        open_with_the_catalog_read(&mut helm, cx, draft, &json!({}));
+        let mut launches = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            let mut sent = helm.commands();
+            sent.retain(|command| command.path == path);
+            sent
+        };
+        let at = test_support::center(cx, "launcher-launch");
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        cx.update(crate::templates::quick_launch);
+        settle(cx);
+        let at = test_support::nudge_held_pointer(cx, at);
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        settle(cx);
+        assert!(launches(cx).is_empty(), "nothing was launched: {path}");
+        assert_eq!(
+            launcher::view_tests::draft(cx).agent.model.as_deref(),
+            Some("gpt-x"),
+            "the premise: the template had applied"
+        );
+        test_support::click(cx, "launcher-launch");
+        let sent = launches(cx);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        let body = sent[0].body.clone().unwrap_or_default();
+        assert!(body.to_string().contains("gpt-x"), "{body}");
+    }
+}
+
+/// The same for Enter, which goes by the launcher's last frame and not by a button's own (R-TZDNA). Specified, in New
+/// with focus on the harness already chosen: `partial` applied and Enter sent before its frame is on screen sends
+/// nothing; the next Enter sends one create in the template's folder.
+#[gpui::test]
+fn enter_before_the_template_shows_launches_nothing(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, Some("partial"));
+    open_with_the_catalog_read(&mut helm, cx, codex_draft(), &json!({}));
+    launcher::view_tests::click_in_body(cx, "launcher-harness-Claude");
+    keys(cx, "shift-tab space");
+    assert_eq!(focused_id(cx).as_deref(), Some("launcher-harness-Codex"));
+    assert!(
+        creates(&mut helm, cx).is_empty(),
+        "the premise: only chosen"
+    );
+    test_support::show_next_frame(cx);
+    key_before_the_template_shows(cx, "enter");
+    assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
+    assert_eq!(
+        launcher::view_tests::draft(cx).folder.value(),
+        "/srv/partial",
+        "the premise: the template had applied"
+    );
+    keys(cx, "enter");
+    let sent = creates(&mut helm, cx);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(
+        sent[0].body.clone().unwrap_or_default()["cwd"],
+        json!("/srv/partial")
+    );
+}
+
+/// What the template that [`mark_a_prompt_template`] marks fills in.
+const PROMPT: &str = "Describe the project";
+
+/// Mark a template that sets an initial prompt and nothing else, for the presses that other guards refuse as soon as a
+/// template changes the folder or the agent.
+fn mark_a_prompt_template(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    push(
+        helm,
+        cx,
+        templates_with(template(
+            "prompted",
+            TemplateFields {
+                prompt: Some(PROMPT.into()),
+                ..TemplateFields::default()
+            },
+        )),
+    );
+    push(helm, cx, marked(Some("prompted")));
+}
+
+/// A recent setup keeps the form's initial prompt, so an Enter on one could send a prompt that a template set just now
+/// and nobody had seen (R-TZDNA). Specified, in New with the first recent setup highlighted in the empty command field:
+/// a template with a prompt applied and Enter sent before its frame is on screen neither fills the form nor sends
+/// anything; the next Enter launches the setup with that prompt.
+#[gpui::test]
+fn enter_on_a_recent_setup_before_the_template_shows_does_nothing(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, None);
+    mark_a_prompt_template(&mut helm, cx);
+    let setups = launcher::recents_view_tests::two_setups();
+    open_with_the_catalog_out(&mut helm, cx, codex_draft(), &setups);
+    // A failed read ends the wait too, and does not refuse the setup's model, which no catalog here offers.
+    let (read, _) = held_catalog_read(&mut helm, cx);
+    helm.reply(read, 500, None);
+    settle(cx);
+    test_support::click(cx, "launcher-search-box");
+    keys(cx, "down");
+    test_support::show_next_frame(cx);
+    key_before_the_template_shows(cx, "enter");
+    assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
+    let draft = launcher::view_tests::draft(cx);
+    assert_eq!(
+        (draft.active_prompt(), draft.agent.model.as_deref()),
+        (Some(PROMPT), None),
+        "the template had applied, and the setup had not"
+    );
+    keys(cx, "enter");
+    let sent = creates(&mut helm, cx);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    let body = sent[0].body.clone().unwrap_or_default();
+    assert_eq!(body["prompt"], json!(PROMPT), "{body}");
+    assert_eq!(body["launch"]["model"], json!("enter-model"), "{body}");
+}
+
+/// The hook-setup question's answers launch too, by a snapshot of their own (R-TZDNA). Specified, in New with Grok
+/// chosen and the question on screen: a template with a prompt applied and "Launch without" clicked before any redraw
+/// sends nothing; once the template's frame has been shown, Launch without sends one create with that prompt. The
+/// template must leave the folder alone, since the answer refuses a changed destination by itself.
+#[gpui::test]
+fn a_hook_setup_answer_before_the_template_shows_launches_nothing(cx: &mut TestAppContext) {
+    const ANSWER: &str = "prompt-alternative-1";
+    let (mut helm, cx) = window(cx, None);
+    mark_a_prompt_template(&mut helm, cx);
+    open_with_the_catalog_read(&mut helm, cx, codex_draft(), &json!({}));
+    test_support::click(cx, "launcher-harness-Grok Build 2.x");
+    let setup = helm
+        .commands()
+        .into_iter()
+        .find(|command| command.path == "/api/agent-hook-setup/grok")
+        .expect("the premise: Grok's setup is read");
+    helm.reply(setup.id, 200, Some(json!({"enabled": false})));
+    settle(cx);
+    assert_eq!(label(cx, ANSWER).as_deref(), Some("Launch without"));
+    test_support::show_next_frame(cx);
+    let at = test_support::center(cx, ANSWER);
+    cx.update(|window, cx| {
+        crate::templates::quick_launch(window, cx);
+        test_support::click_before_redraw(at, window, cx);
+    });
+    settle(cx);
+    assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
+    assert_eq!(
+        launcher::view_tests::draft(cx).active_prompt(),
+        Some(PROMPT),
+        "the premise: the template had applied"
+    );
+    test_support::click(cx, ANSWER);
+    let sent = creates(&mut helm, cx);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(
+        sent[0].body.clone().unwrap_or_default()["prompt"],
+        json!(PROMPT)
+    );
+}
+
 // ---- Number keys ----
 
 /// R-Q0EMW: a key "starts its template through the same direct launch path as quick

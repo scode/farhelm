@@ -9,3 +9,6 @@ your change is kept and the launcher tells you that the template was not applied
 your change, which could, for example, turn YOLO mode back on after you had chosen Guarded.
 
 The wait is usually too short to notice. It ends when the list has loaded, or has failed to.
+
+If you press Launch just as the template is applied, before you could see its settings, nothing is started, and you can
+press again. Before, the session started with settings that were not on screen yet.
