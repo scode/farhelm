@@ -211,10 +211,12 @@ neither provably free nor provably duplicative, and the message says exactly tha
 watched.
 
 This is the case of the supervisor's answer budget running out. `Timeout` also reports a mutation's connection lost
-after queueing (R-66SF7), the other outcome-unknown endings of the phase rule (R-MBTTZ), and the helm's own bound on an
-approved environment launch (R-GX2TV); each of those has its own rule.
+after queueing (R-66SF7), the other outcome-unknown endings of the phase rule (R-MBTTZ), the helm's own bound on an
+approved environment launch (R-GX2TV), and a browser opener that has not accepted a tunnel's page in time (R-WD0ER);
+each of those has its own rule.
 
-enforced_by: test:crates/farhelm/tests/e2e/agent_relay.rs::a_helm_that_never_answers_times_the_request_out
+enforced_by: test:crates/farhelm/tests/e2e/agent_relay.rs::a_helm_that_never_answers_times_the_request_out,
+test:crates/farhelm-helm/src/tunnels.rs::an_opener_that_blocks_is_given_up_and_the_tunnel_stays_open
 
 ### R-JMKA8: No transmission receipt
 
