@@ -1967,6 +1967,216 @@ fn the_tunnel_line_goes_with_its_warning_and_hides_no_refusal(cx: &mut TestAppCo
     );
 }
 
+/// Where the refusal line of request `id`'s card is drawn, and the visible part of the card's text around it.
+fn refusal_and_body(cx: &mut VisualTestContext, id: &str) -> (Bounds<Pixels>, Bounds<Pixels>) {
+    let nodes = frame(cx);
+    (
+        drawn_at(&nodes, &format!("approval-{id}-refusal")),
+        drawn_at(&nodes, &format!("approval-{id}-body")),
+    )
+}
+
+/// Scroll the open card's text back to its top with the wheel, past whatever boxes take part of a turn for themselves.
+fn scroll_body_to_top(cx: &mut VisualTestContext, id: &str) {
+    let id = format!("approval-{id}-body");
+    for _ in 0..8 {
+        let nodes = frame(cx);
+        let at = nodes
+            .iter()
+            .position(|node| node.element_id.as_deref() == Some(id.as_str()))
+            .expect("the body is drawn");
+        let body = nodes[at].bounds;
+        let first = nodes
+            .iter()
+            .find(|node| node.parent == Some(at))
+            .expect("the body has children");
+        if first.bounds.top() > body.top() - px(1.) {
+            return;
+        }
+        // At its left edge: a tunnel warning covers the middle of the window, over the card.
+        let edge = Bounds::new(body.origin, size(px(8.), body.size.height));
+        wheel(cx, edge, px(-10_000.));
+    }
+    panic!("the body never reached its top");
+}
+
+/// R-ZGZWJ, R-J5RH7: when the helm refuses an answer, the card stays and says why. On a long card the reason was drawn
+/// below the visible part of the text, so the user saw the buttons go busy and come back, and no reason. Showing it
+/// must not take the card from a user who then scrolls up to read the request again.
+///
+/// Specified, for the launch with a wrapper and a first message in a 960 by 500 window, where the card's text overflows:
+/// a refused Deny brings the whole reason into view, directly above what is pinned with the answers; after a wheel back
+/// to the top it stays out of view over later frames; and a second Deny refused in the same words brings it back.
+#[gpui::test]
+fn a_refusal_comes_into_view_once(cx: &mut TestAppContext) {
+    let wrapper = every_kind()
+        .into_iter()
+        .find(|approval| approval.id == "launch-with-agent-wrapper")
+        .expect("the fixtures hold a wrapper launch");
+    let id = wrapper.id.clone();
+    let (mut helm, cx, _terminal) = open(cx, &[wrapper]);
+    cx.simulate_resize(size(px(960.), px(500.)));
+    settle(cx);
+    assert!(
+        overflow_below(&frame(cx), &format!("approval-{id}-body")) > px(20.),
+        "premise: the card's text overflows"
+    );
+    let mut refuse = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(ARM_DELAY);
+        settle(cx);
+        click_drawn(cx, &format!("approval-{id}-answer-deny"));
+        let (answer, _) = one_command(&mut helm, Method::Post, &format!("/api/approvals/{id}"));
+        assert_eq!(refusal(cx, &id), None, "premise: no reason while it is out");
+        helm.reply(answer, 409, Some(json!("refused for a test")));
+        settle(cx);
+        let (reason, body) = refusal_and_body(cx, &id);
+        assert!(
+            inside(body, reason),
+            "the reason is in view: {reason:?} in {body:?}"
+        );
+        assert!(
+            body.bottom() - reason.bottom() < px(1.),
+            "it is the last of the card's text: {reason:?} in {body:?}"
+        );
+    };
+
+    refuse(cx);
+    scroll_body_to_top(cx, &id);
+    for _ in 0..3 {
+        let (reason, body) = refusal_and_body(cx, &id);
+        assert!(
+            reason.top() >= body.bottom(),
+            "it stays scrolled away: {reason:?} below {body:?}"
+        );
+    }
+    refuse(cx);
+}
+
+/// The other ways a reason comes back (R-ZGZWJ). A press the app itself refuses at once repeats the words that are on the
+/// card already, and no frame between the two draws the card without them, so the press has to count as a new refusal.
+/// An answer the tunnel warning sends comes with no press on the card, so there the frame without a refusal has to count.
+///
+/// Specified, on a link card that offers Tunnel and open, in a window where its text overflows, with the tunnel warning
+/// up: a press on Tunnel and open brings "Another tunnel action is already in progress" into view, and after a wheel
+/// back to the top the same press brings it into view again. After another wheel back to the top, Allow in the warning
+/// sends the answer without a press on the card, and the helm's reason for refusing it comes into view too.
+#[gpui::test]
+fn a_later_refusal_on_the_same_card_comes_into_view_too(cx: &mut TestAppContext) {
+    let mut link = stop("a", "box");
+    link.action = ApprovalAction::OpenUrl {
+        url: format!("http://127.0.0.1:8080/{}", "path/".repeat(200)),
+        local_network: true,
+        preapproved: false,
+        tunnel_available: true,
+    };
+    let (mut helm, cx, _terminal) = open_with(cx, &[link], |window, cx| {
+        region::install_offering(TunnelOffer::Offered, window, cx)
+    });
+    cx.simulate_resize(size(px(960.), px(330.)));
+    settle(cx);
+    let nodes = frame(cx);
+    assert!(
+        overflow_below(&nodes, "approval-a-body") > px(20.)
+            && overflow_below(&nodes, "approval-region") < px(1.),
+        "premise: the card's text overflows, and not the region: {:?}, {:?}",
+        overflow_below(&nodes, "approval-a-body"),
+        overflow_below(&nodes, "approval-region")
+    );
+    let press = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(ARM_DELAY);
+        settle(cx);
+        click(cx, "approval-a-answer-tunnel-and-open");
+    };
+    press(cx);
+    assert!(any_open(cx), "premise: the first press asks the warning");
+    for round in ["the first refusal", "the same refusal again"] {
+        press(cx);
+        assert!(refusal(cx, "a").is_some(), "premise: {round} is drawn");
+        let (reason, body) = refusal_and_body(cx, "a");
+        assert!(
+            inside(body, reason),
+            "{round} is in view: {reason:?} in {body:?}"
+        );
+        scroll_body_to_top(cx, "a");
+        let (reason, body) = refusal_and_body(cx, "a");
+        assert!(
+            reason.top() >= body.bottom(),
+            "premise: the wheel scrolled it away"
+        );
+    }
+
+    click(cx, "prompt-confirm");
+    let (save, _) = one_command(&mut helm, Method::Put, "/api/preferences");
+    helm.reply(save, 204, None);
+    assert_eq!(
+        refusal_on_screen(cx, "a"),
+        None,
+        "premise: the line went with the warning"
+    );
+    let (answer, _) = one_command(&mut helm, Method::Post, "/api/approvals/a");
+    helm.reply(answer, 409, Some(json!("refused for a test")));
+    settle(cx);
+    assert!(
+        refusal(cx, "a").is_some(),
+        "premise: the helm's reason is drawn"
+    );
+    let (reason, body) = refusal_and_body(cx, "a");
+    assert!(
+        inside(body, reason),
+        "the helm's reason is in view: {reason:?} in {body:?}"
+    );
+}
+
+/// R-ZGZWJ, R-AVDHZ: in a window so short that the region scrolls as a whole, nothing is scrolled for a refusal. The
+/// reason has to come up where the user is looking all the same: at the button just pressed.
+///
+/// Specified, in a window a little too short for the card's pinned parts, scrolled down to Deny: after a refused Deny
+/// the heading is where it was, and the reason is inside the window, below the rest of the card's text and directly
+/// above the answers.
+#[gpui::test]
+fn a_refusal_shows_beside_the_answers_where_the_region_scrolls_as_a_whole(cx: &mut TestAppContext) {
+    let (mut helm, cx, _terminal) = open(cx, &[stop("a", "box")]);
+    let (fixed, _) = fixed_and_body(cx, "a");
+    let window = Bounds::new(
+        point(px(0.), px(0.)),
+        size(px(1200.), (fixed - MORE_LINE / 2.).round()),
+    );
+    cx.simulate_resize(window.size);
+    settle(cx);
+    let region = drawn_at(&frame(cx), "approval-region");
+    wheel(cx, region, px(2000.));
+    cx.executor().advance_clock(ARM_DELAY);
+    settle(cx);
+    let before = frame(cx);
+    let heading = drawn_at(&before, "approval-a-heading");
+    assert!(
+        heading.top() < px(0.) && inside(window, drawn_at(&before, "approval-a-answer-deny")),
+        "premise: the region is scrolled to its answers"
+    );
+
+    click(cx, "approval-a-answer-deny");
+    let (answer, _) = one_command(&mut helm, Method::Post, "/api/approvals/a");
+    helm.reply(answer, 409, Some(json!("refused for a test")));
+    settle(cx);
+    let nodes = frame(cx);
+    let reason = drawn_at(&nodes, "approval-a-refusal");
+    assert!(
+        overflow_below(&nodes, "approval-region") > px(1.),
+        "premise: the region still scrolls as a whole"
+    );
+    assert!(
+        same_place(heading, drawn_at(&nodes, "approval-a-heading")),
+        "nothing scrolled"
+    );
+    assert!(inside(window, reason), "the reason is in view: {reason:?}");
+    let body = drawn_at(&nodes, "approval-a-body");
+    assert!(
+        body.bottom() - reason.bottom() < px(1.)
+            && drawn_at(&nodes, "approval-a-answer-deny").top() > reason.bottom(),
+        "it is between the card's text and the answers: {reason:?} at the end of {body:?}"
+    );
+}
+
 // ---- What is out of view --------------------------------------------------------------------------------------------
 
 /// How tall a box draws one row of its text: 1.6 times the card's 16 pixels, rounded to the test window's half pixels,

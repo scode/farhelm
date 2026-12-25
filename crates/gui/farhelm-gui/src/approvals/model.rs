@@ -70,10 +70,9 @@ pub struct Card {
     /// The long texts (commands, prompts, wrapper words), each in a bounded box of its own after the fact list, so the
     /// layout can shrink them toward two lines before the fact list needs to scroll (R-ZGZWJ).
     pub boxes: Vec<Fact>,
-    /// The note drawn first under the facts, before any refusal the last answer left: a link's tunnel or local-network
-    /// explanation.
+    /// The note drawn first under the facts and the boxes: a link's tunnel or local-network explanation.
     pub lead_note: Option<LeadNote>,
-    /// The notes drawn after any refusal, in order.
+    /// The notes drawn after it, in order. Only the last answer's refusal comes after them.
     pub notes: Vec<&'static str>,
     /// The answer buttons in the order the answer bar draws them; Deny (or Dismiss) is always last, drawn apart.
     pub answers: Vec<Answer>,
@@ -1230,7 +1229,7 @@ fn has_agent_wrapper(action: &ApprovalAction) -> bool {
     )
 }
 
-/// The notes drawn after any refusal, in order.
+/// The notes that close the card's own text, in order ([`Card::notes`]).
 fn notes(action: &ApprovalAction) -> Vec<&'static str> {
     let mut notes = Vec::new();
     if has_agent_wrapper(action) {

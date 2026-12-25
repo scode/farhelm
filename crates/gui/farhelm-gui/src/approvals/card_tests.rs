@@ -108,6 +108,7 @@ fn open(cx: &mut TestAppContext, drawn: Rc<RefCell<Drawn>>) -> &mut VisualTestCo
             bar_watch: None,
             body_scroll: None,
             copy_id: None,
+            reveal_refusal: false,
         };
         card(
             &model,

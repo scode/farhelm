@@ -64,6 +64,9 @@ pub struct CardState {
     pub busy: bool,
     /// The last answer's refusal, which leaves the request waiting.
     pub refusal: Option<HostText>,
+    /// Scroll the body to the refusal as this frame is laid out. The region asks for it once per refusal, so that the
+    /// user can scroll away again (R-ZGZWJ).
+    pub reveal_refusal: bool,
     /// Where to record the heights of the fixed parts as they are drawn, for the region's placement; `None` where
     /// nothing places the card (tests, screenshot scenes).
     pub measure: Option<CardMeasure>,
@@ -150,16 +153,29 @@ pub fn card(card: &Card, state: &CardState, on_answer: OnAnswer, cx: &App) -> An
         .enumerate()
         .filter_map(|(index, fact)| long_text(card, index, fact));
     let lead = card.lead_note.as_ref().map(|note| lead_note(card, note));
-    // The old card announced the refusal (`role="alert"`): it arrives after the user pressed, away from the button.
-    let refusal = state.refusal.as_ref().map(|reason| {
-        div()
+    let notes = card.notes.iter().map(|words| note(words));
+    let mut parts = vec![facts.into_any_element()];
+    parts.extend(boxes.map(IntoElement::into_any_element));
+    parts.extend(lead.map(IntoElement::into_any_element));
+    parts.extend(notes.map(IntoElement::into_any_element));
+    // The refusal comes last, directly above what is pinned with the answers, so that it is beside the button just
+    // pressed when the region scrolls as a whole and the body doesn't (R-ZGZWJ). The old card announced it
+    // (`role="alert"`): it arrives after the user pressed, away from the button.
+    if let Some(reason) = &state.refusal {
+        // The scroll handle takes a child by its place among the body's children, so ask before the refusal is pushed.
+        if state.reveal_refusal
+            && let Some(handle) = &state.body_scroll
+        {
+            handle.scroll_to_item(parts.len());
+        }
+        let refusal = div()
             .id(ElementId::Name(id("refusal")))
             .role(Role::Alert)
             .flex_none()
             .text_color(theme::color(palette.danger))
-            .child(prose(id("refusal-reason"), reason))
-    });
-    let notes = card.notes.iter().map(|words| note(words));
+            .child(prose(id("refusal-reason"), reason));
+        parts.push(refusal.into_any_element());
+    }
     let body = div()
         .id(ElementId::Name(id("body")))
         .flex()
@@ -168,11 +184,7 @@ pub fn card(card: &Card, state: &CardState, on_answer: OnAnswer, cx: &App) -> An
         .min_h_0()
         .gap(px(8.))
         .overflow_y_scroll()
-        .child(facts)
-        .children(boxes)
-        .children(lead)
-        .children(refusal)
-        .children(notes);
+        .children(parts);
     let body = match &state.body_scroll {
         Some(handle) => crate::focus::scroll_region(body, handle).into_any_element(),
         None => body.into_any_element(),
