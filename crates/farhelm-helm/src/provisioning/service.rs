@@ -4152,9 +4152,54 @@ impl ProvisioningService {
                 Ok(ActionOutcome::Completed)
             }
             ProvisioningAction::AttachSupervisor => {
-                self.attach_supervisor(host, &plan.target).await
+                let attached = self.attach_supervisor(host, &plan.target).await;
+                // Asked even when attaching failed: an old supervisor that
+                // speaks an older protocol is refused there, with the advice
+                // to update it, which is what the user just did.
+                if plan.operation == ProvisioningOperation::Update
+                    && let Some(failure) = self.old_build_answered(host)
+                {
+                    return Err(BackendFailure::new(failure, ""));
+                }
+                attached
             }
         }
+    }
+
+    /// Why an Update that reached a supervisor still failed: an older build
+    /// than the one just installed is what answered (R-27MHZ). `None` when it
+    /// may count as done.
+    ///
+    /// The attach step accepts any new connection, so without this an Update
+    /// reported success while a supervisor started by hand, or by a desktop
+    /// app there, kept the state directory from the updated service, and an
+    /// automatic one could start again as soon as it finished. A failed one
+    /// waits for a new connection (R-ZXJSR). The user has to stop the other
+    /// supervisor, because Update doesn't (R-27MHZ). Only the helm's own
+    /// release has a known version to compare with, and a connection that is
+    /// already gone again says nothing about what answered.
+    fn old_build_answered(&self, host: HostId) -> Option<String> {
+        if !self.payloads.installs_own_release() {
+            return None;
+        }
+        let (Some(HostState::Connected { build_version, .. })
+        | Some(HostState::VersionSkew {
+            peer_build: build_version,
+            ..
+        })) = self.manager.state(host)
+        else {
+            return None;
+        };
+        let installed = self.helm_build();
+        crate::hosts::build_is_older(&build_version, &installed).then(|| {
+            format!(
+                "Farhelm {} was installed, but the supervisor answering on this host is still \
+                 Farhelm {}. Another supervisor on this host (started by hand or by the Farhelm \
+                 app) is still running. Stop it first",
+                peer_text(&installed),
+                peer_text(&build_version),
+            )
+        })
     }
 
     /// Wait for a new usable connection after setup or a prepared clone's

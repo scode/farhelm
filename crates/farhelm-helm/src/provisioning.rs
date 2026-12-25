@@ -5142,6 +5142,148 @@ mod tests {
         );
     }
 
+    /// An Update from this helm's own release succeeds only if that release is
+    /// what answers afterwards.
+    ///
+    /// Why it matters: a supervisor started by hand, or by a desktop app on
+    /// the host, can keep the updated service from starting. The Update then
+    /// reported success while the old version was still in use. Specified: an
+    /// older build that answers fails the run with both versions and what to
+    /// do, also when it is refused for its older protocol; the installed build
+    /// or a newer one completes it; and files from a staged directory carry no
+    /// version, so any build completes that run.
+    #[farhelm_testtrace::test]
+    async fn an_update_fails_while_the_old_build_still_answers() {
+        let current = farhelm_proto::PROTOCOL_VERSION;
+        for (own_release, answers, protocol, status) in [
+            (true, "1.0.0", current, RunStatus::Failed),
+            (true, "1.0.0", current - 1, RunStatus::Failed),
+            (true, "2.0.0", current, RunStatus::Completed),
+            (true, "2.1.0", current, RunStatus::Completed),
+            (false, "1.0.0", current, RunStatus::Completed),
+        ] {
+            let build = |build: &str| HostScript {
+                build: build.into(),
+                ..HostScript::default()
+            };
+            let (builder, host) = FleetBuilder::new()
+                .await
+                .ssh("old.example", build("1.0.0"))
+                .await;
+            let harness = builder.start().await;
+            harness
+                .await_state(host, |state| matches!(state, HostState::Connected { .. }))
+                .await;
+            let root = tempfile::tempdir().unwrap();
+            let backend = FakeBackend::absent(root.path().to_path_buf());
+            let (service, payloads) =
+                service_with_held_payloads(&harness, backend.clone(), root.path());
+            payloads
+                .own_release
+                .store(own_release, std::sync::atomic::Ordering::SeqCst);
+            *service.helm_build_override.lock().unwrap() = Some("2.0.0".into());
+            let planned = service.plan_update(host).await.unwrap();
+            harness.fleet.edit(host, |script| {
+                script.build = answers.to_string();
+                script.protocol = protocol;
+            });
+            service
+                .start_update(
+                    host,
+                    ProvisionRequest {
+                        probe_id: planned.probe_id,
+                    },
+                )
+                .await
+                .unwrap();
+            let finished = wait_finished(&service, host).await;
+            let message = finished.message.unwrap_or_default();
+            assert_eq!(
+                finished.status, status,
+                "{own_release} {answers} {protocol}: {message}"
+            );
+            if status == RunStatus::Failed {
+                assert!(
+                    message.contains(
+                        "Farhelm \"2.0.0\" was installed, but the supervisor answering on this \
+                         host is still Farhelm \"1.0.0\""
+                    ),
+                    "{message}"
+                );
+                assert!(!message.contains("host stderr"), "{message}");
+                assert!(!message.contains("protocol"), "{message}");
+            }
+        }
+    }
+
+    /// An automatic Update that left the old build answering isn't repeated on
+    /// the connection it ended with.
+    ///
+    /// Why it matters: the host still needs an update by its version, so a run
+    /// that counted as done made the next scan install the same files again,
+    /// over and over.
+    #[farhelm_testtrace::test]
+    async fn an_automatic_update_answered_by_the_old_build_is_not_repeated() {
+        let (builder, host) = FleetBuilder::new()
+            .await
+            .ssh(
+                "old.example",
+                HostScript {
+                    build: "1.0.0".into(),
+                    ..HostScript::default()
+                },
+            )
+            .await;
+        let harness = builder.start().await;
+        harness.state._automatic_updates.stop();
+        harness
+            .await_state(host, |state| matches!(state, HostState::Connected { .. }))
+            .await;
+        let root = tempfile::tempdir().unwrap();
+        let backend = FakeBackend::absent(root.path().to_path_buf());
+        let (service, payloads) =
+            service_with_held_payloads(&harness, backend.clone(), root.path());
+        payloads
+            .own_release
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        *service.helm_build_override.lock().unwrap() = Some("2.0.0".into());
+        let mut attempted = HashMap::new();
+        service
+            .scan_automatic_updates(&mut attempted)
+            .await
+            .unwrap();
+        let first = wait_finished(&service, host).await;
+        assert_eq!(first.status, RunStatus::Failed, "{:?}", first.message);
+        // A scan returns at once while the automatic slot is taken (R-5PK8W),
+        // and skips a host that isn't connected or is up to date. Rule all of
+        // that out, so that only the failed run can explain the skip below.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while service.automatic_run_slots.available_permits() == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("premise: the failed run gave the automatic slot back");
+        assert!(
+            matches!(
+                harness.manager.state(host),
+                Some(HostState::Connected { build_version, .. }) if build_version == "1.0.0"
+            ),
+            "premise: the old build is still connected"
+        );
+
+        // Forget the listener's own memory of the attempt: the failed run alone must hold the host back.
+        attempted.clear();
+        let probes = || backend.probes.load(std::sync::atomic::Ordering::SeqCst);
+        let before = probes();
+        service
+            .scan_automatic_updates(&mut attempted)
+            .await
+            .unwrap();
+        assert_eq!(probes(), before, "the next scan plans nothing for the host");
+        assert_eq!(service.view(host).await.unwrap().run_id, first.run_id);
+    }
+
     /// ADD discovery of a skewed supervisor registers the host instead of
     /// erroring or installing over it: something live owns that state
     /// directory, and once registered the host carries the manager's
