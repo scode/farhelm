@@ -17087,9 +17087,13 @@ impl Supervisor {
     /// that independent read is precisely the failure that would otherwise
     /// hide a row whose Delete handle is still needed.
     ///
-    /// Callers hold directory admission, which excludes delete and restart.
-    /// Validation refusals also hold this session's lifecycle claim through
-    /// settlement and publication because its existing entry can be renamed.
+    /// Callers hold directory admission, which excludes delete but not a
+    /// Restart already under way: that one gives admission up before it opens
+    /// its generation. Validation refusals therefore also hold this session's
+    /// lifecycle claim through settlement and publication, which keeps a
+    /// Restart (and a rename of the existing entry) out until they are done.
+    /// One that finished before the claim was taken is recognized by its
+    /// generation, and its row is not settled.
     /// New creates have no published entry yet; retry takeover removed its
     /// entry under that same claim before attempting another launch.
     /// `preserve_current_entry` is for failed writes: an existing entry may

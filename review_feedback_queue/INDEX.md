@@ -114,10 +114,6 @@ consequences.
   request fence (`service/handlers.rs:1371`) never checks the owner again, so it runs after another Farhelm takes the
   host over, and the take-over itself can release the fence.
 
-- [`refused-retry-marks-running-session-failed.md`](refused-retry-marks-running-session-failed.md) —
-  `settle_create_refusal_retaining_session` (`supervisor/src/store.rs:4627`) ignores the generation, so a refused create
-  retry can record 'no host left' on a restarted session (several faults; `R-XJFA6` may accept it).
-
 ## High priority: material UX degradation
 
 - [`trailing-grok-enrichment-overwrites-resumable.md`](trailing-grok-enrichment-overwrites-resumable.md) —

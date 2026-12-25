@@ -4666,8 +4666,14 @@ impl SessionStore {
     /// pending).
     ///
     /// The row update is gated on `outcome_state IN ('launching',
-    /// 'interrupted')` and must affect exactly one row: a row that has
-    /// already moved on is not ours to fail. The session row is left with
+    /// 'interrupted')` and on generation 0, and must affect exactly one row: a
+    /// row that has already moved on is not ours to fail. The generation is
+    /// what tells the create's own launch from a Restart's. A Restart that
+    /// could not confirm its result leaves the row launching as well, and its
+    /// agent may run, so marking that row as failed with no host left would
+    /// let Delete end the agent without a warning (R-N0C8H). Then this
+    /// changes nothing and fails, and the caller must leave the session and
+    /// the pending create as they are. The session row is left with
     /// an empty terminal address, which the launch-evidence predicates read as
     /// NOT-launch-evidence for Error rows (see `reserved_launch_evidence`):
     /// a separately written Error must never imply Created.
@@ -4698,7 +4704,7 @@ impl SessionStore {
                         .execute(
                             "UPDATE sessions SET outcome_state = 'error', error_detail = ?2, launch_hooked = 0, \
                          persistent_hook_setup = NULL, failed_before_host = 1 \
-                     WHERE id = ?1 AND outcome_state IN ('launching', 'interrupted')",
+                     WHERE id = ?1 AND generation = 0 AND outcome_state IN ('launching', 'interrupted')",
                             rusqlite::params![session_id, refusal_detail],
                         )
                         .context("retaining the refused create's session row as a visible error")?;
@@ -8084,6 +8090,67 @@ mod tests {
         assert!(
             !marked().await,
             "the launch this one replaced was not known to have left no host"
+        );
+    }
+
+    /// Why: a create whose supervisor died can be retried after the user
+    /// restarted the session, and a Restart that could not confirm its result
+    /// leaves the row launching just as the create did. Turning that row into
+    /// a failed create would say that nothing of it is left, and Delete would
+    /// then end the restarted agent without a warning (R-N0C8H, R-CF6Z6).
+    ///
+    /// Specified: of two launching sessions with pending creates, one was
+    /// moved to generation 1 by a Restart. Refusing its create fails and
+    /// leaves its row and its reservation as they were. Refusing the other's,
+    /// still at generation 0, retains it as an error with the no-host mark and
+    /// settles its reservation as failed.
+    #[farhelm_testtrace::test]
+    async fn a_refused_create_leaves_a_restarted_session_alone() {
+        let (_dir, store) = fresh_store().await;
+        insert_reserved(&store, "restarted", "restarted-key", "fp").await;
+        insert_reserved(&store, "untouched", "untouched-key", "fp").await;
+        claimed(
+            store
+                .begin_relaunch_named("restarted", uncaptured_basis(), false, false, None, None)
+                .await
+                .unwrap(),
+        );
+        let before = store.session("restarted").await.unwrap().unwrap();
+        assert_eq!(
+            (before.generation, &before.outcome),
+            (1, &LastOutcome::Launching),
+            "premise: the Restart's own launch is unconfirmed"
+        );
+        let failed = || ReservationOutcome::Failed {
+            kind: farhelm_proto::ErrorKind::Conflict,
+            message: "refused".into(),
+        };
+        let refuse = async |id: &str, key: &str| {
+            store
+                .settle_create_refusal_retaining_session(
+                    id,
+                    "refused",
+                    Some(settlement(key, id, failed())),
+                    None,
+                )
+                .await
+        };
+
+        refuse("restarted", "restarted-key")
+            .await
+            .expect_err("the row is a Restart's, not the refused create's");
+        assert_eq!(store.session("restarted").await.unwrap(), Some(before));
+        assert_eq!(
+            reservation_of(&store, "restarted-key").await.outcome,
+            ReservationOutcome::Pending
+        );
+
+        let retained = refuse("untouched", "untouched-key").await.unwrap();
+        assert!(matches!(retained.outcome, LastOutcome::Error { .. }));
+        assert!(retained.failed_before_host);
+        assert_eq!(
+            reservation_of(&store, "untouched-key").await.outcome,
+            failed()
         );
     }
 
