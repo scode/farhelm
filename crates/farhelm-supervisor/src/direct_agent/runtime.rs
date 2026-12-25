@@ -211,8 +211,21 @@ const STARTUP_STDERR_NOTICES: u32 = 40;
 /// [`Core::step_room`] lacks or the agent's output is deferred (R-PS4ZX).
 const NOT_READING_INPUT: &str = "the agent is not reading its input";
 
-/// The longest stderr line kept, for a notice or the excerpt.
+/// The longest stderr line kept whole, for a notice. Of a longer one its
+/// beginning is kept, marked with [`STDERR_CUT`]. The error excerpt keeps
+/// less of a line ([`EXCERPT_BYTES`]).
 const MAX_STDERR_LINE: usize = 4 * 1024;
+
+/// Ends a stderr line that ran past [`MAX_STDERR_LINE`]. It names no length:
+/// the line was dropped as it came in, so nothing counted it.
+const STDERR_CUT: &str = " … [cut]";
+
+/// How long a stderr line cut for the error excerpt is, its mark included:
+/// one past [`MAX_STDERR_LINE`], or a shorter one that is still too long for
+/// the excerpt. Less than the whole excerpt ([`EXCERPT_BYTES`]), so that a few
+/// short lines printed after it (a hint, an exit status) don't push it out of
+/// the error.
+const CUT_STDERR_LINE: usize = EXCERPT_BYTES - 100;
 
 /// The error excerpt's bound, in bytes (R-XSS0B).
 const EXCERPT_BYTES: usize = 500;
@@ -270,7 +283,8 @@ const CLOSED_OUTPUT_GRACE_MS: u64 = 5_000;
 pub(crate) const INPUT_CLOSED_BEFORE_OPENING: &str =
     "the agent stopped reading its input before its session opened";
 
-/// Reconnect backoff bounds.
+/// Reconnect backoff bounds. A connection that lasted at least the longest
+/// delay brings the next one back to the first ([`run`]).
 const RECONNECT_FIRST: Duration = Duration::from_millis(200);
 const RECONNECT_MAX: Duration = Duration::from_secs(10);
 
@@ -405,10 +419,12 @@ impl Intent {
     }
 }
 
-/// How much of a stdout line dropped for its length the driver is shown
-/// ([`DirectAgentDriver::on_dropped`]). Enough for a protocol's envelope,
-/// which comes ahead of its payload in practice; not the payload itself,
-/// which is what made the line too long.
+/// How much of a line dropped for its length is still handed on. For stdout
+/// the driver sees it ([`DirectAgentDriver::on_dropped`]): enough for a
+/// protocol's envelope, which comes ahead of its payload in practice; not
+/// the payload itself, which is what made the line too long. For stderr it
+/// stands in for the line ([`Core::on_cut_stderr_line`]), and is more than
+/// the error excerpt can quote ([`EXCERPT_BYTES`]).
 const DROPPED_HEAD: usize = 512;
 
 /// Reassembly of one output pipe into lines.
@@ -437,7 +453,10 @@ impl Lines {
     /// Split `data` into the complete lines it ends, keeping the rest.
     /// Lines longer than `max` are dropped whole; `dropped` gets the first
     /// [`DROPPED_HEAD`] bytes of each, for the driver to tell what it was
-    /// ([`Core::dropped_line`]).
+    /// ([`Core::dropped_line`]) or, on stderr, to show in its place. The
+    /// two results do not say how lines and drops followed each other; a
+    /// caller that needs the order feeds one newline-terminated piece at a
+    /// time, which gives a line or a drop, never both.
     ///
     /// The line a gap cut is dropped up to its newline, but a gap need not
     /// cut a line: one can end between two lines, or cover only the other
@@ -1025,10 +1044,20 @@ impl Core {
             Stream::Stdout => self.on_stdout(start, data, now_ms),
             Stream::Stderr => {
                 self.offset = end;
-                // A dropped stderr line is only logging: nothing waits on it.
-                let mut dropped = Vec::new();
-                for line in self.stderr.feed(data, MAX_STDERR_LINE, &mut dropped, false) {
-                    self.on_stderr_line(&line);
+                // Piece by piece, so that a line cut for its length keeps
+                // its place among the others (`Lines::feed`): the excerpt
+                // quotes the newest lines.
+                for piece in data.split_inclusive(|byte| *byte == b'\n') {
+                    let mut dropped = Vec::new();
+                    let lines = self
+                        .stderr
+                        .feed(piece, MAX_STDERR_LINE, &mut dropped, false);
+                    for head in &dropped {
+                        self.on_cut_stderr_line(head);
+                    }
+                    for line in &lines {
+                        self.on_stderr_line(line);
+                    }
                 }
             }
         }
@@ -1180,6 +1209,33 @@ impl Core {
         }
     }
 
+    /// A stderr line ran past [`MAX_STDERR_LINE`], and `head` is its
+    /// beginning: that stands in for the line, marked as cut, because the
+    /// one long line can be the agent's whole reason for failing (R-8SQ2T).
+    ///
+    /// It is shortened here to what the error excerpt can quote with the
+    /// mark ([`CUT_STDERR_LINE`]). The excerpt would otherwise cut it a
+    /// second time, and name the length of this beginning as if it were the
+    /// line's.
+    ///
+    /// A line that begins blank is skipped like a blank one: there is nothing
+    /// of it to show, and the mark alone would push a real reason out.
+    fn on_cut_stderr_line(&mut self, head: &[u8]) {
+        let head = String::from_utf8_lossy(head);
+        if head.trim().is_empty() {
+            return;
+        }
+        let mut end = head.len().min(CUT_STDERR_LINE - STDERR_CUT.len());
+        while !head.is_char_boundary(end) {
+            end -= 1;
+        }
+        let cut = format!("{}{STDERR_CUT}", &head[..end]);
+        self.on_stderr_line(cut.as_bytes());
+    }
+
+    /// One whole stderr line, or the marked beginning of one that was too
+    /// long ([`Self::on_cut_stderr_line`]): a notice while the agent starts,
+    /// and always one of the last lines an error quotes.
     fn on_stderr_line(&mut self, line: &[u8]) {
         let text = String::from_utf8_lossy(line);
         let text = text.trim_end();
@@ -1206,7 +1262,14 @@ impl Core {
         if self.stderr_tail.len() >= MAX_STDERR_TAIL {
             self.stderr_tail.pop_front();
         }
-        self.stderr_tail.push_back(clamp_text(&text, 512));
+        // A line the excerpt can't quote whole is cut here, once, to a length
+        // that leaves room for short lines after it.
+        let kept = if text.len() > EXCERPT_BYTES {
+            CUT_STDERR_LINE
+        } else {
+            EXCERPT_BYTES
+        };
+        self.stderr_tail.push_back(clamp_text(&text, kept));
     }
 
     /// Output from `_from` to `to` is gone. Only where it ends matters: the
@@ -4030,6 +4093,15 @@ fn socket_dir_reason(error: &crate::hosts::HostsDirError) -> String {
     }
 }
 
+/// The runtime's task: connect to the agent's host and serve it, again after
+/// every lost connection, until the runtime is closed or the host is gone or
+/// refused for good.
+///
+/// The waits between attempts double from [`RECONNECT_FIRST`] to
+/// [`RECONNECT_MAX`], so a host that keeps failing is not hammered. A
+/// connection that lasted starts them over, since messages are refused while
+/// the link is down: without that, a session that ran for days would answer
+/// every later hiccup with the longest wait.
 async fn run(shared: Arc<Shared>, config: RuntimeConfig) {
     let mut backoff = RECONNECT_FIRST;
     // The socket directory reason last warned about, so a directory that
@@ -4052,7 +4124,18 @@ async fn run(shared: Arc<Shared>, config: RuntimeConfig) {
             match AgentConnection::connect_with(&config.socket, config.deadlines).await {
                 Ok((connection, info)) => {
                     set_link(&shared, Link::Connecting);
-                    serve(&shared, &config, connection, info).await
+                    let since = tokio::time::Instant::now();
+                    let ended = serve(&shared, &config, connection, info).await;
+                    // Judged by how long it lasted and not by whether the
+                    // host was adopted: a host that fails right after its
+                    // adoption must still back off, while one that served
+                    // for a while has nothing left of its earlier trouble.
+                    // An attempt that hung this long unadopted resets it too,
+                    // which is harmless: it took as long as the longest delay.
+                    if since.elapsed() >= RECONNECT_MAX {
+                        backoff = RECONNECT_FIRST;
+                    }
+                    ended
                 }
                 Err(ConnectError::Gone(_)) => Ended::Gone,
                 Err(error) => Ended::Lost(error.to_string()),

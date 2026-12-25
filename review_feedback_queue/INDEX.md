@@ -3238,14 +3238,6 @@ consequences.
   (`direct_agent/transcript.rs:92`) puts the text's whole length into "[N bytes cut]", so a label one byte over its
   limit claims about 1025 bytes were cut.
 
-- [`direct-reconnect-backoff-never-resets.md`](direct-reconnect-backoff-never-resets.md) — `backoff` in the direct
-  runtime's `run()` (`direct_agent/runtime.rs:3591`, `:3692`) is never reset after a successful adoption, so after about
-  six losses in a run's life each later one costs up to 10 s.
-
-- [`long-stderr-line-dropped-from-error.md`](long-stderr-line-dropped-from-error.md) — `on_output`
-  (`direct_agent/runtime.rs:999`) discards an agent stderr line over 4 KiB whole and silently, so a failed start's Error
-  quotes an older line or nothing (`R-8SQ2T`).
-
 - [`shell-tab-upload-during-restart-says-no-session.md`](shell-tab-upload-during-restart-says-no-session.md) —
   `handle_begin_upload` (`service/handlers.rs:2760`) refuses a file dropped into a shell tab during Restart with 'no
   such session', though the session exists and waiting for the restart would have worked.

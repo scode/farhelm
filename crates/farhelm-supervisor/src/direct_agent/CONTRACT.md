@@ -817,7 +817,8 @@ test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::status_follows
 test:crates/farhelm/tests/e2e/direct_agents.rs::stop_leaves_the_final_transcript_viewable,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::stderr_is_shown_while_starting_and_excerpted_on_failure,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_failed_start_past_the_notice_cap_shows_its_last_lines,
-test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_failed_starts_error_outlives_its_closed_output
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_failed_starts_error_outlives_its_closed_output,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_stderr_line_past_the_line_bound_is_kept_as_its_marked_beginning
 
 ### R-AE47K: Checkpoints are read for good
 
