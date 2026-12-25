@@ -2230,4 +2230,78 @@ mod tests {
         assert!(harness.state.tunnels.list(&key).is_empty());
         assert_eq!(opened.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
+
+    /// Why: the user approves one agent's link. After a reconnect the same host
+    /// entry can have another supervisor behind it (the user adopted it, or the
+    /// host reports no identity), with a session of the same name that asked for
+    /// nothing. Opening the tunnel anyway would spend the approval on it
+    /// (R-GR4N4). So the helm compares connections, and refuses even when the
+    /// same supervisor came back, as it does here. The test above never gets this far: there the
+    /// host no longer lists the session, so it is refused before anyone compares
+    /// connections.
+    ///
+    /// Specified: a request that waits for its turn while its host reconnects is
+    /// refused as belonging to another connection, although the same host lists
+    /// the same session again. No tunnel appears and no browser opens.
+    #[farhelm_testtrace::test]
+    async fn agent_origin_cannot_follow_a_reconnect_while_waiting_for_admission() {
+        use std::future::Future;
+        let opened = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let observed = opened.clone();
+        let (harness, host) = remote(
+            Arc::new(move |_| {
+                observed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            }),
+            Some("installation".into()),
+        )
+        .await;
+        consent(&harness, json!(true)).await;
+        let key = SessionKey::new(host, "remote-session");
+        let (_, client) = crate::sessions::route_session(&harness.state, &key)
+            .await
+            .unwrap();
+        let origin = crate::agent_requests::AgentOrigin {
+            host,
+            connection: client.connection_id(),
+        };
+
+        let gate = harness.state.tunnels.mutation.lock().await;
+        let mut opening = Box::pin(open_agent_url(
+            &harness.state,
+            origin,
+            "remote-session",
+            "http://localhost:5173/",
+        ));
+        {
+            let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+            assert!(opening.as_mut().poll(&mut context).is_pending());
+        }
+        let before = harness.manager.status(host).unwrap().incarnation;
+        harness.fleet.kill_connection(host);
+        harness.await_refreshed_after(host, before).await;
+        let (owner, client) = crate::sessions::route_session(&harness.state, &key)
+            .await
+            .expect("premise: the session is listed again after the reconnect");
+        assert_eq!(owner.host, host);
+        assert_ne!(
+            client.connection_id(),
+            origin.connection,
+            "premise: the host is on a new connection"
+        );
+
+        drop(gate);
+        let error = opening
+            .await
+            .err()
+            .expect("the approval is spent on the connection that asked");
+        assert_eq!(crate::error_kind(&error), ErrorKind::Conflict);
+        // Other refusals here are conflicts too, so the words tell which one this was.
+        assert_eq!(
+            error.to_string(),
+            "the requesting session no longer belongs to this host connection; retry"
+        );
+        assert!(harness.state.tunnels.list(&key).is_empty());
+        assert_eq!(opened.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
 }

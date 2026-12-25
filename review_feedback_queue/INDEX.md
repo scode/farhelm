@@ -2078,10 +2078,6 @@ consequences.
   Delete closes a session's tunnels (`sessions.rs:4396`), so a lost or late Delete answer, or adopting a new
   installation, leaves the Mac port open with no Close button until quit.
 
-- [`tunnel-origin-binding-untested.md`](tunnel-origin-binding-untested.md) — Test gap: the test `R-GR4N4` cites
-  (`tunnels.rs:2032`) gets NotFound before the connection comparison, so nothing tests that a tunnel approval ends when
-  its host reconnects.
-
 - [`upload-filename-forwarding-untested.md`](upload-filename-forwarding-untested.md) — Test gap: the upload route tests
   send `?filename=` but ignore the name the peer receives (`uploads.rs:470`), so a helm that dropped every name would
   pass.

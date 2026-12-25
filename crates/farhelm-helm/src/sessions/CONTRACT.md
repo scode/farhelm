@@ -689,7 +689,8 @@ enforced_by: review
 A preceding approval lookup cannot authorize a different owner found after adoption or reconnect.
 
 enforced_by:
-test:crates/farhelm-helm/src/tunnels.rs::agent_origin_cannot_follow_session_reassignment_while_waiting_for_admission
+test:crates/farhelm-helm/src/tunnels.rs::agent_origin_cannot_follow_session_reassignment_while_waiting_for_admission,
+test:crates/farhelm-helm/src/tunnels.rs::agent_origin_cannot_follow_a_reconnect_while_waiting_for_admission
 
 ### R-VZT7S: The user's own Cmd-click
 
