@@ -2383,9 +2383,9 @@ consequences.
   guarded answer to the launcher's YOLO question launches an unnamed managed checkout on any ready preview
   (launcher/view/checkout.rs:479), so it can start in a folder the user never saw (R-3AJV4, R-2FHV4).
 
-- [`second-launch-press-contradicts-answered-launch.md`](second-launch-press-contradicts-answered-launch.md) — press_at
-  (launcher/view.rs:1572) does not check for an answered checkout launch still waiting for its preview, so a second
-  press shows a refusal while the first still launches, and the session is left unopened.
+- [`second-launch-press-contradicts-answered-launch.md`](second-launch-press-contradicts-answered-launch.md) — No
+  drawing code reads the launch armed for a checkout preview (`launcher/view/checkout.rs`), so after "Start guarded
+  session instead" the form looks as if nothing had been pressed for up to 20 seconds.
 
 - [`container-build-status-checks-forever.md`](container-build-status-checks-forever.md) — place_note
   (launcher/view/placement.rs:249) treats a missing recipe row as not arrived yet, so New container shows 'Checking

@@ -1779,6 +1779,12 @@ impl Launcher {
         if self.yolo_in_flight(cx) || self.hook_answer_pending(cx) {
             return;
         }
+        if self.press_waiting_checkout_launch(mark, cx) {
+            // Taken here instead of by `submit`, the press still ends a refused shortcut's line (R-QR5S8).
+            self.note = None;
+            cx.notify();
+            return;
+        }
         let source = match (&self.draft.mode, answered_source) {
             (_, Some(source)) => source,
             (Mode::ReplaceWith { .. } | Mode::RestartWith(_), None)

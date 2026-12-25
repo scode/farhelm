@@ -192,8 +192,8 @@ pub(super) struct CheckoutState {
     focus_after_setup: Option<(HostKey, Mark)>,
     /// The inline setup field, made the first time it shows and kept while the launcher lives, with its subscription.
     setup: Option<(Entity<CheckoutField>, Subscription)>,
-    /// The guarded answer's launch, waiting for the preview: the answer's mark, which the launch's moved-on check counts
-    /// from ([`Launcher::submit_or_wait_for_preview`]).
+    /// The guarded answer's launch, waiting for the preview: the mark of that answer, or of the last press of Launch
+    /// since, which the launch's moved-on check counts from ([`Launcher::submit_or_wait_for_preview`]).
     armed: Option<Armed>,
     /// The preview whose "taken" answer last moved a numbered name on to its next candidate (the taken-name rule, and
     /// nothing else), so a hidden quick launch waiting for that preview can follow its own name's numbering rather than
@@ -436,11 +436,7 @@ impl Launcher {
         }
         // A quick launch's launcher is never drawn, so its preview is asked for here rather than while drawing.
         self.follow_preview(cx);
-        // Compared with the launcher's own constant, never with helm words: a reworded reason must reword the constant.
-        if self
-            .refusal(cx)
-            .is_some_and(|reason| *reason.words() == Line::from(WAIT_FOR_PREVIEW))
-            && self.checkout_preview(cx) == Preview::Waiting
+        if self.waits_only_for_preview(cx)
             && let Some(key) = self.preview_key(cx)
         {
             self.launch_canceled = false;
@@ -458,6 +454,36 @@ impl Launcher {
         }
         self.submit(yolo_consent, None, source, mark, window, cx);
         false
+    }
+
+    /// Whether the checkout folder being looked up is all that keeps this launch from going out.
+    fn waits_only_for_preview(&self, cx: &App) -> bool {
+        // Compared with the launcher's own constant, never with helm words: a reworded reason must reword the constant.
+        self.refusal(cx)
+            .is_some_and(|reason| *reason.words() == Line::from(WAIT_FOR_PREVIEW))
+            && self.checkout_preview(cx) == Preview::Waiting
+    }
+
+    /// The user pressed Launch again while a launch waits for its checkout folder. Every edit ends such a wait, so the
+    /// press asks for the launch that is already on its way. Returns whether that launch took the press, which then
+    /// does nothing else.
+    ///
+    /// The wait keeps its answer and its preview and counts as pressed now, or its session would not open: the press
+    /// itself would read as the user having moved on (R-C6E1B). If anything besides the folder now stops the launch,
+    /// model text not yet applied above all, the wait ends here and the press goes on to say why. Left waiting, the
+    /// launch could still go out later, after the user was told that it was refused.
+    pub(super) fn press_waiting_checkout_launch(&mut self, mark: Mark, cx: &App) -> bool {
+        let takes_it = self.waits_only_for_preview(cx);
+        match self.checkout.armed.as_mut() {
+            Some(armed) if takes_it => {
+                armed.mark = mark;
+                true
+            }
+            _ => {
+                self.disarm_checkout_launch();
+                false
+            }
+        }
     }
 
     /// A preview answered: settle the launch waiting for one, if there is one. It waits for one preview only, the one
