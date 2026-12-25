@@ -835,87 +835,310 @@ approved. Where another plan has changed the same sentence on `main` first, keep
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-25 (claim 3f9b83).
+### 2026-12-25: answer to a blocked question
 
-### What is done
+The question, as the executor put it:
 
-This plan is about uninstalling Farhelm, from the computer you sit at or from a remote host. Ten review findings
-described cases where the uninstall said something untrue, gave advice that can't work, left something behind without
-saying so, or stopped the wrong background service. On 2026-12-24 you decided to fix them, and you approved the new rule
-texts. (Two of the ten were recorded without asking you, because existing rules already require the behavior.)
+> Blocked on 2026-12-25 (claim 3f9b83).
+>
+> ### What is done
+>
+> This plan is about uninstalling Farhelm, from the computer you sit at or from a remote host. Ten review findings
+> described cases where the uninstall said something untrue, gave advice that can't work, left something behind without
+> saying so, or stopped the wrong background service. On 2026-12-24 you decided to fix them, and you approved the new
+> rule texts. (Two of the ten were recorded without asking you, because existing rules already require the behavior.)
+>
+> All of it is built, in six draft pull requests: [#6384](https://github.com/scode/farhelm/pull/6384/changes),
+> [#6386](https://github.com/scode/farhelm/pull/6386/changes),
+> [#6387](https://github.com/scode/farhelm/pull/6387/changes),
+> [#6388](https://github.com/scode/farhelm/pull/6388/changes),
+> [#6389](https://github.com/scode/farhelm/pull/6389/changes) and
+> [#6390](https://github.com/scode/farhelm/pull/6390/changes). The tests pass, and the code reviews and the
+> spec-compliance review are finished. Two things are missing that can't be done on the machine this plan ran on.
+>
+> ### First: one reading of macOS output was never checked on a Mac
+>
+> Uninstalling a host stops the Farhelm service on it. If the same account also runs a second Farhelm, started by hand,
+> the app can be connected to that one, and uninstall would stop the other. It now compares the data folders of the two
+> and refuses when they differ, or when it can't find out.
+>
+> On a Mac it finds the folder in the output of `launchctl print`. Apple doesn't document the layout of that output, and
+> I wrote the reading from knowledge of the tool. If it is wrong, **every uninstall of a remote Mac is refused**, with
+> the message that Farhelm can't tell which data folder the service is running on. Nothing would be damaged, and Remove
+> would still take the host off the list. The plan says that this part isn't finished before it was tried on a real Mac.
+> The on-demand macOS test run doesn't cover it, because it never starts a background service.
+>
+> 1. **Run the check on a Mac.** It is one small script, `check-mac-job.sh`, in this plan's record
+>    (`plan/host-uninstall-is-complete`, among the notes). It needs no Farhelm on that Mac and doesn't touch one that is
+>    there: it starts a background job that only sleeps, reads its folder with the code of the pull request, removes the
+>    job again and prints PASS or FAIL. To get it, run `cargo xtask records path plan/host-uninstall-is-complete` in a
+>    Farhelm checkout set up for the plan records; that prints the record's folder. Copy `notes/check-mac-job.sh` from
+>    there to the Mac and run `sh check-mac-job.sh`. On PASS nothing changes. On FAIL it also prints the real layout,
+>    unless macOS refused to start the job, and the next agent corrects the reading from that. The script replaces its
+>    own paths and the user name in what it prints, so the output can go into the answer; look it over first, because
+>    the answer is public.
+> 2. **Ship the check for Linux hosts only.** Uninstalling a remote Mac then works as today: with a second Farhelm on
+>    the account it can stop the wrong service, whose sessions nobody checked. The finding stays open for Macs.
+>
+> Recommendation: the first. It takes a minute, and without it a mistake would break an operation that works today.
+>
+> ### Second: the wording review
+>
+> Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
+> reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed
+> out on the machine this plan ran on, and signing in needs your account. So nobody has done that review. These are the
+> main texts; a few smaller refusals and retry hints changed in the same style and aren't listed:
+>
+> - **What stays, in the plan and in the final message of `farhelm uninstall`:** "retain data under <folder>" for each
+>   data folder there is, or "no Farhelm data folder was found", and at the end "User data was retained under
+>   <folders>."
+> - **Agent hooks, in both uninstalls:** "Hooks Farhelm set up for Grok Build 2.x stay in <file>; delete that file to
+>   remove them." and the same for Antigravity, with "folder".
+> - **When a Mac uninstall fails partway after it stopped the background service:** "uninstall had already stopped the
+>   desktop app's supervisor; finish the uninstall, or reinstall Farhelm and open it to start the supervisor again".
+> - **When it refuses before it removed anything:** no more "Uninstall is incomplete", but the reason, "nothing was
+>   removed" and what to do, for example "fix the problem, then run uninstall again". If one background service had
+>   already stopped, it adds "Also, uninstall had already stopped the desktop app's supervisor using <folder>; opening
+>   Farhelm with that data folder starts it again".
+> - **On Linux, instead of the advice to rerun the installer:** "if the Farhelm app set this computer up as a host,
+>   uninstall it from that host's menu in the app; otherwise stop Farhelm, then delete <files> by hand".
+> - **On a Mac that is only a host:** "<program> was set up by the Farhelm app on the computer that uses this one as a
+>   host; uninstall it from this host's menu in that app. That is refused while this Mac also has Farhelm.app; if it
+>   does, remove Farhelm.app first (`~/.local/bin/farhelm uninstall`)".
+> - **When uninstalling a host would stop the wrong service:** "the supervisor running under <service> uses <folder>,
+>   but Farhelm is connected to the one using <folder>; uninstall would stop the wrong one. To stop using this host
+>   without uninstalling, remove it from the list instead". When Farhelm can't find out, it says so, names what it knows
+>   and says "Choose uninstall again."
+>
+> 1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer.** It covers the
+>    whole stack, commits `9b4974773..87b4882af`. Its prompt is ready in this plan's record, among the notes. Earlier
+>    plans that stopped for the same reason were settled this way. The next agent to take this plan applies the findings
+>    and delivers. If no machine is signed in, it costs you one sign-in to Antigravity.
+> 2. **Accept the wording of the whole stack as it is, the smaller texts not listed above included, as an exception to
+>    that rule for this plan only.** The report will say so. The risk is small, because the texts can be reworded later.
+>
+> Recommendation: the first. If no machine is signed in and that can't change for a while, the second is reasonable.
+>
+> ### The questions
+>
+> Did the Mac check print PASS or FAIL (on FAIL, with its output), or should the check ship for Linux hosts only? And
+> what did the wording review find, or is the wording accepted as it is?
 
-All of it is built, in six draft pull requests: [#6384](https://github.com/scode/farhelm/pull/6384/changes),
-[#6386](https://github.com/scode/farhelm/pull/6386/changes),
-[#6387](https://github.com/scode/farhelm/pull/6387/changes),
-[#6388](https://github.com/scode/farhelm/pull/6388/changes), [#6389](https://github.com/scode/farhelm/pull/6389/changes)
-and [#6390](https://github.com/scode/farhelm/pull/6390/changes). The tests pass, and the code reviews and the
-spec-compliance review are finished. Two things are missing that can't be done on the machine this plan ran on.
+The maintainer's answer:
 
-### First: one reading of macOS output was never checked on a Mac
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". If the maintainer later decides differently, that is a follow-up, not a reason to stop this plan.
 
-Uninstalling a host stops the Farhelm service on it. If the same account also runs a second Farhelm, started by hand,
-the app can be connected to that one, and uninstall would stop the other. It now compares the data folders of the two
-and refuses when they differ, or when it can't find out.
+**The answer is the first option. The wording review is done, so nobody has to sign in for this plan, and nothing is
+waived.** The landing monitor's machine is signed in to Antigravity. The monitor ran the review there as
+`.agents/user-facing-text-review.md` requires: on `gemini-4-neon` at `high` effort, over the whole stack as pushed
+(`9b4974773..87b4882af`, #6384, #6386, #6387, #6388, #6389 and #6390). Its findings follow in full. Treat them like the
+findings of a review you ran yourself: take what is right, keep the meaning, and say in the report which ones you took
+and who ran the review.
 
-On a Mac it finds the folder in the output of `launchctl print`. Apple doesn't document the layout of that output, and I
-wrote the reading from knowledge of the tool. If it is wrong, **every uninstall of a remote Mac is refused**, with the
-message that Farhelm can't tell which data folder the service is running on. Nothing would be damaged, and Remove would
-still take the host off the list. The plan says that this part isn't finished before it was tried on a real Mac. The
-on-demand macOS test run doesn't cover it, because it never starts a background service.
+- Don't run the review again, unless you change user-visible wording beyond these findings. If you have to and
+  Antigravity is signed out where you are, block again and name the changed sentences.
+- **The Mac check printed PASS**, so nothing changes in how the data folder is read. The landing monitor ran
+  `check-mac-job.sh` unchanged on two of GitHub's hosted Macs, macOS 15.8.3 and macOS 26.7.3. Both read the running
+  job's data folder correctly. The finding is settled for Macs as well as for Linux hosts. Say in the report that this
+  was the check, and that no uninstall of a real Mac host was tried.
+- The first finding: say in both places that Farhelm looked in the standard locations, and that custom folders stay. The
+  preview already says the second part on its next line, so don't say it twice there.
+- The fourth, sixth, seventh and tenth findings change how a cause and its note are joined. Keep the whole chain of
+  causes in the message (`{error:#}` rather than `{error}` where a cause has causes of its own), and check the composed
+  text in a test for each kind of refusal, so that none ends up with two periods or loses the operating system's words.
+- The eighth and tenth findings name the menu item **Uninstall**, and the twelfth names **Remove**. Before you take a
+  name, check in the app's code that the item is there in the state in which the message shows.
+- The fifteenth finding adds "Wait a moment". Take it only if waiting can help in every case that shows the message. If
+  not, keep only its other changes.
+- The same helper text is used by the preview, the final message and the app's dialog. Check that each place still reads
+  as whole sentences after you split them.
+- Where a rule, a test, a changelog draft or a reference picture quotes a sentence you change, change it too. The rules'
+  meaning stays as it is.
+- Then rerun the tests that quote the messages and deliver.
 
-1. **Run the check on a Mac.** It is one small script, `check-mac-job.sh`, in this plan's record
-   (`plan/host-uninstall-is-complete`, among the notes). It needs no Farhelm on that Mac and doesn't touch one that is
-   there: it starts a background job that only sleeps, reads its folder with the code of the pull request, removes the
-   job again and prints PASS or FAIL. To get it, run `cargo xtask records path plan/host-uninstall-is-complete` in a
-   Farhelm checkout set up for the plan records; that prints the record's folder. Copy `notes/check-mac-job.sh` from
-   there to the Mac and run `sh check-mac-job.sh`. On PASS nothing changes. On FAIL it also prints the real layout,
-   unless macOS refused to start the job, and the next agent corrects the reading from that. The script replaces its own
-   paths and the user name in what it prints, so the output can go into the answer; look it over first, because the
-   answer is public.
-2. **Ship the check for Linux hosts only.** Uninstalling a remote Mac then works as today: with a second Farhelm on the
-   account it can stop the wrong service, whose sessions nobody checked. The finding stays open for Macs.
+### Findings
 
-Recommendation: the first. It takes a minute, and without it a mistake would break an operation that works today.
+1. **Location**: `crates/farhelm/src/uninstall.rs:165` and `crates/farhelm/src/uninstall.rs:231` (`farhelm uninstall`
+   plan preview and completion output)
+   - **Before**:
+     - Line 165: `"no Farhelm data folder was found\n"`
+     - Line 231: `"No Farhelm data folder was found.\n"`
+   - **After**:
+     - Line 165: `"no Farhelm data folder in the standard locations\n"`
+     - Line 231: `"No data folder exists in the standard locations. Any custom data folders stay untouched.\n"`
+   - **Why**: Uninstall only checks `~/.local/state/farhelm` (and `$XDG_STATE_HOME/farhelm` when set), not custom data
+     folders or managed checkouts; on completion (where the preview's `"Other custom data locations..."` line is
+     absent), bare `"No Farhelm data folder was found."` reads as claiming no Farhelm data exists anywhere (weakening
+     `R-S2GM6`), uses passive voice, and in the preview makes the immediately following
+     `"Other custom data locations..."` jar.
 
-### Second: the wording review
+2. **Location**: `crates/farhelm-proto/src/lib.rs:2173` (`farhelm uninstall` plan and completion;
+   `Hosts -> <host menu> -> Uninstall` confirmation dialog)
+   - **Before**: `"Hooks Farhelm set up for {} stay in {path}; delete that {} to remove them."`
+   - **After**: `"The hooks Farhelm set up for {} stay in {path}. Delete that {} to remove them."`
+   - **Why**: Drops the leading article (`"Hooks..."`) and joins two independent sentences with a semicolon (`;`);
+     splitting into two plain sentences matches its siblings in `crates/farhelm-helm/src/provisioning/plan.rs:583` and
+     `crates/gui/farhelm-gui/src/hook_setup.rs:118` (`.agents/user-facing-text-review.md`, #3).
 
-Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
-reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed out
-on the machine this plan ran on, and signing in needs your account. So nobody has done that review. These are the main
-texts; a few smaller refusals and retry hints changed in the same style and aren't listed:
+3. **Location**: `crates/farhelm-helm/src/provisioning/plan.rs:583-592` (`Hosts -> <host menu> -> Uninstall`
+   confirmation dialog, amber `Kept:` note)
+   - **Before**: `"Kept: the host's Farhelm data in {}. Deleting that directory by hand removes the data too."`
+     (immediately followed by `kept_hooks_note`, which says `"delete that folder"`)
+   - **After**: `"Kept: the host's Farhelm data in {}. Deleting that folder by hand removes the data too."`
+   - **Why**: Appending `kept_hooks_note` composes one note that mixes `"directory"` and `"folder"` in adjacent
+     sentences; `website/EDITORIAL_RULES.md`, "Vocabulary" requires `"folder"` consistently over `"directory"`.
 
-- **What stays, in the plan and in the final message of `farhelm uninstall`:** "retain data under <folder>" for each
-  data folder there is, or "no Farhelm data folder was found", and at the end "User data was retained under <folders>."
-- **Agent hooks, in both uninstalls:** "Hooks Farhelm set up for Grok Build 2.x stay in <file>; delete that file to
-  remove them." and the same for Antigravity, with "folder".
-- **When a Mac uninstall fails partway after it stopped the background service:** "uninstall had already stopped the
-  desktop app's supervisor; finish the uninstall, or reinstall Farhelm and open it to start the supervisor again".
-- **When it refuses before it removed anything:** no more "Uninstall is incomplete", but the reason, "nothing was
-  removed" and what to do, for example "fix the problem, then run uninstall again". If one background service had
-  already stopped, it adds "Also, uninstall had already stopped the desktop app's supervisor using <folder>; opening
-  Farhelm with that data folder starts it again".
-- **On Linux, instead of the advice to rerun the installer:** "if the Farhelm app set this computer up as a host,
-  uninstall it from that host's menu in the app; otherwise stop Farhelm, then delete <files> by hand".
-- **On a Mac that is only a host:** "<program> was set up by the Farhelm app on the computer that uses this one as a
-  host; uninstall it from this host's menu in that app. That is refused while this Mac also has Farhelm.app; if it does,
-  remove Farhelm.app first (`~/.local/bin/farhelm uninstall`)".
-- **When uninstalling a host would stop the wrong service:** "the supervisor running under <service> uses <folder>, but
-  Farhelm is connected to the one using <folder>; uninstall would stop the wrong one. To stop using this host without
-  uninstalling, remove it from the list instead". When Farhelm can't find out, it says so, names what it knows and says
-  "Choose uninstall again."
+4. **Location**: `crates/farhelm/src/uninstall.rs:277-291` (`farhelm uninstall` pre-removal refusals on macOS)
+   - **Before**:
+     - Line 279 (`.with_context`): `"opening {} failed; nothing was removed; fix the problem, then run uninstall again"`
+     - Lines 286-287 (`.with_context`):
+       `"recording that {} is being removed failed; nothing was removed; fix the problem, then run uninstall again"`
+   - **After** (formatting the cause directly via `.map_err(|error| anyhow::anyhow!(...))`, like `hold_versions` at line
+     343):
+     - Line 279: `"Opening {} failed: {error}. Nothing was removed. Fix the problem, then run uninstall again."`
+     - Lines 286-287:
+       `"Marking {} for removal failed: {error}. Nothing was removed. Fix the problem, then run uninstall again."`
+   - **Why**: Composed-string hygiene and semicolon chaining (`.agents/user-facing-text-review.md`, #3 and #4):
+     `.with_context(...)` causes `with_note`'s `{error:#}` to append `: <OS error>` after `"then run uninstall again"`,
+     both strings chain three clauses with two semicolons, and `"recording that {} is being removed failed"` is stiff
+     internal-mechanics phrasing.
 
-1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer.** It covers the
-   whole stack, commits `9b4974773..87b4882af`. Its prompt is ready in this plan's record, among the notes. Earlier
-   plans that stopped for the same reason were settled this way. The next agent to take this plan applies the findings
-   and delivers. If no machine is signed in, it costs you one sign-in to Antigravity.
-2. **Accept the wording of the whole stack as it is, the smaller texts not listed above included, as an exception to
-   that rule for this plan only.** The report will say so. The risk is small, because the texts can be reworded later.
+5. **Location**: `crates/farhelm/src/uninstall.rs:344-347` (`farhelm uninstall` version-lock refusal on macOS)
+   - **Before**:
+     `"locking Farhelm {} ({}) for removal failed: {error}; nothing was removed; fix the problem, then run uninstall again. Where files cannot be locked, uninstall cannot tell what still uses Farhelm. To remove Farhelm anyway, quit it and everything started from it, then delete {} and ~/.local/bin/farhelm by hand"`
+   - **After**:
+     `"Locking Farhelm {} ({}) for removal failed: {error}. Nothing was removed. Fix the problem, then run uninstall again. Where files cannot be locked, uninstall cannot tell what still uses Farhelm. To remove Farhelm anyway, quit it and everything started from it, then delete {} and ~/.local/bin/farhelm by hand."`
+   - **Why**: Semicolon-chained clauses and lowercase standalone error (`.agents/user-facing-text-review.md`, #3 and
+     #4).
 
-Recommendation: the first. If no machine is signed in and that can't change for a while, the second is reasonable.
+6. **Location**: `crates/farhelm/src/uninstall.rs:655-660` (`farhelm uninstall` supervisor-record refusal when an
+   earlier supervisor already stopped)
+   - **Before**:
+     `.with_context(|| format!("re-reading the desktop app's supervisor record in {}; nothing was removed", path_text(&stop.state_dir))).map_err(refuse)`
+   - **After**:
+     `.map_err(|error| refuse(anyhow::anyhow!("Re-reading the desktop app's supervisor record in {} failed: {error}. Nothing was removed.", path_text(&stop.state_dir))))`
+   - **Why**: Composed-string hygiene (`.agents/user-facing-text-review.md`, #4): wrapping `.with_context(...)` in
+     `refuse` (`with_note`, `{error:#}`) appends `: <OS error>` directly onto `"nothing was removed"`
+     (`...; nothing was removed: Permission denied. Also, ...`).
 
-### The questions
+7. **Location**: `crates/farhelm/src/uninstall.rs:705`, `647-648`, `717-718`, `733-734` (`farhelm uninstall` post-stop
+   supervisor notes on macOS)
+   - **Before**:
+     - Line 705: `anyhow::anyhow!("{error:#}. Also, {note}")`
+     - Lines 647-648:
+       `"uninstall had already stopped the desktop app's supervisor using {}; opening Farhelm with that data folder starts it again"`
+     - Lines 717-718: `"uninstall had already stopped the desktop app's supervisor; opening Farhelm starts it again"`
+     - Lines 733-734:
+       `"uninstall had already stopped the desktop app's supervisor; finish the uninstall, or reinstall Farhelm and open it to start the supervisor again"`
+   - **After**:
+     - Line 705: `anyhow::anyhow!("{}. {note}", format!("{error:#}").trim_end_matches('.'))`
+     - Lines 647-648:
+       `"Uninstall had already stopped the desktop app's supervisor using {}. Open Farhelm with that data folder to start it again."`
+     - Lines 717-718: `"Uninstall had already stopped the desktop app's supervisor. Open Farhelm to start it again."`
+     - Lines 733-734:
+       `"Uninstall had already stopped the desktop app's supervisor. Finish the uninstall, or reinstall Farhelm and open it to start the supervisor again."`
+   - **Why**: Removes filler `"Also, "` and semicolon-chained clauses, aligns the imperative phrasing with sibling
+     `L689` (`"open Farhelm to start the supervisor again"`), and strips any trailing period on `{error:#}` so composed
+     errors cannot emit `..` (`.agents/user-facing-text-review.md`, #3 and #4).
 
-Did the Mac check print PASS or FAIL (on FAIL, with its output), or should the check ship for Linux hosts only? And what
-did the wording review find, or is the wording accepted as it is?
+8. **Location**: `crates/farhelm/src/uninstall/app.rs:171-174` (`farhelm uninstall` run from
+   `~/.local/lib/farhelm/farhelm` on a Mac set up as a remote host)
+   - **Before**:
+     `"{} was set up by the Farhelm app on the computer that uses this one as a host; uninstall it from this host's menu in that app. That is refused while this Mac also has Farhelm.app; if it does, remove Farhelm.app first (`~/.local/bin/farhelm
+     uninstall`)"`
+   - **After**:
+     `"{} was set up by the Farhelm app on the computer that uses this Mac as a host. Choose Uninstall in this host's menu in that app. If Farhelm.app is also installed on this Mac, remove it first with `~/.local/bin/farhelm
+     uninstall` (uninstalling from the host's menu is refused while Farhelm.app is present)."`
+   - **Why**: Names the menu item **Uninstall** as the app names it (`crates/gui/farhelm-gui/src/hosts/menu.rs:559`),
+     breaks up two semicolon-chained sentences, and removes stiff passive/redundant
+     `"That is refused while this Mac also has Farhelm.app; if it does"` (`.agents/user-facing-text-review.md`, #3).
+
+9. **Location**: `crates/farhelm/src/uninstall/ownership.rs:255` (`farhelm uninstall` Linux manual-removal list)
+   - **Before**: `format!("stop Farhelm, then delete {} by hand", paths.join(" and "))`
+   - **After**: Join `paths` as a proper English list (`A`, `A and B`, or `A, B, and C` / `A, B, C, and D`):
+     `format!("stop Farhelm, then delete {list} by hand")`
+   - **Why**: Composed-string hygiene (`.agents/user-facing-text-review.md`, #4): `paths` holds up to 4 entries
+     (`farhelm`, `.farhelm-installation`, `.farhelm-install.lock`, `.farhelm.old`), so `paths.join(" and ")` emits
+     `"delete A and B and C and D by hand"`.
+
+10. **Location**: `crates/farhelm/src/uninstall/ownership.rs:219`, `225`, `237-238`, `378-385`, `423-424`
+    (`farhelm uninstall` Linux ownership refusals)
+    - **Before**:
+      - Line 219: `"rerun the installer, or upgrade once to a release that writes uninstall metadata"`
+      - Line 225: `"cannot verify installer ownership record {}: {reason}; {advice}"`
+      - Lines 237-238:
+        `"if the Farhelm app set this computer up as a host, uninstall it from that host's menu in the app; otherwise {}"`
+      - Lines 378-385 (`.with_context`): `"resolving {name} {} from ownership record {}; {}"`
+      - Lines 423-424:
+        `"{} does not match its recorded SHA-256 digest (an interrupted install or update leaves that too); {}"`
+    - **After**:
+      - Line 219: `"Rerun the installer, or upgrade once to a release that writes uninstall metadata."`
+      - Line 225: `"Cannot verify installer ownership record {}: {reason}. {advice}"`
+      - Lines 237-238:
+        `"If the Farhelm app set this computer up as a host, choose Uninstall in this host's menu in that app. Otherwise, {}."`
+      - Lines 378-385 (formatting the `canonicalize` error directly via `.map_err(...)`):
+        `"Resolving {name} {} from ownership record {} failed: {error}. {}"`
+      - Lines 423-424:
+        `"{} does not match its recorded SHA-256 digest (an interrupted install or update leaves that too). {}"`
+    - **Why**: Names the menu item **Uninstall** as the app names it (`crates/gui/farhelm-gui/src/hosts/menu.rs:559`),
+      keeps `"this host's menu"` consistent with `app.rs:172` (instead of switching from `"this computer"` to
+      `"that host's menu"`), breaks up double-semicolon chains, and stops `.with_context(...)` at line 380 from
+      appending `: <OS error>` after `"by hand"` (`.agents/user-facing-text-review.md`, #3 and #4).
+
+11. **Location**: `crates/farhelm/src/uninstall/locks.rs:95-96` and `crates/farhelm/src/uninstall/locks.rs:112-115`
+    (`farhelm uninstall` Linux install-lock refusals)
+    - **Before**:
+      - Lines 95-96:
+        `"an install or update may be running, or one was interrupted partway; if one is running, wait for it to finish, then retry uninstall; otherwise {}"`
+      - Lines 112-115:
+        `"an install, update or uninstall may be running, or one was interrupted; once the recorded process is not running, remove the lock directory shown above by hand, then retry uninstall"`
+    - **After**:
+      - Lines 95-96:
+        `"an install or update may be running, or one was interrupted partway. If one is running, wait for it to finish, then retry uninstall. Otherwise, {}."`
+      - Lines 112-115:
+        `"an install, update, or uninstall may be running, or one was interrupted. Once the recorded process is not running, remove that lock folder by hand, then retry uninstall."`
+    - **Why**: Breaks up semicolon-chained run-on sentences (`.agents/user-facing-text-review.md`, #3), replaces
+      `"directory"` with settled `"folder"` (`website/EDITORIAL_RULES.md`, "Vocabulary"), and replaces inaccurate
+      `"shown above"` (the lock path appears earlier on the same line, not above it).
+
+12. **Location**: `crates/farhelm-helm/src/provisioning/service.rs:2892-2893` (`Hosts -> <host menu> -> Uninstall`
+    refusal dialog, shared tail on the three unmatched-service refusals)
+    - **Before**: `"To stop using this host without uninstalling, remove it from the list instead"`
+    - **After**: `"To stop using this host without uninstalling, choose Remove in this host's menu instead."`
+    - **Why**: Unlike `service.rs:2784` and `uninstall_refusal.rs`, these three refusals return
+      `ProvisioningRequestError::Refused` (not `RemoveInstead`), so `RefusalDialog` shows only **Close** and no
+      **Remove** button; naming **Remove** in this host's menu matches `crates/gui/farhelm-gui/src/hosts/menu.rs:514` so
+      the user can follow the advice after closing the dialog, and adds the missing trailing period.
+
+13. **Location**: `crates/farhelm-helm/src/provisioning/service.rs:2897-2901` (`Hosts -> <host menu> -> Uninstall`
+    refusal dialog, service running on another data folder)
+    - **Before**:
+      `"the supervisor running under {unit} uses {}, but Farhelm is connected to the one using {connected}; uninstall would stop the wrong one. {remove_instead}"`
+    - **After**:
+      `"The supervisor running under {unit} uses {}, but Farhelm is connected to the one using {connected}. Uninstalling would stop the wrong supervisor. {remove_instead}"`
+    - **Why**: Lowercase standalone error in `RefusalDialog`, semicolon-chained clause, and vague `"the wrong one"`
+      instead of `"the wrong supervisor"` (`.agents/user-facing-text-review.md`, #3 and #4).
+
+14. **Location**: `crates/farhelm-helm/src/provisioning/service.rs:2905-2910` (`Hosts -> <host menu> -> Uninstall`
+    refusal dialog, service's data folder cannot be resolved)
+    - **Before**:
+      `"the supervisor running under {unit} uses {}, and Farhelm can't tell where that folder leads, so it can't check that this is the supervisor it is connected to, which uses {connected}. Fix that folder, then choose uninstall again. {remove_instead}"`
+    - **After**:
+      `"The supervisor running under {unit} uses {}, but Farhelm can't tell where that folder leads, so it can't confirm it is the connected supervisor (using {connected}). Fix that folder on the host, then choose Uninstall again. {remove_instead}"`
+    - **Why**: Lowercase standalone error in `RefusalDialog`, tangled opening sentence, `"Fix that folder"` omits
+      `"on the host"`, and `"uninstall"` lowercases the menu item **Uninstall**
+      (`crates/gui/farhelm-gui/src/hosts/menu.rs:559`, matching `crates/gui/farhelm-gui/src/hosts/uninstall.rs:94`).
+
+15. **Location**: `crates/farhelm-helm/src/provisioning/service.rs:2916-2919` (`Hosts -> <host menu> -> Uninstall`
+    refusal dialog, cannot tell which data folder the service uses)
+    - **Before**:
+      `"Farhelm can't tell which data folder {unit} is running on, so it can't check that it runs the supervisor Farhelm is connected to, which uses {connected}. Choose uninstall again. {remove_instead}"`
+    - **After**:
+      `"Farhelm can't tell which data folder {unit} is using, so it can't confirm it is the connected supervisor (using {connected}). Wait a moment and choose Uninstall again. {remove_instead}"`
+    - **Why**: `"running on"` a data folder is awkward and inconsistent with `"uses"` in its two siblings,
+      `"so it can't check that it runs..."` shifts what `"it"` refers to mid-sentence, and bare
+      `"Choose uninstall again."` gives no hint why retrying might succeed (e.g., during a brief restart) and lowercases
+      the menu item **Uninstall**.
