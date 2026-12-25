@@ -892,3 +892,60 @@ New rules get their IDs from `scripts/spec-for new-id`.
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-25 (claim 0df157).
+
+### What is done
+
+This plan makes one slow, silent or oversized thing stop breaking or blocking what is around it. For example, a slow
+host no longer holds up the filters above the session list. Checking, updating or uninstalling a host no longer holds up
+actions on other hosts, except starting, restarting or replacing a session, which stays unavailable meanwhile, as
+before. A browser that hangs while it opens a tunneled page holds up your other actions for at most 10 seconds. Farhelm
+also no longer calls a deletion refused or a stopped session running when it isn't. On 2026-12-24 you decided to fix all
+nine problems, and the plan follows that.
+
+All of it is built, in nine draft pull requests: [#6441](https://github.com/scode/farhelm/pull/6441/changes),
+[#6442](https://github.com/scode/farhelm/pull/6442/changes),
+[#6443](https://github.com/scode/farhelm/pull/6443/changes),
+[#6444](https://github.com/scode/farhelm/pull/6444/changes),
+[#6445](https://github.com/scode/farhelm/pull/6445/changes),
+[#6446](https://github.com/scode/farhelm/pull/6446/changes),
+[#6447](https://github.com/scode/farhelm/pull/6447/changes), [#6448](https://github.com/scode/farhelm/pull/6448/changes)
+and [#6449](https://github.com/scode/farhelm/pull/6449/changes). The tests of the changed parts pass, and the code
+reviews and the spec-compliance review are finished. The delivery report is written, except for the result of the review
+below.
+
+### What is missing
+
+Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
+reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed out
+on the machine this plan ran on, and signing in needs your account.
+
+This plan adds two sentences and moves one:
+
+- When you, or an agent, open a page through a tunnel and the browser hangs: "the default browser has not opened the
+  page within 10 seconds; the tunnel is open, and the page may still appear".
+- When something you start or send is too large for the connection to the host, for example a new checkout with one to
+  two megabytes of text in its options: "the request is too large to send to the host; nothing was sent".
+- When removing an SSH host takes longer than 20 seconds after you confirmed the question, its row now shows a sentence
+  that used to stand in the question, after "Couldn't remove this host:". The sentence itself is not new: "removing the
+  host did not finish within 20 seconds; the removal carries on, and the hosts list will show the result". For a sandbox
+  or container that text is gone, because its row shows the deletion.
+
+### The question
+
+How should the wording review of these sentences be settled?
+
+1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer** (recommended).
+   The range is `19e3583a7ce301d1b0999516f4fb3fa0f9ff84f8..69e2ae030ec784644154efe538812d28177327f4`. Earlier plans that
+   stopped for this reason were settled this way, on the machine of the agent that lands the plans. The next agent to
+   take this plan applies the findings and delivers. This needs nothing from you while that machine is signed in, and
+   one sign-in to Antigravity otherwise.
+2. **Accept the sentences as they are, for this plan only.** The next agent delivers the plan without the review, and
+   the report says so. The risk is a clumsy sentence in three rare cases, which can be changed later.
+
+If no machine is signed in and that can't change soon, take the second: the sentences are rarely seen, and they aren't
+worth holding back nine fixes. Two can be untrue in a narrow case: the tunnel may have been closed during the 10
+seconds, and an SSH host's row goes on saying that the removal carries on if it fails later. The report names both.
