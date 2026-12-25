@@ -43,6 +43,11 @@ where a later entry describes one of those decisions at more length, it repeats 
 - 2026-12-24 (R-H041Z, R-T1YQK, R-2FVZK): the maintainer approved the wording under which a resize's redraw is not work
   for sessions read by counting changes, plain shells included. R-2FVZK follows from it. Source: triage outcome
   `viewer-resize-counts-as-agent-activity.md`, plan `status-follows-the-agent`.
+- 2026-12-24 (R-S2GM6, R-D9RM5): both uninstalls name the hook files Farhelm set up for Grok and Antigravity, with how
+  to delete them, and don't delete them. That is the smallest variant the triage outcome offered, and another Farhelm of
+  the same user may have written the files. The maintainer accepted that a Grok hook file under a custom `GROK_HOME`
+  that uninstall can't see is not mentioned. Source: triage outcome `uninstall-leaves-grok-and-antigravity-hooks.md` and
+  question `custom-grok-folder`, planning of `host-uninstall-is-complete`.
 - 2026-12-24 (R-QC2AG, R-W601X, R-EGQGR, R-6J06Y): the maintainer decided that a sandbox suspended before its setup
   finished shows as Suspended and offers Resume, and that the user then runs setup again. Charges start only on Resume,
   and a launch on such a sandbox stays refused. Farhelm may use the saved Tensorlake API key to check its status while

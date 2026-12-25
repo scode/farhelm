@@ -1038,8 +1038,8 @@ pub(super) struct PlanBody {
     /// deciding must meet it before the plan's length pushes it out of view.
     warning: Option<HostText>,
     steps: Vec<Step>,
-    /// What an uninstall keeps (`PlanSteps::kept`): the host's data directory, which no step touches, in the helm's
-    /// words. A setup's plan keeps nothing.
+    /// What an uninstall keeps (`PlanSteps::kept`): the paths no step touches (R-D9RM5), in the helm's words. A
+    /// setup's plan keeps nothing.
     kept: Option<HostText>,
     /// The helm's plan text, which Copy plan copies exactly, trailing newline included.
     confirmation: SharedString,

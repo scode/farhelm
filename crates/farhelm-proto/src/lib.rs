@@ -2129,6 +2129,15 @@ pub enum WaitingAlertSupport {
     None,
 }
 
+/// Where an agent finds Farhelm's persistent hooks ([`AgentKind::persistent_hook_place`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PersistentHookPlace {
+    /// The path below the user's home folder.
+    pub under_home: &'static str,
+    /// Whether Farhelm has the whole folder at that path, rather than one file.
+    pub is_folder: bool,
+}
+
 impl AgentKind {
     /// A legacy session predates the unified Grok choice. Its recorded kind is
     /// all we have, and a generic kind cannot identify a particular program.
@@ -2155,10 +2164,26 @@ impl AgentKind {
     /// Answering true also commits the real-agent drift tests to running that setup in a private copy of the
     /// vendor's configuration, never in the user's real one; their guard test fails until a new kind's hook paths
     /// fit that copy (`crates/farhelm/tests/e2e/real_agent_capture/drift/private_config.rs`).
-    #[warn(clippy::wildcard_enum_match_arm)]
     pub const fn offers_persistent_hooks(self) -> bool {
+        self.persistent_hook_place().is_some()
+    }
+
+    /// Where Farhelm's persistent hooks for this agent are by default, or `None` for an agent that has none.
+    ///
+    /// Stated here and not in the supervisor's vendor modules, which join this value, because the helm names these
+    /// places when it uninstalls a remote host and may not link the supervisor (R-8F135). An agent's own setting can
+    /// move them: Grok's follow `GROK_HOME`, which only the supervisor crate's `agent_kind/grok.rs` knows.
+    #[warn(clippy::wildcard_enum_match_arm)]
+    pub const fn persistent_hook_place(self) -> Option<PersistentHookPlace> {
         match self {
-            Self::Grok | Self::Antigravity => true,
+            Self::Grok => Some(PersistentHookPlace {
+                under_home: ".grok/hooks/farhelm.json",
+                is_folder: false,
+            }),
+            Self::Antigravity => Some(PersistentHookPlace {
+                under_home: ".gemini/config/plugins/farhelm",
+                is_folder: true,
+            }),
             Self::Claude
             | Self::Codex
             | Self::Goose
@@ -2167,8 +2192,21 @@ impl AgentKind {
             | Self::Muse
             | Self::AntigravityAcp
             | Self::Custom
-            | Self::Generic => false,
+            | Self::Generic => None,
         }
+    }
+
+    /// What an uninstall says about this agent's hooks that it found at `path` and leaves there (R-S2GM6, R-D9RM5).
+    ///
+    /// Shared so that the local and the remote uninstall say the same. `path` is text the caller has already made safe
+    /// to show.
+    pub fn kept_hooks_note(self, path: &str) -> Option<String> {
+        let place = self.persistent_hook_place()?;
+        Some(format!(
+            "The hooks Farhelm set up for {} stay in {path}. Delete that {} to remove them.",
+            self.display_name()?,
+            if place.is_folder { "folder" } else { "file" },
+        ))
     }
 
     /// Whether Farhelm delivers launch-time instructions to this agent (the `farhelm agent instructions` pointer and,

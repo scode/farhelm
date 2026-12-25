@@ -1,8 +1,9 @@
 +++
 summary = "farhelm uninstall: ownership evidence, locks, removal order, never ending sessions."
-depends = ["crates/farhelm-helm","crates/farhelm-proto","crates/farhelm-supervisor/src/installation"]
+depends = ["crates/farhelm-helm","crates/farhelm-proto","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor"]
 wire_depends = ["packaging/installer","crates/farhelm-helm/src/provisioning"]
 implements = ["install-local","durability-and-upgrades"]
+implements_rules = ["R-VH2PB"]
 
 [[owns]]
 path = "crates/farhelm/src/uninstall.rs"

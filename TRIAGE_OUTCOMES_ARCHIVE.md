@@ -71930,3 +71930,26 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   require 'rerun the installer' and the matching sentence in the install guide. About 45 lines, tests included.
 - Execution: Fixed as decided. Change `yyroqqmu`, bookmark `plan/host-uninstall-is-complete/02-working-advice`,
   [#6386](https://github.com/scode/farhelm/pull/6386/changes).
+
+## uninstall-leaves-grok-and-antigravity-hooks.md
+
+- Outcome: `fix spec+code`
+- Assessment: You let Farhelm set up Grok or Antigravity and later uninstall it. The setup stays in those agents and
+  keeps calling a program that no longer exists, in every session you start. The uninstaller's output never mentions
+  this; you have to find it in the online guide. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. crates/farhelm/src/uninstall.rs (~94-240) previews "Other custom data locations, projects, agent tools and
+  dependencies are untouched" and ends with "User data was retained." It names no hook files. Removing a remote host
+  reports only Farhelm's data as kept (provisioning/plan.rs ~548-556, plan_uninstall 914+). The hook files are global
+  and used by every session (agent_kind/persistent_hooks.rs module docs). Correction: the online uninstall guide does
+  cover it since PR #4911; only the program's own output is silent. Not verified: What Grok and Antigravity do when the
+  called program is missing: an error, a delay or nothing. Bucket: `other`. `other` is acceptable. `high` would fit if a
+  missing program makes those agents fail or stall.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix spec+code`. Rules to change: R-S2GM6.
+- Completion criteria: Smallest: when the files exist, have both uninstall paths name them and say how to delete them.
+  Larger: delete them when they are exactly what Farhelm wrote, about 150 lines. About 60 lines, tests included. The
+  rule states the behavior.
+- Execution: Fixed as decided. Change `toyzlwku`, bookmark `plan/host-uninstall-is-complete/03-name-agent-hooks`,
+  [#6387](https://github.com/scode/farhelm/pull/6387/changes).

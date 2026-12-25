@@ -14,14 +14,21 @@ use anyhow::{Context, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::cmp::Ordering;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use farhelm_proto::AgentKind;
 use farhelm_proto::conversation::GROK_LOCATOR_PREFIX as PREFIX;
 
 mod evidence;
 
 #[cfg(any(test, feature = "test-seams"))]
 pub use evidence::test_helper;
+
+/// Farhelm's hook file for a Grok whose `GROK_HOME` is `grok_home`. Without that variable the file is at
+/// [`AgentKind::persistent_hook_place`].
+pub(super) fn hook_file_under(grok_home: &Path) -> PathBuf {
+    grok_home.join("hooks/farhelm.json")
+}
 
 /// Grok merges this dedicated file with its other hook files. Its callbacks also run in ordinary Grok sessions,
 /// where the unannounced Farhelm command answers Grok without reporting anything.
@@ -30,11 +37,14 @@ pub(super) fn persistent_hook_file(
     grok_home: Option<&Path>,
     exe: &str,
 ) -> anyhow::Result<super::persistent_hooks::HookFile> {
+    let place = AgentKind::Grok
+        .persistent_hook_place()
+        .context("Grok has a place for persistent hooks")?;
     let path = match grok_home {
-        Some(root) => root.join("hooks/farhelm.json"),
+        Some(root) => hook_file_under(root),
         None => home
             .context("the supervisor has no HOME or GROK_HOME")?
-            .join(".grok/hooks/farhelm.json"),
+            .join(place.under_home),
     };
     let command = super::hook_command(
         exe,

@@ -310,8 +310,8 @@ linux/host-suspend-confirmation--dark.png 975cb8a0477dad44b5bc95c771cfb7f7b7db1e
 linux/host-suspend-confirmation--light.png 5a65c7e3c06fe2779654dc4dcb3737b6530cad9e
 linux/host-text--dark.png af7fa4209ae4458e9d684517bad101ffe36ad55b
 linux/host-text--light.png ba38a91aa30802f8c2c56fc93ebb53d8c2b744b6
-linux/host-uninstall-confirmation--dark.png 9231c3c68ff5eae0a3b7af5ba28532645570c4d1
-linux/host-uninstall-confirmation--light.png 6ab407a790d5bd08a0dcac7d9614c6bda44ce9df
+linux/host-uninstall-confirmation--dark.png 892bb44c0e17908271632e357538dac7ffc787ce
+linux/host-uninstall-confirmation--light.png 814edd54154b0992d33336e87a8f116ae2f27e28
 linux/host-uninstall-mac-missing-date--dark.png 48fd0e279bea9cb0072ab1a67a74f10da9b9a51a
 linux/host-uninstall-mac-missing-date--light.png 3dc97c305f2b0511a06f392df8afc74d13774a22
 linux/host-uninstall-refusal--dark.png dae05899eb0e5ce1e5bc92b2700f62c1711591d3

@@ -81,11 +81,54 @@ pub(crate) async fn install(
     Ok(())
 }
 
+/// The persistent hook files and folders that exist for the user of `home`, each with its agent, for uninstall to name.
+///
+/// Looks where the hooks are by default and, for an agent whose own setting can move them, under the value of that
+/// setting the caller has. A supervisor started with another value put them where this cannot see them, which is an
+/// accepted gap (R-S2GM6). Existence is all it checks: a file here may come from another Farhelm of the same user, one
+/// reason why uninstall names these and deletes none.
+pub fn existing_places(home: &Path, grok_home: Option<&Path>) -> Vec<(AgentKind, PathBuf)> {
+    let mut found = Vec::new();
+    for &kind in AgentKind::ALL {
+        let standard = kind
+            .persistent_hook_place()
+            .map(|place| home.join(place.under_home));
+        for path in standard.into_iter().chain(moved_place(kind, grok_home)) {
+            let place = (kind, path);
+            // The setting can name the default folder too.
+            if std::fs::symlink_metadata(&place.1).is_ok() && !found.contains(&place) {
+                found.push(place);
+            }
+        }
+    }
+    found
+}
+
+/// Where `kind`'s hooks are when the agent's own setting moves them.
+#[warn(clippy::wildcard_enum_match_arm)]
+fn moved_place(kind: AgentKind, grok_home: Option<&Path>) -> Option<PathBuf> {
+    match kind {
+        AgentKind::Grok => grok_home.map(grok::hook_file_under),
+        AgentKind::Antigravity
+        | AgentKind::Claude
+        | AgentKind::Codex
+        | AgentKind::Goose
+        | AgentKind::Pi
+        | AgentKind::Omp
+        | AgentKind::Muse
+        | AgentKind::AntigravityAcp
+        | AgentKind::Custom
+        | AgentKind::Generic => None,
+    }
+}
+
 /// The files [`install`] would write for `kind`, under the given directories, without touching the filesystem
 /// beyond the vendor modules' own safety checks.
 ///
 /// The real-agent drift tests call this through [`planned_paths_for_test`] to learn which paths to keep private
-/// before they let the real setup run, so a vendor's hook paths are stated only in its own module.
+/// before they let the real setup run, so they keep no list of the paths of their own. The default places are stated in
+/// [`AgentKind::persistent_hook_place`], and what a vendor module adds to them (the files in Antigravity's folder,
+/// Grok's `GROK_HOME`) only in that module.
 #[warn(clippy::wildcard_enum_match_arm)]
 async fn planned_files(
     kind: AgentKind,

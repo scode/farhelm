@@ -46,6 +46,9 @@ pub(crate) struct Options {
 struct Inputs {
     ownership: ownership::InspectionInputs,
     xdg_state_home: Option<OsString>,
+    /// Where this shell's Grok keeps its files. The supervisor that set up
+    /// the hooks can have had another value (accepted: R-S2GM6).
+    grok_home: Option<PathBuf>,
     interactive: bool,
     /// How long uninstall waits for the desktop app's supervisor to stop
     /// before refusing: [`ORDERLY_STOP_GRACE`] outside tests, which shorten
@@ -73,6 +76,9 @@ pub(crate) fn run(options: Options) -> Result<()> {
             },
         },
         xdg_state_home: std::env::var_os("XDG_STATE_HOME"),
+        grok_home: std::env::var_os("GROK_HOME")
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from),
         interactive: stdin.is_terminal(),
         supervisor_stop_grace: farhelm_supervisor::managed_supervisor::ORDERLY_STOP_GRACE,
     };
@@ -158,6 +164,10 @@ fn run_with_inputs(
     if kept_data.is_empty() {
         preview.push_str("no Farhelm data folder in the standard locations\n");
     }
+    // The same sentences before and after: deleting these is the one thing
+    // left for the user, and the preview may have scrolled away by then.
+    let kept_hooks = kept_hook_notes(home, inputs.grok_home.as_deref());
+    preview.push_str(&kept_hooks);
     preview.push_str("Other custom data locations, projects, agent tools and dependencies are untouched.\nAn install or upgrade running now makes uninstall refuse, and one started during it refuses instead.\n");
     output
         .write_all(preview.as_bytes())
@@ -231,6 +241,7 @@ fn run_with_inputs(
                 dirs.join(" and ")
             )?;
         }
+        report.push_str(&kept_hooks);
     }
     let written = output
         .write_all(report.as_bytes())
@@ -529,6 +540,16 @@ fn existing_data_dirs(dirs: &[PathBuf]) -> Vec<PathBuf> {
         .collect()
 }
 
+/// One line for each file or folder of hooks Farhelm set up for an agent and
+/// uninstall leaves, with how to delete it (R-S2GM6).
+fn kept_hook_notes(home: &Path, grok_home: Option<&Path>) -> String {
+    farhelm_supervisor::agent_kind::existing_persistent_hooks(home, grok_home)
+        .into_iter()
+        .filter_map(|(kind, path)| kind.kept_hooks_note(&path_text(&path)))
+        .map(|note| note + "\n")
+        .collect()
+}
+
 /// A supervisor the desktop app started that uninstall will stop.
 #[derive(Debug, Clone)]
 struct AppSupervisor {
@@ -800,6 +821,7 @@ mod tests {
         Inputs {
             ownership: fixture.inputs(),
             xdg_state_home: Some(state.as_os_str().to_os_string()),
+            grok_home: None,
             interactive: true,
             supervisor_stop_grace: std::time::Duration::from_secs(10),
         }
@@ -897,6 +919,7 @@ mod tests {
                 let (result, output) = uninstall_with(&Inputs {
                     ownership,
                     xdg_state_home: Some(state.path().as_os_str().to_os_string()),
+                    grok_home: None,
                     interactive: true,
                     supervisor_stop_grace: std::time::Duration::from_secs(10),
                 });
@@ -931,6 +954,87 @@ mod tests {
                     none,
                     "{case}"
                 );
+            }
+        }
+    }
+
+    /// The hooks Farhelm set up for Grok and Antigravity are named before and
+    /// after with how to delete them, and stay, on both platforms.
+    ///
+    /// Why: those agents keep running the hooks after the program they name is
+    /// gone, and nothing else in Farhelm is left to say where they are
+    /// (R-S2GM6). Spec: each place that exists gets one line in the preview
+    /// and one in the final message, with the name the app uses for the
+    /// agent, saying "file" for Grok and "folder" for Antigravity; Grok's file is also found under this shell's `GROK_HOME`,
+    /// named once when that is the default folder; a missing place is not
+    /// named.
+    #[test]
+    fn the_hooks_farhelm_set_up_for_agents_are_named_before_and_after() {
+        for platform in [PlatformArtifacts::Macos, PlatformArtifacts::Linux] {
+            for (standard, antigravity, moved) in [
+                (true, true, None),
+                (true, false, Some("custom grok")),
+                (false, true, Some("custom grok")),
+                (true, false, Some(".grok")),
+                (false, false, None),
+            ] {
+                let (app, flat) = (AppFixture::new(), Fixture::new());
+                flat.flat(None);
+                let ownership = match platform {
+                    PlatformArtifacts::Macos => app.inputs(),
+                    PlatformArtifacts::Linux => flat.inputs(platform),
+                };
+                let home = ownership.home.clone().expect("home");
+                let grok = home.join(".grok/hooks/farhelm.json");
+                let plugin = home.join(".gemini/config/plugins/farhelm");
+                let mut files = vec![];
+                let mut named = vec![];
+                if standard {
+                    files.push(grok.clone());
+                    named.push((grok.clone(), "Grok Build 2.x", "file"));
+                }
+                if let Some(folder) = moved {
+                    let path = home.join(folder).join("hooks/farhelm.json");
+                    if path != grok {
+                        files.push(path.clone());
+                        named.push((path, "Grok Build 2.x", "file"));
+                    }
+                }
+                if antigravity {
+                    files.push(plugin.join("hooks.json"));
+                    named.push((plugin, "Antigravity", "folder"));
+                }
+                for file in &files {
+                    std::fs::create_dir_all(file.parent().expect("parent")).expect("folder");
+                    std::fs::write(file, b"{}").expect("hook file");
+                }
+                let state = tempfile::tempdir().expect("state");
+                let (result, output) = uninstall_with(&Inputs {
+                    ownership,
+                    xdg_state_home: Some(state.path().as_os_str().to_os_string()),
+                    grok_home: moved.map(|folder| home.join(folder)),
+                    interactive: true,
+                    supervisor_stop_grace: std::time::Duration::from_secs(10),
+                });
+                let case = format!("{platform:?} {named:?}: {output}");
+                result.expect(&case);
+                let (before, after) = output
+                    .split_once("Farhelm uninstalled.")
+                    .unwrap_or_else(|| panic!("{case}"));
+                for text in [before, after] {
+                    for (path, agent, what) in &named {
+                        let note = format!(
+                            "The hooks Farhelm set up for {agent} stay in {}. Delete that {what} \
+                             to remove them.\n",
+                            path_text(path)
+                        );
+                        assert_eq!(text.matches(&note).count(), 1, "{case}");
+                    }
+                    assert_eq!(text.matches("hooks Farhelm").count(), named.len(), "{case}");
+                }
+                for file in &files {
+                    assert!(file.exists(), "{case}");
+                }
             }
         }
     }
@@ -1217,6 +1321,7 @@ mod tests {
             &Inputs {
                 ownership: fixture.inputs(PlatformArtifacts::Linux),
                 xdg_state_home: None,
+                grok_home: None,
                 interactive: true,
                 supervisor_stop_grace: std::time::Duration::from_secs(10),
             },

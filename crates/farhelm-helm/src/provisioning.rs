@@ -1043,9 +1043,15 @@ mod tests {
                 let link = symlinks.get(path);
                 let mut host = HostPath {
                     path: path.to_path_buf(),
-                    exists: present
-                        .as_ref()
-                        .is_none_or(|present| present.iter().any(|kept| kept == path)),
+                    exists: match &present {
+                        Some(present) => present.iter().any(|kept| kept == path),
+                        // An installation that is all there, on a host where
+                        // no agent was set up with Farhelm's hooks.
+                        None => !farhelm_proto::AgentKind::ALL
+                            .iter()
+                            .filter_map(|kind| kind.persistent_hook_place())
+                            .any(|place| path.ends_with(place.under_home)),
+                    },
                     symlink: link.is_some(),
                     canonical: match link {
                         Some(target) => target.clone(),
@@ -8870,7 +8876,9 @@ master.touch()
     /// state directory for the hosts. The confirmation names the unit, the
     /// unit file and the lib directory by their concrete paths, says it is an
     /// uninstall from that destination, says the lib directory goes with
-    /// everything in it, and ends by naming the kept state directory. It
+    /// everything in it, and ends by naming the kept state directory, then
+    /// the hooks Farhelm set up for Grok and Antigravity when the host has
+    /// them in their standard places, with how to delete them. It
     /// has no warning about unchecked sessions, since they were checked. The
     /// plan and progress entries also name the same ordered actions; planning
     /// only inspects and leaves the host untouched.
@@ -8925,7 +8933,7 @@ master.touch()
                     "  {}\n",
                     "  The Farhelm binary, and anything else in that directory, is removed.\n",
                     "- Remove the host from the list\n",
-                    "Kept: the host's Farhelm data in {}. Deleting that directory by hand removes the data too.\n",
+                    "Kept: the host's Farhelm data in {}. Deleting that folder by hand removes the data too.\n",
                 ),
                 unit.display(),
                 lib.display(),
@@ -8941,6 +8949,93 @@ master.touch()
         assert_eq!(preview.plan.state_dir, state);
         assert_eq!(harness.store.list_hosts().await.unwrap(), before);
         assert_eq!(*backend.operations.lock().unwrap(), ["inspect-uninstall"]);
+
+        let home = &preview.plan.host_home;
+        let grok = home.join(".grok/hooks/farhelm.json");
+        let antigravity = home.join(".gemini/config/plugins/farhelm");
+        *backend.present.lock().unwrap() = Some(vec![
+            unit.clone(),
+            lib.clone(),
+            lib.join("farhelm"),
+            state.clone(),
+            grok.clone(),
+            antigravity.clone(),
+        ]);
+        let with_hooks = service.plan_uninstall(host).await.unwrap();
+        assert_eq!(with_hooks.plan.actions, preview.plan.actions);
+        assert_eq!(
+            with_hooks.confirmation,
+            format!(
+                "{} The hooks Farhelm set up for Grok Build 2.x stay in {}. Delete that file to remove them. \
+                 The hooks Farhelm set up for Antigravity stay in {}. Delete that folder to remove them.\n",
+                preview.confirmation.trim_end(),
+                grok.display(),
+                antigravity.display(),
+            )
+        );
+        assert_ne!(
+            with_hooks.plan, preview.plan,
+            "a confirmation of the plan without the hooks no longer matches"
+        );
+    }
+
+    /// Why this matters: an uninstall that failed near its end is retried on a host where no supervisor answers, and
+    /// the agent hooks are asked about in the same inspection as the installation. If their answers were read as the
+    /// installation's, the retry would be refused for good.
+    ///
+    /// Spec: an unconnected host whose registered program is a bare name, so that no program path is asked about, with
+    /// the lib directory and Grok's hook file left and that file's path not resolvable, still plans the rest of the
+    /// removal, and the plan names the hook file.
+    #[farhelm_testtrace::test]
+    async fn a_retry_without_a_program_path_does_not_take_a_hook_file_for_the_program() {
+        let (builder, host) = FleetBuilder::new()
+            .await
+            .ssh_at(
+                "down.example",
+                Some("farhelm"),
+                None,
+                HostScript {
+                    reachable: false,
+                    ..HostScript::default()
+                },
+            )
+            .await;
+        let harness = builder.start().await;
+        harness
+            .await_state(host, |state| !state.is_connected())
+            .await;
+        let row = stored_row(&harness.store, host).await;
+        assert_eq!(
+            row.remote_farhelm.as_deref(),
+            Some("farhelm"),
+            "the premise: the program is registered by a bare name"
+        );
+        let root = tempfile::tempdir().unwrap();
+        let backend = FakeBackend::absent(root.path().to_path_buf());
+        let service = service(&harness, backend.clone(), root.path());
+        let lib = root.path().join("lib");
+        *backend.present.lock().unwrap() = Some(vec![lib.clone()]);
+        *backend.unit_state.lock().unwrap() = "inactive".to_string();
+        let without = service.plan_uninstall(host).await.unwrap();
+        assert!(
+            !without.confirmation.contains("hooks"),
+            "{}",
+            without.confirmation
+        );
+
+        let grok = without.plan.host_home.join(".grok/hooks/farhelm.json");
+        *backend.present.lock().unwrap() = Some(vec![lib, grok.clone()]);
+        backend.symlinks.lock().unwrap().insert(grok.clone(), None);
+        let retry = service.plan_uninstall(host).await.unwrap();
+        assert_eq!(step_labels(&retry.plan), step_labels(&without.plan));
+        assert!(
+            retry.confirmation.contains(&format!(
+                "The hooks Farhelm set up for Grok Build 2.x stay in {}. Delete that file",
+                grok.display()
+            )),
+            "{}",
+            retry.confirmation
+        );
     }
 
     /// Why this matters: the host may only leave the list once Farhelm is

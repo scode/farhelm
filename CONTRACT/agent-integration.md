@@ -59,7 +59,7 @@ conversations are captured and resumed is the sessions-restart part.
 - R-KPPX6: Grok and Antigravity (TUI) hook setup is a helm-wide per-agent opt-in, off by default; when on, the
   supervisor installs or updates hooks before each start.
 - R-VH2PB: Installed hooks persist and run outside Farhelm, only answering the agent; turning setup off leaves them and
-  names the path; both agents launch without them.
+  names the path, and uninstalling leaves them too (detail); both agents launch without them.
 - R-XCQ5R: Explicitly selecting Grok or Antigravity (TUI) offers Set up and launch, Launch without, Don't ask again,
   once settings confirm setup off and the offer on.
 - R-MDAXG: Set up and launch saves the setting before launching; Launch without writes no setting and keeps the offer
@@ -278,7 +278,9 @@ review
 ### R-VH2PB: Installed hooks outlive the setting
 
 The hook change persists on the machine, and the hooks run in sessions outside Farhelm too, where they only answer the
-agent. Turning setup off leaves the files in place, and the setting names the path to remove.
+agent. Turning setup off leaves the files in place, and the setting names the path to remove. Uninstalling Farhelm
+leaves them too (R-S2GM6, R-D9RM5). The program they name is then gone, so they answer nothing until the user deletes
+them or a Farhelm installed later provides that program or sets them up again (R-KPPX6).
 
 enforced_by: review
 
