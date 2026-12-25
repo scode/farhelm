@@ -1643,14 +1643,6 @@ consequences.
   (`updater.rs:3991`) say an automatic run clears the user's previous answer when it starts, but something else in each
   scenario clears it, so removing the code would pass (`R-KQ5YV`).
 
-- [`goose-permission-drift-unverified.md`](goose-permission-drift-unverified.md) — Maintainer tooling: `check_mode`
-  (`drift/permission_modes.rs:125`) compares only Farhelm's own launch words, so Goose's approve, smart approve and chat
-  modes read as confirmed even if Goose ignored `GOOSE_MODE`.
-
-- [`new-permission-mode-guard-test-gap.md`](new-permission-mode-guard-test-gap.md) — Test gap:
-  `permission_modes_cover_agents_with_permission_choices` (`drift/permission_modes.rs:400`) never walks the offered
-  permissions, so an agent can gain a mode without a drift case.
-
 - [`mouse-mode-forwarding-untested.md`](mouse-mode-forwarding-untested.md) — Test gap: the mapping in `terminal_state`
   (`grid_output.rs:541`) could swap mouse modes or always send Off unnoticed; the `mouse-modes` fixture written for it
   is unused.
