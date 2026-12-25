@@ -1315,10 +1315,6 @@ consequences.
   `a_recovery_preference_is_refused_once_the_user_moved_on` draws a frame that ends the preference first, so it passes
   without the `has_moved_on` check (`focus_tests.rs:3327`; `R-RW94D`).
 
-- [`automatic-pick-opens-session-being-deleted.md`](automatic-pick-opens-session-being-deleted.md) —
-  `selection::automatic` (`session_list/selection.rs:211`) stops excluding a session once its Delete passed the 20 s
-  reply bound, so the list can open a session that is still being deleted, against `R-Y9ZAR`.
-
 - [`hidden-row-yolo-question-disables-header.md`](hidden-row-yolo-question-disables-header.md) — While a session has an
   open question about replacing it, its greyed buttons say to wait for an action, though only an answer frees them, and
   the question can be scrolled out of view (what is left of a finding fixed otherwise).

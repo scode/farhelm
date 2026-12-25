@@ -687,26 +687,6 @@
   About 12 lines, tests included.
 - Execution: planned in `plans/queue/tests-gui-sessions.md`
 
-## automatic-pick-opens-session-being-deleted.md
-
-- Outcome: `fix spec+code`
-- Assessment: You delete the open session together with another whose deletion takes longer than 20 seconds. Once the
-  first is gone, Farhelm can switch you to the slow one, which then disappears under you, and the window moves again.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. selection.rs, automatic (about 211)
-  chooses from visit history, then the newest, and leaves out only the session that just went. The hold for deletions
-  (hold_for_deletes) depends on a Delete being in this window's store (session_list.rs, settle: any_in_flight), and the
-  helm answers after 20 seconds while the work goes on (farhelm-helm/src/sessions.rs:3961, 4266), which frees it. A
-  session whose sandbox is being deleted or waits for Retry is also a candidate with no batch at all. The two rules
-  conflict in letter. Not verified: That the timed-out Delete is settled in the app as a refusal was taken from the
-  finding. Not run. Bucket: `other`. 'other' is right: a confusing jump with nothing lost.
-- Decision: One question settled 22 findings: "Should what's on screen catch up once the situation it describes is
-  over?" The maintainer chose "Fix them all" on 2026-12-24: A message is tied to what it is about and goes away with it.
-  For this finding that means `fix spec+code`. Rules to change: R-6B2BH.
-- Completion criteria: Leave out sessions whose sandbox or container is being deleted, which the app already knows.
-  Optionally also remember sessions whose Delete timed out until their row goes. About 80 lines, tests included. The
-  rule states the behavior.
-- Execution: planned in `plans/queue/replies-match-session-changes.md`
-
 ## new-group-dead-end-when-session-gone.md
 
 - Outcome: `fix code`

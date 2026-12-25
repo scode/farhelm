@@ -65,7 +65,7 @@ use gpui::{App, BorrowAppContext as _, Context, Global, SharedString, Window};
 use serde_json::Value;
 
 use super::environment_delete::{self, AskAgain};
-use super::{SessionList, delete_notice, menu, outcome};
+use super::{SessionList, delete_notice, environment, menu, outcome};
 use crate::components::{HoverHelp, Tier};
 use crate::focus::Mark;
 use crate::host_text::{HostSentence, HostText};
@@ -453,7 +453,8 @@ fn send_delete(key: &str, guard: DeleteGuard, cx: &mut App) {
 
 /// [`send_delete`] for a caller that has to know what happened: the bulk Delete (`super::bulk`), which shows a refused
 /// start on the row and moves its host's queue on when each Delete settles. Says why nothing was sent, and otherwise
-/// runs `then` once the Delete has settled, after a success was recorded as this window's own ([`deleted_here`]), its
+/// runs `then` once the Delete has settled, after its answer was noted for automatic selection ([`timed_out`]) and a
+/// success was recorded as this window's own ([`deleted_here`]), its
 /// trash cue played and its notice, if the reply carried one, put in the list's Delete notice band
 /// ([`delete_notice`]); a reset drops `then` with the Delete's own waiting.
 ///
@@ -472,6 +473,7 @@ pub(super) fn start(
         command(key, guard),
         cx,
         move |settled, cx| {
+            record_answer(&deleted, &settled.outcome, cx);
             if let Outcome::Done(reply) = &settled.outcome {
                 record_deleted_here(&deleted, cx);
                 let outcome = decode(reply.as_ref());
@@ -522,6 +524,39 @@ impl Global for DeletedHere {}
 /// fails if that order changes, or if this record stops counting.
 pub(crate) fn deleted_here(key: &str, cx: &mut App) -> bool {
     cx.update_default_global::<DeletedHere, _>(|here, cx| here.0.current(cx).contains(key))
+}
+
+/// Take note of the helm's answer to this window's Delete of `key`, for [`timed_out`]: from the ordinary Delete's
+/// completion and from an environment Delete's (`environment_delete`). A host timeout adds the session, since that
+/// Delete may still finish. Any other answer is a later word on it and takes the session out again.
+pub(super) fn record_answer(key: &str, outcome: &Outcome, cx: &mut App) {
+    let carries_on =
+        matches!(outcome, Outcome::Refused(refusal) if refusal.status == environment::CARRIES_ON);
+    cx.update_default_global::<TimedOut, _>(|timed_out, cx| {
+        let keys = timed_out.0.current(cx);
+        if carries_on {
+            keys.insert(key.to_owned());
+        } else {
+            keys.remove(key);
+        }
+    });
+}
+
+/// The sessions whose latest Delete from this window the helm answered with its host timeout, under the current UI
+/// session. Kept app-wide and per UI session as [`DeletedHere`] is.
+#[derive(Default)]
+struct TimedOut(PerSession<HashSet<String>>);
+
+impl Global for TimedOut {}
+
+/// The sessions whose Delete from this window may still finish although the helm has stopped waiting for it, which
+/// automatic selection skips (R-6B2BH): such a session is listed as usual, and opening it would put the user in one
+/// that is about to go.
+///
+/// If the Delete fails after all, its session stays in here until another Delete of it gets an answer or the UI session
+/// is reset. That is harmless, since the user can still open it.
+pub(super) fn timed_out(cx: &mut App) -> HashSet<String> {
+    cx.update_default_global::<TimedOut, _>(|timed_out, cx| timed_out.0.current(cx).clone())
 }
 
 // ---- What the row shows ----------------------------------------------------------------------------------------------

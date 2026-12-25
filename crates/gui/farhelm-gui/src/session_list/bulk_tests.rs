@@ -643,11 +643,11 @@ fn a_bulk_delete_names_every_folder_it_left_behind(cx: &mut TestAppContext) {
 // ---- Automatic selection ---------------------------------------------------------------------------------------------
 
 /// Why this matters: R-Y9ZAR: automatic selection after Delete waits until every admitted Delete has settled, queued
-/// rows and other hosts included, and never opens a session that is still being deleted; queued Deletes are not in the
-/// operation store until they are sent, so the store alone would let the selection open one; the old spec's "cross-host
-/// selection exclusion". Specified: with a open and a and b ended on one host, c ended on another and d alive and
-/// unmarked, Delete sends a's and c's; a's Delete done and a gone from a complete listing opens nothing while b is
-/// queued; c's done and gone opens nothing while b's is in flight; b's done and gone opens d.
+/// rows and other hosts included; queued Deletes are not in the operation store until they are sent, so the store alone
+/// would let the selection open one; the old spec's "cross-host selection exclusion". Specified: with a open and a and
+/// b ended on one host, c ended on another and d alive and unmarked, Delete sends a's and c's; a's Delete done and a
+/// gone from a complete listing opens nothing while b is queued; c's done and gone opens nothing while b's is in
+/// flight; b's done and gone opens d.
 #[gpui::test]
 fn automatic_selection_waits_for_every_admitted_delete(cx: &mut TestAppContext) {
     let (mut fake, _list, cx) = open_list(
@@ -702,6 +702,182 @@ fn automatic_selection_waits_for_every_admitted_delete(cx: &mut TestAppContext) 
     fake.push(change(listing_meta(&["d"], 1, false), &[], &["b"]));
     test_support::settle(cx);
     assert_eq!(selected(cx).as_deref(), Some("d"));
+}
+
+/// The words of a Delete the helm stopped waiting for.
+const STILL_DELETING: &str = "buildbox did not answer in time; the delete carries on";
+
+/// a open and b visited before it, both ended, and marked and deleted together from the marked menu, beside a running c
+/// made first: a's Delete done and b's answered 504, with the helm's list still holding a. Without the 504, b would be
+/// what opens next.
+fn b_times_out(
+    cx: &mut TestAppContext,
+) -> (
+    FakeHelm,
+    gpui::Entity<super::SessionList>,
+    &mut VisualTestContext,
+) {
+    let mut state = rows(vec![
+        ended("a").unmanaged().created(300),
+        ended("b").unmanaged().created(200),
+        session("c"),
+    ]);
+    state[1].entries[0].value["visit_history"] = json!(["a", "b"]);
+    let (mut fake, list, cx) = open_list(cx, state);
+    requests(&mut fake);
+    assert_eq!(selected(cx).as_deref(), Some("a"), "the premise: a is open");
+    mark(cx, &["session-row-a", "session-row-b"]);
+    test_support::click(cx, DELETE_ID);
+    test_support::settle(cx);
+    let first = fake.commands();
+    assert_eq!(
+        owned(&first),
+        [delete("/api/sessions/a?only_if_nothing_alive=true")]
+    );
+    away(cx);
+    done(&mut fake, &first[0]);
+    test_support::settle(cx);
+    let (second, queries) = lifecycle(fake.commands());
+    assert_eq!(
+        owned(&second),
+        [delete("/api/sessions/b?only_if_nothing_alive=true")]
+    );
+    assert!(queries.is_empty(), "a is still listed and open");
+    fake.reply(second[0].id, 504, Some(json!(STILL_DELETING)));
+    test_support::settle(cx);
+    (fake, list, cx)
+}
+
+/// Delete `key`'s row, an ended one without tabs, from its menu, and return the request's id.
+fn delete_from_menu(
+    fake: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    button: &'static str,
+    key: &str,
+) -> u64 {
+    requests(fake);
+    super::tests::choose_delete(cx, button);
+    if drawn(cx, "prompt-confirm") {
+        test_support::click(cx, "prompt-confirm");
+    }
+    let (sent, others) = lifecycle(fake.commands());
+    assert!(others.is_empty(), "only the Delete: {:?}", paths(&others));
+    assert_eq!(
+        owned(&sent),
+        [delete(&format!(
+            "/api/sessions/{key}?only_if_nothing_alive=true"
+        ))]
+    );
+    sent[0].id
+}
+
+/// Why this matters: the helm stops waiting for a slow host, but the Delete goes on there, so b is still listed and may
+/// vanish at any moment. b is also the last session the user visited, which made it the first choice after a: the user
+/// was put into a session they had just deleted (R-6B2BH, R-Y9ZAR). Specified: a and b are deleted together, a's
+/// Delete is done and b's times out; a listing without a opens c.
+#[gpui::test]
+fn a_timed_out_delete_keeps_its_session_from_opening_by_itself(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) = b_times_out(cx);
+    fake.push(change(listing_meta(&["b", "c"], 2, false), &[], &["a"]));
+    test_support::settle(cx);
+    assert_eq!(selected(cx).as_deref(), Some("c"));
+}
+
+/// Why this matters: skipping b for good after one slow Delete would leave a window with nothing open beside a session
+/// the user kept. The latest answer decides, and a late failure of the first Delete is no answer to one: it comes as a
+/// notice (R-6B2BH). Specified: with b's Delete timed out and b alone listed, nothing is open, also after b's row is
+/// pushed again with newer activity, since a change of the row is no answer. A second Delete of b that is refused opens
+/// b.
+#[gpui::test]
+fn a_refused_delete_after_a_timed_out_one_makes_the_session_count_again(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) = b_times_out(cx);
+    fake.push(change(listing_meta(&["b"], 1, false), &[], &["a", "c"]));
+    test_support::settle(cx);
+    assert_eq!(selected(cx), None, "b's Delete may still finish");
+    push(
+        &mut fake,
+        &["b"],
+        &[(ended("b").unmanaged().activity(150), 0)],
+        cx,
+    );
+    assert_eq!(selected(cx), None, "a change of b's row is no answer");
+
+    let again = delete_from_menu(&mut fake, cx, "session-menu-b", "b");
+    assert_eq!(selected(cx), None);
+    fake.reply(again, 409, Some(json!("the host refused")));
+    test_support::settle(cx);
+    assert_eq!(selected(cx).as_deref(), Some("b"));
+}
+
+/// Why this matters: a window that opens nothing must not look broken: every listed session is still the user's to
+/// open, also one that may be going (R-6B2BH). Specified: with b's Delete timed out and b alone listed, nothing is
+/// open; a click on b's row opens it.
+#[gpui::test]
+fn a_click_opens_a_session_whose_delete_timed_out(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) = b_times_out(cx);
+    fake.push(change(listing_meta(&["b"], 1, false), &[], &["a", "c"]));
+    test_support::settle(cx);
+    assert_eq!(selected(cx), None, "the premise: nothing is open");
+    test_support::click(cx, "session-row-b");
+    test_support::settle(cx);
+    assert_eq!(selected(cx).as_deref(), Some("b"));
+}
+
+/// Why this matters: a reset makes the window like a freshly loaded one, and what this window saw a helm answer before
+/// it says nothing certain any more (R-J76YW). Specified: b's Delete timed out; after a broken channel, a new snapshot
+/// listing b and c opens b, the latest visit.
+#[gpui::test]
+fn a_reset_forgets_a_timed_out_delete(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) = b_times_out(cx);
+    fake.break_channel();
+    cx.run_until_parked();
+    fake.connect(rows(vec![ended("b").unmanaged(), session("c")]));
+    test_support::settle(cx);
+    assert_eq!(selected(cx).as_deref(), Some("b"));
+}
+
+/// Why this matters: R-PZA4M leaves the selection as it was when the user moves on from a launch. With only sessions
+/// being deleted listed, nothing is open, as over an empty list, so the launch's own row must not open by itself
+/// either. Specified: with b's Delete timed out and b alone listed, a launch goes out; the pushed row n opens nothing,
+/// and neither does the launch's end. A click on n's row opens it.
+#[gpui::test]
+fn a_launch_beside_a_session_being_deleted_opens_nothing_by_itself(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) = b_times_out(cx);
+    fake.push(change(listing_meta(&["b"], 1, false), &[], &["a", "c"]));
+    test_support::settle(cx);
+    assert_eq!(selected(cx), None, "the premise: nothing is open");
+    requests(&mut fake);
+    cx.update(|_, cx| {
+        session::current_operations(cx)
+            .unwrap()
+            .update(cx, |operations, cx| {
+                operations.start(
+                    &OpKey::new_launch(),
+                    crate::operations::Command::new(
+                        Work::Launch,
+                        Method::Post,
+                        farhelm_helm_client::ApiPath::api(&["sessions"]).unwrap(),
+                        Some(json!({})),
+                        "POST /api/sessions",
+                    ),
+                    cx,
+                    |_, _| {},
+                )
+            })
+            .unwrap();
+    });
+    test_support::settle(cx);
+    let [create] = &fake.commands()[..] else {
+        panic!("one create is out");
+    };
+    push(&mut fake, &["n", "b"], &[(session("n"), 0)], cx);
+    assert_eq!(selected(cx), None, "the pushed row opened nothing");
+    fake.reply(create.id, 200, Some(json!({})));
+    test_support::settle(cx);
+    assert_eq!(selected(cx), None, "and neither did the reply");
+    test_support::click(cx, "session-row-n");
+    test_support::settle(cx);
+    assert_eq!(selected(cx).as_deref(), Some("n"));
 }
 
 /// Why this matters: R-Y9ZAR: pending Stop batches do not delay automatic selection; only Deletes hold it back, and a

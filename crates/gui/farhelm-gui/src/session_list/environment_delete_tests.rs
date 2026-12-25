@@ -10,7 +10,9 @@
 //! window (the lane, the commands, the band's state, the `Work` variant's two answers) are tested on their own.
 
 use farhelm_helm_client::fake::FakeHelm;
-use farhelm_proto::ui_channel::{Availability, Collection, CollectionChanges, HostView};
+use farhelm_proto::ui_channel::{
+    Availability, Collection, CollectionChanges, HostStateView, HostView,
+};
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::json;
 
@@ -24,7 +26,8 @@ use super::environment_tests::{
 use super::host_rail::tests::hover_help;
 use super::menu_tests::{any_layer, drawn, ended, label_of};
 use super::tests::{
-    choose_delete, collections, painted_frame as texts, session, texts_within, within,
+    change, choose_delete, collections, listing_meta, painted_frame as texts, selected, session,
+    texts_within, within,
 };
 use crate::actions::{DELETE_SESSION_CHORD, DELETE_SESSION_SHORTCUT_NAME};
 use crate::host_text::tests::painted_words;
@@ -840,6 +843,77 @@ fn a_504_at_the_bound_is_not_a_failure_but_a_refusal_shows(cx: &mut TestAppConte
         label_of(cx, "session-outcome-a").as_deref(),
         Some("busy, nothing was deleted")
     );
+}
+
+/// A sandbox or container takes its sessions with it, and its deletion can take a while or wait for Retry, during which
+/// they are still listed. Opening one by itself would put the user in a session that is about to go, whoever deleted it
+/// (R-6B2BH). The open one stays, because closing it is not automatic selection's to do. Specified, for a deletion
+/// under way and for a failed one: with a open in the sandbox beside b, also in it, and c on this machine, the oldest,
+/// the sandbox's deletion leaves a open; once a is gone, c opens, and once c is gone too, nothing.
+/// The same holds for a sandbox that stands on its own in Hosts, which no session owns.
+#[gpui::test]
+fn automatic_selection_skips_the_sessions_of_an_environment_being_deleted(cx: &mut TestAppContext) {
+    let standalone = |state| crate::hosts::tests::host(2, "tensorlake", state);
+    let own = |state| environment_host(Provider::Sandbox, state);
+    /// Makes the sandbox in the given state.
+    type Sandbox<'a> = &'a dyn Fn(HostStateView) -> HostView;
+    let cases: [(Sandbox, Option<&str>); 3] = [
+        (&own, None),
+        (&own, Some("the provider refused")),
+        (&standalone, None),
+    ];
+    for (sandbox, failure) in cases {
+        let host = sandbox(connected());
+        let c = session("c").host(1).host_name("this machine").created(50);
+        let (mut fake, cx) = open(
+            cx,
+            &[(session("a"), 0), (session("b"), 0), (c, 0)],
+            false,
+            &host,
+        );
+        assert_eq!(selected(cx).as_deref(), Some("a"), "the premise: a is open");
+        push_host(&mut fake, &sandbox(deleting(failure)), cx);
+        assert_eq!(selected(cx).as_deref(), Some("a"), "the open one stays");
+        fake.push(change(listing_meta(&["b", "c"], 2, false), &[], &["a"]));
+        test_support::settle(cx);
+        assert_eq!(selected(cx).as_deref(), Some("c"));
+        fake.push(change(listing_meta(&["b"], 1, false), &[], &["c"]));
+        test_support::settle(cx);
+        assert_eq!(selected(cx), None, "b is all that is listed");
+    }
+}
+
+/// An environment session's own Delete can time out while its sandbox stays connected, so the sandbox's state says
+/// nothing (R-6B2BH). Specified: b's Delete is answered 504 while a is open; once a is gone, c opens, not the newer b.
+/// b's next Delete is refused; once c is gone, b opens.
+#[gpui::test]
+fn a_timed_out_environment_delete_keeps_its_session_from_opening_by_itself(
+    cx: &mut TestAppContext,
+) {
+    let host = environment_host(Provider::Sandbox, connected());
+    let c = session("c").host(1).host_name("this machine").created(50);
+    let (mut fake, cx) = open(
+        cx,
+        &[(session("a"), 0), (session("b"), 0), (c, 0)],
+        false,
+        &host,
+    );
+    let answer = |fake: &mut FakeHelm, cx: &mut VisualTestContext, status: u16| {
+        deletes(fake);
+        choose_delete(cx, "session-menu-b");
+        test_support::click(cx, "prompt-confirm");
+        let id = one_delete(fake, "/api/sessions/b?delete_environment_session=true");
+        fake.reply(id, status, Some(json!("the sandbox did not answer")));
+        test_support::settle(cx);
+    };
+    answer(&mut fake, cx, 504);
+    fake.push(change(listing_meta(&["b", "c"], 2, false), &[], &["a"]));
+    test_support::settle(cx);
+    assert_eq!(selected(cx).as_deref(), Some("c"));
+    answer(&mut fake, cx, 409);
+    fake.push(change(listing_meta(&["b"], 1, false), &[], &["c"]));
+    test_support::settle(cx);
+    assert_eq!(selected(cx).as_deref(), Some("b"));
 }
 
 /// The old app treated a 404 as deleted: an earlier Delete, maybe another window's, sealed and destroyed the
