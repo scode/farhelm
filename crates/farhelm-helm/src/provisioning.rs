@@ -10310,6 +10310,110 @@ if gate.exists():
         wait_forgotten(&harness, host).await;
     }
 
+    /// Automatic updates leave a host alone after a failed Uninstall until the
+    /// user starts something else there.
+    ///
+    /// Why it matters: a failed Uninstall has often removed part of the
+    /// installation already. The host still answers with its old build, so the
+    /// next scan updated it, which put everything back that the user had asked
+    /// to remove. Specified: after the failure a scan plans nothing, also on a
+    /// new connection, and keeps the failed run on show; an automatic update
+    /// planned before the failure is declined; and the user's own Update,
+    /// even one that fails, makes the host eligible again.
+    #[farhelm_testtrace::test]
+    async fn automatic_updates_leave_a_host_alone_after_a_failed_uninstall() {
+        let (harness, host, _root, backend, service) = uninstall_fixture(Vec::new(), false).await;
+        harness.state._automatic_updates.stop();
+        *service.helm_build_override.lock().unwrap() = Some("2.0.0".into());
+        let connect = async || {
+            let previous = harness.manager.status(host).unwrap().incarnation;
+            harness
+                .fleet
+                .edit(host, |script| script.build = "1.0.0".into());
+            harness.fleet.kill_connection(host);
+            harness.await_refreshed_after(host, previous).await;
+            harness.manager.status(host).unwrap()
+        };
+        let connected = connect().await;
+        let planned = service.plan_update(host).await.unwrap();
+
+        *backend.fail.lock().unwrap() = Some("stop-supervisor".to_string());
+        let uninstall = service.plan_uninstall(host).await.unwrap();
+        service
+            .start_uninstall(
+                host,
+                ProvisionRequest {
+                    probe_id: uninstall.probe_id,
+                },
+            )
+            .await
+            .unwrap();
+        let failed = wait_finished(&service, host).await;
+        assert_eq!(failed.status, RunStatus::Failed, "{failed:?}");
+        assert!(
+            service.automatic_connection_matches(
+                host,
+                &connected.entry_uuid,
+                connected.incarnation
+            ),
+            "premise: the old build is still connected, so only the failure can decline the update"
+        );
+        assert!(
+            service
+                .start_automatic_update(
+                    host,
+                    connected.entry_uuid,
+                    connected.incarnation,
+                    ProvisionRequest {
+                        probe_id: planned.probe_id,
+                    },
+                    AutomaticAdmission::Scan,
+                )
+                .await
+                .unwrap()
+                .is_none(),
+            "an update planned before the failure is declined"
+        );
+
+        let probes = || backend.probes.load(std::sync::atomic::Ordering::SeqCst);
+        let scan = async || {
+            let before = probes();
+            service
+                .scan_automatic_updates(&mut HashMap::new())
+                .await
+                .unwrap();
+            probes() - before
+        };
+        assert_eq!(scan().await, 0);
+        connect().await;
+        assert_eq!(scan().await, 0, "a new connection doesn't end the skip");
+        assert_eq!(service.view(host).await.unwrap().run_id, failed.run_id);
+
+        *backend.fail.lock().unwrap() = Some("create-directories".to_string());
+        let previous = harness.manager.status(host).unwrap().incarnation;
+        let planned = service.plan_update(host).await.unwrap();
+        service
+            .start_update(
+                host,
+                ProvisionRequest {
+                    probe_id: planned.probe_id,
+                },
+            )
+            .await
+            .unwrap();
+        let updated = wait_finished(&service, host).await;
+        assert_eq!(updated.status, RunStatus::Failed, "{updated:?}");
+        // The run recorded where it found the host's Farhelm, which reconnects
+        // the host, and a scan only looks at connected hosts.
+        harness.await_refreshed_after(host, previous).await;
+        assert!(scan().await > 0, "the user's own Update ended the skip");
+        assert_ne!(
+            wait_finished(&service, host).await.run_id,
+            updated.run_id,
+            "the scan started an update of its own"
+        );
+    }
+
     /// Why this matters: the client speaks to uninstall over HTTP, and its
     /// two halves (show the plan, then confirm it) must keep the update
     /// route's shape and status codes so the client can treat them alike.

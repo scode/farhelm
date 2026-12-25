@@ -730,10 +730,6 @@ consequences.
   reports the owner, so Update (automatic by default) replaces the supervisor of a host another Farhelm owns
   (`provisioning/service.rs:3745`) and locks that Farhelm out (`R-QPEP8`).
 
-- [`automatic-update-reverses-failed-uninstall.md`](automatic-update-reverses-failed-uninstall.md) — The
-  automatic-update scan (`provisioning/automatic.rs:237`) ignores a failed Uninstall, so it can reinstall Farhelm on an
-  out-of-date host the user asked to remove it from and replace the record of what was left (`R-C8FF5`).
-
 - [`update-installs-on-unverified-silent-host.md`](update-installs-on-unverified-silent-host.md) — Update never compares
   the recorded identity when no supervisor answers (`provisioning/service.rs:2091`, `3522`), so it can install Farhelm
   on another machine now behind the destination before failing with the identity message.

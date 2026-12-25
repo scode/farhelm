@@ -142,6 +142,21 @@ impl ProvisioningMemory {
             .is_some_and(|deadline| tokio::time::Instant::now() < *deadline)
     }
 
+    /// Whether automatic updates stay away from `host` because of what the
+    /// user did there: a sign-in just answered for their own action, or an
+    /// Uninstall that failed (R-39HEM). An update after that Uninstall would
+    /// put back what it had already removed.
+    ///
+    /// The failed run itself is the memory: any setup, Update or Uninstall the
+    /// user starts there replaces it, and a helm restart forgets it.
+    pub(super) fn yields_to_user(&self, host: HostId) -> bool {
+        self.manual_ssh_handoff_active(host)
+            || self.runs.get(&host).is_some_and(|run| {
+                run.operation == Some(ProvisioningOperation::Uninstall)
+                    && run.status == RunStatus::Failed
+            })
+    }
+
     /// New approvals of every kind share the existing pending-plan bound.
     /// Removing the oldest id must also drop its payload.
     fn remember_approval(&mut self, probe_id: &str) {
@@ -2257,8 +2272,8 @@ impl ProvisioningService {
 
     /// Admit an automatic plan in the same order as durable policy commits.
     /// A manual-only payload source declines before admission, leaving the
-    /// plan available for explicit confirmation. Otherwise, None means the policy, connection or
-    /// manual sign-in priority, or (for a [`AutomaticAdmission::Scan`] only) another host's
+    /// plan available for explicit confirmation. Otherwise, None means the policy, the connection,
+    /// manual sign-in priority, a failed Uninstall (R-39HEM), or (for a [`AutomaticAdmission::Scan`] only) another host's
     /// automatic update holding the automatic run slot (R-5PK8W), consumed the plan without a run
     /// or failed attempt. An [`AutomaticAdmission::AnsweredSignIn`] that finds the slot taken
     /// starts beside its holder instead, still without an interactive slot.
@@ -2300,7 +2315,7 @@ impl ProvisioningService {
         let (run_id, slot) = {
             let mut memory = self.memory.lock().await;
             // Keep the final connection check adjacent to the busy claim.
-            if memory.manual_ssh_handoff_active(host)
+            if memory.yields_to_user(host)
                 || !self.automatic_connection_matches(host, &entry_uuid, incarnation)
             {
                 return Ok(None);

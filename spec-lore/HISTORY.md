@@ -27,6 +27,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   the user switches to a managed checkout and back, and approved the wording. Until then the launcher dropped the tie
   there on purpose. Source: triage outcome `checkout-detour-drops-folder-machine-check.md`, plan
   `folders-stay-with-their-machine`.
+- 2026-12-24 (R-39HEM): the maintainer decided that automatic updates leave a host alone after a failed Uninstall until
+  the user starts something there. Keeping that only in memory, so that a restart forgets it, was the plan's choice
+  between the two the outcome allows. Source: triage outcome `automatic-update-reverses-failed-uninstall.md`, plan
+  `host-updates-land-safely`.
 - 2026-12-24 (R-V0PFN, R-QPEP8): the maintainer decided that Update works from the host's real state, so a host where
   nothing answers is asked for its installed version, and a newer one is refused. Remembering the last version seen was
   the alternative the outcome allowed; the plan chose asking, because a stored version would miss an update made from

@@ -2344,31 +2344,6 @@
   later releases, is part of the estimate. About 140 lines, tests included.
 - Execution: planned in `plans/queue/hosts-reconnect-with-reasons.md`
 
-## automatic-update-reverses-failed-uninstall.md
-
-- Outcome: `fix spec+code`
-- Assessment: You uninstall Farhelm from a remote machine that runs an older version, and the connection drops partway.
-  The host stays listed so you can retry. Meanwhile Farhelm's automatic update may install the program there again and
-  start it, and the list of what the uninstall left undone disappears. Confirmed. Checked on main (`230cbcdb1`) by
-  reading the code, not reproduced. scan and eligible_memory check kind, busy, a pending sign-in, earlier automatic
-  attempts and the connection, never the host's last run (crates/farhelm-helm/src/provisioning/automatic.rs:219-262,
-  288-310). start_automatic_update repeats only those (provisioning/service.rs:2235-2275). end_run clears busy and wakes
-  the scan (service.rs:3223-3238). Narrower than it sounds: a connected older host has normally had its automatic
-  attempt already, so this needs a new connection after the failure, a host still waiting its turn, or a shared sign-in
-  question. It also needs a failure before the supervisor stopped. The dropped connection that fails the uninstall also
-  gives the host a new connection. Not verified: Not run. Bucket: `high`. `high` is acceptable since it reverses a
-  confirmed action without asking; `other` is defensible because nothing is lost and Uninstall can be repeated.
-- Decision: One question settled 26 findings: "Should adding, updating, removing and resuming a host work from the
-  host's real state, and never leave you stuck?" The maintainer chose "Fix all, and let a container host's address
-  change" on 2026-12-24: Includes a clearly worded “Forget this host” for a machine that is gone, which also drops
-  Farhelm's record of the containers and images there. If the machine only got a new address, you can enter it, and
-  Farhelm accepts it once it has confirmed the same machine and account. Nobody has worked out the size of that last
-  part. For this finding that means `fix spec+code`. Rules to change: R-39HEM.
-- Completion criteria: Skip a host whose latest run is a failed Uninstall, in the scan and again at admission, until the
-  user starts something else there. After an app restart this memory is gone; accept that or store a mark on the host.
-  About 80 lines, tests included. The rule states the behavior.
-- Execution: planned in `plans/queue/host-updates-land-safely.md`
-
 ## update-installs-on-unverified-silent-host.md
 
 - Outcome: `fix spec`

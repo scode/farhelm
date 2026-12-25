@@ -21,8 +21,8 @@ Coverage check when recorded: not covered.
 - The plan `host-setup-questions-hold` says outright that an uninstall that starts and then fails is not covered.
 - The plan `host-uninstall-is-complete` doesn't change where a failure is shown. The plan `host-settings-keep-edits`
   covers only an uninstall stopped by a launch before it starts (`confirmed-uninstall-dropped-by-quick-launch.md`).
-- `automatic-update-reverses-failed-uninstall.md` is another consequence of the same state. There an automatic update
-  can replace the failed run, which would also remove the only record of the failure.
+- Automatic updates leave such a host alone until Farhelm restarts (R-39HEM), so they no longer replace the only record
+  of the failure.
 - No TODO.md or BUGS.md entry covers it. For R-6V03Q, see "Possible cover".
 
 Location: `crates/gui/farhelm-gui/src/hosts/status.rs:258` (no warning for an uninstall run) and
