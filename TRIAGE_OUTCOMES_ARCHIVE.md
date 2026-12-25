@@ -70842,3 +70842,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   hasn't been read yet so that Uninstall waits or refuses. About 90 lines, tests included.
 - Execution: Fixed as decided. Change `mwolxqyo`, bookmark `plan/status-follows-the-agent/06-uninstall-unread-agent`,
   [#6378](https://github.com/scode/farhelm/pull/6378/changes).
+
+## late-mute-expiry-marks-later-output-seen.md
+
+- Outcome: `fix spec+code`
+- Assessment: A user mutes a session for an hour and the laptop sleeps past that hour. When it wakes, Farhelm ends the
+  mute and also marks as read what the session produced after the hour was up, so no unread dot appears for it.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/farhelm-helm/src/session_mute.rs:75-94 dates only the mark time by the deadline. store/session_mutes.rs
+  (current_observation, unmute_session) writes the newest activity time without limiting it to the deadline, and the app
+  shows unread only when activity is newer than both. The existing test (session_mute.rs ~207-242) uses only activity
+  from before the deadline. R-5PHKR's detail promises unread only for later output that reaches the helm after the
+  expiry, while R-QCJP5 speaks of the current activity, so the rules leave this case unclear. Not verified: How often
+  newer activity reaches the helm before the late expiry runs, for example over a connection that survives sleep. Not
+  executed. Bucket: `other`. 'other' fits: a missed unread dot, no lost output.
+- Decision: One question settled 24 findings: "Should these separate, ordinary bugs be fixed?" The maintainer chose "Fix
+  them all" on 2026-12-24: Right-to-left wrapping is the largest, at about 250 lines. For this finding that means
+  `fix spec+code`. Rules to change: R-5PHKR.
+- Completion criteria: For a mute that ends by its timer, limit the recorded activity time to the deadline, and say so
+  in the rule. About 25 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `ktkystzz`, bookmark `plan/status-follows-the-agent/07-late-mute`,
+  [#6379](https://github.com/scode/farhelm/pull/6379/changes).

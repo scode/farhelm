@@ -135,7 +135,8 @@ to a supervisor.
 - R-66338: Listing and detail rows carry `blocked: bool`, read with the other viewer state; the mark never changes
   `status`.
 - R-8XAHJ: Listing and detail rows carry optional `seen_marked_at` (helm Unix seconds, omitted when absent) beside
-  `seen_activity_at`; `SessionRow::seen_activity_at` keeps the host activity stamp.
+  `seen_activity_at`; `SessionRow::seen_activity_at` keeps the host activity stamp (a timed mute's deadline if that is
+  earlier).
 - R-F0H4X: The helm's Activity grouping, work-start key and `?status=` filter read status through
   `SessionStatus::effectively_waiting`: waiting, or blocked and not ended.
 - R-YQS9C: The mute sort reads stored values without writing to the database; list and detail replies carry the active
@@ -414,8 +415,8 @@ review
 ### R-8XAHJ: The seen mark time
 
 Beyond R-S6QD9 (the seen record is an activity stamp plus the helm time it was marked): the mark time is served as its
-own field so `seen_activity_at` keeps meaning the host activity stamp the mark was given. Rows never marked, and rows
-whose marks all predate the field or were taken while their host was not connected (R-E3168), omit it.
+own field so `seen_activity_at` keeps meaning the activity the mark covered (R-E3168 has the stored values). Rows never
+marked, and rows whose marks all predate the field or were taken while their host was not connected (R-E3168), omit it.
 
 enforced_by: test:crates/farhelm-helm/src/http_contract_tests.rs::session_list_body_serializes_to_the_shared_fixture,
 review

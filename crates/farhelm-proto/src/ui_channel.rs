@@ -651,8 +651,9 @@ pub struct SessionRow {
     /// `crate::route_session` is the second.
     pub stale: bool,
     /// The activity stamp that was current the last time some client had
-    /// this session open (`store::HelmStore::seen_activity`'s per-session
-    /// answer), or `None` when nothing is currently recorded — either
+    /// this session open or its mute ended, or a timed mute's deadline if
+    /// that is earlier (R-E3168; `store::HelmStore::seen_activity`'s
+    /// per-session answer), or `None` when nothing is currently recorded — either
     /// because no client has ever opened the session, or because a client
     /// manually marked it unread (`store::HelmStore::clear_seen` DELETES
     /// the row rather than writing a sentinel, so the two cases are

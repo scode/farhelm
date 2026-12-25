@@ -3173,10 +3173,6 @@ consequences.
   checkout-config` names its settings differently from the app and does not say that checkouts are refused while no
   folder is set.
 
-- [`late-mute-expiry-marks-later-output-seen.md`](late-mute-expiry-marks-later-output-seen.md) — A timed mute's late
-  expiry (`session_mute.rs:75`) stamps the newest activity uncapped, so output from after the deadline reads as seen
-  when a list refresh lands first on wake (`R-5PHKR`).
-
 - [`custom-permission-clears-default-untested.md`](custom-permission-clears-default-untested.md) — Test gap:
   `only_an_explicit_selection_shapes_history_and_remembered_defaults` (`store.rs:13788`) checks that Custom clears the
   remembered permission when none was set, and through a read that hides `custom`.

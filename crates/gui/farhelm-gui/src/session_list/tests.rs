@@ -1559,8 +1559,9 @@ fn a_selection_settles_only_on_evidence() {
 
 /// The seen mark's memory (the old `mark_key`, without its eligibility): due when the open session or its activity
 /// changes, and then sent only for a session with unseen output that is not a retired containerized one, whose seen
-/// write the helm refuses. Stale and ended sessions are marked (the maintainer's decision of 2026-11-16), and the
-/// memory still moves for a retired one. A hidden open session keeps the memory only when it is its own, so a manual
+/// write the helm refuses. Stale and ended sessions are marked (the maintainer's decision of 2026-11-16), a muted one
+/// is too, since the end of its mute may not cover what the user watched meanwhile (R-5PHKR), and the memory still
+/// moves for a retired one. A hidden open session keeps the memory only when it is its own, so a manual
 /// Mark unread survives a cut or filtered listing, and leaving for another hidden session and coming back is still
 /// noticed. Specified: the cases below, each named by its assertion; a hidden open session is due nothing; with the
 /// memory its own it stays, and its return with the same activity is due nothing; another hidden session forgets the
@@ -1593,6 +1594,11 @@ fn the_seen_mark_is_due_on_a_new_session_or_activity_and_sent_only_when_eligible
         due(ended("a").activity(160), &memory).map(|(_, send)| send),
         Some(Some(("a".to_owned(), 160))),
         "ended"
+    );
+    assert_eq!(
+        due(session("a").activity(160).muted(None), &memory).map(|(_, send)| send),
+        Some(Some(("a".to_owned(), 160))),
+        "muted"
     );
     assert_eq!(
         due(retired("a").activity(150), &Stamped::default()).map(|(_, send)| send),

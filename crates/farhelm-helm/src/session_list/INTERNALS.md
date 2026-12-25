@@ -61,9 +61,9 @@ Rules for changing the session cache, the list builder (`crates/farhelm-helm/src
 - R-9T31D: Per-session seen state lives in its own `session_seen` table keyed by (host_id, session_id), not as a
   `session_cache` column.
 - R-ZHCRA: Seen rows survive retargeting and adoption of their host entry and cascade away when the entry is removed.
-- R-E3168: `session_seen` stores `seen_activity_at` (the host activity stamp) alongside `seen_marked_at` (the helm's
-  nullable wall-clock time of the mark, advanced only while the host is connected and its last refresh succeeded),
-  accepting R-ZYMSN's clock-skew and unreachable-host gaps.
+- R-E3168: `session_seen` stores `seen_activity_at` (the host activity stamp, or a timed mute's deadline if that is
+  earlier, R-5PHKR) alongside `seen_marked_at` (the helm's nullable wall-clock time of the mark, advanced only while the
+  host is connected and its last refresh succeeded), accepting R-ZYMSN's clock-skew and unreachable-host gaps.
 - R-DNNJY: Work landing within a minute after a mark-read may not register as unseen, because the supervisor quantizes
   `last_activity_at` to one-minute advances (accepted gap).
 - R-17B85: A session that vanishes from its host's listing without a helm Delete leaves its seen row until the host
@@ -84,9 +84,9 @@ Rules for changing the session cache, the list builder (`crates/farhelm-helm/src
 
 **Mutes**
 
-- R-5PHKR: Ending a mute, by request or timer, advances both `seen_activity_at` and `seen_marked_at` (to the helm's
-  clock when the mute ended, while the host is connected) and releases the mute in one transaction; a timer expiry with
-  no remaining observation releases it without advancing seen (R-XPFWZ).
+- R-5PHKR: Ending a mute, by request or timer, advances both `seen_activity_at` (for a timer, no further than the
+  deadline) and `seen_marked_at` (to the helm's clock when the mute ended, while the host is connected) and releases the
+  mute in one transaction; a timer expiry with no remaining observation releases it without advancing seen (R-XPFWZ).
 - R-5AX54: The mute timer subscribes to the fleet revision before reading the earliest deadline, and wakes for a
   revision or that deadline.
 - R-XPFWZ: Timed unmute uses the helm's last servable observation, read in the mute transition's transaction; with none
@@ -350,10 +350,12 @@ enforced_by: test:crates/farhelm-helm/src/store.rs::viewer_state_is_paired_and_f
 
 Beyond R-S6QD9 (the seen record is an activity stamp plus the helm time it was marked): `seen_activity_at` is the host
 activity stamp the mark was given, and comparing a later stamp against it from the same host involves no clock. The
-relative-age column reads an activity stamp for the same reason. `seen_marked_at` is the helm's Unix-seconds wall-clock
-time of the latest mark or unmute taken while the session's host was connected. It stays `NULL` while a row was last
-marked before schema 110 or only while its host was not connected, until the next connected mark. It only moves forward,
-and Mark unread deletes it with the row.
+exception is a mute that ended by its timer while the session's latest activity was dated after the deadline: it stores
+the deadline's second on the helm's clock (R-5PHKR), and comparing against that carries the clock skew R-ZYMSN accepts.
+The relative-age column reads an activity stamp for the same reason. `seen_marked_at` is the helm's Unix-seconds
+wall-clock time of the latest mark or unmute taken while the session's host was connected. It stays `NULL` while a row
+was last marked before schema 110 or only while its host was not connected, until the next connected mark. It only moves
+forward, and Mark unread deletes it with the row.
 
 A mark taken while the host is not connected (the route, the manual Unmute and the timer alike) writes the activity
 stamp but keeps the stored mark time: the helm has not fetched that host's newest activity, and a mark time taken then
@@ -370,7 +372,8 @@ enforced_by: test:crates/farhelm-helm/src/store.rs::mark_seen_and_clear_seen_rou
 test:crates/farhelm-helm/src/store.rs::the_seen_mark_time_only_moves_forward_and_alone_is_no_change,
 test:crates/farhelm-helm/src/store.rs::schema_110_adds_the_seen_mark_time_to_existing_records_unset,
 test:crates/farhelm-helm/src/sessions_tests.rs::mark_read_on_an_unreachable_host_records_no_mark_time,
-test:crates/farhelm-helm/src/session_mute.rs::a_timed_expiry_on_an_unreachable_host_records_no_mark_time, review
+test:crates/farhelm-helm/src/session_mute.rs::a_timed_expiry_on_an_unreachable_host_records_no_mark_time,
+test:crates/farhelm-helm/src/session_mute.rs::a_timed_expiry_leaves_output_after_the_deadline_unseen, review
 
 ### R-DNNJY: Activity quantization
 
@@ -439,16 +442,19 @@ enforced_by: test:crates/farhelm-helm/src/store.rs::viewer_state_is_paired_and_f
 ### R-5PHKR: Ending a mute marks the session seen
 
 Beyond R-QCJP5 (when a mute ends, including by expiry, the helm marks the session seen through its current activity):
-the seen advance, its mark time and the release share one transaction. The mark time is the helm's clock when the mute
-ended: the request's own second for Unmute, and the deadline's second for a timer, never the second the timer ran, which
-after a suspend or a helm restart can be hours later. So activity a supervisor held back from before the end does not
-turn the session unseen once published, while output after it that reaches the helm only after the expiry still does. A
-host that is not connected records no mark time (R-E3168).
+for a timer, that is the activity up to the deadline, so output after it stays unseen even when the helm knew of it
+before the timer ran, unless a mark already covers it; on a host whose clock runs ahead of the helm's, output from just
+before the end can stay unseen too (R-ZYMSN). The seen advance, its mark time and the release share one transaction. The
+mark time is the helm's clock when the mute ended: the request's own second for Unmute, and the deadline's second for a
+timer, never the second the timer ran, which after a suspend or a helm restart can be hours later. So activity a
+supervisor held back from before the end does not turn the session unseen once published, while output after it that
+reaches the helm only after the expiry still does. A host that is not connected records no mark time (R-E3168).
 
 enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::mute_route_shares_state_and_unmute_marks_seen,
 test:crates/farhelm-helm/src/session_mute.rs::startup_expires_a_due_mute_without_a_client,
 test:crates/farhelm-helm/src/session_mute.rs::a_timed_expiry_dates_its_mark_by_the_deadline_not_the_scan,
-test:crates/farhelm-helm/src/session_mute.rs::a_timed_expiry_on_an_unreachable_host_records_no_mark_time
+test:crates/farhelm-helm/src/session_mute.rs::a_timed_expiry_on_an_unreachable_host_records_no_mark_time,
+test:crates/farhelm-helm/src/session_mute.rs::a_timed_expiry_leaves_output_after_the_deadline_unseen
 
 ### R-5AX54: Subscribe before reading the deadline
 

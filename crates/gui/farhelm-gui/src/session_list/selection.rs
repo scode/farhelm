@@ -275,6 +275,10 @@ pub(crate) enum Open<'a> {
 /// ended conditions could change under an open session and needed it, but the helm never turns an existing session's
 /// launch into the retired container choice, so retirement is fixed for a session.
 ///
+/// A muted session is marked too, though it never shows as unseen: the end of a timed mute covers only what happened
+/// up to its deadline (R-5PHKR), so without a mark of its own a session the user is looking at could turn unread as its
+/// mute ends.
+///
 /// NOTE: Treating every hidden session as nothing open, or every one as no change, would be wrong though either looks
 /// simpler. Forgetting the open session's own memory makes its reappearance (the filter cleared, the cap no longer
 /// cutting it) mark it seen again, undoing a manual Mark unread of a session the user never left. Keeping a memory of
@@ -298,7 +302,7 @@ pub(crate) fn seen_due(open: Open, stamped: &Stamped) -> Option<(Stamped, Option
         return None;
     }
     let send = open
-        .filter(|open| !super::retired::is(open.row) && super::status::unseen(open.row))
+        .filter(|open| !super::retired::is(open.row) && super::status::past_seen_mark(open.row))
         .map(|open| (open.key.to_owned(), open.row.info.effective_activity()));
     Some((next, send))
 }
@@ -317,8 +321,9 @@ pub(crate) fn seen_due(open: Open, stamped: &Stamped) -> Option<(Stamped, Option
 /// automatic mark the helm has not confirmed yet, and refreshing either would mark read what the user has not seen. So
 /// is a session with a manual Mark read or Mark unread still in flight (`seen_pending`, by that key): until the helm
 /// answers, the row still shows the record from before it, so a Mark unread picked just before switching away would
-/// otherwise be overwritten by this mark if the helm applied the two in that order. A muted row's seen record is the
-/// mute's to set when it ends (R-5PHKR), and the helm refuses a retired session's seen write. Nothing is due when the
+/// otherwise be overwritten by this mark if the helm applied the two in that order. A muted row is not
+/// refreshed either (R-PB3GC): it shows nothing as unseen, and the end of its mute records a mark time of its own
+/// (R-5PHKR). The helm refuses a retired session's seen write. Nothing is due when the
 /// memory names no session, or when the session it names has no row any more.
 pub(crate) fn leave_due<'a>(
     stamped: &Stamped,

@@ -77,6 +77,10 @@ nothing here is a current rule.
   after a suspend or a helm restart can be hours later, so output after the mute ended that reaches the helm only after
   the expiry still reads unseen (R-QCJP5); rejected: dating it by the timer's run; source: the
   `notifications-and-activity-status` plan's execution (not a maintainer decision)
+- 2026-12-24 (R-5PHKR, R-E3168, R-8XAHJ): the activity a timed unmute records is limited to the deadline as well. Until
+  then output from after the deadline that the helm already knew when the timer ran late was marked seen. The stored
+  value can now be a time of the helm's clock, so the comparison carries the clock skew R-ZYMSN accepts, and that rule
+  names the case; source: triage outcome `late-mute-expiry-marks-later-output-seen.md`, plan `status-follows-the-agent`
 - 2026-12-23 (R-X79PX, R-QFDQ8): `respond_question` counts as the user's own input beside a permission answer, whether
   it submits, declines or cancels the question, following the same day's R-KAMR0 and R-8XZ82 change (root history). The
   path does not tell the three apart, since that would mean reading more of the message than its tag; source: plan
