@@ -2318,14 +2318,6 @@ consequences.
   `child_capture_bounds_output_and_reaps_timeouts` (`provisioning.rs:9922`) promises that a timed-out or oversized
   command is killed and reaped but asserts only the error text, so removing the kill would pass.
 
-- [`add-host-takeover-test-omits-request.md`](add-host-takeover-test-omits-request.md) — Test gap:
-  `takeover_discovery_waits_for_one_user_confirmation` (`provisioning.rs:5870`), cited by `R-T95MM`, never checks that
-  the connection asks to take over, so it passes if the host is only registered.
-
-- [`stale-update-plan-lifecycle-check-untested.md`](stale-update-plan-lifecycle-check-untested.md) — Test gap: no test
-  confirms an earlier Update plan once its sandbox or container is suspended, stopped or being deleted
-  (`provisioning.rs:5608`), though `R-C4QBW`, `R-WP8W5` and a cited test's name claim it.
-
 - [`remote-update-test-accepts-skipped-install.md`](remote-update-test-accepts-skipped-install.md) — Test gap: the
   remote leg of `real_provisioning_case` (`provisioning.rs:15612`) treats a Completed run as proof of an update, but
   skipped upload and install steps also end Completed, so an update that changes nothing passes.
@@ -2333,10 +2325,6 @@ consequences.
 - [`unit-guard-failure-cleanup-untested.md`](unit-guard-failure-cleanup-untested.md) — Test gap:
   `teardown_guard_runs_on_failure` (`provisioning.rs:15880`) calls the clean-up before its planted failure, so it passes
   even if clean-up on failure does nothing and test supervisors are left running.
-
-- [`step-progress-test-ignores-feed.md`](step-progress-test-ignores-feed.md) — Test gap:
-  `per_step_progress_and_feed_transitions_are_observable` (`provisioning.rs:14242`) is satisfied by the run's admission,
-  so it passes even if setup steps stop notifying the window.
 
 - [`replace-says-deleted-source-still-exists.md`](replace-says-deleted-source-still-exists.md) — On an ordinary host,
   `finish_replacement` (`sessions.rs:5344`, `:5372`) treats `NotFound` for Replace's source as a definite refusal and
