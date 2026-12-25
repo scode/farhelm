@@ -76,8 +76,9 @@ to this module. The eligibility fold `stacked_quick_launch_eligible` is the prot
   application (also while waiting behind the launch notice).
 - R-XEKMZ: An incomplete switcher-picked template gets the needs-more-choices banner; its refusals use the switcher
   pick's own refusal sentences, shown in New without "Not launched.".
-- R-TD05W: The switcher's Quick launch row dispatches the ⚡ chord; a Cmd+J pick dispatches the picked name afresh, so a
-  template deleted meanwhile opens New with "Template … is no longer available".
+- R-TD05W: The switcher's Quick launch row dispatches the ⚡ chord while the mark is as drawn; if it has changed or been
+  cleared, the row starts the template it named, or opens Templates if it named none. A Cmd+J pick dispatches the picked
+  name afresh, so a template deleted meanwhile opens New with "Template … is no longer available".
 - R-QR5S8: A refused batch changes nothing and shows its own alert below the command field until the next Launch press
   or edit; inside the launcher a missing mark or unbound key refuses there without opening Templates.
 
@@ -236,11 +237,17 @@ enforced_by: test:rows_tests.rs::a_switcher_picks_refusals_are_the_old_switchers
 
 ### R-TD05W: Quick launch row and Cmd+J picks dispatch afresh
 
-The Quick launch row is the ⚡ chord's dispatch with the switcher origin, and a Cmd+J pick is the dispatch of the picked
-name with the list origin (`rows::launch_from_list`), resolved afresh like any name, so a template deleted between a
-frame and the press opens New with "Template … is no longer available".
+The Quick launch row is the ⚡ chord's dispatch with the switcher origin while the mark is the one the row drew. If the
+mark has changed or been cleared since, the row dispatches the name it drew, and a row that offered "Mark a template"
+opens Templates. A Cmd+J pick is the dispatch of the picked name with the list origin (`rows::launch_from_list`). A name
+is resolved afresh, so a template deleted between a frame and the press opens New with "Template … is no longer
+available".
 
 enforced_by: test:rows_tests.rs::the_quick_launch_row_names_the_mark_and_launches_or_opens_templates,
+test:rows_tests.rs::the_quick_launch_row_starts_the_template_it_named,
+test:rows_tests.rs::the_quick_launch_row_starts_its_template_after_the_mark_is_cleared,
+test:rows_tests.rs::a_quick_launch_row_that_named_no_template_opens_templates,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_click_on_the_quick_launch_row_starts_the_template_it_shows,
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/template_list_tests.rs::a_pick_uses_the_template_as_the_store_holds_it_now
 
 ### R-QR5S8: A refused batch changes nothing and says so in the launcher

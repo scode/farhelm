@@ -252,17 +252,9 @@ fn new_stays_editable_after_a_picks_refusal(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_quick_launch_row_names_the_mark_and_launches_or_opens_templates(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, None);
-    let label = |cx: &mut VisualTestContext| {
-        cx.update(|_, cx| {
-            rows::quick_launch_row_target(cx)
-                .prepend_text("Quick launch: ")
-                .accessible_name()
-                .to_string()
-        })
-    };
     assert_eq!(label(cx), "Quick launch: Mark a template");
-    cx.update(rows::quick_launch_from_switcher);
-    settle(cx);
+    let drawn = drawn_name(cx);
+    pick_row(cx, drawn.as_deref());
     assert!(
         creates(&mut helm, cx).is_empty(),
         "nothing marked: nothing launched"
@@ -276,8 +268,8 @@ fn the_quick_launch_row_names_the_mark_and_launches_or_opens_templates(cx: &mut 
 
     push(&mut helm, cx, marked(Some("go")));
     assert_eq!(label(cx), "Quick launch: go");
-    cx.update(rows::quick_launch_from_switcher);
-    settle(cx);
+    let drawn = drawn_name(cx);
+    pick_row(cx, drawn.as_deref());
     assert_eq!(creates(&mut helm, cx).len(), 1, "go launched");
     assert!(!any_open(cx), "unseen");
     assert!(unseen(cx));
@@ -294,8 +286,8 @@ fn the_quick_launch_row_before_the_preferences_arrive_says_mark_a_template_and_r
 ) {
     let (mut helm, cx) = window_without_preferences(cx);
     assert_eq!(label(cx), "Quick launch: Mark a template");
-    cx.update(rows::quick_launch_from_switcher);
-    settle(cx);
+    let drawn = drawn_name(cx);
+    pick_row(cx, drawn.as_deref());
     assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
     assert_eq!(
         note(cx).as_deref(),
@@ -306,11 +298,84 @@ fn the_quick_launch_row_before_the_preferences_arrive_says_mark_a_template_and_r
 /// The Quick launch row's label, as the switcher will draw it.
 fn label(cx: &mut VisualTestContext) -> String {
     cx.update(|_, cx| {
-        rows::quick_launch_row_target(cx)
+        rows::quick_launch_row_target(rows::quick_launch_row_name(cx).as_deref())
             .prepend_text("Quick launch: ")
             .accessible_name()
             .to_string()
     })
+}
+
+/// The template the Quick launch row names in a frame drawn now, which the switcher keeps for the pick.
+fn drawn_name(cx: &mut VisualTestContext) -> Option<String> {
+    cx.update(|_, cx| rows::quick_launch_row_name(cx))
+}
+
+/// Pick a Quick launch row that was drawn naming `drawn`, as the switcher does once it has closed, and settle.
+fn pick_row(cx: &mut VisualTestContext, drawn: Option<&str>) {
+    cx.update(|window, cx| rows::quick_launch_from_switcher(drawn, window, cx));
+    settle(cx);
+}
+
+/// R-TD05W: a row whose mark "has changed or been cleared" since it was drawn "starts the template it named". An agent
+/// can move ⚡ just before the press, and starting its choice instead would run a template the user never chose, maybe
+/// with fewer permission prompts. Specified: a row drawn as `go` sends `go`'s one create after ⚡ moved to `offline`,
+/// with no dialog open.
+#[gpui::test]
+fn the_quick_launch_row_starts_the_template_it_named(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, Some("go"));
+    let drawn = drawn_name(cx);
+    assert_eq!(drawn.as_deref(), Some("go"), "the premise");
+    push(&mut helm, cx, marked(Some("offline")));
+    assert_eq!(
+        drawn_name(cx).as_deref(),
+        Some("offline"),
+        "the premise: the mark moved"
+    );
+    pick_row(cx, drawn.as_deref());
+    let sent = creates(&mut helm, cx);
+    assert_eq!(sent.len(), 1, "one launch: {sent:?}");
+    let body = sent[0].body.clone().unwrap_or_default().to_string();
+    assert!(
+        body.contains("\"true\"") && !body.contains("offline-cmd"),
+        "go's command, not offline's: {body}"
+    );
+    assert!(!any_open(cx), "unseen");
+}
+
+/// The other half of the case above: with the mark cleared, the ⚡ chord would open Templates to mark one, but the row
+/// still named a template to start (R-TD05W). Specified: a row drawn as `go` sends one create after ⚡ was cleared, with
+/// no dialog open.
+#[gpui::test]
+fn the_quick_launch_row_starts_its_template_after_the_mark_is_cleared(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, Some("go"));
+    let drawn = drawn_name(cx);
+    push(&mut helm, cx, marked(None));
+    assert_eq!(drawn_name(cx), None, "the premise: the mark is gone");
+    pick_row(cx, drawn.as_deref());
+    assert_eq!(creates(&mut helm, cx).len(), 1, "go launched");
+    assert!(!any_open(cx), "unseen");
+}
+
+/// A row that offered "Mark a template" is a press for the Templates dialog; launching a template marked since would
+/// start a session nobody asked for (R-TD05W: it "opens Templates if it named none"). Specified: a row drawn with
+/// nothing marked opens Templates with the ⚡ hint after ⚡ was pushed onto `go`, and sends no create.
+#[gpui::test]
+fn a_quick_launch_row_that_named_no_template_opens_templates(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, None);
+    let drawn = drawn_name(cx);
+    assert_eq!(drawn, None, "the premise");
+    push(&mut helm, cx, marked(Some("go")));
+    assert_eq!(
+        drawn_name(cx).as_deref(),
+        Some("go"),
+        "the premise: go is marked now"
+    );
+    pick_row(cx, None);
+    assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
+    assert!(
+        text(cx).contains("Mark a template with ⚡"),
+        "Templates with its hint"
+    );
 }
 
 /// The mirror of the case above, once the helm has pushed a mark and then lost its preferences: the old row went on
@@ -324,8 +389,8 @@ fn the_quick_launch_row_keeps_the_last_mark_and_refuses_while_the_bindings_are_u
     let (mut helm, cx) = window(cx, Some("go"));
     push(&mut helm, cx, unreadable("database is locked"));
     assert_eq!(label(cx), "Quick launch: go");
-    cx.update(rows::quick_launch_from_switcher);
-    settle(cx);
+    let drawn = drawn_name(cx);
+    pick_row(cx, drawn.as_deref());
     assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
     assert_eq!(
         note(cx).as_deref(),

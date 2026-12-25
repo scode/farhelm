@@ -97,8 +97,9 @@ pub enum Reference {
     Mark,
     /// The template holding this number key, named by its digit as the bindings map spells it, as the store says now.
     Key(String),
-    /// The template of exactly this name: a sequence's resolved word or captured binding, or a list's pick. A name the
-    /// store no longer has is refused rather than standing in for anything else.
+    /// The template of exactly this name: a sequence's resolved word or captured binding, a list's pick, or the name a
+    /// Quick launch row drew when ⚡ has changed since. A name the store no longer has is refused rather than standing in
+    /// for anything else.
     Name(String),
 }
 
@@ -176,7 +177,8 @@ pub(super) fn refused_unavailable(window: &mut Window, cx: &mut App) -> bool {
 /// ("Couldn't prepare quick launch:" on the page, "Couldn't load templates:" in the launcher; it read the preferences
 /// and the templates as one step). Acting on them instead would open Templates to mark a template that may hold ⚡
 /// already, or say a key is unbound when it is not. A press that names its templates by name (a sequence's resolved
-/// names, a list's pick) reads no binding and goes on with whatever the store holds, which it never consults.
+/// names, a list's pick, a Quick launch row whose mark has changed) reads no binding and goes on with whatever the
+/// store holds, which it never consults.
 fn known_bindings(references: &[Reference], window: &mut Window, cx: &mut App) -> Option<Bindings> {
     if !references.iter().any(Reference::reads_bindings) {
         return Some(Bindings::current(cx));
