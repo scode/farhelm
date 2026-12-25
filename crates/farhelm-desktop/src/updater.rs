@@ -136,11 +136,12 @@ pub struct UpdaterState {
     pub reinstall: Option<ReinstallReason>,
     /// The installation's ownership record, read under the installation
     /// lock at the last check, says an install or uninstall was interrupted
-    /// (an odd generation with the lock free). Automatic updates stay off
-    /// until the user runs the installer or uninstall again, and the
-    /// readout says so (design, section 4; the maintainer chose this over
-    /// letting the updater finish an install it cannot know the target of).
-    /// Cleared by the next check that finds the installation complete.
+    /// (an odd generation with the lock free). No check installs anything,
+    /// the user's own included, until the user runs the installer or
+    /// uninstall again, and the readout says so (design, section 4; the
+    /// maintainer chose this over letting the updater finish an install it
+    /// cannot know the target of). Cleared by the next check that finds the
+    /// installation complete.
     pub interrupted: Option<Interrupted>,
     /// Last authenticated snapshot for this run. Failed or missing downloads
     /// retain it; a later verified file can lift a withdrawal.
@@ -556,16 +557,17 @@ pub fn readout(state: &UpdaterState) -> farhelm_gui::update_readout::Readout {
     }
     if let Some(kind) = state.interrupted {
         // Shown whatever the updater is doing, with the warning mark the
-        // reinstall notice uses: automatic updates are paused, and nothing
-        // else on screen would say so. The command goes last, as there.
+        // reinstall notice uses: no check installs anything, the user's own
+        // included, and nothing else on screen would say so. The command goes
+        // last, as there.
         let lead = match kind {
             Interrupted::Install => format!(
-                "A previous Farhelm install didn't finish, so automatic updates are paused. {} \
+                "A previous Farhelm install didn't finish, so updates are paused. {} \
                  Finish installing by running this in a terminal: {REINSTALL_COMMAND}",
                 readout.tooltip
             ),
             Interrupted::Uninstall => format!(
-                "A previous Farhelm uninstall didn't finish, so automatic updates are paused. {} \
+                "A previous Farhelm uninstall didn't finish, so updates are paused. {} \
                  Run ~/.local/bin/farhelm uninstall again to finish removing it, or reinstall by \
                  running this in a terminal: {REINSTALL_COMMAND}",
                 readout.tooltip
@@ -583,7 +585,7 @@ pub fn readout(state: &UpdaterState) -> farhelm_gui::update_readout::Readout {
     // The command ends the hover so punctuation cannot be mistaken for part of it.
     let tooltip = match reason {
         ReinstallReason::Verification => format!(
-            "Farhelm can no longer verify updates, so automatic updates are disabled. {} \
+            "Farhelm can no longer verify updates, so it can't update itself. {} \
              Reinstall by running this in a terminal: {REINSTALL_COMMAND}",
             readout.tooltip
         ),
@@ -836,8 +838,9 @@ impl Shared {
 pub(crate) struct Engine {
     deps: Deps,
     shared: Arc<Shared>,
-    /// When the last check started, in wall-clock time. In memory only: the
-    /// check right after startup covers a restart.
+    /// When the last check that counts for the daily schedule started, in
+    /// wall-clock time. A check that ended busy does not count, whoever asked
+    /// for it. In memory only: the check right after startup covers a restart.
     last_check: Option<SystemTime>,
 }
 
@@ -948,7 +951,7 @@ impl Engine {
 
     /// One check, and the install it calls for.
     fn run_check(&mut self) {
-        self.last_check = Some((self.deps.now)());
+        let started = (self.deps.now)();
         let automatic = {
             let mut status = self.shared.lock_status();
             status.requested = false;
@@ -961,10 +964,12 @@ impl Engine {
             !status.user_waiting
         };
         let outcome = self.check_and_install();
-        if automatic && matches!(outcome, CheckResult::Busy(_)) {
-            // Not a failure: looked at again at the next tick rather than
-            // the next daily check.
-            self.last_check = None;
+        // A busy check is not a failure, and not the day's check either: the
+        // schedule goes on as if it had not run. An automatic check ran
+        // because it was due, so it is due again at the next tick; a user's
+        // check neither ends those retries nor starts any.
+        if !matches!(outcome, CheckResult::Busy(_)) {
+            self.last_check = Some(started);
         }
         let installed = (self.deps.read_installed)();
         let mut status = self.shared.lock_status();
@@ -1083,8 +1088,7 @@ impl Engine {
                 if let Some(problem) = &snapshot.record_problem {
                     tracing::warn!("updater: the installation's record: {problem}");
                     return CheckResult::InstallFailed(format!(
-                        "couldn't read the Farhelm installation, so automatic updates are paused: \
-                         {problem}"
+                        "couldn't read the Farhelm installation ({problem}), so updates are paused"
                     ));
                 }
                 // No installation of this layout at the app's place: nothing
@@ -1174,17 +1178,20 @@ impl Engine {
         if let Some(reason) = refusal {
             return CheckResult::Withdrawn(reason);
         }
-        if automatic_should_wait {
-            tracing::info!(
-                "updater: {baseline} was installed during the check; nothing more to do"
-            );
-            return CheckResult::Success(Activity::Idle);
-        }
+        // Before the hold-back below, so that an automatic check also clears a
+        // reinstall warning that no longer holds while an update waits for a
+        // restart.
         if !build_is_newer(&latest, &baseline) {
             tracing::info!("updater: {latest} is the latest release; {baseline} is installed");
             // Nothing newer to verify, so nothing this app cannot install.
             self.set_needs_reinstall(None);
             return CheckResult::Success(Activity::UpToDate(latest));
+        }
+        if automatic_should_wait {
+            tracing::info!(
+                "updater: {baseline} is installed and waits for a restart; not installing {latest}"
+            );
+            return CheckResult::Success(Activity::Idle);
         }
         // Automatic updates may have been turned off while the probe was
         // out. Off means no background install from then on, so a run no
@@ -2662,7 +2669,13 @@ mod tests {
             );
             let shown = readout(&published);
             assert!(shown.needs_reinstall, "{kind:?}: the warning mark");
-            assert!(shown.tooltip.contains(words), "{kind:?}: {}", shown.tooltip);
+            assert!(
+                shown
+                    .tooltip
+                    .contains(&format!("{words}, so updates are paused.")),
+                "{kind:?}: {}",
+                shown.tooltip
+            );
 
             let installed = Arc::clone(&rig.installed);
             rig.engine.deps.snapshot =
@@ -2809,6 +2822,56 @@ mod tests {
             "a user's check says why: {:?}",
             rig.published().activity
         );
+    }
+
+    /// Spec: a check the user asks for that ends busy leaves the automatic
+    /// schedule as it was. When the day's check has already run, the busy one
+    /// starts no retries. When it is due and also ended busy, its quick
+    /// retries go on: once the lock is free, the next wake checks without the
+    /// clock moving. Both hold on the app's first day and on later ones.
+    ///
+    /// Why: the user's check used to count as the day's check, so asking
+    /// while another install ran cost the app a day of automatic updates.
+    #[farhelm_testtrace::test]
+    fn a_busy_user_check_keeps_the_automatic_schedule() {
+        let mut rig = make_rig("1.0.0", Some("1.0.0"), Some("1.0.0"), true);
+        let busy = Arc::new(Mutex::new(true));
+        let refused = Arc::new(AtomicUsize::new(0));
+        rig.engine.deps.snapshot = Box::new({
+            let (busy, refused) = (Arc::clone(&busy), Arc::clone(&refused));
+            move || {
+                if *busy.lock().unwrap() {
+                    refused.fetch_add(1, Ordering::SeqCst);
+                    return Err(InstallLockError::Busy);
+                }
+                Ok(complete_snapshot(Some("1.0.0".to_string())))
+            }
+        });
+        for day in 1..=2 {
+            *busy.lock().unwrap() = true;
+            refused.store(0, Ordering::SeqCst);
+            rig.engine.wake_once();
+            assert_eq!(refused.load(Ordering::SeqCst), 1, "day {day}: was due");
+            rig.shared.check_now();
+            rig.engine.wake_once();
+            assert_eq!(refused.load(Ordering::SeqCst), 2, "day {day}: the user's");
+            *busy.lock().unwrap() = false;
+            rig.engine.wake_once();
+            assert_eq!(rig.probes.load(Ordering::SeqCst), day, "day {day}: retried");
+
+            *busy.lock().unwrap() = true;
+            rig.shared.check_now();
+            rig.engine.wake_once();
+            assert_eq!(refused.load(Ordering::SeqCst), 3, "day {day}: the user's");
+            *busy.lock().unwrap() = false;
+            rig.engine.wake_once();
+            assert_eq!(
+                rig.probes.load(Ordering::SeqCst),
+                day,
+                "day {day}: the day's check has run"
+            );
+            rig.advance(CHECK_INTERVAL);
+        }
     }
 
     /// Spec: nothing is installed without a readable snapshot of a complete
@@ -3049,6 +3112,41 @@ mod tests {
             state.reinstall.is_none(),
             "cleared by a verified install of the running version"
         );
+    }
+
+    /// Spec: while an installed update waits for a restart, an automatic
+    /// check that finds nothing newer than it clears the reinstall notice,
+    /// and one that still finds the release that could not be verified keeps
+    /// it. Neither installs anything.
+    ///
+    /// Why: the hold-back for a waiting update used to come first, so the
+    /// notice kept asking for a reinstall that nothing called for any more.
+    #[farhelm_testtrace::test]
+    fn a_waiting_update_does_not_keep_a_stale_reinstall_notice() {
+        let mut rig = make_rig("1.0.0", Some("1.1.0"), Some("1.2.0"), true);
+        let install = std::mem::replace(
+            &mut rig.engine.deps.install,
+            Box::new(|_version, _expectation| {
+                Err(UnverifiableRelease("signed for another version".to_string()).into())
+            }),
+        );
+        rig.shared.check_now();
+        rig.engine.wake_once();
+        assert!(rig.published().reinstall.is_some(), "set by the user");
+        rig.engine.deps.install = install;
+
+        rig.advance(CHECK_INTERVAL);
+        rig.engine.wake_once();
+        assert!(rig.published().reinstall.is_some(), "1.2.0 is still out");
+
+        *rig.latest.lock().unwrap() = Some("1.1.0".to_string());
+        rig.advance(CHECK_INTERVAL);
+        rig.engine.wake_once();
+        let state = rig.published();
+        assert!(state.reinstall.is_none(), "nothing newer than 1.1.0");
+        assert!(state.update_ready(), "the update still waits");
+        assert_eq!(rig.probes.load(Ordering::SeqCst), 3);
+        assert!(rig.installs.lock().unwrap().is_empty());
     }
 
     /// Spec: a check the user asked for sets the reinstall notice too, and a
@@ -4622,7 +4720,7 @@ mod tests {
             assert_eq!(
                 shown.tooltip,
                 format!(
-                    "Farhelm can no longer verify updates, so automatic updates are disabled. {activity_text} Reinstall by running this in a terminal: {REINSTALL_COMMAND}"
+                    "Farhelm can no longer verify updates, so it can't update itself. {activity_text} Reinstall by running this in a terminal: {REINSTALL_COMMAND}"
                 )
             );
         }

@@ -13,7 +13,8 @@ failure streak, and the Restart to update helper. The worker's decisions are tes
 - R-SHDSH: The worker wakes about once a minute and re-reads the Installed record, which is how a terminal install shows
   up.
 - R-HYJF9: The automatic check runs only when automatic updates are on and either 24 hours of wall-clock time have
-  passed since the last check or the clock reads earlier than the last check.
+  passed since the last check or the clock reads earlier than the last check; a check that ended busy does not count as
+  the last check (R-ZM85R).
 - R-MYEV3: The scheduling last-check time is in memory only, separate from the persisted probe-failure streak; the check
   shortly after startup covers restarts.
 
@@ -97,10 +98,12 @@ enforced_by: test:crates/farhelm-desktop/src/updater.rs::a_version_installed_by_
 
 Beyond R-T6ZEB (a check again once a wall-clock day has passed since the last): a clock that now reads earlier than the
 last check also makes the check due (still only with automatic updates on), so a corrected clock cannot postpone checks.
+A check that ended busy, whoever asked for it, leaves the time of the last check as it was.
 
 Why: a plain 24-hour timer would not do, because the timers on macOS stop counting while the Mac sleeps.
 
-enforced_by: test:crates/farhelm-desktop/src/updater.rs::automatic_checks_follow_the_wall_clock_daily, review
+enforced_by: test:crates/farhelm-desktop/src/updater.rs::automatic_checks_follow_the_wall_clock_daily,
+test:crates/farhelm-desktop/src/updater.rs::a_busy_user_check_keeps_the_automatic_schedule, review
 
 ### R-MYEV3: The last-check time is not persisted
 

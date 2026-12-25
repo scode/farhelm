@@ -1578,10 +1578,6 @@ consequences.
   `launcher/view/yolo_question.rs:382,501` hardcode "Press Launch again" instead of interpolating `launcher.verb(cx)` in
   Replace with and Restart with modes.
 
-- [`trailing-updater-warnings-claim-only-automatic-paused.md`](trailing-updater-warnings-claim-only-automatic-paused.md)
-  — `farhelm-desktop/src/updater.rs:563,569,586,1084` claim only automatic updates are paused or disabled when all
-  self-updates (automatic and manual) are blocked (`R-D93D2`/`R-VJ0SC`).
-
 - [`trailing-feedback-close-tooltip-after-sent.md`](trailing-feedback-close-tooltip-after-sent.md) — `feedback.rs:809`
   unconditionally sets the header Close (×) tooltip to "Close without sending" even in `Phase::Sent` (unlike the footer
   button at line 757).
@@ -1868,17 +1864,9 @@ consequences.
   `~/Applications`, `check_and_install` (`updater.rs:1090`) ends quietly, so Check for updates shows Checking and then
   nothing, and the user never learns that Farhelm can't update.
 
-- [`reinstall-warning-survives-automatic-check.md`](reinstall-warning-survives-automatic-check.md) — With an update
-  waiting, `check_and_install` (`updater.rs:1177`) returns before the branch that clears the reinstall notice, so an
-  automatic check that finds nothing newer leaves the warning up (`R-B4A43`, `R-VJ0SC`).
-
 - [`unfitting-frame-reopens-maximized.md`](unfitting-frame-reopens-maximized.md) — `FrameKeeper::placement`
   (`window_state.rs:347`) keeps the maximized flag when it falls back to a safe size, against `R-PQG7D`'s summary, and
   the test that claims otherwise never saves a maximized frame.
-
-- [`busy-user-check-cancels-automatic-retry.md`](busy-user-check-cancels-automatic-retry.md) — A user's update check
-  that finds the installation busy leaves `last_check` set (`updater.rs:964`), so the pending one-minute automatic retry
-  is dropped and the next automatic check comes a day later (`R-ZM85R`).
 
 - [`busy-installer-retry-not-tested.md`](busy-installer-retry-not-tested.md) — Test gap: two updater tests
   (`updater.rs:2769`, 2824) claim that a busy or changed installer is retried at the next tick but check only that

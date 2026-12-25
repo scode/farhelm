@@ -2292,25 +2292,6 @@
   test one non-launch mode. About 30 lines, tests included.
 - Execution: planned in `plans/queue/launcher-environments-explain.md`
 
-## trailing-updater-warnings-claim-only-automatic-paused.md
-
-- Outcome: `fix code`
-- Assessment: An earlier install of Farhelm was interrupted. The warning says automatic updates are paused, so you try
-  checking for updates yourself, and that does not install anything either until you finish the install. Partly correct.
-  Checked on main (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-desktop/src/updater.rs:563 and 568
-  (interrupted install and uninstall) and 1086 (unreadable installation) say automatic updates are paused, but a user's
-  own check stops there too. Corrected: the warning at 586 (updates can't be verified) blocks nothing; each later check
-  tries again, so `disabled` is wrong there in another way. The hover does also give the command that finishes the
-  install. The wording came in with 6add9ae0f (#5669); the text before it said Farhelm `does not update itself`. Bucket:
-  `other`. `other` is right: the warning still gives the right remedy.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Say that updates are paused, or that Farhelm can't update itself, without `automatic`, and adjust
-  the strings in the tests. About 15 lines, tests included.
-- Execution: planned in `plans/queue/app-updates-keep-choices.md`
-
 ## trailing-feedback-close-tooltip-after-sent.md
 
 - Outcome: `fix code`
@@ -3560,24 +3541,6 @@
   be updated, an automatic one stays quiet, and neither clears an earlier failure. About 60 lines, tests included.
 - Execution: planned in `plans/queue/app-updates-keep-choices.md`
 
-## reinstall-warning-survives-automatic-check.md
-
-- Outcome: `fix code`
-- Assessment: Farhelm warned you to reinstall because it could not verify an update. A later background check finds
-  nothing newer to install, yet the warning stays while an update is waiting for a restart, so you may reinstall for no
-  reason. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  crates/farhelm-desktop/src/updater.rs:1177-1182: an automatic check that holds back because an update is already
-  waiting returns before 1183-1188, where finding nothing newer clears the notice. A check the user starts does clear
-  it. Bucket: `other`. `other` is right: a stale warning in a rare combination. What settles it: R-VJ0SC: "The warning
-  stays while the app runs, until a later check verifies and installs or finds nothing newer". R-B4A43 says the same.
-- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
-  item": the text quoted above states the required behavior, and main contradicts it.
-- Completion criteria: Do the nothing-newer check before the hold-back, or clear the notice there when nothing newer
-  exists. Add a test. About 30 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and
-  docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the
-  item back to the maintainer.
-- Execution: planned in `plans/queue/app-updates-keep-choices.md`
-
 ## unfitting-frame-reopens-maximized.md
 
 - Outcome: `fix spec`
@@ -3598,25 +3561,6 @@
   rule that a maximized window reopens maximized with a safe size behind it, and make the test that covers it match (a
   test-only change). No code change.
 - Execution: planned in `plans/queue/rules-hosts-and-app.md`
-
-## busy-user-check-cancels-automatic-retry.md
-
-- Outcome: `fix code`
-- Assessment: Another install of Farhelm is running, so the app is quietly waiting to try again. You check for updates
-  yourself and are told to try again in a moment; from then on the app also stops its own quick retries and waits a full
-  day. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  crates/farhelm-desktop/src/updater.rs:951 sets the last check time for every run, and 964-968 undoes that on a busy
-  result only when the check was automatic. 923-934 then waits for the daily interval. Bucket: `other`. `other` is
-  right: a delay of a day at most.
-- Decision: One question settled 26 findings: "Should adding, updating, removing and resuming a host work from the
-  host's real state, and never leave you stuck?" The maintainer chose "Fix all, and let a container host's address
-  change" on 2026-12-24: Includes a clearly worded “Forget this host” for a machine that is gone, which also drops
-  Farhelm's record of the containers and images there. If the machine only got a new address, you can enter it, and
-  Farhelm accepts it once it has confirmed the same machine and account. Nobody has worked out the size of that last
-  part. For this finding that means `fix code`.
-- Completion criteria: On a busy result, keep the retry schedule whoever started the check, and add a test. About 25
-  lines, tests included.
-- Execution: planned in `plans/queue/app-updates-keep-choices.md`
 
 ## busy-installer-retry-not-tested.md
 
