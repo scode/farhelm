@@ -938,3 +938,55 @@ approved. Where another plan has changed the same sentence on `main` first, keep
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-25 (claim a78922).
+
+### What is done
+
+In the Farhelm interface, some replies did not show what the agent wrote or did. Lines of a reply went missing, refused
+input cut a reply in two, a prompt that a newer one overtook said `Turn complete`, and an edit to a large file could
+show lines nobody touched as changed. On 2026-12-24 you decided to fix all thirteen of these findings.
+
+Everything you decided is built, in eight draft pull requests:
+[#6246](https://github.com/scode/farhelm/pull/6246/changes),
+[#6248](https://github.com/scode/farhelm/pull/6248/changes),
+[#6252](https://github.com/scode/farhelm/pull/6252/changes),
+[#6269](https://github.com/scode/farhelm/pull/6269/changes),
+[#6271](https://github.com/scode/farhelm/pull/6271/changes),
+[#6275](https://github.com/scode/farhelm/pull/6275/changes), [#6278](https://github.com/scode/farhelm/pull/6278/changes)
+and [#6279](https://github.com/scode/farhelm/pull/6279/changes). The tests that cover it pass, and the code reviews and
+the spec-compliance reviews are finished. A draft of the report is in the plan's record
+(`plan/direct-transcript-reads-right`).
+
+### What is missing
+
+A plan that changes text users see gets one last review of that wording. The repository's rules allow only one reviewer
+for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed out on the
+machine this plan ran on, so the review has not happened.
+
+The plan adds one sentence for users and changes no other. When an agent's edit is too long to show whole, the opened
+edit shows its first changed lines. Below them it now says:
+
+> Some of these changes are too long to show, and the line counts leave them out.
+
+The line counts are the numbers in the edit's row, such as `+12 −3`, which count only the lines that are shown. The
+planner suggested this sentence in the plan.
+
+### The question
+
+How should the wording review be settled?
+
+1. **Run the review on a machine where Antigravity is signed in**, over the whole stack (commits
+   `6cb2d3f221ad6ced6059cc3852c4b7284be11a5b..5ccf38619b0010de91a5a054d9753a7d076300a2`), and put its findings in the
+   answer. The landing monitor did this for earlier plans on its own machine. The next agent to take this plan applies
+   the findings, reruns the tests that quote the sentence, and delivers. If no machine is signed in, it costs you one
+   sign-in.
+2. **Accept this one sentence as it is, as an exception to that rule for this plan only.** The next agent delivers
+   without the review, and the report says so. The risk is small: nothing is lost if the sentence is clumsy. A later
+   change of the wording has one catch. Farhelm saves the sentence with the edit, so edits recorded before that change
+   would keep the old words.
+
+Recommendation: the first if a machine is signed in, since the review of one sentence is quick. Otherwise the second,
+rather than holding eight finished fixes back for it.
