@@ -2469,10 +2469,10 @@ fn listings_sent(commands: &Commands) -> usize {
     sent.count()
 }
 
-/// The GUI's channel admits one command at a time and resets the window when
-/// one stays unanswered for 30 seconds, so the leftover listing must give up on
-/// a container host that stopped answering instead of waiting out Podman's
-/// own 30-second command bound. Specified: with the host's `podman ps` held
+/// The GUI resets the window when a command stays unanswered for 30 seconds
+/// (R-JC44E), so the leftover listing must give up on a container host that
+/// stopped answering instead of waiting out Podman's own 30-second command
+/// bound. Specified: with the host's `podman ps` held
 /// and the clock paused, the listing answers 504 at `HOST_REPLY_BOUND` (to the
 /// timer's millisecond) naming the held host, and only that one although a
 /// second host was asked and answered, since the user has to know which

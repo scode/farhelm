@@ -606,7 +606,6 @@ fn add_probes_while_work_that_creates_no_session_is_in_flight(cx: &mut TestAppCo
         let (probe, body) = one_probe(&mut helm);
         assert_eq!(body["target"]["destination"], "dev@newbox", "{work:?}");
         assert_eq!(error_line(cx), None, "{work:?} refused nothing");
-        // The fake helm answers in the order the commands were sent: the other work's first.
         helm.reply(other, 200, None);
         helm.reply(
             probe,

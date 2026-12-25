@@ -13,21 +13,22 @@
 //! - **Read when it can change, never on a timer.** The list is not pushed, and reading it lists the user's whole
 //!   Tensorlake account, so it is read only when its answer can have changed: when the account read first says a key is
 //!   saved (the opening), on Refresh, after a Save or Clear of the key in either form of this opening, after every
-//!   answer to a Delete asked under the current key, and when the pushed hosts list gains or loses a Tensorlake host,
-//!   which changes what this helm owns. It is never read again on other changes of the fleet; the old list re-read on
-//!   every fleet notice while healthy (decided by the migration's coordinator on 2026-11-15).
-//! - **A key change retires the old key's list.** A Save or Clear of the key in either form (Tensorlake or
-//!   Credentials) closes an open Delete question and drops the rows, errors and checked time at once, before any read
-//!   answers, also when the save's answer could not be decoded and the account is being read again. A Delete confirmed
-//!   while the save was out then only ends its busy state when it answers: it was asked about a row the old key listed,
-//!   which the list no longer shows, and the read the key change started is ordered after it, so that read shows what
-//!   it did. Without this, the question (kept while Credentials is shown, and drawn again with Tensorlake) and the old
-//!   rows would offer to delete what the old key listed.
-//! - **Rounds.** Each read starts a new round, and only the newest round's answer is shown: two reads can be out at once
-//!   (a Tensorlake host coming while the first read is out), and the UI channel answers them in order, so without this
-//!   the older answer would end "Checking…" and show its rows for a moment before the newer one replaced them. An older
-//!   reply for the same key still proves which cached discoveries entered cleanup before the newer reply. A key change
-//!   invalidates that evidence too.
+//!   answer to a Delete while a key is saved, and when the pushed hosts list gains or loses a Tensorlake host, which
+//!   changes what this helm owns. It is never read again on other changes of the fleet; the old list re-read on every
+//!   fleet notice while healthy (decided by the migration's coordinator on 2026-11-15).
+//! - **A key change retires the old key's list.** A Save or Clear of the key in either form (Tensorlake or Credentials)
+//!   closes an open Delete question and drops the rows, errors and checked time at once, before any read answers, also
+//!   when the save's answer could not be decoded and the account is being read again. A Delete confirmed while the save
+//!   was out changes nothing here when it answers: it was asked about a row the old key listed, which the list no
+//!   longer shows. It only ends its busy state and, with a key saved, has the list read once more, since the read the
+//!   key change started runs beside the Delete and may have answered before it finished (R-B0TBS). Without this, the
+//!   question (kept while Credentials is shown, and drawn again with Tensorlake) and the old rows would offer to delete
+//!   what the old key listed.
+//! - **Rounds.** Each read starts a new round, and only the newest round's answer is shown: two reads can be out at
+//!   once (a Tensorlake host coming while the first read is out), and they answer in either order. Without this an
+//!   older answer would end "Checking…" early, or replace a newer list with an older one. While the newest read is
+//!   still out, an older reply for the same key still proves which cached discoveries entered cleanup, and drops those.
+//!   Once the newest has answered, an older reply changes nothing, and a key change invalidates its evidence too.
 //! - **What a read shows.** "Checking…" while the current round's read is out; then the rows, or "None found · checked
 //!   <time>" when there are none. A discovery failure keeps the last discovery rows and shows the reason above them.
 //!   Each answered read also gives the current cleanup rows, even during an outage. A cleanup supersedes discovery
@@ -42,8 +43,10 @@
 //! - **Focus follows the sandbox.** A row's ids come from its sandbox's id, so its Delete keeps focus when a read moves
 //!   the row (R-SAMRN, R-ZQ9X6). When a Delete goes away or becomes Cleaning up…, focus goes to Refresh instead of the
 //!   closest control, which can be another sandbox's Delete ([`choices::RefreshFocus`]).
-//! - **Plain commands.** Nothing here is a saved choice, so reads go out with [`crate::operations::read`] and Deletes
-//!   with [`crate::operations::send`]. Every name, state and reason is the helm's or Tensorlake's, drawn as host text.
+//! - **Plain commands beside the ordered ones.** Nothing here is a saved choice, so reads and Deletes skip the
+//!   operation store, and Tensorlake can take long to answer, so both go out unordered
+//!   ([`choices::read_route_unordered`], [`crate::operations::send_unordered`]) and hold up no other command. Every
+//!   name, state and reason is the helm's or Tensorlake's, drawn as host text.
 //! - **Times are the viewer's.** "None found · checked HH:MM" is the hours and minutes of the last answered read in the
 //!   viewer's local time, as R-NQXPW asks and the old list showed it; a row's creation time is the app's stamp, to the
 //!   second, in local time too ([`crate::local_time`]). The old creation time was UTC, to the minute; the maintainer
@@ -244,15 +247,16 @@ impl Sandboxes {
         self.key.is_some_and(|(saved, _)| saved)
     }
 
-    /// Start a new round. The UI channel answers reads in order, so superseded replies for this key can retire cached
-    /// discoveries before the current round applies its result. Only the current round can end "Checking…".
+    /// Start a new round. Only the current round can end "Checking…" and replace the list. A superseded reply for this
+    /// key that arrives while the current round is out can still retire cached discoveries; one that arrives after it
+    /// is older than what the list shows, and is ignored.
     fn read(&mut self, cx: &mut Context<Self>) {
         self.round += 1;
         self.checking = true;
         let round = self.round;
         let key = self.key;
         let list = cx.weak_entity();
-        choices::read_route(
+        choices::read_route_unordered(
             path(&["orphans"]),
             "GET /api/tensorlake/orphans",
             cx,
@@ -263,7 +267,9 @@ impl Sandboxes {
                     }
                     if list.round == round {
                         list.answered(answer, cx);
-                    } else if let Ok(answer) = answer {
+                    } else if list.checking
+                        && let Ok(answer) = answer
+                    {
                         list.forget_discoveries_in_cleanup(&answer.cleanups);
                         list.refresh_focus.take_over(cx);
                         cx.notify();
@@ -379,11 +385,11 @@ impl Sandboxes {
     /// Read again after Delete. On success, remove the deleted ID immediately so a failed follow-up cannot keep
     /// showing it as a leftover or a cleanup that needs retrying.
     ///
-    /// The answer touches the list only if the key state is still the one the Delete was asked under. The UI channel
-    /// answers in order, so that differs only for a Delete confirmed while a Save or Clear of the key was out: the
-    /// list has since dropped the row it was asked about, a refusal would describe a row no longer shown, and the read
-    /// the key change started is ordered after this Delete, so it already shows what the Delete did. Whatever key
-    /// state holds, the answer ends the Delete's busy state.
+    /// The answer changes the list only if the key state is still the one the Delete was asked under. After a Save or
+    /// Clear of the key meanwhile, the list has dropped the row it was asked about, and a refusal would describe a row
+    /// no longer shown. The list is then only read once more, if a key is saved: the read the key change started runs
+    /// beside this Delete and may have answered before it finished (R-B0TBS). Whatever key state holds, the answer ends
+    /// the Delete's busy state.
     fn delete(&mut self, row: OrphanSandbox, cx: &mut Context<Self>) {
         self.asked = None;
         if self.deleting {
@@ -400,7 +406,7 @@ impl Sandboxes {
         };
         let list = cx.weak_entity();
         let key = self.key;
-        let sent = crate::operations::send(
+        let sent = crate::operations::send_unordered(
             Method::Delete,
             path,
             None,
@@ -409,17 +415,15 @@ impl Sandboxes {
             move |answer, cx| {
                 let _ = list.update(cx, |list, cx| {
                     list.deleting = false;
-                    if list.key != key {
-                        cx.notify();
-                        return;
-                    }
-                    match answer {
-                        Ok(_) => {
-                            list.last_discovered.retain(|row| row.id != id);
-                            list.cleanups.retain(|row| row.id != id);
-                            list.refresh_focus.take_over(cx);
+                    if list.key == key {
+                        match answer {
+                            Ok(_) => {
+                                list.last_discovered.retain(|row| row.id != id);
+                                list.cleanups.retain(|row| row.id != id);
+                                list.refresh_focus.take_over(cx);
+                            }
+                            Err(reason) => list.delete_failure = Some(reason),
                         }
-                        Err(reason) => list.delete_failure = Some(reason),
                     }
                     if list.key_saved() {
                         list.read(cx);

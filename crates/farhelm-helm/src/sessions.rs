@@ -3998,7 +3998,9 @@ pub(crate) async fn rename_session(
 /// it has not reached by then as not delivered rather than refusing, since the
 /// value is already saved (`crate::credentials::save`).
 ///
-/// Each ordered command can hold the next one up to this bound. Twenty
+/// A command on the GUI's ordered lane can hold the next one up to this bound.
+/// The others (a session's Delete or Stop, a host probe and the plans of an
+/// Update and an Uninstall, among them) hold only their own control. Twenty
 /// seconds is several times what a responsive host takes for each of these,
 /// even over SSH (a Restart or Replace launches an agent and a Replace then
 /// deletes the source, which normally ends well inside it), and still well
@@ -4036,7 +4038,7 @@ pub(crate) async fn rename_session(
 /// the reason only in the log, if it fails
 /// (`environment::podman::list_leftovers` and `delete_leftover`,
 /// `hosts::remove_host`). The Tensorlake settings routes that wait on
-/// Tensorlake's API use the same bound (R-FECK4).
+/// Tensorlake's API use the same bound (R-E34X2).
 ///
 /// So is a recipe's Delete, whose cleanup waits on Tensorlake and on container
 /// hosts: once its cleanup has started, it replies that the deletion carries
@@ -4243,8 +4245,9 @@ async fn log_late_failure(
 /// its own: the routes that use this sit in the router's cancellable group,
 /// where dropping the handler is already the contract, or are GETs, which the
 /// owned group runs inline, so dropping one abandons nothing it owns.
-/// Bounding it keeps a host that never answers from holding every later
-/// command on the GUI's ordered channel behind it (R-FECK4).
+/// Bounding it answers before the GUI's watchdog when a host never does, and
+/// for the launcher's reads, which are ordered, keeps that host from holding
+/// every later command behind it (R-FECK4).
 pub(crate) async fn within_host_read_bound<T>(
     read: impl std::future::Future<Output = anyhow::Result<T>>,
 ) -> anyhow::Result<T> {

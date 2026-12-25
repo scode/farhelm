@@ -22,21 +22,24 @@
 //!   action does not clear it (R-6V03Q). Uninstall keeps its own notices and never warns, as in the old app.
 //! - **Always update** ([`always_update`]) asks for the hosts the attention list shows, exactly as its Update all does
 //!   ([`update::start_all`]), then turns on "Update remote hosts automatically" under the preference row's key, as the
-//!   Settings switch saves it. A failed save leaves the updates running; [`auto_update_failed`] then says so while the
-//!   preference still reads off, until a newer choice of that preference: a later Always update, its Try again
-//!   ([`retry_auto_update`], which saves only the preference), or a press of the Settings switch
-//!   ([`auto_update_chosen`]). A save the operation store refuses because another preference save is in flight is a
-//!   failed save too: nothing was saved.
+//!   Settings switch saves it. The save waits until every Update asked for has its first planning answer
+//!   ([`plans_asked`], [`plan_answered`]): turning the preference on starts automatic Updates in the helm, and one of
+//!   those could otherwise claim a host before the user's own request for it (R-WG0C4). Meanwhile nothing holds the
+//!   preference row's key, so other preferences save as usual, and a newer choice of this one drops the waiting save. A
+//!   failed save leaves the updates running; [`auto_update_failed`] then says so while the preference still reads off,
+//!   until a newer choice of that preference: a later Always update, its Try again ([`retry_auto_update`], which saves
+//!   only the preference), or a press of the Settings switch ([`auto_update_chosen`]). A save the operation store
+//!   refuses because another preference save is in flight is a failed save too: nothing was saved.
 //!
 //! ## What is kept, and for how long
 //!
-//! The warnings, whether Hosts is open, and Always update's choice and failure live in one app global tagged with the
-//! entity id of the operation store they were made under. Every read compares that id with the current UI session's
-//! store, so a reset forgets all of it, as it forgets R-M8TK3's update dismissal, and as the old app's reload did. A
-//! global rather than a field of the Hosts panel, because the completions of refused requests ([`failed`]) and of
-//! Always update's save have no handle on the panel. The panel's store subscription follows the pushed host progress
-//! into it ([`follow`]), whether or not Hosts shows; the sidebar tells the panel when it shows and hides it, which is how
-//! this module knows whether Hosts is open.
+//! The warnings, whether Hosts is open, and Always update's choice, waiting save and failure live in one app global
+//! tagged with the entity id of the operation store they were made under. Every read compares that id with the current
+//! UI session's store, so a reset forgets all of it, as it forgets R-M8TK3's update dismissal, and as the old app's
+//! reload did. A global rather than a field of the Hosts panel, because the completions of refused requests
+//! ([`failed`]) and of Always update's save have no handle on the panel. The panel's store subscription follows the
+//! pushed host progress into it ([`follow`]), whether or not Hosts shows; the sidebar tells the panel when it shows and
+//! hides it, which is how this module knows whether Hosts is open.
 //!
 //! A run already failed when this UI session first sees it warns too (the old app's first read did the same), so after
 //! a reset a failure the helm still retains warns again.
@@ -334,6 +337,11 @@ struct State {
     choice: u64,
     /// The choice whose save failed, if it was the newest when it failed.
     failed_save: Option<u64>,
+    /// How many Updates asked for in this UI session have no first planning answer yet, those Update all still holds
+    /// back included.
+    planning: usize,
+    /// The choice whose save waits for `planning` to reach zero. A newer choice drops it.
+    waiting_save: Option<u64>,
 }
 
 impl State {
@@ -402,10 +410,20 @@ impl State {
         }
     }
 
-    /// A new choice of "Update remote hosts automatically": its number, which retires any earlier failed save.
+    /// A new choice of "Update remote hosts automatically": its number, which retires any earlier failed save and drops
+    /// any earlier save still waiting.
     fn choose(&mut self) -> u64 {
         self.choice += 1;
+        self.waiting_save = None;
         self.choice
+    }
+
+    /// The waiting save's choice, once no Update waits for its first planning answer. Taken, so each choice saves once.
+    fn save_due(&mut self) -> Option<u64> {
+        if self.planning > 0 {
+            return None;
+        }
+        self.waiting_save.take()
     }
 
     /// The save of choice `choice` failed: keep it while it is the newest choice.
@@ -518,21 +536,53 @@ pub fn auto_updates_on(cx: &App) -> bool {
 }
 
 /// The attention list's Always update, pressed with `mark` taken in its handler: Update every host of `hosts` (the
-/// displayed Update rows) whose Update is available, as Update all does, then save the preference on
-/// ([`retry_auto_update`]'s save). The save goes out even when a session launch holds the updates back, which the Hosts
-/// panel's line reports as for Update all.
+/// displayed Update rows) whose Update is available, as Update all does, then save the preference on once each has its
+/// first planning answer (the module docs), at once when none is waiting for one. The save goes out even when a session
+/// launch holds the updates back, which the Hosts panel's line reports as for Update all.
+///
+/// The choice is made at the press, not when the save goes out, so whatever the user chooses in between is newer.
 pub fn always_update(hosts: &[i64], mark: Mark, window: &mut Window, cx: &mut App) {
+    choose_auto_update(cx);
     update::start_all(hosts, mark, window, cx);
-    save_auto_update(cx);
+    save_when_planned(cx);
 }
 
-/// The Try again beside Always update's failure: save the preference on again, without asking for any Update.
+/// The Try again beside Always update's failure: save the preference on again, without asking for any Update. Updates
+/// asked for elsewhere hold it back as they do Always update's own save.
 pub fn retry_auto_update(cx: &mut App) {
-    save_auto_update(cx);
+    choose_auto_update(cx);
+    save_when_planned(cx);
+}
+
+/// Choose automatic updates on, with the save waiting for [`save_when_planned`].
+fn choose_auto_update(cx: &mut App) {
+    change(cx, |state| state.waiting_save = Some(state.choose()));
+}
+
+/// `count` more Updates were asked for, each to be reported by one [`plan_answered`].
+pub(super) fn plans_asked(count: usize, cx: &mut App) {
+    change(cx, |state| state.planning += count);
+}
+
+/// One of those Updates has its first planning answer, of any kind, or will never be sent.
+pub(super) fn plan_answered(cx: &mut App) {
+    change(cx, |state| {
+        state.planning = state.planning.saturating_sub(1)
+    });
+    save_when_planned(cx);
+}
+
+/// Send Always update's waiting save if no Update waits for its first planning answer any more.
+fn save_when_planned(cx: &mut App) {
+    let mut due = None;
+    change(cx, |state| due = state.save_due());
+    if let Some(choice) = due {
+        save_auto_update(choice, cx);
+    }
 }
 
 /// The user made a newer choice of "Update remote hosts automatically" than any earlier Always update, from the
-/// Settings switch: an earlier failed save stops showing.
+/// Settings switch: an earlier failed save stops showing, and one still waiting is never sent.
 pub(crate) fn auto_update_chosen(cx: &mut App) {
     change(cx, |state| {
         state.choose();
@@ -546,10 +596,10 @@ pub fn auto_update_failed(cx: &App) -> bool {
     !auto_updates_on(cx) && kept(cx).is_some_and(State::save_error)
 }
 
-/// Save "Update remote hosts automatically" on, as a new choice, under the preference row's key: as the Settings switch
-/// saves it, and not retried. A refusal, or a start refused because another preference save holds the key, records the
-/// failure for [`auto_update_failed`].
-fn save_auto_update(cx: &mut App) {
+/// Save "Update remote hosts automatically" on, for the choice `choice`, under the preference row's key: as the
+/// Settings switch saves it, and not retried. A refusal, or a start refused because another preference save holds the
+/// key, records the failure for [`auto_update_failed`].
+fn save_auto_update(choice: u64, cx: &mut App) {
     let Some(operations) = session::current_operations(cx) else {
         return;
     };
@@ -560,8 +610,6 @@ fn save_auto_update(cx: &mut App) {
             return;
         }
     };
-    let mut choice = 0;
-    change(cx, |state| choice = state.choose());
     let started = operations.update(cx, |operations, cx| {
         operations.start(&OpKey::preferences(), command, cx, move |settled, cx| {
             if let Outcome::Refused(_) = settled.outcome {

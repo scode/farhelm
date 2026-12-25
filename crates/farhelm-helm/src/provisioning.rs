@@ -8527,11 +8527,11 @@ master.touch()
     /// the probe carries on: once the host answers with a running supervisor,
     /// that host is registered although nobody is waiting for the reply.
     ///
-    /// Why: the GUI's channel admits one command at a time and resets the
-    /// window when one stays unanswered for 30 seconds, while an SSH probe
-    /// can take far longer. Without the bound a slow host would reset the
-    /// window; without the probe carrying on, a supervisor that answered just
-    /// after the timeout would be lost. The paused clock makes the bound exact.
+    /// Why: the GUI resets the window when a command stays unanswered for 30
+    /// seconds (R-JC44E), while an SSH probe can take far longer. Without the
+    /// bound a slow host would reset the window; without the probe carrying
+    /// on, a supervisor that answered just after the timeout would be lost.
+    /// The paused clock makes the bound exact.
     #[farhelm_testtrace::test(start_paused = true)]
     async fn probe_route_answers_a_stalled_host_within_the_bound_and_still_registers_it_later() {
         let mut harness = harness().await;

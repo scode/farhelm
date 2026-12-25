@@ -2124,8 +2124,8 @@ pub(crate) async fn within_reply_bound<T>(reply: impl Future<Output = T>) -> T {
     .expect("answered by the host reply bound")
 }
 
-/// Assert that `what` answered at `HOST_REPLY_BOUND` itself, `waited` being measured on a paused clock. The GUI's
-/// channel runs one command at a time and resets the window when one stays unanswered for 30 seconds, so a route that
+/// Assert that `what` answered at `HOST_REPLY_BOUND` itself, `waited` being measured on a paused clock. The GUI
+/// resets the window when a command stays unanswered for 30 seconds, whichever lane it is on, so a route that
 /// waits on a host must give up at the bound: neither earlier (a premature refusal) nor later. The timer wheel rounds a
 /// deadline up to its next millisecond, which is the only slack allowed. That holds only under the caller's premise:
 /// the clock is paused, and nothing on the reply's path after the bound fires waits on a timer or on I/O outside the

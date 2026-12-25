@@ -27,8 +27,13 @@
 //!   in Settings saves (`super::agent_trust` has the reasoning): the account has no key of its own, and the embedded
 //!   helm answers a key save in milliseconds. A press the key refuses says so under the form ([`Refused`]).
 //! - **Test is not a save.** It asks the helm to list sandboxes with the saved key (never the field's text) and reports
-//!   how many it sees; it changes nothing, so it is an ordinary command ([`crate::operations::send`]), as ntfy's Send
-//!   test is. While Test or Clear is out the form is locked, as the old one was.
+//!   how many it sees; it changes nothing, so it is a plain command, as ntfy's Send test is. It waits on Tensorlake, so
+//!   it goes out beside the ordered commands ([`crate::operations::send_unordered`]) and holds none of them up.
+//! - **One piece of key work at a time, over both forms.** While a Save, Clear or Test of either form is out, both are
+//!   locked ([`TensorlakeAccount::key_busy`]), as they are while either checks or asks about a typed key before saving
+//!   it ([`TensorlakeKey::waits_for_key`]). A Test runs beside a save, so a Save or Clear pressed in the other form
+//!   meanwhile would otherwise leave the Test reporting on a key that is no longer the saved one. Only the form that
+//!   asked holds Settings open for it ([`TensorlakeKey::working`]).
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::tensorlake::{
@@ -109,10 +114,10 @@ fn test_message(result: TestResult) -> String {
 /// needs it first shows, which is when it reads the route.
 ///
 /// Every done save through `PUT /api/tensorlake` answers with the whole settings, and the account takes that answer
-/// whole. The UI channel admits one command at a time and answers them in order (R-17MA0), so
-/// the read's answer and every save's reach the account in the order they were sent, and none carries an older stored
-/// value than the answer before it. That is why taking an answer whole is safe here, where the old form, whose requests
-/// could overtake each other, copied only the field its control owned.
+/// whole. The read and the saves are all ordered commands, which the UI channel runs one at a time and answers in order
+/// (R-17MA0), so the read's answer and every save's reach the account in the order they were sent, and none carries an
+/// older stored value than the answer before it. That is why taking an answer whole is safe here, where the old form,
+/// whose requests could overtake each other, copied only the field its control owned.
 pub(super) struct TensorlakeAccount {
     /// The helm's settings: the read's answer, then each done save's. `None` until the read answers, and again after a
     /// done Save or Clear of the key whose answer did not decode, until the read that follows it answers.
@@ -125,13 +130,15 @@ pub(super) struct TensorlakeAccount {
     key_saves: u64,
     /// How many answers the account has had in this opening: a read's, done or failed, or a done save's. The SSH key
     /// group tells an answer that came after a refused Create SSH key from earlier ones by it
-    /// ([`super::tensorlake_ssh_key`]); the UI channel answers in the order it sends, so any later answer says what the
-    /// helm stores now.
+    /// ([`super::tensorlake_ssh_key`]); the reads and saves counted here are answered in the order they were sent, so
+    /// any later answer says what the helm stores now.
     answers: u64,
     /// The form whose typed key is being checked, or waits for its question's answer, before it is saved. Both forms
     /// write the one key, so it holds Save, Clear and Test in both: another write in between would make the check and
     /// the question speak of a saved key that is gone.
     key_check: Option<KeyCheckAt>,
+    /// Whether a Save, Clear or Test of the key is out from either form (the module docs).
+    key_busy: bool,
 }
 
 impl TensorlakeAccount {
@@ -144,6 +151,7 @@ impl TensorlakeAccount {
             key_saves: 0,
             answers: 0,
             key_check: None,
+            key_busy: false,
         }
     }
 
@@ -155,6 +163,17 @@ impl TensorlakeAccount {
     /// A form's check starts, asks its question or, with `None`, ends. Every form of the opening hears of it.
     fn set_key_check(&mut self, check: Option<KeyCheckAt>, cx: &mut Context<Self>) {
         self.key_check = check;
+        cx.notify();
+    }
+
+    /// Whether a Save, Clear or Test of the key is out from either form.
+    pub(super) fn key_busy(&self) -> bool {
+        self.key_busy
+    }
+
+    /// A Save, Clear or Test of the key went out, or was answered. Every form redraws and locks or unlocks its field.
+    fn set_key_busy(&mut self, busy: bool, cx: &mut Context<Self>) {
+        self.key_busy = busy;
         cx.notify();
     }
 
@@ -354,7 +373,8 @@ pub(super) struct TensorlakeKey {
     /// Where it is drawn ([`Place`]).
     place: Place,
     key: DraftInput,
-    /// Whether Clear or Test is out; Save's own flight is the draft's.
+    /// Whether this form's Clear or Test is out; Save's own flight is the draft's. Both forms' work together is the
+    /// account's ([`TensorlakeAccount::key_busy`]).
     working: bool,
     /// What this form's Save waits for before it sends the key.
     check: KeyCheckStep,
@@ -455,13 +475,10 @@ impl TensorlakeKey {
         self.account.read(cx).key_set()
     }
 
-    /// Whether the controls take no input: before the account's read has answered, while Save, Clear or Test is out,
-    /// and while either form checks or asks about a typed key.
+    /// Whether the controls take no input: before the account's read has answered, while a Save, Clear or Test of either
+    /// form is out, and while either form checks or asks about a typed key.
     fn locked(&self, cx: &App) -> bool {
-        self.key_set(cx).is_none()
-            || self.working
-            || self.key.draft().is_saving()
-            || self.waits_for_key(cx)
+        self.key_set(cx).is_none() || self.account.read(cx).key_busy() || self.waits_for_key(cx)
     }
 
     /// Whether either form's typed key is being checked or waits for an answer, which holds Save in both.
@@ -503,9 +520,23 @@ impl TensorlakeKey {
         )
     }
 
-    /// Test and Clear hold Save for this copy of the key field.
-    pub(super) fn holds_save(&self) -> bool {
+    /// Work on the key from either form holds Save for this copy of the key field.
+    pub(super) fn holds_save(&self, cx: &App) -> bool {
+        self.account.read(cx).key_busy()
+    }
+
+    /// Whether this form's own Clear or Test is out, which holds a close of Settings. The other form's work does not
+    /// count here: it holds the close itself, and only the form that asked gets the answer that lets the close go on.
+    pub(super) fn working(&self) -> bool {
         self.working
+    }
+
+    /// This form's Save, Clear or Test was answered: first thing in every completion, so that whatever follows (a
+    /// waiting close, the next form of a Save all) finds the key free.
+    fn finished(&mut self, cx: &mut Context<Self>) {
+        self.working = false;
+        self.account
+            .update(cx, |account, cx| account.set_key_busy(false, cx));
     }
 
     /// Compare keys using the same trimming as Save. The value stays in memory and never goes in the close question.
@@ -691,6 +722,7 @@ impl TensorlakeKey {
             window,
             cx,
             move |form, settled, cx| {
+                form.finished(cx);
                 match &settled.outcome {
                     Outcome::Done(body) => {
                         form.outcome = Some((Ok("API key saved".into()), String::new()));
@@ -735,7 +767,7 @@ impl TensorlakeKey {
             operations.start(&OpKey::preferences(), command, cx, move |settled, cx| {
                 let outcome = settled.outcome.clone();
                 let _ = form.update(cx, |form, cx| {
-                    form.working = false;
+                    form.finished(cx);
                     match outcome {
                         Outcome::Done(body) => {
                             form.outcome = Some((Ok("API key cleared".into()), String::new()));
@@ -767,7 +799,11 @@ impl TensorlakeKey {
     fn started(&mut self, started: Result<(), NotStarted>, cx: &mut Context<Self>) {
         self.refused.record(ID, &started);
         match started {
-            Ok(()) => self.outcome = None,
+            Ok(()) => {
+                self.outcome = None;
+                self.account
+                    .update(cx, |account, cx| account.set_key_busy(true, cx));
+            }
             Err(not_started) => tracing::debug!(?not_started, "Tensorlake key not saved"),
         }
         self.hold(cx);
@@ -789,21 +825,29 @@ impl TensorlakeKey {
         let shown = format!("POST {}", path.as_str());
         let named = shown.clone();
         let form = cx.weak_entity();
-        let sent =
-            crate::operations::send(Method::Post, path, None, shown, cx, move |answer, cx| {
+        let sent = crate::operations::send_unordered(
+            Method::Post,
+            path,
+            None,
+            shown,
+            cx,
+            move |answer, cx| {
                 let result = crate::operations::decode::<TestResult>(answer, &named);
                 let _ = form.update(cx, |form, cx| {
-                    form.working = false;
+                    form.finished(cx);
                     let typed = form.key.draft().value().clone();
                     form.outcome = Some((result.map(|result| test_message(result).into()), typed));
                     form.hold(cx);
                     let failed = matches!(form.outcome, Some((Err(_), _)));
                     form.save_receipt.settled_other(failed, cx);
                 });
-            });
+            },
+        );
         if sent {
             self.working = true;
             self.outcome = None;
+            self.account
+                .update(cx, |account, cx| account.set_key_busy(true, cx));
             self.hold(cx);
         }
     }
@@ -815,7 +859,7 @@ impl Render for TensorlakeKey {
         let weak = cx.weak_entity();
         let key_set = self.key_set(cx);
         let checking = matches!(self.check, KeyCheckStep::Out);
-        let working = self.working || self.key.draft().is_saving() || checking;
+        let working = self.account.read(cx).key_busy() || checking;
         let busy = working || self.waits_for_key(cx);
         let question = self.question(cx).cloned();
         let elsewhere = self

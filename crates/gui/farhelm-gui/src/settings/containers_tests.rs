@@ -19,7 +19,7 @@ use super::tensorlake_tests::press;
 use super::tests::{
     InFront, ask_to_close_over_a_draft, available, drawn, finish_a_closing_checkout_save, heading,
     label_of, open_rail, open_rail_serving, open_rail_with, open_rail_with_hosts, open_settings,
-    painted, push_hosts, reach, section_button, sent, sent_reads, start_a_closing_checkout_save,
+    painted, push_hosts, reach, section_button, sent, start_a_closing_checkout_save,
     type_a_checkout_draft,
 };
 use crate::hosts::tests::{aliased, connected, host, hosts};
@@ -1015,7 +1015,7 @@ fn an_ordinary_close_and_a_discard_do_not_wait_for_a_leftover_delete(cx: &mut Te
     click(cx, "settings-close");
     assert!(!any_open(cx), "Close does not wait for the Delete");
     assert_eq!(sent(&mut helm), []);
-    // The helm answers in order, so the next opening's reads would queue behind this Delete.
+    // Answered before the next opening, so that only that opening's own commands are out below.
     helm.reply(
         first.id,
         502,
@@ -1064,11 +1064,10 @@ fn a_leftover_with_a_host_row_is_deleted_through_host_removal(cx: &mut TestAppCo
 
 // ---- Refresh rounds ------------------------------------------------------------------------------------------------
 
-/// A Refresh pressed while the previous round's checks are still out must not let that round's later answers undo it:
-/// a stale refusal would replace the rows. The helm answers in send order, so the old round's checks answer after
-/// Refresh but before its reads. Specified: with the first round's two checks unanswered, Refresh sends a new round;
-/// the old checks then answering (one 202, one refused) show nothing and send nothing; the new round's answers leave
-/// the rows showing, and send nothing more.
+/// A Refresh pressed while the previous round's checks are still out must not let that round's later answers undo it: a
+/// stale refusal would replace the rows. Specified: with the first round's two checks unanswered, Refresh sends a new
+/// round; the old checks then answering (one 202, one refused) show nothing and send nothing; the new round's answers
+/// leave the rows showing, and send nothing more.
 #[gpui::test]
 fn a_refresh_drops_the_older_rounds_check_answers(cx: &mut TestAppContext) {
     let ready = |id, name| container_host(id, name, false, Some((100, None)));
@@ -1103,38 +1102,62 @@ fn a_refresh_drops_the_older_rounds_check_answers(cx: &mut TestAppContext) {
     assert_eq!(sent(&mut helm), [], "nothing more from either round");
 }
 
-/// The leftovers read needs its own guard: a read the old round sent before Refresh answers after it, in send order,
-/// and taken as the newest it would put stale rows on screen. Specified: with the old round's leftovers read out when
-/// Refresh is pressed, its answer (a leftover named stale-leftover) shows nothing, and the section goes on reading
-/// until the new round's answer shows "None found".
+/// A listing waits on every container host, so a second one asked meanwhile would only add to that wait. Refresh
+/// therefore does nothing while a listing is out, and it stays a control that keeps the focus of whoever pressed it by
+/// keyboard (R-7P3DR). Specified: with the first listing out, Refresh pressed with Space sends nothing, keeps focus and
+/// takes no press; once the listing answers, Refresh sends a new round.
 #[gpui::test]
-fn an_older_rounds_leftovers_answering_after_a_refresh_are_dropped(cx: &mut TestAppContext) {
+fn refresh_does_nothing_while_a_listing_is_out(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
     let first = show_containers(&mut helm, cx, &[]);
-    click(cx, "containers-refresh");
-    let reads = sent_reads(&mut helm);
-    let paths: Vec<&str> = reads.iter().map(|(_, path)| path.as_str()).collect();
-    assert_eq!(
-        paths,
-        [LEFTOVERS],
-        "premise: Refresh reads the leftovers again"
-    );
-    helm.reply(
-        first.leftovers,
-        200,
-        Some(listed(json!([leftover("stale-leftover", None)]), &[])),
-    );
-    settle(cx);
-    let shown = painted(cx);
-    assert!(
-        !shown.contains("stale-leftover"),
-        "the old round's leftovers are dropped"
-    );
-    assert!(shown.contains("Checking for other containers…"), "{shown}");
+    press(cx, "containers-refresh");
+    assert_eq!(sent(&mut helm), [], "a listing is out already");
+    assert_eq!(focused_id(cx).as_deref(), Some("containers-refresh"));
+    assert_eq!(pressable(cx, "containers-refresh"), Some(false));
 
-    helm.reply(reads[0].0, 200, Some(listed(json!([]), &[])));
+    helm.reply(first.leftovers, 200, Some(listed(json!([]), &[])));
     settle(cx);
     assert!(painted(cx).contains("None found"));
+    assert_eq!(focused_id(cx).as_deref(), Some("containers-refresh"));
+    keys(cx, "space");
+    round(&mut helm, &[]);
+}
+
+/// Listings run beside each other and can answer in either order, and only the newest knows what a Delete did. An older
+/// one applied after it would bring a deleted container back, with a Delete that can only fail.
+///
+/// Specified: with a listing out that Refresh asked for, a leftover's Delete is confirmed and done, which asks for a
+/// newer listing. The newer one answers that nothing is left, and the older one, still naming the container, then
+/// changes nothing. Answered the other way round, the older one shows nothing and leaves the section checking.
+#[gpui::test]
+fn an_older_container_list_never_replaces_a_newer_one(cx: &mut TestAppContext) {
+    let stale = || listed(json!([leftover("Interrupted launch", None)]), &[]);
+    for older_first in [false, true] {
+        let mut app = cx.new_app();
+        let (mut helm, cx, _gear) = open_rail(&mut app, &Preferences::default());
+        show_containers_with(&mut helm, cx, &[], stale());
+        click(cx, "containers-refresh");
+        let older = round(&mut helm, &[]);
+        let delete = confirm_the_leftover_delete(&mut helm, cx);
+        helm.reply(delete.id, 200, None);
+        settle(cx);
+        let newer = round(&mut helm, &[]);
+        if older_first {
+            helm.reply(older.leftovers, 200, Some(stale()));
+            settle(cx);
+            assert!(!drawn(cx, LEFTOVER_DELETE), "the older listing is dropped");
+            assert_eq!(pressable(cx, "containers-refresh"), Some(false));
+        }
+        helm.reply(newer.leftovers, 200, Some(listed(json!([]), &[])));
+        settle(cx);
+        assert!(painted(cx).contains("None found"));
+        if !older_first {
+            helm.reply(older.leftovers, 200, Some(stale()));
+            settle(cx);
+            assert!(!drawn(cx, LEFTOVER_DELETE), "the older listing is dropped");
+            assert!(painted(cx).contains("None found"));
+        }
+    }
 }
 
 // ---- Hosts that may end sessions at logout -------------------------------------------------------------------------

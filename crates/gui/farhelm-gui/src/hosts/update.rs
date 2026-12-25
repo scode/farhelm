@@ -19,6 +19,15 @@
 //!   host with nothing running or in flight on it that does not run a newer Farhelm. Update all ([`start_all`]) sends it
 //!   for every listed host that rule admits at the click, so a busy host is skipped rather than queued and the helm's own
 //!   machine, whose Update is greyed, is left out; each host keeps its own progress and result.
+//! - **At most four hosts of an Update all wait for their first planning answer** ([`PLANS_OUT`]). The helm plans four
+//!   hosts at a time and counts the wait for a free place against each request's reply bound (R-WWEPC), so with all
+//!   sent at once the last hosts could time out without having been checked (R-WG0C4). The others are held under their
+//!   own keys ([`operations::Operations::hold`]), so their rows read "Updating…" too, and each first answer sends the
+//!   next. The count goes by first answers, not by finished Updates: a sign-in question or a refusal frees the helm's
+//!   place just as a plan does. Only the helm's own timeout reply does not, since the check behind it goes on. After
+//!   several of those the last hosts can still time out unchecked, and Update all can be pressed again.
+//! - **Always update counts the plans without a first answer** ([`super::status`]), held hosts and single Updates
+//!   included, and saves its preference once there are none.
 //! - **Refused before sending.** While a session launch is in flight anywhere ([`super::launch_in_flight`]: the
 //!   launcher's New or Clone, a session's Restart or Replace), an Update is not sent, and the Hosts panel's line says
 //!   why once per press, naming the host ("Update <host>: not started, …", or "Re-run <host>: …" for the menu's Re-run
@@ -47,6 +56,10 @@
 //! The refusal dialog draws Remove for a refusal the helm marks "remove instead" ([`super::refusal`]); the helm sets
 //! that marker only on an uninstall plan's refusals, and the old Update never offered Remove, so an Update's refusal
 //! draws Close alone.
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::Rc;
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::ui_channel::{HostStateView, HostView};
@@ -150,11 +163,58 @@ fn start_as(verb: &'static str, host: i64, mark: Mark, window: &mut Window, cx: 
         super::setup::not_started(line.text(format!(": {}", super::LAUNCH_IN_FLIGHT)), cx);
         return;
     }
-    start_with(host, mark, window.window_handle(), cx);
+    if start_with(
+        host,
+        mark,
+        window.window_handle(),
+        Box::new(super::status::plan_answered),
+        cx,
+    ) {
+        super::status::plans_asked(1, cx);
+    }
+}
+
+/// How many hosts of one Update all wait for a first planning answer at a time: as many as the helm plans at once (the
+/// module docs).
+const PLANS_OUT: usize = 4;
+
+/// One Update all's hosts whose Update has not been sent yet, each held under its own key, with what sending needs.
+struct Batch {
+    waiting: RefCell<VecDeque<i64>>,
+    mark: Mark,
+    window: AnyWindowHandle,
+}
+
+impl Batch {
+    /// Send the Update of the next waiting host whose Update is still available, and send another once it has its first
+    /// answer. A host the registry dropped, or whose own automatic Update began, while it waited is skipped; for
+    /// [`super::status`]'s count it is answered, since nothing will be.
+    fn send_next(self: Rc<Self>, cx: &mut App) {
+        loop {
+            let Some(host) = self.waiting.borrow_mut().pop_front() else {
+                return;
+            };
+            // Released right before the start, which admits only a free key; a launch cannot get in between.
+            if let Some(operations) = session::current_operations(cx) {
+                let key = OpKey::host(&HostView::key(host));
+                operations.update(cx, |operations, cx| operations.release(&key, cx));
+            }
+            let batch = Rc::clone(&self);
+            let answered = Box::new(move |cx: &mut App| {
+                batch.send_next(cx);
+                super::status::plan_answered(cx);
+            });
+            if is_available(host, cx) && start_with(host, self.mark, self.window, answered, cx) {
+                return;
+            }
+            super::status::plan_answered(cx);
+        }
+    }
 }
 
 /// Update every host of `hosts` whose Update is available now ([`available`]), each as [`start`] would, with `mark`
 /// taken in the press's handler. The others are skipped: busy, the helm's own machine, too new, or no longer listed.
+/// Only [`PLANS_OUT`] of them are sent now; the rest are held and follow as answers come (the module docs).
 pub(crate) fn start_all(hosts: &[i64], mark: Mark, window: &mut Window, cx: &mut App) {
     // One line for the press, not one per host it would have updated.
     if super::launch_in_flight(cx) {
@@ -162,15 +222,32 @@ pub(crate) fn start_all(hosts: &[i64], mark: Mark, window: &mut Window, cx: &mut
         super::setup::not_started(line, cx);
         return;
     }
-    let handle = window.window_handle();
-    // Decided before any is sent: starting one host's Update changes nothing another's availability depends on.
-    let available: Vec<i64> = hosts
-        .iter()
-        .copied()
-        .filter(|host| is_available(*host, cx))
-        .collect();
-    for host in available {
-        start_with(host, mark, handle, cx);
+    let Some(operations) = session::current_operations(cx) else {
+        return;
+    };
+    // Every host is held before any is sent, so all their rows read as updating from the press on and nothing else can
+    // start on one that waits.
+    let mut waiting = VecDeque::new();
+    for host in hosts.iter().copied() {
+        let key = OpKey::host(&HostView::key(host));
+        if is_available(host, cx)
+            && operations
+                .update(cx, |operations, cx| {
+                    operations.hold(&key, Work::UpdateHost, cx)
+                })
+                .is_ok()
+        {
+            waiting.push_back(host);
+        }
+    }
+    super::status::plans_asked(waiting.len(), cx);
+    let batch = Rc::new(Batch {
+        waiting: RefCell::new(waiting),
+        mark,
+        window: window.window_handle(),
+    });
+    for _ in 0..PLANS_OUT {
+        Rc::clone(&batch).send_next(cx);
     }
 }
 
@@ -194,46 +271,75 @@ fn not_started_line() -> HostSentence {
     HostSentence::new("hosts-update-not-started")
 }
 
-/// [`start`] for `window`, once no launch holds it back.
-fn start_with(host: i64, mark: Mark, window: AnyWindowHandle, cx: &mut App) {
+/// [`start`] for `window`, once no launch holds it back. Whether the plan request was sent; `answered` runs once it has
+/// its first answer ([`setup_sign_in::plan`]), and never when this says `false`.
+fn start_with(
+    host: i64,
+    mark: Mark,
+    window: AnyWindowHandle,
+    answered: setup_sign_in::FirstAnswer,
+    cx: &mut App,
+) -> bool {
     let key = OpKey::host(&HostView::key(host));
     let command = match plan_command(host) {
         Ok(command) => command,
         Err(error) => {
             tracing::debug!(?error, "host update plan not built");
-            return;
+            return false;
         }
     };
     let planned = key.clone();
-    let started = setup_sign_in::plan(key, command, mark, window, cx, move |result, mark, cx| {
-        let settled = match result {
-            Ok(settled) => settled,
-            Err(reason) => {
-                note(&planned, reason, cx);
-                super::status::failed(host, super::status::Action::Update, cx);
-                return;
+    let started = setup_sign_in::plan(
+        key,
+        command,
+        mark,
+        window,
+        cx,
+        Some(answered),
+        move |result, mark, cx| {
+            let settled = match result {
+                Ok(settled) => settled,
+                Err(reason) => {
+                    note(&planned, reason, cx);
+                    super::status::failed(host, super::status::Action::Update, cx);
+                    return;
+                }
+            };
+            match &settled.outcome {
+                Outcome::Done(body) => confirm(host, &planned, body.clone(), mark, window, cx),
+                // The dialog opens only through the press's mark, which the layer manager refuses once the user has
+                // moved on. Shown there, the refusal is dropped from the store's record under the host's key, so the
+                // row neither shows it again nor opens for it, as the old app kept it in the dialog alone; not shown,
+                // it stays under the row, the one place left to show it.
+                Outcome::Refused(refusal) => {
+                    super::status::failed(host, super::status::Action::Update, cx);
+                    refusal::show_and_forget(
+                        host,
+                        "Update host",
+                        refusal,
+                        &planned,
+                        &mark,
+                        window,
+                        cx,
+                    );
+                }
+                // The pending reply has already been handled by the sign-in continuation.
+                Outcome::Accepted(_) => {}
             }
-        };
-        match &settled.outcome {
-            Outcome::Done(body) => confirm(host, &planned, body.clone(), mark, window, cx),
-            // The dialog opens only through the press's mark, which the layer manager refuses once the user has
-            // moved on. Shown there, the refusal is dropped from the store's record under the host's key, so the
-            // row neither shows it again nor opens for it, as the old app kept it in the dialog alone; not shown,
-            // it stays under the row, the one place left to show it.
-            Outcome::Refused(refusal) => {
-                super::status::failed(host, super::status::Action::Update, cx);
-                refusal::show_and_forget(host, "Update host", refusal, &planned, &mark, window, cx);
-            }
-            // The pending reply has already been handled by the sign-in continuation.
-            Outcome::Accepted(_) => {}
-        }
-    });
+        },
+    );
     match started {
         // A line about an Update not started belongs to that press; one has started since.
-        Ok(()) => super::setup::forget_not_started(cx),
+        Ok(()) => {
+            super::setup::forget_not_started(cx);
+            true
+        }
         // Busy: no control offers Update while the host's key is held, so this is a press racing a frame, and it records
         // nothing. Retired: a reset's generic connection-lost notice is the report.
-        Err(not_started) => tracing::debug!(?not_started, "host update not sent"),
+        Err(not_started) => {
+            tracing::debug!(?not_started, "host update not sent");
+            false
+        }
     }
 }
 

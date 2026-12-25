@@ -359,17 +359,22 @@ impl Edit {
     fn holds_save(&self, cx: &App) -> bool {
         match self {
             Self::Alerts(view) => view.read(cx).holds_save(),
-            Self::Key(_, view) => view.read(cx).holds_save(),
+            Self::Key(_, view) => view.read(cx).holds_save(cx),
             _ => false,
         }
     }
 
     /// Whether this form's work holds a close ([`SettingsDialog::close_busy`]): a save out, a Test or Clear, or an
     /// editor's Delete. A recipe's Delete carries on without the dialog, so it does not.
+    ///
+    /// Only this form's own work counts: [`SettingsDialog::arm_close`] waits on every form that holds the close, and a
+    /// form with nothing out never gets the answer that would end the wait. The two Tensorlake key forms hold each
+    /// other's Save, so theirs differs from [`Edit::holds_save`].
     fn holds_close(&self, cx: &App) -> bool {
         self.state(cx) == EditState::Saving
-            || self.holds_save(cx)
             || match self {
+                Self::Alerts(view) => view.read(cx).holds_save(),
+                Self::Key(_, view) => view.read(cx).working(),
                 Self::Credential(view) => view.read(cx).deleting(),
                 Self::CustomAgent(_, view) => view.read(cx).deleting(),
                 _ => false,

@@ -727,32 +727,32 @@ fn the_smallest_window_shows_the_key_warning_inside_rerun() {
     });
 }
 
-/// Re-run can generate a key before a confirmation could warn about it. Check the menu before
-/// pressing Re-run, then answer the press-time account read while its setup probe is still out.
+/// Re-run can generate a key before a confirmation could warn about it. Check the menu before pressing Re-run, then
+/// answer the press-time account read, which sends the setup probe.
+///
+/// The probe waits for no other command, and the helm reads the saved key and the "without asking" setting during it.
+/// It therefore has to follow the read's answer, which comes after every save sent before the press (R-PW287). Until
+/// then the host's key is held, so nothing else can start on the host.
 fn rerun_probe(cx: &mut VisualTestContext, helm: &mut FakeHelm, skips_at_press: bool) -> u64 {
     click(cx, "host-menu-toggle-4");
     crate::hosts::tests::assert_key_disclosure(&rerun_note(&frame(cx)).text);
     assert!(helm.commands().is_empty(), "opening the menu never probes");
     click(cx, "host-menu-rerun");
-    let sent = helm.commands();
-    let [read, probe] = sent.as_slice() else {
-        panic!("expected a press-time account read followed by the probe: {sent:?}");
-    };
+    let (read, _) = one_command(helm, Method::Get, "/api/tensorlake");
     assert_eq!(
-        (read.method, read.path.as_str()),
-        (Method::Get, "/api/tensorlake")
+        work(cx, "4"),
+        Some(Work::Probe),
+        "the host is held while the read is out"
     );
-    assert_eq!(
-        (probe.method, probe.path.as_str()),
-        (Method::Post, "/api/hosts/probe")
-    );
-    assert_eq!(
-        probe.body.as_ref(),
-        Some(&json!({ "target": { "kind": "tensorlake-host", "host": 4 } }))
-    );
-    helm.reply(read.id, 200, Some(account(skips_at_press)));
+    helm.reply(read, 200, Some(account(skips_at_press)));
     settle(cx);
-    probe.id
+    let (probe, body) = one_command(helm, Method::Post, "/api/hosts/probe");
+    assert_eq!(
+        body,
+        json!({ "target": { "kind": "tensorlake-host", "host": 4 } })
+    );
+    assert_eq!(work(cx, "4"), Some(Work::Probe));
+    probe
 }
 
 /// The panel with `gpubox`'s setup failed, and `more`.

@@ -30,12 +30,15 @@
 //!   result for that host, the host leaves the pushed list, or the next Refresh. The usual refusal is of a host removed
 //!   between the push and the request, so its "not found" must go with the host rather than wait for Refresh.
 //! - **The leftovers are read when first shown, on Refresh and after a Delete.** They are not pushed, so the section
-//!   reads them (the pattern Agent trust follows), and a reply reaches only the section it was sent for. Each Refresh
-//!   starts a new round, and the answers of an older round are dropped (`Containers::round`). A failed read keeps
-//!   the earlier rows beside its reason. Only a successful listing can report that no leftovers were found, and only
-//!   if the helm asked every container host. It names the hosts it did not ask, and they show as "Not checked", as
-//!   does a host added or given a new address since that listing (`Containers::listed_hosts`). A check that finishes
-//!   later does not reread the list; Refresh does.
+//!   reads them (the pattern Agent trust follows), and a reply reaches only the section it was sent for. A listing asks
+//!   every container host, so it goes out beside the ordered commands and holds none of them up. Listings can then
+//!   answer in any order, so each has a number and only the newest one's answer is used (`Containers::listing`): one
+//!   sent before a Delete finished would bring the deleted container back. Refresh does nothing while a listing is out.
+//!   The hosts' checks keep their own numbering, by round (`Containers::round`). A failed read keeps the earlier rows
+//!   beside its reason. Only a successful listing can report that no leftovers were found, and only if the helm asked
+//!   every container host. It names the hosts it did not ask, and they show as "Not checked", as does a host added or
+//!   given a new address since that listing (`Containers::listed_hosts`). A check that finishes later does not reread
+//!   the list; Refresh does.
 //! - **Delete always asks.** Delete asks inline, under the lists, naming the container, with focus on Cancel since the
 //!   removal cannot be undone; its answer acts on the row as it was asked about. A leftover with a host row goes through
 //!   ordinary host removal (`DELETE /api/hosts/{id}`), whose connection hold and provisioning lock it needs; one without
@@ -50,9 +53,9 @@
 //!   R-8A4M7). The launcher shows the same warning and shares the button's state, so that one request goes through the
 //!   operation store.
 //! - **Plain commands otherwise.** Nothing else here saves a choice the dialog shows or is offered elsewhere, so it
-//!   skips the operation store: reads go out with [`crate::operations::read`], and the checks and Deletes with
-//!   [`crate::operations::send`], their answers handled here. Every name, reason and refusal is the helm's
-//!   or a host's, drawn as host text.
+//!   skips the operation store: the checks go out with [`crate::operations::send`], and the listings and Deletes, which
+//!   wait on a host, with its unordered variants, their answers handled here. Every name, reason and refusal is the
+//!   helm's or a host's, drawn as host text.
 //!
 //! NOTE: The rows show as soon as the section does, before the checks it asks for, where the old section showed nothing
 //! new until its checks were asked for and its second read answered.
@@ -129,10 +132,14 @@ pub(super) struct Containers {
     /// round: a host whose check never stores a result would otherwise be asked again on every push. `None` until the
     /// round has asked for its check of every host, which waits for the hosts list.
     asked: Option<HashSet<Address>>,
-    /// The current refresh round: 1 for the reads on first showing, and one more for each Refresh. Every read and check
-    /// carries the round it belongs to, and an answer from an older round is dropped, so a Refresh pressed while the
-    /// previous round's checks or reads are still out cannot have its rows replaced by that round's later answers.
+    /// The current refresh round: 1 for the checks on first showing, and one more for each Refresh. Every check carries
+    /// the round it belongs to, and a refusal from an older round is dropped, so a Refresh pressed while the previous
+    /// round's checks are still out does not show that round's refusal.
     round: u64,
+    /// The newest listing's number: one more for every listing sent. Only its answer is applied (the module docs).
+    listing: u64,
+    /// Whether the newest listing is out, which makes Refresh do nothing.
+    checking: bool,
     /// The open Delete question, drawn under the lists until it is answered.
     question: Option<Inline<ContainerLeftoverView>>,
     /// Whether a Delete is out: Refresh and every Delete are unavailable meanwhile.
@@ -174,6 +181,8 @@ impl Containers {
             refused: None,
             asked: None,
             round: 0,
+            listing: 0,
+            checking: false,
             question: None,
             deleting: false,
             failure: None,
@@ -197,9 +206,9 @@ impl Containers {
     }
 
     /// Refresh: read the leftovers again and check every container host again (the module docs). Does nothing while a
-    /// Delete is out, when Refresh is drawn unavailable.
+    /// listing or a Delete is out, when Refresh is drawn busy or unavailable.
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        if self.deleting {
+        if self.deleting || self.checking {
             return;
         }
         self.start_round(cx);
@@ -209,13 +218,9 @@ impl Containers {
     /// container host (once the hosts list is there).
     fn start_round(&mut self, cx: &mut Context<Self>) {
         self.round += 1;
-        if self.refused.take().is_some() {
-            // The refusal is drawn in place of the hosts, and nothing else on Refresh's path redraws: a keyboard press,
-            // unlike a click, leaves the window as it is until the leftovers answer, up to the helm's host bound.
-            cx.notify();
-        }
+        self.refused = None;
         self.asked = None;
-        Self::read_leftovers(self.round, cx);
+        self.read_leftovers(cx);
         self.check(cx);
     }
 
@@ -282,17 +287,23 @@ impl Containers {
         });
     }
 
-    /// Read the leftovers for `round`, the answer going to this section if it is still open and still on that round,
-    /// under [`choices::read_route`]'s contract (once, on its own, after the calling update has returned).
-    fn read_leftovers(round: u64, cx: &mut Context<Self>) {
+    /// Read the leftovers, the answer going to this section if it is still open and no newer listing was sent, under
+    /// [`choices::read_route_unordered`]'s contract (once, on its own, after the calling update has returned).
+    fn read_leftovers(&mut self, cx: &mut Context<Self>) {
+        self.listing += 1;
+        self.checking = true;
+        // Refresh is drawn busy from now on, and a keyboard press, unlike a click, redraws nothing by itself.
+        cx.notify();
+        let listing = self.listing;
         let section = cx.weak_entity();
-        choices::read_route(
+        choices::read_route_unordered(
             ApiPath::api(&["container-orphans"]),
             "GET /api/container-orphans",
             cx,
             move |answer: Result<ContainerLeftoversView, HostText>, cx| {
                 let _ = section.update(cx, |section, cx| {
-                    if section.round == round {
+                    if section.listing == listing {
+                        section.checking = false;
                         match answer {
                             Ok(listed) => {
                                 section.leftovers = Some(listed);
@@ -399,7 +410,7 @@ impl Containers {
             }
         };
         let section = cx.weak_entity();
-        let sent = crate::operations::send(
+        let sent = crate::operations::send_unordered(
             Method::Delete,
             request.path,
             request.body,
@@ -420,7 +431,7 @@ impl Containers {
                                     section.leftovers = None;
                                 }
                             }
-                            Self::read_leftovers(section.round, cx);
+                            section.read_leftovers(cx);
                         }
                         Err(reason) => section.failure = Some(reason),
                     }
@@ -557,6 +568,8 @@ impl Render for Containers {
         .tier(Tier::Neutral)
         .focus(&self.refresh_focus.refresh)
         .disabled(self.deleting)
+        // Busy, not disabled, so a Refresh pressed by keyboard keeps focus while its listing is out (R-7P3DR).
+        .busy(self.checking)
         .on_click(move |_, _, cx| {
             let _ = weak.update(cx, |section, cx| section.refresh(cx));
         });

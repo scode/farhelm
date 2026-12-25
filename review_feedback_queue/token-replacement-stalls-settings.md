@@ -35,10 +35,10 @@ code.
 
 Suggested bucket: `other`. It needs a slow host or alert server, lasts seconds and loses nothing.
 
-Possible cover: the same stall for the Tensorlake key's Test and the leftover lists is already queued in
-`slow-host-check-stalls-other-actions.md` and planned in `plans/queue/host-commands-do-not-wait.md` (PR 9), which leaves
-"the saves in Settings" ordered and does not mention ntfy. The Near term entry "A slow host still delays ordered desktop
-actions" in `TODO.md` calls credential replacement "the next candidate", but it is not in `Planned`. `R-17MA0` and
-`R-FECK4` specify the order and the bounded wait without accepting this delay.
+Possible cover: the same stall for the Tensorlake key's Test and the leftover lists was
+`slow-host-check-stalls-other-actions.md`, which the plan `host-commands-do-not-wait` fixed. The saves in Settings are
+still ordered, and so is ntfy's Send test. The Near term entry "A slow host still delays ordered desktop actions" in
+`TODO.md` calls credential replacement "the next candidate", but it is not in `Planned`. `R-17MA0` and `R-FECK4` specify
+the order and the bounded wait without accepting this delay.
 
 This came from the whole-product user-experience review. It was read in source, not run.

@@ -140,6 +140,9 @@ fn each_work_kind_uses_its_declared_channel_lane(cx: &mut TestAppContext) {
         ("trash-delete", Work::TrashDelete, Lane::Unordered),
         ("enable-lingering", Work::EnableLingering, Lane::Unordered),
         ("retry", Work::RetryHost, Lane::Unordered),
+        ("probe", Work::Probe, Lane::Unordered),
+        ("update-host", Work::UpdateHost, Lane::Unordered),
+        ("uninstall-host", Work::UninstallHost, Lane::Unordered),
         ("rename", Work::Rename, Lane::Ordered),
         ("remove-host", Work::RemoveHost, Lane::Ordered),
         ("forget-host", Work::ForgetHost, Lane::Unordered),
@@ -163,6 +166,68 @@ fn each_work_kind_uses_its_declared_channel_lane(cx: &mut TestAppContext) {
     for (sent, (name, _, expected)) in sent.iter().zip(cases) {
         assert_eq!(sent.path, format!("/api/test/{name}"));
         assert_eq!(sent.lane, expected, "{name}");
+    }
+}
+
+/// One host that answers slowly must not hold up what the user does on another (R-AHFM9). A check of a host, and the
+/// plan of its Update or Uninstall, waits on that host for up to 20 seconds, and as ordered work it kept every later
+/// command waiting too.
+///
+/// Specified: with a check, an Update plan and an Uninstall plan out on three hosts, a Rename of a session on another
+/// host is sent and answered while all three are still out.
+#[gpui::test]
+fn a_rename_is_answered_while_another_hosts_check_is_held(cx: &mut TestAppContext) {
+    let (mut fake, _connection) = connected(&["a"], cx);
+    let operations = operations(cx);
+    let delivered = Delivered::default();
+    let held = [
+        ("2", Work::Probe, "probe"),
+        ("3", Work::UpdateHost, "update"),
+        ("4", Work::UninstallHost, "uninstall"),
+    ];
+    for (host, work, label) in held {
+        let command = Command::new(
+            work,
+            Method::Post,
+            ApiPath::api(&["hosts", host, label]).unwrap(),
+            None,
+            "test host planning",
+        );
+        start_on(
+            &operations,
+            &OpKey::host(host),
+            command,
+            label,
+            &delivered,
+            cx,
+        )
+        .unwrap();
+    }
+    start(
+        &operations,
+        ("a", rename("a", "new")),
+        "rename",
+        &delivered,
+        cx,
+    )
+    .unwrap();
+    cx.run_until_parked();
+    let sent = fake.commands();
+    assert_eq!(
+        sent.len(),
+        4,
+        "the premise: the three plans and the Rename are out"
+    );
+    fake.reply(sent[3].id, 200, None);
+    cx.run_until_parked();
+    let settled: Vec<&str> = delivered.borrow().iter().map(|(label, _)| *label).collect();
+    assert_eq!(settled, ["rename"]);
+    for (host, work, _) in held {
+        assert_eq!(
+            cx.update(|cx| operations.read(cx).in_flight(&OpKey::host(host))),
+            Some(work),
+            "host {host} is still being asked"
+        );
     }
 }
 

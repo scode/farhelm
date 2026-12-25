@@ -8,8 +8,9 @@ these rules add to.
 
 **Update, Remove and setup progress**
 
-- R-WG0C4: Update all sends each host's ordinary Update as operation-store work under that host's key; a failure stays
-  on its own row, and there is no fleet endpoint or window-wide result.
+- R-WG0C4: Update all sends each host's ordinary Update as operation-store work under that host's key, with at most four
+  plans waiting for their first answer; a failure stays on its own row, and there is no fleet endpoint or window-wide
+  result. Always update saves its preference only after those first answers.
 - R-7G71N: Remove, and the **Forget this host** that can follow its refusal (R-S6JK2), can send on a host's operation
   key over a pending sign-in hold, which the store keeps through that request's reply; a replayed Setup request names
   the original host ID and destination.
@@ -72,8 +73,18 @@ Beyond R-67TBP (Update all updates each available remote host, and each keeps it
 operation store's work under its host's key, so it goes on whatever view is open, and a failed plan or run cannot
 suppress another host's result.
 
+Update all has at most four planning requests waiting for their first answer and holds the other hosts' keys meanwhile,
+because the wait for one of the helm's four planning slots (R-WWEPC) counts against each request's reply bound: sent all
+at once, the last hosts could time out without having been checked. A sign-in question is a first answer, and the plan
+sent again after it (R-X5NMP) is not counted. Accepted gap: a check that outlasts the helm's timeout reply keeps its
+slot, so after several of those the last hosts can still time out unchecked, and the user can press Update all again.
+Always update saves the preference only after each plan's first answer, because an automatic run started by the save
+could otherwise claim a host before the user's own request.
+
 enforced_by: test:update/tests.rs::update_all_lets_each_host_keep_its_own_result,
-test:update/tests.rs::two_refusals_from_update_all_show_one_after_the_other, review
+test:update/tests.rs::two_refusals_from_update_all_show_one_after_the_other,
+test:update/tests.rs::update_all_has_at_most_four_plans_without_a_first_answer,
+test:status/tests.rs::always_update_saves_after_every_plans_first_answer, review
 
 ### R-7G71N: Remove and Forget over a sign-in hold
 

@@ -665,11 +665,35 @@ pub(super) fn read_route<T: DeserializeOwned + 'static>(
         Ok(path) => {
             crate::operations::read(path, shown, cx, on_read);
         }
-        Err(error) => {
-            let reason = HostText::from_host(error.to_string());
-            cx.defer(move |cx| on_read(Err(reason), cx));
-        }
+        Err(error) => not_sent(error, cx, on_read),
     }
+}
+
+/// [`read_route`] beside the ordered commands, for a list whose read waits on hosts or on a provider: a slow one then
+/// holds up no save or launch. Two such reads can answer in either order, so a caller that can have two out at once
+/// numbers them and shows only the newest.
+pub(super) fn read_route_unordered<T: DeserializeOwned + 'static>(
+    path: Result<ApiPath, PathError>,
+    shown: impl Into<String>,
+    cx: &mut App,
+    on_read: impl FnOnce(Result<T, HostText>, &mut App) + 'static,
+) {
+    match path {
+        Ok(path) => {
+            crate::operations::read_unordered(path, shown, cx, on_read);
+        }
+        Err(error) => not_sent(error, cx, on_read),
+    }
+}
+
+/// Answer a read whose path did not build as a failed read, on its own as a sent one is answered.
+fn not_sent<T: 'static>(
+    error: PathError,
+    cx: &mut App,
+    on_read: impl FnOnce(Result<T, HostText>, &mut App) + 'static,
+) {
+    let reason = HostText::from_host(error.to_string());
+    cx.defer(move |cx| on_read(Err(reason), cx));
 }
 
 /// The button that reads a failed read again, labelled `label` (the old forms' "Retry loading", or a longer label where

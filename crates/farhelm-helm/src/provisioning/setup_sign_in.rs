@@ -1,6 +1,6 @@
 //! Interactive preflight on the setup master, before any batch provisioning command.
 //!
-//! Planning may have to give the ordered UI channel back before SSH can finish asking questions. The pending reply
+//! Planning may have to answer its request before SSH can finish asking questions. The pending reply
 //! carries the id of the attempt that owns the question. Manual and automatic planning can join a registered
 //! host's check. The automatic listener holds its outcome independently of the bounded desktop completion history.
 //! An accepted run already owns its task and awaits the same SSH relay directly.

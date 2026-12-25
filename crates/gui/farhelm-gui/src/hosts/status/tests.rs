@@ -677,14 +677,14 @@ fn an_unreadable_plan_and_a_refused_confirmation_warn(cx: &mut TestAppContext) {
     assert!(is_warned(2, cx), "the refused confirmation");
 }
 
-/// Why this matters: R-4NQ49 and R-Q69SB: Always update "requests the same displayed hosts as Update all, then
-/// turns on that preference ... A failed save leaves the requested updates running and, while the preference still
-/// reads off, shows an error ... with Try again saving only the preference. The error survives opening and closing
-/// Hosts". Specified: Always update for hosts 2 and 3 sends each host's Update plan request and then the preference
-/// write turning automatic updates on, under the preference row's key, host 2 reading as updating with no badge
-/// meanwhile; once both plans are answered and the write refused, both Updates go on to their confirming requests and
-/// the error shows; pressing Hosts twice keeps it; Try again sends the preference write alone and hides the error while
-/// it is out; its refusal shows it again; a done save with the preference pushed on hides it.
+/// Why this matters: R-4NQ49 and R-Q69SB: Always update "requests the same displayed hosts as Update all, then turns on
+/// that preference ... A failed save leaves the requested updates running and, while the preference still reads off,
+/// shows an error ... with Try again saving only the preference. The error survives opening and closing Hosts".
+/// Specified: Always update for hosts 2 and 3 sends each host's Update plan request, host 2 reading as updating with no
+/// badge meanwhile; once both plans are answered, both Updates go on to their confirming requests and the preference
+/// write turning automatic updates on follows, under the preference row's key; with the write refused, the Updates
+/// still run and the error shows; pressing Hosts twice keeps it; Try again sends the preference write alone and hides
+/// the error while it is out; its refusal shows it again; a done save with the preference pushed on hides it.
 #[gpui::test]
 fn always_update_requests_the_hosts_then_saves_and_a_failed_save_waits_for_try_again(
     cx: &mut TestAppContext,
@@ -715,18 +715,13 @@ fn always_update_requests_the_hosts_then_saves_and_a_failed_save_waits_for_try_a
                 "/api/hosts/3/update".into(),
                 serde_json::Value::Null
             ),
-            (
-                Method::Put,
-                "/api/preferences".into(),
-                json!({ "auto_update_remote_hosts": true })
-            ),
-        ]
+        ],
+        "the save waits for both plans"
     );
     let in_flight = |key: OpKey, cx: &mut VisualTestContext| {
         cx.update(|_, cx| session::current_operations(cx)?.read(cx).in_flight(&key))
     };
-    assert_eq!(in_flight(OpKey::preferences(), cx), Some(Work::Save));
-    assert!(!save_failed(cx), "no error while the save is out");
+    assert!(!save_failed(cx), "no error while the save waits");
     assert_eq!(
         cx.update(|_, cx| host_status(&listed()[1], cx)),
         HostStatus {
@@ -740,12 +735,10 @@ fn always_update_requests_the_hosts_then_saves_and_a_failed_save_waits_for_try_a
         },
         "while its plan request is out, host 2 is updating and its badge is gone"
     );
-    // The fake answers in the order sent: both plans (each Update goes on to its confirming request), then the write.
     helm.reply(ids[0], 200, Some(plan("u-2")));
     helm.reply(ids[1], 200, Some(plan("u-3")));
-    helm.reply(ids[2], 500, Some(json!("disk full")));
     settle(cx);
-    let (confirmations, confirming) = sent(&mut helm);
+    let (confirmations, mut confirming) = sent(&mut helm);
     assert_eq!(
         confirmations,
         vec![
@@ -759,8 +752,18 @@ fn always_update_requests_the_hosts_then_saves_and_a_failed_save_waits_for_try_a
                 "/api/hosts/3/update".into(),
                 json!({ "probe_id": "u-3" })
             ),
+            (
+                Method::Put,
+                "/api/preferences".into(),
+                json!({ "auto_update_remote_hosts": true })
+            ),
         ]
     );
+    assert_eq!(in_flight(OpKey::preferences(), cx), Some(Work::Save));
+    assert!(!save_failed(cx), "no error while the save is out");
+    let write = confirming.pop().expect("the preference write");
+    helm.reply(write, 500, Some(json!("disk full")));
+    settle(cx);
     assert!(save_failed(cx));
     assert_eq!(
         in_flight(OpKey::host("2"), cx),
@@ -800,6 +803,129 @@ fn always_update_requests_the_hosts_then_saves_and_a_failed_save_waits_for_try_a
     helm.reply(last, 200, None);
     settle(cx);
     assert!(!save_failed(cx));
+}
+
+/// Why this matters: turning the preference on starts automatic Updates in the helm. Saved before every plan has its
+/// first answer, it could have one of them claim a host before the user's own request for it, which is then refused as
+/// busy (R-WG0C4). The wait can last as long as the slowest host takes, so it must not block other preferences
+/// meanwhile.
+///
+/// Specified: Always update for hosts 2 and 3 sends both plan requests and no write. Another preference saves under the
+/// same key meanwhile, and a second Always update sends nothing. Host 2's plan sends its confirming request alone; host
+/// 3's sign-in question, its first answer too, then sends the write once.
+#[gpui::test]
+fn always_update_saves_after_every_plans_first_answer(cx: &mut TestAppContext) {
+    let (mut helm, cx) = main(
+        cx,
+        Preferences {
+            auto_update_remote_hosts: Some(false),
+            ..Preferences::default()
+        },
+    );
+    let press = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let mark = Mark::take(cx);
+            super::always_update(&[2, 3], mark, window, cx);
+        });
+        settle(cx);
+    };
+    press(cx);
+    let (commands, plans) = sent(&mut helm);
+    let paths: Vec<&str> = commands.iter().map(|(_, path, _)| path.as_str()).collect();
+    assert_eq!(paths, ["/api/hosts/2/update", "/api/hosts/3/update"]);
+
+    let other = crate::operations::Command::new(
+        Work::Save,
+        Method::Put,
+        farhelm_helm_client::ApiPath::api(&["preferences"]).unwrap(),
+        Some(json!({ "confirm_quit": false })),
+        "PUT /api/preferences",
+    );
+    let started = cx.update(|_, cx| {
+        let operations = session::current_operations(cx).expect("a UI session");
+        operations.update(cx, |operations, cx| {
+            operations.start(&OpKey::preferences(), other, cx, |_, _| {})
+        })
+    });
+    assert_eq!(started, Ok(()), "the waiting save holds no key");
+    let (_, saves) = sent(&mut helm);
+    helm.reply(saves[0], 200, None);
+    settle(cx);
+    press(cx);
+    assert_eq!(
+        sent(&mut helm).0,
+        [],
+        "a second press asks for nothing and saves nothing yet"
+    );
+
+    helm.reply(plans[0], 200, Some(plan("u-2")));
+    settle(cx);
+    let (commands, _) = sent(&mut helm);
+    assert_eq!(
+        commands,
+        [(
+            Method::Post,
+            "/api/hosts/2/update".to_owned(),
+            json!({ "probe_id": "u-2" })
+        )],
+        "host 3 has no answer yet"
+    );
+    helm.reply(plans[1], 202, Some(json!({ "attempt": "asking-3" })));
+    settle(cx);
+    let write = one_preference_write(&mut helm);
+    helm.reply(write, 200, None);
+    settle(cx);
+    assert_eq!(sent(&mut helm).0, [], "each choice is saved once");
+}
+
+/// Why this matters: R-J2DFA has a later choice of the preference supersede an earlier one. A save still waiting for a
+/// slow host would otherwise go out after the user's own press of the switch and undo it. Specified: with Always
+/// update's save waiting for host 2's plan, pressing "Update remote hosts automatically" in Settings on and then off
+/// sends those two writes; host 2's plan then sends its confirming request and no write.
+#[gpui::test]
+fn a_press_of_the_switch_drops_always_updates_waiting_save(cx: &mut TestAppContext) {
+    let choice = |on| Preferences {
+        auto_update_remote_hosts: Some(on),
+        ..Preferences::default()
+    };
+    let (mut helm, cx) = main(cx, choice(false));
+    cx.update(|window, cx| {
+        let mark = Mark::take(cx);
+        super::always_update(&[2], mark, window, cx);
+    });
+    settle(cx);
+    let (_, plans) = sent(&mut helm);
+    assert_eq!(plans.len(), 1, "the premise: the save waits for one plan");
+
+    click(cx, "app-settings-toggle");
+    click(cx, "settings-section-hosts");
+    for on in [true, false] {
+        click(cx, "settings-auto-update-remote-hosts");
+        let (commands, ids) = sent(&mut helm);
+        assert_eq!(
+            commands,
+            [(
+                Method::Put,
+                "/api/preferences".to_owned(),
+                json!({ "auto_update_remote_hosts": on })
+            )]
+        );
+        push_preferences(&mut helm, choice(on), cx);
+        helm.reply(ids[0], 200, None);
+        settle(cx);
+    }
+
+    helm.reply(plans[0], 200, Some(plan("u-2")));
+    settle(cx);
+    let (commands, _) = sent(&mut helm);
+    assert_eq!(
+        commands,
+        [(
+            Method::Post,
+            "/api/hosts/2/update".to_owned(),
+            json!({ "probe_id": "u-2" })
+        )]
+    );
 }
 
 /// Why this matters: R-Q69SB: Always update's error "stops applying after a newer choice for that setting", and
