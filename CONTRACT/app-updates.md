@@ -54,7 +54,8 @@ the installer itself promises is in the updater-installer shared contract and th
   advisories, so withdrawals show and a withdrawn waiting update loses its restart offer.
 - R-0711V: An installation record that exists but cannot be read is shown as a failed check.
 - R-SKPW1: A concurrent install/uninstall, or one changing the installation mid-update, is not a failure: automatic
-  checks retry about a minute later silently; a user's check says why it did nothing.
+  checks retry about a minute later silently; a user's check says why it did nothing and leaves the automatic schedule
+  as it was.
 - R-2GE82: If the app's own version is gone at start, it reopens once on another version of the same installation if
   present; otherwise it refuses to start with one sentence (cases in detail).
 
@@ -239,6 +240,7 @@ returns with the first check that fails the same way.
 
 enforced_by: test:crates/farhelm-desktop/src/updater.rs::an_unverifiable_release_runs_nothing,
 test:crates/farhelm-desktop/src/updater.rs::an_unverifiable_release_leaves_a_lasting_reinstall_notice,
+test:crates/farhelm-desktop/src/updater.rs::a_waiting_update_does_not_keep_a_stale_reinstall_notice,
 test:crates/farhelm-desktop/src/updater.rs::a_reinstall_from_a_terminal_clears_the_notice
 
 ### R-R56KD: The reinstall trusts TLS
@@ -295,7 +297,10 @@ test:crates/farhelm-desktop/src/updater.rs::every_early_stop_still_reads_advisor
 
 ### R-SKPW1: A busy or changing installation
 
-enforced_by: test:crates/farhelm-desktop/src/updater.rs::a_busy_or_changed_installation_is_retried_quietly
+Such a check does not count as the last check that R-T6ZEB's day runs from, whoever asked for it.
+
+enforced_by: test:crates/farhelm-desktop/src/updater.rs::a_busy_or_changed_installation_is_retried_quietly,
+test:crates/farhelm-desktop/src/updater.rs::a_busy_user_check_keeps_the_automatic_schedule
 
 ### R-2GE82: The app's own version is gone at start
 

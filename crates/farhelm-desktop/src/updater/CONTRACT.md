@@ -207,6 +207,7 @@ asks for the restart). Since it lives in memory, a relaunched app shows it again
 with automatic updates on is the startup check.
 
 enforced_by: test:crates/farhelm-desktop/src/updater.rs::an_unverifiable_release_leaves_a_lasting_reinstall_notice,
+test:crates/farhelm-desktop/src/updater.rs::a_waiting_update_does_not_keep_a_stale_reinstall_notice,
 test:crates/farhelm-desktop/src/updater.rs::a_reinstall_from_a_terminal_clears_the_notice, review
 
 ### R-ZYV1J: No automatic inline notice for verification refusals

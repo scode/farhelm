@@ -18,7 +18,7 @@ the interface is permanent. What the user sees of updates is the app-updates par
   via the app's folder), then releases the lock.
 - R-G364H: Nothing is installed without a readable snapshot of a complete installation.
 - R-ZM85R: A busy installation lock (or installer exit 74) ends the check as busy: nothing installed; automatic checks
-  retry at the next minute tick silently; a user's check shows why.
+  retry at the next minute tick silently; a user's check shows why and leaves the automatic schedule as it was.
 - R-MF6M5: An unreadable snapshot, or a record present but unreadable or in an unknown shape, is a failed check; no
   installation at the app's place installs nothing.
 - R-NS21G: A record in the installing or removing state means an interrupted install or uninstall: install nothing,
@@ -83,11 +83,12 @@ enforced_by: test:crates/farhelm-desktop/src/updater.rs::no_install_without_a_re
 Beyond R-SKPW1 (a concurrent install or uninstall is not a failure; automatic checks retry about a minute later
 silently, and a user's check says why it did nothing): a busy lock ends the check as "busy". Nothing is installed; an
 automatic check shows no failure notice and runs again at the next one-minute tick instead of the next day; a user's
-check shows the reason. An installer that finds the lock busy past its own wait exits 74 (`BUSY`) and is treated the
-same. Automatic checks keep retrying quietly for as long as the lock stays busy, including while another local account
-holds it (R-1FC7C).
+check shows the reason and leaves the automatic schedule as it was, quick retries included. An installer that finds the
+lock busy past its own wait exits 74 (`BUSY`) and is treated the same. Automatic checks keep retrying quietly for as
+long as the lock stays busy, including while another local account holds it (R-1FC7C).
 
 enforced_by: test:crates/farhelm-desktop/src/updater.rs::a_busy_or_changed_installation_is_retried_quietly,
+test:crates/farhelm-desktop/src/updater.rs::a_busy_user_check_keeps_the_automatic_schedule,
 test:crates/farhelm-desktop/src/updater.rs::installer_statuses_keep_floor_refusal_distinct_from_retry_and_failure
 
 ### R-MF6M5: An unreadable installation is a failed check
