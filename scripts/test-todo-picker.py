@@ -86,9 +86,21 @@ class ParsingTest(unittest.TestCase):
             picker.parse_bucket(assigned + " Plan: `plans/queue/another.md`.", "Immediate")
         with self.assertRaisesRegex(picker.PickerError, "nested"):
             picker.parse_bucket(assigned + "\n  - more work", "Immediate")
-        for broken in ("(Plan: `plans/queue/x.md`.)", "**Plan:** `plans/queue/x.md`."):
+        for broken in ("(Plan: `plans/queue/x.md`.)", "**Plan:** `plans/queue/x.md`.", "**Plan**: `plans/queue/x.md`."):
             with self.assertRaisesRegex(picker.PickerError, "one final"):
                 picker.parse_bucket(source + " " + broken, "Immediate")
+        for broken in ("**Effort:** `efforts/x.md`.", "**Effort**: `efforts/x.md`."):
+            with self.assertRaisesRegex(picker.PickerError, "one Effort"):
+                picker.parse_bucket(source + " " + broken, "Immediate")
+
+    def test_a_line_of_spaces_after_a_plan_link_is_blank(self):
+        """An invisible trailing line must not turn a well-placed assignment into a refusal.
+
+        Specified: a line of only spaces, at an entry's indentation, changes nothing about the entry before it.
+        """
+        assigned = "## Immediate\n- **Taken.** Do it. Plan: `plans/queue/new.md`.\n"
+        entries = picker.parse_bucket(assigned + "  \n- **Next.** More.\n", "Immediate")
+        self.assertEqual([(entry.key, entry.plan) for entry in entries], [("Taken.", "new"), ("Next.", None)])
 
     def test_a_file_left_for_review_does_not_count_as_a_queued_plan(self):
         """Checking file existence alone would hide a leftover from landing until report approval."""
@@ -280,6 +292,29 @@ class EffortsTest(unittest.TestCase):
             self.brief.write_text(broken, encoding="utf-8")
             with self.assertRaisesRegex(picker.PickerError, "invalid effort"):
                 picker.check_board(self.root, self.step)
+
+    def test_only_a_status_outside_code_blocks_counts(self):
+        """A brief may quote a log or a template without breaking the board or lending it a status.
+
+        Specified: a fenced `Status:` line is ignored beside a real one, and does not make up for a missing one.
+        """
+        self.brief.write_text("# Connect\n\nStatus: open\n\n```\nStatus: 200 OK\n```\n", encoding="utf-8")
+        self.assertEqual(picker.read_efforts(self.root)["connect"].disposition, "open")
+        self.brief.write_text("# Connect\n\n```\nStatus: open\n```\n", encoding="utf-8")
+        with self.assertRaisesRegex(picker.PickerError, "invalid effort connect.md"):
+            picker.read_efforts(self.root)
+
+    def test_a_plan_with_an_open_code_block_is_refused(self):
+        """An unclosed fence hides the sections below it, and a hidden link would skip the effort's record at review.
+
+        Specified: the refusal names the plan, also when it is one of the plans selected for review. A plan that was
+        not selected is not read.
+        """
+        self.plan.write_text("```\nexample\n\n## Effort\n\n`efforts/connect.md`\n", encoding="utf-8")
+        for selected in (None, {"first"}):
+            with self.assertRaisesRegex(picker.PickerError, "first.md: unclosed code block"):
+                picker.plan_links(self.queue, selected)
+        self.assertEqual(picker.plan_links(self.queue, {"other"}), {})
 
     def test_examples_never_claim_an_effort(self):
         """A quoted template can appear anywhere in a plan. Only a real, unambiguous section binds."""
