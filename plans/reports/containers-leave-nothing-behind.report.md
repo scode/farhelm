@@ -257,3 +257,165 @@ tests outside the areas above.
   host's name, now also under the address field and in Forget's question. That and "Forget …: Not started: …" are older
   words that other actions share. The last spec reviewer checked that no rule depends on the old words, but no one has
   reviewed the wording again.
+
+### Landing
+
+#### What else landed
+
+Five plans landed together in this round. `direct-approvals-show-the-action` (#6247, #6249 to #6251, #6270, #6272 and
+#6276) came before this one. `files-arrive-whole` (#6281 to #6290), `template-editor-refuses-bad-values` (#6302 to
+#6305) and `direct-transcript-reads-right` (#6246, #6248, #6252, #6269, #6271, #6275, #6278 and #6279) come after it.
+None of them touches what this plan changes.
+
+Main had gained more than 80 changes since this plan was built, and I read them against it. These met this plan:
+
+- **Tailscale names** (#6157). This is the point the report left to the landing. Main told you, when it refused a new
+  address for a Tailscale host with containers, to rename the machine back in Tailscale. With this plan the address can
+  change, so that advice would have been wrong. It now appears only where the change is still refused: for a host whose
+  machine Farhelm has never recorded. I corrected the product rule (R-S6JK2) and the changelog entry to say the same.
+  All of this is in #6242.
+- **Refusals about a host in use** (#6157 too). Main and this plan had both reworded them. They now use main's full
+  sentences with this plan's words, for example "This host still has a container to delete first: ..." (#6241).
+- **The list of leftover containers** (#6233). Main keeps focus on the row you chose, and this plan names the hosts that
+  were not asked. Both are in the merged screen and rule (#6234 and #6236).
+- **Deleting a saved credential** (#6256). Main and this plan each added a question to the same list of questions that
+  always appear. Both are in it (#6243).
+- **Containers whose setup never finished** (the sandbox setup work: #6190, #6194, #6207, #6218, #6233 and #6245). Main
+  made Farhelm leave such a container alone, and this plan starts stopped containers in more cases. Both hold: Farhelm
+  still never starts an unfinished container by itself.
+
+The other changes don't conflict with this plan: chat input and permission answers, restarts, bulk actions and menus,
+Delete and Stop, New session and templates, host updates, closing tabs, dictation, conversation history, export and
+import, and tests and docs. The rest was bookkeeping of plans.
+
+#### The landing's review
+
+Four reviewers shared the written rules between them, checked this plan against them, and read its code and tests for
+bugs. They worked by reading. They found no broken rule and nothing that needs a decision from you. All four found the
+same mistake, and it was mine:
+
+- **Two refusals had a doubled full stop in the middle.** Main's sentences bring their own full stop, and this plan's
+  text added another. You would have seen it when you remove a container host that is still in use, and when you
+  uninstall from one that isn't connected. One test had expected the wrong text, so it didn't catch it. I corrected both
+  refusals and that test, and made a second test fail if it happens again (#6243).
+
+On their advice I also corrected two open review findings (#6238 and #6243) and one comment in the code. The plan had
+settled part of one finding, and the other quoted words that it changed. Both stay open.
+
+The merge changed on-screen messages, so I ran the wording review on them again. It had four suggestions, and I took two
+of them. "Clean them up on this host first" is now "Clean them up first", because there is nothing on the host itself to
+press (#6243). The refusal for a host whose machine was never recorded, with its advice about Tailscale, is worded more
+plainly (#6242). I left the other two as they were: the text about forgetting after Remove, and the one after Uninstall.
+The suggested words promised that you can forget the host, but Farhelm offers that only when its check can't confirm the
+machine.
+
+Two new reviewers read the correction of the full stops and found nothing wrong. No one has reviewed what I changed
+after that: the new words of the two refusals, the comment, and the two open review findings.
+
+#### What changed in the report
+
+- The first follow-up, "For the landing", is done, as described above.
+- The report says that a host without a recorded machine stays stuck. That is still so, but for a Tailscale host the
+  refusal now also says that renaming the machine back in Tailscale can make it reachable.
+- Its results "on the code as delivered" are from before the rebase onto a newer main. The results below are from after
+  it.
+
+#### Leftovers
+
+The executor's other follow-ups still stand, with the reasons given in the report. So does its warning that none of the
+fixed cases was tried against a real container host.
+
+From the landing's reviewers. I left all of these alone:
+
+- **A container you deleted can start again if the deletion failed.** If Podman stops the container but can't remove it,
+  Farhelm's next check can start it again. The container still shows as being deleted, with Retry, and Retry answers
+  that it is busy while that start runs. A reviewer found this in the code; nobody has seen it happen. Most of it was so
+  before, but this plan makes it a little easier to reach, because a start no longer waits for the container's host to
+  be connected. The fix looks small. I left it because it changes when containers start and needs a test of its own.
+- **A host that answers, but has no working Podman and no recorded machine, can't be removed, moved or forgotten** while
+  containers or recipe images refer to it. The way out is to get Podman working there again, so that Farhelm can record
+  the machine and delete what is on it. I left it because the rule you approved says so (R-S6JK2).
+- **One new test proves less than it says.** It should show that a late answer from Podman can't bring back a host you
+  removed, but in the test that answer never arrives. I left it because the reviewer found no fault in the code.
+- **Six open review findings still quote old words or call this plan "planned".** I left them because what they report
+  is still true.
+
+#### Checks
+
+Checks run now, on the five plans of this round together. What lands is the content of commit c269710b. Merging gives
+the commits new ids. The first full set of checks ran on commit d1b61f48, all five plans rebased onto the newest main.
+After it, the landing made the small fixes that the notes of these plans describe: an empty box over the terminal while
+a recording uploads, and two refusals with a doubled full stop in the middle. So I ran the lints and the unit tests that
+these fixes touch again, on commit f6110a3f. After that only words changed: two refusals about container hosts with the
+tests that quote them, a comment, and two open review findings. One test also got a check for doubled full stops. So I
+ran the helm's unit tests once more, on c269710b. The end-to-end tests and the reference pictures from before the fixes
+still count, because the fixes don't touch what they cover.
+
+On the test worker (Linux on arm64):
+
+- On f6110a3f, with the fixes: `cargo clippy --locked --workspace --all-targets -- -D warnings` passed.
+- On f6110a3f: the desktop app's unit tests, `cargo nextest run --locked -p farhelm-gui --lib`; 5623 passed, and the 19
+  others are ignored by design (run c4cf9adc-0e7f-4bc8-9e2c-fe12e1a2237e).
+- On commit 3e0188cf, which has all the fixes but not the last change of words: the two suites that drive the real app,
+  `scripts/test-worker/test-worker.sh gui smoke lifecycle`. 48 of 49 steps of the first passed, and the step that pastes
+  is always skipped on Linux (run 14c650ad-258d-470d-a5a3-c6f02d89a315). The second, which starts, updates and ends the
+  app, passed (run afe72f47-6705-47b6-88c1-05a91eca3f37).
+- On c269710b: the helm's unit tests, `cargo nextest run --locked -p farhelm-helm --lib`; 2496 passed, and the 2 others
+  are ignored by design (run fce200f4-87f4-4ada-bc57-5f532db02903).
+  `cargo clippy --locked -p farhelm-helm --all-targets -- -D warnings` passed too.
+- On d1b61f48, before the fixes: the same lints passed, and so did
+  `cargo clippy --locked -p farhelm --bins -- -D warnings`. The unit tests of the helm, the supervisor (the part of
+  Farhelm on each host), the `farhelm` command and the code they share,
+  `cargo nextest run --locked -p farhelm-proto -p farhelm-common -p farhelm-helm -p farhelm-supervisor -p farhelm -p farhelm-helm-client -p farhelm-desktop --lib --bins`;
+  5864 passed, and the 15 others are ignored by design (run 884a6a4d-c941-454d-bc5e-1e44f609e5d9).
+- On d1b61f48: of the desktop app's unit tests, 5620 passed and 2 failed (run 93128958-bc5a-4785-a4b4-2758c75f952a).
+  Both failed because of the empty box, which is described in the notes of `files-arrive-whole`. It is fixed, and both
+  pass now.
+
+On a rented cloud machine (Linux on x86_64):
+
+- On d1b61f48: all end-to-end tests except the one that builds a real container image,
+  `cargo nextest run --locked -p farhelm --test e2e -E 'not test(/^podman_environments::/)'`; 657 passed, and the 114
+  others are ignored by design or left out by that selection (run c51aedd7-e5c6-4f95-8223-04b40e2a9f52). Two of the 657
+  checked nothing. One needs zsh, and the machine had none. The other is about a warning when Podman fails to stop a
+  container, and it skipped itself again on f6110a3f (run 2e1ff54c-1903-4c0d-9e6e-90a0293195bb). See the next point.
+- **Why that test skipped itself.** Before Farhelm uses systemd, it starts a small throwaway unit, kills it and waits
+  until it is gone. If the kill comes before systemd has put the process into the unit, nothing is killed. Farhelm then
+  waits 15 seconds and decides that systemd didn't answer in time. I confirmed this on the test worker with a script
+  that does the same steps: the unit survived 82 of 100 kills sent as soon as systemd listed it, and none of 100 sent
+  once systemd called it active. For a user, a first session could be refused after 15 seconds, and work on the next
+  try; I conclude that from the code and haven't seen it happen. It is in main already, and no plan of this round
+  touches it. I left it out of these plans for that reason, and will record it in `FLAKES.md` and `TODO.md` after this
+  round. On c269710b, on the test worker, the test did run: 5 of 5 times alone (the first is run
+  43a40099-45f1-4309-b2b8-ac263a2440d2), and in 2 of 5 runs together with the three others of its group (runs
+  ce85036b-99d0-4b85-bed4-2e7931e28250 and b4c0f39b-b2e6-40a2-9e8f-6c7ed12dffd6). It passed each time.
+- On f6110a3f: the helm's unit tests; 2496 passed, and the 2 others are ignored by design (run
+  a7ce361d-5bc5-41cf-964f-29707587408d).
+- On c269710b: the test that builds a real container image and runs containers with a real Podman,
+  `cargo nextest run --locked -p farhelm --test e2e -E 'test(/^podman_environments::/)'`; it passed (run
+  a2060bae-c517-4b9b-a0db-c35398bea784). So did the helm's 12 tests about forgetting a host (run
+  c3839803-85a1-4911-bcbf-46aae207fd73).
+- Before the first full set, `cargo check --locked --workspace --all-targets` failed once, because a new test did not
+  fit main's version of the code it calls. It passed once that was right.
+
+On the development machine:
+
+- The app's reference pictures, `python3 scripts/check-gui-goldens.py`, on d1b61f48; nothing differs (run
+  42a51bf5-e676-4218-b700-95d1df1e45a6).
+- These passed on c269710b: `python3 -B scripts/spec-for check` (0 errors), `cargo fmt --all --check`,
+  `python3 scripts/check-agents-md.py`, `python3 releasing/check-changelog.py format`,
+  `python3 -B scripts/todo-picker.py check`, `python3 -B scripts/check-gui-lints.py`, and
+  `python -B scripts/check-test-sleeps.py` with the isolated interpreter.
+- `dprint check` (Markdown formatting) passed on the files that the landing changed. In the whole repository, it names
+  only files that fail on main too.
+
+Skipped:
+
+- Anything on a Mac, because none was available. That matters most for `files-arrive-whole`, whose download mark has
+  never been tried on one.
+- Real agents. They cost money and need their own request. The tests use stand-ins.
+- The new cases of `containers-leave-nothing-behind` on a real container host, such as a full disk or a removed host.
+  The real Podman test covers the ordinary life of a container, not those.
+- Trying the changes by hand in the running app. The tests draw the real window in a simulation, and the smoke test
+  above drives the real app through its basic steps.
+- On-demand CI. Landing does not require it.
