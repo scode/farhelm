@@ -335,6 +335,7 @@ pub(crate) fn status(
         | Work::Answer
         | Work::SendFeedback
         | Work::TrashDelete
+        | Work::EnableLingering
         | Work::TabOpen
         | Work::TabClose
         | Work::Pin

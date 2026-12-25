@@ -303,7 +303,8 @@ fn host_list_body() -> serde_json::Value {
         },
     ];
     // Hosts that can hold containers carry their Podman check: a passed one
-    // being checked again, and a refused one with its reason, so every field is
+    // being checked again, a refused one with its reason, and a passed one whose
+    // account does not linger, so every field is
     // set somewhere. The rest leave `container_check` out, as a sandbox or
     // container host always does.
     hosts[0].container_check = Some(farhelm_proto::ui_channel::ContainerCheckView {
@@ -311,12 +312,21 @@ fn host_list_body() -> serde_json::Value {
         refreshing: true,
         usable: true,
         reason: None,
+        lingering_command: None,
     });
     hosts[1].container_check = Some(farhelm_proto::ui_channel::ContainerCheckView {
         checked_at: Some(1_700_000_300),
         refreshing: false,
         usable: false,
         reason: Some("Podman is not installed on this host".to_string()),
+        lingering_command: None,
+    });
+    hosts[8].container_check = Some(farhelm_proto::ui_channel::ContainerCheckView {
+        checked_at: Some(1_700_000_400),
+        refreshing: false,
+        usable: true,
+        reason: None,
+        lingering_command: Some("sudo loginctl enable-linger dev".to_string()),
     });
     // An ordinary SSH host's own credential choices, every field set somewhere.
     // The local host and environment hosts leave `credentials` out.

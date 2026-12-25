@@ -3925,6 +3925,10 @@ pub(crate) async fn rename_session(
 /// the settings read shows the key once it is in place
 /// (`crate::tensorlake::create_ssh_key`).
 ///
+/// So is turning lingering on for a container host, which carries on past the
+/// bound: a late success starts the check that clears the warning, and a late
+/// refusal reaches only the log (`crate::hosts::enable_lingering`).
+///
 /// So are Suspend, Resume and both forms of Stop and suspend
 /// (`crate::tensorlake::lifecycle::suspend` and `resume`,
 /// `sandbox::stop_and_suspend` and `sandbox::host_stop_and_suspend`). A

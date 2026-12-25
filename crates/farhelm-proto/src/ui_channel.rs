@@ -1367,6 +1367,13 @@ pub struct ContainerCheckView {
     pub usable: bool,
     /// Why the latest finished check failed, in words meant for the user.
     pub reason: Option<String>,
+    /// The command an administrator can run on the host to turn lingering on
+    /// for the account there. Present only for a usable host whose account
+    /// does not linger, where sessions may end when the account's last login
+    /// ends (R-8A4M7), so its presence is the warning. A setting the check
+    /// could not read leaves it `null`, like one that is on. The helm builds
+    /// it, and an account name that is not a plain one shows as `<account>`.
+    pub lingering_command: Option<String>,
 }
 
 /// How one host's `HostState` (the helm's connection state) crosses the REST boundary.

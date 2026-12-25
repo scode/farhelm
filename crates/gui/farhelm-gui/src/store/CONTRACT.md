@@ -3,7 +3,7 @@ summary = "Client state and the helm connection: the UI session (one reset path 
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/terminal","crates/gui/farhelm-gui/src/voice"]
 wire_depends = ["crates/farhelm-helm/src/ui_channel"]
 implements = ["helm-connection","desktop-chrome-and-ui","settings-and-preferences","sessions-lifecycle","destructive-consent","keyboard-focus","terminal-core","launcher-flow","session-list","sessions-delete","direct-agents","checkouts-trash","session-view"]
-implements_rules = ["R-QNYE5","R-CCZG5","R-2P4J5","R-CTAZT","R-AM9XZ","R-M101V"]
+implements_rules = ["R-QNYE5","R-CCZG5","R-2P4J5","R-CTAZT","R-AM9XZ","R-M101V","R-AHFM9"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/cache.rs"
@@ -366,9 +366,10 @@ review
 
 The key kinds cover sessions, session groups (and new-group creation), hosts, templates, preferences, pending launches
 and host adds (numbered, since neither has its ID yet), a session's tunnels, individual terminal tabs, approval
-requests, feedback submission, a host's trash, credentials, custom agents, recipes, and configuration import. Keeping
-independent work (tunnels, tabs, trash) on separate key kinds prevents it from blocking session or host lifecycle
-actions, and keys of different kinds sharing an ID string stay independent.
+requests, feedback submission, a host's trash, turning on lingering for a container host (R-8A4M7), credentials, custom
+agents, recipes, and configuration import. Keeping independent work (tunnels, tabs, trash, lingering) on separate key
+kinds prevents it from blocking session or host lifecycle actions, and keys of different kinds sharing an ID string stay
+independent.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/operations_tests.rs::work_on_a_host_and_a_template_keeps_its_own_busy_state_and_refusal,

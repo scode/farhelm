@@ -101,8 +101,9 @@ apply to that provider. Holding a host's actor during removal and the in-memory 
 **Podman places and claims**
 
 - R-B0FVE: Podman checks run only on local and ordinary SSH hosts, through their base route.
-- R-7TNT4: The check caches a timestamped record of Linux, architecture, the absolute Podman path, `podman info` and a
-  working transient user scope.
+- R-7TNT4: The check caches a timestamped record of Linux, architecture, the absolute Podman path, `podman info`, a
+  working transient user scope, and whether the account lingers (on, off or unknown). An unknown answer never fails the
+  check.
 - R-A6CS7: A successful identity observation claims the machine and account pair in one transaction, fenced to the
   observed host entry and its connection coordinates.
 - R-96VWX: A host entry with no containers, image records or helpers can replace its own claim.
@@ -474,7 +475,9 @@ Beyond R-CNTV1 (the background check records Linux, architecture, version, machi
 with a timestamp).
 
 enforced_by:
-test:crates/farhelm-helm/src/environment/podman_probe.rs::podman_info_requires_version_rootless_and_systemd_cgroup_v2
+test:crates/farhelm-helm/src/environment/podman_probe.rs::podman_info_requires_version_rootless_and_systemd_cgroup_v2,
+test:crates/farhelm-helm/src/environment/podman_probe/lingering_tests.rs::only_a_clear_off_warns_and_no_reading_makes_a_host_unusable,
+test:crates/farhelm-helm/src/environment/podman_probe/lingering_tests.rs::a_stuck_lingering_read_does_not_hold_up_the_check
 
 ### R-A6CS7: Claiming a place
 

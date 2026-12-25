@@ -2027,6 +2027,7 @@ async fn a_container_check_reaches_the_connected_ui_when_it_starts_and_when_it_e
             refreshing: false,
             usable: false,
             reason: None,
+            lingering_command: None,
         }),
         "premise: the local host can hold containers and was never checked"
     );
@@ -2070,6 +2071,7 @@ async fn a_container_check_reaches_the_connected_ui_when_it_starts_and_when_it_e
             refreshing: true,
             usable: false,
             reason: None,
+            lingering_command: None,
         })
     );
 

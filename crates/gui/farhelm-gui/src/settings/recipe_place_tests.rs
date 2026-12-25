@@ -1146,6 +1146,7 @@ fn container_hosts_are_checked_once_and_the_push_brings_the_checks_outcome(
             reason: checked_at
                 .filter(|_| !usable)
                 .map(|_| "Podman is not installed".to_owned()),
+            lingering_command: None,
         });
         hosts(&[build_box])
     };

@@ -187,6 +187,7 @@ pub fn live(progress: Option<&ProvisioningView>, in_flight: Option<Work>) -> Opt
         | Work::Answer
         | Work::SendFeedback
         | Work::TrashDelete
+        | Work::EnableLingering
         | Work::TabOpen
         | Work::TabClose
         | Work::Pin

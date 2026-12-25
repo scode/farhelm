@@ -182,6 +182,9 @@ pub use agent_trust::TrustAgent;
 pub use checkout_field::{CheckoutField, CheckoutUpdated, FolderScope};
 /// The one way the GUI asks the helm for Podman checks, for the launcher too ([`containers::check_container_hosts`]).
 pub(crate) use containers::check_container_hosts;
+/// The warning that a container host may end sessions at logout, which the launcher shows under its Container host too
+/// (`settings/containers/lingering.rs`).
+pub(crate) use containers::lingering;
 /// The line saying why a press sent nothing, shared with the host settings dialog, whose saves share a host's key the way
 /// Settings' share the preference row's.
 pub(crate) use refused::Refused;

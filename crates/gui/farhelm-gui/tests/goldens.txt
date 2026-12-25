@@ -372,6 +372,8 @@ linux/launcher-command-results--dark.png d828a113a90c6077642147a3dc5840f2fd31ba5
 linux/launcher-command-results--light.png f3ee4e471eaca18a58239e80cabc15436fa94cdd
 linux/launcher-container-checkout-refusal--dark.png 1cdd28da82e8c1a47f4bbf2fbe7045ecd0f7c910
 linux/launcher-container-checkout-refusal--light.png ed61ec2be2804d7d7dc31271f2b619dd73fc4fc8
+linux/launcher-container-lingering--dark.png 58e9af10158622fe36c1d71addbc6aec1a288597
+linux/launcher-container-lingering--light.png 7f8b90176f2530cd671da5b88a58a8a3637b789e
 linux/launcher-custom-agent--dark.png b970497b17f9e5d796c820d4dafbbe95cbffcb05
 linux/launcher-custom-agent--light.png 60576d1d118f63e321201b4b2908393219e8430f
 linux/launcher-custom-effort-default--dark.png dde44a7f47cf118b0733db181608bcf13187a06a
@@ -590,6 +592,8 @@ linux/settings-codex--dark.png 66fcc8dff30f81a01ad68e226426ae7104f31f4a
 linux/settings-codex--light.png dea8d5123827e3d8f63df70a3a68251907287a7c
 linux/settings-containers--dark.png ee816a1e6ba6a91b764bbec314be0edc51740768
 linux/settings-containers--light.png 42ef7a6f2edeff589f13ff487f17e6e37afad3ee
+linux/settings-containers-lingering--dark.png 631fa419760915f8afb813977e09690c76c4d06b
+linux/settings-containers-lingering--light.png 850be0ca79cb55c1f4ca59cb79b7fb1eb0df5d2f
 linux/settings-containers-question--dark.png 9ab249af1a69f6850b56799a19084b0d6da73f74
 linux/settings-containers-question--light.png 39fb15b1df3d568ce477a1c803dc11ead5026355
 linux/settings-credential-editor--dark.png 921d84e32a329962a515dba20759ea5f62d8d8ee

@@ -40,9 +40,13 @@
 //!   before removing anything. While a Delete is out, Refresh and every Delete are unavailable, as in the old section. A
 //!   done Delete reads the leftovers again; a refusal, or the helm's answer that the host did not answer within its
 //!   bound, shows under the section with the helm's words and leaves the list as it was, so Delete can be tried again.
-//! - **Plain commands.** None of this saves a choice the dialog shows, so nothing goes through the operation store:
-//!   reads go out with [`crate::operations::read`], and the checks and Deletes with [`crate::operations::send`], their
-//!   answers handled here. Every name, reason and refusal is the helm's or a host's, drawn as host text.
+//! - **A host that may end sessions at logout says so on its row**, with a button that prevents it ([`lingering`],
+//!   R-8A4M7). The launcher shows the same warning and shares the button's state, so that one request goes through the
+//!   operation store.
+//! - **Plain commands otherwise.** Nothing else here saves a choice the dialog shows or is offered elsewhere, so it
+//!   skips the operation store: reads go out with [`crate::operations::read`], and the checks and Deletes with
+//!   [`crate::operations::send`], their answers handled here. Every name, reason and refusal is the helm's
+//!   or a host's, drawn as host text.
 //!
 //! NOTE: The rows show as soon as the section does, before the checks it asks for, where the old section showed nothing
 //! new until its checks were asked for and its second read answered.
@@ -57,6 +61,8 @@ use gpui::{
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+pub(crate) mod lingering;
+
 use super::{card, choices};
 use crate::components::{Button, HoverHelp, Tier};
 use crate::focus::Mark;
@@ -70,6 +76,8 @@ use crate::theme::{self, metrics};
 const PART_GAP: f32 = 14.;
 /// `.recipe-row`'s gap between the host's name and its state.
 const ROW_GAP: f32 = 10.;
+/// The gap between a host's row and the warning under it.
+const WARNING_GAP: f32 = 4.;
 pub(super) const LEFTOVERS_LABEL: &str = "Containers not on this helm";
 
 /// The section's help, the old words.
@@ -196,8 +204,10 @@ impl Containers {
         self.check(cx);
     }
 
-    /// The store changed: end a refusal a newer result superseded, and check the hosts that need it (the module docs).
+    /// The store changed: end a refusal a newer result superseded, drop the lingering refusals of hosts that no longer
+    /// warn, and check the hosts that need it (the module docs).
     fn follow(&mut self, cx: &mut Context<Self>) {
+        lingering::settle_refusals(cx);
         if self
             .refused
             .as_ref()
@@ -380,7 +390,8 @@ impl Containers {
         cx.notify();
     }
     /// One container host's row: its name, its state as its pushed check says ([`state`]), and "· Refreshing…" while
-    /// a check of it runs (`.recipe-row`).
+    /// a check of it runs (`.recipe-row`). Under them, the warning that sessions there may end at logout, if the check
+    /// found that ([`lingering::warning`]).
     fn host_row(host: &HostView, check: &ContainerCheckView, index: usize, cx: &App) -> Div {
         let palette = theme::palette(cx);
         let id = format!("containers-host-{index}-state");
@@ -389,7 +400,7 @@ impl Containers {
                 .host(&HostText::from_host(reason.to_owned())),
             None => HostSentence::new(ElementId::Name(format!("{id}-ready").into())).text("Ready"),
         };
-        div()
+        let row = div()
             .flex()
             .items_center()
             .gap(px(ROW_GAP))
@@ -427,7 +438,14 @@ impl Containers {
             )
             // No leading space: the old span's " · " lost its space at the start of its flex item, and the row's gap
             // already separates it, as it did there.
-            .children(check.refreshing.then(|| div().child("· Refreshing…")))
+            .children(check.refreshing.then(|| div().child("· Refreshing…")));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(WARNING_GAP))
+            .min_w_0()
+            .child(row)
+            .children(lingering::warning(host, lingering::Surface::Settings, cx))
     }
 
     /// One leftover's row: its name and its Delete.

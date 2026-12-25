@@ -35,7 +35,8 @@
         "checked_at": 1700000200,
         "refreshing": true,
         "usable": true,
-        "reason": null
+        "reason": null,
+        "lingering_command": null
       }
     },
     {
@@ -68,7 +69,8 @@
         "checked_at": 1700000300,
         "refreshing": false,
         "usable": false,
-        "reason": "Podman is not installed on this host"
+        "reason": "Podman is not installed on this host",
+        "lingering_command": null
       },
       "credentials": {
         "claude": {
@@ -270,7 +272,14 @@
           "status": "failed"
         }
       },
-      "is_session_owned": false
+      "is_session_owned": false,
+      "container_check": {
+        "checked_at": 1700000400,
+        "refreshing": false,
+        "usable": true,
+        "reason": null,
+        "lingering_command": "sudo loginctl enable-linger dev"
+      }
     },
     {
       "alias": "alias10",

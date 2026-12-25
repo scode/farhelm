@@ -14,7 +14,7 @@ use gpui::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 use super::Section;
-use super::recipe_tests::words as painted_words;
+use super::recipe_tests::{pressable, words as painted_words};
 use super::tests::{
     ask_to_close_over_a_draft, available, drawn, finish_a_closing_checkout_save, heading, label_of,
     open_rail, open_rail_with, open_rail_with_hosts, open_settings, painted, push_hosts, reach,
@@ -53,7 +53,17 @@ fn container_host(
         refreshing,
         usable: matches!(result, Some((_, None))),
         reason: result.and_then(|(_, reason)| reason.map(str::to_owned)),
+        lingering_command: None,
     });
+    view
+}
+
+/// [`container_host`], usable, whose account does not linger, so the row warns that sessions there may end.
+fn warning_host(id: i64, name: &str) -> HostView {
+    let mut view = container_host(id, name, false, Some((100, None)));
+    if let Some(check) = view.container_check.as_mut() {
+        check.lingering_command = Some("sudo loginctl enable-linger dev".into());
+    }
     view
 }
 
@@ -916,4 +926,140 @@ fn an_older_rounds_leftovers_answering_after_a_refresh_are_dropped(cx: &mut Test
     helm.reply(reads[0].0, 200, Some(json!([])));
     settle(cx);
     assert!(painted(cx).contains("None found"));
+}
+
+// ---- Hosts that may end sessions at logout -------------------------------------------------------------------------
+
+/// R-8A4M7: Settings says on a host's row when sessions there may end at logout, with a button that prevents it. Without
+/// lingering, closing the app can end every agent on the host, and this is where a user who already runs work there
+/// learns of it. The words beside the button are the only question asked, so a screen reader has to get them too
+/// (R-R6TZG). Specified: with build-box usable and not lingering, and gpu-1 usable with no command pushed, both rows
+/// read Ready; only build-box has the warning, the button, the line saying what it covers and the administrator's
+/// command; opening the section and Refresh send only the leftovers read and the checks; and one press sends one `POST
+/// /api/hosts/7/enable-lingering` with no body.
+#[gpui::test]
+fn a_host_that_may_end_sessions_at_logout_says_so_and_offers_to_prevent_it(
+    cx: &mut TestAppContext,
+) {
+    let ready = container_host(8, "gpu-1", false, Some((100, None)));
+    let (mut helm, cx, _gear) = open_rail_with_hosts(cx, &[warning_host(7, "build-box"), ready]);
+    show_containers_with(&mut helm, cx, &[7, 8], json!([]));
+    let shown = painted_words(cx);
+    assert!(shown.contains("build-box Ready"), "{shown}");
+    assert!(shown.contains("gpu-1 Ready"), "{shown}");
+    let spoken = label_of(cx, "containers-lingering-7-warning").expect("build-box warns");
+    assert!(spoken.contains("may end"), "{spoken}");
+    let scope = label_of(cx, "containers-lingering-7-scope").expect("the scope is spoken");
+    assert!(scope.contains("everything this account runs"), "{scope}");
+    let remedy = label_of(cx, "containers-lingering-7-remedy").expect("the command is spoken");
+    assert!(
+        remedy.contains("sudo loginctl enable-linger dev"),
+        "{remedy}"
+    );
+    assert!(!drawn(cx, "containers-lingering-8-warning"));
+    assert!(!drawn(cx, "containers-lingering-8-enable"));
+
+    // `round` checks that these are the only commands sent.
+    click(cx, "containers-refresh");
+    let again = round(&mut helm, &[7, 8]);
+    helm.reply(again.leftovers, 200, Some(json!([])));
+    answer_checks(&mut helm, &again.checks, cx);
+
+    click(cx, "containers-lingering-7-enable");
+    let pressed = sent(&mut helm);
+    assert_eq!(
+        paths(&pressed),
+        [(Method::Post, "/api/hosts/7/enable-lingering".to_string())]
+    );
+    assert_eq!(pressed[0].body, None);
+}
+
+/// The button's whole life from the keyboard. A disabled button would drop focus while it works, a second press must
+/// not send a second request, and a refusal explains a warning that is still there, so it must not outlive it: a host
+/// that warns again later, perhaps at another address, has not refused anything. Specified: Space on the button sends
+/// the request and leaves it focused, taking no press, while Space again sends nothing; a refusal shows its reason
+/// under the warning and the button takes presses again; the next press takes the reason away; answered 204, the
+/// warning stays until the push without the command takes it, its button and its command away, with focus on another
+/// control of the dialog (R-KR9GC); refused once more and then pushed without the command and with it again, the
+/// warning is back without the reason.
+#[gpui::test]
+fn the_lingering_button_is_busy_then_shows_a_refusal_or_goes(cx: &mut TestAppContext) {
+    const ENABLE: &str = "containers-lingering-7-enable";
+    const REFUSED: &str = "containers-lingering-7-refused";
+    let settled = || container_host(7, "build-box", false, Some((200, None)));
+    let (mut helm, cx, _gear) = open_rail_with_hosts(cx, &[warning_host(7, "build-box")]);
+    show_containers_with(&mut helm, cx, &[7], json!([]));
+
+    reach(cx, ENABLE);
+    keys(cx, "space");
+    let first = sent(&mut helm);
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert_eq!(pressable(cx, ENABLE), Some(false), "busy while it is out");
+    assert_eq!(focused_id(cx).as_deref(), Some(ENABLE), "and still focused");
+    keys(cx, "space");
+    assert_eq!(sent(&mut helm), [], "a second press sends nothing");
+
+    helm.reply(first[0].id, 500, Some(json!("Lingering was refused.")));
+    settle(cx);
+    let refused = label_of(cx, REFUSED).expect("the refusal shows");
+    assert!(refused.contains("Lingering was refused."), "{refused}");
+    assert!(drawn(cx, "containers-lingering-7-remedy"));
+    assert_eq!(pressable(cx, ENABLE), Some(true));
+
+    keys(cx, "space");
+    let second = sent(&mut helm);
+    assert_eq!(second.len(), 1, "{second:?}");
+    assert!(
+        !drawn(cx, REFUSED),
+        "a new try starts without the old reason"
+    );
+    helm.reply(second[0].id, 204, None);
+    settle(cx);
+    assert!(
+        drawn(cx, "containers-lingering-7-warning"),
+        "only the host's next check takes the warning away"
+    );
+    push_hosts(&mut helm, &[settled()], cx);
+    for part in ["warning", "enable", "scope", "remedy", "refused"] {
+        assert!(
+            !drawn(cx, &format!("containers-lingering-7-{part}")),
+            "{part}"
+        );
+    }
+    let focused = focused_id(cx).expect("focus stays in the dialog");
+    assert_ne!(focused, ENABLE);
+
+    push_hosts(&mut helm, &[warning_host(7, "build-box")], cx);
+    click(cx, ENABLE);
+    let third = sent(&mut helm);
+    helm.reply(third[0].id, 500, Some(json!("Lingering was refused.")));
+    settle(cx);
+    assert!(drawn(cx, REFUSED), "premise: the third try was refused");
+    push_hosts(&mut helm, &[settled()], cx);
+    push_hosts(&mut helm, &[warning_host(7, "build-box")], cx);
+    assert!(drawn(cx, "containers-lingering-7-warning"));
+    assert!(!drawn(cx, REFUSED), "the old refusal went with its warning");
+}
+
+/// A refusal that arrives after its warning went explains nothing. An administrator can turn lingering on while the
+/// user's own request is still out, and the refusal would then wait unseen for the host's next warning. Specified: with
+/// a request out, a push takes the warning away; the request is then refused; and a push that warns again shows the
+/// warning without the refusal.
+#[gpui::test]
+fn a_refusal_that_arrives_after_the_warning_went_is_forgotten(cx: &mut TestAppContext) {
+    let settled = container_host(7, "build-box", false, Some((200, None)));
+    let (mut helm, cx, _gear) = open_rail_with_hosts(cx, &[warning_host(7, "build-box")]);
+    show_containers_with(&mut helm, cx, &[7], json!([]));
+    click(cx, "containers-lingering-7-enable");
+    let pressed = sent(&mut helm);
+    assert_eq!(pressed.len(), 1, "premise: the request is out: {pressed:?}");
+
+    push_hosts(&mut helm, &[settled], cx);
+    assert!(!drawn(cx, "containers-lingering-7-warning"), "premise");
+    helm.reply(pressed[0].id, 500, Some(json!("Lingering was refused.")));
+    settle(cx);
+
+    push_hosts(&mut helm, &[warning_host(7, "build-box")], cx);
+    assert!(drawn(cx, "containers-lingering-7-warning"));
+    assert!(!drawn(cx, "containers-lingering-7-refused"));
 }

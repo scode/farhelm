@@ -1828,6 +1828,32 @@ const _: () = match ProviderKind::Podman {
     ProviderKind::Podman | ProviderKind::Tensorlake => (),
 };
 
+/// The words of the warning on a container host whose account does not linger ([`LINGERING`]).
+pub(crate) struct LingeringWords {
+    /// What may happen to sessions there.
+    pub(crate) warning: &'static str,
+    /// The button that turns lingering on.
+    pub(crate) enable: &'static str,
+    /// The button's hover help, which names the setting for someone who knows it or wants to look it up.
+    pub(crate) enable_help: &'static str,
+    /// Beside the button: how far a press reaches. The press is the only question asked, so this has to be visible
+    /// before it.
+    pub(crate) scope: &'static str,
+    /// Before the administrator's command.
+    pub(crate) remedy: &'static str,
+}
+
+/// The one text of that warning for Settings and the launcher (R-8A4M7). Only a container host carries it, so there is
+/// no provider to choose by: the pushed check says whether it shows. Its wording follows host setup's
+/// (`linger_degraded_message` in the helm), which warns of the same thing.
+pub(crate) const LINGERING: LingeringWords = LingeringWords {
+    warning: "Sessions on this host may end when this account's last login closes (for example, when Farhelm disconnects).",
+    enable: "Keep sessions running",
+    enable_help: "Turn on lingering for this account so the host keeps its processes running after logout",
+    scope: "Applies to everything this account runs on the host.",
+    remedy: "If the host refuses, an administrator can run: ",
+};
+
 /// A provider's words for the launcher's note on the chosen recipe at the chosen place, as
 /// [`ProviderUi::launch_place_note`] chooses them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

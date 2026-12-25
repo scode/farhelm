@@ -65761,3 +65761,40 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `nlwlxowm`, bookmark
   `plan/warn-sessions-end-at-logout/01-setup-says-sessions-may-end`,
   [#6138](https://github.com/scode/farhelm/pull/6138/changes).
+
+## container-host-without-lingering-loses-sessions.md
+
+- Outcome: `fix spec+code`
+- Assessment: Farhelm calls a host fit for containers although its containers stop when your last login ends. Partly
+  correct, with the same unobserved step. Checked on main (`c755f4a1f`) by source inspection, not reproduced.
+- Decision: One question settled 11 findings: "Must a question or approval show everything you're agreeing to, or say
+  what it isn't showing?" The maintainer chose "Always show it or say so" on 2026-12-24: One rule for all 11: approvals
+  mark hidden text (“N more lines”), and warnings name the full consequence. Host setup and the container check also say
+  when your sessions may end at logout, and Farhelm offers to turn that off on a container host, but only if you choose
+  it. Roughly 900 lines. On the council's opinion they wrote: "If you're getting an approval card, the whole point of it
+  is to certify that what you're looking at is what you are agreeing with." Rules to change: R-8A4M7.
+- Completion criteria: Warn, and offer a button that keeps sessions running after logout. The check itself changes
+  nothing, since it runs whenever you open New session; about 100–150 lines or a little more. Covered by a test. The
+  rule states the behavior. Related fix: see `refused-linger-setup-hides-session-loss.md` (here or in the archive).
+- Execution: Fixed as decided. Change `woyxztxo`, bookmark
+  `plan/warn-sessions-end-at-logout/02-container-check-warns`, draft
+  [#6155](https://github.com/scode/farhelm/pull/6155/changes).
+
+## trailing-gui-split-children-omit-store-depends.md
+
+- Outcome: `fix spec`
+- Assessment: Nobody using Farhelm sees this. Someone changing the container settings page would not be told to read the
+  rules for the shared data it uses, and could break one unknowingly. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. settings/containers/CONTRACT.md's depends lacks store, while
+  settings/containers.rs:66 uses crate::session and :352 and :681 call crate::operations::send. scripts/spec-for on
+  containers.rs did not list store/CONTRACT. Paths under crates/gui/farhelm-gui/src/. Bucket: `other`. `other` is right:
+  no user effect.
+- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
+  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
+  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
+  For this finding that means `fix spec`.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add the
+  missing entry to the module listing. No code change.
+- Execution: Fixed as decided. Change `woyxztxo`, bookmark
+  `plan/warn-sessions-end-at-logout/02-container-check-warns`,
+  [#6155](https://github.com/scode/farhelm/pull/6155/changes).

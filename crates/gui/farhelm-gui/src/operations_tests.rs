@@ -138,6 +138,7 @@ fn each_work_kind_uses_its_declared_channel_lane(cx: &mut TestAppContext) {
         ("resume", Work::Resume, Lane::Unordered),
         ("stop-and-suspend", Work::StopAndSuspend, Lane::Unordered),
         ("trash-delete", Work::TrashDelete, Lane::Unordered),
+        ("enable-lingering", Work::EnableLingering, Lane::Unordered),
         ("retry", Work::RetryHost, Lane::Unordered),
         ("rename", Work::Rename, Lane::Ordered),
         ("remove-host", Work::RemoveHost, Lane::Ordered),

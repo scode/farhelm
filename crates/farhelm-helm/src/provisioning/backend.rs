@@ -4088,7 +4088,7 @@ fn lower_hex(digest: &[u8]) -> String {
 /// into the operator's terminal; peer error text is escaped wherever it is
 /// logged, as R-GZX6D has the host manager do. A function of its own so the
 /// escaping can be tested without capturing the log.
-pub(super) fn linger_log_stderr(stderr: &str) -> String {
+pub(crate) fn linger_log_stderr(stderr: &str) -> String {
     peer_text(stderr.trim())
 }
 
@@ -4129,12 +4129,12 @@ const ENABLE_LINGER_TIMEOUT: Duration = Duration::from_secs(60);
 /// the name the host reported for its own account.
 ///
 /// People paste this after reading it in Farhelm, and it starts with `sudo`,
-/// while the name is text from an untrusted host (R-BN9KY). So the name goes
-/// in only if it is a plain one: ASCII letters, digits, `.`, `_` and `-`, not
-/// starting with `-` (which loginctl would read as an option), and at most 64
-/// characters. For anything else the command shows `<account>` for the reader
-/// to fill in; quoting an odd name instead would leave it to the reader to
-/// notice what it does.
+/// while the name is text from an untrusted host (R-BN9KY, R-4MRGE). So the
+/// name goes in only if it is a plain one: ASCII letters, digits, `.`, `_` and
+/// `-`, not starting with `-` (which loginctl would read as an option), and at
+/// most 64 characters. For anything else the command shows `<account>` for the
+/// reader to fill in; quoting an odd name instead would leave it to the reader
+/// to notice what it does.
 pub(crate) fn linger_admin_command(account: &str) -> String {
     let account = account.strip_suffix('\n').unwrap_or(account);
     let plain = (1..=64).contains(&account.len())
@@ -4181,21 +4181,27 @@ pub(super) fn linger_failure_outcome(
     account: &str,
     stderr: &str,
 ) -> Result<ActionOutcome, BackendFailure> {
+    match linger_failure_reason(code, stderr) {
+        Some(reason) => Ok(ActionOutcome::Degraded(linger_degraded_message(
+            &reason, account,
+        ))),
+        None => Err(BackendFailure::new("enabling linger", stderr.to_string())),
+    }
+}
+
+/// Why `loginctl enable-linger` did not turn lingering on, as a sentence
+/// without its full stop: refused, or the status loginctl ended with. `None`
+/// when the exit does not show that loginctl ran at all (ssh's own 255, or no
+/// status).
+///
+/// The words are fixed. The host's stderr only tells the two apart and is
+/// never quoted, so host setup and a container host's button say the same.
+pub(crate) fn linger_failure_reason(code: Option<i32>, stderr: &str) -> Option<String> {
     if linger_was_refused(code, stderr) {
-        return Ok(ActionOutcome::Degraded(linger_degraded_message(
-            "Lingering was refused",
-            account,
-        )));
+        return Some("Lingering was refused".to_owned());
     }
-    match code {
-        Some(code) if code != 0 && code != 255 => {
-            Ok(ActionOutcome::Degraded(linger_degraded_message(
-                &format!("Lingering could not be enabled (loginctl exited with status {code})"),
-                account,
-            )))
-        }
-        _ => Err(BackendFailure::new("enabling linger", stderr.to_string())),
-    }
+    code.filter(|code| !matches!(code, 0 | 255))
+        .map(|code| format!("Lingering could not be enabled (loginctl exited with status {code})"))
 }
 
 /// Recognize only a loginctl authorization refusal after the remote command
