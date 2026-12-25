@@ -2405,28 +2405,6 @@
   versions back in the hint. No code change.
 - Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
-## trailing-overview-pillar-svg-advertises-retired-cursor.md
-
-- Outcome: `fix code`
-- Assessment: Someone deciding whether to try Farhelm reads on the project page or the docs front page that it has
-  built-in integration for Cursor. After installing it they find that Cursor is not offered for new sessions. Confirmed.
-  Checked on main (`230cbcdb1`) by reading the code, not reproduced. website/scripts/render-svgs.mjs:236-242 says
-  "Built-in integration for Claude Code, Codex, Cursor, Pi, and more". Both website/src/assets/intro/pillars-dark.svg:51
-  and pillars-light.svg:51 contain it, and README.md:49-52 and the docs index (index.mdx:11-12, 42-43) show them. Cursor
-  was retired for new sessions on 2026-12-11 (b6913e8ad, #5297); the wording was rewritten with Cursor in it on
-  2026-12-17 (d09757501, #5672). R-WQSFF: "Farhelm no longer offers Cursor as an agent type or command declaration".
-  website/src/content/docs/docs/agents/cursor.md says the same. The README and index text do not name Cursor themselves.
-  Not verified: Whether the maintainer left Cursor in deliberately; the commit does not say. Bucket: `other`. `other` is
-  defensible, but this is the finding here that the most people would see; it deserves to go first.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Replace Cursor in that line and regenerate the drawings with the script. Two shapes: name another
-  agent Farhelm integrates with, or just drop it ("Claude Code, Codex, Pi, and more"). The maintainer picks the words.
-  About 6 lines, tests included.
-- Execution: planned in `plans/queue/tools-release-checks.md`
-
 ## trailing-spec-for-since-bookkeeping-suppresses-escalation.md
 
 - Outcome: `fix code`

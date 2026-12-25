@@ -1603,10 +1603,6 @@ consequences.
   `hosts/identity/phase.rs:233-244` dropped `PROTOCOL_VERSION` from the same-protocol "Too new" hover (violating
   `R-15A3P`) and weakened its enforcing test (`phase/tests.rs:179-189`).
 
-- [`trailing-overview-pillar-svg-advertises-retired-cursor.md`](trailing-overview-pillar-svg-advertises-retired-cursor.md)
-  — `website/scripts/render-svgs.mjs:238-240` (rewritten in `#5672`) and its rendered `pillars-{dark,light}.svg` still
-  advertise built-in integration for retired Cursor (`R-WQSFF`).
-
 - [`trailing-spec-for-since-bookkeeping-suppresses-escalation.md`](trailing-spec-for-since-bookkeeping-suppresses-escalation.md)
   — Maintainer tooling: `scripts/spec-for:3350-3363` (`is_bookkeeping_only_expansion`) suppresses a real
   `INDEX -> SUMMARY` escalation from `newly_routed` when a `[[bookkeeping]]` file is also added in that module.

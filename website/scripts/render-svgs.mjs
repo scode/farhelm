@@ -236,7 +236,7 @@ const pillars = (p) => [
     title: "Any agent",
     lines: [
       "Built-in integration for Claude Code,",
-      "Codex, Cursor, Pi, and more (depth varies",
+      "Codex, Pi, and more (depth varies",
       "by agent), plus any custom command.",
     ],
     icon: `<rect x="4" y="4" width="14" height="14" rx="3" fill="none" stroke="${p.accent}" stroke-width="2.5"/>
