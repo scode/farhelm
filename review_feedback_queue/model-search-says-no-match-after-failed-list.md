@@ -45,10 +45,10 @@ Verify: in `launcher/search_tests.rs`, search for `model:x` and `opus` with no c
 expect words about the failed load.
 
 Fix: when the catalog is `None` and not pending, say that the models could not be loaded and point to Retry, in the
-style of the plan's words for efforts: "Couldn't load models. Use Retry in the form, then try again." Keep the warning
-color. Check that the form shows its Retry line wherever these words can appear: it doesn't for a custom agent, for an
-agent that is no longer offered, or on the Command tab. The test and the comment change with it, and R-PZ31S should name
-the case. It fits best in or after PR 2 of the plan, which changes the same function and the same comment.
+style of the words for efforts: "Couldn't load models. Use Retry next to the model list error, then try again." Keep the
+warning color. Check that the form shows its Retry line wherever these words can appear: it doesn't for a custom agent,
+for an agent that is no longer offered, or on the Command tab. The test and the comment change with it, and R-PZ31S
+should name the case. It fits best in or after PR 2 of the plan, which changes the same function and the same comment.
 
 Confidence: confirmed from source; not executed.
 

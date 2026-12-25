@@ -91,7 +91,7 @@ launch in the templates and templates-quick-launch parts; focus rules shared by 
   to its flags editor.
 - R-PZ31S: Scoped queries with no results show a live reason (missing name, no match, pending list, or repository
   owner/repo form); on the Agent tab, an unmatched effort or permission query with no offered row asks for a harness
-  first when none is chosen.
+  first when none is chosen, and an effort word waits for a model list its agent still needs (detail).
 - R-VPVPC: Invalid `gh:` input cannot launch a hidden existing directory.
 - R-ZN25R: Host, installation, destination, title, agent or observed configuration changes invalidate an undispatched
   checkout preview; late responses cannot restore it or steal focus.
@@ -404,12 +404,17 @@ The reason shows in the results area: a missing name, no matching choice, a pend
 owner/repo form a repository needs. Unknown model ids belong in the model field, which the reason names only where the
 form shows one. On the Agent tab, an unmatched effort or permission word, or an `effort:` or `perms:` query with no
 offered row, asks for a harness first when none is chosen (R-6HS4Y says when an agent no longer offered counts as none).
+With a built-in agent chosen there that offers efforts, an effort word or `effort:` query with no offered row says,
+until the model list is read, that the efforts are loading or could not be loaded. Such a word offers no session name
+meanwhile (R-CZ78B).
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::empty_results_say_why_and_warn_only_on_a_miss,
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::choice_words_before_a_harness_say_to_choose_one,
 test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::a_scoped_miss_says_why_and_enter_changes_nothing,
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::choice_words_treat_a_retired_agent_as_none_but_not_a_shell,
-test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::a_model_miss_names_the_model_field_only_where_there_is_one
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::a_model_miss_names_the_model_field_only_where_there_is_one,
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::effort_words_wait_for_the_model_list,
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::only_an_awaited_effort_word_is_held_back_from_the_name_row
 
 ### R-VPVPC: Invalid `gh:` input
 

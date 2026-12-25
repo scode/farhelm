@@ -39,6 +39,12 @@ where a later entry describes one of those decisions at more length, it repeats 
   the lower row is a path of its own; the plan rejected that, because it breaks real cuts in the middle of a folder
   path. The answer "can't be read" counts because the supervisor gives it for a path below a file. Source: triage
   outcome `two-long-paths-joined-as-one.md`, plan `terminal-links-open-whole`.
+- 2026-12-24 (R-PZ31S): the maintainer decided that an effort word typed before the model list is read must not name the
+  session, since what the user typed or chose last wins. Until then "high" and Enter named the session "high" and left
+  the effort unchanged. The results now say that the efforts are loading. The outcome named only the loading case; the
+  plan gave a failed read words of its own, because naming the session would be as wrong then and "loading" would be
+  untrue. Source: triage outcome `effort-word-names-session-while-models-load.md`, plan
+  `launcher-finds-agents-and-models`.
 - 2026-12-24 (R-5N5HH, R-6HS4Y, R-PZ31S): the maintainer decided to fix launcher search over a chosen agent that Farhelm
   no longer offers, and over a chosen shell, and approved the wording of R-5N5HH and R-6HS4Y word for word. Until then
   either counted as a chosen agent: "grok" became a search of its models and found nothing, the results pointed to a
