@@ -7142,25 +7142,3 @@
   case to the closed list of accepted terminal differences: insert mode with a wide character at the right edge can
   blank the character before the cursor until the program redraws. No code change.
 - Execution: planned in `plans/queue/rules-terminal-and-agents.md`
-
-## delete-characters-overrun-erases-left.md
-
-- Outcome: `fix code`
-- Assessment: A program in a terminal asks to delete more characters than are left on the line, a common shorthand for
-  deleting to the end. Farhelm also blanks some characters before the cursor. They are missing from the screen, from
-  scrollback and from anything you copy until the program redraws the line. Confirmed. Checked on main (`230cbcdb1`) by
-  reading the code, not reproduced. vendor/alacritty_terminal/src/term/mod.rs:2021-2047 caps the count at the row's
-  width and clears from width - count, which lies left of the cursor once cursor + count exceeds the width. Traced the
-  example (ten columns, cursor on the ninth, count 5): columns 6 to 10 are cleared where only 9 and 10 should be.
-  insert_blank (1675) and erase_chars (2008) both cap at the row's end. Unlike its sibling findings this needs no wide
-  characters, so plain text is affected. Existing tests send a count of 3 and compare copies, so they would not notice.
-  Not verified: Not executed. No supported agent is known to send an over-large count. Bucket: `other`. `other` fits:
-  display only, no known sender. It is the most worthwhile of the four emulator findings here.
-- Decision: One question settled 26 findings: "Should the terminal's keys, links, scrolling and text be right in the
-  cases programs really use?" The maintainer chose "Fix all but the four that need a rare mode or a half-erased wide
-  character" on 2026-12-24: Those four are added to the written list of accepted differences, so that they aren't
-  reported again. A paste in the first moment after a reconnect waits until Farhelm knows how the program wants it. For
-  this finding that means `fix code`.
-- Completion criteria: Cap the count at the columns from the cursor to the edge, with a test and the matching patch-file
-  and vendor README entries. About 40 lines, tests included.
-- Execution: planned in `plans/queue/terminal-scrolls-and-draws.md`

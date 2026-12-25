@@ -2631,10 +2631,6 @@ consequences.
   `Term::input` (`vendor/alacritty_terminal/src/term/mod.rs:1572`) rotates a stale wide-character spacer to the cursor,
   so the write that follows blanks the character on its left (`R-CAP7W`).
 
-- [`delete-characters-overrun-erases-left.md`](delete-characters-overrun-erases-left.md) — `delete_chars`
-  (`vendor/alacritty_terminal/src/term/mod.rs:2043`) limits the count to the full width, not to what remains right of
-  the cursor, so an over-large `CSI P` also blanks text left of it (`R-CAP7W`).
-
 - [`failed-chat-delete-ends-unreadable-tab.md`](failed-chat-delete-ends-unreadable-tab.md) — `still_alive_for_delete`
   (`service/core.rs:15018`) lets a failed chat's Delete or Replace go ahead over an unreadable shell tab when the row
   listed tabs, where R-9BG71 says unreadable recorded hosts still refuse.

@@ -2024,7 +2024,10 @@ impl<T: EventListener> Handler for Term<T> {
         let bg = cursor.template.bg;
 
         // Ensure deleting within terminal bounds.
-        let count = cmp::min(count, columns);
+        //
+        // Farhelm patch: upstream caps the count at the row's width, so one
+        // that passes the right edge also blanks cells before the cursor.
+        let count = cmp::min(count, columns - cursor.point.column.0);
 
         let start = cursor.point.column.0;
         let end = cmp::min(start + count, columns - 1);
@@ -4511,6 +4514,33 @@ mod tests {
         let term = fed_term(4, 6, 0, b"\x1b[2;4r\x1b[?6h\x1b[2;2H\x1b[?6l");
         let point = term.grid().cursor.point;
         assert_eq!((point.line, point.column), (Line(0), Column(0)));
+    }
+
+    /// Spec: `CSI Ps P` (DCH) removes the character under the cursor and those
+    /// after it, moves the rest of the line left and leaves blanks at the right
+    /// edge. A count past the right edge removes only what is left on the line.
+    ///
+    /// Why: xterm (`DeleteChar`) and tmux (`screen_write_deletecharacter`) cap
+    /// the count at the columns from the cursor to the edge. Upstream capped it
+    /// at the row's width, so the excess wiped text before the cursor
+    /// (vendor/README.md).
+    #[test]
+    fn deleting_past_the_edge_keeps_the_text_before_the_cursor() {
+        // (cursor column counted from 1, count, the row of `abcdefghij` after)
+        let cases = [
+            (9, 1, "abcdefghj "),
+            (9, 2, "abcdefgh  "),
+            (9, 5, "abcdefgh  "),
+            (9, 9999, "abcdefgh  "),
+            (10, 5, "abcdefghi "),
+            (1, 9999, "          "),
+        ];
+        for (column, count, expected) in cases {
+            let bytes = format!("abcdefghij\x1b[1;{column}H\x1b[{count}P");
+            let term = fed_term(10, 1, 0, bytes.as_bytes());
+            let row: String = term.grid()[Line(0)][..].iter().map(|cell| cell.c).collect();
+            assert_eq!(row, expected, "{count} from column {column}");
+        }
     }
 
     /// Spec: setting the UTF-8 (1005) and SGR (1006) mouse encodings, in
