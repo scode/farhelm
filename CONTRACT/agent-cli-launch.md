@@ -139,7 +139,9 @@ parts; the GUI launcher's own rules are the launcher parts.
   prefilled Add host dialog, labelled with the asker, with **Tailscale host** checked when the agent asked for it; the
   card lists **Tailscale host: Yes** only then.
 - R-G4PW5: A host-add request never opens the dialog by itself, opening it is not approval, and an existing draft or
-  modal is kept; while another dialog is open or host work is in flight, the card's action is refused with a reason.
+  modal is kept; while another dialog is open or host work is in flight, the card's action is refused with a reason (for
+  another waiting request's dialog, to finish it, since closing it denies that request), but while the request's own
+  dialog is open it does nothing.
 - R-DJJX6: The dialog spells out what Add approves; Add answers Allow with the dialog's current values; Cancel, close
   and Escape answer Deny.
 - R-B5TAA: An Allow pairing Tailscale with an unacceptable destination is refused and the request keeps waiting.
@@ -561,7 +563,9 @@ test:crates/gui/farhelm-gui/src/approvals/host_add_tests.rs::a_tailscale_request
 Beyond R-P4Z9C (only the card's action opens the dialog): opening it is not approval, an existing draft or another modal
 is kept, and listing refreshes preserve the user's edits in the dialog. While another dialog is open, or a host is being
 probed, set up or removed, the card's action is refused with a reason on the card rather than queued, keeping the open
-dialog, its draft and the request.
+dialog, its draft and the request. While the request's own dialog is open, the card's action does nothing and says
+nothing. When the open dialog is another waiting request's, the reason says to finish that one, since closing it denies
+it (R-DJJX6).
 
 Why: the user did not start it (the keyboard-focus part).
 
@@ -569,7 +573,11 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/approvals/host_add_tests.rs::another_dialog_or_the_pause_keeps_the_dialog_from_opening,
 test:crates/gui/farhelm-gui/src/approvals/host_add_tests.rs::the_cards_action_opens_the_dialog_prefilled_and_answers_nothing,
 test:crates/gui/farhelm-gui/src/approvals/host_add_tests.rs::an_answer_or_a_host_change_in_flight_keeps_the_dialog_from_opening,
-test:crates/gui/farhelm-gui/src/approvals/host_add_tests.rs::each_refused_open_says_why_in_its_own_words, review
+test:crates/gui/farhelm-gui/src/approvals/host_add_tests.rs::each_refused_open_says_why_in_its_own_words,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::review_host_does_nothing_while_the_requests_own_dialog_is_open,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::review_host_says_to_finish_another_request_first,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::review_host_speaks_again_once_the_requests_own_dialog_closed,
+review
 
 ### R-DJJX6: What Add approves
 

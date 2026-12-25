@@ -3148,6 +3148,218 @@ fn an_agents_host_add_arriving_leaves_a_typed_add_host_draft_alone(cx: &mut Test
     assert!(alias_focused(cx), "the arrival left focus in the alias");
 }
 
+/// An agent's request `id`, titled `title`, to add `destination` under the alias `newbox`.
+fn host_add(id: &str, title: &str, destination: &str) -> PendingApproval {
+    let mut add = stop(id, "build");
+    add.session.title = Some(title.to_owned());
+    add.action = ApprovalAction::HostAdd {
+        destination: destination.to_owned(),
+        alias: Some("newbox".to_owned()),
+        tailscale: false,
+    };
+    add
+}
+
+/// R-G4PW5: while the request's own Add host dialog is open, its card's action does nothing and says nothing. The card
+/// stays usable above the dialog it opened, so a double click on Review host… presses it a second time. The card used
+/// to answer "Another dialog is open. Close it first", and closing it denies the request and drops what the user typed.
+///
+/// Specified: a double click on Review host… opens the dialog and draws no line on the card. With the alias edited, a
+/// later separate press leaves the dialog, the edit, the request and the card as they were, and sends nothing. So does a
+/// press while the dialog's own probe runs and the request is still listed. The helm pushes the request's end before it
+/// answers the Allow (R-6XCCZ), so the test stages that state: it pins that whose dialog is open decides, not the work
+/// on a host, for which R-G4PW5 refuses other requests. Escape afterwards still belongs to the dialog: it closes it and
+/// denies nothing.
+#[gpui::test]
+fn review_host_does_nothing_while_the_requests_own_dialog_is_open(cx: &mut TestAppContext) {
+    use crate::hosts::add::tests::{alias, alias_focused, destination, type_text};
+    const REVIEW: &str = "approval-add-1-answer-allow";
+    let (mut helm, cx, _terminal) = open(cx, &[host_add("add-1", "asker", "ops@new.example")]);
+    let at = center(cx, REVIEW);
+    assert!(answers_presses(cx, REVIEW), "premise: the card is armed");
+    click(cx, REVIEW);
+    test_support::click_again(cx, at);
+    assert!(any_open(cx), "the first click opened Add host");
+    assert_eq!(refusal(cx, "add-1"), None, "the second says nothing");
+
+    // The Tailscale host checkbox sits between the destination and the alias.
+    keys(cx, "tab tab");
+    assert!(alias_focused(cx), "premise: Tab reached the alias");
+    test_support::select_all_text(cx);
+    type_text(cx, "mine");
+    let edited = ("ops@new.example".to_owned(), "mine".to_owned());
+    let unchanged = |cx: &mut VisualTestContext, when: &str| {
+        assert!(any_open(cx), "{when}: the dialog stays open");
+        assert_eq!(
+            (destination(cx), alias(cx)),
+            edited,
+            "{when}: with its edits"
+        );
+        assert_eq!(
+            expanded(cx).as_deref(),
+            Some("add-1"),
+            "{when}: the card stays"
+        );
+        assert_eq!(refusal(cx, "add-1"), None, "{when}: and says nothing");
+    };
+    cx.executor().advance_clock(ARM_DELAY);
+    settle(cx);
+    assert!(
+        answers_presses(cx, REVIEW),
+        "premise: the card answers presses"
+    );
+    click(cx, REVIEW);
+    unchanged(cx, "a later press");
+    assert!(helm.commands().is_empty(), "nothing was sent");
+
+    click(cx, "add-host-submit");
+    let (allow, _) = one_command(&mut helm, Method::Post, "/api/approvals/add-1");
+    helm.reply(allow, 204, None);
+    settle(cx);
+    let (_probe, _) = one_command(&mut helm, Method::Post, "/api/hosts/probe");
+    cx.executor().advance_clock(ARM_DELAY);
+    settle(cx);
+    assert!(
+        answers_presses(cx, REVIEW),
+        "premise: the card answers presses"
+    );
+    click(cx, REVIEW);
+    unchanged(cx, "a press during the probe");
+    assert!(helm.commands().is_empty(), "nothing more was sent");
+    keys(cx, "escape");
+    assert!(!any_open(cx), "Escape closed the dialog");
+    assert!(helm.commands().is_empty(), "and denied nothing");
+}
+
+/// R-G4PW5: a card stays silent about its request's own dialog only while that dialog is open. The region remembers the
+/// dialog after it closed, so without that check the press below would do nothing and say nothing, with no way for the
+/// user to tell why.
+///
+/// Specified: Review host… opens the dialog, and the dialog closes without an answer, as every dialog does on a lost
+/// connection, so the request keeps waiting. With an ordinary Add host open, a press on the same card gives the ordinary
+/// reason.
+#[gpui::test]
+fn review_host_speaks_again_once_the_requests_own_dialog_closed(cx: &mut TestAppContext) {
+    const REVIEW: &str = "approval-add-1-answer-allow";
+    let (mut helm, cx, terminal) = open(cx, &[host_add("add-1", "asker", "ops@new.example")]);
+    click(cx, REVIEW);
+    assert!(any_open(cx), "premise: the request's dialog opened");
+    // On a later turn, because closing every layer updates the window, which this closure already holds.
+    cx.update(|_, cx| cx.defer(crate::layers::close_all));
+    settle(cx);
+    assert!(!any_open(cx), "premise: it closed without an answer");
+    assert!(helm.commands().is_empty(), "premise: nothing was answered");
+    cx.update(|window, cx| {
+        let mark = crate::focus::Mark::take(cx);
+        crate::hosts::add::open(&terminal, &mark, window, cx)
+    })
+    .expect("premise: the ordinary Add host opens");
+    cx.executor().advance_clock(ARM_DELAY);
+    settle(cx);
+    assert!(
+        answers_presses(cx, REVIEW),
+        "premise: the card answers presses"
+    );
+    click(cx, REVIEW);
+    assert_eq!(
+        refusal(cx, "add-1").as_deref(),
+        crate::hosts::add::NotOpened::AnotherDialog.reason(),
+        "over an ordinary dialog"
+    );
+}
+
+/// R-G4PW5, R-DJJX6: closing a request's Add host dialog denies the request, so with that dialog open, another
+/// request's card must not advise closing it, as it does for any other dialog. The user would refuse the first request
+/// by following the card's advice about the second.
+///
+/// Specified, with two host adds waiting and the first's dialog open: Review host… on the second's card says to finish
+/// the first request because closing it denies it, and leaves the first's dialog open with nothing sent. Once the
+/// first's Allow is accepted and its request has ended, that line goes by itself: the user did as it said. Closing the
+/// first's dialog, which now shows its probe, denies nothing, so the same press gives the ordinary words. So it does
+/// with an ordinary Add host open.
+#[gpui::test]
+fn review_host_says_to_finish_another_request_first(cx: &mut TestAppContext) {
+    use crate::hosts::add::tests::destination;
+    const REVIEW: &str = "approval-second-answer-allow";
+    let ordinary = crate::hosts::add::NotOpened::AnotherDialog.reason();
+    let first = host_add("first", "one", "ops@one.example");
+    let second = host_add("second", "two", "ops@two.example");
+    let (mut helm, cx, terminal) = open(cx, &[first, second.clone()]);
+    click(cx, "approval-first-answer-allow");
+    assert_eq!(
+        destination(cx),
+        "ops@one.example",
+        "premise: the first opened"
+    );
+    click_drawn(cx, "approval-second-waiting");
+    cx.executor().advance_clock(ARM_DELAY);
+    settle(cx);
+    click(cx, REVIEW);
+    assert_eq!(
+        refusal(cx, "second").as_deref(),
+        Some(
+            "Add host is already open for another request. Finish that request first: closing the dialog denies it."
+        )
+    );
+    assert_eq!(
+        destination(cx),
+        "ops@one.example",
+        "the first's dialog stays"
+    );
+    assert!(helm.commands().is_empty(), "nothing was sent");
+
+    cx.executor().advance_clock(ARM_DELAY);
+    settle(cx);
+    click(cx, "add-host-submit");
+    let (allow, _) = one_command(&mut helm, Method::Post, "/api/approvals/first");
+    push(&mut helm, std::slice::from_ref(&second), &["first"]);
+    helm.reply(allow, 204, None);
+    settle(cx);
+    let (probe, _) = one_command(&mut helm, Method::Post, "/api/hosts/probe");
+    cx.executor().advance_clock(ARM_DELAY);
+    settle(cx);
+    assert!(
+        any_open(cx),
+        "premise: the first's dialog waits for its probe"
+    );
+    assert_eq!(
+        refusal(cx, "second"),
+        None,
+        "the line goes with the request"
+    );
+    assert!(answers_presses(cx, REVIEW), "premise: the card is armed");
+    click(cx, REVIEW);
+    assert_eq!(
+        refusal(cx, "second").as_deref(),
+        ordinary,
+        "after the Allow"
+    );
+    helm.reply(probe, 409, Some(json!("refused for a test")));
+    settle(cx);
+    keys(cx, "escape");
+    assert!(!any_open(cx), "premise: the first's dialog closed");
+    assert!(helm.commands().is_empty(), "and denied nothing");
+
+    cx.update(|window, cx| {
+        let mark = crate::focus::Mark::take(cx);
+        crate::hosts::add::open(&terminal, &mark, window, cx)
+    })
+    .expect("premise: the ordinary Add host opens");
+    // The answer to this press would read the same as the last one's, so the card is opened afresh to clear that first.
+    push(&mut helm, &[], &["second"]);
+    push(&mut helm, std::slice::from_ref(&second), &[]);
+    cx.executor().advance_clock(ARM_DELAY);
+    settle(cx);
+    assert_eq!(refusal(cx, "second"), None, "premise: no line is left");
+    assert!(answers_presses(cx, REVIEW), "premise: the card is armed");
+    click(cx, REVIEW);
+    assert_eq!(
+        refusal(cx, "second").as_deref(),
+        ordinary,
+        "over an ordinary dialog"
+    );
+}
+
 /// R-G4PW5: "opening it is not approval", and repeated Enter cannot answer a new question.
 /// Opening the prefilled Add host dialog is a chance to review the agent's request. Enter on the armed card moves
 /// focus to the destination on key-down. Repeats of that press must send neither Allow nor a probe. After release,

@@ -65,7 +65,9 @@
 //!   and answer nothing. An agent's add always asks the setup confirmation ([`Seed::from_agent`], carried through a
 //!   refused setup's reopen too), whatever the setup preference says. The dialog closes when its request stops waiting
 //!   before it was accepted, as the old dialog did, a late Allow included. While another dialog is open, or a host is
-//!   being probed, set up or removed, the open is refused with a reason ([`NotOpened::reason`]); the old app queued it.
+//!   being probed, set up or removed, the open is refused with a reason ([`NotOpened::reason`], or
+//!   [`ANOTHER_REQUEST_OPEN`] when the dialog in the way answers another request); the old app queued it. While the
+//!   request's own dialog is open, asking for it again does nothing and gives no reason.
 //!
 //! An outcome shows in the dialog whether or not the user moved on since Add: drawing a line inside the dialog that is
 //! already open moves no focus and opens nothing, which is all R-V4P1S withholds from a late
@@ -219,7 +221,9 @@ pub(crate) struct EnvironmentSeed {
 /// Why [`open_for_agent`] opened nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotOpened {
-    /// Another dialog is open; the card says so ([`NotOpened::reason`]) and the request keeps waiting.
+    /// Another dialog is open, or this request's own already is, and the request keeps waiting. Only the card knows
+    /// which dialogs it opened, so it decides between saying so ([`NotOpened::reason`]), [`ANOTHER_REQUEST_OPEN`] and
+    /// nothing.
     AnotherDialog,
     /// A host is being probed, set up or removed; the card says so ([`NotOpened::reason`]) and the request keeps
     /// waiting.
@@ -245,6 +249,11 @@ impl NotOpened {
         }
     }
 }
+
+/// What the card says instead of [`NotOpened::reason`] when the dialog in the way answers another request that still
+/// waits. The usual advice, to close that dialog, would deny that request.
+pub(crate) const ANOTHER_REQUEST_OPEN: &str = "Add host is already open for another request. Finish that \
+                                               request first: closing the dialog denies it.";
 
 /// Open the Add host dialog for an agent's host add request, from its card's action: prefilled with the destination
 /// and alias the agent asked for and labelled with who asked, Add answering the request's Allow and Cancel its Deny

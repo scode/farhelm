@@ -2346,28 +2346,6 @@
   in the pattern, best done together with the parenthesis finding. About 15 lines, tests included.
 - Execution: planned in `plans/queue/terminal-links-open-whole.md`
 
-## review-host-double-click-advises-denying.md
-
-- Outcome: `fix code`
-- Assessment: An agent asks to add a host and you double-click Review host. The Add host dialog opens, and the card
-  tells you to close the other dialog first. But that dialog belongs to this request, so closing it denies the request
-  and drops what you typed. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  approvals/region.rs `answer` sends every Allow press on a host-add card to `hosts::add::open_for_agent`, which first
-  refuses for any open focus-taking layer without asking whose it is (hosts/add.rs, `focus_layer_open`), with the words
-  "Another dialog is open. Close it first, then try opening Add host again." The dialog's Cancel, close and Escape
-  answer Deny (R-DJJX6). The card stays usable above dialogs. The queued plan `questions-need-a-fresh-click.md` ignores
-  a double-click's second half only for questions and tab closes, so it doesn't cover this button. Not verified: Not
-  run, including whether the second click of a fast double-click arrives after the dialog has opened. Bucket: `other`.
-  `other` is right; no host is added wrongly and the agent can ask again.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Do nothing when the open dialog already belongs to this request, and when it belongs to another
-  agent's request say to finish that one, since closing it denies it. Ignoring only the second click would leave a
-  later, separate press with the same bad advice. About 60 lines, tests included.
-- Execution: planned in `plans/queue/host-setup-questions-hold.md`
-
 ## suspended-card-golden-readiness-check-inert.md
 
 - Outcome: `fix code`
