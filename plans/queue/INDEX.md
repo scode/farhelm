@@ -24,7 +24,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `app-updates-keep-choices.md` — Stop a background update when automatic updates are turned off, and make update checks say what happened, also to screen readers.
 - [pending] `launcher-lists-stay-steady.md` — Keep clicks, Enter and highlights in the launcher's side column and the switcher on the row you chose, and explain refused rows. (after `launch-answers-tell-the-truth.md`)
 - [in-flight 6ed8b0] `tools-release-checks.md` — Make release tests report what really happened and stop getting stuck, and drop retired Cursor from the introduction's drawing.
-- [pending] `tools-spec-lookup.md` — Make the tool that lists the rules for a change stop missing or hiding some of them, with no change to the app.
+- [in-flight aa29d0] `tools-spec-lookup.md` — Make the tool that lists the rules for a change stop missing or hiding some of them, with no change to the app.
 - [pending] `tests-restart-and-launch.md` — Repair eleven tests and test tools for restarts, launches and pastes, with no change to the app.
 - [pending] `tests-protocol-and-hosts.md` — Make the tests of typing, long agent messages, stopping agents and connection messages catch the mistakes they claim to.
 - [pending] `tests-end-to-end.md` — Make whole-system tests of uploads, tabs, take-overs, Stop and Delete catch the mistakes they are named after.
