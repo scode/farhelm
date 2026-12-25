@@ -514,10 +514,6 @@ consequences.
   Update, Re-run, Uninstall, Remove, Retry, Adopt and Take over chosen from a sidebar host do nothing, with the reason
   only in the closed Hosts panel (`hosts/remedies.rs:225`; borderline `high`/`other`).
 
-- [`mac-saved-key-not-noticed-in-add-host.md`](mac-saved-key-not-noticed-in-add-host.md) — On macOS, saving a Tensorlake
-  key through Add host's Open Settings button leaves the form saying none is saved, because it rereads only when focus
-  returns to the button (`hosts/add/tensorlake.rs:233`).
-
 - [`refused-host-setup-silent-from-rail.md`](refused-host-setup-silent-from-rail.md) — If setup of a host added from the
   sidebar is refused after the user moved on, the only message is in the closed Hosts panel (`hosts/setup.rs:582`), and
   opening Add host again erases it unread (borderline `high`/`other`).

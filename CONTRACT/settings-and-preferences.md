@@ -62,8 +62,8 @@ error rule and its full list of best-effort exceptions are in the global part.
   open the agent's page at its trust switch.
 - R-9BKQW: The messages listed in detail have a button (a menu entry in the Restart menu) that opens Settings or Host
   settings at the control that addresses them, or on its page when that control is not there. It changes no setting, and
-  the dialog underneath keeps its draft. When Settings closes, the launcher brings those messages up to date (limits in
-  detail). Other messages may name a setting in words only.
+  the dialog underneath keeps its draft. When Settings closes, the launcher and Add host bring those messages up to date
+  (limits in detail). Other messages may name a setting in words only.
 - R-JAXZF: When Settings closes, focus returns to where it was before Settings opened (R-DK175), if that is still
   available.
 
@@ -331,7 +331,8 @@ the entry (R-3TSBX).
 The refusal about unavailable setup details goes away without a recheck, and the next Launch gives it again if it still
 holds; a launcher waiting behind its notice keeps it (R-G2CDR). Other settings keep their own rules: the checkout folder
 is reread only while its setup is needed (R-S17GV), and turning on sandbox creation without asking is never granted to a
-launcher that is already open (R-H5QV0).
+launcher that is already open (R-H5QV0). While Add host asks for a Tensorlake API key, it reads the account again when
+Settings closes, so a key saved there brings up its sandbox form without another click (R-Y8MF7).
 
 enforced_by: test:crates/gui/farhelm-gui/src/whats_new/tests.rs::a_refused_opt_out_offers_its_setting,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_refusals_button_opens_the_setting_it_names,
@@ -341,6 +342,7 @@ test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::closing_settings
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_launcher_behind_its_notice_keeps_the_refusal_through_settings,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::the_setup_lines_button_lands_on_a_missing_key_only,
 test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::closing_settings_opened_from_add_host_returns_focus_where_it_was_in_add_host,
+test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::without_a_key_the_body_opens_settings_and_reads_the_account_again_when_it_closes,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::turning_resumption_back_on_from_the_refusal_readies_restart_with,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_deleted_agents_refusal_leads_to_add_custom_agent,
 test:crates/gui/farhelm-gui/src/hosts/remedies/tests.rs::a_changed_identitys_remedy_opens_host_settings,

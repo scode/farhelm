@@ -67930,3 +67930,28 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `tvmsqswx`, bookmark
   `plan/sandbox-setup-recovers/02-rerun-unfinished-setup`,
   [#6194](https://github.com/scode/farhelm/pull/6194/changes).
+
+## mac-saved-key-not-noticed-in-add-host.md
+
+- Outcome: `fix code`
+- Assessment: On a Mac you add your first Tensorlake sandbox. Farhelm says to save an API key and offers a button to
+  Settings. You click it, save the key and close Settings, and Add host still asks for the key, with nothing on screen
+  saying how to go on. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  hosts/add/tensorlake.rs:233-239 re-reads the account only when the Settings button gains focus while settings_open is
+  set. The click handler (about 691-700) never focuses the button. focus.rs:139 has CLICK_FOCUSES_CONTROLS false on
+  macOS, and R-DK175 and R-JAXZF return focus to the button only if it held it. So after a mouse click no read is sent.
+  The launcher solves the same case with settings::Closings (launcher/view/recipe_build.rs:85). The test
+  without_a_key_the_body_opens_settings_and_reads_the_account_again_when_it_closes (tensorlake_tests.rs:201) tabs to the
+  button first, so it passes over the defect. Not verified: Read from source, not run on a Mac. Bucket: `high`. `high`
+  is right: a common first-use dead end, with a workaround nobody is told about.
+- Decision: One question settled 26 findings: "Should adding, updating, removing and resuming a host work from the
+  host's real state, and never leave you stuck?" The maintainer chose "Fix all, and let a container host's address
+  change" on 2026-12-24: Includes a clearly worded “Forget this host” for a machine that is gone, which also drops
+  Farhelm's record of the containers and images there. If the machine only got a new address, you can enter it, and
+  Farhelm accepts it once it has confirmed the same machine and account. Nobody has worked out the size of that last
+  part. For this finding that means `fix code`.
+- Completion criteria: React to Settings closing (the signal the launcher already uses) instead of to the button's
+  focus, and check the re-read under both click rules. About 50 lines, tests included.
+- Execution: Fixed as decided. Change `ylyqpkpmqwut`, bookmark
+  `plan/sandbox-setup-recovers/03-notice-saved-key`,
+  [#6207](https://github.com/scode/farhelm/pull/6207/changes).
