@@ -28,6 +28,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-24 (R-TZDNA): the rule said that a hook-setup answer made on a frame without the last applied template "does
+  nothing". The answer launches nothing, but it is no longer always silent: R-5BEXS says when the launcher gives a
+  reason and when the question just stays. Source: triage outcome `launch-without-setup-does-nothing-silently.md`, plan
+  `launcher-finds-agents-and-models`.
 - 2026-12-08 (R-SG8P5): decided that the sequence pill keeps its place centered on the main pane, 9 pixels lower in the
   Mac window while a session is open, settling the open question between P0132.12 and I0861.7; source: resolved on the
   maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment

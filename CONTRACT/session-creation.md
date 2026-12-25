@@ -194,10 +194,11 @@ The spec also calls an agent type a harness, after the vendor program behind it.
   had started (detail).
 - R-0WZW2: A missing bare program makes the session Error naming the program; a wrapper that exits 127 makes it Exited,
   except that a Codex launch whose home probe goes unanswered is Error with Farhelm's explanation (R-158VX).
-- R-Q8HQG: In the session launcher, every refused draft, helm or wake-preparation launch, and every launch Farhelm drops
-  while it waits for its checkout folder (R-QHP63), shows a bordered warning alert beside the action, starting "Not
-  launched." (or "Restart error." in Restart mode) unless the session started or may still start (cases in detail);
-  template-refused quick launches follow R-EZ7S8.
+- R-Q8HQG: In the session launcher, every refused draft, helm or wake-preparation launch, every launch Farhelm drops
+  while it waits for its checkout folder (R-QHP63), and every launch answer to the setup offer that cannot launch
+  (exceptions in R-5BEXS), shows a bordered warning alert beside the action, starting "Not launched." (or "Restart
+  error." in Restart mode) unless the session started or may still start (cases in detail); template-refused quick
+  launches follow R-EZ7S8.
 - R-EZ7S8: A quick launch whose templates or recent setups could not be read, or that was refused while applying a
   template, and opened New says why on one plain warning-colored line, as do errors that are not a refused launch; one
   dropped for its checkout folder gets the alert (R-Q8HQG).
@@ -786,9 +787,11 @@ review
 
 This covers New, Clone, Replace with and quick-launch refusals from draft validation, the helm or wake preparation; a
 quick launch refused while applying a template shows on the plain warning line instead (R-EZ7S8, R-XENXN). It also
-covers a launch that Farhelm dropped while it waited for its checkout folder (R-QHP63). The alert has a warning icon,
-sits beside Launch (or Restart), puts its prefix before the refusal's own words, and is announced to assistive
-technology. The prefix is left out where it would be untrue:
+covers a launch that Farhelm dropped while it waited for its checkout folder (R-QHP63), and a launch answer to the setup
+offer ("Set up and launch" or "Launch without") that cannot launch, with two exceptions (R-5BEXS): after a saved setting
+the line saying so can stand in its place, and "Launch without" given before the launcher has shown that a template was
+dropped does nothing. The alert has a warning icon, sits beside Launch (or Restart), puts its prefix before the
+refusal's own words, and is announced to assistive technology. The prefix is left out where it would be untrue:
 
 - the host did not answer in time, so the launch or restart may still happen (R-JEEEJ);
 - the answer to a New, Clone or Replace with on an existing host was lost or unusable after it was sent, so the session
@@ -807,7 +810,8 @@ test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_timed_out_create_com
 test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_timed_out_create_the_user_moved_on_from_has_its_own_notice,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_replacement_that_started_is_not_called_not_launched,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_replacement_that_started_has_its_own_notice,
-test:crates/farhelm-helm/src/sessions_tests.rs::a_create_that_lost_its_answer_may_still_start
+test:crates/farhelm-helm/src/sessions_tests.rs::a_create_that_lost_its_answer_may_still_start,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::launch_without_says_what_launch_would
 
 ### R-EZ7S8: The plain warning line
 

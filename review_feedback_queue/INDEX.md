@@ -1311,10 +1311,6 @@ consequences.
   drawing code reads the launch armed for a checkout preview (`launcher/view/checkout.rs`), so after "Start guarded
   session instead" the form looks as if nothing had been pressed for up to 20 seconds.
 
-- [`launch-without-setup-does-nothing-silently.md`](launch-without-setup-does-nothing-silently.md) — continue_launch
-  (launcher/view/hook_question.rs:373) clears the Restart setup question and sets no message when the draft can't
-  launch, so 'Launch without' does nothing silently (R-Q8HQG).
-
 - [`enter-on-hook-agent-chip-never-launches.md`](enter-on-hook-agent-chip-never-launches.md) — Enter on the Grok or
   Antigravity chip (launcher/view/choices.rs:132) starts a setup read that swallows the launch press and is repeated on
   each Enter, so it never launches from there (R-YPHS5).

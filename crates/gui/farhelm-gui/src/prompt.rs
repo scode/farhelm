@@ -18,7 +18,8 @@
 //!
 //! Every answer but Cancel waits until a frame showing what the question now asks is on screen (R-45WFZ), in every
 //! presentation and with no way to opt out: a press that arrives earlier was aimed at whatever was on screen before.
-//! The same count of wordings covers a question that just opened, one that was reworded and one that shows a refusal.
+//! The same count of wordings covers a question that just opened, one that was reworded, one that shows a refusal, and
+//! one whose owner has just put something beside it that has to be seen first ([`Inline::wait_for_frame`]).
 //! Shown, not drawn: GPUI draws a dirty window before it handles a key, and shows that frame only at the next frame,
 //! so a key queued behind the change is handled with the new words drawn but not yet on screen. A click also has to
 //! begin after that frame. It runs when the button comes up, and the words can change while it is held down.
@@ -781,7 +782,8 @@ pub struct Prompt<T: 'static> {
     attempt_mark: Option<Mark>,
     /// The current wording's revision and the revision of the last wording shown on screen. A question opens at
     /// revision 1 with nothing shown yet. A reword increments the revision, and so do a change to an inline question's
-    /// live value ([`Inline::refresh_value`]) and a refusal, whose reason is part of what the question says
+    /// live value ([`Inline::refresh_value`]), something its owner puts beside it to be seen first
+    /// ([`Inline::wait_for_frame`]) and a refusal, whose reason is part of what the question says
     /// ([`Prompt::settle`]). Only Cancel answers while the revisions differ, since the user has yet to see the words
     /// the other answers would act on (R-45WFZ).
     wording: u32,
@@ -1543,6 +1545,19 @@ impl<T: Clone + 'static> Inline<T> {
             if !prompt.answered && !prompt.in_flight && prompt.question.frozen != value {
                 prompt.question.frozen = value;
                 prompt.wording += 1;
+            }
+        });
+    }
+
+    /// Hold every answer but Cancel until the next frame is on screen, as a change of the question's words does
+    /// (R-45WFZ). For an owner that has just put something beside the question which the user has to see before an answer
+    /// counts: an answer pressed too early then leaves the question up, where running its action would have closed it.
+    /// An answer already in flight has its own copy of what was shown, and is not held.
+    pub(crate) fn wait_for_frame(&self, cx: &mut App) {
+        self.prompt.update(cx, |prompt, cx| {
+            if !prompt.answered && !prompt.in_flight {
+                prompt.wording += 1;
+                cx.notify();
             }
         });
     }

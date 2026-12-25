@@ -688,26 +688,6 @@
   trailing-enter-sends-fragment-when-default-withdrawn.md. About 40 lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/slash-menu-keeps-the-pick.md`
 
-## launch-without-setup-does-nothing-silently.md
-
-- Outcome: `fix code`
-- Assessment: The launcher offers an optional setup step, and you choose to launch without it. If the form is not ready,
-  for example because the command is empty, the question disappears, nothing launches and no reason is given. Confirmed.
-  Checked on main (`230cbcdb1`) by reading the code, not reproduced. launcher/view/hook_question.rs:343,
-  continue_launch, clears the question and, when the form cannot launch, speaks only if a setting was saved (about
-  371-395). It also never marks the form as pressed, so the form's own missing-field messages stay hidden. Easiest
-  route: the Command tab with a blank command and an agent type that has the setup step. Bucket: `other`. `other` fits:
-  pressing Launch again shows the problem.
-- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
-  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
-  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
-  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
-  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
-  versus extreme complexity tradeoff."
-- Completion criteria: When the answer cannot launch, show the same reason or missing-field marks that the Launch button
-  would. About 40 lines, tests included.
-- Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
-
 ## enter-on-hook-agent-chip-never-launches.md
 
 - Outcome: `fix code`

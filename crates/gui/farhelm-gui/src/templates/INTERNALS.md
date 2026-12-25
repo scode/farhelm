@@ -469,9 +469,9 @@ drops every waiting batch, and the launcher says that the template was not appli
 launches nothing. Model text typed before the pick is resolved before the batch waits, so it is not such an edit.
 
 In every launcher mode, a press of Launch, Enter on a recent setup or a hook-setup answer made on a frame that did not
-yet show the last applied batch does nothing (narrower than R-5NHH8). Two things still happen: in Replace with and
-Restart with a press of Launch can show why the launch is refused, and Enter on a choice button makes its choice
-(R-YPHS5) without launching.
+yet show the last applied batch launches nothing (narrower than R-5NHH8); what the launcher says after a hook-setup
+answer is in R-5BEXS. Two things still happen: in Replace with and Restart with a press of Launch can show why the
+launch is refused, and Enter on a choice button makes its choice (R-YPHS5) without launching.
 
 enforced_by: test:dispatch_tests.rs::a_press_waits_for_the_open_launchers_catalog,
 test:dispatch_tests.rs::launch_waits_for_a_picked_template,
@@ -482,6 +482,7 @@ test:dispatch_tests.rs::a_click_held_while_a_template_appears_launches_nothing,
 test:dispatch_tests.rs::enter_before_the_template_shows_launches_nothing,
 test:dispatch_tests.rs::enter_on_a_recent_setup_before_the_template_shows_does_nothing,
 test:dispatch_tests.rs::a_hook_setup_answer_before_the_template_shows_launches_nothing,
+test:dispatch_tests.rs::a_template_applied_during_a_setup_save_stops_the_launch,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_ignores_a_click_on_codex_after_a_template_selected_bash,
 test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_from_hook_setup_waits_for_the_applied_template,
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_ignores_a_click_on_the_settings_before_a_template

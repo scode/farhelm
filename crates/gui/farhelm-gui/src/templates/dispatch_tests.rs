@@ -2483,6 +2483,163 @@ fn a_hook_setup_answer_before_the_template_shows_launches_nothing(cx: &mut TestA
     );
 }
 
+/// An agent button and the name its setup setting is kept under.
+const GROK_SETUP: (&str, &str) = ("launcher-harness-Grok Build 2.x", "grok");
+/// The same for the one agent with a setup setting whose form has a Model field.
+const ANTIGRAVITY_SETUP: (&str, &str) = ("launcher-harness-Antigravity", "antigravity");
+
+/// New on the given agent with its setup question on screen, and the catalog's last read failed.
+fn setup_question(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    (button, agent): (&'static str, &str),
+) {
+    cx.update(|window, cx| {
+        let mark = focus::Mark::take(cx);
+        launcher::view::open(codex_draft(), &mark, window, cx)
+    })
+    .expect("the premise: New opened");
+    settle(cx);
+    let (read, others) = held_catalog_read(helm, cx);
+    helm.reply(read, 500, None);
+    for command in others {
+        helm.reply(command.id, 200, None);
+    }
+    settle(cx);
+    test_support::click(cx, button);
+    let setup = helm
+        .commands()
+        .into_iter()
+        .find(|command| command.path == format!("/api/agent-hook-setup/{agent}"))
+        .expect("the premise: the agent's setup is read");
+    helm.reply(setup.id, 200, Some(json!({"enabled": false})));
+    settle(cx);
+    assert_eq!(
+        label(cx, "prompt-alternative-1").as_deref(),
+        Some("Launch without"),
+        "the premise: the question is open"
+    );
+}
+
+/// The setting's write that "Set up and launch" sends, unanswered.
+fn save_setup(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> u64 {
+    test_support::click(cx, "prompt-confirm");
+    let sent = helm.commands();
+    let [write] = &sent[..] else {
+        panic!("the premise: only the setting's write, not {sent:?}");
+    };
+    assert!(
+        write.path.starts_with("/api/agent-hook-setup/"),
+        "{write:?}"
+    );
+    write.id
+}
+
+/// Launching hides the launcher, and with it the news that a template was dropped, so an answer that launches waits until
+/// that line was on screen (R-5BEXS). Its question has to stay, or the press would take it away and do nothing. Specified,
+/// with `partial` waiting for the model list and the setup question open: Guarded chosen and "Launch without" clicked with
+/// no frame between sends nothing and leaves the question open beside the line; the next click launches once, Guarded and
+/// without the template's folder.
+#[gpui::test]
+fn launch_without_waits_until_a_dropped_template_was_shown(cx: &mut TestAppContext) {
+    const ANSWER: &str = "prompt-alternative-1";
+    let (mut helm, cx) = window(cx, Some("partial"));
+    setup_question(&mut helm, cx, GROK_SETUP);
+    launcher::view_tests::click_in_body(cx, "launcher-catalog-retry");
+    // Also brings the permission buttons into view, for the click below.
+    launcher::view_tests::click_in_body(cx, "launcher-permissions-YOLO");
+    chord(cx);
+    assert!(
+        !text(cx).contains("/srv/partial"),
+        "the premise: the template waits"
+    );
+    test_support::show_next_frame(cx);
+    let guarded = test_support::center(cx, "launcher-permissions-Guarded");
+    let answer = test_support::center(cx, ANSWER);
+    cx.update(|window, cx| {
+        test_support::click_before_redraw(guarded, window, cx);
+        test_support::click_before_redraw(answer, window, cx);
+    });
+    settle(cx);
+    let (_, sent) = held_catalog_read(&mut helm, cx);
+    assert!(sent.is_empty(), "nothing was launched: {sent:?}");
+    assert_eq!(note(cx).as_deref(), Some(DROPPED));
+    assert_eq!(
+        label(cx, ANSWER).as_deref(),
+        Some("Launch without"),
+        "the question is still open"
+    );
+    test_support::click(cx, ANSWER);
+    let sent = helm.commands();
+    let [create] = &sent[..] else {
+        panic!("the next click sent one create, not {sent:?}");
+    };
+    assert_eq!(create.path, "/api/sessions");
+    let body = create.body.clone().unwrap_or_default();
+    assert_eq!(body["launch"]["permissions"], json!("guarded"), "{body}");
+    assert_eq!(body["cwd"], json!("/tmp"), "{body}");
+}
+
+/// The end of a save must not take away the news that a template was dropped, nor hide that the setting was saved.
+/// Specified: during "Set up and launch"'s save, `partial` is picked while the model list is read again, and typing in the
+/// Model field drops it; the save ends before that is on screen. Nothing is sent, and both lines show. Any other edit
+/// would retire the question first, and Grok Build 2.x has no such field, hence Antigravity.
+#[gpui::test]
+fn a_finished_setup_save_says_that_a_template_was_dropped_too(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, Some("partial"));
+    setup_question(&mut helm, cx, ANTIGRAVITY_SETUP);
+    let write = save_setup(&mut helm, cx);
+    launcher::view_tests::click_in_body(cx, "launcher-catalog-retry");
+    launcher::view_tests::click_in_body(cx, "launcher-model");
+    chord(cx);
+    assert_eq!(note(cx), None, "the premise: the template waits");
+    cx.simulate_input("m");
+    helm.reply(write, 204, None);
+    settle(cx);
+    let (_, sent) = held_catalog_read(&mut helm, cx);
+    assert!(sent.is_empty(), "nothing was launched: {sent:?}");
+    assert_eq!(note(cx).as_deref(), Some(DROPPED));
+    assert_eq!(
+        label(cx, "launcher-hook-setup-saved").as_deref(),
+        Some("Restart setup saved. Press Launch when you're ready.")
+    );
+}
+
+/// "Set up and launch" was given for the settings beside it, so it must not launch a template applied while it saves.
+/// Specified: `prompted` applies during the save; when the save ends nothing is sent, and the launcher says that the
+/// setting was saved and that the session's settings changed. The next press of Launch sends the template's prompt.
+#[gpui::test]
+fn a_template_applied_during_a_setup_save_stops_the_launch(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, None);
+    mark_a_prompt_template(&mut helm, cx);
+    setup_question(&mut helm, cx, GROK_SETUP);
+    let write = save_setup(&mut helm, cx);
+    chord(cx);
+    assert_eq!(
+        launcher::view_tests::draft(cx).active_prompt(),
+        Some(PROMPT),
+        "the premise: the template applied"
+    );
+    helm.reply(write, 204, None);
+    settle(cx);
+    assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
+    assert_eq!(
+        label(cx, "launcher-hook-setup-saved").as_deref(),
+        Some(
+            "Restart setup saved, but your session settings changed while saving. Review them and press Launch again."
+        )
+    );
+    test_support::click(cx, "launcher-launch");
+    let sent = creates(&mut helm, cx);
+    let [create] = &sent[..] else {
+        panic!("one create, not {sent:?}");
+    };
+    assert_eq!(
+        create.body.clone().unwrap_or_default()["prompt"],
+        json!(PROMPT)
+    );
+}
+
 // ---- Number keys ----
 
 /// R-Q0EMW: a key "starts its template through the same direct launch path as quick
