@@ -15,10 +15,11 @@ use serde_json::{Value, json};
 
 use super::Section;
 use super::recipe_tests::{pressable, words as painted_words};
+use super::tensorlake_tests::press;
 use super::tests::{
-    ask_to_close_over_a_draft, available, drawn, finish_a_closing_checkout_save, heading, label_of,
-    open_rail, open_rail_with, open_rail_with_hosts, open_settings, painted, push_hosts, reach,
-    section_button, sent, sent_reads, start_a_closing_checkout_save, type_a_checkout_draft,
+    InFront, ask_to_close_over_a_draft, available, drawn, finish_a_closing_checkout_save, heading,
+    label_of, open_rail, open_rail_with, open_rail_with_hosts, open_settings, painted, push_hosts,
+    reach, section_button, sent, sent_reads, start_a_closing_checkout_save, type_a_checkout_draft,
 };
 use crate::hosts::tests::{aliased, connected, host, hosts};
 use crate::test_support::{any_open, click, focused_id, keys, settle};
@@ -27,6 +28,12 @@ use crate::test_support::{any_open, click, focused_id, keys, settle};
 
 /// The leftovers read Containers sends as it is shown and on each Refresh.
 const LEFTOVERS: &str = "/api/container-orphans";
+
+/// The Delete of [`leftover`]'s container, whose id is 64 times `a`.
+const LEFTOVER_DELETE: &str = "containers-leftover-podman_host:7-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-delete";
+
+/// The same for a container whose id is 64 times `b`.
+const ABOVE_DELETE: &str = "containers-leftover-podman_host:7-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-delete";
 
 /// A leftover as `GET /api/container-orphans` answers it: named `name` on container host 7, with host row `host` if any.
 fn leftover(name: &str, host: Option<i64>) -> Value {
@@ -529,7 +536,7 @@ fn failed_container_reads_show_their_reasons_and_never_none_found(cx: &mut TestA
 fn a_failed_refresh_keeps_the_previous_leftovers_until_a_read_succeeds(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
     show_containers_with(&mut helm, cx, &[], json!([leftover("build-check", None)]));
-    assert!(drawn(cx, "containers-leftover-0-delete"));
+    assert!(drawn(cx, LEFTOVER_DELETE));
 
     click(cx, "containers-refresh");
     let failed = round(&mut helm, &[]);
@@ -539,7 +546,7 @@ fn a_failed_refresh_keeps_the_previous_leftovers_until_a_read_succeeds(cx: &mut 
         Some(json!("container host unreachable")),
     );
     settle(cx);
-    assert!(drawn(cx, "containers-leftover-0-delete"));
+    assert!(drawn(cx, LEFTOVER_DELETE));
     assert!(drawn(cx, "containers-leftovers-error"));
     assert!(painted(cx).contains("container host unreachable"));
 
@@ -549,7 +556,7 @@ fn a_failed_refresh_keeps_the_previous_leftovers_until_a_read_succeeds(cx: &mut 
     settle(cx);
     assert!(drawn(cx, "containers-leftovers-none"));
     assert!(!drawn(cx, "containers-leftovers-error"));
-    assert!(!drawn(cx, "containers-leftover-0-delete"));
+    assert!(!drawn(cx, LEFTOVER_DELETE));
 }
 
 // ---- Delete --------------------------------------------------------------------------------------------------------
@@ -571,7 +578,7 @@ fn a_leftover_delete_asks_sends_its_place_and_id_and_shows_a_refusal(cx: &mut Te
         &[],
         json!([leftover("Interrupted launch", None)]),
     );
-    click(cx, "containers-leftover-0-delete");
+    click(cx, LEFTOVER_DELETE);
     let shown = painted_words(cx);
     assert!(shown.contains("Delete container?"), "{shown}");
     // The name is a host part of its own, so the painted text has a break around it.
@@ -588,7 +595,7 @@ fn a_leftover_delete_asks_sends_its_place_and_id_and_shows_a_refusal(cx: &mut Te
     assert!(!drawn(cx, "prompt-confirm"), "Cancel closed the question");
     assert_eq!(sent(&mut helm), [], "Cancel sends nothing");
 
-    click(cx, "containers-leftover-0-delete");
+    click(cx, LEFTOVER_DELETE);
     click(cx, "prompt-confirm");
     let deletes = sent(&mut helm);
     assert_eq!(deletes.len(), 1, "{deletes:?}");
@@ -615,7 +622,7 @@ fn a_leftover_delete_asks_sends_its_place_and_id_and_shows_a_refusal(cx: &mut Te
     assert!(painted(cx).contains("Interrupted launch"), "the row stays");
     assert_eq!(sent(&mut helm), [], "a refusal reads nothing");
 
-    click(cx, "containers-leftover-0-delete");
+    click(cx, LEFTOVER_DELETE);
     assert!(
         !painted(cx).contains("fixture refusal"),
         "asking again clears the old refusal"
@@ -632,14 +639,60 @@ fn a_leftover_delete_asks_sends_its_place_and_id_and_shows_a_refusal(cx: &mut Te
     );
     assert!(drawn(cx, "containers-leftovers-reading"));
     assert!(!drawn(cx, "containers-leftovers-none"));
-    assert!(!drawn(cx, "containers-leftover-0-delete"));
+    assert!(!drawn(cx, LEFTOVER_DELETE));
     helm.reply(reads[0].id, 502, Some(json!("another host unreachable")));
     settle(cx);
     assert!(drawn(cx, "containers-leftovers-error"));
-    assert!(
-        !drawn(cx, "containers-leftover-0-delete"),
-        "the deleted row stays gone"
-    );
+    assert!(!drawn(cx, LEFTOVER_DELETE), "the deleted row stays gone");
+}
+
+/// R-ZQ9X6 and R-RW94D: focus belongs to the container, not to its place in the list, as in the leftover sandbox list
+/// (`focus_follows_a_sandbox_and_goes_to_refresh_when_it_is_gone`): a refresh must never leave focus on another
+/// container's Delete, also when a dialog or the container's own question had focus as the refresh answered.
+///
+/// Specified: with focus on a container's Delete while a Refresh is out, an answer that lists another container above it
+/// leaves focus there. An answer without that container then leaves focus on Refresh: at once, or when the dialog over
+/// Settings or the Delete question that was in front closes.
+#[gpui::test]
+fn focus_follows_a_container_and_goes_to_refresh_when_it_is_gone(cx: &mut TestAppContext) {
+    let another = |id: &str, name: &str| {
+        let mut row = leftover(name, None);
+        row["id"] = json!(id.repeat(64));
+        row
+    };
+    let chosen = leftover("Interrupted launch", None);
+    let (above, below) = (another("b", "Above"), another("c", "Below"));
+    for in_front in InFront::ALL {
+        let mut app = cx.new_app();
+        let (mut helm, cx, _gear) = open_rail(&mut app, &Preferences::default());
+        show_containers_with(&mut helm, cx, &[], json!([chosen, below]));
+
+        press(cx, "containers-refresh");
+        let moved = round(&mut helm, &[]);
+        reach(cx, LEFTOVER_DELETE);
+        helm.reply(moved.leftovers, 200, Some(json!([above, chosen, below])));
+        settle(cx);
+        assert!(painted(cx).contains("Above"));
+        assert_eq!(
+            focused_id(cx).as_deref(),
+            Some(LEFTOVER_DELETE),
+            "{in_front:?}: focus stays with the container"
+        );
+
+        press(cx, "containers-refresh");
+        let gone = round(&mut helm, &[]);
+        reach(cx, LEFTOVER_DELETE);
+        in_front.open(cx, ABOVE_DELETE);
+        helm.reply(gone.leftovers, 200, Some(json!([above, below])));
+        settle(cx);
+        in_front.close(cx);
+        assert_eq!(
+            focused_id(cx).as_deref(),
+            Some("containers-refresh"),
+            "{in_front:?}"
+        );
+        assert_eq!(sent(&mut helm), [], "nothing was deleted");
+    }
 }
 
 /// R-56SP9: a closing Save that finishes while a leftover's confirmed Delete is out leaves Settings open, so the
@@ -667,7 +720,7 @@ fn a_closing_save_keeps_settings_open_while_a_leftover_delete_is_out(cx: &mut Te
         [],
         "showing Containers again reads nothing"
     );
-    click(cx, "containers-leftover-0-delete");
+    click(cx, LEFTOVER_DELETE);
     click(cx, "prompt-confirm");
     let deletes = sent(&mut helm);
     assert_eq!(
@@ -693,7 +746,7 @@ fn a_closing_save_keeps_settings_open_while_a_leftover_delete_is_out(cx: &mut Te
 
 /// Confirm the Delete of the one leftover on the shown Containers page, returning the `DELETE`, unanswered.
 fn confirm_the_leftover_delete(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> FakeCommand {
-    click(cx, "containers-leftover-0-delete");
+    click(cx, LEFTOVER_DELETE);
     click(cx, "prompt-confirm");
     let deletes = sent(helm);
     assert_eq!(
@@ -723,7 +776,7 @@ fn a_closing_save_keeps_settings_open_under_a_question_left_on_another_page(
         &[],
         json!([leftover("Interrupted launch", None)]),
     );
-    click(cx, "containers-leftover-0-delete");
+    click(cx, LEFTOVER_DELETE);
     assert!(
         drawn(cx, "prompt-confirm"),
         "the premise: the Delete question is open"
@@ -767,7 +820,7 @@ fn an_import_is_refused_while_a_leftover_delete_question_is_open(cx: &mut TestAp
         &[],
         json!([leftover("Interrupted launch", None)]),
     );
-    click(cx, "containers-leftover-0-delete");
+    click(cx, LEFTOVER_DELETE);
     assert!(
         drawn(cx, "prompt-confirm"),
         "the premise: the Delete question is open"
@@ -839,7 +892,7 @@ fn a_leftover_with_a_host_row_is_deleted_through_host_removal(cx: &mut TestAppCo
         &[],
         json!([leftover("farhelm-sess-recorded", Some(12))]),
     );
-    click(cx, "containers-leftover-0-delete");
+    click(cx, LEFTOVER_DELETE);
     click(cx, "prompt-confirm");
     let deletes = sent(&mut helm);
     assert_eq!(deletes.len(), 1, "{deletes:?}");

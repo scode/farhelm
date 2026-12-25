@@ -195,6 +195,9 @@ Tensorlake hosts in the tensorlake-hosts part.
 - R-7JSJ7: Farhelm never cleans up an unowned sandbox automatically.
 - R-JGA4K: Unfinished cleanup stays listed with its error and Retry cleanup (even across reopening Settings) until it
   succeeds or the helm restarts; running cleanup shows Cleaning up….
+- R-F17SX: When a read of the list or a Delete's answer takes away the Delete or Retry cleanup of a listed sandbox that
+  has focus (or would get it back when a dialog or Delete question closes), or turns it into Cleaning up…, focus goes to
+  the list's Refresh, never to another sandbox's Delete.
 - R-DNXCK: After the Tensorlake API key changes, retrying an unfinished sandbox cleanup requires restoring the key that
   started it (known gap).
 - R-R0GSG: With a saved API key the section stays visible even when empty, with a small Refresh beside its heading.
@@ -897,6 +900,15 @@ Accepted gap: the cleanup's state is not kept across a helm restart.
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/orphans.rs::unfinished_cleanup_is_listed_and_retried_after_the_sandbox_is_gone,
 test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::rows_show_their_state_and_cleanup
+
+### R-F17SX: Focus when a listed sandbox goes
+
+The same holds when a dialog over Settings or a Delete question has focus at that moment and closing it would have
+returned focus to that button. A button that is still there keeps focus, also when its row moves (R-ZQ9X6).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::focus_follows_a_sandbox_and_goes_to_refresh_when_it_is_gone,
+test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::delete_asks_sends_the_sandbox_and_reads_the_list_again
 
 ### R-DNXCK: A cleanup belongs to its API key
 

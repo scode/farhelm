@@ -1863,7 +1863,7 @@ pub fn dismiss(id: LayerId, window: &mut Window, cx: &mut App) {
 /// A control of the open layer `id` is going while another layer covers it: should closing the covering layer find that
 /// the control focus came from is gone, focus goes to `target`, a control of `id`, rather than to the closest one left.
 ///
-/// The covered counterpart of [`focus::recover_in_layer_to`], for a rule that names where focus goes when a pushed
+/// The covered counterpart of [`focus::recover_in_layer_to`], for a rule that names where focus goes when an
 /// update removes a control (R-RW94D). That one speaks for the next frame, in which a covered control loses no focus:
 /// it lost it when the covering layer opened, and what is lost now is the place to return to. So this is kept with the
 /// covering layer for as long as that layer is open, and a newer call replaces it. A control that is still there gets

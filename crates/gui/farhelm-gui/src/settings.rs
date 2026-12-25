@@ -1105,7 +1105,8 @@ impl SettingsDialog {
             self.transfer = Some(cx.new(|cx| transfer::Transfer::new(dialog, window, cx)));
         }
         if section == Section::Containers && self.containers.is_none() {
-            self.containers = Some(cx.new(containers::Containers::new));
+            let surface = self.layer.map(|layer| (self.window, layer));
+            self.containers = Some(cx.new(|cx| containers::Containers::new(surface, cx)));
         }
         if section == Section::Terminal && self.file_types.is_none() {
             let platform = self.platform;
@@ -1141,7 +1142,8 @@ impl SettingsDialog {
                 .clone();
             let key =
                 cx.new(|cx| TensorlakeKey::new(account.clone(), Place::Tensorlake, window, cx));
-            let view = cx.new(|cx| tensorlake::Tensorlake::new(account, key, window, cx));
+            let surface = self.layer.map(|layer| (self.window, layer));
+            let view = cx.new(|cx| tensorlake::Tensorlake::new(account, key, surface, window, cx));
             cx.observe(&view, |dialog, _, cx| dialog.finish_handover(cx))
                 .detach();
             self.tensorlake_section = Some(view);

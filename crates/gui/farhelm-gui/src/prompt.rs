@@ -1505,6 +1505,25 @@ impl<T: Clone + 'static> Inline<T> {
         !self.prompt.read(cx).answered
     }
 
+    /// Run `then` once, when the question closes by an answer (Cancel included). It runs after the question has given
+    /// focus back and before the next frame, so an owner whose control is gone by then can name where focus goes
+    /// instead (R-RW94D). A question that is dropped unanswered never runs it.
+    pub(crate) fn on_answered<O: 'static>(
+        &self,
+        cx: &mut Context<O>,
+        then: impl FnOnce(&mut O, &mut Context<O>) + 'static,
+    ) {
+        let mut then = Some(then);
+        cx.observe(&self.prompt, move |owner, prompt, cx| {
+            if prompt.read(cx).answered
+                && let Some(then) = then.take()
+            {
+                then(owner, cx);
+            }
+        })
+        .detach();
+    }
+
     /// Whether an answer whose action can fail has an attempt in flight ([`Question::fallible_alternative`]): while it
     /// does, the owner's dismissal hook answers [`Dismissal::Stay`](crate::layers::Dismissal::Stay), so the owner does
     /// not close under the running action.

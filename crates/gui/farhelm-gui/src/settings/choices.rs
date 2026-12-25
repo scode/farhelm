@@ -18,7 +18,7 @@
 use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::ui_channel::Preferences;
 use gpui::{
-    App, Div, ElementId, FocusHandle, Hsla, InteractiveElement as _, IntoElement,
+    AnyWindowHandle, App, Div, ElementId, FocusHandle, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
     Window, div, px,
 };
@@ -30,8 +30,10 @@ use crate::components::{Button, Checkbox, HoverHelp, IconButton, Select, SelectO
 use crate::drafts::Draft;
 pub(super) use crate::environment_ui::IDLE_AUTO_SUSPEND;
 use crate::environment_ui::idle_option_help;
+use crate::focus::{self, Mark};
 use crate::hook_setup::HookAgent;
 use crate::host_text::{HostSentence, HostText};
+use crate::layers::{self, LayerId};
 use crate::operations::{Command, Work};
 use crate::sounds::Sound;
 use crate::sounds::rules::Switches;
@@ -55,6 +57,44 @@ pub(super) const FIELD_HEIGHT: f32 = 36.;
 /// `.checkout-root-error` and `.checkout-root-success`: `line-height: 1.5` at 12 pixels, the explicitly saved forms'
 /// outcome lines and notes ([`outcome_line`]).
 pub(super) const OUTCOME_LINE_HEIGHT: f32 = 18.;
+
+/// The Refresh button of a list whose rows each have a Delete, as the place keyboard focus goes when an answer from the
+/// helm takes a row or its Delete away. The two leftover lists use it (Tensorlake's sandboxes and Containers).
+///
+/// Without a named place focus goes to the closest control (R-KR9GC), which can be another item's Delete.
+pub(super) struct RefreshFocus {
+    /// The handle the list draws its Refresh button with.
+    pub(super) refresh: FocusHandle,
+    /// The Settings dialog the list is in, or `None` for a list a golden draws outside a dialog, where nothing is
+    /// focused.
+    surface: Option<(AnyWindowHandle, LayerId)>,
+}
+
+impl RefreshFocus {
+    pub(super) fn new(surface: Option<(AnyWindowHandle, LayerId)>, cx: &App) -> Self {
+        RefreshFocus {
+            refresh: cx.focus_handle().tab_stop(true),
+            surface,
+        }
+    }
+
+    /// An answer that can change the rows was applied, or a row's question was answered: if the control that has focus
+    /// goes with it, or the one focus would return to when the dialog over Settings closes, focus goes to Refresh
+    /// (R-RW94D). A control that is still there keeps focus, so the caller need not know what changed or where focus is.
+    pub(super) fn take_over(&self, cx: &mut App) {
+        let Some((window, settings)) = self.surface else {
+            return;
+        };
+        let now = Mark::take(cx);
+        let _ = window.update(cx, |_, window, cx| {
+            if layers::top_layer(window, cx) == Some(settings) {
+                focus::recover_in_layer_to(&self.refresh, &now, window, cx);
+            } else {
+                layers::return_instead_to(settings, &self.refresh, window, cx);
+            }
+        });
+    }
+}
 
 /// Search and a refused save both need to find the picker after a page switch.
 pub(super) const IDLE_ID: &str = "settings-idle-auto-suspend";

@@ -15,8 +15,8 @@ use super::Section;
 use super::recipe_tests::pressable;
 use super::tensorlake_tests::{account, press, show_tensorlake};
 use super::tests::{
-    available, drawn, fill, finish_a_closing_checkout_save, heading, into_view, label_of,
-    open_rail, open_rail_with_hosts, painted, push_hosts, section_button, sent,
+    InFront, available, drawn, fill, finish_a_closing_checkout_save, heading, into_view, label_of,
+    open_rail, open_rail_with_hosts, painted, push_hosts, reach, section_button, sent,
     start_a_closing_checkout_save,
 };
 use crate::local_time;
@@ -222,10 +222,9 @@ fn discovery_failure_keeps_discoveries_and_reconciles_cleanup(cx: &mut TestAppCo
     );
     assert!(!shown.contains(stale), "{shown}");
     assert_eq!(
-        label_of(cx, "tensorlake-sandbox-2-delete").as_deref(),
+        label_of(cx, "tensorlake-sandbox-sb-2-delete").as_deref(),
         Some("Cleaning up…")
     );
-    assert!(!drawn(cx, "tensorlake-sandbox-3-delete"));
 
     cleanup["cleanup"] = json!({ "phase": "failed", "reason": "snapshot sweep refused" });
     cleanup["state"] = json!("Cleanup unfinished");
@@ -250,22 +249,21 @@ fn discovery_failure_keeps_discoveries_and_reconciles_cleanup(cx: &mut TestAppCo
     );
     assert!(
         bounds(cx, "tensorlake-sandboxes-error").bottom()
-            <= bounds(cx, "tensorlake-sandbox-0").top(),
+            <= bounds(cx, "tensorlake-sandbox-sb-1").top(),
         "the refresh failure is above the first kept row"
     );
     assert_eq!(
-        label_of(cx, "tensorlake-sandbox-1-cleanup-error").as_deref(),
+        label_of(cx, "tensorlake-sandbox-sb-2-cleanup-error").as_deref(),
         Some("Cleanup unfinished: snapshot sweep refused"),
     );
     assert_eq!(
-        label_of(cx, "tensorlake-sandbox-1-delete").as_deref(),
+        label_of(cx, "tensorlake-sandbox-sb-2-delete").as_deref(),
         Some("Retry cleanup")
     );
     assert_eq!(
-        label_of(cx, "tensorlake-sandbox-2-delete").as_deref(),
+        label_of(cx, "tensorlake-sandbox-sb-3-delete").as_deref(),
         Some("Cleaning up…")
     );
-    assert!(!drawn(cx, "tensorlake-sandbox-3-delete"));
     assert!(!drawn(cx, "tensorlake-sandboxes-delete-error"));
 
     click_in_view(cx, "tensorlake-sandboxes-refresh");
@@ -284,7 +282,7 @@ fn discovery_failure_keeps_discoveries_and_reconciles_cleanup(cx: &mut TestAppCo
             && !shown.contains(starts_during_outage),
         "{shown}"
     );
-    assert!(!drawn(cx, "tensorlake-sandbox-1-delete"));
+    assert!(!drawn(cx, "tensorlake-sandbox-sb-2-delete"));
     assert_eq!(
         label_of(cx, "tensorlake-sandboxes-error").as_deref(),
         Some(error)
@@ -300,7 +298,7 @@ fn discovery_failure_keeps_discoveries_and_reconciles_cleanup(cx: &mut TestAppCo
     helm.reply(read.id, 200, Some(leftover_list(&[], &[])));
     settle(cx);
     assert!(!drawn(cx, "tensorlake-sandboxes-error"));
-    assert!(!drawn(cx, "tensorlake-sandbox-0-delete"));
+    assert!(!drawn(cx, "tensorlake-sandbox-sb-1-delete"));
     assert!(status(cx).is_some_and(|status| status.starts_with("None found")));
 }
 
@@ -329,7 +327,7 @@ fn a_clear_hides_the_list_and_its_rows(cx: &mut TestAppContext) {
     settle(cx);
     assert!(painted(cx).contains("farhelm-host-k7q2-left-abcd"));
     assert!(
-        drawn(cx, "tensorlake-sandbox-1-delete"),
+        drawn(cx, "tensorlake-sandbox-sb-2-delete"),
         "premise: the cleanup is present"
     );
     press(cx, "tensorlake-key-clear");
@@ -451,7 +449,7 @@ fn a_superseded_read_can_retire_a_cached_discovery(cx: &mut TestAppContext) {
         shown.contains(retained) && !shown.contains(retired),
         "{shown}"
     );
-    assert!(!drawn(cx, "tensorlake-sandbox-1-delete"));
+    assert!(!drawn(cx, "tensorlake-sandbox-sb-1-delete"));
 }
 
 // ---- Rows and Delete -----------------------------------------------------------------------------------------------
@@ -486,26 +484,26 @@ fn rows_show_their_state_and_cleanup(cx: &mut TestAppContext) {
     );
     settle(cx);
     assert_eq!(
-        label_of(cx, "tensorlake-sandbox-1-details").as_deref(),
+        label_of(cx, "tensorlake-sandbox-sb-2-details").as_deref(),
         Some("running · from another helm · Created 2026-11-14 10:05:00")
     );
     assert_eq!(
-        label_of(cx, "tensorlake-sandbox-0-details").as_deref(),
+        label_of(cx, "tensorlake-sandbox-sb-1-details").as_deref(),
         Some("running")
     );
     assert_eq!(
-        label_of(cx, "tensorlake-sandbox-2-cleanup-error").as_deref(),
+        label_of(cx, "tensorlake-sandbox-sb-3-cleanup-error").as_deref(),
         Some("Cleanup unfinished: snapshot cleanup blocked")
     );
     assert_eq!(
-        label_of(cx, "tensorlake-sandbox-2-delete").as_deref(),
+        label_of(cx, "tensorlake-sandbox-sb-3-delete").as_deref(),
         Some("Retry cleanup")
     );
     assert_eq!(
-        label_of(cx, "tensorlake-sandbox-3-delete").as_deref(),
+        label_of(cx, "tensorlake-sandbox-sb-4-delete").as_deref(),
         Some("Cleaning up…")
     );
-    assert_eq!(available(cx, "tensorlake-sandbox-3-delete"), Some(false));
+    assert_eq!(available(cx, "tensorlake-sandbox-sb-4-delete"), Some(false));
 }
 
 /// The question is the user's only consent to losing a sandbox this helm doesn't own, so it must say what goes and that
@@ -514,23 +512,22 @@ fn rows_show_their_state_and_cleanup(cx: &mut TestAppContext) {
 /// Delete asks "Delete sandbox <name>?" with focus on Cancel and sends nothing; Cancel closes it with nothing sent;
 /// Delete sandbox sends `DELETE /api/tensorlake/orphans/<id>`, and while it is out Refresh and the row's Delete are
 /// busy, the Delete holding focus again once the question has answered (a disabled one would have dropped it); the
-/// helm's 504 shows its words under the list and reads the list again, which then shows the row cleaning up; a Delete
-/// done later reads the list again too.
+/// helm's 504 shows its words under the list and reads the list again, which then shows the row cleaning up and moves
+/// focus from its now unavailable button to Refresh, not to the other sandbox's Delete (R-F17SX); a Delete done later
+/// reads the list again too.
 #[gpui::test]
 fn delete_asks_sends_the_sandbox_and_reads_the_list_again(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
     let read = show_with_key(&mut helm, cx);
-    helm.reply(
-        read.id,
-        200,
-        Some(leftover_list(
-            &[sandbox("sb-1", "farhelm-host-k7q2-left-abcd")],
-            &[],
-        )),
-    );
+    let other = sandbox("sb-2", "farhelm-host-k7q2-other-efgh");
+    let listed = [
+        sandbox("sb-1", "farhelm-host-k7q2-left-abcd"),
+        other.clone(),
+    ];
+    helm.reply(read.id, 200, Some(leftover_list(&listed, &[])));
     settle(cx);
 
-    click_in_view(cx, "tensorlake-sandbox-0-delete");
+    click_in_view(cx, "tensorlake-sandbox-sb-1-delete");
     let shown = painted(cx);
     assert!(shown.contains("Delete sandbox"), "{shown}");
     assert!(
@@ -547,7 +544,7 @@ fn delete_asks_sends_the_sandbox_and_reads_the_list_again(cx: &mut TestAppContex
     assert_eq!(sent(&mut helm), [], "Cancel sends nothing");
 
     // By keyboard, so the Delete holds focus on every platform's click rule before the question takes it.
-    press(cx, "tensorlake-sandbox-0-delete");
+    press(cx, "tensorlake-sandbox-sb-1-delete");
     click_in_view(cx, "prompt-confirm");
     let delete = sent(&mut helm);
     assert_eq!(delete.len(), 1, "{delete:?}");
@@ -556,10 +553,10 @@ fn delete_asks_sends_the_sandbox_and_reads_the_list_again(cx: &mut TestAppContex
         (Method::Delete, "/api/tensorlake/orphans/sb-1")
     );
     assert_eq!(busy_state(cx, "tensorlake-sandboxes-refresh"), BUSY);
-    assert_eq!(busy_state(cx, "tensorlake-sandbox-0-delete"), BUSY);
+    assert_eq!(busy_state(cx, "tensorlake-sandbox-sb-1-delete"), BUSY);
     assert_eq!(
         focused_id(cx).as_deref(),
-        Some("tensorlake-sandbox-0-delete"),
+        Some("tensorlake-sandbox-sb-1-delete"),
         "the answered question gives focus back to the Delete, busy and still holding it"
     );
     let words = "Tensorlake did not finish within 20 seconds, so cleanup is still running. Press Refresh in Sandboxes \
@@ -573,11 +570,17 @@ fn delete_asks_sends_the_sandbox_and_reads_the_list_again(cx: &mut TestAppContex
     let read = one_list_read(&mut helm);
     let mut running = sandbox("sb-1", "farhelm-host-k7q2-left-abcd");
     running["cleanup"] = json!({ "phase": "running" });
-    helm.reply(read.id, 200, Some(leftover_list(&[], &[running])));
+    helm.reply(read.id, 200, Some(leftover_list(&[other], &[running])));
     settle(cx);
     assert_eq!(
-        label_of(cx, "tensorlake-sandbox-0-delete").as_deref(),
+        label_of(cx, "tensorlake-sandbox-sb-1-delete").as_deref(),
         Some("Cleaning up…")
+    );
+    assert_eq!(available(cx, "tensorlake-sandbox-sb-2-delete"), Some(true));
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("tensorlake-sandboxes-refresh"),
+        "the Delete that held focus is unavailable now"
     );
 
     click_in_view(cx, "tensorlake-sandboxes-refresh");
@@ -586,9 +589,9 @@ fn delete_asks_sends_the_sandbox_and_reads_the_list_again(cx: &mut TestAppContex
     failed["cleanup"] = json!({ "phase": "failed", "reason": "snapshot cleanup blocked" });
     helm.reply(read.id, 200, Some(leftover_list(&[], &[failed])));
     settle(cx);
-    click_in_view(cx, "tensorlake-sandbox-0-delete");
+    click_in_view(cx, "tensorlake-sandbox-sb-1-delete");
     assert!(
-        !drawn(cx, "tensorlake-sandbox-0-cleanup-error"),
+        !drawn(cx, "tensorlake-sandbox-sb-1-cleanup-error"),
         "the question takes the failed cleanup's line while it is open"
     );
     click_in_view(cx, "prompt-confirm");
@@ -598,13 +601,65 @@ fn delete_asks_sends_the_sandbox_and_reads_the_list_again(cx: &mut TestAppContex
     settle(cx);
     assert!(!drawn(cx, "tensorlake-sandboxes-delete-error"));
     assert!(
-        !drawn(cx, "tensorlake-sandbox-0-delete"),
+        !drawn(cx, "tensorlake-sandbox-sb-1-delete"),
         "successful Delete removes its ID immediately"
     );
     let read = one_list_read(&mut helm);
     helm.reply(read.id, 200, Some(leftover_list(&[], &[])));
     settle(cx);
     assert!(status(cx).is_some_and(|status| status.starts_with("None found")));
+}
+
+/// Have the list read again without a key press or a click, by pushing Tensorlake host `host` as the only one, and
+/// answer with `sandboxes`. Refresh would take focus from the row the test is about.
+fn reread(helm: &mut FakeHelm, cx: &mut VisualTestContext, id: i64, sandboxes: &[Value]) {
+    use crate::hosts::tests::{connected, host};
+    push_hosts(helm, &[host(id, "tensorlake", connected())], cx);
+    let read = one_list_read(helm);
+    helm.reply(read.id, 200, Some(leftover_list(sandboxes, &[])));
+    settle(cx);
+}
+
+/// R-ZQ9X6 and R-RW94D: focus belongs to the sandbox, not to its place in the list. When rows were known by position, a
+/// read that added one above moved focus to another sandbox's Delete, where Enter asks to delete the wrong machine. The
+/// same must not happen when the sandbox is gone, also when a dialog or its own question had focus at that moment.
+///
+/// Specified: with focus on `sb-2`'s Delete, a read that lists another sandbox above it leaves focus there. A read
+/// without `sb-2` then leaves focus on Refresh: at once, or when the dialog over Settings or the Delete question that
+/// was in front closes ([`InFront`]).
+#[gpui::test]
+fn focus_follows_a_sandbox_and_goes_to_refresh_when_it_is_gone(cx: &mut TestAppContext) {
+    let above = sandbox("sb-1", "farhelm-host-k7q2-above-abcd");
+    let chosen = sandbox("sb-2", "farhelm-host-k7q2-chosen-abcd");
+    let below = sandbox("sb-3", "farhelm-host-k7q2-below-abcd");
+    for in_front in InFront::ALL {
+        let mut app = cx.new_app();
+        let (mut helm, cx, _gear) = open_rail_with_hosts(&mut app, &[]);
+        let read = show_with_key(&mut helm, cx);
+        let first = leftover_list(&[chosen.clone(), below.clone()], &[]);
+        helm.reply(read.id, 200, Some(first));
+        settle(cx);
+        reach(cx, "tensorlake-sandbox-sb-2-delete");
+
+        let all = [above.clone(), chosen.clone(), below.clone()];
+        reread(&mut helm, cx, 20, &all);
+        assert!(drawn(cx, "tensorlake-sandbox-sb-1-delete"));
+        assert_eq!(
+            focused_id(cx).as_deref(),
+            Some("tensorlake-sandbox-sb-2-delete"),
+            "{in_front:?}: focus stays with the sandbox"
+        );
+
+        in_front.open(cx, "tensorlake-sandbox-sb-1-delete");
+        reread(&mut helm, cx, 21, &[above.clone(), below.clone()]);
+        in_front.close(cx);
+        assert_eq!(
+            focused_id(cx).as_deref(),
+            Some("tensorlake-sandboxes-refresh"),
+            "{in_front:?}"
+        );
+        assert_eq!(sent(&mut helm), [], "nothing was deleted");
+    }
 }
 
 // ---- A closing Save ------------------------------------------------------------------------------------------------
@@ -638,7 +693,7 @@ fn a_closing_save_keeps_settings_open_under_a_sandbox_delete_question(cx: &mut T
         [],
         "showing Tensorlake again reads nothing"
     );
-    click_in_view(cx, "tensorlake-sandbox-0-delete");
+    click_in_view(cx, "tensorlake-sandbox-sb-1-delete");
     assert!(
         drawn(cx, "prompt-confirm"),
         "the premise: the Delete question is open while the Save is out"
@@ -674,7 +729,7 @@ fn asking_to_delete(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
         )),
     );
     settle(cx);
-    click_in_view(cx, "tensorlake-sandbox-0-delete");
+    click_in_view(cx, "tensorlake-sandbox-sb-1-delete");
     assert!(
         drawn(cx, "prompt-confirm"),
         "premise: the Delete question is open"
@@ -760,7 +815,7 @@ fn a_key_replaced_in_credentials_retires_the_question_and_the_old_rows(cx: &mut 
         "the new key's unfinished cleanup is shown: {shown}"
     );
     assert_eq!(
-        label_of(cx, "tensorlake-sandbox-1-delete").as_deref(),
+        label_of(cx, "tensorlake-sandbox-sb-8-delete").as_deref(),
         Some("Retry cleanup")
     );
 }

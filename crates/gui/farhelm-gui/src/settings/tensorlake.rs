@@ -30,9 +30,9 @@
 
 use farhelm_proto::tensorlake::SaveSettings;
 use gpui::{
-    App, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, px,
+    AnyWindowHandle, App, AppContext as _, Context, Div, Entity, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
 
 use super::choices::{self, GROUP_GAP};
@@ -42,6 +42,7 @@ use super::tensorlake_ssh_key::SshKey;
 use super::{Refused, card, configured};
 use crate::drafts::{self, Draft};
 use crate::host_text::HostSentence;
+use crate::layers::LayerId;
 use crate::operations::{OpKey, Outcome};
 use crate::theme::{self, metrics};
 
@@ -116,16 +117,18 @@ pub(super) struct Tensorlake {
 }
 
 impl Tensorlake {
-    /// The section over `account`, the opening's, with `key` as its key form, drawn in `window`.
+    /// The section over `account`, the opening's, with `key` as its key form, drawn in `window`. `surface` is the
+    /// dialog it is in, for the leftover list's focus ([`super::choices::RefreshFocus`]).
     pub(super) fn new(
         account: Entity<TensorlakeAccount>,
         key: Entity<TensorlakeKey>,
+        surface: Option<(AnyWindowHandle, LayerId)>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let observing = cx.observe(&account, |_, _, cx| cx.notify());
         let ssh_key = cx.new(|cx| SshKey::new(account.clone(), window, cx));
-        let sandboxes = cx.new(|cx| Sandboxes::new(account.clone(), cx));
+        let sandboxes = cx.new(|cx| Sandboxes::new(account.clone(), surface, cx));
         Tensorlake {
             ask_focus: cx.focus_handle().tab_stop(true),
             account,

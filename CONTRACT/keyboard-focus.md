@@ -102,8 +102,8 @@ the test in R-8E0C9.
 - R-DK175: Closing something the user opened returns focus to where it was before it opened, on every platform, also
   when the button that opened it never held focus (exceptions in detail: R-M8STH, R-W310D).
 - R-KR9GC: Inside a dialog or menu focus stays inside; when the focused control goes, focus moves to the closest
-  remaining control there (or one named by the action or pushed update that removed it, R-RW94D), never out, except that
-  a session's or group's sidebar menu closes instead (R-2805S).
+  remaining control there (or one named by the action or update that removed it, R-RW94D), never out, except that a
+  session's or group's sidebar menu closes instead (R-2805S).
 - R-2805S: Nothing closes a dialog, menu, popup list or confirmation it did not open, except when the thing it is about
   is gone, a session's or group's sidebar menu would show different items or shift them within it, an anchored
   question's anchor goes, or the connection to the helm resets (Settings Save and configuration import exceptions in
@@ -614,7 +614,9 @@ disappears (R-0R196).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::an_open_menu_follows_its_button_through_what_the_helm_pushes,
-test:crates/gui/farhelm-gui/src/session_list/tests.rs::rows_follow_the_pushed_order_and_the_selection_follows_its_session
+test:crates/gui/farhelm-gui/src/session_list/tests.rs::rows_follow_the_pushed_order_and_the_selection_follows_its_session,
+test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::focus_follows_a_sandbox_and_goes_to_refresh_when_it_is_gone,
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::focus_follows_a_container_and_goes_to_refresh_when_it_is_gone
 
 ### R-RBT5F: A refresh never changes what the user is typing
 

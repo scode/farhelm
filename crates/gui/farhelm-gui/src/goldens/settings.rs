@@ -939,7 +939,7 @@ pub(super) fn settings_tensorlake_sandboxes(
             if window
                 .driver_nodes()
                 .iter()
-                .any(|node| node.element_id.as_deref() == Some("tensorlake-sandbox-0-delete"))
+                .any(|node| node.element_id.as_deref() == Some("tensorlake-sandbox-sb-1-delete"))
             {
                 drop(keep);
                 return settings_scroll_end(state, window, cx);

@@ -149,7 +149,8 @@ credentials in the environments-credentials part.
 **Settings → Containers and leftovers**
 
 - R-DNXMR: Settings → Containers shows probe status per host and a refreshable **Containers not on this helm** list with
-  confirmed Delete and retryable failure.
+  confirmed Delete and retryable failure. When a refresh drops the container whose Delete has focus (or would get it
+  back when a dialog or Delete question closes), focus goes to Refresh.
 - R-TV9YX: The leftovers list asks every container host at once; a listing or Delete waiting over 20 seconds says the
   host did not answer, while Delete carries on.
 - R-0Z07M: Deleting a container's own host answers within the same 20-second bound; failures after the reply show by
@@ -668,13 +669,15 @@ enforced_by: review
 ### R-DNXMR: Settings → Containers
 
 **Settings → Containers** shows cached probe results per host and a refreshable **Containers not on this helm** list
-with confirmed Delete and retryable failure, following the sandbox-leftovers pattern. A failed Delete's reason in this
-list lasts only for the current Settings opening; Hosts keeps its own reason and Retry for a known sealed host
-(R-0Z07M). Settings → Tensorlake's sandbox counterpart is in the tensorlake-hosts part.
+with confirmed Delete and retryable failure, following the sandbox-leftovers pattern, also for where focus goes when a
+refresh drops a container (R-F17SX). A failed Delete's reason in this list lasts only for the current Settings opening;
+Hosts keeps its own reason and Retry for a known sealed host (R-0Z07M). The sandbox counterpart, in Settings →
+Tensorlake, is in the environments-recipes part.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::containers_lists_the_pushed_container_hosts_reads_the_leftovers_once_and_checks_each_host,
-test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_leftover_delete_asks_sends_its_place_and_id_and_shows_a_refusal
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_leftover_delete_asks_sends_its_place_and_id_and_shows_a_refusal,
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::focus_follows_a_container_and_goes_to_refresh_when_it_is_gone
 
 ### R-TV9YX: Listing and deleting leftovers within the bound
 
