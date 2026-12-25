@@ -105,8 +105,9 @@ pub(super) enum Key {
 /// character with nothing but Shift held; and everything else. The platform is a parameter so the Mac's chords can be
 /// tested where the suite runs.
 ///
-/// A character is the one the platform reports the key types (`key_char`), never the key's name, so a dead key or a
-/// key held mid-composition, which types nothing yet, cancels.
+/// A character is the one the platform reports the key types (`key_char`), never the key's name, so a dead key on
+/// Linux or a key held mid-composition, which types nothing yet, cancels. A Mac accent key reports its accent as text and
+/// adds it.
 pub(super) fn classify(platform: Platform, event: &KeyDownEvent) -> Key {
     let keystroke = &event.keystroke;
     let held = &keystroke.modifiers;

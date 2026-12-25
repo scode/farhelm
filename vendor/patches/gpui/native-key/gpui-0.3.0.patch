@@ -160,7 +160,7 @@ index 6d33975..0d5ab3b 100644
          .unwrap();
      }
 diff --git a/src/interactive.rs b/src/interactive.rs
-index 054c0a6..3916d5d 100644
+index 054c0a6..fd915e6 100644
 --- a/src/interactive.rs
 +++ b/src/interactive.rs
 @@ -1,6 +1,6 @@
@@ -209,7 +209,16 @@ index 054c0a6..3916d5d 100644
      /// The keystroke that was generated.
      pub keystroke: Keystroke,
  
-@@ -45,6 +73,8 @@ impl KeyEvent for KeyDownEvent {}
+@@ -31,6 +59,8 @@ pub struct KeyDownEvent {
+ 
+     /// Whether to prefer character input over keybindings for this keystroke.
+     /// In some cases, like AltGr on Windows, modifiers are significant for character input.
++    /// macOS sets it for an accent key (a dead key) pressed alone or with Shift. `key_char` then holds the bare
++    /// accent, but the text input system must get the press to compose it with the next key.
+     pub prefer_character_input: bool,
+ }
+ 
+@@ -45,6 +75,8 @@ impl KeyEvent for KeyDownEvent {}
  /// The key up event equivalent for the platform.
  #[derive(Clone, Debug)]
  pub struct KeyUpEvent {
@@ -218,7 +227,7 @@ index 054c0a6..3916d5d 100644
      /// The keystroke that was released.
      pub keystroke: Keystroke,
  }
-@@ -57,9 +87,35 @@ impl InputEvent for KeyUpEvent {
+@@ -57,9 +89,35 @@ impl InputEvent for KeyUpEvent {
  }
  impl KeyEvent for KeyUpEvent {}
  
@@ -254,7 +263,7 @@ index 054c0a6..3916d5d 100644
      /// The new state of the modifier keys
      pub modifiers: Modifiers,
      /// The new state of the capslock key
-@@ -794,6 +850,8 @@ pub enum PlatformInput {
+@@ -794,6 +852,8 @@ pub enum PlatformInput {
      KeyDown(KeyDownEvent),
      /// A key was released.
      KeyUp(KeyUpEvent),
@@ -263,7 +272,7 @@ index 054c0a6..3916d5d 100644
      /// The keyboard modifiers were changed.
      ModifiersChanged(ModifiersChangedEvent),
      /// The mouse was pressed.
-@@ -828,6 +886,7 @@ impl PlatformInput {
+@@ -828,6 +888,7 @@ impl PlatformInput {
          match self {
              PlatformInput::KeyDown { .. } => None,
              PlatformInput::KeyUp { .. } => None,
@@ -271,7 +280,7 @@ index 054c0a6..3916d5d 100644
              PlatformInput::ModifiersChanged { .. } => None,
              PlatformInput::MouseDown(event) => Some(event),
              PlatformInput::MouseUp(event) => Some(event),
-@@ -848,6 +907,7 @@ impl PlatformInput {
+@@ -848,6 +909,7 @@ impl PlatformInput {
          match self {
              PlatformInput::KeyDown(event) => Some(event),
              PlatformInput::KeyUp(event) => Some(event),
@@ -279,7 +288,7 @@ index 054c0a6..3916d5d 100644
              PlatformInput::ModifiersChanged(event) => Some(event),
              PlatformInput::MouseDown(_) => None,
              PlatformInput::MouseUp(_) => None,
-@@ -870,6 +930,7 @@ impl PlatformInput {
+@@ -870,6 +932,7 @@ impl PlatformInput {
          match self {
              PlatformInput::KeyDown(_) => "key_down",
              PlatformInput::KeyUp(_) => "key_up",

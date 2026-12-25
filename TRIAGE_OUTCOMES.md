@@ -569,31 +569,6 @@
   addresses and paths. About 50 lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/terminal-links-open-whole.md`
 
-## mac-ascii-dead-keys-sent-uncomposed.md
-
-- Outcome: `fix code`
-- Assessment: You type on a Mac with a layout that has accent keys, such as French or US International. In a terminal,
-  pressing ^ and then e gives ^e instead of ê, every time. Accents such as ´ are not affected, and the chat interface
-  was not examined. Partly correct. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The Mac backend
-  asks for the key's characters with dead keys enabled and, when one starts, translates a space to get the bare accent,
-  dropping the fact that it was a dead key (vendor/gpui_platform_macos/src/events.rs:530-600). The press then looks like
-  an ordinary ^. It goes to the app before the system's text input unless composing or an input method is active
-  (window.rs:3043-3114). map_key recognizes ASCII ^ and sends it (crates/gui/farhelm-input-mapping/src/keys.rs:151,
-  460-468), so the system never starts the composition. The existing test uses ´ and starts from text already marked, so
-  it misses this. Marked partly because the system's side is not observed. Not verified: Needs a try on a Mac with such
-  a layout. Likelihood is for people using these layouts and assumes the Mac behaves as the vendored code expects.
-  Bucket: `high`. `high` is right, and the strongest of the three keyboard findings if confirmed. Not `highest`: nothing
-  is lost.
-- Decision: One question settled 26 findings: "Should the terminal's keys, links, scrolling and text be right in the
-  cases programs really use?" The maintainer chose "Fix all but the four that need a rare mode or a half-erased wide
-  character" on 2026-12-24: Those four are added to the written list of accepted differences, so that they aren't
-  reported again. A paste in the first moment after a reconnect waits until Farhelm knows how the program wants it. For
-  this finding that means `fix code`.
-- Completion criteria: Either have the Mac backend report a dead key without text, which already routes it to the system
-  first, or leave plain printable keys on the Mac to text input. The first is narrower but edits the vendored library
-  and its patch file. About 60 lines, tests included.
-- Execution: planned in `plans/queue/keyboards-type-their-letters.md`
-
 ## smooth-scroll-sends-full-steps.md
 
 - Outcome: `fix code`

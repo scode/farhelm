@@ -1317,7 +1317,7 @@ Here's what each layer changes and why, in application order. Sizes are `git app
 | ------------------------ | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
 | `bridge`                 | gpui 480 / 4, gpui_platform_linux 30 / 1, gpui_renderer_wgpu 149 / 102, gpui-agent 22 / 1 | Hooks the automation bridge reads; window screenshots       |
 | `gpui-agent`             | gpui-agent 96 / 83 and a lockfile refresh                                                 | Build the bridge against these gpui 0.3.0 trees             |
-| `native-key`             | gpui 473 / 11, gpui_platform_linux 134 / 6, gpui_platform_macos 111 / 25                  | Physical key identity and the original Shift on key events  |
+| `native-key`             | gpui 475 / 11, gpui_platform_linux 134 / 6, gpui_platform_macos 177 / 31                  | Physical key identity and the original Shift on key events  |
 | `attachment-clipboard`   | gpui 131 / 0, gpui_platform_linux 614 / 18, gpui_platform_macos 113 / 0                   | Text-first and files-first async paste; no blocking read    |
 | `activation-token`       | gpui 46 / 0, gpui_platform_linux 9 / 0                                                    | Activate a window with another client's Wayland token       |
 | `no-kde-blur`            | gpui_platform_linux 4 / 36                                                                | Drop the KDE-blur fallback and its LGPL-bundling crate      |
@@ -1359,19 +1359,21 @@ renderer keeps that mode with its pipelines and applies it to every frame it dra
   XKB position name on Linux, a virtual keycode on macOS) and the original Shift, which logical keystrokes lose for
   symbols. The terminal needs both to send the right bytes on non-US layouts. Logical key matching is unchanged, but for
   one correction on Linux: the US label GPUI guesses for a key that types a non-Latin letter had < and > swapped on the
-  shifted comma and period keys, and an Alt chord goes to a terminal by that label. Parsed or injected keys, ASCII
-  input-method commits and replayed keystrokes carry no native identity. On macOS the forwarded original key-down keeps
-  its repeat flag where upstream forced it off, so held-key filters can behave differently. The layer also carries the
-  virtual keycode on macOS `ModifiersChangedEvent` so a shortcut can distinguish Right Option from Left Option. The
-  duplicate event check compares the full AppKit flags as well as the logical modifiers, because pressing both keys in
-  succession leaves the logical Option flag set; the check is a function of its own, with a unit test in the macOS tree.
-  Linux and synthetic modifier changes carry no keycode. When an input method consumes a key before GPUI sees it,
-  `capture_ime_consumed_key` reports it, so that the key ends a lone-modifier gesture and counts as the user's input.
-  The notification says whether the key was a held repeat, carries no text and runs no bindings. macOS sends it for each
-  such key, and a command returned to GPUI still dispatches its original key once. Wayland reports text and not keys, so
-  there the client sends it, never as held, before composition text and before a commit longer than one byte. The new
-  fields on `KeyDownEvent`, `KeyUpEvent` and `ModifiersChangedEvent` mean the unpatched `gpui_platform_windows` and
-  `gpui_platform_web` crates would not compile against this layer. Neither is a Farhelm target.
+  shifted comma and period keys, and an Alt chord goes to a terminal by that label. On macOS an accent key (a dead key)
+  pressed alone or with Shift is marked as character input, so the text input system composes it with the next key.
+  Parsed or injected keys, ASCII input-method commits and replayed keystrokes carry no native identity. On macOS the
+  forwarded original key-down keeps its repeat flag where upstream forced it off, so held-key filters can behave
+  differently. The layer also carries the virtual keycode on macOS `ModifiersChangedEvent` so a shortcut can distinguish
+  Right Option from Left Option. The duplicate event check compares the full AppKit flags as well as the logical
+  modifiers, because pressing both keys in succession leaves the logical Option flag set; the check is a function of its
+  own, with a unit test in the macOS tree. Linux and synthetic modifier changes carry no keycode. When an input method
+  consumes a key before GPUI sees it, `capture_ime_consumed_key` reports it, so that the key ends a lone-modifier
+  gesture and counts as the user's input. The notification says whether the key was a held repeat, carries no text and
+  runs no bindings. macOS sends it for each such key, and a command returned to GPUI still dispatches its original key
+  once. Wayland reports text and not keys, so there the client sends it, never as held, before composition text and
+  before a commit longer than one byte. The new fields on `KeyDownEvent`, `KeyUpEvent` and `ModifiersChangedEvent` mean
+  the unpatched `gpui_platform_windows` and `gpui_platform_web` crates would not compile against this layer. Neither is
+  a Farhelm target.
 - **attachment-clipboard.** Two async clipboard reads, one per kind of paste. `read_from_clipboard_payload_async`, a
   `Platform` method the layer adds for a paste that can attach files or an image (the terminal's), gives local files
   first priority on Wayland and macOS, then images, then text; elsewhere it is the text read. On Wayland, a URI list
@@ -1606,7 +1608,8 @@ cargo test -p gpui_platform_linux --lib -- attachment_clipboard native_key_metad
 
 The macOS parts need a Mac, and nothing runs them automatically. On one, add `--test zoomed_open` to the core command
 above, and run the macOS tree's unit tests from `vendor/gpui_platform_macos/`. They cover native-key's duplicate
-modifier check and a payload clipboard read when there is no pasteboard:
+modifier check, which presses of an accent key it leaves to text input, and a payload clipboard read when there is no
+pasteboard:
 
 ```sh
 cargo test --lib --features test-support,font-kit,runtime_shaders --config 'patch.crates-io.gpui.path="../gpui"'
@@ -1617,8 +1620,9 @@ paste picks files, images and text. It is marked `#[ignore]` because it needs th
 desktop session; run it there by adding `-- --ignored attachment_clipboard_payload_priority`. The command changes the
 tree's `Cargo.lock` and leaves a `target/` in it, so undo both afterwards, or run it on a copy of `vendor/`.
 
-These have no test anywhere: the repeat flag native-key keeps on a forwarded macOS key-down, and its report of a key an
-input method consumed, on macOS and on Wayland. The first two need real AppKit events, the last a compositor.
+These have no test anywhere: the repeat flag native-key keeps on a forwarded macOS key-down, that macOS reports an
+accent key as dead and composes it, and native-key's report of a key an input method consumed, on macOS and on Wayland.
+The macOS parts need real AppKit events, the Wayland part a compositor.
 
 gpui's own library tests (`--lib`) do not compile from the tree here, because the published crate leaves out two fonts
 they include from the repository's `assets/fonts/`. To run them, copy the tree to `<scratch>/vendor/gpui` and that

@@ -415,10 +415,6 @@ consequences.
   (`farhelm-grid-model/src/links.rs:21`, `paths.rs:66`) know only ASCII punctuation, so in Chinese or Japanese replies a
   following `，` or `。` breaks the web or file link (borderline `high`/`other`).
 
-- [`mac-ascii-dead-keys-sent-uncomposed.md`](mac-ascii-dead-keys-sent-uncomposed.md) — On macOS, dead keys with an ASCII
-  accent go straight to the program (`farhelm-input-mapping/src/keys.rs:151`), so on French or US International layouts
-  `^` then `e` types `^e` instead of `ê` (`R-CAP7W`; not tried on a Mac).
-
 - [`smooth-scroll-sends-full-steps.md`](smooth-scroll-sends-full-steps.md) — `WheelAccumulator::consume`
   (`farhelm-input-mapping/src/pointer.rs:189`) does not add up fractions of a line, so on Linux an X11 touchpad or
   high-resolution wheel sends a full-screen program a whole step per tiny move.

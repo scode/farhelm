@@ -60,6 +60,8 @@ pub struct KeyDownEvent {
 
     /// Whether to prefer character input over keybindings for this keystroke.
     /// In some cases, like AltGr on Windows, modifiers are significant for character input.
+    /// macOS sets it for an accent key (a dead key) pressed alone or with Shift. `key_char` then holds the bare
+    /// accent, but the text input system must get the press to compose it with the next key.
     pub prefer_character_input: bool,
 }
 
