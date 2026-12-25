@@ -6335,10 +6335,17 @@ async fn a_cancelled_seed_of_a_running_runtime_gives_the_emulator_back() {
 /// then given the stand-in, with the created host ended; every host start
 /// after the create is refused, so a Restart fails definitively when it
 /// starts its new host.
+///
+/// With `stopped` the Restart is one that stops a running agent and goes
+/// through: the stand-in's child is left running, host starts are not
+/// refused, and `stopped` is called once the Restart has ended that child,
+/// just before it reads the old terminal's history.
 async fn host_session_with(
     options: crate::hosts::HostTerminalOptions,
     window: Option<RestartWindowGate>,
+    stopped: Option<Arc<dyn Fn() + Send + Sync>>,
 ) -> (Arc<Supervisor>, String, HostTerminal, TestHost, StateDir) {
+    let restarts_a_running_agent = stopped.is_some();
     let state = StateDir::new();
     let (program, starts) = refusable_host_program(&state);
     let mut seams = SupervisorSeams {
@@ -6346,6 +6353,7 @@ async fn host_session_with(
         ..host_seams()
     };
     seams.faults.restart_window_gate = window;
+    seams.faults.restart_stopped = stopped;
     let sup = Supervisor::new_with_seams(
         state.path(),
         dummy_exe(),
@@ -6355,7 +6363,9 @@ async fn host_session_with(
     .await
     .expect("supervisor");
     let created = create_resumable_session(&sup, "/tmp", "sleep 300").await;
-    starts.refuse();
+    if !restarts_a_running_agent {
+        starts.refuse();
+    }
     let id = created.id.clone();
     let (old, test_host) = adopt_test_host_with(
         TestHostSpec {
@@ -6366,11 +6376,13 @@ async fn host_session_with(
     )
     .await;
     test_host.output(b"seed line 01\r\n");
-    test_host.exit(0);
-    wait_for(&old, "the stand-in's exit", |host| {
-        matches!(host.liveness(), Liveness::Exited { .. })
-    })
-    .await;
+    if !restarts_a_running_agent {
+        test_host.exit(0);
+        wait_for(&old, "the stand-in's exit", |host| {
+            matches!(host.liveness(), Liveness::Exited { .. })
+        })
+        .await;
+    }
     sup.store
         .set_terminal_for_test(
             &id,
@@ -6434,6 +6446,7 @@ async fn a_stop_during_a_restarts_seed_refuses_it_promptly() {
             ..test_host_options(None)
         },
         None,
+        None,
     )
     .await;
     let restart = tokio::spawn({
@@ -6466,6 +6479,129 @@ async fn a_stop_during_a_restarts_seed_refuses_it_promptly() {
         .expect("the encode ended");
     let row = sup.store.session(&id).await.expect("read").expect("row");
     assert_eq!(row.generation, 0, "no generation was claimed");
+}
+
+/// A Restart reads the old terminal's history only once the stopped
+/// program's last output and its exit record have arrived.
+///
+/// Why: a real host can report its program dead before the output it drained
+/// and the exit record reach the supervisor (`crates/terminal-host/SPEC.md`,
+/// the `InfoReply` fields and "Child exit and end of output"). A Restart that read the history when the
+/// program died would lose what the agent printed while it was being stopped
+/// (R-E956A). Spec: a consented Restart stops the stand-in's running program,
+/// and the stand-in reports nothing. No encode of the old history starts
+/// during a short observation. The stand-in then sends the last words, enough
+/// lines to push them into history, and the exit record; the Restart
+/// succeeds, and the new terminal's history holds the last words.
+///
+/// Everything up to the read has to fit in the five seconds the wait is
+/// allowed, so only a machine stalled for about four seconds can fail a
+/// correct build; the failure messages give the time that had passed.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_restart_waits_for_the_stopped_programs_last_output() {
+    let gate = crate::hosts::terminal::EncodeGate::closed();
+    let stopped = Arc::new(tokio::sync::Notify::new());
+    // The stand-in's host process is this test runner, which does not end when
+    // told to shut down, so the Restart waits out this deadline when it ends
+    // the old host. Only the test's length depends on it.
+    let mut options = test_host_options(None);
+    options.deadlines.shutdown = Duration::from_millis(200);
+    options.encode_gate = Some(gate.clone());
+    let (sup, id, old, test_host, _state) = host_session_with(
+        options,
+        None,
+        Some(Arc::new({
+            let stopped = Arc::clone(&stopped);
+            move || stopped.notify_one()
+        })),
+    )
+    .await;
+    let child = test_host.child_pid();
+    assert!(runs(child), "premise: the stand-in's program {child} runs");
+    let mut restart = tokio::spawn({
+        let sup = Arc::clone(&sup);
+        let id = id.clone();
+        async move { sup.restart_session(&id, true, None, None).await }
+    });
+    tokio::time::timeout(WAIT, async {
+        tokio::select! {
+            () = stopped.notified() => {}
+            done = &mut restart => panic!("the restart ended before its stop: {done:?}"),
+        }
+    })
+    .await
+    .expect("the restart stops the program");
+    let since_stop = tokio::time::Instant::now();
+    assert!(!runs(child), "premise: the stop ended the program");
+    assert!(
+        matches!(old.liveness(), Liveness::Running { .. }),
+        "premise: no exit record has arrived: {:?}",
+        old.liveness()
+    );
+
+    // Whether the history's encode reaches the gate within `within`.
+    let encode_starts = async |within: Duration| {
+        let gate = gate.clone();
+        tokio::task::spawn_blocking(move || gate.wait_entered(within))
+            .await
+            .expect("the observation")
+    };
+    let early = encode_starts(Duration::from_millis(300)).await;
+    if early {
+        // Release the encode, so that the failure is not held up by the gate.
+        gate.open();
+    }
+    assert!(
+        !early,
+        "the history was read {:?} after the stop, before the program's last output",
+        since_stop.elapsed()
+    );
+
+    test_host.output(b"LAST WORDS\r\n");
+    for n in 1..=60 {
+        test_host.output(format!("closing line {n:02}\r\n").as_bytes());
+    }
+    test_host.exit(0);
+    // Shorter than what is left of the Restart's own five seconds, so that
+    // running into that limit does not pass for the exit record's doing.
+    assert!(
+        encode_starts(Duration::from_secs(4)).await,
+        "the exit record did not let the Restart read the history; {:?} after the stop",
+        since_stop.elapsed()
+    );
+    let read_after = since_stop.elapsed();
+    gate.open();
+    tokio::time::timeout(WAIT, restart)
+        .await
+        .expect("the restart answers")
+        .expect("the restart task")
+        .expect("the restart succeeds");
+
+    let new = sup
+        .sessions
+        .lock()
+        .await
+        .get(&id)
+        .and_then(|entry| entry.terminal.clone())
+        .expect("the restarted session's terminal");
+    assert_ne!(new, old, "the restart started a new host");
+    wait_for(&new, "the new terminal's history", |host| {
+        host.status().caught_up
+    })
+    .await;
+    let history = new
+        .read(|emulator| history_text(emulator))
+        .await
+        .expect("the new emulator");
+    assert!(
+        history.contains("LAST WORDS"),
+        "read {read_after:?} after the stop: {history}"
+    );
+    let ended = new.shutdown().await;
+    assert!(
+        ended.as_ref().is_ok_and(|report| report.ended),
+        "the new host ended: {ended:?}"
+    );
 }
 
 /// A host restart that fails definitively after an orderly stop gathered the
@@ -6516,6 +6652,7 @@ async fn a_failed_host_restart_after_a_stop_began_restores_a_placeholder() {
             ..test_host_options(None)
         },
         Some(window),
+        None,
     )
     .await;
 

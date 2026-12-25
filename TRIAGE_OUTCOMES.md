@@ -3002,29 +3002,6 @@
   included.
 - Execution: planned in `plans/queue/tests-supervisor-stops.md`
 
-## restart-seed-wait-untested.md
-
-- Outcome: `fix code`
-- Assessment: When a user restarts an agent, Farhelm waits briefly so that what the old agent printed while stopping
-  stays in the terminal's history. That works today. If the wait were dropped, those last lines could sometimes go
-  missing, and the tests might all pass. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  The wait is restart_seed (crates/farhelm-supervisor/src/service/core/host_restart.rs:464-495, SEED_SETTLE at 127).
-  R-E956A cites the_seed_can_hold_what_the_old_program_printed_as_it_stopped (host_relaunches.rs, near 1786), whose own
-  doc says 'not that the wait is what keeps them', and a_restart_seed_holds_the_history_and_gives_the_emulator_back
-  (tests/host_terminals.rs:5217), which calls history_seed directly. a_stop_during_a_restarts_seed_refuses_it_promptly
-  (5545) goes through Restart but asserts only the refusal. The stand-in host has kill_child, output and exit controls
-  (hosts/terminal/test_host.rs:146-213). Not verified: That no further test exists rests on a search. Detecting that the
-  Restart is waiting, without a new hook in production code, looks possible but was not worked out. Bucket: `other`.
-  other is right: test gap over correct code.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: With the existing stand-in terminal, start a Restart, end the program, send the last output and
-  the exit notice only once the Restart is waiting, and require that output in the new terminal's history. Discard if it
-  needs a new hook in production code. About 75 lines, tests included.
-- Execution: planned in `plans/queue/tests-supervisor-sessions.md`
-
 ## omp-permission-test-checks-helper.md
 
 - Outcome: `fix spec+code`
