@@ -96,3 +96,39 @@ SKIPPED failed_podman_stop_warns_on_restart_and_in_the_delete_reply: this host h
 Class: product
 
 Cause: established
+
+## 2026-12-25 — `session_lifecycle::a_scoped_stop_leaves_jobs_in_a_session_started_stock_tmux_server` in `crates/farhelm/tests/e2e/session_lifecycle.rs`
+
+This test failed once in a run of 9519 tests, alone, on one of its own premises. It starts a tmux server inside a
+session and expects the program in tmux's pane to be outside the session's systemd scope, because the distribution's
+tmux moves each pane into a scope of its own. The program was still in the session's scope. The test looks too early:
+tmux 3.4 asks systemd for the new scope and goes on as soon as the request is accepted (`StartTransientUnit` in its
+`compat/systemd.c`), while the pane's program already runs. The test waits only for the file in which that program
+writes its process ID, and then looks once. Nothing in Farhelm is involved.
+
+```text
+assertion `left == right` failed: fixture premise: the server, but not its pane job, belongs to farhelm-59c3cc37-1db8-43e0-bc29-e1427e7fa040-0.scope; pid 834462 has cgroup "0::/user.slice/user-1000.slice/user@1000.service/app.slice/farhelm-59c3cc37-1db8-43e0-bc29-e1427e7fa040-0.scope\n"
+  left: true
+ right: false
+```
+
+- Failing run `b8590a00-493d-4d2b-93c3-6eff7b6eb571`: a rented Linux x86-64 machine that ran nothing else, 16 CPUs,
+  Ubuntu 24.04, kernel 7.0.0-44, tmux 3.4, locale en_US.UTF-8, four nextest slots, zero retries. It was test 45 of the
+  run and failed after 0.24 seconds, about as long as a usual pass. The tree was a clean snapshot of the
+  `host-commands-do-not-wait` stack, which changes neither the test nor how scopes work.
+- It did not fail again on that machine: 30 of 30 alone (batch `c4fcf2a6-fabb-4780-80c4-8a4a827350f2`), 8 of 8 with its
+  module (`88308956-88b8-4917-8c5c-f728246de390`), and 5 of 5 with four more groups of end-to-end tests
+  (`4036e194-2753-47f0-98ba-00b24d6ae0c8`).
+- A script on the same machine started 200 such tmux servers, four at a time, and looked at the pane's scope as soon as
+  its process ID was written. In 149 of them the program was still in the old scope. All 149 had moved within 18.3 ms,
+  half of them within 1.4 ms. The test usually wins because it reads other things first and waits between its looks for
+  the file.
+- Waiting for the pane's `tmux-spawn` scope, with a limit, before checking the premises should fix it. That is not tried
+  yet.
+- The test last changed on 2026-12-18 (#5695). Load during the failing run is unavailable. The retained runs are private
+  to the machine that made them.
+- Disposition: open.
+
+Class: fixture-premise
+
+Cause: established

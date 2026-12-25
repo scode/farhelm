@@ -388,6 +388,12 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   refused the same way, and work on the next try. Waiting until the scope is active before the kill looks like the fix:
   in a script with the same steps, 82 of 100 scopes survived the early kill and none of 100 the later one. Evidence and
   run ids are in `FLAKES.md`, 2026-12-25.
+- **A test about a user's own tmux inside a session can check its setup before tmux has finished it.**
+  `session_lifecycle::a_scoped_stop_leaves_jobs_in_a_session_started_stock_tmux_server` in
+  `crates/farhelm/tests/e2e/session_lifecycle.rs` expects tmux to have moved its pane into a systemd scope of its own,
+  but looks as soon as the pane's program runs. tmux makes that move a few milliseconds later. It failed once in a large
+  run. Waiting for the pane's new scope, with a limit, before the check looks like the fix. Farhelm itself isn't
+  affected. Evidence and run ids are in `FLAKES.md`, 2026-12-25.
 
 ### Difficult deflake
 
