@@ -62014,3 +62014,19 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   behavior.
 - Execution: Fixed as decided. Change `rpzzttuq`, bookmark `plan/warnings-name-the-loss/02-say-checkout-skips-trash`,
   [#6145](https://github.com/scode/farhelm/pull/6145/changes).
+
+## import-question-omits-trust-and-commands.md
+
+- Outcome: `fix spec+code`
+- Assessment: An imported configuration can turn on folder trust, let agents act without asking, and add commands that
+  run in new checkouts. The question doesn't say so. Confirmed. Harmless for your own export; matters for someone else's
+  file. Checked on main (`c755f4a1f`) by source inspection, not reproduced.
+- Decision: One question settled 11 findings: "Must a question or approval show everything you're agreeing to, or say
+  what it isn't showing?" The maintainer chose "Always show it or say so" on 2026-12-24: One rule for all 11: approvals
+  mark hidden text (“N more lines”), and warnings name the full consequence. Host setup and the container check also say
+  when your sessions may end at logout, and Farhelm offers to turn that off on a container host, but only if you choose
+  it. Roughly 900 lines. On the council's opinion they wrote: "If you're getting an approval card, the whole point of it
+  is to certify that what you're looking at is what you are agreeing with." Rules to change: R-D49ES.
+- Completion criteria: One fixed sentence saying so; about 15–25 lines. Covered by a test. The rule states the behavior.
+- Execution: Fixed as decided. Change `vvkovpup`, bookmark `plan/warnings-name-the-loss/03-import-names-trust`,
+  [#6146](https://github.com/scode/farhelm/pull/6146/changes).

@@ -51,6 +51,13 @@ where a later entry describes one of those decisions at more length, it repeats 
   nothing is hidden, over one that comes and goes and would move the answers. It counts as a pinned part (R-AVDHZ,
   R-83KZX). Source: the triage outcome `approval-card-hides-initial-prompt.md` and the planning page of the
   `approvals-show-hidden-text` plan.
+- 2026-12-24 (R-D49ES): the maintainer decided that the question before a configuration import says in one fixed
+  sentence that it also replaces folder trust, what agents on imported SSH hosts may do without asking, and the commands
+  run in new checkouts. It had named only "checkout settings", which doesn't tell someone importing a file from somebody
+  else that commands and permissions come with it. Listing which of these a file turns on was the alternative; the
+  sentence is true of every file. This adds to the 2026-12-13 and 2026-12-20 decisions about the question below. The
+  decision was one rule for eleven findings, "Always show it or say so": approvals mark hidden text, and warnings name
+  the full consequence. Source: the triage outcome of `import-question-omits-trust-and-commands.md`.
 - 2026-12-24 (R-CGF1W, R-3GKXF, R-FMMJV): the maintainer decided that the question before deleting a session in a
   sandbox or container says that its checkout is deleted permanently, not to Trash. It said only that the checkout goes,
   while an ordinary Delete moves the checkout to the trash. That the checkout skips the trash is unchanged. The decision
