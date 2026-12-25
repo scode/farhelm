@@ -77506,3 +77506,39 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   helper container. About 50 lines, tests included.
 - Execution: Fixed as decided. Change `mxryvzmvxnoy`, bookmark `plan/tests-helm-store/04-container-claims`,
   [#6539](https://github.com/scode/farhelm/pull/6539/changes).
+
+## podman-prepared-create-wrong-claim-untested.md
+
+- Outcome: `fix code`
+- Assessment: Farhelm refuses to start a prepared container if the account behind the Podman host has changed. The test
+  only covers a host with no recorded account, so losing the comparison itself would go unnoticed. Confirmed. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-helm/src/store/podman.rs:1140-1168 tries only
+  before any claim exists; the SQL check is at about 567-570. The other caller, environment/podman/tests.rs:615, uses a
+  matching claim. The refusal text in environment/podman.rs (about 1528) is untested. A second identity check on the
+  engine side limits the harm. Bucket: `other`. Other fits.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Claim a different account first and expect the start to be refused. About 15 lines, tests
+  included.
+- Execution: Fixed as decided. Change `owoklxsotktz`, bookmark `plan/tests-helm-store/05-container-starts`,
+  [#6541](https://github.com/scode/farhelm/pull/6541/changes).
+
+## container-second-create-test-cannot-fail.md
+
+- Outcome: `fix code`
+- Assessment: Farhelm must not create a second container while the first creation may still be running. If that
+  protection broke, users could get duplicate containers and the tests would still pass. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-helm/src/environment/podman/tests.rs:459-590: the
+  retry passes no prepared image (about :525-532) and asserts only is_err(). In podman.rs (about :1500-1508) the check
+  for a possibly running creation is followed by a requirement for a prepared image, so the retry fails for the second
+  reason if the first is removed. No other test looks for the 'may still be running' refusal on create. Not verified:
+  The check was not removed to watch the test pass. Bucket: `other`. Fits `other`.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Retry with a prepared image and assert the refusal's text. About 12 lines, tests included.
+- Execution: Fixed as decided. Change `owoklxsotktz`, bookmark `plan/tests-helm-store/05-container-starts`,
+  [#6541](https://github.com/scode/farhelm/pull/6541/changes).

@@ -1301,7 +1301,8 @@ mod tests {
     /// A pending row owns cleanup before a custom image reveals its account.
     /// Neither pending-send nor canonical ID can skip that observation, and
     /// the observed account, place and facts write must reject a changed
-    /// binding or a place without the selected machine and account.
+    /// binding or a place without the selected machine and account. A claim
+    /// that matches only the machine, or only the account, is not enough.
     #[farhelm_testtrace::test]
     async fn pending_login_and_selected_facts_are_admitted_atomically_before_send() {
         let directory = tempfile::tempdir().unwrap();
@@ -1372,6 +1373,19 @@ mod tests {
                 .unwrap(),
             Some(PlaceClaim::Owned { displaced: None })
         );
+        for (difference, machine, uid) in [
+            ("another account on the claimed machine", "1", 1001),
+            ("the same account on another machine", "2", 1000),
+        ] {
+            let unclaimed = PodmanPlaceIdentity::from_parts(&machine.repeat(32), uid).unwrap();
+            assert!(
+                !store
+                    .set_podman_prepared_create(guard.clone(), 41, &facts, &login, Some(&unclaimed))
+                    .await
+                    .unwrap(),
+                "{difference} is not covered by the claim"
+            );
+        }
         assert!(
             store
                 .set_podman_prepared_create(guard.clone(), 42, &facts, &login, Some(&identity))
