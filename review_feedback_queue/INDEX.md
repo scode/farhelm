@@ -1298,10 +1298,6 @@ consequences.
   — Spec manifests: moving `INTERNALS.md` rules into `launcher/*` and `settings/*` child modules (`#5461`) made them
   unrouted when editing the parent and sibling files that implement them.
 
-- [`trailing-settings-split-drops-security-and-tensorlake-routing.md`](trailing-settings-split-drops-security-and-tensorlake-routing.md)
-  — Spec manifests: splitting `settings/` (`#5461`) dropped `security` and `tensorlake` routing from `settings`,
-  `settings/ntfy`, `settings/credentials`, and `settings/recipes`.
-
 - [`trailing-r-p529b-and-r-kfy26-dropped-obligations.md`](trailing-r-p529b-and-r-kfy26-dropped-obligations.md) — Spec
   text: tightening `R-P529B` (`session_list/CONTRACT.md:149`) and `R-KFY26` (`CONTRACT/sessions-restart.md`) in `#5463`
   dropped 504 carry-on and Restart-with obligations without moving them to detail.
