@@ -9661,6 +9661,10 @@ master.touch()
     /// The setup check can also wait minutes for the user to sign in, and a session launch can put a container on the
     /// host meanwhile. Such a container refuses at the end of the confirmation (R-S6JK2), when the host has only been
     /// looked at.
+    ///
+    /// The last case has no connection: the supervisor is stopped and its unit file gone, so an earlier uninstall can
+    /// still be finished. No supervisor is left to say which machine this is, so the pinned peer alone must refuse a
+    /// name that leads to another one, before that machine is probed or inspected.
     #[farhelm_testtrace::test]
     async fn tailscale_uninstall_pins_the_confirmed_peer_or_refuses_peer_drift() {
         use std::os::unix::fs::PermissionsExt;
@@ -9911,6 +9915,78 @@ if gate.exists():
             assert_eq!(peers.requests, expected);
             assert_eq!(peers.available, [changed]);
         }
+
+        let root = tempfile::tempdir().unwrap();
+        let original = uninstall_peer(root.path(), "100.100.1.11", "ssh-ed25519 AAAA", true).await;
+        let changed = uninstall_peer(root.path(), "100.100.1.12", "ssh-ed25519 AAAA", true).await;
+        let (harness, host, root, backend, service) =
+            uninstall_fixture_with_peer(Vec::new(), false, root, Some(original.clone())).await;
+        let row = stored_row(&harness.store, host).await;
+        harness.fleet.take_down(host);
+        harness
+            .await_state(host, |state| matches!(state, HostState::Unreachable { .. }))
+            .await;
+        *backend.repeat_probe.lock().unwrap() = None;
+        *backend.present.lock().unwrap() = Some(vec![root.path().join("lib")]);
+        *backend.unit_state.lock().unwrap() = "inactive".to_string();
+        *backend.tailscale_peers.lock().unwrap() = Some(TailscalePeers {
+            available: VecDeque::from([original.clone(), changed]),
+            requests: Vec::new(),
+        });
+        let proposal = service.plan_uninstall(host).await.unwrap();
+        let planning = std::mem::take(
+            &mut backend
+                .tailscale_peers
+                .lock()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .requests,
+        );
+        let pinned = Some(crate::ssh::SshAccess::Tailscale(original));
+        assert_eq!(
+            planning,
+            [
+                ("resolve", None),
+                ("probe", pinned.clone()),
+                ("inspect", pinned.clone()),
+                ("inspect-uninstall", pinned),
+            ],
+            "premise: an unconnected plan is made through the first peer"
+        );
+        service
+            .start_uninstall(
+                host,
+                ProvisionRequest {
+                    probe_id: proposal.probe_id,
+                },
+            )
+            .await
+            .unwrap();
+        let view = wait_finished(&service, host).await;
+        assert_eq!(view.status, RunStatus::Failed, "{view:?}");
+        let message = view.message.as_deref().expect("a refusal in words");
+        assert!(message.contains("The Tailscale peer changed"), "{message}");
+        assert_eq!(
+            backend
+                .tailscale_peers
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .requests,
+            [("resolve", None)],
+            "the machine now behind the name was neither probed nor inspected"
+        );
+        assert_eq!(
+            *backend.operations.lock().unwrap(),
+            ["inspect-uninstall"],
+            "only planning looked at the host"
+        );
+        assert_eq!(
+            stored_row(&harness.store, host).await.entry_uuid,
+            row.entry_uuid
+        );
     }
 
     /// Setup, Update and an automatic Update do all their work on the Tailscale peer that was checked, or none.
