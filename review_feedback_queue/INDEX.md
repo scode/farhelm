@@ -3126,10 +3126,6 @@ consequences.
   `the_helper_asks_for_a_retry_when_the_version_is_gone` (`version_lock.rs:430`) claims the held-version case (status
   75), but only the renamed and bad-descriptor cases run (`R-7340V`).
 
-- [`uninstall-refusal-says-incomplete.md`](uninstall-refusal-says-incomplete.md) — `run_with_inputs`
-  (`farhelm/src/uninstall.rs:200`) treats every `remove_app_locked` error as a partial removal, so a refusal with
-  nothing removed also prints "Uninstall is incomplete" (`R-T36TS`, `R-697Z8`).
-
 - [`uninstall-lsof-command-escapes-accents.md`](uninstall-lsof-command-escapes-accents.md) — The `lsof` commands
   uninstall prints (`farhelm/src/uninstall.rs:269`, `uninstall/locks.rs:325`) use `path_text`'s `\xNN` escapes instead
   of shell quoting, so they fail for non-ASCII paths (`R-697Z8`, `R-5P1FX`).
@@ -3142,17 +3138,9 @@ consequences.
   `lock_and_recheck` (`farhelm/src/uninstall.rs:430`) checks for an open app in two state folders only, so with another
   folder it stops the supervisor before `hold_versions` refuses (`R-VXAVN`).
 
-- [`failed-uninstall-advises-opening-deleted-app.md`](failed-uninstall-advises-opening-deleted-app.md) — `after_stop`
-  (`farhelm/src/uninstall.rs:185`) wraps errors from a partial removal too, so the user is told that opening Farhelm
-  restarts the supervisor after `farhelm-desktop` was deleted (`R-TN1R7`).
-
 - [`uninstall-omits-retained-data-locations.md`](uninstall-omits-retained-data-locations.md) — Uninstall's completion
   text (`farhelm/src/uninstall.rs:205`) does not name where data was kept, against `R-S2GM6`, and the preview omits the
   default folder when the shell sets `XDG_STATE_HOME`.
-
-- [`uninstall-refusal-hides-stopped-supervisor.md`](uninstall-refusal-hides-stopped-supervisor.md) —
-  `stop_app_supervisors` (`farhelm/src/uninstall.rs:430`, `:536`) returns a bare error when a second supervisor fails to
-  stop, so the refusal does not say the first was already stopped (`R-TN1R7`).
 
 - [`linux-uninstall-advises-refused-installer.md`](linux-uninstall-advises-refused-installer.md) — Linux uninstall
   refusals (`uninstall/locks.rs:91`, `ownership.rs:190`, `:342`) advise re-running the installer, which exits on Linux
