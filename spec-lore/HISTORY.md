@@ -2230,6 +2230,9 @@ retired: R-M5WZD
 - 2026-11-13 (R-NHE74): the maintainer decided that the desktop app's open-source notices live in an Open-Source Notices
   window opened from the Mac app menu, showing the command line's notices plus the embedded fonts' license; source:
   P0414.1, I0190.3.
+- 2026-12-24 (R-NHE74): the maintainer approved the wording that the window also shows the MIT notices of the OpenCode,
+  OMP and Muse marks. Until then those notices were only in the source repository; source: triage outcome
+  `harness-marks-ship-without-licenses.md`, plan `app-starts-and-explains`.
 - undated (R-KGYTX): a second Linux launch that cannot reach the open app refuses at the app lock "as before": the
   refusal predates the hand-off that brings the open app's window forward; source: P0017.1.
 - undated (R-7WYCK): the hover-text timing rule was written for "the web and desktop clients"; the web client is gone,

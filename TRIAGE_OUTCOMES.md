@@ -7284,26 +7284,6 @@
   R-ZF97Y. No code change.
 - Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
-## harness-marks-ship-without-licenses.md
-
-- Outcome: `fix code`
-- Assessment: Farhelm shows small logos of some agents, drawn from projects whose license asks that its notice go with
-  every copy. The notices window in the app does not include them, so nothing breaks for you, but Farhelm does not meet
-  those license terms. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  crates/farhelm-desktop/src/lib.rs:140-147, licenses_text, does not include THIRD_PARTY_NOTICES.md. The marks are
-  compiled in at crates/gui/farhelm-gui/src/marks.rs:207, 219 and 225-226, and their MIT texts
-  (`shall be included in all copies`) are in THIRD_PARTY_NOTICES.md:79, 101 and 125. A search of dependencies.txt and
-  the ported-code notices for zechner, opencode and muse found nothing. docs/harness-marks.md:202 asks only for the
-  THIRD_PARTY_NOTICES.md entry. Not verified: Whether the release archives carry THIRD_PARTY_NOTICES.md beside the app;
-  I judged the app's own notices window. Whether so small a drawing needs the notice is a legal question. Bucket:
-  `other`. `other` is acceptable; `high` is arguable only for the license side. Not `highest`.
-- Decision: One question settled 24 findings: "Should these separate, ordinary bugs be fixed?" The maintainer chose "Fix
-  them all" on 2026-12-24: Right-to-left wrapping is the largest, at about 250 lines. For this finding that means
-  `fix code`.
-- Completion criteria: Add the marks' MIT notices to the text of the notices window, with a test that they are there and
-  a step in the marks guide. Optionally widen R-973H7 to artwork. About 90 lines, tests included.
-- Execution: planned in `plans/queue/app-starts-and-explains.md`
-
 ## whats-new-over-typing-untested.md
 
 - Outcome: `fix code`

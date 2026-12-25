@@ -199,7 +199,11 @@ rather than this provenance record, where they would go stale.
    repository (favicons and app icons are usually the small-size cut), and any published trademark policy. Record what
    you find here, including a "not found".
 2. If the terms permit referential use and the mark survives 12px, vendor the exact path bytes from a pinned upstream
-   file, add the attribution and licence text to `THIRD_PARTY_NOTICES.md`, and keep the geometry unaltered.
+   file, add its origin, copyright lines and license name to `THIRD_PARTY_NOTICES.md`, and keep the geometry unaltered.
+   If the source file is under the MIT License, put its notice, with every copyright line, in
+   `crates/gui/farhelm-gui/src/marks/LICENSES.txt`, which the app's Open-Source Notices window shows, and point to it
+   from `THIRD_PARTY_NOTICES.md`. For another license that requires a notice with copies, make sure that window shows
+   what it requires.
 3. If the terms do not permit it, draw an original that evokes rather than copies, and say so in this file and in the
    constant's doc comment. Do not trace or approximate a trademarked mark: an approximation carries the same exposure
    and looks worse.

@@ -2,6 +2,7 @@
 summary = "The GUI's exhaustive per-harness and per-provider answers: marks and their geometry, identity colors, product names, status-line words, permission shield and words, persistent-hook agents, environment-provider wording."
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components"]
 implements = ["harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","session-status-row","agent-integration","launch-agent-options","agent-cli-approvals","direct-agents"]
+implements_rules = ["R-NHE74"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/harness.rs"
@@ -17,6 +18,11 @@ reason = "which agents allow persistent conversation hooks (per-harness answer);
 path = "crates/gui/farhelm-gui/src/marks.rs"
 tag = "move"
 reason = "harness mark geometry; belongs in harness/marks.rs (later in the farhelm-harnesses crate)"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/marks/LICENSES.txt"
+tag = "move"
+reason = "license notices of the vendored mark geometry; moves with marks.rs"
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/marks/goose.svgpath"

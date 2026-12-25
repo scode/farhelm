@@ -130,8 +130,9 @@ const TERMINAL_FONT_NOTICE: &str =
 /// What `farhelm-desktop --licenses` prints: every notice that must travel with this binary. That is the notices of the
 /// code Farhelm ported from other projects that this binary links (the GUI terminal crates' ports from xterm.js and VS
 /// Code, and, through the embedded supervisor, its xterm.js-derived input encoding and the emulator's Unicode tables),
-/// its crates.io and vendored dependencies' notices, and the license of the fonts it embeds. Code ported later and
-/// linked into this binary adds its notice here in the change that first links it (R-973H7).
+/// the MIT notices of the agent marks it draws, its crates.io and vendored dependencies' notices, and the license of
+/// the fonts it embeds. Code ported later and linked into this binary adds its notice here in the change that first
+/// links it (R-973H7).
 ///
 /// The app's "Open-Source Notices" window shows this same text: the bootstrap's `Host::licenses` is this function,
 /// which the window calls each time it opens. The maintainer decided on 2026-11-13 that the notices live in that
@@ -2412,6 +2413,29 @@ mod tests {
             text.contains("Permission is hereby granted, free of charge"),
             "the MIT permission text is missing"
         );
+    }
+
+    /// The app ships the OpenCode, OMP and Muse marks, copied from MIT-licensed files, so their notices have to reach
+    /// whoever has the app and not only whoever reads the repository (R-WTHDF, R-NHE74).
+    /// Spec: the printed text, which the window shows too, holds the notices the GUI crate collects. The part under the
+    /// marks' own header has each mark's copyright lines and the MIT permission text, which other notices contain as
+    /// well and which would not cover the marks from there.
+    #[farhelm_testtrace::test]
+    fn licenses_carry_the_agent_marks_notices() {
+        assert!(licenses_text().contains(farhelm_gui::PORTED_CODE_NOTICES));
+        let (_, marks) = farhelm_gui::PORTED_CODE_NOTICES
+            .split_once("=== agent marks ===")
+            .expect("the marks' notices have a header of their own");
+        for line in [
+            "Copyright (c) 2025 opencode",
+            "Copyright (c) 2025 Mario Zechner",
+            "Copyright (c) 2025-2026 Can Bölük",
+            "Copyright (c) 2026 Stencil Labs, Inc.",
+            "Copyright (c) 2026 Muse Code for VS Code contributors",
+            "Permission is hereby granted, free of charge",
+        ] {
+            assert!(marks.contains(line), "missing: {line}");
+        }
     }
 
     const PROXY_CHILD_ENV: &str = "FARHELM_DESKTOP_PROXY_TEST_CHILD";

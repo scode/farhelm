@@ -131,19 +131,26 @@ pub mod voice;
 pub mod welcome;
 mod whats_new;
 
-/// The license notices for the code this crate links from `farhelm-grid-model` and `farhelm-input-mapping`, verbatim.
+/// The license notices for the code this crate links from `farhelm-grid-model` and `farhelm-input-mapping`, verbatim,
+/// and for the OpenCode, OMP and Muse marks it draws (`marks`).
 ///
 /// Both crates carry ports of xterm.js and VS Code code (MIT), whose copyright and permission notices must travel with
 /// every binary that contains them, however small the part (R-973H7, R-WTHDF). This crate is
 /// where the desktop app first links them, so the notices are embedded here and the desktop binary prints them
 /// (`farhelm-desktop --licenses`). The maintainer decided on 2026-11-13 that the notices live in an "Open-Source
 /// Notices" window opened from the app menu, which shows the same text.
-/// Each file's own preamble says only "this crate", so a `=== crate ===` header names the crate before its file.
+/// Each crate's file says only "this crate" in its preamble, so a `=== crate ===` header before the file names the
+/// crate.
+///
+/// The three marks are copied from MIT-licensed files, and the same condition holds for artwork. A new mark from a
+/// source with such a condition adds its notice to `marks/LICENSES.txt` (`docs/harness-marks.md`).
 pub const PORTED_CODE_NOTICES: &str = concat!(
     "=== farhelm-grid-model ===\n\n",
     include_str!("../../farhelm-grid-model/LICENSE-PORTED"),
     "\n=== farhelm-input-mapping ===\n\n",
     include_str!("../../farhelm-input-mapping/LICENSE-PORTED"),
+    "\n=== agent marks ===\n\n",
+    include_str!("marks/LICENSES.txt"),
 );
 
 #[cfg(test)]
