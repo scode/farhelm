@@ -6,8 +6,8 @@
 //! The window tests press keys the way the platform delivers them (`test_support::keys`, or a raw key-down for a held
 //! repeat). The open session's terminal is a fake stream the test brings live, so "never reaches the program" is read
 //! off the input requests that stream received. The pill is found by its `sequence-pill` selector and read from the
-//! frame's painted text. Every step ends in one of the shared harness's step helpers, so the focus and layer invariants
-//! are checked after each.
+//! frame's painted text, and its accessible name from the frame's nodes. Every step ends in one of the shared harness's
+//! step helpers, so the focus and layer invariants are checked after each.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -730,16 +730,29 @@ fn the_prefix_brings_back_a_waiting_new_form(cx: &mut TestAppContext) {
     assert!(main.armed(), "a fresh prefix arms one in the launcher");
 }
 
+/// The pill's accessible name, checked to be a status's. Panics if no pill is drawn or it has no name.
+fn pill_name(cx: &mut VisualTestContext) -> String {
+    let nodes = frame(cx);
+    let pill = node(&nodes, "sequence-pill").expect("the pill is drawn");
+    assert_eq!(pill.role, Some(gpui::Role::Status));
+    test_support::spoken(pill)
+        .expect("the pill has a name")
+        .to_owned()
+}
+
 /// R-CST41 and R-RJXBB: the pill shows "queued entries as chips and the word in progress", and "a list below the pill
 /// shows at most five matching template names, exact matches before prefixes"; names are host text; Tab completes
 /// against the current templates and does nothing while they are unavailable. Specified: number key 1, ⚡ and an unbound
 /// 9 show as `my-codex`, `webbuilder` and "Unbound key 9"; the word `web` lists `web` then the first four prefix
 /// matches (one escaped, `web-e` and `other-web` absent) under the pill without moving it; Tab queues `web`; with the
-/// templates unavailable, Tab leaves `webb` as typed.
+/// templates unavailable, Tab leaves `webb` as typed. The pill's accessible name says all of it (R-R6TZG), the matches
+/// before the keys, only the label and the keys before anything is queued, and no candidates once the word is queued.
 #[gpui::test]
 fn the_pill_shows_chips_the_word_and_its_candidates(cx: &mut TestAppContext) {
+    const HINT: &str = "Type names or number keys · Tab complete · Enter launch · Esc cancel";
     let mut main = open_main(cx, true);
     main.arm();
+    assert_eq!(pill_name(main.cx), format!("Launch sequence: {HINT}"));
     let [_, mark, _] = chords(actions::THIS_PLATFORM);
     keys(main.cx, &format!("1 {mark} 9"));
     let before = bounds(main.cx, "sequence-capsule");
@@ -751,13 +764,20 @@ fn the_pill_shows_chips_the_word_and_its_candidates(cx: &mut TestAppContext) {
         "Unbound key 9",
         "web-a<U+200B>",
         "web-d",
-        "Type names or number keys · Tab complete · Enter launch · Esc cancel",
+        HINT,
     ] {
         assert!(text.contains(expected), "{expected:?} in {text:?}");
     }
     assert!(
         !text.contains("web-e") && !text.contains("other-web"),
         "{text:?}"
+    );
+    assert_eq!(
+        pill_name(main.cx),
+        format!(
+            "Launch sequence: my-codex, webbuilder, Unbound key 9, web. \
+             Matches: web, web-a<U+200B>, web-b, web-c, web-d. {HINT}"
+        )
     );
     let (pill, names) = (
         bounds(main.cx, "sequence-capsule"),
@@ -776,6 +796,10 @@ fn the_pill_shows_chips_the_word_and_its_candidates(cx: &mut TestAppContext) {
     keys(main.cx, "tab");
     assert_eq!(main.state().0.last(), Some(&Entry::Completed("web".into())));
     assert!(!main.text().contains("web-a<U+200B>"), "no word, no names");
+    assert_eq!(
+        pill_name(main.cx),
+        format!("Launch sequence: my-codex, webbuilder, Unbound key 9, web. {HINT}")
+    );
 
     main.helm.push(change(templates(
         &TEMPLATES,
@@ -856,8 +880,8 @@ fn a_reset_disarms_the_sequence(cx: &mut TestAppContext) {
 /// Inside the launcher the pill says "apply" and sits at the bottom of the main area so it does not cover the launcher
 /// (R-CST41). Its view is shown directly here, so its place can be measured against a known area; arming it from the
 /// launcher is tested in `dispatch_tests`, and its place over a real session pane below. Specified: with no session
-/// selected, the launcher form's pill paints "Apply sequence:" and "Enter apply", with its bottom edge 14 pixels above
-/// the anchor's.
+/// selected, the launcher form's pill paints "Apply sequence:" and "Enter apply" and is named with them, with its
+/// bottom edge 14 pixels above the anchor's.
 #[gpui::test]
 fn the_launcher_form_says_apply_and_sits_at_the_bottom(cx: &mut TestAppContext) {
     let out: Rc<RefCell<Option<Anchor>>> = Rc::new(RefCell::new(None));
@@ -896,6 +920,11 @@ fn the_launcher_form_says_apply_and_sits_at_the_bottom(cx: &mut TestAppContext) 
     assert!(
         text.contains("Apply sequence:") && text.contains("Enter apply"),
         "{text:?}"
+    );
+    let name = pill_name(cx);
+    assert!(
+        name.starts_with("Apply sequence: ") && name.contains("Enter apply"),
+        "{name:?}"
     );
     let (capsule, area) = (bounds(cx, "sequence-capsule"), bounds(cx, "area"));
     assert!(

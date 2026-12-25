@@ -686,27 +686,6 @@
   included.
 - Execution: planned in `plans/queue/tests-gui-sessions.md`
 
-## quick-launch-pill-silent-to-screen-readers.md
-
-- Outcome: `fix code`
-- Assessment: You start a quick-launch key sequence while using a screen reader. Farhelm now takes every key you type
-  and shows what is queued and which keys launch or cancel, but your screen reader finds only an unnamed, empty status.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. components/sequence_pill.rs `render`
-  ends in a node with the Status role and no name, value or description. Its label, chips, word and hint are bare text
-  without accessible nodes. templates/armed.rs `PillView::render` returns that pill as it is and adds nothing. Warnings
-  about unbound number keys are among the chips. Not verified: Not run with a screen reader. Bucket: `other`. `other` is
-  right: Escape still cancels, and only what was typed is launched. What settles it: R-R6TZG
-  (CONTRACT/keyboard-focus.md): "All consent, warning and status text shown in the desktop app is exposed to assistive
-  technology". R-CST41 calls this "A non-modal amber status pill". R-R42A3's list of known gaps names only approval
-  text.
-- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
-  item": the text quoted above states the required behavior, and main contradicts it.
-- Completion criteria: Give the pill one accessible name made of its label, queued entries, the word being typed,
-  candidates and hint, with names spelled as shown, and check it in the sequence tests. About 60 lines, tests included.
-  Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue
-  removal or the changelog fragment), execution blocks and brings the item back to the maintainer.
-- Execution: planned in `plans/queue/screen-readers-reach-controls.md`
-
 ## enter-on-closing-choice-menu-sends-command.md
 
 - Outcome: `fix code`

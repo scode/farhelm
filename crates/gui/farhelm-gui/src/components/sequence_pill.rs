@@ -7,7 +7,8 @@
 //! input"). So nothing here asks for the pointer or holds focus: no listener, hover style, cursor, hover help,
 //! scrolling or focus tracking (the NOTE on `layers::Pill` lists what would break that). That is also why its
 //! constructor takes no hover help or focus handle, unlike a control's; like [`super::Banner`], it is a container for
-//! text, not a control. Its role is the old indicator's `status`.
+//! text, not a control. Its role is the old indicator's `status`, and its accessible name is everything it shows
+//! ([`SequencePill::spoken`]), since a status without a name reads as nothing (R-R6TZG).
 //!
 //! The words are the feature's: the pill draws the label, chips, word, hint and candidates it is handed. Template names
 //! are host-supplied text (an agent may have written a template's name), so they arrive as [`HostText`] and are drawn
@@ -25,7 +26,7 @@ use gpui::{
 };
 
 use super::entrance;
-use crate::host_text::{self, HostText};
+use crate::host_text::{self, HostSentence, HostText};
 use crate::layers;
 use crate::theme::{self, metrics};
 
@@ -128,11 +129,41 @@ impl SequencePill {
         self.lowered = by;
         self
     }
+
+    /// Everything the pill shows as one accessible name: "Launch sequence: my-codex, web. Matches: web, webbuilder.
+    /// Enter launch". The candidates come before the hint, though drawn after it: they change as the user types, and
+    /// would otherwise be heard only after the same line of keys each time. On screen, borders, spacing and the
+    /// typeface set the parts apart. In the name, commas separate entries and a full stop ends each part. Names and the
+    /// typed word are spelled as drawn, escapes included (R-07RYQ). A part added to what is drawn has to be added here
+    /// too.
+    fn spoken(&self) -> SharedString {
+        let mut name = HostSentence::new("sequence-pill-name").text(self.label.clone());
+        let mut before = "";
+        for chip in &self.chips {
+            name = match chip {
+                SequenceChip::Name(text) => name.text(before).host(text),
+                SequenceChip::Words(words) => name.text(before).text(words.clone()),
+            };
+            before = ", ";
+        }
+        if let Some(word) = &self.word {
+            name = name.text(before).host(word);
+            before = ", ";
+        }
+        for (index, candidate) in self.candidates.iter().enumerate() {
+            before = if index == 0 { ". Matches: " } else { ", " };
+            name = name.text(before).host(candidate);
+        }
+        // Nothing queued or typed yet: the hint follows the label, which already ends in a colon.
+        let before = if before.is_empty() { "" } else { ". " };
+        name.text(before).text(self.hint.clone()).accessible_name()
+    }
 }
 
 impl RenderOnce for SequencePill {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let palette = theme::palette(cx);
+        let spoken = self.spoken();
         let warn = theme::color(palette.warn);
         let fill = theme::color(palette.warn_bg);
         let mut halo = vec![BoxShadow {
@@ -236,6 +267,7 @@ impl RenderOnce for SequencePill {
             .id("sequence-pill")
             .debug_selector(|| "sequence-pill".into())
             .role(Role::Status)
+            .aria_label(spoken)
             .px(px(SIDE_CLEARANCE))
             .pt(self.lowered * 2.)
             .when_some(self.at_bottom, |frame, reserved| {
