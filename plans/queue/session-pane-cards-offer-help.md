@@ -596,51 +596,223 @@ R-CCZG5.
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-25 (claim 250e81).
+### 2026-12-25: answer to a blocked question
 
-### What is done
+The question, as the executor put it:
 
-This plan fixes eleven review findings about the texts, cards and questions around a session, and about a few presses
-and keys in the sidebar. Everything is built, tested and reviewed, in six draft pull requests,
-[#6600](https://github.com/scode/farhelm/pull/6600/changes) to
-[#6605](https://github.com/scode/farhelm/pull/6605/changes). A finished draft of the delivery report is in the notes of
-the plan's record (`plan/session-pane-cards-offer-help`).
+> Blocked on 2026-12-25 (claim 250e81).
+>
+> ### What is done
+>
+> This plan fixes eleven review findings about the texts, cards and questions around a session, and about a few presses
+> and keys in the sidebar. Everything is built, tested and reviewed, in six draft pull requests,
+> [#6600](https://github.com/scode/farhelm/pull/6600/changes) to
+> [#6605](https://github.com/scode/farhelm/pull/6605/changes). A finished draft of the delivery report is in the notes
+> of the plan's record (`plan/session-pane-cards-offer-help`).
+>
+> One step is left that this run can't do itself: the review of the wording.
+>
+> ### Question: how should the wording review be settled?
+>
+> Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
+> reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed
+> out on the machine this plan ran on, and signing in needs your account.
+>
+> These are the texts that change. On 2026-12-24 you decided that every message that says something untrue, or gives
+> advice that can't work, gets the smallest correction that makes it true.
+>
+> - **The hint about conversation tracking**, before: "Farhelm couldn't track this session's conversation
+>   automatically." Now: "Conversation tracking isn't turned on for this session." Its second sentence stays.
+> - **The hover help of that hint's "Don't show again"**, before: "Don't show this reminder again for this agent". Now:
+>   "Don't show this hint, or the setup offer when launching this agent, again".
+> - **The card over a session whose sandbox or container could not be deleted** named a Retry button that isn't on it.
+>   Now: "Deleting this session's sandbox failed, so its actions are unavailable. Open Hosts to retry deleting it." The
+>   app already uses this sentence as the reason on the session's unavailable buttons. For a container it says
+>   "container".
+> - **The hover help of a host on the host rail** while it waits for a sign-in, before: "Waiting for sign-in". Now the
+>   connection state stands in front of it, for example "Connected; waiting for sign-in".
+> - **The Stop question in the middle of the window** now stays open when the Stop can't be sent, and shows the reason.
+>   The reasons reuse words the app already has, for example "Not started: another operation was in progress. Try
+>   again." One is new and should almost never show: "Farhelm couldn't send the Stop."
+> - **For screen readers only**: in the Rename and New group dialogs, the text that can appear below the name field,
+>   such as the reason a rename was refused, can now be reached with Tab. It is announced as "Rename details" or "New
+>   group details". It had no name before.
+>
+> 1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer** (recommended).
+>    The range is `888a4013343d4aadd6892b1a234889ef4f04387d..af0346ee7ec236407f99e27747b04a3e284b90ce`. Earlier plans
+>    that stopped for this reason were settled this way, on the machine of the agent that lands the plans. It needs
+>    nothing from you while that machine is signed in, and one sign-in to Antigravity otherwise.
+> 2. **Accept the texts as they are, for this plan only.** The next agent delivers without the review, and the report
+>    says so. The risk is small: the texts are short, and most of them reuse words the app already has.
+>
+> If no machine is signed in and that can't change soon, take the second.
 
-One step is left that this run can't do itself: the review of the wording.
+The maintainer's answer:
 
-### Question: how should the wording review be settled?
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". If the maintainer later decides differently, that is a follow-up, not a reason to stop this plan.
 
-Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
-reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed out
-on the machine this plan ran on, and signing in needs your account.
+**The answer is the first option. The wording review is done, so nobody has to sign in for this plan, and nothing is
+waived.** The landing monitor's machine is signed in to Antigravity. The monitor ran the review there as
+`.agents/user-facing-text-review.md` requires: on `gemini-4-neon` at `high` effort, over the whole stack as pushed
+(`888a401334..af0346ee7e`, #6600 to #6605). Its findings follow in full. The list below says which to take. Keep the
+meaning, and say in the report which ones you took and who ran the review.
 
-These are the texts that change. On 2026-12-24 you decided that every message that says something untrue, or gives
-advice that can't work, gets the smallest correction that makes it true.
+- Don't run the review again, unless you change user-visible wording beyond these findings. If you have to and
+  Antigravity is signed out where you are, block again and name the changed sentences.
+- Take these findings as written: the first (the hover help of "Don't show again"), the third ("Not stopped:" in front
+  of the busy reason) and the eighth (a card about a failed deletion must not have a heading that says the host is being
+  deleted). For the eighth, use the words that Hosts already has for a failed deletion, if it has any, instead of
+  "Delete failed". Change only the card, not the cause shown on the session's row.
+- Don't take the second. The plan settled both sentences of the hint, and they are true: a Restart becomes available as
+  soon as Farhelm learns the conversation, which can still happen.
+- Fourth finding: "Farhelm couldn't send the stop request, so this session wasn't stopped." Leave out the advice to try
+  again, because this message is for cases where trying again doesn't help.
+- Fifth and sixth finding: change only what the question in the middle of the window shows. The note on the session's
+  row and the hover help stay as they are. The two texts are "This session wasn't stopped. Close this dialog and use
+  Stop and suspend instead." and "This session wasn't stopped, because Farhelm can't tell whether it runs in a billed
+  sandbox. Close this dialog and check Hosts."
+- Seventh finding: only add the missing period, in the question only.
+- Correct the changelog drafts that the review lists: "navigation rail" instead of "host rail", "setup prompt" instead
+  of "setup offer", and plain words for the Stop question.
+- These changes come from the review, so they need no second one.
+- Update the tests and reference pictures that repeat the old sentences, and say in the report that the review ran at
+  landing's request and what it changed.
+- Where a rule, a test, a changelog draft or a reference picture quotes a sentence you change, change it too. The rules'
+  meaning stays as it is.
+- Then rerun the tests that quote the messages and deliver.
 
-- **The hint about conversation tracking**, before: "Farhelm couldn't track this session's conversation automatically."
-  Now: "Conversation tracking isn't turned on for this session." Its second sentence stays.
-- **The hover help of that hint's "Don't show again"**, before: "Don't show this reminder again for this agent". Now:
-  "Don't show this hint, or the setup offer when launching this agent, again".
-- **The card over a session whose sandbox or container could not be deleted** named a Retry button that isn't on it.
-  Now: "Deleting this session's sandbox failed, so its actions are unavailable. Open Hosts to retry deleting it." The
-  app already uses this sentence as the reason on the session's unavailable buttons. For a container it says
-  "container".
-- **The hover help of a host on the host rail** while it waits for a sign-in, before: "Waiting for sign-in". Now the
-  connection state stands in front of it, for example "Connected; waiting for sign-in".
-- **The Stop question in the middle of the window** now stays open when the Stop can't be sent, and shows the reason.
-  The reasons reuse words the app already has, for example "Not started: another operation was in progress. Try again."
-  One is new and should almost never show: "Farhelm couldn't send the Stop."
-- **For screen readers only**: in the Rename and New group dialogs, the text that can appear below the name field, such
-  as the reason a rename was refused, can now be reached with Tab. It is announced as "Rename details" or "New group
-  details". It had no name before.
+### Findings
 
-1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer** (recommended).
-   The range is `888a4013343d4aadd6892b1a234889ef4f04387d..af0346ee7ec236407f99e27747b04a3e284b90ce`. Earlier plans that
-   stopped for this reason were settled this way, on the machine of the agent that lands the plans. It needs nothing
-   from you while that machine is signed in, and one sign-in to Antigravity otherwise.
-2. **Accept the texts as they are, for this plan only.** The next agent delivers without the review, and the report says
-   so. The risk is small: the texts are short, and most of them reuse words the app already has.
+1. **Conversation tracking hint — "Don't show again" tooltip**
 
-If no machine is signed in and that can't change soon, take the second.
+- **Location**: `crates/gui/farhelm-gui/src/session_pane/hook_band.rs:167`
+  (`Session pane -> Conversation tracking hint -> Don't show again button tooltip`)
+- **Before**: `"Don't show this hint, or the setup offer when launching this agent, again"`
+- **After**:
+  `"Hide this hint and the session launcher's setup prompt for this agent. You can turn them back on in Settings."`
+- **Why**: Awkward split phrasing with a stranded trailing `, again` separated from `"Don't show"` by a comma-bounded
+  clause; `"setup offer"` is spec wording (`R-XCQ5R`, `R-DWXAQ`) rather than plain user-facing copy, and `"Hide ..."`
+  avoids echoing the `"Don't show again"` button label while using the settled term `session launcher` and matching the
+  launcher's `"Don't ask again"` tooltip (`hook_question.rs:321`) and `trust_band` (`agent_trust.rs:361`)
+  (`spec: R-DWXAQ`).
+
+2. **Conversation tracking hint — banner copy**
+
+- **Location**: `crates/gui/farhelm-gui/src/session_pane/hook_band.rs:211-212`
+  (`Session pane -> Conversation tracking hint`)
+- **Before**:
+  `"Conversation tracking isn't turned on for this session. Restart won't be available until Farhelm knows which conversation to resume."`
+- **After**:
+  `"Conversation tracking wasn't set up for this session. Restart isn't available unless Farhelm knows which conversation to resume. Turning it on in Settings applies to new sessions."`
+- **Why**: Surface accuracy across states: the hint shows whenever `persistent_hook_setup` is `NotRequested` and
+  `restart_offer == NotCaptured` (including after the user flips the switch on in Settings and returns to this session,
+  or when pre-existing hook files remain on disk); `"isn't turned on for this session"` plus `"until"` and a `Settings`
+  button falsely implies that turning the switch on enables Restart for _this_ running session or that Farhelm is merely
+  waiting to learn the conversation (`spec: R-SF10P`, `R-DWXAQ`).
+
+3. **Centered Stop dialog — busy refusal lead-in**
+
+- **Location**: `crates/gui/farhelm-gui/src/session_list/stop.rs:320`
+  (`Session list -> Centered Stop session dialog -> busy error`)
+- **Before**: `"Not started: another operation was in progress. Try again."`
+- **After**: `"Not stopped: another operation was in progress. Try again."`
+- **Why**: Surface accuracy and busy-refusal rule: `"Not started"` on a **Stop session** dialog reads like a failed
+  launch instead of telling the user the session wasn't stopped, violating the rule that the lead-in names what did not
+  happen (`spec: R-NFHE1`, `R-M9ES0`).
+
+4. **Centered Stop dialog — unsendable Stop error**
+
+- **Location**: `crates/gui/farhelm-gui/src/session_list/stop.rs:330`
+  (`Session list -> Centered Stop session dialog -> send failure`)
+- **Before**: `"Farhelm couldn't send the Stop."`
+- **After**:
+  `"Farhelm couldn't send the stop request, so this session wasn't stopped. Close this dialog and try again."`
+- **Why**: Robotic capitalized `"the Stop"`, and omits both that the session wasn't stopped (agent/tabs untouched) and
+  what to do next (`spec: R-M9ES0`).
+
+5. **Centered Stop dialog — host now requires Stop and suspend**
+
+- **Location**: `crates/gui/farhelm-gui/src/session_list/stop.rs:344`
+  (`Session list -> Centered Stop session dialog -> Stop and suspend required`)
+- **Before**: `"Use Stop and suspend for this session."`
+- **After**: `"This session wasn't stopped. Close this dialog and use Stop and suspend instead."` (for the dialog; use
+  `"This session wasn't stopped. Use Stop and suspend instead."` for the row note so the row doesn't mention a dialog)
+- **Why**: After clicking **Confirm stop**, saying only `"Use Stop and suspend for this session."` leaves unclear
+  whether the session is still running and doesn't tell the user to close this plain-Stop dialog (which has no **Stop
+  and suspend** button) before using **Stop and suspend** (`spec: R-M9ES0`).
+
+6. **Centered Stop dialog — unresolved host refusal**
+
+- **Location**: `crates/gui/farhelm-gui/src/session_list/stop.rs:345`
+  (`Session list -> Centered Stop session dialog -> unresolved host error`)
+- **Before**:
+  `"Farhelm can't tell whether this session runs in a billed sandbox. Check Hosts before stopping the session."`
+- **After**:
+  `"This session wasn't stopped — Farhelm can't tell whether it runs in a billed sandbox. Close this dialog and check Hosts before trying again."`
+  (for the dialog only; keep `STOP_UNRESOLVED` unchanged on the disabled button tooltip and row note)
+- **Why**: Surface accuracy in a modal dialog after clicking **Confirm stop**: reusing the disabled-button tooltip
+  verbatim doesn't explicitly state that the session wasn't stopped and doesn't mention closing the modal to open Hosts
+  (`spec: R-M9ES0`).
+
+7. **Centered Stop dialog — environment deleting in progress**
+
+- **Location**: `crates/gui/farhelm-gui/src/session_list/stop.rs:319`
+  (`Session list -> Centered Stop session dialog -> environment deleting error`)
+- **Before**: `"This session's sandbox is being deleted, so its actions are unavailable"` (and `"container"` variant)
+- **After**: `"This session's sandbox is being deleted, so you don't need to stop it. You can close this dialog."` (and
+  `"container"` variant; or at minimum append `"."` as `unavailable.rs:366` does if reusing
+  `session_deleting_help(false)`)
+- **Why**: Composed-string hygiene and clarity: `session_deleting_help(false)` is a period-less hover tooltip (unlike
+  every sibling dialog error), and telling the user they can close the dialog gives a clear next step without falsely
+  claiming the agent still runs (the supervisor is already sealed).
+
+8. **Unavailable session card — failed environment deletion heading mismatch**
+
+- **Location**: `crates/gui/farhelm-gui/src/session_pane/unavailable.rs:369-372`
+  (`Session pane -> Unavailable session card -> failed sandbox/container deletion`)
+- **Before**: Heading `"Session unavailable — host being deleted"` above
+  `"Deleting this session's sandbox failed, so its actions are unavailable. Open Hosts to retry deleting it."` (and
+  `"container"` variant)
+- **After**: Set `cause: "Delete failed"` so the heading reads `"Session unavailable — delete failed"` above the
+  existing explanation
+- **Why**: Surface accuracy: `environment_notice` updated the card's explanation for
+  `HostStateView::Deleting { failure: Some(_) }` without overriding `cause` from `status::cause`
+  (`"Host being deleted"`), so the heading contradicts the explanation right below it (`spec: R-08DR0`, `R-4S0RT`).
+
+### Checked and clean
+
+- **Failed-deletion card explanation** (`crates/gui/farhelm-gui/src/environment_ui.rs:1312-1319`, surfaced by
+  `unavailable.rs:370`):
+  `"Deleting this session's sandbox failed, so its actions are unavailable. Open Hosts to retry deleting it."` (and
+  `"container"` variant) — plain, accurate on both providers, and no longer names a missing Retry button.
+- **Navigation rail avatar hover help** (`crates/gui/farhelm-gui/src/session_list/host_rail/status.rs:115-133`):
+  `"Connected; waiting for sign-in"` (and other phases, plus non-duplicated `"Waiting for sign-in"` /
+  `"Sign-in needed"`) — matches the rail's status list format and keeps connection state first.
+- **Newer-host hover help** (`crates/gui/farhelm-gui/src/hosts/identity/phase.rs:210-239`): unchanged copy,
+  bidi-isolated on `HostSentence`.
+- **Screen-reader scroll-stop labels** (`crates/gui/farhelm-gui/src/session_list/rename.rs:573,581,589`):
+  `"Rename details"` and `"New group details"` — accurate for regions that can show an escaped title/name,
+  unavailability, or a refusal.
+- **Recovery Suspend button on interrupted/missing-terminal card** (`crates/gui/farhelm-gui/src/session_pane/card.rs`):
+  reuses `"Suspend"` and `ProviderUi::suspend_help()`, accurate on the card.
+
+### Notes on spec rules and changelog fragments in the range
+
+_(Not in-app text; flagged for lockstep updates and editorial rules.)_
+
+- **Spec rules**: None of the touched rules (`R-CCZG5`, `R-1QBY8`, `R-E517W`, `R-7PYY6`, `R-08DR0`, `R-SA17S`,
+  `R-Q56DY`, `R-M9ES0`, `R-VFSWX`, `R-GR8HA`, `R-WCVME`, `R-XTJN0`) or existing rules (`R-SF10P`, `R-DWXAQ`, `R-4S0RT`,
+  `R-CF9KE`) quote these in-app strings verbatim, so applying Findings 1–8 needs no spec quote updates (Finding 3 brings
+  `stop.rs:320` in line with `R-NFHE1`, and Finding 8 aligns the failed-deletion heading with `R-08DR0` and `R-4S0RT`).
+- `releasing/changelog.d/true-card-words.md`: paraphrases items 1 and 2 (`"tracking isn't turned on for the session"`
+  and `"hides the setup offer when you launch that agent"`). Update in lockstep if Findings 1 and 2 are applied (and
+  replace `"setup offer"` with `"setup prompt"`).
+- `releasing/changelog.d/sidebar-small-fixes.md` (lines 13, 15) and `releasing/changelog.d/too-new-version-isolated.md`
+  (line 6): use `"host rail"`, which `website/EDITORIAL_RULES.md` bans in favor of **`navigation rail`**.
+  (`sidebar-small-fixes.md` line 16's quote `"Connected; waiting for sign-in"` matches the app.)
+- `releasing/changelog.d/confirmed-stop-is-sent.md` (lines 5–6): uses `"send the Stop"` and
+  `"a question in the middle of the window"`; worth tightening to plain user-facing wording (`"stop the session"` /
+  `"Stop confirmation dialog"`) if updated alongside Findings 3–7.
