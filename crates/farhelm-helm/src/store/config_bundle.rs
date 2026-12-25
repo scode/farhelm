@@ -5740,7 +5740,8 @@ mod tests {
     /// deleted without its lock and left running, or torn down twice.
     /// Specifies: an import whose expected set lacks a host added after it was
     /// read, or names a host that is no longer there, is refused as busy with
-    /// the remote-hosts wording and changes nothing.
+    /// the remote-hosts wording and changes nothing. Each case's set is wrong
+    /// in that one way only, so neither can be refused for the other's reason.
     #[farhelm_testtrace::test]
     async fn an_import_refuses_when_the_remote_hosts_changed_since_they_were_locked() {
         let (_source_dir, source) = store().await;
@@ -5762,7 +5763,8 @@ mod tests {
                 uuid::Uuid::new_v4()
             ),
         );
-        let stale = BTreeSet::from([destination.old_ssh, 9999]);
+        let mut stale = ssh_host_ids(store);
+        assert!(stale.insert(9999), "premise: no host has this ID");
         for (case, expected) in [("added", locked), ("removed", stale)] {
             let loaded = load(store, &bundle.bytes).await.expect("load");
             match refusal(
@@ -5781,7 +5783,8 @@ mod tests {
     /// Why: the user confirms one exact file (R-MSEN9); a different file
     /// behind the same name must not be imported on that confirmation.
     /// Specifies: inspection reports the bundle's digest; loading with another
-    /// digest is refused before anything is unpacked, even for a valid bundle.
+    /// digest is refused even for a valid bundle, and before anything is
+    /// unpacked: bytes that cannot be unpacked get the same refusal.
     #[farhelm_testtrace::test]
     async fn an_import_refuses_a_bundle_other_than_the_confirmed_one() {
         let (_dir, store) = store().await;
@@ -5795,15 +5798,27 @@ mod tests {
             .expect("inspection");
         assert_eq!(inspection.bundle_sha256, bundle.sha256);
         assert!(inspection.version_matches());
-        let other = "0".repeat(64);
-        assert!(matches!(
-            refusal(
-                store
-                    .load_config_bundle(bundle.bytes.clone(), Some(other))
-                    .await
+        let garbage = b"not an archive".to_vec();
+        assert!(
+            matches!(
+                refusal(load(&store, &garbage).await),
+                ConfigBundleError::Malformed(_)
             ),
-            ConfigBundleError::DigestMismatch
-        ));
+            "premise: unpacking these bytes fails"
+        );
+        let other = "0".repeat(64);
+        for (file, bytes) in [
+            ("a good bundle", bundle.bytes),
+            ("no archive at all", garbage),
+        ] {
+            assert!(
+                matches!(
+                    refusal(store.load_config_bundle(bytes, Some(other.clone())).await),
+                    ConfigBundleError::DigestMismatch
+                ),
+                "{file}"
+            );
+        }
     }
 
     /// Why: only an import into the exporting version is guaranteed; another

@@ -4807,23 +4807,6 @@
   About 80 lines, tests included.
 - Execution: planned in `plans/queue/tests-helm-store.md`
 
-## import-removed-host-case-masked.md
-
-- Outcome: `fix code`
-- Assessment: Before an import replaces your hosts, Farhelm checks that the list has not changed since you confirmed.
-  The test for a host removed meanwhile also contains an added host, so it would pass even if removals went unnoticed.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  crates/farhelm-helm/src/store/config_bundle.rs, about 5621-5655: the stale list is {old_ssh, 9999} while the rows are
-  {old_ssh, new}, so the two differ in both directions. The production check at about 876 compares for equality and is
-  correct. Bucket: `other`. Other fits.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Use {old_ssh, new, 9999} as the stale list so that only the removal differs. About 4 lines, tests
-  included.
-- Execution: planned in `plans/queue/tests-helm-store.md`
-
 ## podman-claim-images-helpers-untested.md
 
 - Outcome: `fix code`
@@ -4857,23 +4840,6 @@
   `fix code`.
 - Completion criteria: Claim a different account first and expect the start to be refused. About 15 lines, tests
   included.
-- Execution: planned in `plans/queue/tests-helm-store.md`
-
-## import-digest-order-untested.md
-
-- Outcome: `fix code`
-- Assessment: When you confirm a settings file, Farhelm promises to refuse any other file before unpacking it. The tests
-  would still pass if a swapped file were unpacked first and refused afterwards. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. load_config_bundle
-  (crates/farhelm-helm/src/store/config_bundle.rs:753-775) checks the digest first, which is correct. The store test
-  (about 5659-5684) and the route test (config_routes_tests.rs:276-289) use only valid exports, so neither fixes the
-  order. Bucket: `other`. Other fits.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Also load bytes that are not an archive with a wrong digest and expect the mismatch refusal.
-  About 10 lines, tests included.
 - Execution: planned in `plans/queue/tests-helm-store.md`
 
 ## container-second-create-test-cannot-fail.md
