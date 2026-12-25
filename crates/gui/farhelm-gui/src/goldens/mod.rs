@@ -2774,12 +2774,6 @@ static SCENES: &[Scene] = &[
         setup: host_menu_setup,
     },
     Scene {
-        name: "host-menu-waiting-container",
-        size: (640., 418.),
-        draw: host_menu_scene,
-        setup: host_menu_waiting_container_setup,
-    },
-    Scene {
         name: "host-settings-dialog",
         size: (800., 700.),
         draw: empty,

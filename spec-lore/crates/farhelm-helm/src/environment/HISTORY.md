@@ -4,6 +4,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-24 (R-JXX48): a Stopped answer alone now permits the automatic start, and Resume. Until then both also waited
+  until the container host's own Farhelm was connected, although the start never went through it. No reason for that
+  wait was on record. The maintainer's decision is in the root history (R-3B3G0); source: triage outcome
+  `stopped-container-waits-for-host-farhelm.md`.
 - 2026-12-24 (R-Q0BDK): the maintainer decided that a proxy password with a special character is hidden too ("Hide
   everything before the @"). Until then the login was looked for only in the URL's host part, so a password containing
   `/`, `?` or `#` was shown. This adds to the 2026-12-19 confirmation and keeps its accepted gap for transformed

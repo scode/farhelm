@@ -208,7 +208,7 @@ impl SessionAvailability {
             if let Some(deleting) = deleting {
                 deleting.help
             } else if e.stopped() {
-                e.ui.stopped_evidence(e.changing())
+                e.ui.stopped_evidence()
             } else if e.suspended() {
                 e.ui.session_suspended_help()
             } else {

@@ -133,8 +133,8 @@ credentials in the environments-credentials part.
 - R-D683N: Plain Stop ends the selected agent and tabs and leaves the container running; Stop and suspend finishes every
   selected Stop cleanly before pausing the whole container.
 - R-H5CYA: Container Suspend and Resume affect any leftover sessions in the container too.
-- R-3B3G0: When the helm finds a container Stopped while connected to its host (reboot, external stop, OOM kill), it
-  attempts one automatic start.
+- R-3B3G0: When a container host's Podman reports a container Stopped (reboot, external stop, OOM kill), the helm
+  attempts one automatic start, whether or not Farhelm is connected on that host.
 - R-0H0EZ: Stopped is a container state of its own and is never labelled Suspended.
 - R-ESEV3: A launch on a stopped container starts it and says **Starting**; failures speak of starting, never resuming,
   and restore the draft with **Starting the host failed:**.
@@ -625,13 +625,13 @@ enforced_by: review
 
 ### R-3B3G0: One automatic start of a stopped container
 
-A container host reboot stops the container while retaining its files. Whenever the helm finds a container Stopped while
-connected to its container host, it attempts one automatic start. This also covers an external `podman stop` or an
-out-of-memory kill.
+A container host reboot stops the container while retaining its files. When a container host's Podman reports a
+container Stopped, the helm attempts one automatic start, whether or not Farhelm is connected on that host. This also
+covers an external `podman stop` or an out-of-memory kill.
 
 enforced_by:
 test:crates/farhelm-helm/src/manager.rs::stopped_autostart_is_owned_once_and_retains_failure_across_unanswered_reads,
-test:crates/farhelm-helm/src/manager.rs::stopped_container_waits_for_its_place_connection_before_starting
+test:crates/farhelm-helm/src/manager.rs::stopped_container_starts_while_its_place_supervisor_is_disconnected
 
 ### R-0H0EZ: Stopped is not Suspended
 

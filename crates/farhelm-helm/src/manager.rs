@@ -619,12 +619,9 @@ pub enum HostState {
         starting: bool,
     },
     /// The provider reports a stopped resource, distinct from suspended live
-    /// processes. Where provider policy allows one automatic start, it waits
-    /// for its place. Unanswered reads never re-arm a failed attempt.
-    Stopped {
-        start_failed: Option<String>,
-        waiting_for_place: bool,
-    },
+    /// processes. Where provider policy allows one automatic start, it runs
+    /// at once. Unanswered reads never re-arm a failed attempt.
+    Stopped { start_failed: Option<String> },
     /// The provider reports suspended processes or a failed resume. Nothing
     /// is dialed: a paused container blocks exec, and a suspended Tensorlake
     /// sandbox refuses a new gateway channel or hangs an old one.
@@ -5401,43 +5398,28 @@ impl HostActor {
                     if !matches!(self.status.borrow().state, HostState::Stopped { .. }) {
                         self.transport.release_shared_connections(&row).await;
                     }
-                    let binding = row.environment_binding();
-                    let auto_start = binding.as_ref().is_some_and(|binding| {
+                    // The answer came over the route the start will use, so
+                    // nothing else has to be ready first. In particular, the
+                    // place's own supervisor may be down, or belong to another
+                    // helm, while its command route works (R-3B3G0).
+                    let auto_start = row.environment_binding().is_some_and(|binding| {
                         use farhelm_proto::environment::StoppedStartPolicy;
                         match binding.provider().on_stopped() {
                             StoppedStartPolicy::AutoStartOnce => true,
                             StoppedStartPolicy::ManualResume => false,
                         }
                     });
-                    // Only a missing place connection hides Resume. Recheck it
-                    // when the start settles, without keeping the manager alive
-                    // across the idle actor's await.
-                    let place_connected = || {
-                        binding
-                            .as_ref()
-                            .and_then(|binding| binding.handle.place_host())
-                            .is_none_or(|place| {
-                                self.manager.upgrade().is_some_and(|manager| {
-                                    manager
-                                        .status(place)
-                                        .is_some_and(|status| status.state.is_connected())
-                                })
-                            })
-                    };
-                    let connected = place_connected();
                     // Publish first. The owned operation may immediately take
                     // a hold, whose intent must not be overwritten afterwards.
                     self.set_state(
                         HostState::Stopped {
                             start_failed: stopped.failed.clone(),
-                            waiting_for_place: !connected,
                         },
                         incarnation,
                         stopped.diagnostic.clone(),
                     );
                     if !stopped.attempted
                         && auto_start
-                        && connected
                         && let Some(manager) = self.manager.upgrade()
                     {
                         stopped.attempted = true;
@@ -5472,7 +5454,7 @@ impl HostActor {
                                     Err(_) => Some("the attempt did not finish".into()),
                                 };
                                 self.set_state(
-                                    HostState::Stopped { start_failed: stopped.failed.clone(), waiting_for_place: !place_connected() },
+                                    HostState::Stopped { start_failed: stopped.failed.clone() },
                                     incarnation, stopped.diagnostic.clone(),
                                 );
                             }
@@ -17849,11 +17831,11 @@ mod tests {
         );
     }
 
-    /// Even if a sandbox were to report Stopped, the absence of a place host
-    /// must never authorize starting it. A second observation gives a wrongly
+    /// Even if a sandbox were to report Stopped, a status check must never
+    /// start it, since that starts billing. A second observation gives a wrongly
     /// spawned task a chance to run and must still leave manual Resume available.
     #[farhelm_testtrace::test(start_paused = true)]
-    async fn stopped_sandbox_needs_manual_resume_without_waiting_for_a_place() {
+    async fn stopped_sandbox_needs_manual_resume() {
         let source = ScriptedEnvironments::new(Ok(EnvironmentStatus::Stopped));
         let (fixture, host) = sandbox_fixture(source.clone(), Script::default()).await;
         let state = fixture
@@ -17861,26 +17843,18 @@ mod tests {
             .wait_for_state(host, |state| matches!(state, HostState::Stopped { .. }))
             .await
             .unwrap();
-        assert!(matches!(
-            state,
-            HostState::Stopped {
-                waiting_for_place: false,
-                start_failed: None
-            }
-        ));
+        assert!(matches!(state, HostState::Stopped { start_failed: None }));
         source.wait_for_checks(2).await;
         assert_eq!(*source.starts.borrow(), 0);
         assert!(matches!(
             fixture.manager.state(host),
-            Some(HostState::Stopped {
-                waiting_for_place: false,
-                start_failed: None
-            })
+            Some(HostState::Stopped { start_failed: None })
         ));
     }
 
-    /// Start with the place disconnected so the test controls when the first
-    /// automatic start becomes possible. Both actors use real registry rows.
+    /// A container whose place's own supervisor cannot be reached, the state a
+    /// rebooted container host is in until Farhelm runs there again. Both
+    /// actors use real registry rows, and are running when this returns.
     /// `installed` says whether setup recorded where Farhelm is in the
     /// container.
     async fn stopped_container_fixture(
@@ -17960,13 +17934,13 @@ mod tests {
         )
     }
 
-    /// Why: a stopped container is started by itself once its place connects,
-    /// which has to stay limited to containers that were set up. Checking an
-    /// unfinished one, as for a sandbox, would start it at every startup
-    /// although nothing in it can connect (R-S1AE1).
+    /// Why: a stopped container is started by itself as soon as Podman says it
+    /// is stopped, which has to stay limited to containers that were set up.
+    /// Checking an unfinished one, as for a sandbox, would start it at every
+    /// startup although nothing in it can connect (R-S1AE1).
     ///
-    /// Spec: with the place connected, a container without install locations is
-    /// neither checked, started nor dialed, and its host is Unreachable.
+    /// Spec: a container without install locations is neither checked, started
+    /// nor dialed, also with its place connected, and its host is Unreachable.
     #[farhelm_testtrace::test(start_paused = true)]
     async fn an_unfinished_container_is_neither_checked_nor_started() {
         let source = ScriptedEnvironments::new(Ok(EnvironmentStatus::Stopped));
@@ -17988,14 +17962,19 @@ mod tests {
         assert!(fixture.transport.attempts(host).is_empty());
     }
 
-    /// A stopped container cannot start until its ordinary place actor is
-    /// actually connected. Registry presence and repeated provider observations
-    /// cannot stand in for that connection. Once the place connects, the same
-    /// episode may make its first owned attempt and retain its failure.
-    /// The actor must release the manager once the start settles, so an idle
-    /// stopped actor cannot keep the manager and its other actors alive.
+    /// After a container host reboots, its containers are stopped and Farhelm
+    /// may not be running there yet, or at all, while Podman answers over the
+    /// same route that starts a container. Waiting for that Farhelm would leave
+    /// sessions stopped that could be running.
+    ///
+    /// Specified: with the place's supervisor unreachable, a Stopped answer gets
+    /// exactly one automatic start, and further Stopped answers after it failed
+    /// get none. The user's Resume is then tried, still without the place's
+    /// supervisor. The actor must release the manager once the start
+    /// settles, so an idle stopped actor cannot keep the manager and its other
+    /// actors alive.
     #[farhelm_testtrace::test(start_paused = true)]
-    async fn stopped_container_waits_for_its_place_connection_before_starting() {
+    async fn stopped_container_starts_while_its_place_supervisor_is_disconnected() {
         let source = ScriptedEnvironments::new(Ok(EnvironmentStatus::Stopped));
         let (fixture, place, host) = stopped_container_fixture(source.clone(), true).await;
         let manager = fixture.manager;
@@ -18004,51 +17983,13 @@ mod tests {
                 matches!(state, HostState::Unreachable { .. })
             })
             .await
-            .unwrap();
+            .expect("premise: the place's supervisor cannot be reached");
         manager
             .wait_for_state(host, |state| {
                 matches!(
                     state,
                     HostState::Stopped {
-                        waiting_for_place: true,
-                        ..
-                    }
-                )
-            })
-            .await
-            .unwrap();
-        assert_eq!(
-            *source.starts.borrow(),
-            0,
-            "premise: an unavailable place authorizes no start"
-        );
-        let observations = source.checks().len();
-        manager.retry_now(host).await.unwrap();
-        source.wait_for_checks(observations + 1).await;
-        assert_eq!(
-            *source.starts.borrow(),
-            0,
-            "another Stopped observation cannot bypass the place gate"
-        );
-
-        fixture.transport.set_script(place, Script::default());
-        manager.retry_now(place).await.unwrap();
-        manager
-            .wait_for_state(place, HostState::is_connected)
-            .await
-            .unwrap();
-        assert!(
-            manager.status(place).unwrap().client.is_some(),
-            "the place has a real scripted supervisor connection"
-        );
-        manager.retry_now(host).await.unwrap();
-        manager
-            .wait_for_state(host, |state| {
-                matches!(
-                    state,
-                    HostState::Stopped {
-                        start_failed: Some(_),
-                        waiting_for_place: false
+                        start_failed: Some(_)
                     }
                 )
             })
@@ -18057,7 +17998,29 @@ mod tests {
         assert_eq!(
             *source.starts.borrow(),
             1,
-            "the previously gated episode makes exactly its first attempt"
+            "the Stopped answer alone is enough for the automatic start"
+        );
+        // The second check here starts only after everything the first one's
+        // answer led to has run, a wrongly spawned start included.
+        let observations = source.checks().len();
+        source.wait_for_checks(observations + 2).await;
+        assert_eq!(
+            *source.starts.borrow(),
+            1,
+            "another Stopped answer does not repeat a start that failed"
+        );
+
+        crate::environment::lifecycle::change_with_manager(
+            &manager,
+            host,
+            crate::environment::lifecycle::LifecycleOp::Resume,
+        )
+        .await
+        .expect_err("the scripted start always fails");
+        assert_eq!(*source.starts.borrow(), 2, "the user's Resume was tried");
+        assert!(
+            !manager.status(place).unwrap().state.is_connected(),
+            "premise: the place's supervisor is still disconnected"
         );
         let weak = Arc::downgrade(&manager);
         drop(manager);
@@ -18074,15 +18037,7 @@ mod tests {
     #[farhelm_testtrace::test(start_paused = true)]
     async fn stopped_autostart_is_owned_once_and_retains_failure_across_unanswered_reads() {
         let source = ScriptedEnvironments::new(Ok(EnvironmentStatus::Stopped));
-        let (fixture, place, host) = stopped_container_fixture(source.clone(), true).await;
-        fixture.transport.set_script(place, Script::default());
-        fixture.manager.retry_now(place).await.unwrap();
-        fixture
-            .manager
-            .wait_for_state(place, HostState::is_connected)
-            .await
-            .unwrap();
-        fixture.manager.retry_now(host).await.unwrap();
+        let (fixture, _place, host) = stopped_container_fixture(source.clone(), true).await;
         fixture
             .manager
             .wait_for_state(host, |state| {

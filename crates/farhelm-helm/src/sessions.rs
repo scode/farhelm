@@ -925,14 +925,9 @@ fn refusal_text(
             "this entry reaches the machine host {twin} already holds, so nothing is connected; \
              remove that entry or change this one's destination, then press Retry"
         ),
-        manager::HostState::Stopped {
-            start_failed,
-            waiting_for_place,
-        } => crate::environment::stopped_refusal(
-            provider,
-            start_failed.as_deref(),
-            *waiting_for_place,
-        ),
+        manager::HostState::Stopped { start_failed } => {
+            crate::environment::stopped_refusal(provider, start_failed.as_deref())
+        }
         manager::HostState::EnvironmentChanging { .. } => "the host's environment is \
             changing its running state; wait for that operation to finish"
             .to_string(),

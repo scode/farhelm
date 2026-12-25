@@ -884,14 +884,8 @@ fn the_stopped_card_names_the_machine_to_start() {
             "Sandbox is stopped. Resume to start it again.",
         ),
     ] {
-        let host = crate::hosts::tests::host(
-            2,
-            kind,
-            HostStateView::Stopped {
-                waiting_for_place: false,
-                start_failed: None,
-            },
-        );
+        let host =
+            crate::hosts::tests::host(2, kind, HostStateView::Stopped { start_failed: None });
         let card = notice("buildbox", HostLookup::Known(&host), None, |_| None);
         assert_eq!(lines(&card).1, expected);
     }
@@ -1078,10 +1072,7 @@ fn the_cards_words_name_the_cause_the_remedy_and_the_evidence() {
         words_for(suspending).1,
         "buildbox is suspending. This session will continue when the host resumes."
     );
-    let stopped = HostStateView::Stopped {
-        start_failed: None,
-        waiting_for_place: false,
-    };
+    let stopped = HostStateView::Stopped { start_failed: None };
     assert_eq!(
         words_for(stopped),
         (

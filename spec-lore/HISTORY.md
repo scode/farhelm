@@ -716,6 +716,11 @@ retired: R-CVE73
   recipe's base or packages changed since that host's image was built. Stating in the spec that containers give no such
   warning was the alternative not taken. The maintainer approved the wording the same day; source: triage outcome
   `container-recipe-ready-after-edit.md`, "Fix them all".
+- 2026-12-24 (R-3B3G0): the maintainer decided that a stopped container starts by itself, and offers Resume, whenever
+  its container host's Podman answers, also while Farhelm is not connected on that host. Until then both waited for that
+  connection, and no reason for the wait was on record. Keeping the wait and recording a reason was the alternative not
+  taken. The maintainer approved the wording the same day; source: triage outcome
+  `stopped-container-waits-for-host-farhelm.md`, "Fix all, and let a container host's address change".
 
 ## Cleanup on quit
 

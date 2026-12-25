@@ -146,25 +146,13 @@ fn a_resumable_environment_allows_the_press_before_it_can_create() {
                 suspend_cause: farhelm_proto::SuspendCause::User,
                 resume_failed: None,
             },
-            HostStateView::Stopped {
-                start_failed: None,
-                waiting_for_place: false,
-            },
+            HostStateView::Stopped { start_failed: None },
         ] {
             hosts[1].state = state;
             assert_eq!(draft.refusal(target(&hosts, None), None), None, "{kind}");
             assert!(draft.create_body(target(&hosts, None)).is_none());
         }
     }
-    hosts[1].state = HostStateView::Stopped {
-        start_failed: None,
-        waiting_for_place: true,
-    };
-    assert_eq!(
-        draft.refusal(target(&hosts, None), None).as_deref(),
-        Some("Choose a connected host before launching"),
-        "Resume is unavailable while the container host is disconnected"
-    );
 }
 
 /// R-6J06Y: a suspended sandbox whose setup never finished can be resumed in Hosts, but not by a launch. The Resume would

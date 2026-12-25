@@ -68693,3 +68693,32 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   state in the spec that containers give no warning. About 110 lines, tests included. The rule states the behavior.
 - Execution: Fixed as decided. Change `sqvyrpkk`, bookmark `plan/containers-leave-nothing-behind/05-changed-since-built`,
   [#6238](https://github.com/scode/farhelm/pull/6238/changes).
+
+## stopped-container-waits-for-host-farhelm.md
+
+- Outcome: `fix spec+code`
+- Assessment: You have a session in a container on another machine, and that machine reboots or the container stops. If
+  Farhelm on that machine isn't running or connected, the app only says that it is waiting for the container host to
+  reconnect, and offers no Resume. That is so although Farhelm is reaching the machine's container tool at that very
+  moment and could start it. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The Stopped
+  arm requires the container host's state to be Connected before the automatic start and before offering Resume
+  (crates/farhelm-helm/src/manager.rs:5371-5420). A Stopped answer itself comes through the host's Podman route. New
+  containers are refused only for Duplicate, IdentityMismatch and IdentityUnverified
+  (crates/farhelm-helm/src/environment/podman_probe.rs, ordinary_identity_refusal), so such a host accepts new
+  containers. The wait text is in crates/gui/farhelm-gui/src/environment_ui.rs:1482 and environment/mod.rs:454. The gate
+  is deliberate (R-JXX48, R-3B3G0 and the test at manager.rs:17885), but no reason is recorded, and it conflicts with
+  R-CWJ7Q and R-EC0HD ("still allows existing containers to use the place's command route"). Not verified: How a machine
+  without any Farhelm gets into the hosts list. A host running another version, managed by another Farhelm or with its
+  service down is an ordinary way into this state. Bucket: `high`. `other` fits better: files are kept, and updating or
+  reconnecting the host clears it. How common such hosts are is not known.
+- Decision: One question settled 26 findings: "Should adding, updating, removing and resuming a host work from the
+  host's real state, and never leave you stuck?" The maintainer chose "Fix all, and let a container host's address
+  change" on 2026-12-24: Includes a clearly worded “Forget this host” for a machine that is gone, which also drops
+  Farhelm's record of the containers and images there. If the machine only got a new address, you can enter it, and
+  Farhelm accepts it once it has confirmed the same machine and account. Nobody has worked out the size of that last
+  part. For this finding that means `fix spec+code`. Rules to change: R-JXX48, R-3B3G0.
+- Completion criteria: Allow the automatic start and Resume whenever the container host's Podman answered, which the
+  Stopped answer already shows. Align the two rules and the waiting text. Or keep the gate and record why. About 120
+  lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `pwkumpwr`, bookmark `plan/containers-leave-nothing-behind/06-start-when-podman-answers`,
+  [#6239](https://github.com/scode/farhelm/pull/6239/changes).

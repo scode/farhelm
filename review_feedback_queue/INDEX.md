@@ -614,10 +614,6 @@ consequences.
   askpass requests into questions (`ssh_sign_in.rs:794`), so the browser-check link a Tailscale SSH server prints
   appears only in the timeout error, after Farhelm has ended the attempt.
 
-- [`stopped-container-waits-for-host-farhelm.md`](stopped-container-waits-for-host-farhelm.md) — The Stopped arm
-  (`manager.rs:5383`) requires the container host's own Farhelm to be connected, so on a Podman-only, version-skewed or
-  taken-over host a stopped container gets no start and no Resume.
-
 - [`gone-container-host-cannot-be-removed.md`](gone-container-host-cannot-be-removed.md) — A dead or reinstalled
   container host cannot be removed (`store/podman.rs:380`), nor its recipes deleted, since both need cleanup on that
   machine first; configuration import stays blocked too.
@@ -3376,8 +3372,8 @@ consequences.
   container that stops during an update is never started (`R-3B3G0`).
 
 - [`no-further-dial-tests-look-too-early.md`](no-further-dial-tests-look-too-early.md) — Test gap: seven dial-count
-  checks (such as `manager.rs:12441`) and two automatic-start checks yield once after advancing the clock, before a
-  store read on another thread lets a wrong attempt show.
+  checks (such as `manager.rs:12441`) yield once after advancing the clock, and one automatic-start check looks at once,
+  before a store read on another thread lets a wrong attempt show.
 
 - [`stale-sign-in-freeze-repair-untested.md`](stale-sign-in-freeze-repair-untested.md) — Test gap:
   `a_stale_persisted_freeze_is_cleared_on_the_next_pass` (`manager.rs:11889`) uses `retry_now`, which clears the column

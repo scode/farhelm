@@ -6,14 +6,13 @@
 //! `on_lifecycle`, `lifecycle` and `run_lifecycle`, its Suspend question (`answer_suspend`, `cancel_suspend`) and the
 //! row's inline `host-resume` button (`hosts.rs`), at reference commit `24bc0580`. Here's the TLDR of its rules:
 //!
-//! - **Where they show.** A deletion or a stopped container waiting for its container host offers neither action
-//!   ([`super::offers::lifecycle_of`]). Resume shows on a suspended machine, a stopped container with its place
-//!   available, or a machine between states, both inline and in the menu after Retry. The other states offer Suspend
-//!   in the menu, an unreachable machine included. Both are unavailable while the host is busy, and Resume while its
-//!   change runs, as the old button and item were. While a Resume's request is out, and while the change it starts
-//!   runs, the unavailable Resume stays on the name's line and "Resuming…" takes a line of its own under it, as the
-//!   old row's grid laid out `.host-resume` and its lifecycle progress; the press hands focus to the row's menu
-//!   toggle, as the inline Update does, since an unavailable button holds none.
+//! - **Where they show.** A deletion offers neither action ([`super::offers::lifecycle_of`]). Resume shows on a
+//!   suspended machine, a stopped container, or a machine between states, both inline and in the menu after Retry. The
+//!   other states offer Suspend in the menu, an unreachable machine included. Both are unavailable while the host is
+//!   busy, and Resume while its change runs, as the old button and item were. While a Resume's request is out, and
+//!   while the change it starts runs, the unavailable Resume stays on the name's line and "Resuming…" takes a line of
+//!   its own under it, as the old row's grid laid out `.host-resume` and its lifecycle progress; the press hands focus
+//!   to the row's menu toggle, as the inline Update does, since an unavailable button holds none.
 //! - **Resume never asks.** It continues processes the user froze, as the old Resume did.
 //! - **Suspend asks unless the activity is known.** It reads the host's sessions first through the sessions' own
 //!   activity read (`crate::session_list::environment::read_activity`, whose contract this keeps), and goes at once

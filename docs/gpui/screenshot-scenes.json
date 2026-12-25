@@ -3348,11 +3348,6 @@
       "reference": "host-menu"
     },
     {
-      "golden": "host-menu-waiting-container",
-      "title": "The Hosts action menu for a stopped container waiting for its container host",
-      "reference": null
-    },
-    {
       "golden": "host-settings-dialog",
       "title": "The host settings dialog as its menu opens it: the header with the host's mark, name, phase and build, the section sidebar, and the Connection page",
       "reference": "host-settings-dialog"

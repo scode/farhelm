@@ -110,7 +110,7 @@ parts = ["global","hosts-supported-setup","helm-connection","direct-agents"]
 
 [[docs]]
 page = "website/src/content/docs/docs/how-it-works/what-survives-what.md"
-parts = ["global","durability-and-upgrades","host-operation-waits","direct-agents","voice-dictation"]
+parts = ["global","durability-and-upgrades","host-operation-waits","direct-agents","environments-containers","voice-dictation"]
 
 [[docs]]
 page = "website/src/content/docs/docs/index.mdx"

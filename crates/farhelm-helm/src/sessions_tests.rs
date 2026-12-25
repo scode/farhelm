@@ -10847,16 +10847,8 @@ fn a_stopped_hosts_refusal_names_the_machine_remedy_and_start_failure() {
         (Some(ProviderKind::Podman), "container"),
         (None, "environment"),
     ] {
-        let refusal = |start_failed| {
-            super::refusal_text(
-                42,
-                provider,
-                &HostState::Stopped {
-                    start_failed,
-                    waiting_for_place: false,
-                },
-            )
-        };
+        let refusal =
+            |start_failed| super::refusal_text(42, provider, &HostState::Stopped { start_failed });
         let prefix = format!(
             "host 42 is stopped, so this operation is refused and nothing was queued: the host's {machine} is stopped."
         );
@@ -10866,29 +10858,6 @@ fn a_stopped_hosts_refusal_names_the_machine_remedy_and_start_failure() {
             format!("{prefix} Use Resume to try again. Automatic start failed (start refused)")
         );
     }
-}
-
-/// Resume is hidden while the container host is disconnected. Explain the
-/// wait even if the automatic start failed, without losing its diagnostic.
-#[test]
-fn a_stopped_containers_refusal_waits_for_its_host_even_after_a_failed_start() {
-    let refusal = |start_failed| {
-        super::refusal_text(
-            42,
-            Some(farhelm_proto::ProviderKind::Podman),
-            &crate::manager::HostState::Stopped {
-                start_failed,
-                waiting_for_place: true,
-            },
-        )
-    };
-    let waiting = "host 42 is stopped, so this operation is refused and nothing was queued: \
-                   the host's container is stopped. Wait for the container host to reconnect";
-    assert_eq!(refusal(None), waiting);
-    assert_eq!(
-        refusal(Some("start refused".into())),
-        format!("{waiting}. Automatic start failed (start refused)")
-    );
 }
 
 /// The refusal's provider comes from the status the router reads
