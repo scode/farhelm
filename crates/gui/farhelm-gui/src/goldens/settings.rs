@@ -89,6 +89,8 @@ struct SettingsFixture {
     transfer_credentials: bool,
     /// When set, show the import question for a bundle with or without SSH host tunnels.
     import_with_tunnels: Option<bool>,
+    /// Mark Checkouts in the section list as holding a refused save nobody has seen.
+    unseen_refusal: bool,
 }
 
 /// `entries` as a pushed collection's first snapshot, each filed under the key `key` gives it, in their order.
@@ -137,6 +139,7 @@ fn settings_scene_with(
         custom_agent_delete_question,
         transfer_credentials,
         import_with_tunnels,
+        unseen_refusal,
     } = fixture;
     let (mut helm, handle, events) = FakeHelm::new();
     let connection = session::start(handle, events, None, cx);
@@ -210,6 +213,9 @@ fn settings_scene_with(
             }
             if let Some(query) = search {
                 crate::settings::search_for_opened(query, window, cx);
+            }
+            if unseen_refusal {
+                crate::settings::stage_unseen_refusal(cx);
             }
             if transfer_credentials {
                 crate::settings::check_transfer_credentials_for_golden(cx);
@@ -1034,6 +1040,24 @@ pub(super) fn settings_import_clears_tunnels_setup(
         crate::settings::Section::Transfer,
         SettingsFixture {
             import_with_tunnels: Some(false),
+            ..SettingsFixture::default()
+        },
+        window,
+        cx,
+    );
+}
+
+/// The section list while Checkouts holds a refused save nobody has seen: its row carries the red mark.
+pub(super) fn settings_save_failed_unseen_setup(
+    state: &SceneState,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    settings_scene_with(
+        state,
+        crate::settings::Section::Sessions,
+        SettingsFixture {
+            unseen_refusal: true,
             ..SettingsFixture::default()
         },
         window,

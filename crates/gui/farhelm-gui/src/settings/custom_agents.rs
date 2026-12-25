@@ -63,16 +63,25 @@ impl Section {
             .into()
     }
 
+    /// The hover help of the page's row in the section list. With an unseen refused save (`failed`) it explains the
+    /// row's red mark instead of saying what a click does. It names the page, since another page is open beside the
+    /// row and "this page" would read as that one.
+    ///
     /// The registered name stays isolated from the surrounding tooltip words, including after a pushed rename.
-    pub(super) fn nav_help(&self, label: &str, cx: &App) -> HoverHelp {
+    pub(super) fn nav_help(&self, label: &str, failed: bool, cx: &App) -> HoverHelp {
+        let (before, after) = if failed {
+            ("A save on the ", " page failed. Open it to see why.")
+        } else {
+            ("Show ", " settings")
+        };
         match self {
             Self::CustomAgent(id) => HoverHelp::sentence(
                 HostSentence::new(SharedString::from(format!("custom-agent-nav-help-{id}")))
-                    .text("Show ")
+                    .text(before)
                     .host(&registration_name(id, cx))
-                    .text(" settings"),
+                    .text(after),
             ),
-            _ => HoverHelp::tooltip(format!("Show {label} settings")),
+            _ => HoverHelp::tooltip(format!("{before}{label}{after}")),
         }
     }
 }

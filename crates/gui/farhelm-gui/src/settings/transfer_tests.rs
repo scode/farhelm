@@ -27,8 +27,8 @@ use gpui::{
 use super::Section;
 use super::choices::Choice;
 use super::tests::{
-    DIALOG_BODY, click_section, heading, label_of, open_rail_serving, open_settings, reach, sent,
-    shows_whole,
+    CHECKOUTS_FAILED, DIALOG_BODY, Field, checkouts_row, click_section, heading, label_of,
+    open_rail_serving, open_settings, reach, refuse_after, sent, show_checkouts, shows_whole,
 };
 use super::transfer::{CREDENTIALS_ID, EXPORT_ID, IMPORT_ID, OUTCOME_ID, TUNNELS_ID};
 use crate::actions::THIS_PLATFORM;
@@ -1133,10 +1133,10 @@ fn the_notices_about_a_dropped_transfer_are_spoken(cx: &mut TestAppContext) {
 }
 
 /// R-818J3: a save the user pressed while the panel was open can be refused after the import question has opened, and a
-/// refused save shows its own page. The import then empties that page, so the user would be left with a blank page and
-/// no result. Specified: with the panel open, press Save on a Checkouts draft and choose a file before the helm answers
-/// the save; once the question is open the helm refuses the save. Confirming the import ends on Export & import with
-/// its result line on screen.
+/// refused save shows its own page when nothing was pressed since (R-6EQWQ). The import then empties that page, so the
+/// user would be left with a blank page and no result. Specified: with the panel open, press Save on a Checkouts draft
+/// and choose a file before the helm answers the save; once the question is open the helm refuses the save. Confirming
+/// the import ends on Export & import with its result line on screen.
 #[gpui::test]
 fn a_save_refused_under_the_import_question_does_not_hide_the_result(cx: &mut TestAppContext) {
     let (mut fake, served) = FakeTransfers::new();
@@ -1678,6 +1678,31 @@ fn a_successful_import_makes_other_sections_read_again(cx: &mut TestAppContext) 
     click(cx, "settings-footer-close");
     settle(cx);
     assert!(!any_open(cx), "no draft is left to ask about");
+}
+
+/// R-6EQWQ: an import reads Checkouts again, so a mark left by an earlier refused save would lead to a page without any
+/// error, and hold the next close there. Specified: with Checkouts marked for a folder refused after Export & import was
+/// opened, a successful import takes the mark away, and Close closes Settings.
+#[gpui::test]
+fn a_successful_import_takes_an_unseen_refusals_mark_away(cx: &mut TestAppContext) {
+    let (mut fake, served) = FakeTransfers::new();
+    let (mut helm, cx, _gear) =
+        open_rail_serving(cx, &Preferences::default(), Vec::new(), Some(served));
+    let unset = serde_json::Value::Null;
+    show_checkouts(&mut helm, cx, unset.clone(), unset, true);
+    refuse_after(&mut helm, cx, Field::Folder, |cx| {
+        click_section(cx, Section::Transfer);
+    });
+    assert_eq!(checkouts_row(cx).as_deref(), Some(CHECKOUTS_FAILED));
+
+    import_and_inspect(&mut fake, cx, inspection("1.2.3", "1.2.3"));
+    let answer = confirm(&mut fake, cx);
+    answer.answer(Ok(imported()));
+    settle(cx);
+    assert_eq!(checkouts_row(cx).as_deref(), Some("Checkouts"));
+    click(cx, "settings-footer-close");
+    settle(cx);
+    assert!(!any_open(cx), "nothing holds the close");
 }
 
 // ---- Search and the Sessions help ------------------------------------------------------------------------------------

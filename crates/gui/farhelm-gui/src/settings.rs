@@ -86,7 +86,7 @@ pub(crate) use custom_agents::{
 };
 pub(crate) mod editing;
 #[cfg(test)]
-pub(crate) use editing::{stage_ntfy_refusal, stage_settled_key_conflict};
+pub(crate) use editing::{stage_ntfy_refusal, stage_settled_key_conflict, stage_unseen_refusal};
 mod file_types;
 #[cfg(test)]
 mod file_types_tests;
@@ -861,6 +861,10 @@ pub(crate) struct SettingsDialog {
     close_focus: FocusHandle,
     /// The explicit saves still owned by the last footer Save or close Save, sent one at a time.
     save_loop: Option<editing::SaveLoop>,
+    /// A page Save's refusal that nobody has seen: it came after the user moved on, its form kept no unsaved edit, and
+    /// its page has not been drawn since. The page's row in the section list is marked meanwhile, and a close shows the
+    /// page first (R-6EQWQ, [`SettingsDialog::reveal_loop_failure`]).
+    unseen_refusal: Option<editing::CloseRefusal>,
     /// What the page footer's Save and Discard were last drawn offering, with whether the window has shown it, and
     /// whether Discard was drawn and Save busy ([`SettingsDialog::page_answers`]).
     page_frame: crate::prompt::ActionFrame<editing::PageAction, (bool, bool)>,
@@ -1001,6 +1005,7 @@ impl SettingsDialog {
             close_scroll: None,
             close_focus: cx.focus_handle().tab_stop(true),
             save_loop: None,
+            unseen_refusal: None,
             page_frame: crate::prompt::ActionFrame::default(),
             custom_frame: crate::prompt::ActionFrame::default(),
             close_waiting: None,
@@ -2086,6 +2091,7 @@ impl SettingsDialog {
         self.tunnels.failure = None;
         self.refused = Refused::default();
         self.key_conflict = false;
+        self.unseen_refusal = None;
         self.focus_on = None;
         cx.notify();
     }
@@ -2143,6 +2149,7 @@ impl Render for SettingsDialog {
                 .child(self.search.pane(window, cx))
                 .into_any_element()
         } else {
+            self.page_drawn();
             self.page(preferences.as_ref(), window, cx)
         };
         let body = div()

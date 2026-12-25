@@ -2534,6 +2534,12 @@ static SCENES: &[Scene] = &[
         setup: settings_import_clears_tunnels_setup,
     },
     Scene {
+        name: "settings-save-failed-unseen",
+        size: (800., 830.),
+        draw: empty,
+        setup: settings_save_failed_unseen_setup,
+    },
+    Scene {
         name: "settings-credentials-key-conflict",
         size: (800., 830.),
         draw: settings_edited,

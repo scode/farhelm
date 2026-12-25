@@ -33,3 +33,8 @@ retired: R-EDHH3
   some of what is recorded asks first. That question keeps Settings open like a refusal, and both key forms share
   whether a check or its question is open, so that neither changes the key meanwhile. Source: triage outcome
   `replaced-tensorlake-key-forgets-live-sandboxes.md`, plan `replaced-key-keeps-sandboxes`.
+- 2026-12-24 (R-6EQWQ): the maintainer decided that a refused page Save does not change the page once the user has done
+  something else, that its error stays on its own page, and that marking the page in the list is optional. The plan made
+  the mark and the stopped close part of the rule for a form that keeps no draft, since nothing else would show the
+  failure there. Source: triage outcome `refused-page-save-steals-page-and-focus.md`, plan
+  `settings-pages-keep-edits`.

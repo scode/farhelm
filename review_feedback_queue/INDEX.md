@@ -1924,10 +1924,6 @@ consequences.
   (`settings/INTERNALS.md:60`) says closing waits for every editor Delete, while `R-NR1D5` and the code exempt a
   recipe's; neither says what happens to its unsaved edits.
 
-- [`refused-page-save-steals-page-and-focus.md`](refused-page-save-steals-page-and-focus.md) — `edit_finished`
-  (`settings/editing.rs:932`) shows the failed page after a refused footer Save even when the user has moved to another
-  page and is typing, moving focus and clearing search (`R-V4P1S`).
-
 - [`undelivered-credential-wording-drift.md`](undelivered-credential-wording-drift.md) — Spec text: `R-GS2BM` quotes
   "Saved; not delivered to \<host>: \<reason>", but Settings (`settings/credentials.rs:658`) shows "Saved, but couldn't
   deliver to \<host>: \<reason>" since #5669.

@@ -3916,6 +3916,11 @@
       "reference": null
     },
     {
+      "golden": "settings-save-failed-unseen",
+      "title": "The Checkouts row marked for a refused save nobody has seen, with another page open",
+      "reference": null
+    },
+    {
       "golden": "settings-credentials-key-conflict",
       "title": "Credentials after Save and Close refused two different Tensorlake keys",
       "reference": null
