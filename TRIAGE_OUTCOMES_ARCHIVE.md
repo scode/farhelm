@@ -72832,3 +72832,31 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   execution blocks and brings the item back to the maintainer.
 - Execution: Fixed as decided. Change `txoxxkol`, bookmark `plan/app-updates-keep-choices/03-setting-stops-download`,
   [#6399](https://github.com/scode/farhelm/pull/6399/changes).
+
+## update-results-not-announced.md
+
+- Outcome: `fix code`
+- Assessment: You use a screen reader in the Mac app and choose to check for updates. Nothing is spoken: not that it is
+  checking or installing, not that you are up to date, not that the check failed or that an update is ready. You have to
+  go back to the version number to find out. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. update_readout/view.rs `status` returns nothing while idle, so no region stays mounted, and its element is
+  a StatusMark that sets only a role and a label (components/status_mark.rs:105-126), no live priority. The
+  accessibility libraries announce only nodes with live set (accesskit_consumer 0.38.0 node.rs:889-893, accesskit_macos
+  0.26.3 event.rs:236 and 299). In the app only trust_band.rs:447 and launcher/view/checkout.rs:1037 set it.
+  announce_update_ready (update_readout.rs:169) has no caller outside tests, and a comment at update_readout.rs:105
+  wrongly says the words are announced. Not verified: The silence was not observed with VoiceOver. Bucket: `other`.
+  other is right: the result stays readable on the control. The size is near the 100-line gate. What settles it: R-CN3TN
+  (CONTRACT/app-updates.md): "Inline update progress and outcomes are announced to screen readers". R-2F4JF: "The inline
+  status is a persistently mounted polite live region beside either version rendering". R-6JCBQ: "Successful readiness
+  has hidden \"Update ready\" words in the live region". view.rs:27-29 and
+  docs/gpui/parity/desktop-integration-and-linux-packaging.md call it "a known gap", that is not yet built, not a
+  decision against it, and no rule states the gap.
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Keep a polite live label mounted beside the version, holding the status words or the hidden
+  "Update ready" words as its value, renewed per request. Test the live property and correct the two comments and the
+  parity note. About 95 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs,
+  not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item
+  back to the maintainer.
+- Execution: Fixed as decided. Change `yukvxwrn`, bookmark `plan/app-updates-keep-choices/04-announce-status`,
+  [#6400](https://github.com/scode/farhelm/pull/6400/changes).

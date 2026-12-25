@@ -43,9 +43,10 @@ desktop-chrome-and-ui and feedback-announcements-help parts.
   reinstall-warning changes never stretch the timer or revive hidden text, and an earlier request's callback is
   rejected.
 - R-6JCBQ: Successful readiness has hidden "Update ready" words in the live region while the red toggle owns the visible
-  outcome; the live-region child is keyed by request.
-- R-2F4JF: The inline status is a persistently mounted polite live region beside either version rendering, with bounded
-  ellipsized text, the reduced-motion-aware spinner and a keyboard-accessible dismiss button for failures.
+  outcome; the live region is keyed by request.
+- R-2F4JF: The inline status has a persistently mounted polite live region beside either version rendering; what it
+  shows is bounded ellipsized text, the reduced-motion-aware spinner and a keyboard-accessible dismiss button for
+  failures.
 - R-NC66B: Hover words and version marks do not depend on the inline status's visibility.
 - R-YCZ4C: The version's hover help comes from pure functions of the window's build and the updater's state:
   `version_help` without an updater, the updater's `readout` (through `idle_tooltip` when idle) with one, and
@@ -211,19 +212,22 @@ test:crates/gui/farhelm-gui/src/update_readout.rs::coalesced_identical_results_b
 
 ### R-6JCBQ: Hidden "Update ready" words
 
-Keying the child by request makes an identical later phrase still replace its text-bearing node.
+Keying the region by request makes an identical later phrase a new node, which is announced again.
 
-enforced_by: review
+enforced_by: test:crates/gui/farhelm-gui/src/update_readout/view/tests.rs::update_answers_are_announced_per_request,
+review
 
 ### R-2F4JF: The inline status region
 
 Beyond R-CN3TN (inline progress and outcomes are announced; spinners stop under reduced motion), the region is mounted
-beside either version rendering, persistently. It exists only in the desktop app, where an updater runs.
+beside either version rendering, persistently. It repeats the words that show, holds R-6JCBQ's hidden words when those
+apply, and is otherwise there but empty. It takes no room itself. It exists only in the desktop app, where an updater
+runs.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/update_readout/view/tests.rs::check_failed_stays_until_dismissed_or_the_next_check,
 test:crates/gui/farhelm-gui/src/update_readout/view/tests.rs::the_spinner_runs_only_while_something_spins_and_stands_still_under_reduced_motion,
-review
+test:crates/gui/farhelm-gui/src/update_readout/view/tests.rs::update_answers_are_announced_per_request, review
 
 ### R-NC66B: Hover and marks ignore inline visibility
 

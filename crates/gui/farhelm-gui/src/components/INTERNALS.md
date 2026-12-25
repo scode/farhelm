@@ -11,7 +11,8 @@ layer absorbs so feature code never meets them.
   R-07RYQ's emoji exception; the terminal-link disclosure uses it too. Checks that refuse a value use the narrower
   per-character test.
 - R-F2Q8S: GPUI Kit is not forked to satisfy a lint.
-- R-SEXFD: Nothing mechanical confines the rest of GPUI Kit to the component layer inside the app crate; review does.
+- R-SEXFD: Nothing mechanical confines the rest of GPUI Kit to the component layer inside the app crate; review does
+  (the uses allowed outside it are in detail).
 - R-0VW7F: A parent's `on_mouse_down` checks `default_prevented`, since it also sees child Kit button presses.
 - R-F0DP6: Ancestors of a Kit single-line Input that need Up and Down use `capture_action`.
 - R-ZABJ5: A disabled Kit Button still prevents default on press.
@@ -57,8 +58,11 @@ enforced_by: review
 ### R-SEXFD: Kit confinement inside the app crate is by review
 
 Known gap: inside the app crate, clippy paths cannot confine the rest of Kit (beyond the banned overlays, R-BB5SS) to
-the component layer's module, so that confinement is checked by review. Outside the app crate the layering script
-refuses Kit.
+the component layer (`crates/gui/farhelm-gui/src/components/` and `crates/gui/farhelm-gui/src/theme.rs`), so that
+confinement is checked by review. Allowed outside it are `Root` and Kit's start-up, the main window's refresh of Kit's
+motion setting (R-S1C4C), the text input's action types where a view handles them itself, and `LiveRegion`, which is no
+control and takes no focus, in the version readout. Tests may also read Kit's state. Under `crates/gui/` the layering
+script refuses Kit to every crate but the app and the lint demo; for crates elsewhere, R-BN6N3 is held by review.
 
 enforced_by: review
 

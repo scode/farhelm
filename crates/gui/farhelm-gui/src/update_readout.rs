@@ -102,7 +102,7 @@ pub enum InlineStatus {
 }
 
 impl InlineStatus {
-    /// The same words are visible and announced by the mounted live region.
+    /// The words shown beside the version. The view's live region repeats them for screen readers.
     pub fn text(self) -> &'static str {
         match self {
             Self::Checking => "Checking…",

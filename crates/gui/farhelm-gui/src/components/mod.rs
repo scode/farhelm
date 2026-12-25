@@ -10,9 +10,8 @@
 //! field that must keep pasted line breaks, both with the right-click menu turned off as in the old app's release
 //! builds). Buttons, the select and the dialog frame are plain GPUI, which matches the old stylesheet's
 //! control tiers exactly and keeps Kit's own focus and overlay machinery out of them (Kit's `Select` draws its own
-//! dropdown, which only the layer manager may). Outside this module Kit appears
-//! only where R-BN6N3 allows it: its `Root` around the window (the bootstrap and the screenshot goldens) and the
-//! projection of Farhelm's tokens onto Kit's theme (the theme module), which Kit's input reads.
+//! dropdown, which only the layer manager may). Outside the component layer Kit appears only where R-SEXFD allows it.
+//! The theme module, which belongs to the layer, projects Farhelm's tokens onto Kit's theme, which Kit's input reads.
 //!
 //! Some modules here draw no control. `spelling` only turns text into what an editable field shows for its hidden
 //! characters and back, for the two editors whose fields do that. Drawing-only pieces such as `pulse`,
