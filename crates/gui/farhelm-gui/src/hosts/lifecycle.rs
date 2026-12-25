@@ -24,8 +24,8 @@
 //! - **The question follows its host.** It closes when the registry drops the host, as the other host questions do,
 //!   and neither opens nor sends once the host no longer offers Suspend (another viewer suspended it, its change runs,
 //!   or its deletion started while the read or the question was out): the row shows the new phase. A read that answers
-//!   after the user moved on opens nothing over what they turned to, and the row says so ([`MOVED_ON`]), as
-//!   Uninstall's late plan does.
+//!   after the user moved on opens nothing over what they turned to, and the row says so ([`environment::moved_on`]),
+//!   as Uninstall's late plan does.
 //! - **One request, on the host's key.** `POST /api/hosts/{id}/suspend` or `/resume`
 //!   (`crate::session_list::environment::suspend_command` and `resume_command`, the commands a session's Suspend and
 //!   Resume send) as the operation store's `Work::Suspend` or `Work::Resume` on the host's key, as the old panel held
@@ -64,11 +64,6 @@ use crate::session_list::environment::{self, CARRIES_ON};
 /// Suspend checks the host's activity, including shell sessions, and preserves its processes for Resume.
 const SUSPEND_ASKS: &str = " is still active, or Farhelm couldn't check its status. Suspending freezes running \
                             processes so they pick up where they left off when you resume.";
-
-/// What a host's row says when its Suspend's activity read answered after the user moved on, so no question opened
-/// (the module docs), in the words of Uninstall's late plan (`super::uninstall::MOVED_ON`).
-pub(super) const MOVED_ON: &str =
-    "Session check finished in the background. Choose Suspend again to confirm.";
 
 /// The refusal dialog's action for `verb`, the old app's.
 fn action(verb: Lifecycle) -> &'static str {
@@ -235,8 +230,8 @@ pub(crate) fn show_suspend_question_for_golden(host: i64, window: &mut Window, c
     assert_eq!(ask(host, &Mark::take(cx), window, cx), Asked::Open);
 }
 
-/// Say under `host`'s row that its Suspend's read answered after the user moved on ([`MOVED_ON`]), unless other work
-/// holds the host's key now, which a note would outlive (`crate::operations::Operations::note`).
+/// Say under `host`'s row that its Suspend's read answered after the user moved on, in the words a session's row uses,
+/// unless other work holds the host's key now, which a note would outlive (`crate::operations::Operations::note`).
 fn moved_on(host: i64, cx: &mut App) {
     let Some(operations) = session::current_operations(cx) else {
         return;
@@ -245,8 +240,9 @@ fn moved_on(host: i64, cx: &mut App) {
     if operations.read(cx).in_flight(&key).is_some() {
         return;
     }
+    let words = HostText::from_host(environment::moved_on("Suspend"));
     operations.update(cx, |operations, cx| {
-        operations.note(&key, Work::Suspend, HostText::from_host(MOVED_ON), cx)
+        operations.note(&key, Work::Suspend, words, cx)
     });
 }
 

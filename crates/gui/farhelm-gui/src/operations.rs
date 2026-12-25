@@ -954,8 +954,9 @@ pub struct Failure {
     /// notice (or provider error) separate so the view can isolate its text from the explanation.
     pub(crate) detail: Option<HostText>,
     pub tone: Tone,
-    /// Bulk actions can skip a session while its Stop and suspend outcome still matters. This explanation
-    /// belongs to that line and goes away with it, including when the host suspends or starts deleting.
+    /// A bulk action can skip a session, or the session's own Suspend can send nothing, while its Stop and suspend
+    /// outcome still matters. This explanation belongs to that line and goes away with it, including when the host
+    /// suspends or starts deleting.
     pub(crate) bulk_skip: Option<String>,
     /// The hosts a refused recipe Delete listed, when no editor was left to list them. They stay a list, not words in
     /// [`Failure::message`], so the view can isolate each name and use the one Hosts shows. Empty for all other work.

@@ -208,14 +208,15 @@ pub(crate) fn recovery(
                 window.window_handle(),
                 cx,
                 move |asked, ui, window, cx| {
-                    let _ = crate::prompt::ask(
+                    crate::prompt::ask(
                         environment::question(&asked, ui),
                         crate::layers::Subject::session(&asked.key, cx),
                         &mark,
                         environment::confirm,
                         window,
                         cx,
-                    );
+                    )
+                    .is_some()
                 },
             );
         }),

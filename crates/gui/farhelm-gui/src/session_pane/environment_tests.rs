@@ -171,7 +171,9 @@ fn the_header_suspends_and_resumes_beside_stop(cx: &mut TestAppContext) {
     assert!(drawn(cx, "prompt"), "Delete asks again");
 }
 
-/// A delayed activity reply must not hang a Suspend confirmation under the next session's Suspend control.
+/// A delayed activity reply must not hang a Suspend confirmation under the next session's Suspend control. The session
+/// it was for says that the check finished, since nothing else would tell the user that their press did nothing
+/// (R-97RYH).
 #[gpui::test]
 fn a_suspend_question_waiting_on_activity_does_not_follow_the_selection(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Container, connected());
@@ -193,6 +195,11 @@ fn a_suspend_question_waiting_on_activity_does_not_follow_the_selection(cx: &mut
     test_support::settle(cx);
     assert!(!any_layer(cx), "the reply belonged to a's header");
     assert!(pending(&mut fake).is_empty(), "the reply sent no Suspend");
+    assert_eq!(
+        label_of(cx, "session-outcome-a").as_deref(),
+        Some("Suspend: Session check finished in the background. Choose Suspend again to confirm.")
+    );
+    assert_eq!(label_of(cx, "session-outcome-b"), None);
 }
 
 /// The header's Suspend is the row menu's: the same activity read and question, here under its own button. Specified:

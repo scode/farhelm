@@ -1563,16 +1563,18 @@ impl RowMenu {
                     cx,
                     move |asked, ui, window, cx| {
                         let row = asked.key.clone();
-                        let _ = asking.update(cx, |list, cx| {
-                            list.ask_about_row(
-                                &row,
-                                || environment::question(&asked, ui),
-                                &mark,
-                                environment::confirm,
-                                window,
-                                cx,
-                            )
-                        });
+                        asking
+                            .update(cx, |list, cx| {
+                                list.ask_about_row(
+                                    &row,
+                                    || environment::question(&asked, ui),
+                                    &mark,
+                                    environment::confirm,
+                                    window,
+                                    cx,
+                                )
+                            })
+                            .unwrap_or(false)
                     },
                 );
             }

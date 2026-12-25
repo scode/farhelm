@@ -1441,6 +1441,150 @@ fn an_answered_stop_and_suspend_that_meets_a_launch_says_why_it_waits(cx: &mut T
     );
 }
 
+/// Why this matters: a question never opens over what the user turned to (R-V4P1S), but dropping the press without a
+/// word left them thinking the sandbox was suspended (R-97RYH).
+///
+/// Specified for Suspend and Stop and suspend from the row's menu, with a key press while the check runs: the answer
+/// opens nothing and sends nothing, and the row asks for the same action again. A rename in flight then doesn't keep
+/// the line away.
+#[gpui::test]
+fn a_menus_suspend_that_could_not_ask_says_so(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Sandbox, connected());
+    let (mut fake, cx) = open(cx, &[(session("a"), 1)], false, &host);
+    pending(&mut fake);
+    for (item, line) in [
+        (
+            "session-menu-suspend",
+            "Suspend: Session check finished in the background. Choose Suspend again to confirm.",
+        ),
+        (
+            "session-menu-stop-and-suspend",
+            "Stop and suspend: Session check finished in the background. Choose Stop and suspend again to confirm.",
+        ),
+    ] {
+        choose(cx, "session-menu-a", item);
+        let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
+        test_support::keys(cx, "shift-tab");
+        cx.update(|_, cx| super::bulk::hold("a", crate::operations::Work::Rename, cx))
+            .expect("the premise: a's key is free during the check");
+        fake.reply(read, 200, Some(listing(&[session("a")], false)));
+        test_support::settle(cx);
+        assert!(!any_layer(cx), "{item}: no question");
+        assert!(pending(&mut fake).is_empty(), "{item}: nothing was sent");
+        assert_eq!(label_of(cx, "session-outcome-a").as_deref(), Some(line));
+        cx.update(|_, cx| super::bulk::release("a", cx));
+        test_support::settle(cx);
+        assert_eq!(label_of(cx, "session-outcome-a").as_deref(), Some(line));
+    }
+}
+
+/// Why this matters: "choose Suspend again" is advice nobody can follow once the container is being deleted, another
+/// window has suspended it, or it has stopped.
+///
+/// Specified, with a key press while the check runs, so that no question can open: if the container started being
+/// deleted meanwhile, the row gives that reason. If it was suspended or stopped meanwhile, the row says nothing.
+#[gpui::test]
+fn a_suspend_that_could_not_ask_gives_no_advice_that_cannot_work(cx: &mut TestAppContext) {
+    let mut host = environment_host(Provider::Container, connected());
+    let (mut fake, cx) = open(cx, &[(session("a"), 0)], false, &host);
+    pending(&mut fake);
+    let stopped = HostStateView::Stopped { start_failed: None };
+    for (state, says_deleting) in [
+        (deleting(None), true),
+        (suspended_at(0), false),
+        (stopped, false),
+    ] {
+        host.state = connected();
+        push_host(&mut fake, &host, cx);
+        choose(cx, "session-menu-a", "session-menu-suspend");
+        let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
+        test_support::keys(cx, "shift-tab");
+        cx.update(|_, cx| {
+            let operations = crate::session::current_operations(cx).unwrap();
+            operations.update(cx, |operations, cx| {
+                operations.forget(&crate::operations::OpKey::session("a"), cx)
+            });
+        });
+        host.state = state;
+        push_host(&mut fake, &host, cx);
+        fake.reply(read, 200, Some(listing(&[session("a")], false)));
+        test_support::settle(cx);
+        assert!(!any_layer(cx), "no question");
+        assert!(pending(&mut fake).is_empty(), "nothing was sent");
+        let reason = cx.update(|_, cx| super::environment::deleting_reason("a", cx));
+        assert_eq!(reason.is_some(), says_deleting, "the premise");
+        assert_eq!(
+            label_of(cx, "session-outcome-a"),
+            reason.map(|reason| format!("Suspend: {reason}"))
+        );
+    }
+}
+
+/// Why this matters: a launch that starts during the check rules the Suspend out (R-ETMN8), and "choose it again" would
+/// be the wrong advice while it runs.
+///
+/// Specified: with a launch to the sandbox started while the check runs, the answer opens nothing and sends no Suspend,
+/// and the row says a session is still starting there.
+#[gpui::test]
+fn a_suspend_whose_check_met_a_launch_says_so(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Sandbox, connected());
+    let (mut fake, cx) = open(cx, &[(session("a"), 0)], false, &host);
+    pending(&mut fake);
+    choose(cx, "session-menu-a", "session-menu-suspend");
+    let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
+    crate::launcher::launch_tests::launch_to(&mut fake, cx, host.id);
+    fake.reply(read, 200, Some(listing(&[session("a")], false)));
+    test_support::settle(cx);
+    assert!(!drawn(cx, "prompt"));
+    assert!(
+        fake.commands()
+            .iter()
+            .all(|command| !is_environment(&command.path))
+    );
+    assert_eq!(
+        label_of(cx, "session-outcome-a").as_deref(),
+        Some("Suspend: A session is still starting on this host. Try again once it finishes.")
+    );
+}
+
+/// Why this matters: the line left after a Stop is the only place that says the sandbox may still bill, and its button
+/// is the way to finish. Saying that the button's question didn't open must not replace either (R-CCZG5).
+///
+/// Specified: moving on while the recovery button's check runs opens nothing and sends nothing. The line keeps the
+/// helm's words, followed by the request to choose Suspend again, and keeps its button.
+#[gpui::test]
+fn a_recovery_suspend_that_could_not_ask_keeps_its_line_and_button(cx: &mut TestAppContext) {
+    let host = environment_host(Provider::Sandbox, connected());
+    let (mut fake, cx) = open(cx, &[(session("a"), 0)], false, &host);
+    pending(&mut fake);
+    let id = send_stop_and_suspend(&mut fake, cx);
+    fake.reply_marked(
+        id,
+        409,
+        vec![HelmMarker::StopAndSuspendCleanupIncomplete],
+        Some(json!("The sandbox may still bill.")),
+    );
+    test_support::settle(cx);
+    test_support::click(cx, "session-recover-suspend-a");
+    let (read, _) = one(&mut fake, Method::Get, "/api/sessions?host=2");
+    test_support::keys(cx, "shift-tab");
+    fake.reply(read, 200, Some(listing(&[session("a")], false)));
+    test_support::settle(cx);
+    assert!(!any_layer(cx), "no question");
+    assert!(pending(&mut fake).is_empty(), "nothing was sent");
+    assert_eq!(
+        label_of(cx, "session-outcome-a").as_deref(),
+        Some(
+            "The sandbox may still bill. · Suspend: Session check finished in the background. Choose Suspend again \
+             to confirm."
+        )
+    );
+    assert_eq!(
+        label_of(cx, "session-recover-suspend-a").as_deref(),
+        Some("Suspend")
+    );
+}
+
 /// Recovery becomes obsolete even if the session is outside the current query. A later Resume
 /// must never revive the failure after the host settled.
 #[gpui::test]

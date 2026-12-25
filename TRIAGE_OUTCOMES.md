@@ -345,30 +345,6 @@
   keeps its own value for when that is off. About 30 lines, tests included.
 - Execution: planned in `plans/queue/host-settings-keep-edits.md`
 
-## trailing-single-stop-suspend-moved-on-silent-drop.md
-
-- Outcome: `fix code`
-- Assessment: You choose Suspend or Stop sandbox on a session and press another key while Farhelm checks what is
-  running. The confirmation never appears and nothing tells you. You may walk away thinking the billed machine was
-  suspended. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  crates/gui/farhelm-gui/src/session_list/environment.rs:468-528 (begin_shown) returns or gives up without a word, and
-  its three callers ignore the result: session_list/menu.rs:~1429-1449, session_pane/header.rs:~816-845,
-  session_list/outcome.rs:~201-217. The same action in Hosts says "Session check finished in the background. Choose
-  Suspend again to confirm." (hosts/lifecycle.rs:69-72, 239-252), and the bulk action explains itself too
-  (bulk_environment.rs:566). The check reads the helm's own cached list (crates/farhelm-helm/src/sessions.rs:725)
-  outside the ordered lane, so the window is normally milliseconds. Not verified: The length of the check was not
-  measured; it could grow when the helm is busy or remote. Bucket: `high`. High is borderline with other: the window is
-  short, but the cost is a billed sandbox left running.
-- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
-  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
-  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
-  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
-  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
-  versus extreme complexity tradeoff."
-- Completion criteria: Show the line Hosts already uses on the session's row when the question cannot open, from all
-  three callers, keeping the existing line shown after a Stop. About 80 lines, tests included.
-- Execution: planned in `plans/queue/bulk-actions-cover-what-you-see.md`
-
 ## trailing-tensorlake-resume-on-suspending-stalls-120s.md
 
 - Outcome: `fix code`
