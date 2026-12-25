@@ -169,6 +169,12 @@ impl HostText {
         self.presentation.as_ref() != &*self.raw
     }
 
+    /// How many characters the value is drawn with, escapes spelled out, for saying how much of it is out of view
+    /// ([`crate::components::more_mark`]).
+    pub(crate) fn drawn_characters(&self) -> usize {
+        self.presentation.chars().count()
+    }
+
     /// The escaped presentation, for this module's elements only.
     fn presentation(&self) -> SharedString {
         self.presentation.clone()

@@ -1125,6 +1125,305 @@ fn a_header_chosen_from_the_keyboard_opens_its_card_and_pauses_the_answers(
     assert_eq!(body, json!({ "answer": "deny" }));
 }
 
+// ---- What is out of view --------------------------------------------------------------------------------------------
+
+/// How tall a box draws one row of its text: 1.6 times the card's 16 pixels, rounded to the test window's half pixels,
+/// as on a Retina display. [`rows_out_of_view`] checks it against the painted text, so it can't share a wrong assumption
+/// with the card.
+const BOX_ROW: Pixels = px(25.5);
+
+/// A create request `id` in `folder` with the first message `prompt`: one sideways value and one box of prose to fill.
+fn create_with_prompt(id: &str, folder: &str, prompt: &str) -> PendingApproval {
+    let mut approval = stop(id, "build-box");
+    approval.action = ApprovalAction::LaunchWithPrompt {
+        verb: LaunchVerb::Create,
+        host_name: "build-box".into(),
+        cwd: folder.into(),
+        repo: None,
+        title: None,
+        launch: SessionLaunch::Command(CommandLaunch {
+            custom_agent: None,
+            command: "run-agent".into(),
+            yolo: false,
+            agent: None,
+            resume: None,
+        }),
+        source: None,
+        prompt: prompt.into(),
+    };
+    approval
+}
+
+/// The words of the mark drawn as `id`, or `None` when it is not drawn. Checks on the way that a screen reader gets
+/// them too, after the name of the text they are about, `of` (R-R6TZG).
+fn more(nodes: &[DriverNode], id: &str, of: &str) -> Option<String> {
+    let mark = nodes
+        .iter()
+        .find(|node| node.element_id.as_deref() == Some(id))?;
+    let words: String = texts_within(nodes, id)
+        .iter()
+        .map(|text| text.text.as_ref())
+        .collect();
+    let name = mark.label.as_deref().expect("the mark is named");
+    assert!(
+        name.strip_prefix(of)
+            .and_then(|rest| rest.strip_prefix(": "))
+            .is_some_and(|rest| rest.starts_with(&words)),
+        "the mark's name {name:?} says what {words:?} is about"
+    );
+    assert_eq!(mark.role, Some(gpui::Role::Label));
+    Some(words)
+}
+
+/// How many rows of the text in the box drawn as `id` end below the box's visible part, counted from the painted lines:
+/// what the box's mark has to say. An empty line paints nothing, so a caller whose text has one hidden adds it.
+fn rows_out_of_view(nodes: &[DriverNode], id: &str) -> usize {
+    let view = drawn_at(nodes, &format!("{id}-scroller")).bottom();
+    texts_within(nodes, id)
+        .iter()
+        .map(|text| {
+            let rows = (text.bounds.size.height / BOX_ROW).round() as usize;
+            assert_eq!(
+                text.bounds.size.height,
+                BOX_ROW * rows as f32,
+                "premise: the box draws rows of this height"
+            );
+            (1..=rows)
+                .filter(|row| text.bounds.top() + BOX_ROW * *row as f32 > view + px(1.))
+                .count()
+        })
+        .sum()
+}
+
+/// R-NXJE0: a box whose text does not fit says beside its label how many more lines there are, before the user touches
+/// it. Both of the box's height limits fall between two lines, so a cut-off command or message looked complete and an
+/// agent could get lines allowed that the user never saw. The words must not move what they are about: a box that gave
+/// up a line to them, or an answer that shifted under the pointer, would be a new way to allow the wrong thing.
+/// Specified: twelve lines of a message say "6 more lines" at rest; wrapped rows count one each; the number falls with
+/// every line scrolled, reads "1 more line" at the last one, and is gone at the end; the box, its text's row and Deny
+/// stay where they were throughout. The number still matches the drawn rows for a paragraph of more than a hundred,
+/// where an error of half a pixel per row adds up to whole lines. Scrolled back up by less than the box's own bottom
+/// padding, there is still no mark. A message of six lines, the most that fit, has none, and neither has a short one.
+#[gpui::test]
+fn a_box_says_how_many_lines_are_out_of_view(cx: &mut TestAppContext) {
+    let lines = |count: usize| -> String {
+        let lines: Vec<String> = (1..=count).map(|line| format!("Line {line}")).collect();
+        lines.join("\n")
+    };
+    let (mut helm, cx, _terminal) = open(cx, &[create_with_prompt("long", "/srv", &lines(12))]);
+    let id = |request: &str| format!("approval-{request}-box-1");
+    let said = |nodes: &[DriverNode], request: &str| {
+        more(nodes, &format!("{}-more", id(request)), "Initial prompt")
+    };
+
+    let start = frame(cx);
+    assert_eq!(
+        rows_out_of_view(&start, &id("long")),
+        6,
+        "premise: six of the twelve lines show"
+    );
+    assert_eq!(said(&start, "long").as_deref(), Some("6 more lines"));
+    assert_eq!(
+        more(&start, "approval-long-box-0-more", "Command"),
+        None,
+        "the one-line command above it fits"
+    );
+
+    let (text_box, deny) = (
+        drawn_at(&start, &id("long")),
+        drawn_at(&start, "approval-long-answer-deny"),
+    );
+    let stays = |nodes: &[DriverNode]| {
+        assert_eq!(drawn_at(nodes, &id("long")), text_box, "the box stays");
+        assert_eq!(
+            drawn_at(nodes, "approval-long-answer-deny"),
+            deny,
+            "Deny stays"
+        );
+    };
+    for left in (1..6).rev() {
+        wheel(cx, text_box, BOX_ROW);
+        let nodes = frame(cx);
+        assert_eq!(
+            rows_out_of_view(&nodes, &id("long")),
+            left,
+            "premise: one line further"
+        );
+        let expected = if left == 1 {
+            "1 more line".to_owned()
+        } else {
+            format!("{left} more lines")
+        };
+        assert_eq!(said(&nodes, "long"), Some(expected));
+        stays(&nodes);
+    }
+    wheel(cx, text_box, px(5000.));
+    let end = frame(cx);
+    assert_eq!(said(&end, "long"), None, "nothing is left below");
+    stays(&end);
+
+    // Back up by less than the box's six pixels of bottom padding: that much is out of view again, and no text is.
+    let text_end = overflow_below(&end, &format!("{}-scroller", id("long")));
+    wheel(cx, text_box, px(-4.));
+    let padding = frame(cx);
+    assert_eq!(
+        overflow_below(&padding, &format!("{}-scroller", id("long"))),
+        text_end + px(4.),
+        "premise: the box scrolled back up"
+    );
+    assert_eq!(rows_out_of_view(&padding, &id("long")), 0);
+    assert_eq!(said(&padding, "long"), None, "padding is not text");
+
+    let wrapped = format!("{}\n{}", "word ".repeat(120), lines(4));
+    push(
+        &mut helm,
+        &[create_with_prompt("wrapped", "/srv", &wrapped)],
+        &["long"],
+    );
+    settle(cx);
+    let nodes = frame(cx);
+    let rows = rows_out_of_view(&nodes, &id("wrapped"));
+    assert!(
+        rows > 5,
+        "premise: more rows than the message has lines: {rows}"
+    );
+    assert_eq!(said(&nodes, "wrapped"), Some(format!("{rows} more lines")));
+
+    push(
+        &mut helm,
+        &[create_with_prompt(
+            "paragraph",
+            "/srv",
+            &"word ".repeat(2_500),
+        )],
+        &["wrapped"],
+    );
+    settle(cx);
+    let nodes = frame(cx);
+    let rows = rows_out_of_view(&nodes, &id("paragraph"));
+    assert!(rows > 100, "premise: a long paragraph: {rows} rows");
+    assert_eq!(
+        said(&nodes, "paragraph"),
+        Some(format!("{rows} more lines"))
+    );
+
+    push(
+        &mut helm,
+        &[create_with_prompt("six", "/srv", &lines(6))],
+        &["paragraph"],
+    );
+    settle(cx);
+    let nodes = frame(cx);
+    assert_eq!(
+        rows_out_of_view(&nodes, &id("six")),
+        0,
+        "premise: all six lines show"
+    );
+    assert_eq!(said(&nodes, "six"), None);
+
+    push(
+        &mut helm,
+        &[create_with_prompt("short", "/srv", "One line")],
+        &["six"],
+    );
+    settle(cx);
+    assert_eq!(said(&frame(cx), "short"), None);
+}
+
+/// R-NXJE0: a path that runs past the end of its line says how many more characters there are, because a path cut at a
+/// plausible folder reads as a whole one. The words take their room from the value, so two things must hold. A path is
+/// too long only when it does not fit the whole line, or the words would cut off a path that fits without them. And the
+/// room stays while the value scrolls, or the value would change width under the user. Specified, with the drawn
+/// characters all equally wide: a path half as long again as its line says how many of its characters are right of what
+/// shows, the number falls as Right scrolls it, and at the end the words are gone while the value keeps its place and
+/// width; a path as long as the line, and so longer than the line less the words' room, shows whole with no words and
+/// no tab stop.
+#[gpui::test]
+fn a_sideways_value_says_how_many_characters_are_out_of_view(cx: &mut TestAppContext) {
+    let (mut helm, cx, _terminal) = open(cx, &[create_with_prompt("probe", "/srv/probe", "Hi")]);
+    let id = |request: &str| format!("approval-{request}-fact-folder");
+    let nodes = frame(cx);
+    let probe = texts_within(&nodes, &id("probe")).remove(0);
+    let character = probe.bounds.size.width / probe.text.chars().count() as f32;
+    let fits = (drawn_at(&nodes, &id("probe")).size.width / character).floor() as usize;
+    let folder = |length: usize| format!("/{}", "f".repeat(length - 1));
+
+    let length = fits * 3 / 2;
+    push(
+        &mut helm,
+        &[create_with_prompt("long", &folder(length), "Hi")],
+        &["probe"],
+    );
+    settle(cx);
+    let said = |nodes: &[DriverNode], request: &str| {
+        more(nodes, &format!("{}-more", id(request)), "Folder")
+    };
+    // The painted value and what must be said of it: the characters that end right of its visible part.
+    let line = |nodes: &[DriverNode]| {
+        let text = texts_within(nodes, &id("long")).remove(0);
+        let after = (text.bounds.right() - text.visible_bounds.right()) / character;
+        (text, (after - 0.01).ceil() as usize)
+    };
+    let start = frame(cx);
+    let (value, after) = line(&start);
+    assert!(
+        after > length / 3,
+        "premise: the path is cut: {after} of {length}"
+    );
+    assert_eq!(said(&start, "long"), Some(format!("{after} more")));
+    assert!(
+        start.iter().any(|node| node.label.as_deref()
+            == Some(format!("Folder: {after} more characters").as_str())),
+        "a screen reader hears what the number counts"
+    );
+
+    for _ in 0..10 {
+        if focused_id(cx).as_deref() == Some(id("long").as_str()) {
+            break;
+        }
+        keys(cx, "tab");
+    }
+    assert_eq!(focused_id(cx), Some(id("long")), "Tab reaches the cut path");
+    keys(cx, "right");
+    let nodes = frame(cx);
+    let (scrolled, fewer) = line(&nodes);
+    assert!(fewer < after, "premise: Right scrolls the path");
+    assert_eq!(said(&nodes, "long"), Some(format!("{fewer} more")));
+    assert_eq!(scrolled.visible_bounds, value.visible_bounds);
+
+    keys(cx, "end");
+    let nodes = frame(cx);
+    let (end, left) = line(&nodes);
+    assert_eq!(left, 0, "premise: End shows the path's last character");
+    assert_eq!(said(&nodes, "long"), None);
+    assert!(
+        (end.visible_bounds.size.width - value.visible_bounds.size.width).abs() <= px(1.),
+        "the value keeps its width when the words go: {:?} from {:?}",
+        end.visible_bounds,
+        value.visible_bounds
+    );
+
+    push(
+        &mut helm,
+        &[create_with_prompt("fits", &folder(fits), "Hi")],
+        &["long"],
+    );
+    settle(cx);
+    let nodes = frame(cx);
+    let text = texts_within(&nodes, &id("fits")).remove(0);
+    assert_eq!(text.visible_bounds, text.bounds, "all of it shows");
+    assert_eq!(said(&nodes, "fits"), None);
+    assert_ne!(
+        nodes
+            .iter()
+            .find(|node| node.element_id.as_deref() == Some(id("fits").as_str()))
+            .expect("the folder's row")
+            .role,
+        Some(gpui::Role::Region),
+        "a value that fits is no tab stop"
+    );
+}
+
 /// R-ZGZWJ: inside the region's cap the card's body gives way first, its boxes shrinking toward two lines and only then
 /// its fact list scrolling, so the header and the answer bar stay. The old app checked it in two steps ("long boxes
 /// shrink to their computed minima before the body scrolls"): a first resize takes away half of what the boxes can give
@@ -1133,7 +1432,8 @@ fn a_header_chosen_from_the_keyboard_opens_its_card_and_pauses_the_answers(
 /// boxes: at 2400 high each box overflows above its minimum and nothing else gives way; at the height whose cap takes
 /// half the boxes' allowance off the card, the boxes shrink by more than a quarter of it, none below its minimum, and
 /// the body does not overflow; at 500 high every box is at its minimum and the body overflows, and the wheel scrolls it
-/// while Deny stays put. The heading, Allow and Deny stay inside the region throughout.
+/// while Deny stays put. The heading, Allow and Deny stay inside the region throughout. A box that gives up height hides
+/// more of its text, so its words beside the label say more lines at each step (R-NXJE0).
 #[gpui::test]
 fn long_boxes_give_way_before_the_body_scrolls_and_then_the_answers_stay(cx: &mut TestAppContext) {
     let wrapper = every_kind()
@@ -1151,6 +1451,38 @@ fn long_boxes_give_way_before_the_body_scrolls_and_then_the_answers_stay(cx: &mu
         boxes
             .iter()
             .fold(px(0.), |sum, text_box| sum + text_box.size.height)
+    };
+    let labels = [
+        "Agent-supplied wrapper",
+        "Command",
+        "Resume command",
+        "Initial prompt",
+    ];
+    // Each box's hidden lines, as its words give them and as its painted rows confirm. The prompt ends with a line
+    // break, so its last line is an empty one: the user scrolls past it like any other, but nothing is painted for it.
+    let hidden = |nodes: &[DriverNode]| -> Vec<usize> {
+        labels
+            .iter()
+            .enumerate()
+            .map(|(index, of)| {
+                let text_box = id(&format!("box-{index}"));
+                let empty = usize::from(*of == "Initial prompt");
+                let rows = rows_out_of_view(nodes, &text_box) + empty;
+                assert_eq!(
+                    more(nodes, &format!("{text_box}-more"), of),
+                    Some(format!("{rows} more lines")),
+                    "{of}: its text ends {:?} below the box's visible part",
+                    overflow_below(nodes, &format!("{text_box}-scroller"))
+                );
+                rows
+            })
+            .collect()
+    };
+    let more_than = |now: &[usize], before: &[usize]| {
+        assert!(
+            now.iter().zip(before).all(|(now, before)| now > before),
+            "each smaller box hides more lines: {now:?} from {before:?}"
+        );
     };
     let fixed_inside_region = |nodes: &[DriverNode], at: &str| {
         let region = drawn_at(nodes, "approval-region");
@@ -1197,6 +1529,7 @@ fn long_boxes_give_way_before_the_body_scrolls_and_then_the_answers_stay(cx: &mu
         "premise: the facts and the capped boxes fit"
     );
     fixed_inside_region(&tall, "the tall window");
+    let hidden_tall = hidden(&tall);
 
     // The first step: the window whose cap takes half the boxes' allowance off the card, found through the placement's
     // own share of the pane, as the old test divided by the measured cap's share.
@@ -1228,6 +1561,8 @@ fn long_boxes_give_way_before_the_body_scrolls_and_then_the_answers_stay(cx: &mu
         "boxes still above their minima keep the fact list from scrolling"
     );
     fixed_inside_region(&middle, "the first step");
+    let hidden_middle = hidden(&middle);
+    more_than(&hidden_middle, &hidden_tall);
 
     cx.simulate_resize(size(px(1280.), px(500.)));
     settle(cx);
@@ -1244,6 +1579,7 @@ fn long_boxes_give_way_before_the_body_scrolls_and_then_the_answers_stay(cx: &mu
         );
     }
     fixed_inside_region(&short, "the second step");
+    more_than(&hidden(&short), &hidden_middle);
     let first = boxes(&short)[0];
     let deny = drawn_at(&short, &id("answer-deny"));
     wheel(cx, drawn_at(&short, &id("body")), px(5000.));

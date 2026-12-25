@@ -95,10 +95,6 @@ consequences.
   on an approval card over a Delete sandbox question can move focus from Cancel to Delete with no ring, so the next
   Enter deletes the machine (`focus.rs:2071`; layout computed, not measured).
 
-- [`approval-text-box-hides-lines-unmarked.md`](approval-text-box-hides-lines-unmarked.md) — An approval card shows at
-  most six lines of an agent's command or prompt, draws nothing to say more are hidden, and allows it anyway
-  (`components/scroll_box.rs:145`, `approvals/card.rs:661`; font metrics estimated).
-
 - [`ctrl-c-interrupts-next-queued-turn.md`](ctrl-c-interrupts-next-queued-turn.md) — `DirectAgentView::interrupt`
   (`direct_agent/view.rs:4084`) cancels whichever turn is live, so Ctrl+C aimed at a turn that just ended stops the
   queued prompt that replaced it (`R-HCKBW` describes this without accepting it).

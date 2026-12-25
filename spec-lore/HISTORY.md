@@ -40,6 +40,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   counts at once. It adds one more exception to the keys R-Y35VV gives a focused terminal, and leaves what the earlier
   decisions say about waiting items and dictation as it was. Source: triage outcome
   `held-enter-on-session-row-types-into-agent.md` ("Ignore stray input everywhere"), plan `held-keys-stay-put`.
+- 2026-12-24 (R-NXJE0): the maintainer decided that an approval card shows everything the user agrees to, or says what
+  it isn't showing: "the whole point of it is to certify that what you're looking at is what you are agreeing with". A
+  command longer than its box had looked complete, because the box ends between two lines and has no scrollbar. Now the
+  card says how much more there is. Source: the triage outcome `approval-text-box-hides-lines-unmarked.md`, and for the
+  marker's place and wording the planning page of the `approvals-show-hidden-text` plan.
 - 2026-12-24 (R-P2FZ3, R-0STE1, R-QHC43, R-X7A0R, R-Q52B9): the maintainer decided that the prompt of a directly
   integrated agent is one compact control: the reported settings on the editor's top edge, a green elbow from them to
   the draft, and the green block of Farhelm's wordmark as its caret. It replaces the rule above the editor, the `›` in

@@ -4,7 +4,8 @@
 //! compact From line with Copy ID, one aligned list of labelled facts (labels stacking above values in a narrow pane),
 //! single-line values that scroll sideways within themselves, URLs and permission flags wrapping in full, commands and
 //! prompts in bounded boxes that keep all their text, the Permissions chips, the notes, and the answer bar with Deny
-//! apart at the right and the buttons wrapping in a narrow pane. Ported from the old app's `ApprovalCard`,
+//! apart at the right and the buttons wrapping in a narrow pane. A box or a sideways value that doesn't fit says how
+//! much more there is (R-NXJE0), which the old card did not. Ported from the old app's `ApprovalCard`,
 //! `Requester`, `CardDetail` and `PermissionChips` and their rules in `app.css` (`.approval-card` and the rules after
 //! it, lines 8835-9147) at the reference commit.
 //!
@@ -32,8 +33,8 @@ use super::model::{
 };
 use crate::assets;
 use crate::components::{
-    Button, HoverHelp, Ring, ScrollBox, StatusMark, Tier, copy_button, scroll_handle,
-    scroll_stop_on_axis,
+    Button, HoverHelp, More, Ring, ScrollBox, StatusMark, Tier, copy_button, more_mark,
+    scroll_handle, scroll_stop_on_axis, units,
 };
 use crate::focus;
 use crate::host_text::{self, HostSentence, HostText};
@@ -106,8 +107,14 @@ const SMALL_LINE: gpui::Pixels = px(15.);
 /// A box's label line: `.approval-card-block-row dt`'s `line-height: 1.4` at [`BODY_TEXT`].
 const BOX_LABEL_LINE: gpui::Pixels = px(22.4);
 
-/// A box's line height: `.approval-card-block`'s `line-height: 1.6` at [`BODY_TEXT`].
+/// A box's line height: `.approval-card-block`'s `line-height: 1.6` at [`BODY_TEXT`]. It is the least height of a line,
+/// so that an empty one is as tall as the others. GPUI rounds it to the screen's pixels just as it rounds the rows it
+/// draws, so all rows are equally tall at every scale and the count of hidden ones holds.
 const BOX_LINE: gpui::Pixels = px(25.6);
+
+/// The room at the right end of a too long one-line value for the words that say how much of it is out of view
+/// ("12345 more" at the mark's text size).
+const MORE_WIDTH: gpui::Pixels = px(72.);
 
 /// The least a long-text box gives way to when the region is short: `.approval-card-block`'s `min-height:
 /// calc(3.2em + 14px)`, two of its lines and its padding, so a squeezed box still shows some of its text. Below that the
@@ -128,7 +135,7 @@ pub fn card(card: &Card, state: &CardState, on_answer: OnAnswer, cx: &App) -> An
         .boxes
         .iter()
         .enumerate()
-        .map(|(index, fact)| long_text(card, index, fact, palette));
+        .filter_map(|(index, fact)| long_text(card, index, fact));
     let lead = card.lead_note.as_ref().map(|note| lead_note(card, note));
     // The old card announced the refusal (`role="alert"`): it arrives after the user pressed, away from the button.
     let refusal = state.refusal.as_ref().map(|reason| {
@@ -483,8 +490,42 @@ fn value(card: &Card, fact: &Fact, palette: &Palette) -> AnyElement {
     }
 }
 
+/// How wide a one-line value and the line it stands on were when last laid out: what decides whether the value is too
+/// long, and how much of it is out of view.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct LineExtent {
+    /// The whole value.
+    text: gpui::Pixels,
+    /// The whole line, [`MORE_WIDTH`] included when it is set aside.
+    line: gpui::Pixels,
+}
+
+impl LineExtent {
+    /// Whether the value is longer than its line. It is judged against the whole line, so that setting
+    /// [`MORE_WIDTH`] aside can never be what makes a value too long. Less than a pixel is layout rounding.
+    fn too_long(self) -> bool {
+        self.text - self.line >= px(1.)
+    }
+
+    /// How many of `count` characters lie right of the visible part with the value scrolled `scrolled` to the left.
+    /// The hidden share of the width is taken for the hidden share of the characters. That is exact while they are all
+    /// equally wide, as the monospace face draws most paths and every ID, and approximate for a value with wider ones
+    /// (CJK, emoji). It is never zero while a pixel or more is hidden.
+    fn characters_after(self, scrolled: gpui::Pixels, count: usize) -> usize {
+        if !self.too_long() || count == 0 {
+            return 0;
+        }
+        let shown = (self.line - MORE_WIDTH).max(px(0.));
+        // Scrolled past the start, the distance is negative until the next layout corrects it.
+        let scrolled = scrolled.max(px(0.));
+        units(self.text - shown - scrolled, self.text / count as f32).min(count)
+    }
+}
+
 /// One-line facts expose their full escaped value to assistive technology. When the value overflows, the
-/// surrounding frame gets a named tab stop and keeps the focus ring outside the moving content.
+/// surrounding frame gets a named tab stop and keeps the focus ring outside the moving content, and the line's right end
+/// says how many characters are still out of view (R-NXJE0). The words stand in a slot that is there while the value is
+/// too long for the line, blank at the end of the scroll, so the value never moves or changes width as it scrolls.
 #[derive(IntoElement)]
 struct FactLine {
     id: SharedString,
@@ -501,15 +542,40 @@ impl RenderOnce for FactLine {
             .text(format!("{label}: "))
             .mono(&value)
             .accessible_name();
+        let count = value.drawn_characters();
         let scroll = scroll_handle(format!("{id}-offset"), window, cx);
-        let clipped = scroll.max_offset().x > px(0.);
+        let extent = window
+            .use_keyed_state(
+                ElementId::Name(format!("{id}-extent").into()),
+                cx,
+                |_, _| Rc::new(Cell::new(LineExtent::default())),
+            )
+            .read(cx)
+            .clone();
+        let too_long = extent.get().too_long();
+        let hidden = extent.get().characters_after(-scroll.offset().x, count);
+        let mark = more_mark(
+            format!("{id}-more"),
+            &label,
+            More::Characters(hidden),
+            theme::palette(cx).fg_0,
+        );
         let measured = scroll.clone();
         let frame = div()
+            .flex()
             .min_w_0()
-            .font_family(assets::TERMINAL_FONT)
             .on_children_prepainted(move |_, window, cx| {
-                // The new extent is known after layout, and adding the stop leaves the layout unchanged.
-                if (measured.max_offset().x > px(0.)) != clipped {
+                // The extent is known only after layout. What is drawn from it leaves the extent as it is, so one more
+                // frame settles it.
+                let shown = measured.bounds().size.width;
+                let new = LineExtent {
+                    text: shown + measured.max_offset().x,
+                    line: if too_long { shown + MORE_WIDTH } else { shown },
+                };
+                extent.set(new);
+                if new.too_long() != too_long
+                    || new.characters_after(-measured.offset().x, count) != hidden
+                {
                     window.defer(cx, |window, _| window.refresh());
                 }
             })
@@ -520,13 +586,26 @@ impl RenderOnce for FactLine {
                     .role(Role::Label)
                     .aria_label(name)
                     .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .font_family(assets::TERMINAL_FONT)
                     .overflow_x_scroll()
                     .whitespace_nowrap()
                     .track_scroll(&scroll)
                     // The full value has to contribute its width to the scroll extent.
                     .child(host_text::element(&value).flex_none()),
-            );
-        frame.when(clipped, |frame| {
+            )
+            .when(too_long, |frame| {
+                frame.child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .justify_end()
+                        .w(MORE_WIDTH)
+                        .children(mark),
+                )
+            });
+        frame.when(too_long, |frame| {
             let handle =
                 focus::control_handle(ElementId::Name(format!("{id}-focus").into()), window, cx);
             scroll_stop_on_axis(
@@ -651,54 +730,107 @@ fn permission(id: SharedString, label: &str, chips: &Chips, palette: &Palette) -
         .into_any_element()
 }
 
+/// A card's `index`th long text, or nothing for a fact that is not one.
+fn long_text(card: &Card, index: usize, fact: &Fact) -> Option<LongText> {
+    let Fact::Box(_, text) = fact else {
+        return None;
+    };
+    Some(LongText {
+        id: format!("approval-{}-box-{index}", card.id).into(),
+        label: fact.label().into(),
+        text: text.clone(),
+        monospace: match fact.shape() {
+            Shape::WrappedMono => true,
+            Shape::OneLine | Shape::Wrapped | Shape::Chip => false,
+        },
+    })
+}
+
 /// A long text under its label, in a bounded box that keeps every line (`.approval-card-command` and
 /// `.approval-card-block`): it shrinks toward two lines before the fact list needs to scroll, and grows to six. The box
 /// is the shared keyboard-scrollable one ([`ScrollBox`]), a tab stop named for its label as the old labelled box was, so
 /// the whole text is reachable without a pointer. Commands, resume commands and wrapper words are in the monospace face
 /// (the old `pre`); a prompt keeps the interface face (`.approval-card-prompt`), being prose.
+///
+/// The label's row also says how many lines are below the visible part (R-NXJE0). Both of the box's height limits fall
+/// between two lines, so without those words a cut-off command looks like a complete one. They stand on the label's row
+/// because it never gives up height, so they come and go without moving anything.
+///
 /// Carriage returns stay visible even before a newline. Bash treats a backslash followed by CRLF differently from a
 /// backslash followed by LF, so dropping the carriage return can make a separate command look like a continuation.
-fn long_text(card: &Card, index: usize, fact: &Fact, palette: &Palette) -> AnyElement {
-    let Fact::Box(_, text) = fact else {
-        return div().into_any_element();
-    };
-    let label = fact.label();
-    // Each line its own host-text element, so a line break the agent wrote stays a line break and every character on
-    // the line is escaped as host text anywhere is.
-    let lines = div().flex().flex_col().children(
-        text.raw()
-            .split('\n')
-            .map(|line| host_text::element(&HostText::from_host(line)).min_h(BOX_LINE)),
-    );
-    let scroll = ScrollBox::new(
-        SharedString::from(format!("approval-{}-box-{index}", card.id)),
-        label.clone(),
-        HoverHelp::tooltip(format!("Full {label} (scroll to read more)")),
-        Role::Region,
-        lines,
-    )
-    .min_height(BOX_MIN_HEIGHT)
-    .max_height(px(9.6 * 16. + 14.));
-    let scroll = match fact.shape() {
-        Shape::WrappedMono => scroll.monospace(),
-        Shape::OneLine | Shape::Wrapped | Shape::Chip => scroll,
-    };
-    div()
-        .flex()
-        .flex_col()
-        .flex_shrink_1()
-        .min_h(px(4.6 * 16. + 18.))
-        .max_h(px(11. * 16. + 18.))
-        .gap(px(4.))
-        .child(
-            div()
-                .flex_none()
-                .line_height(BOX_LABEL_LINE)
-                .text_color(theme::color(palette.fg_dim))
-                .child(label),
+#[derive(IntoElement)]
+struct LongText {
+    id: SharedString,
+    label: SharedString,
+    text: HostText,
+    monospace: bool,
+}
+
+impl RenderOnce for LongText {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self {
+            id,
+            label,
+            text,
+            monospace,
+        } = self;
+        let palette = theme::palette(cx);
+        let scroll = scroll_handle(format!("{id}-offset"), window, cx);
+        let hidden = ScrollBox::rows_below(&scroll, BODY_TEXT, window);
+        let mark = more_mark(
+            format!("{id}-more"),
+            &label,
+            More::Lines(hidden),
+            palette.fg_0,
+        );
+        // Each line its own host-text element, so a line break the agent wrote stays a line break and every character on
+        // the line is escaped as host text anywhere is.
+        let lines = div().flex().flex_col().children(
+            text.raw()
+                .split('\n')
+                .map(|line| host_text::element(&HostText::from_host(line)).min_h(BOX_LINE)),
+        );
+        let text_box = ScrollBox::new(
+            id,
+            label.clone(),
+            HoverHelp::tooltip(format!("Full {label} (scroll to read more)")),
+            Role::Region,
+            lines,
         )
-        .child(scroll)
-        .into_any_element()
+        .scroll(&scroll)
+        .min_height(BOX_MIN_HEIGHT)
+        .max_height(px(9.6 * 16. + 14.));
+        let text_box = if monospace {
+            text_box.monospace()
+        } else {
+            text_box
+        };
+        div()
+            .flex()
+            .flex_col()
+            .flex_shrink_1()
+            .min_h(px(4.6 * 16. + 18.))
+            .max_h(px(11. * 16. + 18.))
+            .gap(px(4.))
+            .on_children_prepainted(move |_, window, cx| {
+                // How much is hidden is known only after layout, which the words above the box don't change.
+                if ScrollBox::rows_below(&scroll, BODY_TEXT, window) != hidden {
+                    window.defer(cx, |window, _| window.refresh());
+                }
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .justify_between()
+                    .gap(px(8.))
+                    .line_height(BOX_LABEL_LINE)
+                    .text_color(theme::color(palette.fg_dim))
+                    .child(label)
+                    .children(mark),
+            )
+            .child(text_box)
+    }
 }
 
 // ---- Notes -----------------------------------------------------------------------------------------------------------

@@ -90,6 +90,34 @@ pub(super) fn unavailable_template_permission(
     approval_scene(approval, 660., cx)
 }
 
+/// A command of nine lines and a folder too long for its row, in a card of middle width: each says how much of it is out
+/// of view, the box beside its label and the folder at its right end (R-NXJE0). The command's last lines are the ones a
+/// user must not miss.
+pub(super) fn approval_hidden_text(_: &SceneState, _: &mut Window, cx: &mut App) -> AnyElement {
+    let mut approval = approval_spawn();
+    let farhelm_proto::approvals::ApprovalAction::Launch { cwd, launch, .. } = &mut approval.action
+    else {
+        unreachable!("the approval scenes start from a launch");
+    };
+    *cwd = "/home/user/projects/data-pipeline/services/ingest/worktrees/nightly-import".to_owned();
+    let farhelm_proto::SessionLaunch::Command(command) = launch else {
+        unreachable!("the approval scenes launch a command");
+    };
+    command.command = [
+        "set -e",
+        "cd services/ingest",
+        "npm ci",
+        "npm run lint",
+        "npm run build",
+        "npm test",
+        "git clean -fdx",
+        "git push --force",
+        "claude {farhelm_args}",
+    ]
+    .join("\n");
+    approval_scene(approval, 520., cx)
+}
+
 /// The same spawn at the old minimum window's card width, from a host with a long name: labels stacked over their
 /// values, the From line wrapping with its ID and Copy ID under the title, and the answer buttons wrapping onto lines of
 /// their own, each "Always allow" button shrinking and wrapping its host name inside the card rather than running past

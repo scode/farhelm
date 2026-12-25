@@ -88,7 +88,8 @@ inside a sandbox or container in agent-cli-environments.
 - R-TV19V: Every card kind uses the same width and top anchor and one aligned list of labelled facts; labels may stack
   above values in a narrow pane.
 - R-NXJE0: On a card, identifiers stay on one line and scroll sideways, URLs and permission flags wrap in full, and long
-  texts get bounded scrollable boxes (list in detail).
+  texts get bounded scrollable boxes (list in detail). A box or a sideways-scrolling fact that doesn't fit says how much
+  more there is.
 - R-J2DEK: The request region takes at most about three quarters of the main pane and the space below its anchor; the
   card's header and answer bar stay visible (short-viewport exception in R-AVDHZ).
 - R-ZGZWJ: Text boxes shrink to about two lines before the fact list scrolls; other requests scroll in their own list of
@@ -470,8 +471,16 @@ Paths, repository names, SSH destinations, session IDs and conversation IDs stay
 their own values. URLs and permission flags wrap in full. Commands, prompts, resume commands and wrapper text each get a
 bounded, keyboard-scrollable box that keeps all of their text.
 
+A box with lines below its visible part says how many ("N more lines", wrapped rows counted), and a fact whose value
+runs past its right edge says how many more characters. The From line isn't a fact and has no marker (R-3PVQA). The
+marker counts down as the user scrolls and is gone at the end. It never moves the card's answers. Why: an approval
+certifies that the user agrees to what they are looking at, so text out of view must not go unsaid.
+
 enforced_by: test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::facts_keep_their_layout_contracts,
-test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::named_launch_cards_show_the_full_conversation_with_prompt_and_wrapper
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::named_launch_cards_show_the_full_conversation_with_prompt_and_wrapper,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_box_says_how_many_lines_are_out_of_view,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_sideways_value_says_how_many_characters_are_out_of_view,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::long_boxes_give_way_before_the_body_scrolls_and_then_the_answers_stay
 
 ### R-J2DEK: The region's size cap
 
