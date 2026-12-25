@@ -41,7 +41,8 @@
 //!   path. The Announcements dialog names the bell, which gets focus back when it closes only if the bell held focus
 //!   before the panel opened (R-DK175).
 //! - **A Delete or Replace that ended after its reply** is reported here (R-BBMQG): its cleanup details, or that it
-//!   failed or could not be confirmed, with the session's title and why.
+//!   failed or could not be confirmed, with the session's title and why. So is a Stop that ended after its reply
+//!   without closing every tab (R-PHXYW), with the session's title and the tabs.
 //!
 //! Host names, session titles, checkout names, repositories and reasons are host text, drawn through the host-text
 //! element.
@@ -667,8 +668,8 @@ impl Actions {
     }
 }
 
-/// A Delete or Replace that ended after its reply: a bold title, the session's title for one that did not succeed, and
-/// the detail below, greyed once resolved.
+/// A Delete, Replace or Stop that ended after its reply: a bold title, the session's title for one that did not do all
+/// that was asked, and the detail below, greyed once resolved.
 fn late_entry(
     notice: &Notice,
     title: HostSentence,
@@ -697,15 +698,22 @@ fn late_entry(
     )
 }
 
-/// How a late Delete or Replace notice's title begins, before its host's name. An unconfirmed outcome is never called a
-/// failure, since the operation may have completed.
+/// How a late Delete, Replace or Stop notice's title begins, before its host's name. An unconfirmed outcome is never
+/// called a failure, since the operation may have completed.
+///
+/// The helm records no late Stop that failed and no partial Delete or Replace today. Their titles are here so that
+/// every pair the type allows reads as a true sentence.
 fn late_title(problem: Option<&LateProblem>) -> &'static str {
     match problem.map(|problem| (problem.action, problem.outcome)) {
-        None => "Session deleted on ",
+        None | Some((LateAction::Delete, LateOutcome::Partial)) => "Session deleted on ",
         Some((LateAction::Delete, LateOutcome::Failed)) => "Delete failed on ",
         Some((LateAction::Delete, LateOutcome::Unconfirmed)) => "Could not confirm Delete on ",
         Some((LateAction::Replace, LateOutcome::Failed)) => "Replace failed on ",
         Some((LateAction::Replace, LateOutcome::Unconfirmed)) => "Could not confirm Replace on ",
+        Some((LateAction::Replace, LateOutcome::Partial)) => "Session replaced on ",
+        Some((LateAction::Stop, LateOutcome::Failed)) => "Stop failed on ",
+        Some((LateAction::Stop, LateOutcome::Unconfirmed)) => "Could not confirm Stop on ",
+        Some((LateAction::Stop, LateOutcome::Partial)) => "Stop could not close every tab on ",
     }
 }
 
@@ -714,7 +722,8 @@ fn late_title(problem: Option<&LateProblem>) -> &'static str {
 /// resolved), when it last failed (to the minute, in the viewer's local time), and for an unresolved notice the promise
 /// of a retry at the host's supervisor restart with Retry now beside Open Trash. Session limits and historical login
 /// PATH notices offer Send feedback. A late Delete carries the host’s cleanup details; one that did not succeed, or
-/// such a Replace, says so in its title and names its session above the reason.
+/// such a Replace, says so in its title and names its session above the reason, and so does a late Stop that could not
+/// close every tab.
 /// A host the registry does not list is named "Unknown host", as the old panel said;
 /// trash reports keep their original host name while the registry load is pending.
 #[allow(

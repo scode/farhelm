@@ -533,7 +533,8 @@ enforced_by: review
 
 Beyond R-PHXYW (a tab that cannot be closed does not stop the others, and the reply names it): Stop includes
 dead-but-unreaped tabs, attempts the other tabs after one tab's close fails, and returns the unresolved cleanup in
-`SessionStopped.notice`. The GUI shows that notice through its ordinary per-session action result.
+`SessionStopped.notice`. The GUI shows that notice through its ordinary per-session action result, or, for a plain Stop
+in the app whose reply had already timed out, in the notices bell (R-PHXYW).
 
 enforced_by:
 test:crates/farhelm/tests/e2e/terminal_tabs.rs::stopping_the_agent_closes_a_host_tab_and_its_daemonized_child, review

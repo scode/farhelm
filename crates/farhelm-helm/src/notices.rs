@@ -10,7 +10,7 @@ use crate::{AppState, http_error, manager};
 use anyhow::Context;
 use axum::extract::State;
 use axum::response::IntoResponse;
-use farhelm_proto::notices::{LateAction, LateProblem};
+use farhelm_proto::notices::{LateAction, LateOutcome, LateProblem};
 use farhelm_proto::{CheckoutTrashListing, LIST_SESSIONS_CAP};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -376,7 +376,7 @@ fn reconcile_condition(
     Ok(true)
 }
 
-/// Bound the text a late Delete or Replace problem saves, which can carry an arbitrarily long message from a
+/// Bound the text that a failed or unconfirmed late operation saves, which can carry an arbitrarily long message from a
 /// supervisor. Both ends survive, because a failed Replace names its two sessions at the start and says what to do about
 /// them at the end.
 fn bounded_late_text(text: &str) -> String {
@@ -622,8 +622,8 @@ impl HelmStore {
             .await
     }
 
-    /// Persist why a Delete or Replace that outlasted its reply deadline failed or could not be confirmed (R-068V0),
-    /// then wake the feed.
+    /// Persist why a Delete or Replace that outlasted its reply deadline failed or could not be confirmed, or which
+    /// tabs a Stop that outlasted it could not close (R-068V0), then wake the feed.
     ///
     /// Each action on a session has one such notice, under a condition key apart from the cleanup notice's
     /// ([`Self::record_late_delete`]), so neither can hide the other. A newer problem replaces the older as a new row:
@@ -636,13 +636,20 @@ impl HelmStore {
         events: Arc<manager::FleetEvents>,
     ) -> anyhow::Result<()> {
         self.conn()
-            .call("late Delete or Replace problem task panicked", move |conn| {
+            .call("late problem notice task panicked", move |conn| {
                 let action = match problem.action {
                     LateAction::Delete => "delete",
                     LateAction::Replace => "replace",
+                    LateAction::Stop => "stop",
+                };
+                // A partial Stop's text is the list of the tabs left open, and the user needs every name in it. It is
+                // saved whole, like the supervisor's cleanup text.
+                let detail = match problem.outcome {
+                    LateOutcome::Partial => detail,
+                    LateOutcome::Failed | LateOutcome::Unconfirmed => bounded_late_text(&detail),
                 };
                 let content = serde_json::to_string(&NoticeContent::LateDelete {
-                    detail: bounded_late_text(&detail),
+                    detail,
                     problem: Some(LateProblem {
                         session_title: bounded_late_text(&problem.session_title),
                         ..problem
@@ -734,7 +741,7 @@ pub(crate) async fn marks(
             let tx = conn.transaction()?;
             let changed = {
                 let sql = match body.action {
-                    // A late Delete or Replace is an event. Once read, it has no
+                    // A late Delete, Replace or Stop is an event. Once read, it has no
                     // active condition to resolve and is available to Clear resolved.
                     MarkAction::Read => {
                         "UPDATE notices SET read = 1,
@@ -772,7 +779,6 @@ pub(crate) mod tests {
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
-    use farhelm_proto::notices::LateOutcome;
     use farhelm_proto::{ArchivedCheckout, CheckoutTrashIssue, CheckoutTrashStuck, ControlMsg};
     use futures_util::FutureExt;
     use tower::ServiceExt;
@@ -1231,43 +1237,53 @@ pub(crate) mod tests {
     }
 
     /// The panel marks what it showed as read when it closes. If a second Delete of the same session failed while the
-    /// panel was open, that mark must not silence the new failure, which nobody has seen (R-068V0, R-T383X).
+    /// panel was open, that mark must not silence the new failure, which nobody has seen (R-068V0, R-T383X). The same
+    /// holds for a second Stop that left tabs open.
     ///
-    /// Specified: a second failure of the same action on the same session replaces the first as an unread notice with a
-    /// new, higher ID, and marking the first ID read afterwards leaves it unread. Marking its own ID read also resolves
-    /// it, so that Clear resolved can remove it.
+    /// Specified: a second problem of the same action on the same session replaces the first as an unread notice with a
+    /// new, higher ID, whether the first was read before it or is marked read afterwards. Marking the second's own ID
+    /// read also resolves it, so that Clear resolved can remove it.
     #[farhelm_testtrace::test]
     async fn a_mark_for_an_older_late_failure_leaves_a_newer_one_unread() {
-        let harness = FleetBuilder::new().await.start().await;
-        let host = rest_harness::local_id(&harness.store).await;
-        let failed = (LateAction::Delete, LateOutcome::Failed);
-        record_problem(&harness, host, "s", failed, "first reason").await;
-        let first = harness.store.notices().await.unwrap().notices.remove(0);
-        record_problem(&harness, host, "s", failed, "second reason").await;
+        for (problem, read_before) in [
+            ((LateAction::Delete, LateOutcome::Failed), false),
+            ((LateAction::Stop, LateOutcome::Partial), true),
+        ] {
+            let harness = FleetBuilder::new().await.start().await;
+            let host = rest_harness::local_id(&harness.store).await;
+            record_problem(&harness, host, "s", problem, "first reason").await;
+            let first = harness.store.notices().await.unwrap().notices.remove(0);
+            if read_before {
+                mark(&harness, "read", &[first.id]).await;
+            }
+            record_problem(&harness, host, "s", problem, "second reason").await;
+            if !read_before {
+                mark(&harness, "read", &[first.id]).await;
+            }
 
-        mark(&harness, "read", &[first.id]).await;
-        let notices = harness.store.notices().await.unwrap().notices;
-        let [second] = notices.as_slice() else {
-            panic!("the newer failure replaces the older: {notices:?}");
-        };
-        assert!(second.id > first.id, "{first:?} then {second:?}");
-        assert!(!second.read && !second.resolved, "{second:?}");
-        assert!(
-            matches!(&second.content, NoticeContent::LateDelete { detail, .. } if detail == "second reason"),
-            "{second:?}"
-        );
+            let notices = harness.store.notices().await.unwrap().notices;
+            let [second] = notices.as_slice() else {
+                panic!("the newer problem replaces the older: {notices:?}");
+            };
+            assert!(second.id > first.id, "{first:?} then {second:?}");
+            assert!(!second.read && !second.resolved, "{second:?}");
+            assert!(
+                matches!(&second.content, NoticeContent::LateDelete { detail, .. } if detail == "second reason"),
+                "{second:?}"
+            );
 
-        mark(&harness, "read", &[second.id]).await;
-        let notices = harness.store.notices().await.unwrap().notices;
-        assert!(notices[0].read && notices[0].resolved, "{notices:?}");
+            mark(&harness, "read", &[second.id]).await;
+            let notices = harness.store.notices().await.unwrap().notices;
+            assert!(notices[0].read && notices[0].resolved, "{notices:?}");
+        }
     }
 
     /// A Delete can fail, be sent again, and then succeed but leave a checkout behind. The notice that says where the
     /// checkout is must reach the user, even though the bell already holds one about the same session (R-068V0).
     ///
-    /// Specified: a cleanup notice, an unsuccessful Delete and an unsuccessful Replace of one session are each kept, in
-    /// whichever order they come, as is an unsuccessful Delete of another session on the same host, and each problem
-    /// names its own session.
+    /// Specified: a cleanup notice, an unsuccessful Delete, an unsuccessful Replace and a Stop that left tabs open, all
+    /// of one session, are each kept, in whichever order they come, as is an unsuccessful Delete of another session on
+    /// the same host, and each problem names its own session.
     #[farhelm_testtrace::test]
     async fn late_problems_and_cleanup_notices_never_hide_each_other() {
         for cleanup_first in [false, true] {
@@ -1286,6 +1302,7 @@ pub(crate) mod tests {
             for (id, action, outcome) in [
                 ("one", LateAction::Delete, LateOutcome::Failed),
                 ("one", LateAction::Replace, LateOutcome::Unconfirmed),
+                ("one", LateAction::Stop, LateOutcome::Partial),
                 ("two", LateAction::Delete, LateOutcome::Failed),
             ] {
                 record_problem(&harness, host, id, (action, outcome), "a reason").await;
@@ -1315,6 +1332,7 @@ pub(crate) mod tests {
                     None,
                     Some("Title of one".to_owned()),
                     Some("Title of one".to_owned()),
+                    Some("Title of one".to_owned()),
                     Some("Title of two".to_owned())
                 ],
                 "cleanup first: {cleanup_first}"
@@ -1324,10 +1342,12 @@ pub(crate) mod tests {
 
     /// A supervisor's message can be of any length, but a failed Replace tells the user which two sessions it left at
     /// the start of its text and what to do about them at the end, with that message between (R-WBB7X). Cutting the text
-    /// at either end would lose what the user needs.
+    /// at either end would lose what the user needs. A Stop's text is a list of tabs instead, and a cut in its middle
+    /// would hide the names of tabs whose programs still run (R-PHXYW).
     ///
     /// Specified: a Replace problem with a 100,000-character supervisor message is saved in a small fraction of that,
-    /// still beginning with both session IDs and ending with the closing instruction. An ordinary one is saved whole.
+    /// still beginning with both session IDs and ending with the closing instruction. An ordinary one is saved whole,
+    /// and so is a long list of the tabs that a Stop left open.
     #[farhelm_testtrace::test]
     async fn a_long_late_failure_keeps_both_ends_of_its_text() {
         let harness = FleetBuilder::new().await.start().await;
@@ -1346,6 +1366,18 @@ pub(crate) mod tests {
             assert!(saved.chars().count() < 3_000, "{}", saved.chars().count());
             assert_eq!(saved == detail, whole);
         }
+
+        let tabs: Vec<_> = (0..200)
+            .map(|tab| format!("terminal tab t{tab}: its saved record could not be read"))
+            .collect();
+        let tabs = tabs.join("; ");
+        let problem = (LateAction::Stop, LateOutcome::Partial);
+        record_problem(&harness, host, "019a-old", problem, &tabs).await;
+        let notice = harness.store.notices().await.unwrap().notices.remove(0);
+        assert!(
+            matches!(&notice.content, NoticeContent::LateDelete { detail, .. } if *detail == tabs),
+            "{notice:?}"
+        );
     }
 
     /// The bell keeps notices across updates, and one row that does not decode empties every client's panel. A late

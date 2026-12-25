@@ -1391,10 +1391,6 @@ consequences.
   Delete closes a session's tunnels (`sessions.rs:4396`), so a lost or late Delete answer, or adopting a new
   installation, leaves the Mac port open with no Close button until quit.
 
-- [`late-stop-drops-unclosed-tab-notice.md`](late-stop-drops-unclosed-tab-notice.md) — `log_late_failure`
-  (`sessions.rs:4089`) returns on success, so a Stop that finishes after 20 seconds loses its notice about tabs it could
-  not close; it is neither shown nor logged (`R-PHXYW`).
-
 - [`global-post-clone-clear-says-this-host.md`](global-post-clone-clear-says-this-host.md) —
   `farhelm helm checkout-config` names its settings differently from the app and does not say that checkouts are refused
   while no folder is set.
