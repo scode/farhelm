@@ -1364,27 +1364,6 @@
   to the maintainer.
 - Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
 
-## unfitting-frame-reopens-maximized.md
-
-- Outcome: `fix spec`
-- Assessment: You close Farhelm maximized on a big external screen and open it later on the laptop alone. The window
-  opens maximized there, although the written rule says it opens at a centered, safe size. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-desktop/src/window_state.rs:340-355 takes the
-  maximized state from the saved record even when restore_frame (about 72-84) fell back to the default frame;
-  crates/gui/farhelm-gui/src/desktop.rs:426-433 then opens maximized. The test's docstring (about 872) says the fallback
-  opens `unmaximized`, but the test saves `false` (about 885), so it cannot show the difference. R-PQG7D: "restores its
-  last ordinary window rectangle and maximized state only when it fits a connected display; otherwise it opens at a safe
-  centered size"; its detail does not mention the maximized state. Not verified: Not observed in a running app. Bucket:
-  `other`. `other` is right: no harm, one click changes it.
-- Decision: One question settled 18 findings: "Is this behavior fine, so that Farhelm's written rules should just say
-  so?" The maintainer chose "Change two in the app, accept the rest" on 2026-12-24: The unread mark survives a restart
-  (about 80 lines), and files saved on a Mac get the normal warning for downloads (about 40 lines). The other 16 are
-  written into the rules, with the reason. For this finding that means `fix spec`. Rules to change: R-PQG7D.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Say in the
-  rule that a maximized window reopens maximized with a safe size behind it, and make the test that covers it match (a
-  test-only change). No code change.
-- Execution: planned in `plans/queue/rules-hosts-and-app.md`
-
 ## slow-microphone-refused-after-five-seconds.md
 
 - Outcome: `fix spec`

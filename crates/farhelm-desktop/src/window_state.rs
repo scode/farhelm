@@ -869,9 +869,10 @@ mod tests {
         );
     }
 
-    /// The next launch opens where the last left off: a saved frame that fits a display comes back with its maximized
-    /// state; one that fits no display, and a record of the old app's physical-pixel version, take the bounded
-    /// fallback (the safe size centered on the primary display) and open unmaximized.
+    /// The next launch opens where the last left off (R-PQG7D): a saved frame that fits a display comes back with its
+    /// maximized state. One that fits no display gives way to the bounded fallback (the safe size centered on the
+    /// primary display) and still opens maximized if the window closed that way. A record of the old app's
+    /// physical-pixel version is not used at all, so it takes the fallback and opens unmaximized.
     #[test]
     fn the_placement_restores_a_fitting_frame_and_falls_back_otherwise() {
         let (_root, path, _) = keeper();
@@ -880,11 +881,12 @@ mod tests {
             FrameKeeper::load(path.clone()).placement(&[PRIMARY], true, (1100, 760)),
             Some((FRAME, true))
         );
-        let fallback = safe_fallback(&[PRIMARY], (1100, 760)).map(|rect| (rect, false));
-        save_window_state(&path, WindowRect { x: -5000, ..FRAME }, false).unwrap();
+        let fallback = safe_fallback(&[PRIMARY], (1100, 760)).expect("a display to fall back to");
+        save_window_state(&path, WindowRect { x: -5000, ..FRAME }, true).unwrap();
         assert_eq!(
             FrameKeeper::load(path.clone()).placement(&[PRIMARY], true, (1100, 760)),
-            fallback
+            Some((fallback, true)),
+            "the maximized state survives a frame that no longer fits"
         );
         let old_app = WindowState {
             version: 2,
@@ -894,7 +896,7 @@ mod tests {
         std::fs::write(&path, serde_json::to_vec(&old_app).unwrap()).unwrap();
         assert_eq!(
             FrameKeeper::load(path.clone()).placement(&[PRIMARY], true, (1100, 760)),
-            fallback,
+            Some((fallback, false)),
             "a version 2 record is in physical pixels and is not trusted"
         );
     }
