@@ -230,13 +230,17 @@ enforced_by: test:crates/farhelm/tests/e2e/change_hints.rs::supervisor_side_chan
 
 ### R-MQYER: When a hint is owed
 
-A hint is owed for a terminal exiting, a status transition, the activity and work-start stamps advancing, a restart
-offer changing, and every lifecycle mutation.
+A hint is owed for a terminal exiting, an unavailable terminal being adopted again (one whose program has already ended
+leaves the hint to that exit) or found ended, a status transition, the activity and work-start stamps advancing, a
+restart offer changing, and every lifecycle mutation.
 
 Why: so hints and the refreshes they cause cannot feed each other.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_shell_job_changes_no_row_and_earns_no_hint,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_readoption_hints_only_when_the_terminal_returns_or_is_gone,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::adopting_an_agent_that_already_ended_leaves_the_hint_to_its_exit,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::readoption_keeps_agent_process_pins_when_its_socket_disappears,
 test:crates/farhelm-supervisor/src/service/capture.rs::an_advance_that_changes_the_restart_offer_hints_at_once,
 test:crates/farhelm-supervisor/src/service/ticker.rs::a_liveness_wake_commits_an_exit_and_hints,
 test:crates/farhelm-supervisor/src/service/ticker.rs::publishing_held_activity_moves_the_stamp_at_once_and_hints, review

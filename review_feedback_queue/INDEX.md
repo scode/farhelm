@@ -3548,10 +3548,6 @@ consequences.
   `github_checkout_dispatch_paths_preserve_authority_and_require_configuration` (`service/handlers.rs:8130`) is refused
   for a stale name, not a missing root, and never asserts that no checkout is left.
 
-- [`readopted-host-sends-no-change-hint.md`](readopted-host-sends-no-change-hint.md) — `install_readopted`
-  (`service/core/host_handover.rs:1674`) never calls `hint_sessions_changed`, so a recovered or vanished agent terminal
-  reaches the app only at the 30-second poll (R-MQYER).
-
 - [`missing-socket-rules-contradict.md`](missing-socket-rules-contradict.md) — Spec text: `R-HR1TV` calls a host absent
   when its socket file is missing, while `R-HQRVS` never judges a socket gone while a live process names it; the code
   (`host_handover.rs:1259`) follows the first.

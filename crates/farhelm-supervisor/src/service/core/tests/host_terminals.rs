@@ -2775,6 +2775,85 @@ async fn a_readoption_that_loses_its_fence_installs_nothing() {
     end_discoverable(test_host);
 }
 
+/// A retry that brings a session's terminal back, or finds it gone, tells
+/// connected helms at once; one that changes nothing tells them nothing.
+///
+/// Why: a host that cannot be read lists the session's status as unknown,
+/// and one found gone lists its terminal as missing. The helm asks again on
+/// its own only every thirty seconds, so without a hint the recovered status,
+/// or the recovery card, comes that much late (R-MQYER, R-9HWHF).
+/// A hint for every failed retry would instead refresh every list for as
+/// long as a host stays away. Spec: with session `s1` holding a
+/// placeholder, installing an outcome that is still unavailable sends no
+/// hint; adopting its live host sends one; and installing "nothing there"
+/// over a placeholder, which leaves the session without a terminal, sends
+/// one.
+#[farhelm_testtrace::test]
+async fn a_readoption_hints_only_when_the_terminal_returns_or_is_gone() {
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .expect("supervisor");
+    let (test_host, name) = discoverable_host(&state, "s1", TestHostSpec::default());
+    let placeholder = placeholder_session(&sup, &test_host, &name).await;
+    // The session's claim keeps the supervisor's own re-adoption task away.
+    let _claim = sup.lifecycle_locks.claim("s1").await;
+    let mut hints = crate::service::hints::test_support::HintProbe::attach(&sup).await;
+    let quiet = farhelm_proto::SESSIONS_CHANGED_MIN_GAP * 3;
+    hints.expect_no_hint(quiet, "premise: nothing owed").await;
+
+    let busy =
+        HostTerminal::unavailable(test_host.socket(), crate::hosts::Unavailability::Busy, None);
+    let failed = RowHost::Unavailable(busy);
+    assert!(sup.install_readopted("s1", 0, &placeholder, failed).await);
+    hints.expect_no_hint(quiet, "a retry that failed").await;
+
+    let held = s1_terminal(&sup).await.expect("a terminal");
+    assert!(held.is_placeholder(), "premise: still unavailable");
+    let outcome = sup.probe_placeholder("s1", 0, &held).await;
+    assert!(matches!(&outcome, RowHost::Adopted(_)), "premise: adopted");
+    assert!(sup.install_readopted("s1", 0, &held, outcome).await);
+    hints.expect_hint("the terminal came back").await;
+    hints.expect_no_hint(quiet, "one hint per change").await;
+
+    sup.sessions.lock().await.insert(
+        "s1".to_string(),
+        Arc::new(entry_with(Some(placeholder.clone()), LastOutcome::Running)),
+    );
+    let gone = RowHost::Absent;
+    assert!(sup.install_readopted("s1", 0, &placeholder, gone).await);
+    assert_eq!(s1_terminal(&sup).await, None, "premise: no terminal left");
+    hints.expect_hint("the terminal was found gone").await;
+    end_discoverable(test_host);
+}
+
+/// Until its exit record is replayed, an adopted host that has reaped its
+/// agent reads as running. A hint then would have every client list an ended
+/// session as live, and the exit sends one anyway (R-MQYER). Spec: adopting
+/// such a host over a placeholder sends no hint.
+#[farhelm_testtrace::test]
+async fn adopting_an_agent_that_already_ended_leaves_the_hint_to_its_exit() {
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .expect("supervisor");
+    let ended = TestHostSpec {
+        exited: Some(3),
+        ..TestHostSpec::default()
+    };
+    let (test_host, name) = discoverable_host(&state, "s1", ended);
+    let placeholder = placeholder_session(&sup, &test_host, &name).await;
+    let _claim = sup.lifecycle_locks.claim("s1").await;
+    let mut hints = crate::service::hints::test_support::HintProbe::attach(&sup).await;
+    let outcome = sup.probe_placeholder("s1", 0, &placeholder).await;
+    assert!(sup.install_readopted("s1", 0, &placeholder, outcome).await);
+    let host = s1_terminal(&sup).await.expect("a terminal");
+    assert_eq!(host.liveness(), Liveness::Running { child: None });
+    let quiet = farhelm_proto::SESSIONS_CHANGED_MIN_GAP * 3;
+    hints.expect_no_hint(quiet, "left to the exit").await;
+    end_discoverable(test_host);
+}
+
 /// Re-adoption backs off: a placeholder is first tried a second after it is
 /// seen, every try schedules the next one later before it is made, and a
 /// try that cannot be made (the session is busy) is not repeated before
@@ -3065,7 +3144,8 @@ impl Drop for KillHostOnDrop {
 
 /// Losing the socket name does not establish that the adopted host or its
 /// pinned child ended. Keep both identities for Delete while Stop still
-/// sees an unreadable terminal.
+/// sees an unreadable terminal, and send no hint: the list shows what it
+/// showed, and the retry comes back for as long as this lasts (R-MQYER).
 #[farhelm_testtrace::test]
 async fn readoption_keeps_agent_process_pins_when_its_socket_disappears() {
     let state = StateDir::new();
@@ -3085,7 +3165,11 @@ async fn readoption_keeps_agent_process_pins_when_its_socket_disappears() {
     let _claim = sup.lifecycle_locks.claim("s1").await;
     let outcome = sup.probe_placeholder("s1", 0, &old).await;
     assert!(matches!(&outcome, RowHost::Absent), "the socket is missing");
+    let mut hints = crate::service::hints::test_support::HintProbe::attach(&sup).await;
+    let quiet = farhelm_proto::SESSIONS_CHANGED_MIN_GAP * 3;
+    hints.expect_no_hint(quiet, "premise: nothing owed").await;
     assert!(sup.install_readopted("s1", 0, &old, outcome).await);
+    hints.expect_no_hint(quiet, "the old handle was kept").await;
     let retained = s1_terminal(&sup).await.expect("retained terminal");
     assert_eq!(retained.adopted_process(), Some(peer));
     assert_eq!(retained.status().pinned_child_root(), Ok(Some(child)));
