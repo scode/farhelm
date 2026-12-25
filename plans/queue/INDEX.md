@@ -25,7 +25,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `tests-direct-agent.md` — Refuse a late permission request whose command Farhelm no longer knows, count cut bytes correctly, and repair six tests. (after `direct-approvals-show-the-action.md`)
 - [in-flight b51e1e] `screen-readers-hear-changes.md` — Announce warnings, failures and progress to screen readers, make questions readable, and say why Sign in has to wait.
 - [complete] `rules-terminal-and-agents.md` — Correct thirty wrong or contradicting rule texts about terminals, uploads, Settings and agents; the app doesn't change.
-- [in-flight 4c3357] `screen-readers-reach-controls.md` — Make long messages, notification lists, menus and unavailable controls work by keyboard and screen reader.
+- [blocked] `screen-readers-reach-controls.md` — Make long messages, notification lists, menus and unavailable controls work by keyboard and screen reader.
 - [complete] `rules-hosts-and-app.md` — Make the rules for hosts, sandboxes, the Mac app and dictation say what Farhelm really does, with no change in the app. (after `hosts-reconnect-with-reasons.md`, `ssh-sign-in-completes.md`)
 - [complete] `rules-sessions-and-launching.md` — Correct the rules for launching, restarting, deleting and listing sessions to match the app, and accept five gaps. (after `folders-stay-with-their-machine.md`)
 - [in-flight a32038] `launcher-finds-agents-and-models.md` — Make launcher search find the agent, model or folder you typed, keep typed model text, and never drop a launch without a word. (after `launch-answers-tell-the-truth.md`)

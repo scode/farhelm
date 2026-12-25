@@ -916,3 +916,65 @@ Path-independent questions:
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-25 (claim 4c3357).
+
+### What is done
+
+This plan settles nine review findings about using the desktop app without a mouse or with a screen reader: texts that
+could not be scrolled from the keyboard, unavailable commands that did not show or say that they are unavailable, and a
+screen reader that could move typing behind an open dialog. In triage you decided to fix six of them. The other three
+were recorded without asking you, because existing rules already required the fix.
+
+All of it is built, in nine draft pull requests: [#6651](https://github.com/scode/farhelm/pull/6651/changes),
+[#6652](https://github.com/scode/farhelm/pull/6652/changes),
+[#6653](https://github.com/scode/farhelm/pull/6653/changes),
+[#6654](https://github.com/scode/farhelm/pull/6654/changes),
+[#6655](https://github.com/scode/farhelm/pull/6655/changes),
+[#6656](https://github.com/scode/farhelm/pull/6656/changes),
+[#6657](https://github.com/scode/farhelm/pull/6657/changes), [#6658](https://github.com/scode/farhelm/pull/6658/changes)
+and [#6659](https://github.com/scode/farhelm/pull/6659/changes). The tests pass, and the code reviews and the
+spec-compliance review are finished. The delivery report is drafted.
+
+### What is missing
+
+Every plan that changes text a user meets gets one last review of that wording. The repository's rules allow only one
+reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed out
+on the machine this plan ran on, and signing in needs your account. So nobody has done that review for these texts.
+Nothing new shows on screen; a screen reader speaks them, all in the desktop app:
+
+- `Launch messages`: the name of the area below the launcher's buttons, where refusals, failures, warnings and the YOLO
+  and hook setup questions appear.
+- `Notification entries`: the name of the list in the sidebar's notifications panel and in a session's notification
+  list.
+- On Linux, unavailable buttons, ordinary menu commands, tabs and list entries end their name with `, unavailable`, for
+  example `Suspend, unavailable`. You approved that word in the name during triage. On a Mac only an option that is both
+  selected and unavailable does. A name that already says it says it twice, for example
+  `Restart unavailable — <reason>, unavailable`.
+- The status shown while you launch templates by keyboard now has a name made of what it shows, the line of keys
+  included, with commas between the parts and `Matches:` before the names that fit what you typed:
+  `Launch sequence: my-codex, web, Type names or number keys · Tab complete · Enter launch · Esc cancel, Matches: web, webbuilder`.
+  With the launcher open it begins `Apply sequence:` and says `Enter apply`.
+- A menu command is described by its visible line and then its hover help, without what only repeats the command's name
+  or that line. For example, for Adopt on an SSH host whose Farhelm ID changed:
+  `Accept identity <id>. Accept this host's new ID. This resets its permissions to ask and clears its saved credentials and configured outbound tunnels.`
+  The texts themselves exist already.
+
+### The question
+
+How should the wording review be settled?
+
+1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer.** The review
+   covers all nine pull requests, commits `7629ce88a..6c26b9678`. Earlier plans that stopped for the same reason were
+   settled this way, on the machine of the agent that lands the plans. The next agent to take this plan applies the
+   findings and delivers. This needs nothing from you as long as that machine is still signed in. Otherwise it costs you
+   one sign-in to Antigravity, on that machine or on the one this plan ran on.
+2. **Accept the wording as it is above, as an exception to that rule for this plan only.** The next agent delivers
+   without the review, and the report says so. The risk is small: these are a few short spoken names, and all of them
+   can be reworded later.
+
+Recommendation: the first. If no machine is signed in and that can't change for a while, the second is reasonable,
+because none of these fixes reaches users while the plan waits. One of them matters for safety: today a screen reader
+can move the keyboard behind an open question, so that the rest of a typed password goes to the terminal.
