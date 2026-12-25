@@ -30,7 +30,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `keyboards-type-their-letters.md` — Make accent keys, Compose, Alt and Ctrl shortcuts, dictation keys and input methods work on every keyboard layout.
 - [in-flight 941acc] `terminal-scrolls-and-draws.md` — Make terminal scrolling, redrawing and deleting correct, and let wrapped Hebrew and Arabic text read from top to bottom.
 - [complete] `tests-real-agents.md` — Make the opt-in checks against real agents report what happened, and stop them typing into vendor questions.
-- [in-flight bc8f80] `tests-installer-and-app.md` — Repair nine tests of app updates, the installer, uninstall and What's new, with no change to the app.
+- [complete] `tests-installer-and-app.md` — Repair nine tests of app updates, the installer, uninstall and What's new, with no change to the app.
 - [in-flight 152888] `tests-host-setup.md` — Recheck a Linux host before a confirmed setup or Update, and repair tests of host setup, Update and Uninstall.
 - [in-flight 66e036] `tests-gui-hosts-and-settings.md` — Close Trash's Delete all question once everything it names is gone, and make ten tests of hosts and settings check what they claim.
 - [in-flight 958f5d] `tests-launcher-and-templates.md` — Keep a quick launch's suggested name selected when the session is renamed, and repair launcher and template tests.
