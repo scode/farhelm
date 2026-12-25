@@ -3286,43 +3286,6 @@
   when the same agent is already chosen and its setup is known to be on. About 60 lines, tests included.
 - Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
 
-## replace-with-checkout-hint-test-cannot-fail.md
-
-- Outcome: `fix code`
-- Assessment: When you replace a session, the launcher may mention that its folder is a checkout Farhelm manages. The
-  test that this never appears for an ordinary folder would pass even if it did, so a false hint could ship unnoticed.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. launcher/replace_with_tests.rs about
-  :221 `replace_with_of_an_unmanaged_source_has_no_checkout_hint` uses folder /home/user/src/a while the fixture's real
-  folder is /home/user/src/widgets (http-contract/session-list.json:8). The hint (launcher/view/checkout.rs about
-  :875-890) needs those to match or the folder check to be answered, and the test does neither, so no hint appears
-  whether or not the source is managed. The file already has `answer_folder_check` (:142) and `source_in_checkout`
-  (:115). Bucket: `other`. `other` is right: the shipped behavior is correct.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Answer the folder check in the test with the existing helper, so that only the missing checkout
-  explains the absent hint. About 15 lines, tests included.
-- Execution: planned in `plans/queue/tests-launcher-and-templates.md`
-
-## neon-search-agent-choice-untested.md
-
-- Outcome: `fix code`
-- Assessment: Typing "neon" in the launcher's search should pick that model together with the right agent. If a change
-  made it pick the wrong agent, no test of the search would notice. Confirmed. Checked on main (`230cbcdb1`) by reading
-  the code, not reproduced. launcher/search_tests.rs has the neon model only at :1536, in a hand-built row that tests
-  its label. search_view_tests.rs:2600 searches `gemini` with the agent already chosen. The Model field's own handling
-  of `neon` is tested (model_tests.rs:266-275, view_tests.rs:3108), but that is a different control. The search picks
-  the agent as the chosen one or else the model's own. R-5N5HH promises the behavior. Bucket: `other`. `other` is right:
-  the shipped behavior is correct.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Add a search test for `neon` with no agent chosen and with each Antigravity agent chosen, using
-  the existing helpers. About 20 lines, tests included.
-- Execution: planned in `plans/queue/tests-launcher-and-templates.md`
-
 ## history-search-says-no-match-while-unread.md
 
 - Outcome: `fix spec+code`

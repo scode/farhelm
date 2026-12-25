@@ -222,6 +222,40 @@ fn exact_family_words_preselect_current_models_without_reordering() {
     assert_eq!(result.rows[result.default], current);
 }
 
+/// R-5N5HH: Antigravity (Farhelm) borrows Antigravity (TUI)'s models, so both agents offer the one Neon model, and the
+/// experimental agent must never be picked for a user who only named the model. Specified: with one Neon model in the
+/// catalog, listed for Antigravity (TUI), searching `neon` preselects it for that agent with no agent chosen and with
+/// that agent chosen, and for Antigravity (Farhelm) only once the user chose Antigravity (Farhelm).
+#[test]
+fn neon_prefers_antigravity_tui_until_its_farhelm_variant_is_chosen() {
+    let mut draft = Draft {
+        catalog: Some(vec![LaunchCatalogModel {
+            id: "gemini-4-neon".into(),
+            family: "neon".into(),
+            latest: true,
+            harness: LaunchHarness::Antigravity,
+            efforts: Vec::new(),
+        }]),
+        ..Draft::agent(None)
+    };
+    for (chosen, expected) in [
+        (None, LaunchHarness::Antigravity),
+        (Some(LaunchHarness::Antigravity), LaunchHarness::Antigravity),
+        (
+            Some(LaunchHarness::AntigravityAcp),
+            LaunchHarness::AntigravityAcp,
+        ),
+    ] {
+        draft.harness = chosen;
+        let result = draft.search("neon");
+        assert_eq!(
+            result.rows[result.default],
+            model("gemini-4-neon", expected),
+            "with {chosen:?} chosen"
+        );
+    }
+}
+
 /// The reserved model family only defers the spelling when the user means a model.
 #[test]
 fn bare_grok_can_choose_its_agent_before_the_catalog_arrives() {

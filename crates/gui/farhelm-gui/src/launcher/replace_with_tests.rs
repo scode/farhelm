@@ -285,19 +285,29 @@ fn replace_with_does_not_promise_a_repointed_checkout_folder(cx: &mut TestAppCon
     assert_eq!(name_of(cx, "launcher-replacement-checkout-mark"), None);
 }
 
-/// Launch provenance alone does not tell us that the source still uses a
-/// managed checkout. Offer only the ordinary Folder controls in this case.
+/// R-J31VM, R-ANVG2: having been launched as a managed checkout does not mean that the source still uses one. `a` keeps
+/// its launch provenance (`github_repo`) here on purpose and has no current checkout (`working_copy`). Its folder is
+/// spelled differently from its real path, so no hint could show until the folder check confirms that the two match, and
+/// its absence before then means nothing. Specified: Replace with of `a`, which is in no managed checkout, shows neither
+/// a checkout's name nor its mark once the check has answered with its real folder.
 #[gpui::test]
 fn replace_with_of_an_unmanaged_source_has_no_checkout_hint(cx: &mut TestAppContext) {
     let (mut helm, cx) = window_with(cx, Some("a"));
     let source = session("a").host(9).unmanaged();
-    helm.push(change(
+    let mut pushed = change(
         listing_meta(&["a", "b", "c", "d"], 5, false),
         &[source],
         &[],
-    ));
+    );
+    pushed.upsert[0].value["canonical_cwd"] = json!("/home/user/src/widgets");
+    assert!(
+        !pushed.upsert[0].value["github_repo"].is_null(),
+        "the premise: it was launched as a managed checkout"
+    );
+    helm.push(pushed);
     settle(cx);
     assert!(replace_with(cx, "a"));
+    answer_folder_check(&mut helm, cx, "/home/user/src/a", "/home/user/src/widgets");
     assert_eq!(name_of(cx, "launcher-replacement-checkout-folder"), None);
     assert_eq!(name_of(cx, "launcher-replacement-checkout-mark"), None);
 }

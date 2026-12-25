@@ -1818,14 +1818,6 @@ consequences.
   Antigravity chip (launcher/view/choices.rs:132) starts a setup read that swallows the launch press and is repeated on
   each Enter, so it never launches from there (R-YPHS5).
 
-- [`replace-with-checkout-hint-test-cannot-fail.md`](replace-with-checkout-hint-test-cannot-fail.md) — Test gap:
-  replace_with_of_an_unmanaged_source_has_no_checkout_hint (launcher/replace_with_tests.rs:221) uses a fixture whose
-  canonical folder differs, so the hint is absent for a managed source too.
-
-- [`neon-search-agent-choice-untested.md`](neon-search-agent-choice-untested.md) — Test gap: R-5N5HH cites
-  launcher/search_tests.rs:167 for `neon` picking Antigravity (TUI) with no agent chosen, but no test there searches a
-  borrowed catalog.
-
 - [`history-search-says-no-match-while-unread.md`](history-search-says-no-match-while-unread.md) — empty_message
   (launcher/search.rs:975) has no loading, failed or not-connected case for launch history, so `recent:` and `folder:`
   claim nothing matches when nothing was read (R-PZ31S, R-0GZCQ).
