@@ -2313,10 +2313,6 @@ consequences.
   (launcher/view/hook_question.rs:373) clears the Restart setup question and sets no message when the draft can't
   launch, so 'Launch without' does nothing silently (R-Q8HQG).
 
-- [`woken-host-needing-user-told-to-wait.md`](woken-host-needing-user-told-to-wait.md) — A launch wake words every
-  blocking host state alike (launcher/launch/wake_state.rs:237), so a host needing Take over, an identity decision or an
-  update says only to wait for it to reconnect (R-0GZCQ, R-7H7DZ).
-
 - [`enter-on-hook-agent-chip-never-launches.md`](enter-on-hook-agent-chip-never-launches.md) — Enter on the Grok or
   Antigravity chip (launcher/view/choices.rs:132) starts a setup read that swallows the launch press and is repeated on
   each Enter, so it never launches from there (R-YPHS5).

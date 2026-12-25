@@ -5802,25 +5802,6 @@
   would. About 40 lines, tests included.
 - Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
 
-## woken-host-needing-user-told-to-wait.md
-
-- Outcome: `fix code`
-- Assessment: You launch on a sleeping host, and once awake it needs something from you, such as signing in or an
-  update. The launcher says to wait for it to reconnect. Waiting never helps, and nothing there says what to do.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. launcher/wake_state.rs:105-116 maps
-  sign-in needed, version mismatch, identity mismatch, owned elsewhere, unverified identity, duplicate, deleting and
-  retired to one unavailable state, worded about :237 as "This host is unavailable. Wait for it to reconnect before
-  launching." The Hosts panel has the right advice for most of these (hosts/identity/phase.rs:700-740, such as "Choose
-  Sign in to try again."). Bears on R-7H7DZ, R-0GZCQ, R-ZXJSR and R-39HEM. Not verified: How often a resumed sandbox
-  ends in one of these states. Bucket: `other`. `other` is right: the Hosts panel shows the real state.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Show the advice the Hosts panel gives for the state, or say that the host needs attention and
-  point to Hosts. About 50 lines, tests included.
-- Execution: planned in `plans/queue/host-settings-keep-edits.md`
-
 ## enter-on-hook-agent-chip-never-launches.md
 
 - Outcome: `fix code`

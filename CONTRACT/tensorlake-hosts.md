@@ -395,15 +395,19 @@ enforced_by: review
 
 While another operation on that host (a Suspend or Resume from elsewhere, setup, an update) holds it, the launch keeps
 asking within the same minute it allows for the connection, and a Resume that finishes elsewhere meanwhile is enough. If
-the host is suspended again while the launch waits, the launch fails at once and says so. Any other refusal fails it at
-once.
+the host is suspended again while the launch waits, the launch fails at once and says so. If the host comes up in a
+state that takes no launch (it needs a sign-in, has another version or an identity to decide on, for example), the
+launch fails at once, or once its Resume is answered if that comes later, and points to Hosts, also for a version
+mismatch that an automatic update may clear. Any other refusal fails it at once.
 
 A sandbox whose setup has not recorded where Farhelm is installed cannot connect until setup is run again in Hosts
 (R-RHMWC).
 
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_busy_wake_retries_then_fails_on_a_new_suspension,
 test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::an_unfinished_suspended_sandbox_is_refused_without_a_resume,
-test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_wake_uses_the_fresh_connection_and_the_unsuffixed_host_name
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_wake_uses_the_fresh_connection_and_the_unsuffixed_host_name,
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_woken_host_that_needs_the_user_points_to_hosts,
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_host_that_needs_the_user_before_the_resume_reply_is_reported_with_it
 
 ### R-EZK2T: The launcher's Resuming preparation
 
