@@ -6042,28 +6042,6 @@
   cancel the hint), and say so in the rule. About 35 lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/terminal-links-open-whole.md`
 
-## approved-request-origin-recheck-untested.md
-
-- Outcome: `fix code`
-- Assessment: Nothing goes wrong for you today. If the machine whose agent asked for something disconnects just as you
-  allow it, Farhelm drops the approval. The last check that enforces this for creating, stopping, deleting and similar
-  requests could be removed and no test would fail. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
-  reproduced. approved() rechecks origin_is_live after the answer (crates/farhelm-helm/src/agent_requests.rs:3160-3182).
-  The wait loop leaves as soon as an answer arrives, before its own origin check (approvals.rs, around 568), and a plain
-  Allow is accepted without a liveness check (approvals.rs, around 795), so the recheck is not redundant. Of the two
-  tests R-XC261 cites, one is refused on entry and the other uses a stub handler.
-  host_add_origin_loss_before_receipt_refuses_both_sides (18534) covers host add's own separate check. The other tests
-  that take the local host down (8712, 14134, 18339) do so after dispatch, for a description or after acceptance. Not
-  verified: Not confirmed by a mutation run. Bucket: `other`. other is right: the shipped check is present.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Hold one approved cross-host request between the Allow and the recheck, as the host-add test
-  does, drop the asking host, and assert the refusal and that nothing was sent. Cite it from R-XC261 and R-YB868. About
-  80 lines, tests included.
-- Execution: planned in `plans/queue/tests-agent-requests.md`
-
 ## agent-environment-launch-success-untested.md
 
 - Outcome: `fix code`

@@ -184,7 +184,8 @@ the origin is live before acting.
 Why: so an approval never carries over to whatever replaced that connection during the wait.
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_withdrawn_connection_never_delivers_its_parked_answer,
-test:crates/farhelm-helm/src/agent_requests.rs::a_superseded_connection_is_refused
+test:crates/farhelm-helm/src/agent_requests.rs::a_superseded_connection_is_refused,
+test:crates/farhelm-helm/src/agent_requests.rs::an_approved_create_is_refused_when_its_asking_host_goes_away
 
 ### R-E332F: A connected GUI is the seat holder
 

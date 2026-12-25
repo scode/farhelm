@@ -3214,6 +3214,8 @@ async fn approved(
         action,
     )
     .await?;
+    #[cfg(test)]
+    state.approvals.hold_at_host_write_gate(origin.host).await;
     if !origin_is_live(state, origin) {
         return Err(anyhow::Error::new(crate::SupervisorError::helm(
             ErrorKind::Unavailable,
@@ -12736,6 +12738,69 @@ mod tests {
         );
         assert!(seen.lock().unwrap().is_empty());
         assert!(replacement.lock().unwrap().is_empty());
+    }
+
+    /// Spec: a create the user allowed is refused, and nothing is sent to its target, when the asking host's connection
+    /// is gone by the time the helm acts on the answer (R-YB868, R-XC261).
+    ///
+    /// Why: the Allow was for a request from that connection. Every later check looks at the target, which is connected
+    /// the whole time here, so without this one the create goes out for an asker that is no longer there.
+    #[farhelm_testtrace::test]
+    async fn an_approved_create_is_refused_when_its_asking_host_goes_away() {
+        let (client, peer) = tokio::io::duplex(64 * 1024);
+        let seen = spawn_create_responder(peer, None);
+        let (h, local, target) = creating_fleet(client, vec![session("asker", 1)]).await;
+        h.store
+            .set_commands_without_asking(local, false)
+            .await
+            .unwrap();
+        let _gui = h.manager.ui_seat().hold();
+        let origin = origin_of(&h, local);
+        let target_connection = origin_of(&h, target).connection;
+        let gate = h.state.approvals.install_host_write_gate(local);
+        let handler = HelmAgentRequests::for_state(&h.state);
+        let task = tokio::spawn(async move {
+            handler
+                .handle(
+                    origin,
+                    "asker",
+                    command_create("user@builder", "~", "true", None, None),
+                )
+                .await
+        });
+        let card = await_card(&h, &task).await;
+        assert!(matches!(card.action, ApprovalAction::Launch { .. }));
+        assert_eq!(
+            answer_card(&h, "allow").await,
+            axum::http::StatusCode::NO_CONTENT
+        );
+        let reached = tokio::time::timeout(RESPONDER_JOIN_BUDGET, gate.reached.notified()).await;
+        assert!(
+            reached.is_ok(),
+            "the allowed create missed the check of its asking host (request finished: {})",
+            task.is_finished()
+        );
+        h.fleet.take_down(local);
+        h.await_state(local, |state| state.phase() != "connected")
+            .await;
+        assert!(
+            !origin_is_live(&h.state, origin),
+            "premise: the asking connection is gone"
+        );
+        assert_eq!(
+            origin_of(&h, target).connection,
+            target_connection,
+            "premise: the target is still on the connection the card was about"
+        );
+        gate.release.notify_one();
+        let outcome = tokio::time::timeout(RESPONDER_JOIN_BUDGET, task)
+            .await
+            .expect("the request ends once it is let go")
+            .unwrap();
+        let (kind, message) = refused(outcome);
+        assert_eq!(kind, ErrorKind::Unavailable, "{message}");
+        assert_eq!(message, crate::approvals::ORIGIN_GONE_REFUSAL);
+        assert!(seen.lock().unwrap().is_empty(), "the target saw no create");
     }
 
     /// The create event's asking-session field uses visible escapes for

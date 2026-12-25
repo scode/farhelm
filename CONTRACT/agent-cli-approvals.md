@@ -725,7 +725,8 @@ test:crates/farhelm-helm/src/approvals.rs::a_delete_in_flight_denies_and_refuses
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_withdrawn_connection_never_delivers_its_parked_answer,
 test:crates/farhelm-helm/src/agent_requests.rs::agent_create_keeps_the_approved_connection_through_dispatch,
-test:crates/farhelm-helm/src/agent_requests.rs::agent_delete_refuses_a_target_reconnected_while_approval_waited
+test:crates/farhelm-helm/src/agent_requests.rs::agent_delete_refuses_a_target_reconnected_while_approval_waited,
+test:crates/farhelm-helm/src/agent_requests.rs::an_approved_create_is_refused_when_its_asking_host_goes_away
 
 ### R-HFCDH: A killed CLI does not cancel its approval
 
