@@ -85,7 +85,8 @@ use crate::prompt::ActionFrame;
 use crate::session;
 use crate::theme::{self, metrics};
 
-/// What a click on a row's open button asks for, read from the modifiers held (the old `Gesture::from_modifiers`).
+/// What a click on a row's open button asks for, read from the modifiers held at its press (the old
+/// `Gesture::from_modifiers`, which read them at the release).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Gesture {
     /// A plain click: open the session and clear every mark.

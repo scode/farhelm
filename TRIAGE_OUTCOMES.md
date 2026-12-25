@@ -1222,25 +1222,6 @@
   the order and shows that the list is loading. About 150 lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/host-commands-do-not-wait.md`
 
-## early-modifier-release-clears-marks.md
-
-- Outcome: `fix code`
-- Assessment: You are marking several sessions with Shift or Cmd clicks and let go of the key a moment before the mouse
-  button. Farhelm treats it as a plain click: every mark is cleared and you are switched to that session. Confirmed.
-  Checked on main (`230cbcdb1`) by reading the code, not reproduced. crates/gui/farhelm-gui/src/session_list/row.rs:~530
-  reads the modifier keys from the click, which the toolkit takes from the release of the button
-  (vendor/gpui/src/interactive.rs:359-366), while the press itself is admitted by the keys held at its start
-  (pin_drag.rs:~1155). So the two disagree when the key is let go first. R-AE8SZ: "A Shift press that stays on its row
-  is a Shift+click", which the code contradicts for Shift. R-XMZWD does not say which end counts for Cmd or Ctrl. Not
-  verified: How often people release in that order; quick clicking makes it plausible. Bucket: `high`. High or other:
-  easy to hit, but marks can be made again and nothing acts on them.
-- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
-  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
-  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
-- Completion criteria: For mouse clicks, use the modifier keys held when the button went down, with tests for Shift and
-  for Cmd or Ctrl. About 35 lines, tests included.
-- Execution: planned in `plans/queue/bulk-actions-cover-what-you-see.md`
-
 ## right-to-left-paragraph-lines-reversed.md
 
 - Outcome: `fix code`
