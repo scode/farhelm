@@ -296,19 +296,6 @@
   out to need a lot of complexity for something rare that matters little, block and bring it back.
 - Execution: planned in `plans/queue/keep-typed-messages.md`
 
-## refused-retry-marks-running-session-failed.md
-
-- Outcome: `fix code`
-- Assessment: After a crash while creating a session and an unclear restart, a refused retry marks it failed though its
-  agent may be running. A later Delete could end it with no warning. Confirmed that the check is missing. Extremely
-  unlikely; a rule about double faults accepts part of it. Checked on main (`c755f4a1f`) by source inspection, not
-  reproduced.
-- Decision: One question settled 17 findings: "Should Farhelm close the rare gaps that leave a secret or permission in
-  place, or destroy files and work?" The maintainer chose "Close them all" on 2026-12-24: Each gets its smallest fix.
-  Two credential gaps share one change, and so do the two checkout folder ones. About 14 changes, roughly 1,400 lines.
-- Completion criteria: One added condition; about 40 lines with a test. Covered by a test.
-- Execution: planned in `plans/queue/restored-backup-keeps-newer-work.md`
-
 ## waiting-delete-runs-after-takeover.md
 
 - Outcome: `fix spec`
