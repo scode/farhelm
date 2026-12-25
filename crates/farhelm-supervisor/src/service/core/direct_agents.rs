@@ -41,8 +41,9 @@
 //! that finds such a launch. Beside it runs a watch of the runtime's status that
 //! marks a `SessionsChanged` hint whenever something a session list shows
 //! changes (status, failed run, `terminal_missing`, the YOLO latch, the
-//! conversation), and nothing else. Activity time moves on every line the
-//! agent prints, and a hint per line would refresh every helm continuously.
+//! conversation), and nothing else. Activity time can move on every line of
+//! a working agent (R-R1Z4Y), and a hint per line would refresh every helm
+//! continuously.
 //! The ticker dates activity and commits the conversation the agent reported
 //! (`service::ticker`), as it does for terminals. It also saves the settled
 //! model and effort for plain Restart. Those don't show in the listing.

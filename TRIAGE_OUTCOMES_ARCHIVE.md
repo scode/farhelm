@@ -70768,3 +70768,29 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   after a size change as a new starting point, not as output. About 65 lines, tests included.
 - Execution: Fixed as decided. Change `wzqzswuv`, bookmark `plan/status-follows-the-agent/03-resize-baseline`,
   [#6374](https://github.com/scode/farhelm/pull/6374/changes).
+
+## direct-agent-activity-dated-by-any-line.md
+
+- Outcome: `fix spec+code`
+- Assessment: You use Antigravity in the Farhelm interface. Yesterday's session, idle since then, reads as active just
+  now after you only changed its model. An agent that finished while Farhelm was closed overnight also shows the time
+  Farhelm came back instead of last night. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  runtime.rs:1112 moves last_activity_ms to now for every nonblank stdout line, before output_effects (1096-1102) tells
+  replayed output from live output. A model, effort or mode change is accepted whenever the session is ready, idle
+  included (acp.rs:5291-5330), and its reply is such a line. direct_agents_pass publishes the time without looking at
+  the status (service/ticker.rs:1222-1246). R-4WQD3: 'What an agent redraws on its own while idle ... does not count'
+  and 'A question left unanswered for three hours shows three hours'. R-R1Z4Y and R-5T2HF give a direct agent 'the last
+  thing the agent did' and 'the last protocol event from it', which describe the code. Correction to emphasis: the
+  replay half depends on work done while the supervisor was away. That output really is new to the user, so an unread
+  mark there is not wrong; only the age is. A fix that keeps the saved time could stop such a session from turning
+  unread. Not verified: Whether Antigravity sends updates by itself while idle, which would also turn sessions that were
+  read unread again. Bucket: `other`. other fits: a wrong age and nothing lost. It is the most user-visible finding of
+  this batch.
+- Decision: One question settled 24 findings: "Should these separate, ordinary bugs be fixed?" The maintainer chose "Fix
+  them all" on 2026-12-24: Right-to-left wrapping is the largest, at about 250 lines. For this finding that means
+  `fix spec+code`. Rules to change: R-R1Z4Y, R-5T2HF.
+- Completion criteria: Two shapes. Small: count a line as activity only during a turn or when a question is asked, which
+  settles the idle half. Full: also keep the saved time for replayed output, and decide how work finished during the
+  downtime still becomes unread. About 90 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `knlttnzl`, bookmark `plan/status-follows-the-agent/04-direct-activity`,
+  [#6375](https://github.com/scode/farhelm/pull/6375/changes).

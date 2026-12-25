@@ -177,7 +177,7 @@ part; each harness's own status reading is in its harness part.
 - R-ECEWD: Beside the status, a session shows a short relative last-active age (`2m`, `3h`), with the full timestamp
   available on the row.
 - R-4WQD3: Last active is the last time the agent was seen working or the moment it started waiting; an idle agent's own
-  redraws do not count.
+  redraws do not count (accepted gaps for a directly integrated agent after its supervisor was away, in detail).
 - R-8V78A: The same last-active time decides unseen, so an idle redraw does not make a seen session unseen.
 - R-Y8AEH: The age is not list position: the recently-active order groups by status first, so a row can sit above one
   with a newer age.
@@ -811,7 +811,14 @@ test:crates/gui/farhelm-gui/src/session_list/age.rs::each_relative_bucket_starts
 A question left unanswered for three hours shows three hours. What an agent redraws on its own while idle (a hint, a
 summary, a usage counter) does not count.
 
-enforced_by: review
+Accepted gaps: Farhelm does not know when a directly integrated agent finished work or asked something while its
+supervisor was not reading it (a supervisor restart, a lost connection to its host). Finished work counts from when
+Farhelm read it, so the session becomes unseen. A question keeps the time saved before, so its age can be too old, and a
+session already marked seen can stay so. Work still going on when the supervisor returns keeps the time saved before
+too, until the agent next writes something, or for good if its process ends first.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::only_what_the_agent_does_dates_its_activity, review
 
 ### R-8V78A: One time for age and unseen
 

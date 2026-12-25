@@ -4,6 +4,13 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Last activity
 
+- 2026-12-24 (R-R1Z4Y): only what a directly integrated agent does dates its activity. Until then every line of its
+  protocol did, so the reply to a changed model made an idle session read as just active, and all output read after a
+  supervisor restart got the time of the restart. The maintainer decided that work which finished while the supervisor
+  was away turns the session unseen, its age counting from when Farhelm read it, and that a question keeps the saved
+  time. Adding times to the agent host's records, which would have made both right, was left out as twice the work.
+  Source: triage outcome `direct-agent-activity-dated-by-any-line.md`, planning question `finished-while-away` of
+  `status-follows-the-agent`.
 - 2026-12-24 (R-R1Z4Y, R-XBHY2, R-GPJJR, R-523YG, R-9PXZ6): text that differs in the first two samples after a
   terminal's size changed is no longer output. Until then change counting took a resize's redraw for work, so opening or
   resizing an idle session made it read running, moved it up the list and could turn it unread. A frame that the agent's

@@ -9,6 +9,11 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-24 (R-4WQD3): the maintainer decided that work a directly integrated agent finished while its supervisor was
+  away turns the session unseen, and accepted that its age then counts from when Farhelm read it, and that a question
+  asked in that time keeps the older saved time. The gap for work still going on when the supervisor returns was added
+  while the change was made; it follows from keeping the saved time for output read late. Source: planning question
+  `finished-while-away` of `status-follows-the-agent`.
 - 2026-12-24 (R-H041Z, R-T1YQK, R-2FVZK): the maintainer approved the wording under which a resize's redraw is not work
   for sessions read by counting changes, plain shells included. R-2FVZK follows from it. Source: triage outcome
   `viewer-resize-counts-as-agent-activity.md`, plan `status-follows-the-agent`.

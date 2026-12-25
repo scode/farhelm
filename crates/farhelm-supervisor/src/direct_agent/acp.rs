@@ -160,8 +160,8 @@ use super::checkpoint::{
     FORMAT_V1, FORMAT_V3, FORMAT_V4, FORMAT_V5, FORMAT_V6, FORMAT_V7, FORMAT_V8, FORMAT_V9,
 };
 use super::driver::{
-    DirectAgentDriver, DriverPhase, DriverView, Effects, LaunchPlan, OutboundKind, Rehydrate,
-    SessionEnd, StepBound, held_prompt_label, is_false,
+    DirectAgentDriver, DriverPhase, DriverView, Effects, LaunchPlan, OpenWork, OutboundKind,
+    Rehydrate, SessionEnd, StepBound, held_prompt_label, is_false,
 };
 use super::transcript::{
     MAX_KEPT_LABEL, MAX_KEPT_LIST, OUTPUT_LOST_TEXT, clamp_label, clamp_text, fit_body,
@@ -5861,6 +5861,13 @@ impl DirectAgentDriver for AcpDriver {
             // through it (`DriverPhase::Ready`'s docs).
             Phase::Ready | Phase::Clearing => DriverPhase::Ready,
             Phase::Failed { detail } => DriverPhase::Failed(detail.clone()),
+        }
+    }
+
+    fn open_work(&self) -> OpenWork {
+        OpenWork {
+            turn: self.state.turn.as_ref().map(|turn| turn.turn),
+            waiting: self.state.permissions.len() + self.state.questions.len(),
         }
     }
 

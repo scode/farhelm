@@ -8,6 +8,10 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
 
 ## Protocol changelog
 
+- 2026-12-24 (R-5T2HF): `last_activity_at` of a directly integrated agent stopped meaning its last protocol event, which
+  a changed model or a usage report at rest also moved, and means the last time the supervisor saw it working or
+  starting to wait. The field and its format did not change. Source: triage outcome
+  `direct-agent-activity-dated-by-any-line.md`, plan `status-follows-the-agent`.
 - undated (R-GHG95): every protocol version since 3 has followed the additive rule; source: I0306.1
 - undated (R-5T2HF, R-GHG95): `last_activity_at` was added within protocol version 11 rather than bumping it; source:
   I0306.3

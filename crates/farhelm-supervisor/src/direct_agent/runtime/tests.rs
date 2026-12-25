@@ -3379,8 +3379,221 @@ fn a_prompt_dispatched_by_history_starts_now() {
     assert_eq!(core.last_activity_ms, 100);
 }
 
+/// Which lines date an agent's activity, live and replayed (R-R1Z4Y). Each
+/// case starts from the state its name gives, reads one stretch of output at
+/// 50, once live and once as history found by an adoption, and says which of
+/// the two moves the time.
+///
+/// Why it matters: the time drives a session's age and its unseen dot. Dating
+/// every line made an idle session read as just active, and unseen, after its
+/// model was changed, and gave all output read after a supervisor restart the
+/// time of the restart. Leaving history undated altogether would instead hide
+/// work that finished while the supervisor was down.
+#[test]
+fn only_what_the_agent_does_dates_its_activity() {
+    /// The state a case starts from; every time in it is below 50.
+    #[derive(Debug, Clone, Copy)]
+    enum Start {
+        Opening,
+        OpeningWithQuestion,
+        Idle,
+        AskedForModelB,
+        Turn,
+        TurnWithQuestion,
+    }
+    let state = |from: Start| {
+        let mut core = match from {
+            Start::Opening | Start::OpeningWithQuestion => {
+                let mut core = core();
+                core.begin(1);
+                core
+            }
+            Start::AskedForModelB => asked_for_b(),
+            _ => ready_core(),
+        };
+        if matches!(from, Start::Turn | Start::TurnWithQuestion) {
+            core.on_input(
+                DirectAgentInput::SendPrompt {
+                    text: "go".into(),
+                    attachments: vec![],
+                    recordings: Vec::new(),
+                    prompt_id: "prompt-1".to_string(),
+                },
+                5,
+            )
+            .expect("prompt");
+        }
+        if matches!(from, Start::OpeningWithQuestion | Start::TurnWithQuestion) {
+            stdout(&mut core, PERMISSION_REQUEST, 6);
+        }
+        all_written(&mut core);
+        core
+    };
+    let line = |bytes: Vec<u8>| [bytes.as_slice(), b"\n"].concat();
+    let usage = agent_line(serde_json::json!({
+        "jsonrpc": "2.0", "method": "session/update",
+        "params": {"sessionId": "s1", "update": {
+            "sessionUpdate": "usage_update", "used": 1200, "size": 200000
+        }}
+    }));
+    let model_reply = agent_line(serde_json::json!({
+        "jsonrpc": "2.0", "id": 2, "result": {"configOptions": model_options("b")}
+    }));
+    let end_of_turn = b"{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"stopReason\":\"end_turn\"}}\n";
+    let initialized = b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{}}\n";
+    let second_question = String::from_utf8(PERMISSION_REQUEST.to_vec())
+        .expect("text")
+        .replace("ask-1", "ask-2")
+        .into_bytes();
+    for (case, from, output, live, replayed) in [
+        (
+            "a reply while the agent starts",
+            Start::Opening,
+            initialized.to_vec(),
+            true,
+            false,
+        ),
+        (
+            "a reply at the start while a question waits",
+            Start::OpeningWithQuestion,
+            initialized.to_vec(),
+            false,
+            false,
+        ),
+        ("usage at rest", Start::Idle, usage, false, false),
+        (
+            "the reply to a changed model",
+            Start::AskedForModelB,
+            model_reply,
+            false,
+            false,
+        ),
+        (
+            "text in a turn",
+            Start::Turn,
+            line(agent_says("more")),
+            true,
+            false,
+        ),
+        (
+            "a question",
+            Start::Turn,
+            PERMISSION_REQUEST.to_vec(),
+            true,
+            false,
+        ),
+        (
+            "text while a question waits",
+            Start::TurnWithQuestion,
+            line(agent_says("more")),
+            false,
+            false,
+        ),
+        (
+            "a second question while the first waits",
+            Start::TurnWithQuestion,
+            second_question,
+            true,
+            false,
+        ),
+        (
+            "a reused request ID, which breaks the protocol and ends the turn",
+            Start::TurnWithQuestion,
+            PERMISSION_REQUEST.to_vec(),
+            true,
+            true,
+        ),
+        (
+            "the end of a turn",
+            Start::Turn,
+            end_of_turn.to_vec(),
+            true,
+            true,
+        ),
+        (
+            "the end of a turn while a question waits",
+            Start::TurnWithQuestion,
+            end_of_turn.to_vec(),
+            true,
+            true,
+        ),
+    ] {
+        let mut original = state(from);
+        let saved = original.last_activity_ms;
+        assert!(saved < 50, "{case}: the premise: {from:?}");
+        let at = original.offset();
+        for (replay, dates) in [(false, live), (true, replayed)] {
+            let mut core = from_checkpoint(original.checkpoint_body(), at);
+            let known = if replay { output.len() as u64 } else { 0 };
+            core.reconcile(&adoption_info(at + known, None));
+            stdout(&mut core, &output, 50);
+            assert_eq!(
+                core.last_activity_ms,
+                if dates { 50 } else { saved },
+                "{case}, replayed: {replay}"
+            );
+        }
+    }
+}
+
+/// Output that was lost, in a journal gap or because its line was too long,
+/// can release a prompt that waited behind a question, which ends the open
+/// turn. That dates the session's activity like a line that does the same
+/// (R-R1Z4Y): otherwise the session reads Running with an age from before the
+/// supervisor restarted. Lost history that releases nothing keeps the saved
+/// time, as any other history does.
+#[test]
+fn lost_history_dates_activity_only_when_it_releases_a_prompt() {
+    for queued in [true, false] {
+        for oversized in [true, false] {
+            let mut original = ready_core();
+            if queued {
+                queue_behind_question(&mut original);
+            } else {
+                original
+                    .on_input(
+                        DirectAgentInput::SendPrompt {
+                            text: "working".into(),
+                            attachments: vec![],
+                            recordings: Vec::new(),
+                            prompt_id: "prompt-1".to_string(),
+                        },
+                        5,
+                    )
+                    .expect("prompt");
+            }
+            all_written(&mut original);
+            let saved = original.last_activity_ms;
+            assert!(saved < 50, "the premise");
+            let at = original.offset();
+            let mut core = from_checkpoint(original.checkpoint_body(), at);
+            if oversized {
+                let output = overlong_reply(2, "\"stopReason\":\"end_turn\"");
+                core.reconcile(&adoption_info(at + output.len() as u64, None));
+                stdout(&mut core, &output, 50);
+            } else {
+                core.reconcile(&adoption_info(at + 100, None));
+                core.on_gap(at, at + 100, 50);
+            }
+            let turn = core.status().turn.expect("a turn is open").turn;
+            assert_eq!(turn, if queued { 2 } else { 1 }, "the premise");
+            assert_eq!(
+                core.last_activity_ms,
+                if queued { 50 } else { saved },
+                "queued: {queued}, oversized: {oversized}"
+            );
+        }
+    }
+}
+
 /// An exit record has no bytes of its own. With the same output offset,
-/// only an exit first seen live can date the interrupted turn's end.
+/// only an exit first seen live can date the interrupted turn's end. The
+/// session's activity goes the other way (R-R1Z4Y): an exit the host reported
+/// at adoption moves it to now, one seen live leaves it.
+///
+/// Why the activity matters: an agent that died during a turn while the
+/// supervisor was away left output that keeps the saved time, so without this
+/// the session's age would count from before that work.
 #[test]
 fn an_exit_reported_at_adoption_has_no_observation_time() {
     for replay in [false, true] {
@@ -3388,10 +3601,17 @@ fn an_exit_reported_at_adoption_has_no_observation_time() {
         queue_behind_question(&mut core);
         let exit = ChildExit::Code(0);
         core.reconcile(&adoption_info(core.offset(), replay.then_some(exit)));
+        let saved = core.last_activity_ms;
+        assert!(saved < 40, "the premise");
         core.on_exited(exit, 40);
         assert!(core.take_fresh().iter().any(|event| matches!(event,
             DirectAgentOutput::TurnFinished { finished_at_ms, .. }
                 if *finished_at_ms == (!replay).then_some(40))));
+        assert_eq!(
+            core.last_activity_ms,
+            if replay { 40 } else { saved },
+            "replayed: {replay}"
+        );
     }
 }
 
@@ -5321,24 +5541,26 @@ fn a_published_clear_survives_a_reconnect_whose_journal_lost_the_answer() {
     assert_eq!(older.status().conversation.as_deref(), Some("s1"));
 }
 
-/// The agent opened on A and accepted a switch to B. Only the latter
-/// can seed Restart. Both models are still offered for later switches.
-fn switched_to_b() -> Core {
+/// The agent's model setting on `current`, with models A and B offered.
+fn model_options(current: &str) -> serde_json::Value {
+    serde_json::json!([{
+        "id": "model", "name": "Model", "category": "model", "currentValue": current,
+        "options": [{"value": "a", "name": "A"}, {"value": "b", "name": "B"}]
+    }])
+}
+
+/// The agent opened on A and was asked, at rest, to switch to B: its answer
+/// has the request id 2.
+fn asked_for_b() -> Core {
     let mut core = core();
     core.begin(1);
     stdout(&mut core, OPENED, 2);
-    let options = |current: &str| {
-        serde_json::json!([{
-            "id": "model", "name": "Model", "category": "model", "currentValue": current,
-            "options": [{"value": "a", "name": "A"}, {"value": "b", "name": "B"}]
-        }])
-    };
     stdout(
         &mut core,
         &agent_line(serde_json::json!({
             "jsonrpc": "2.0", "method": "session/update",
             "params": {"sessionId": "s1", "update": {
-                "sessionUpdate": "config_option_update", "configOptions": options("a")
+                "sessionUpdate": "config_option_update", "configOptions": model_options("a")
             }}
         })),
         3,
@@ -5351,10 +5573,17 @@ fn switched_to_b() -> Core {
         4,
     )
     .expect("offered choice");
+    core
+}
+
+/// The agent opened on A and accepted a switch to B. Only the latter
+/// can seed Restart. Both models are still offered for later switches.
+fn switched_to_b() -> Core {
+    let mut core = asked_for_b();
     stdout(
         &mut core,
         &agent_line(serde_json::json!({
-            "jsonrpc": "2.0", "id": 2, "result": {"configOptions": options("b")}
+            "jsonrpc": "2.0", "id": 2, "result": {"configOptions": model_options("b")}
         })),
         5,
     );
@@ -7536,8 +7765,8 @@ fn a_failed_starts_error_outlives_its_closed_output() {
 /// rebuilt a live, ready session that refused every prompt (R-0HQSX).
 ///
 /// Specified: after a ready session's agent exits, none of what follows
-/// produces an event, a reply or activity: stdout lines (a message and a
-/// request the driver would otherwise answer), a gap and more lines after
+/// produces an event, a reply or activity: stdout lines (a message, a
+/// request the driver would otherwise answer and a question), a gap and more lines after
 /// it, a stderr line (which still reaches the error excerpt), or the
 /// closing of stdout behind a line left unfinished before the exit,
 /// which is dropped. The
@@ -7554,6 +7783,9 @@ fn output_after_the_exit_is_passed_over() {
             agent_says("after").as_slice(),
             b"\n",
             &unserved_request("late"),
+            // Read as the agent's, a question would date its activity even at
+            // rest; the lines above would not.
+            PERMISSION_REQUEST,
         ]
         .concat();
         let start = core.offset();
@@ -7608,10 +7840,7 @@ fn output_after_the_exit_is_passed_over() {
             "{case}: the premise: what is left to assemble"
         );
         let activity = core.last_activity_ms;
-        assert_eq!(
-            activity, 3,
-            "{case}: the premise: the agent's own line counted"
-        );
+        assert_eq!(activity, 2, "{case}: the premise: only the start counted");
         let exited = listed(&core);
         assert!(
             matches!(exited, SessionStatus::Exited { .. }),

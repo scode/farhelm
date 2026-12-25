@@ -1071,9 +1071,31 @@ fn format_eight_blobs_match_the_golden_fixtures() {
     check_adopted(FORMAT_V8, &names);
 }
 
+/// Give the golden `name` the activity time that this build writes when it
+/// differs from the fixture's. The fixtures are from a build in which every
+/// line from an agent dated activity. Now only work or a new question does
+/// (R-R1Z4Y), so the agent's answer to a model switch (`switched`) and to a
+/// clear's `session/new` (`clear-configuring`) leave the time of what came
+/// before: setup finishing, and the last turn's end. The format is the
+/// same, a fixture is never rewritten, and any other difference still fails
+/// the comparison.
+fn date_activity_by_work(name: &str, golden: &mut serde_json::Value) {
+    let (old, new) = match name {
+        "switched" => (5, 3),
+        "clear-configuring" => (1_011, 1_006),
+        _ => return,
+    };
+    let runtime = &mut golden["runtime"];
+    assert_eq!(runtime["last_activity_ms"], old, "{name}");
+    runtime["last_activity_ms"] = json!(new);
+}
+
 /// A running host can return these bytes after any upgrade. Pin the
 /// format's own fields as written and check what each blob shows on
 /// adoption. Stream fields may change encoding independently (R-FTVTY).
+///
+/// Two activity times differ from the goldens on purpose
+/// ([`date_activity_by_work`]).
 #[test]
 fn format_nine_blobs_match_the_golden_fixtures() {
     let written = written_fixtures();
@@ -1081,7 +1103,8 @@ fn format_nine_blobs_match_the_golden_fixtures() {
     let goldens = check_adopted(FORMAT_V9, &names);
     for ((name, blob), (_, golden)) in written.into_iter().zip(goldens) {
         let (written_header, written_body) = frozen_part(&blob);
-        let (_, golden_body) = frozen_part(&golden);
+        let (_, mut golden_body) = frozen_part(&golden);
+        date_activity_by_work(name, &mut golden_body);
         assert_eq!(
             written_header,
             header(FORMAT_V9),

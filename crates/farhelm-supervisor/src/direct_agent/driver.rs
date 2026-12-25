@@ -350,6 +350,17 @@ pub(crate) enum DriverPhase {
     Failed(String),
 }
 
+/// What the agent has open, as cheap to read as [`DriverPhase`]: the runtime
+/// compares it around each line, and around lost output, to tell whether the
+/// agent did something ([`super::runtime`]'s `date_activity`, R-R1Z4Y).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OpenWork {
+    /// The open turn's number, which no two turns of a run share.
+    pub(crate) turn: Option<u64>,
+    /// How many permission requests and forms wait for the user.
+    pub(crate) waiting: usize,
+}
+
 /// A driver's state as status and a viewer's catch-up need it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DriverView {
@@ -524,6 +535,10 @@ pub(crate) trait DirectAgentDriver: Send {
     /// Where the protocol session stands: [`DriverView::phase`] without
     /// building the rest of the view, for the runtime's per-line checks.
     fn phase(&self) -> DriverPhase;
+    /// The open turn and how many questions wait: the parts of
+    /// [`DriverView`] that say what the agent has open, likewise without
+    /// building the rest, for the runtime's per-line checks.
+    fn open_work(&self) -> OpenWork;
     /// Prompts still waiting for the agent, oldest first, each with its id
     /// (R-6A50T).
     ///

@@ -160,9 +160,9 @@ supervisor use the protocol; they live here because both ends must agree on them
 - R-M429Y: Marked Restart and both halves of marked Replace carry the batch precondition through YOLO answers, refusing
   changed actions. Each half of Replace drains reports, refuses a source that can resume or can't be verified even where
   Delete's guard allows stopping it, and enforces that guard (fields, unverifiable cases and version gate in detail).
-- R-5T2HF: SessionInfo.last_activity_at is unix seconds of the last observed agent terminal change, or protocol event
-  for a directly integrated agent; absent decodes to 0, meaning unknown, never 1970, and a receiver then falls back to
-  `created_at` for the displayed age.
+- R-5T2HF: SessionInfo.last_activity_at is unix seconds of the last time the supervisor saw the agent working or
+  starting to wait for the user (R-R1Z4Y); absent decodes to 0, meaning unknown, never 1970, and a receiver then falls
+  back to `created_at` for the displayed age.
 - R-0QZ1T: `last_work_started_at` orders work bursts; absent is zero, zero falls back to `created_at * 1000`, never to
   `last_activity_at`.
 - R-8F034: SessionInfo distinguishes an authoritative unknown status (from a permanently refused host, or a later
@@ -589,13 +589,15 @@ review
 
 ### R-5T2HF: Last activity
 
-`last_activity_at` sits beside `created_at` in `SessionInfo`: the last time the supervisor observed that session's agent
-terminal change, or, for a directly integrated agent, the last protocol event from it. Absent means the sender predates
-the field; it decodes to 0, which means unknown and never an instant in 1970. A receiver reads unknown as "fall back to
-`created_at`": the protocol crate's effective activity is the creation time then, and the session list shows that as the
-age (R-7X9TB).
+`last_activity_at` sits beside `created_at` in `SessionInfo`: the last time the supervisor saw that session's agent
+working or starting to wait for the user, on its terminal or, for a directly integrated agent, in its protocol. Which
+samples and lines count, and the accepted gap after the supervisor was away, are in
+`crates/farhelm-supervisor/src/service/status`, R-R1Z4Y. Absent means the sender predates the field; it decodes to 0,
+which means unknown and never an instant in 1970. A receiver reads unknown as "fall back to `created_at`": the protocol
+crate's effective activity is the creation time then, and the session list shows that as the age (R-7X9TB).
 
-enforced_by: test:crates/farhelm-proto/src/lib.rs::the_effective_activity_falls_back_to_creation_time_only_when_unknown
+enforced_by: test:crates/farhelm-proto/src/lib.rs::the_effective_activity_falls_back_to_creation_time_only_when_unknown,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::only_what_the_agent_does_dates_its_activity
 
 ### R-0QZ1T: The work-burst ordering key
 
