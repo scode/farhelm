@@ -38,7 +38,8 @@
 //!   decides only whether Tab stops on buttons and the like; an element made focusable with `tabindex="0"`, as both old
 //!   regions were, stayed in plain Tab's order, and R-HHRNV exempts only regions of buttons on macOS ("regions holding
 //!   only buttons need no extra tab stop"). A press of any mouse button on the region focuses it, as a press on such an
-//!   element did in WebKit.
+//!   element did in WebKit, except on an approval card, which must not take the keyboard
+//!   ([`ScrollBox::keeps_focus_on_press`]).
 //! - **The ring**: the accent's two pixels inside the stop's edge, the old `outline-offset: -2px` both regions had, so
 //!   whatever clips the stop (the dialog's card) cannot cut it off. A dialog's notices sit inside the footer's
 //!   padding, so their ring reaches out to the card's sides, where the old full-width region's ring lay, and two
@@ -52,12 +53,12 @@
 //! NOTE: Browsers paged up on Shift+Space. Modified keys are left to whatever holds the stop here, the narrower port.
 
 use gpui::{
-    AnyElement, App, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels, RenderOnce,
-    Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    AnyElement, App, Axis, ElementId, InteractiveElement, IntoElement, ParentElement, Pixels,
+    RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div,
     prelude::FluentBuilder as _, px, relative,
 };
 
-use super::{HoverHelp, Ring, rows_below, scroll_handle, scroll_stop_on};
+use super::{HoverHelp, Ring, rows_below, scroll_handle, scroll_stop_on_axis};
 use crate::focus;
 use crate::layers::TallSide;
 use crate::theme::{self, metrics};
@@ -86,6 +87,8 @@ pub struct ScrollBox {
     max_height: Option<Pixels>,
     monospace: bool,
     scroll: Option<ScrollHandle>,
+    /// What a press on the box does to keyboard focus ([`ScrollBox::keeps_focus_on_press`]).
+    press: focus::OnPress,
 }
 
 impl ScrollBox {
@@ -116,6 +119,7 @@ impl ScrollBox {
             max_height: None,
             monospace: false,
             scroll: None,
+            press: focus::OnPress::Focus,
             on_dark: false,
         }
     }
@@ -147,6 +151,16 @@ impl ScrollBox {
     /// something about the box beside it, such as how much of its text is out of view ([`ScrollBox::rows_below`]).
     pub(crate) fn scroll(mut self, scroll: &ScrollHandle) -> Self {
         self.scroll = Some(scroll.clone());
+        self
+    }
+
+    /// A press leaves keyboard focus where it was. The wheel still scrolls the box, and Tab still reaches it for the
+    /// scroll keys. For a box on a surface that goes away on its own, as [`Button::keeps_focus_on_press`] is for such a
+    /// surface's buttons.
+    ///
+    /// [`Button::keeps_focus_on_press`]: super::Button::keeps_focus_on_press
+    pub(crate) fn keeps_focus_on_press(mut self) -> Self {
+        self.press = focus::OnPress::Keep;
         self
     }
 
@@ -215,8 +229,18 @@ impl RenderOnce for ScrollBox {
             inset_y: px(-1.),
             radius: metrics::RADIUS_SM,
         };
-        scroll_stop_on(
-            stop, &self.id, &handle, &scroll, self.role, self.label, ring, window, cx,
+        scroll_stop_on_axis(
+            stop,
+            &self.id,
+            &handle,
+            &scroll,
+            Axis::Vertical,
+            self.press,
+            self.role,
+            self.label,
+            ring,
+            window,
+            cx,
         )
     }
 }

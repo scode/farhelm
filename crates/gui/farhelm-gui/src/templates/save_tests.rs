@@ -966,17 +966,18 @@ fn a_refused_save_leaves_focus_where_the_user_put_it(cx: &mut TestAppContext) {
     assert!(drawn(cx, "save-template-panel"), "the panel stays");
 }
 
-/// R-1Q5TH keeps agent approval cards usable over a dialog, so an approval card is the one place outside the launcher
-/// that can take focus while Save as template's save is out, and R-V4P1S says the save's refusal must
-/// leave it there; pulling focus back into the panel would put the user's next key on the launcher instead of the
-/// card (the old spec's approval case of "save as template refusal respects … focus"). Specified: with the launcher
-/// open on a Codex draft and a stop request waiting, the save of `my-codex` is out; a click on the card's Deny sends
-/// that answer and focuses Deny; with the answer still out, the helm's refusal of the save is shown in the panel with
-/// focus still on Deny, the launcher and its panel stay, and nothing more is sent.
+/// R-1Q5TH keeps agent approval cards usable over a dialog, so a user can answer one while Save as template's save is
+/// out. The answer leaves focus where they were typing (R-EN4P4), and R-V4P1S says the save's refusal moves it no
+/// more than the answer did: a next key that went to the card or to a launcher control would do something the user
+/// didn't ask for. Specified: with the launcher open on a Codex draft and a stop request waiting, the save of
+/// `my-codex` is out; a click on the card's Deny sends that answer with focus still in the panel's name field; with
+/// the answer still out, the helm's refusal of the save is shown in the panel; focus is in the name field then and
+/// after the answer is accepted, the launcher and its panel stay, and nothing more is sent.
 #[gpui::test]
-fn a_refused_save_leaves_focus_on_an_approval_card(cx: &mut TestAppContext) {
+fn a_refused_save_leaves_focus_alone_after_a_card_was_answered(cx: &mut TestAppContext) {
     let (mut helm, cx) = launcher_on(cx, codex_draft(), &[]);
-    // A click focuses the button it presses, as it does on Linux; pinned so the premise holds on every platform.
+    // A click focuses the control it presses, as it does on Linux. Pinned because elsewhere no button takes focus from
+    // a click, and the card's buttons leaving it alone would go untested.
     cx.update(|_, cx| crate::focus::set_click_focuses_controls(true, cx));
     approvals::push(&mut helm, &[approvals::stop("a", "box")], &[]);
     settle(cx);
@@ -1005,23 +1006,25 @@ fn a_refused_save_leaves_focus_on_an_approval_card(cx: &mut TestAppContext) {
         ),
         "the press answered the card"
     );
-    assert_eq!(
-        focused_id(cx).as_deref(),
-        Some("approval-a-answer-deny"),
-        "the premise: the user's press put focus on the card"
+    assert!(
+        panel_name_focused(cx),
+        "answering the card left focus in the name field"
     );
     // The fake helm answers in command order, so the save, sent first, is refused while the answer is still out.
     helm.reply(id, 409, Some(json!("fixture template save refused")));
     settle(cx);
     assert!(painted(cx).contains("fixture template save refused"));
-    assert_eq!(
-        focused_id(cx).as_deref(),
-        Some("approval-a-answer-deny"),
-        "the refusal left focus on the card"
+    assert!(
+        panel_name_focused(cx),
+        "the refusal left focus in the name field"
     );
     assert!(drawn(cx, "launcher") && drawn(cx, "save-template-panel"));
     helm.reply(answer, 200, None);
     settle(cx);
+    assert!(
+        panel_name_focused(cx),
+        "the accepted answer left focus in the name field"
+    );
     assert!(helm.commands().is_empty(), "nothing more was sent");
 }
 

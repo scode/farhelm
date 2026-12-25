@@ -195,10 +195,11 @@ save with focus kept on it (`templates::save_tests::launch_sends_nothing_while_t
   keyboard-scrollable": with a save out, Shift+Tab back to the name field scrolls the body until the field shows, and
   Home from Save, a button in the scrolled body, scrolls back until the name field shows whole, where the old case
   checked the scroll offset back at zero)
-- `templates::save_tests::a_refused_save_leaves_focus_on_an_approval_card` ("save as template refusal respects
-  ${focusOwner} focus", its approval-card half: with a real approval card beside the open launcher, a refusal leaves
-  focus on the card the user moved to while the save was out; its other halves are above, and its lost-focus half is
-  superseded)
+- `templates::save_tests::a_refused_save_leaves_focus_alone_after_a_card_was_answered` ("save as template refusal
+  respects ${focusOwner} focus", its approval-card half: with a real approval card beside the open launcher, answering
+  it with a click while the save is out leaves focus in the name field, and so does the refusal. The old case had the
+  click move focus to the card, which a press on a card no longer does, R-EN4P4; its other halves are above, and its
+  lost-focus half is superseded)
 
 Superseded: "save as template leaves composing Enter with the name editor" and "save as template keeps the draft on
 composing Escape", by the terminal file's `tests/ime-composition.spec.ts` entry, which supersedes that spec whole: these

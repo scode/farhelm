@@ -2,9 +2,10 @@
 //! container (which always ask), Retry on a failed deletion (which deletes again), a sandbox's Re-run of its failed
 //! setup (the creation question, or none under Tensorlake's own skip), the deletion and rerun actions each refusing
 //! while a session launch is in flight, and Resume (which never asks) and Suspend (which asks unless every session
-//! there is known idle), which a launch elsewhere does not hold.
+//! there is known idle), which a launch elsewhere does not hold. One test puts an agent's approval card over Delete
+//! sandbox's question.
 //!
-//! Every test starts from the Hosts panel's harness (`hosts/tests.rs`) over the reference hosts plus a Tensorlake
+//! Every other test starts from the Hosts panel's harness (`hosts/tests.rs`) over the reference hosts plus a Tensorlake
 //! sandbox `gpubox` (4) and a container `crate-1` (5), in a column of the sidebar's width and a window as large as the
 //! reference screens'. No test reaches a real provider: the fake helm answers every request.
 
@@ -16,7 +17,7 @@ use farhelm_proto::ui_channel::{
     Collection, CollectionState, HostStateView, HostView, KeyedEntry, PREFERENCES_KEY, RefreshView,
     SessionList,
 };
-use gpui::{TestAppContext, VisualTestContext, px, size};
+use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
 
 use crate::hosts::LAUNCH_IN_FLIGHT;
@@ -270,6 +271,68 @@ fn a_machines_mark_is_named_by_its_provider(cx: &mut TestAppContext) {
         hover_help(cx, "host-mark-5").as_deref(),
         Some("Container on one of your container hosts")
     );
+}
+
+// ---- An approval card over the deletion ----------------------------------------------------------------------------
+
+/// Why this matters (R-EN4P4, R-2J825, R-4PAGG): on Linux a click focuses the button it presses. Answering an agent's
+/// card over a sandbox's Delete question put focus on the card, and once the card went, focus moved to the nearest
+/// control under it, which was Delete sandbox; the user's next Enter then destroyed every session in the machine. The
+/// question starts on Cancel so that Enter is harmless, and a card must not undo that.
+///
+/// It runs in the real main window with a real card, since where the card sits over the question decides which control is
+/// nearest. Specified, where a click focuses controls: with `gpubox`'s Delete question open on Cancel and a request
+/// arriving over it, a click on the card's Deny once its pause is over sends the Deny and leaves focus on Cancel, and so
+/// does the card going; Enter then closes the question and deletes nothing.
+#[gpui::test]
+fn a_clicked_approval_card_leaves_a_machines_deletion_on_cancel(cx: &mut TestAppContext) {
+    use crate::approvals::answers::ARM_DELAY;
+    use crate::approvals::region_tests::{push, stop, waiting};
+    use crate::session_list::host_rail::tests::answer_everything;
+
+    let listed = [host(1, "local", connected()), sandbox(connected())];
+    let (mut helm, cx) = crate::session_list::tests::open_main(
+        cx,
+        vec![
+            crate::session_list::tests::listing(&["a"], &[session("a")]),
+            crate::session_list::tests::preferences(&["a"], None),
+            hosts(&listed),
+            waiting(&[]),
+        ],
+    );
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(true, cx));
+    cx.simulate_resize(size(px(1200.), px(700.)));
+    settle(cx);
+    answer_everything(&mut helm);
+
+    let avatar = center(cx, "host-rail-host-4");
+    cx.simulate_mouse_down(avatar, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(avatar, MouseButton::Right, Modifiers::none());
+    settle(cx);
+    click(cx, "host-menu-delete");
+    assert_eq!(answers(cx), ["Cancel", "Delete sandbox"]);
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("prompt-cancel"),
+        "premise: the question starts on Cancel"
+    );
+
+    push(&mut helm, &[stop("a", "box")], &[]);
+    settle(cx);
+    cx.executor().advance_clock(ARM_DELAY);
+    settle(cx);
+    click(cx, "approval-a-answer-deny");
+    let (_, body) = one_command(&mut helm, Method::Post, "/api/approvals/a");
+    assert_eq!(body, json!({ "answer": "deny" }), "the click answered");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+
+    push(&mut helm, &[], &["a"]);
+    settle(cx);
+    assert_eq!(label(cx, "approval-region"), None, "the card is gone");
+    assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+    keys(cx, "enter");
+    assert!(!any_open(cx), "Enter closed the question");
+    assert!(helm.commands().is_empty(), "and deleted nothing");
 }
 
 // ---- Delete sandbox and Delete container ---------------------------------------------------------------------------

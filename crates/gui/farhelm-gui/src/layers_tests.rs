@@ -4562,6 +4562,12 @@ type Place = Rc<dyn Fn(&Window) -> Option<gpui::Point<gpui::Pixels>>>;
 /// or nothing while `shown` is off. It keeps the region's rule ([`layers::install_approval_region`]): the card occludes,
 /// and nothing with a size or a listener is drawn while it is hidden. A press on Allow, or Enter on it, counts an
 /// answer; the card stays until the test hides it, as a real card goes once its answer is accepted.
+///
+/// Unlike a real card's buttons, which a press leaves unfocused (R-EN4P4), Allow follows the ordinary click rule. That
+/// lets these tests force focus onto the card while a dialog is open, to check what the layers do with it there. On a
+/// real card neither a press nor Tab gets there: opening a dialog moves focus into it, and Tab stays inside. The one
+/// route seen in the code is an accessibility request to focus the card's button, which GPUI grants without asking the
+/// layers; nobody has tried it with a screen reader.
 struct Card {
     allow: FocusHandle,
     shown: Rc<Cell<bool>>,
@@ -4719,9 +4725,8 @@ fn an_approval_card_stays_usable_over_a_dialog(cx: &mut TestAppContext) {
 /// close as one its opener closes, so the opener's close stands for all of them.
 ///
 /// The old cases focused Allow without answering. With a dialog open, Tab stays inside the dialog and never reaches the
-/// card; the GUI crates' lints ban moving focus directly, and the test seam that forces it is kept for states no user
-/// reaches, while a user reaches this one: a press on Allow released off it focuses it (a click focuses controls here)
-/// without the click that answers.
+/// card, and the GUI crates' lints ban moving focus directly. So a press on Allow released off it focuses it, without the
+/// click that answers. Only this stand-in lets a press do that; [`Card`] says how focus could get onto a real card.
 ///
 /// Specified, where a click focuses controls: with focus put on Allow while a dialog is open, answering nothing, a late
 /// move the dialog makes inside itself does nothing, and the dialog closing leaves focus on Allow, still with nothing
@@ -5228,13 +5233,14 @@ fn closing_a_dialog_takes_its_descendants_and_leaves_the_cards_raised_layers(
     );
 }
 
-/// Why this matters: on macOS, the one platform with Tunnel and open, a press on a card's button moves no focus, so a
-/// card pressed over a dialog leaves focus in that dialog, and the layer the card opens would be taken for the dialog's
-/// own. Its opener says where it came from instead ([`layers::opened_from_approval_card`]), and the dialog's owner
-/// closing the dialog must leave the card's layer open, as on Linux.
+/// Why this matters: a press on a card's button moves no focus (R-EN4P4), so a card pressed over a dialog leaves focus in
+/// that dialog, and the layer the card opens would be taken for the dialog's own. Its opener says where it came from
+/// instead ([`layers::opened_from_approval_card`]), and the dialog's owner closing the dialog must leave the card's layer
+/// open.
 ///
-/// Premises, under the macOS click rule: a dialog holds focus; a press on the card's Allow answers the card and leaves
-/// focus on the dialog's control; a second dialog opened then takes focus, and its opener calls
+/// Premises, under the macOS click rule, which makes the stand-in's Allow leave focus alone as a real card's does: a
+/// dialog holds focus; a press on the card's Allow answers the card and leaves focus on the dialog's control; a second
+/// dialog opened then takes focus, and its opener calls
 /// `opened_from_approval_card`. Specified: closing the first dialog closes it alone; the second stays open with focus
 /// on its control.
 #[gpui::test]

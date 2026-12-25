@@ -114,8 +114,8 @@
 //!   about layers ([`any_open`], Tab's trap, where focus recovers, Escape's [`dismiss_top`]) sees them.
 //! - **One approval region that is not a layer either** ([`install_approval_region`]): where R-1Q5TH's independent
 //!   agent approval cards stay usable while a dialog is open, so it is drawn over every dialog but a raised one (its
-//!   rung on the z-order ladder below). Unlike the pills it takes presses and focus; like them, nothing that asks about
-//!   layers sees it, and it is installed once per window, never shown or hidden.
+//!   rung on the z-order ladder below). Unlike the pills it takes presses and can hold focus; like them, nothing that
+//!   asks about layers sees it, and it is installed once per window, never shown or hidden.
 //!   `crates/gui/farhelm-gui/src/layers/CONTRACT.md` says why it has this shape and which of its behaviors follow from
 //!   the rules above.
 //! - **One layer may be raised above the approval region** ([`above_approval_region`]), and every layer opened over it
@@ -1437,8 +1437,8 @@ fn open(
 
 /// The layer a layer opening now is opened from, its parent, read from where focus is before the open moves it; the
 /// rules, in order, and why each is so, are [`close`]'s. Only a layer that holds focus is ever a parent: a popover that
-/// never takes focus never held the focus anything was opened from. This sees only focus; a card's opener that leaves
-/// focus where it was (macOS) clears the result afterwards ([`opened_from_approval_card`]).
+/// never takes focus never held the focus anything was opened from. This sees only focus, which a press on a card leaves
+/// where it was (R-EN4P4), so a card's opener clears the result afterwards ([`opened_from_approval_card`]).
 fn parent_for_new_layer(stack: &LayerStack, window: &Window, cx: &App) -> Option<LayerId> {
     let holders = || stack.layers.iter().rev().filter(|layer| layer.takes_focus);
     let holding = holders().find(|layer| {
@@ -1567,7 +1567,7 @@ fn close_later(window: AnyWindowHandle, id: LayerId, cx: &mut App) {
 ///    opens (its tunnel warning, the agent's Add host) is about that card's request, not about the dialog under it.
 ///    R-2805S: "Nothing closes a dialog, menu, popup list or confirmation it did not open", so the dialog's owner
 ///    closing it (a bulk question whose targets are gone) must leave the card's layer open. Focus alone cannot tell:
-///    on macOS a press on a card's button moves no focus, which stays in the dialog under the card, and rule 1 would
+///    a press on a card's button moves no focus (R-EN4P4), which stays in the dialog under the card, and rule 1 would
 ///    make that dialog the parent.
 /// 3. The topmost layer that holds focus, when focus is anywhere else: nowhere, or on a control no frame has drawn yet
 ///    (the start of a layer opened earlier in the same update), and the topmost such layer is the one the user is in.
@@ -2424,7 +2424,7 @@ pub fn install_approval_region(view: AnyView, window: &mut Window, cx: &mut App)
 /// opens included), so no other opener raises its layer.
 ///
 /// The old warning's backdrop was at 50 too, and blocked every card while it was up. Here the veil stays under the
-/// cards, so a press on a card outside the warning's box is the card's and focus may rest there, as R-1Q5TH has
+/// cards, so a press on a card outside the warning's box is the card's (it leaves focus alone, R-EN4P4), as R-1Q5TH has
 /// it ("independent agent approval cards stay usable" while a modal dialog is open). Decided by the
 /// foundations owner on 2026-11-15: R-1Q5TH's "stay usable" wins over the old app's blocking backdrop. The box
 /// occludes, so a press on it where it overlaps a card is the warning's.
@@ -2451,15 +2451,15 @@ pub fn above_approval_region(id: LayerId, window: &mut Window, cx: &mut App) {
 /// in the same update as a successful open, before anything can close the layer under it: Tunnel and open's warning
 /// and the agent's Add host, together with every layer that add opens later in Add host's place (the setup
 /// confirmation, and Add host reopened after a refused setup), which `setup::confirm` and `add::open_with` mark from
-/// the add's `from_agent`. Those open after Add host has returned focus to its opener, which on macOS is the covered
-/// dialog's control, so the focus rules alone would make them that dialog's too. A debug build fails on an `id` that
-/// is no longer open: the call came too late, and in a release build it does nothing.
+/// the add's `from_agent`. Those open after Add host has returned focus to its opener, which is the covered dialog's
+/// control when the card was pressed over one, so the focus rules alone would make them that dialog's too. A debug build
+/// fails on an `id` that is no longer open: the call came too late, and in a release build it does nothing.
 ///
-/// Focus cannot say where an open came from: on macOS a press on a card's button moves no focus
-/// (`focus::CLICK_FOCUSES_CONTROLS`), so a card pressed while a dialog is open leaves focus in that dialog, which would
-/// otherwise become the card layer's parent and take it along when its owner closes it. It is a call of its own rather
-/// than part of [`above_approval_region`]: the tunnel warning is raised however it opens (from Settings, where it does
-/// belong to Settings, as well as from a card), and the agent's Add host is not raised at all.
+/// Focus cannot say where an open came from: a press on a card's button moves no focus (R-EN4P4), so a card pressed
+/// while a dialog is open leaves focus in that dialog, which would otherwise become the card layer's parent and take it
+/// along when its owner closes it. It is a call of its own rather than part of [`above_approval_region`]: the tunnel
+/// warning is raised however it opens (from Settings, where it does belong to Settings, as well as from a card), and the
+/// agent's Add host is not raised at all.
 pub fn opened_from_approval_card(id: LayerId, window: &mut Window, cx: &mut App) {
     let Some(stack) = stack(window, cx) else {
         return;

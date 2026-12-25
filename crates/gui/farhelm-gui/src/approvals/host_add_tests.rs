@@ -905,9 +905,9 @@ fn offer(f: &mut Fixture<'_>, from_agent: bool) -> setup::Offer {
     })
 }
 
-/// Open a dialog unrelated to the add, with its one control focused, and no press or key: where focus is on macOS when
-/// a layer opens in Add host's place after Add host returned focus to its opener, if that opener was a control of a
-/// dialog the card was pressed over (a press there moves no focus).
+/// Open a dialog unrelated to the add, with its one control focused, and no press or key: where focus is when a layer
+/// opens in Add host's place after Add host returned focus to its opener, if that opener was a control of a dialog the
+/// card was pressed over (a press there moves no focus, R-EN4P4).
 fn unrelated_dialog(f: &mut Fixture<'_>) -> LayerId {
     let inside = handle(f.cx);
     let (dialog, _, _) =
@@ -927,7 +927,7 @@ fn owner_closes(f: &mut Fixture<'_>, dialog: LayerId) {
 
 /// Why this matters: R-2805S, "Nothing closes a dialog, menu, popup list or confirmation it did not open". An
 /// agent's setup confirmation opens in the place of Add host, which belongs to the request's card and to no dialog, so
-/// an unrelated dialog under it must not take it along when that dialog's owner closes it. On macOS the focus rules
+/// an unrelated dialog under it must not take it along when that dialog's owner closes it. The focus rules
 /// alone would make that dialog its parent (see [`unrelated_dialog`]). The card's Add host does not open over another
 /// dialog today ([`NotOpened::AnotherDialog`]), so the test asks the confirmation directly in that state. An ordinary
 /// add's confirmation keeps the focus rules, which also shows that it is the agent's add, not something else, that
@@ -971,7 +971,7 @@ fn an_agents_setup_confirmation_outlives_an_unrelated_dialog_under_it(cx: &mut T
 
 /// Why this matters: the same rule for Add host reopened after the helm refused an agent's setup. It is the request's
 /// Add host again ([`crate::hosts::add::Seed`]'s `from_agent`), opened once the confirmation has closed, so the focus
-/// rules alone would make a dialog under the card its parent on macOS, as for the confirmation. A dialog the user opens
+/// rules alone would make a dialog under the card its parent, as for the confirmation. A dialog the user opens
 /// while the setup is out means they moved on, which reopens nothing, so the test opens the unrelated dialog without
 /// a press. An ordinary add's reopened Add host keeps the focus rules, the contrast that shows the agent's add is what
 /// keeps the dialog open.

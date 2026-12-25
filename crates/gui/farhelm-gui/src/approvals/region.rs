@@ -207,9 +207,9 @@ pub struct Region {
     /// progress; Tunnel and open: a tunnel warning is already up), shown on that
     /// request's card until the next press.
     refused: Option<(String, HostText)>,
-    /// What a dialog opened from a card names as where focus returns when no control held focus at the press (a click
-    /// does not focus a button on macOS). Never drawn, so closing falls back to what held focus when the dialog opened,
-    /// or to the focus coordinator's recovery.
+    /// What a dialog opened from a card names as where focus returns when nothing held focus at the press; a click on
+    /// the card's button doesn't focus it (R-EN4P4). Never drawn, so closing falls back to what held focus when the
+    /// dialog opened, or to the focus coordinator's recovery.
     home: FocusHandle,
     /// The waiting list's scroll state, so Tab onto a header below its fold scrolls it into view.
     list_scroll: gpui::ScrollHandle,
@@ -542,7 +542,8 @@ impl Render for Region {
 // ---- Parts -----------------------------------------------------------------------------------------------------------
 
 /// One waiting request's header (`.approval-waiting`): what it asks, bold, then "From host" and the host as host text.
-/// Its accessible name says both, the host escaped as everywhere.
+/// Its accessible name says both, the host escaped as everywhere. Choosing it takes it out of the list, so a press must
+/// not leave focus on it (R-EN4P4).
 fn waiting_header(approval: &PendingApproval, cx: &App) -> Button {
     let palette = theme::palette(cx);
     let summary = model::sentence_case(&model::summary(&approval.action));
@@ -561,6 +562,7 @@ fn waiting_header(approval: &PendingApproval, cx: &App) -> Button {
         Role::Button,
     )
     .tier(Tier::Waiting)
+    .keeps_focus_on_press()
     .content(
         div()
             .flex()
@@ -622,6 +624,8 @@ fn late_notice(notice: Notice, height: Rc<Cell<Pixels>>, cx: &App) -> AnyElement
                 Role::Button,
             )
             .tier(Tier::Neutral)
+            // It goes with the notice, as an answer button does with its card (R-EN4P4).
+            .keeps_focus_on_press()
             .on_click(move |_, _, cx| notices::withdraw(notice.clone(), cx)),
         )
         .child(height_tracker(height))

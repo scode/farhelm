@@ -146,10 +146,12 @@ bell, the host rail's notices panel, status sounds).
 
 **The approval region and the raised warning**
 
-- R-YNWCW: The approval region is drawn above every dialog and popover but a raised one, and takes presses and focus.
+- R-YNWCW: The approval region is drawn above every dialog and popover but a raised one, takes presses, and can hold
+  keyboard focus.
 - R-0FVHQ: The approvals feature installs the region once per window; it is not a layer.
 - R-8JN3P: The region's view occludes what it draws and draws nothing with a size or listener when empty.
-- R-EN4P4: Approval cards over a dialog keep their presses and focus; Tab goes from a card into the dialog only.
+- R-EN4P4: Approval cards over a dialog keep their presses, and focus that is on them; a press on a card leaves focus
+  where it was; Tab goes from a card into the dialog only.
 - R-P1QYF: An approval card ignores Escape and prevents dismissal behind it. Without a layer, active dictation can still
   take Escape (R-X7RG1).
 - R-B9746: A view reading `drawn_bounds` picks its anchor from its own state, not from `None`.
@@ -601,9 +603,11 @@ test:crates/gui/farhelm-gui/src/layers_tests.rs::a_raised_layers_box_is_drawn_ab
 
 Beyond R-1Q5TH (independent approval cards stay usable over a modal dialog): the approval region
 (`layers::install_approval_region`) is a feature-supplied element drawn above every dialog and popover but a raised one
-without being a layer, and the cards live in it. Unlike the pills it takes presses and focus.
+without being a layer, and the cards live in it. Unlike the pills it takes presses, and Tab can put focus on its
+controls (R-EN4P4).
 
-enforced_by: test:crates/gui/farhelm-gui/src/layers_tests.rs::an_approval_card_stays_usable_over_a_dialog
+enforced_by: test:crates/gui/farhelm-gui/src/layers_tests.rs::an_approval_card_stays_usable_over_a_dialog,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_card_still_scrolls_and_answers_from_the_keyboard
 
 ### R-0FVHQ: Installed once, never shown or hidden
 
@@ -624,13 +628,18 @@ enforced_by: review
 ### R-EN4P4: Cards over dialogs
 
 What the cards need over a dialog follows from the rules above, and tests show it: a press on a card is the card's,
-since it is drawn above the veil and occludes; a dialog closing, or its subject going, leaves focus on a card; the
-dialog's late focus moves refuse while focus is on a card; Tab from a card goes back into the dialog, while the dialog's
-own Tab never reaches it; and a focused card control going away sends focus into the topmost dialog, or home.
+since it is drawn above the veil and occludes, and a press anywhere on it, its buttons and scrolling text included,
+leaves focus where it was on every platform, so a question under it keeps focus on the answer that had it; a dialog
+closing, or its subject going, leaves focus on a card; the dialog's late focus moves refuse while focus is on a card;
+Tab from a card goes back into the dialog, while the dialog's own Tab never reaches it; and a focused card control going
+away sends focus into the topmost dialog, or home.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_press_on_an_approval_card_answers_it_and_leaves_the_quick_switcher_open,
-test:crates/gui/farhelm-gui/src/layers_tests.rs::focus_on_an_approval_card_outlives_the_dialog_and_goes_home_with_the_card
+test:crates/gui/farhelm-gui/src/layers_tests.rs::focus_on_an_approval_card_outlives_the_dialog_and_goes_home_with_the_card,
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_clicked_approval_card_leaves_a_machines_deletion_on_cancel,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_press_on_a_card_leaves_the_keyboard_where_it_was,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::add_host_opened_with_a_click_returns_focus_to_where_it_was
 
 ### R-P1QYF: Escape on a card
 
@@ -668,8 +677,8 @@ test:crates/gui/farhelm-gui/src/layers_tests.rs::a_raised_layers_box_is_drawn_ab
 ### R-JTDP4: The raised veil stays under the cards
 
 The raised warning's veil stays under the approval cards, as an ordinary dialog's does, but above the launch pill. So a
-press on a card beside the warning is the card's and focus may rest there, while a press on the warning's box where it
-overlaps a card is the warning's, so the cards stay usable beside it (R-1Q5TH).
+press on a card beside the warning is the card's and leaves focus where it was (R-EN4P4), while a press on the warning's
+box where it overlaps a card is the warning's, so the cards stay usable beside it (R-1Q5TH).
 
 enforced_by: test:crates/gui/farhelm-gui/src/layers_tests.rs::cards_beside_a_raised_dialog_stay_usable
 

@@ -669,15 +669,19 @@ impl Button {
         self
     }
 
-    /// On Linux, a press leaves keyboard focus where it was instead of focusing the button, as the Linux click rule
-    /// otherwise would (the focus coordinator's [`focus::OnPress::Keep`]); Tab still reaches it. For a pointer control
-    /// that stands in for the window system's own, whose clicks never take focus: the Linux window's drawn title bar
-    /// (`desktop::linux_title_bar`; the migration's coordinator granted the exception on 2026-11-14).
+    /// A press leaves keyboard focus where it was instead of focusing the button, as the Linux click rule otherwise
+    /// would (the focus coordinator's [`focus::OnPress::KeepControl`]); Tab still reaches it as it reaches any button.
+    /// Nothing changes on macOS, where a click focuses no button anyway.
     ///
-    /// Nothing changes on macOS, where a click focuses no button anyway, and where tracking a button as `Keep` would
-    /// put it in Tab's order even with the system's Keyboard navigation setting off.
+    /// For a button that must not take the keyboard from what the user is working in:
+    ///
+    /// - one that stands in for the window system's own, whose clicks never take focus: the Linux window's drawn title
+    ///   bar (`desktop::linux_title_bar`; the migration's coordinator granted the exception on 2026-11-14);
+    /// - one beside a field that the user goes on typing in: the SSH sign-in form's;
+    /// - one in the approval area, which goes away with its card. Focus left on it would then move to whichever control
+    ///   of the dialog underneath is nearest, which can be Delete in a question that started on Cancel (R-EN4P4).
     pub fn keeps_focus_on_press(mut self) -> Self {
-        self.keeps_focus = cfg!(target_os = "linux");
+        self.keeps_focus = true;
         self
     }
 
@@ -1488,7 +1492,7 @@ impl RenderOnce for Button {
             super::with_hover_help(button, &self.id, &help, true, Some(&focus), window, cx);
         let button = if enabled {
             let on_press = if self.keeps_focus {
-                focus::OnPress::Keep
+                focus::OnPress::KeepControl
             } else {
                 focus::OnPress::Control
             };

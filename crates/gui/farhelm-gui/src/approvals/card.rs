@@ -16,6 +16,10 @@
 //! is a sentence of its own ([`wrapping`]).
 //!
 //! The card does not decide what an answer does: each answer button calls the region's `on_answer`, which sends it.
+//!
+//! NOTE: nothing on the card takes keyboard focus from a press, on any platform (R-EN4P4). The card can go at any moment,
+//! and focus left on it would then move to the nearest control of a dialog underneath. Every control added here has to
+//! say so: a button with [`Button::keeps_focus_on_press`], a scroll stop with [`focus::OnPress::Keep`].
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -413,7 +417,8 @@ fn from_line(
                 from.id.clone(),
             )
             .accessible_name(FROM_COPY_NAME)
-            .compact(),
+            .compact()
+            .keeps_focus_on_press(),
         )
 }
 
@@ -510,7 +515,8 @@ fn value(card: &Card, fact: &Fact, palette: &Palette) -> AnyElement {
                     raw.clone(),
                 )
                 // A full-size button, as the old target-ID Copy was (`.btn`); only the From line's Copy ID is compact.
-                .accessible_name(fact.copy_name().unwrap_or_default()),
+                .accessible_name(fact.copy_name().unwrap_or_default())
+                .keeps_focus_on_press(),
             )
             .into_any_element(),
         Fact::Permission(chips) => permission(id, &fact.label(), chips, palette),
@@ -642,6 +648,7 @@ impl RenderOnce for FactLine {
                 &handle,
                 &scroll,
                 Axis::Horizontal,
+                focus::OnPress::Keep,
                 Role::Region,
                 label,
                 Ring::default(),
@@ -835,6 +842,7 @@ impl RenderOnce for LongText {
             lines,
         )
         .scroll(&scroll)
+        .keeps_focus_on_press()
         .min_height(BOX_MIN_HEIGHT)
         .max_height(px(9.6 * 16. + 14.));
         let text_box = if monospace {
@@ -1027,6 +1035,7 @@ fn answer_button(card: &Card, answer: &Answer, busy: bool, on_answer: OnAnswer) 
             Tier::Neutral
         })
         .busy(busy)
+        .keeps_focus_on_press()
         .on_click(move |_, window, cx| on_answer(chosen, window, cx));
     match sentence {
         Some(sentence) => button.content(sentence.named_by_parent()),
