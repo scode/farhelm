@@ -692,5 +692,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   conversation, but the desktop can't tell it from another one, so the choices go there too. That a `/clear` drops them
   as well was added while the plan was built, since it leaves the run and the phase as they are. Source: triage outcome
   `thought-fold-moves-after-reattach.md`, plan `direct-transcript-reads-right`.
+- 2026-12-24 (R-F20D9, R-Q76YA): the maintainer decided that an empty turn has no `Turn complete` once a prompt comes
+  right after it. The count of new lines used to take the row's arrival for output, against the rule's own words, and
+  now leaves out both its coming and its going. Source: triage outcome `overtaken-prompt-shows-turn-complete.md`, plan
+  `direct-transcript-reads-right`.
 
 retired: R-89Q4W

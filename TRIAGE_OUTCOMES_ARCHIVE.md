@@ -69421,3 +69421,45 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `psskxsyk`, bookmark
   `plan/direct-transcript-reads-right/06-thought-folds`,
   [#6275](https://github.com/scode/farhelm/pull/6275/changes).
+
+## overtaken-prompt-shows-turn-complete.md
+
+- Outcome: `fix spec+code`
+- Assessment: You send two messages quickly, or type several while the agent is starting. The first gets a line saying
+  its turn is complete after 0 seconds, though the agent has not answered anything yet. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-supervisor/src/direct_agent/acp.rs:3411 ends the
+  open turn as a normal finish when a new prompt goes out, and `send_queued` (3492) sends all held prompts at one
+  instant. The interface's direct_agent/transcript/work.rs records an empty end and transcript.rs (about 2090) draws
+  `Turn complete` with 0s. R-S4ME6 records the replaced turn as finished and R-P2FZ3 draws that line for a turn with no
+  work or reply; neither accepts this result with a reason. Not verified: Read from source, not run. Bucket: `other`.
+  other is right: a misleading line; both messages do reach the agent.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix spec+code`. Rules to change: R-P2FZ3.
+- Completion criteria: Shapes: (a) leave the line out when the next item is another prompt; this also hides a truly
+  empty turn followed by a message; (b) mark a replaced turn in the stream, which needs a protocol bump. Suggested: (a),
+  stated in the rule. About 40 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `pqnmsqlq`, bookmark
+  `plan/direct-transcript-reads-right/07-turn-end`,
+  [#6278](https://github.com/scode/farhelm/pull/6278/changes).
+
+## notice-mid-thought-ends-thinking-label.md
+
+- Outcome: `fix code`
+- Assessment: The agent is thinking and an ordinary notice arrives. The heading changes to wording for finished thoughts
+  although the agent is still thinking, and changes back when more thinking arrives. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs, end of
+  `work()`: the label needs the group to reach the last item, so a notice after it switches the heading, while
+  transcript.rs `add` keeps the thought open across an ordinary notice and the activity line still says thinking.
+  R-F20D9 says the heading is `Thinking` while a thought is the running turn's newest activity, and that ordinary
+  notices don't interrupt a thought. Not verified: Read from source, not run. Bucket: `other`. other is right: a label
+  that corrects itself.
+- Decision: One question settled 22 findings: "Should what's on screen catch up once the situation it describes is
+  over?" The maintainer chose "Fix them all" on 2026-12-24: A message is tied to what it is about and goes away with it.
+  For this finding that means `fix code`.
+- Completion criteria: Ignore trailing ordinary notices when deciding whether the thought is still the newest activity,
+  with one test. About 20 lines, tests included.
+- Execution: Fixed as decided. Change `pqnmsqlq`, bookmark
+  `plan/direct-transcript-reads-right/07-turn-end`,
+  [#6278](https://github.com/scode/farhelm/pull/6278/changes).

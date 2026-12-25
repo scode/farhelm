@@ -122,7 +122,8 @@
 //! A fold changes the row count too, without anything arriving: a drawer the user opens adds its body's rows, and in
 //! open work a call that fails opens its drawer by default, as a refusal does that arrives after its call completed.
 //! The model keeps the net rows such fold changes added ([`Transcript::fold_rows`]), so the view can take them out of
-//! its count of new rows as it takes a trim's.
+//! its count of new rows as it takes a trim's. The row that ends an empty turn is counted with them, both when it comes
+//! and when a prompt right after it takes it away: it only settles the turn and is nothing new to read (R-Q76YA).
 //!
 //! Every change that can change the rows (an event, a fold) bumps [`Transcript::generation`], which is what the view
 //! keys its cache of laid-out rows by, so a frame that changed nothing here (a clock tick, a hover, a scroll) lays out
@@ -1197,6 +1198,10 @@ impl Transcript {
                 if self.phase == Some(DirectAgentPhase::Starting) {
                     self.settling = true;
                 }
+                // The prompt takes away the row of an empty turn right before it. That is no output that left.
+                if !self.replaying && self.newest().is_some_and(|last| self.ends_empty(last)) {
+                    self.fold_rows -= 1;
+                }
                 self.push(Item::Prompt {
                     text,
                     attachments,
@@ -1412,6 +1417,10 @@ impl Transcript {
                     elapsed,
                     uncertain,
                 });
+                // The row that says so is no output that arrived.
+                if !self.replaying && self.ends_empty(self.items.len() - 1) {
+                    self.fold_rows += 1;
+                }
             }
             DirectAgentOutput::SessionMetaUpdated(meta) => self.meta = meta,
             DirectAgentOutput::Notice { kind, text } => {
@@ -1657,10 +1666,10 @@ impl Transcript {
 
     /// The net rows that fold changes have added to [`Transcript::rows`] since the model was made, rebuilds included: a
     /// drawer or work the user opened, folded or expanded, a group that formed or split, a finish or a refusal that
-    /// changed a default, and notices a phase change hid or showed again. Negative when more rows were folded away than
-    /// opened. The view takes it out of the rows it counts as appended, so opening a drawer reads as nothing new and
-    /// two reads joining as the second finishes, or startup output hiding once the agent is ready, hide nothing that
-    /// arrives after.
+    /// changed a default, notices a phase change hid or showed again, and the row of an empty turn's end as it came or
+    /// went ([`Transcript::ends_empty`]). Negative when more rows were folded away than opened. The view takes it out of
+    /// the rows it counts as appended, so opening a drawer reads as nothing new and two reads joining as the second
+    /// finishes, or startup output hiding once the agent is ready, hide nothing that arrives after.
     pub(crate) fn fold_rows(&self) -> isize {
         self.fold_rows
     }
@@ -4073,12 +4082,12 @@ mod tests {
         }
     }
 
-    /// Why: an end the user can't see looks like a turn that still runs, and only rows the reader can see may count as
-    /// new output.
+    /// Why: an end the user can't see looks like a turn that still runs. Only a row that tells the reader something they
+    /// don't know may count as new output, and `Turn complete` doesn't (R-Q76YA).
     ///
     /// Spec: a turn that ended normally with nothing to show has one quiet row, with its time if that is known. After a
     /// reply it has none. A cancellation, refusal, limit or error always has one, whatever is known of its time. No
-    /// start has a row.
+    /// start has a row. The quiet row is left out of the count of new lines, and the others are in it.
     #[test]
     fn turn_boundaries_only_draw_an_empty_or_an_exceptional_end() {
         use StopReason::*;
@@ -4114,7 +4123,7 @@ mod tests {
             } else {
                 assert_eq!(rows[0].timing, span);
             }
-            assert_eq!(t.fold_rows(), 0);
+            assert_eq!(t.fold_rows(), isize::from(reason == EndTurn));
         }
         let mut answered = Transcript::default();
         for event in [

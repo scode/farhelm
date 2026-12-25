@@ -90,6 +90,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   ended. The terminal stays connected to its last screen then, and what is typed there is discarded, so the path used to
   vanish without a word. Source: triage outcome `upload-into-ended-terminal-vanishes.md` ("Fix them all"), plan
   `files-arrive-whole`.
+- 2026-12-24 (R-P2FZ3): the maintainer decided that `Turn complete` goes whenever a prompt comes right after the turn,
+  even if the turn really came to nothing. An agent that takes prompts during a turn makes both look the same, and the
+  stream isn't changed to tell them apart. Source: triage outcome `overtaken-prompt-shows-turn-complete.md`, plan
+  `direct-transcript-reads-right`.
 - 2026-12-24 (R-P2FZ3): the maintainer decided that a reattach closes a thought again when it can't tell which one the
   user had opened. Folds used to stay without exception, and since a thought is known only by its number, one the user
   never opened could be open instead. Source: triage outcome `thought-fold-moves-after-reattach.md`, plan

@@ -81,16 +81,17 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   suggests success. Click to expand or collapse a 12-line preview. A folded row takes one line, cut with `…`, and shows
   its whole first title line once open. A turn's start draws no row. Plain replies without work leave no normal footer;
   a normal stop known to have had neither work nor reply leaves a quiet `Turn complete` row (with compact duration when
-  known). Answered asks leave one line, queued/`sending…` rows show host-queued and in-flight prompts, a refusal of the
-  user's own input stays below a reply or thought still arriving and never splits it, startup notices hide on
-  ready/lost, and closed surfaces replace the editor with a calm status line. While connected, the activity line above
-  the editor shows a ready agent's waiting request, else its waiting form, else a running turn's current operation, else
-  `Sending` for a prompt on its way to an idle agent, on one line, with the open turn's time beside its status and a
-  selected tool call's time after five seconds (detail). For an idle, ready agent it is not drawn, and the lit elbow and
-  an accessible `Ready` say so. The prompt strip fits its pane by moving labels above values, then cutting values
-  (detail). Shrink permission details before scrolling options to keep the draft visible. For R-3WY57's reply ages and
-  live and frozen turn, tool and approval times, use one shared clock at a time and expose values on demand (detail). A
-  waiting form (R-YC4WY) comes right after a waiting request, on the activity line and above the draft.
+  known) unless a prompt comes right after it. Answered asks leave one line, queued/`sending…` rows show host-queued and
+  in-flight prompts, a refusal of the user's own input stays below a reply or thought still arriving and never splits
+  it, startup notices hide on ready/lost, and closed surfaces replace the editor with a calm status line. While
+  connected, the activity line above the editor shows a ready agent's waiting request, else its waiting form, else a
+  running turn's current operation, else `Sending` for a prompt on its way to an idle agent, on one line, with the open
+  turn's time beside its status and a selected tool call's time after five seconds (detail). For an idle, ready agent it
+  is not drawn, and the lit elbow and an accessible `Ready` say so. The prompt strip fits its pane by moving labels
+  above values, then cutting values (detail). Shrink permission details before scrolling options to keep the draft
+  visible. For R-3WY57's reply ages and live and frozen turn, tool and approval times, use one shared clock at a time
+  and expose values on demand (detail). A waiting form (R-YC4WY) comes right after a waiting request, on the activity
+  line and above the draft.
 - R-XJGTX: Desktop side of R-Q52B9: transcript and editor follow shared terminal text size and its shortcut never
   reaches the editor.
 - R-99F5K: Beyond R-Z6HX9/R-EAST9/R-47Y29: on macOS, remote loopback links, tunnelable or not, require the remote-host
@@ -665,14 +666,16 @@ per draw (R-SAQ39, R-Y3VKS).
 
 Show elapsed turn time beside the activity line's status and freeze it on the turn's work, as above. A normal end leaves
 a row of its own only when the turn has neither work nor a reply to show: a quiet `Turn complete`, with the time if it
-is known. A turn that lost output or whose start is cut away gets none, since what is missing may be what it did. A
-cancelled, refused, limited or failed turn always leaves one, in its own words and color. A turn's start draws no row,
-so it never counts as a new line (R-Q76YA). Show each tool's time on its drawer, including inside an expanded
-exploration group, which has no timer. The ask bar shows `waiting` with the time since the request and the one-line
-answer or withdrawal shows `waited` with the frozen duration. Use R-3WY57's compact spans on work groups and
-`Turn complete`, its unpadded units for both times on the activity line, and `m:ss` or `h:mm:ss` everywhere else. Apply
-R-3WY57's omissions for unavailable times, backwards endpoints, lost continuity and calls first seen complete. A trim
-matters only if it costs a needed observation. Ticks leave the highlighted answer and the 400 ms guard alone (R-K1HWE).
+is known. A turn that lost output or whose start is cut away gets none, since what is missing may be what it did. Nor
+does one that a prompt follows directly, since the agent may still be working on what the turn was about (R-P2FZ3). A
+refusal of this viewer's own input between the two doesn't count, since it is gone after a reattach. A cancelled,
+refused, limited or failed turn always leaves one, in its own words and color. A turn's start draws no row, so it never
+counts as a new line (R-Q76YA). Show each tool's time on its drawer, including inside an expanded exploration group,
+which has no timer. The ask bar shows `waiting` with the time since the request and the one-line answer or withdrawal
+shows `waited` with the frozen duration. Use R-3WY57's compact spans on work groups and `Turn complete`, its unpadded
+units for both times on the activity line, and `m:ss` or `h:mm:ss` everywhere else. Apply R-3WY57's omissions for
+unavailable times, backwards endpoints, lost continuity and calls first seen complete. A trim matters only if it costs a
+needed observation. Ticks leave the highlighted answer and the 400 ms guard alone (R-K1HWE).
 
 Hold one `ticker::Clock` for the view (R-6JJR1, R-S3PJN). Use `every_second` while showing any running count (a
 listening dictation's included, R-EF4P7), refreshing reply ages with it. A dated call on the activity line needs it from
@@ -734,6 +737,8 @@ test:transcript/work.rs::a_call_is_unfinished_only_while_nothing_can_have_hidden
 test:transcript/work.rs::a_call_counts_once_where_it_first_shows,
 test:transcript/work.rs::a_rejected_call_is_no_failure,
 test:transcript/work.rs::only_a_turn_with_neither_work_nor_reply_ends_empty,
+test:transcript/work.rs::a_prompt_takes_the_row_of_an_empty_turn_right_before_it,
+test:transcript/work.rs::lost_output_takes_the_turns_time_and_the_thinking_with_it,
 test:transcript.rs::a_refusal_leaves_an_arriving_reply_whole,
 test:transcript.rs::a_refusal_leaves_an_arriving_thought_whole,
 test:transcript.rs::a_refusal_gives_an_arriving_reply_no_age,
