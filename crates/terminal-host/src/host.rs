@@ -3108,7 +3108,16 @@ mod tests {
     /// without a signal pipe; with one, -1 (no timeout) while idle and the
     /// Hello deadline, within `HELLO_TIMEOUT`, while a connection waits; a
     /// deadline about 5.5 ms away gives at least the remaining time rounded
-    /// up; a paused listener's resumption counts as a deadline too.
+    /// up; a paused listener's resumption counts as a deadline too, and so
+    /// does the client's `flush_deadline`. That last one is what ends a host
+    /// after `Shutdown` when the client stopped reading (SPEC.md, "Ending"):
+    /// the client's socket is full and the listener is no longer polled, so
+    /// with a quiet program nothing else wakes the host. After an `Error` it
+    /// closes the stalled connection on time.
+    ///
+    /// The host is not stepped once that client is in place: with a fake
+    /// signal pipe nobody writes to, a host that lost the deadline would
+    /// block in `poll` for good, beyond the reach of any deadline here.
     #[test]
     fn poll_waits_until_the_nearest_deadline_or_indefinitely() {
         let dir = tempfile::tempdir().unwrap();
@@ -3141,6 +3150,22 @@ mod tests {
         host.host.pending.clear();
         host.host.accept_paused_until = Some(Instant::now() + Duration::from_millis(50));
         assert!((1..=50).contains(&host.host.poll_timeout()));
+        host.host.accept_paused_until = None;
+        assert_eq!(host.host.poll_timeout(), -1, "premise: nothing else is due");
+        let flush = Instant::now() + Duration::from_millis(50);
+        host.host.client = Some(Client {
+            flush_deadline: Some(flush),
+            ..bare_client()
+        });
+        let timeout = host.host.poll_timeout();
+        // At most the 50 ms set, at least what was left once the call
+        // returned: 0 if the machine stalled past it, which is right.
+        let left = flush.saturating_duration_since(Instant::now());
+        let shortest = left.as_micros().div_ceil(1000) as libc::c_int;
+        assert!(
+            (shortest..=50).contains(&timeout),
+            "timeout {timeout} with a client to give up on, expected {shortest}..=50"
+        );
     }
 
     /// While accepting is paused (after `accept` ran out of descriptors),

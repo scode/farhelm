@@ -2791,10 +2791,15 @@ mod tests {
     /// the pipe is read, its bytes reach the pipe whole and in order, the
     /// written position reaches its end, and the second client, which sent
     /// nothing, receives no `InputAck`.
+    ///
+    /// Each filler byte depends on its position, repeating every 251 bytes (a
+    /// prime, so that being off by a pipe page or a power of two never lands
+    /// on equal bytes). A write resumed at the wrong place then shows; a
+    /// filler of one letter would hide it.
     #[test]
     fn accepted_input_outlives_its_connection() {
         let mut stepped = Stepped::new();
-        let filler = vec![b'f'; 1 << 20];
+        let filler: Vec<u8> = (0..1usize << 20).map(|index| (index % 251) as u8).collect();
         let mut first = UnixStream::connect(&stepped.socket).unwrap();
         let mut bytes = encode_client(&ClientMessage::Hello {
             version: 1,
@@ -3501,12 +3506,17 @@ mod tests {
     /// `Hello` deadline, within the last second of `HELLO_TIMEOUT`, once a
     /// connection waits; a deadline about 5.5 ms away gives at least the
     /// remaining time rounded up; a paused listener's resumption counts as
-    /// a deadline too.
+    /// a deadline too, and so does the client's `flush_deadline`. That last
+    /// one is what ends a host after `Shutdown` when the client stopped
+    /// reading (R-QKWRB): the client's socket is full and the listener is no
+    /// longer polled, so with a quiet program nothing else wakes the host.
+    /// After an `Error` it closes the stalled connection on time.
     ///
     /// The test never steps the host once its timeout is -1: with a fake
     /// signal pipe nobody writes to, a host that regressed could then block
     /// in `poll` for good, beyond the reach of any deadline in the test. It
-    /// accepts the waiting connection by calling `accept` directly instead.
+    /// accepts the waiting connection by calling `accept` directly instead,
+    /// and puts the flushing client in place by hand.
     #[test]
     fn poll_waits_until_the_nearest_deadline_or_indefinitely() {
         assert!(
@@ -3554,6 +3564,19 @@ mod tests {
         assert!(
             (shortest..=50).contains(&timeout),
             "timeout {timeout}, expected {shortest}..=50"
+        );
+        host.host.accept_paused_until = None;
+        assert_eq!(host.host.poll_timeout(), -1, "premise: nothing else is due");
+        let flush = Instant::now() + Duration::from_millis(50);
+        host.host.client = Some(Client {
+            flush_deadline: Some(flush),
+            ..bare_client()
+        });
+        let timeout = host.host.poll_timeout();
+        let shortest = millis_up(flush.saturating_duration_since(Instant::now()));
+        assert!(
+            (shortest..=50).contains(&timeout),
+            "timeout {timeout} with a client to give up on, expected {shortest}..=50"
         );
     }
 

@@ -8286,41 +8286,6 @@
   the user to delete the host when its sandbox is gone. About 60 lines, tests included.
 - Execution: planned in `plans/queue/replaced-key-keeps-sandboxes.md`
 
-## host-flush-deadline-wakeup-untested.md
-
-- Outcome: `fix code`
-- Assessment: When a connection to a session's background process stalls while closing, Farhelm drops it after a time
-  limit. If a later change stopped the process from waking up for that limit, the stalled connection could linger and no
-  test would notice. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The wakeup
-  calculation is at crates/terminal-host/src/host.rs:426-429 and, in the agent host, host.rs:550-554. Tests that cover
-  the deadline force it to the current time (terminal host 4060 and 4574, agent host 4883 and 5023). The wakeup tests
-  (terminal host 3113, agent host 3511) check only the greeting deadline and the accept pause. Bucket: `other`. The
-  bucket fits, the code is right today.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: In each of the two existing wakeup tests, add a client with a known flush deadline and assert the
-  computed wait does not pass it. About 25 lines, tests included.
-- Execution: planned in `plans/queue/tests-protocol-and-hosts.md`
-
-## typing-test-passes-on-terminal-echo.md
-
-- Outcome: `fix code`
-- Assessment: A test is meant to show that what you type reaches the running program. The terminal repeats typed text by
-  itself, so the test would pass even if the program never got it. Confirmed. Checked on main (`230cbcdb1`) by reading
-  the code, not reproduced. crates/terminal-host/tests/host_lifecycle.rs:58-85 runs /bin/cat with terminal echo on and
-  looks for the typed text. Delivery is covered elsewhere: a_new_client_starts_from_the_accepted_snapshot (:449, echo
-  off), a_resize_reaches_the_program_and_the_stream, and the short-input test in host_process.rs. Bucket: `other`. The
-  bucket fits, low value because of the other coverage.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Turn echo off before starting cat and wait for a ready line before typing. About 8 lines, tests
-  included.
-- Execution: planned in `plans/queue/tests-protocol-and-hosts.md`
-
 ## terminal-host-spec-read-limit-off-by-one.md
 
 - Outcome: `fix spec`
@@ -8354,24 +8319,6 @@
   `fix code`.
 - Completion criteria: Port the agent host's boundary cases for each limit. Alternative: add only the tag and dimension
   cases to the existing invalid-message tables, about 30 lines. About 70 lines, tests included.
-- Execution: planned in `plans/queue/tests-protocol-and-hosts.md`
-
-## agent-input-order-tests-use-one-letter.md
-
-- Outcome: `fix code`
-- Assessment: When you send an agent a very long message, it is delivered in pieces. The automated checks use one
-  repeated letter, so a mistake that repeated, skipped or swapped parts of equal length could go unnoticed and the agent
-  would get garbled text. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  crates/agent-host/src/host.rs about 2795-2850 sends 1 MiB of `f`; tests/host_lifecycle.rs:119-165 sends 256 KiB of
-  `f`; the other partial-write tests (from 2873, the stuck-input tests and fill_the_pipe) use a single repeated byte
-  too. A wrong resume offset in write_input (`&segment.data[segment.written..]`) that keeps the length right would pass
-  all of them. No current defect was found in the shipped code. Bucket: `other`. `other` is right: no shipped defect.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Fill the large messages with bytes that depend on their position. The lifecycle test compares
-  text, so its filler must stay valid text. About 15 lines, tests included.
 - Execution: planned in `plans/queue/tests-protocol-and-hosts.md`
 
 ## agent-input-budget-across-takeover-untested.md
