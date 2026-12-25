@@ -202,10 +202,10 @@ Then, for each `[complete]` plan in queue order:
    `.agents/spec-compliance-review.md`, "Repeating a review" (using Tier 0 local close, Tier 1b `--since <prev-tip>`
    delta review against the last reviewed head — or the clean rebased tip step 2 verified against step 11 if step 2
    skipped — or Tier 2 when required); one that needs a design decision blocks the plan like a failing check without an
-   obvious fix. When the settings read at the round's start allow boats or the SSH test worker
+   obvious fix. When the settings read at the round's start give this slot boats or the SSH test worker
    (`plans/.agents/outside-files.md`, "The maintainer's settings"), or the maintainer has asked for Tensorlake in this
-   flow, run the slow suites there per `.agents/boat.md`, `.agents/test-worker.md` or `.agents/tensorlake.md`, within
-   the budget the maintainer gave.
+   flow, run the slow builds, lints and suites there per `.agents/boat.md`, `.agents/test-worker.md` or
+   `.agents/tensorlake.md`, within the budget the maintainer gave.
 5. Land the stack bottom-up per `jjstack`, marking each PR ready as it lands, and record each merged PR in the monitor
    log. Before each merge, run `queue status` and confirm the line still carries your claim id; if it does not, the
    maintainer released it, so stop landing that plan and treat it as released (`plans/.agents/landing.md`, "Starting and
