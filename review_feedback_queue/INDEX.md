@@ -2637,10 +2637,6 @@ consequences.
   `HostSentence::folded_title` (`host_text.rs:763`) cuts a right-to-left row at the text index under the right edge, so
   a slightly long Hebrew or Arabic row keeps only its first few characters.
 
-- [`startup-chime-for-old-remote-status.md`](startup-chime-for-old-remote-status.md) — At app start the waiting or
-  turn-finished sound plays for remote sessions that changed while the app was closed (`sounds/owner.rs:119`), because
-  stale rows count as known history (`R-J5VZS`).
-
 - [`notification-time-called-last-activity.md`](notification-time-called-last-activity.md) — A session's notification
   list labels each entry's full time 'Last activity \<time>' (`notices_bell.rs:636`), although it is when the
   notification was recorded; a test pins the wrong words.

@@ -15,13 +15,14 @@ use std::rc::Rc;
 use farhelm_helm_client::fake::FakeHelm;
 use farhelm_proto::approvals::{ApprovalAction, ApprovalSession, PendingApproval};
 use farhelm_proto::ui_channel::{
-    Availability, Collection, CollectionChanges, CollectionState, KeyedEntry, Preferences,
-    SESSION_QUERY_PATH,
+    Availability, Collection, CollectionChanges, CollectionState, ConnectionStage, HostStateView,
+    KeyedEntry, Preferences, RefreshView, SESSION_QUERY_PATH,
 };
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::json;
 
 use crate::main_view::MainView;
+use crate::session_list::host_rail::tests::{hosts, remote};
 use crate::session_list::tests::{
     Fixture, change, listing, listing_meta, preferences_state, selected, session,
 };
@@ -164,12 +165,18 @@ fn open_with<'a>(
     preferences: Preferences,
     active: bool,
 ) -> (FakeHelm, &'a mut VisualTestContext, Rc<Recorder>) {
+    let snapshot = vec![sessions, approvals(pending), preferences_state(preferences)];
+    open_snapshot(cx, snapshot, active)
+}
+
+/// [`open`] with the whole snapshot given, for a test that also says which hosts there are.
+fn open_snapshot(
+    cx: &mut TestAppContext,
+    snapshot: Vec<CollectionState>,
+    active: bool,
+) -> (FakeHelm, &mut VisualTestContext, Rc<Recorder>) {
     let (mut helm, _connection) = started(cx);
-    helm.connect(vec![
-        sessions,
-        approvals(pending),
-        preferences_state(preferences),
-    ]);
+    helm.connect(snapshot);
     cx.run_until_parked();
     let recorder = Rc::new(Recorder::default());
     let player = recorder.clone();
@@ -265,6 +272,120 @@ fn the_start_and_a_reset_record_what_is_there_silently(cx: &mut TestAppContext) 
         [Sound::Waiting],
         "a later edge rings again"
     );
+}
+
+/// The hosts collection with the one host `far` ([`FAR`]) in `state`, a `HostStateView` in the helm's wire form.
+fn far_host(state: serde_json::Value) -> CollectionState {
+    let mut collection = hosts(&[remote(FAR, "ops@far.example.invalid")]);
+    collection.entries[0].value["state"] = state;
+    collection
+}
+
+/// The registry id of the remote host in the tests about a host's first list. The session fixtures' own host is not in
+/// their snapshots, so its sessions are judged from the start.
+const FAR: i64 = 7;
+
+/// A host still being connected to, as at an app start.
+fn connecting() -> serde_json::Value {
+    json!(HostStateView::Connecting {
+        attempt: 1,
+        stage: ConnectionStage::ConnectingToHost,
+        last_error: None,
+    })
+}
+
+/// A connected host whose session list stands at `refresh`.
+fn connected(refresh: RefreshView) -> serde_json::Value {
+    json!(HostStateView::Connected {
+        identity: None,
+        build_version: "fixture".to_owned(),
+        old_version: false,
+        newer_version: false,
+        refresh,
+    })
+}
+
+/// `state` becomes the remote host's, as the helm pushes it, with nothing else changed.
+fn push_far(helm: &mut FakeHelm, state: serde_json::Value, cx: &mut VisualTestContext) {
+    let host = far_host(state);
+    helm.push(CollectionChanges {
+        collection: host.collection,
+        meta: host.meta,
+        upsert: host.entries,
+        remove: Vec::new(),
+    });
+    settle(cx);
+}
+
+/// The remote host connects and its first list arrives with session `r` in the status `state`: the connection, then
+/// the sessions, then the list's own success, which is the order the helm's reads give (sessions just before hosts).
+fn first_list(helm: &mut FakeHelm, state: &str, cx: &mut VisualTestContext) {
+    push_far(helm, connected(RefreshView::Pending), cx);
+    push_listing(helm, &[in_state("r", state).host(FAR)], &[], cx);
+    push_far(helm, connected(RefreshView::Ok { sessions: 1 }), cx);
+}
+
+/// R-J5VZS: what happened on a remote host while Farhelm was closed is part of the state already there at startup. The
+/// app knows it only once the host has connected, and used to ring for it as if it had just happened. A host that
+/// drops out later is another matter: the app was running, so what changed meanwhile is news. Specified: a start
+/// snapshot lists the remote session `r` as running, last known, while its host connects; the host connected without a
+/// list, and then its first list with `r` waiting, play nothing; `r` running and waiting again plays the waiting
+/// sound; after the host has gone and come back, `r` waiting in the new list plays it too.
+#[gpui::test]
+fn a_hosts_first_list_is_recorded_silently_and_a_reconnect_is_not(cx: &mut TestAppContext) {
+    let far = |state: &str| in_state("r", state).host(FAR);
+    let (mut helm, cx, recorder) = open_snapshot(
+        cx,
+        vec![
+            listing(&["r"], &[far("running").stale()]),
+            far_host(connecting()),
+            preferences_state(row(None, None, None)),
+        ],
+        false,
+    );
+    first_list(&mut helm, "waiting", cx);
+    assert_eq!(recorder.heard(), NOTHING, "the host's first list");
+    push_listing(&mut helm, &[far("running")], &[], cx);
+    push_listing(&mut helm, &[far("waiting")], &[], cx);
+    assert_eq!(recorder.heard(), [Sound::Waiting], "its next change");
+
+    push_listing(&mut helm, &[far("running")], &[], cx);
+    push_listing(&mut helm, &[far("running").stale()], &[], cx);
+    push_far(&mut helm, connecting(), cx);
+    first_list(&mut helm, "waiting", cx);
+    assert_eq!(recorder.heard(), [Sound::Waiting], "after a reconnect");
+}
+
+/// A reset starts the sounds' memory over, so a host that is away at that moment has not been heard in the new UI
+/// session, and its next list is a first one again (R-J5VZS). Specified: a host is listed and then lost; the channel
+/// breaks and a new snapshot still has the host connecting; its list with `r` waiting plays nothing; `r` running and
+/// waiting again plays the waiting sound, so the silence before it was the baseline's.
+#[gpui::test]
+fn after_a_reset_an_absent_hosts_next_list_is_a_first_one_again(cx: &mut TestAppContext) {
+    let far = |state: &str| in_state("r", state).host(FAR);
+    let snapshot = |r: Fixture, state: serde_json::Value| {
+        vec![
+            listing(&["r"], &[r]),
+            far_host(state),
+            preferences_state(row(None, None, None)),
+        ]
+    };
+    let (mut helm, cx, recorder) = open_snapshot(
+        cx,
+        snapshot(far("running"), connected(RefreshView::Ok { sessions: 1 })),
+        false,
+    );
+    push_listing(&mut helm, &[far("running").stale()], &[], cx);
+    push_far(&mut helm, connecting(), cx);
+    helm.break_channel();
+    settle(cx);
+    helm.connect(snapshot(far("running").stale(), connecting()));
+    settle(cx);
+    first_list(&mut helm, "waiting", cx);
+    assert_eq!(recorder.heard(), NOTHING);
+    push_listing(&mut helm, &[far("running")], &[], cx);
+    push_listing(&mut helm, &[far("waiting")], &[], cx);
+    assert_eq!(recorder.heard(), [Sound::Waiting], "its next change");
 }
 
 // ---- The quiet session -----------------------------------------------------------------------------------------------

@@ -70903,3 +70903,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   lines, tests included. The rule states the behavior.
 - Execution: Fixed as decided. Change `musmrosr`, bookmark `plan/status-follows-the-agent/09-unread-survives-restart`,
   [#6381](https://github.com/scode/farhelm/pull/6381/changes).
+
+## startup-chime-for-old-remote-status.md
+
+- Outcome: `fix code`
+- Assessment: You start Farhelm with remote hosts. A session there finished or began waiting while Farhelm was closed,
+  and once the host connects you hear the sound as if it had just happened. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. sounds/owner.rs:118 observe ignores whether a row is stale, and sounds/rules.rs:200
+  is silent only for the first observation. The helm's first snapshot does not wait for hosts
+  (farhelm-helm/src/ui_channel.rs about 221) and serves cached rows marked stale (aggregate.rs:220, about 500-515), so
+  the live status arrives later and looks like a change. farhelm-desktop/src/lib.rs waits only for the local supervisor.
+  sounds/owner/tests.rs has no stale row. Not verified: Not observed in a running app; also whether the local host's
+  first listing can arrive late in the same way. Bucket: `other`. `other` fits: a misleading sound, nothing lost.
+- Decision: One question settled 24 findings: "Should these separate, ordinary bugs be fixed?" The maintainer chose "Fix
+  them all" on 2026-12-24: Right-to-left wrapping is the largest, at about 250 lines. For this finding that means
+  `fix code`.
+- Completion criteria: Either record each session's first live status silently, or treat a stale status as unknown,
+  which also silences every later reconnect. About 60 lines, tests included.
+- Execution: Fixed as decided. Change `tmnswskq`, bookmark `plan/status-follows-the-agent/10-quiet-first-list`,
+  [#6382](https://github.com/scode/farhelm/pull/6382/changes).

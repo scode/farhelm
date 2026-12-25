@@ -21,8 +21,9 @@ agent-integration part; the notice bell is in the notifications-notices part.
 - R-E7RV8: Only Claude, Codex, Muse and Antigravity (Farhelm) report Waiting generally (Muse layout limits in R-WY0MX).
   Antigravity (TUI) reports it for workspace trust only and may show Idle while awaiting an answer (accepted).
 - R-KTGQA: The open session stays quiet while its window is active.
-- R-J5VZS: Initial session and approval state is silent; status sounds follow the sidebar's host selector and filters,
-  and changing that view silently records statuses.
+- R-J5VZS: Initial session and approval state is silent, each host's first session list included (accepted gaps in
+  detail); status sounds follow the sidebar's host selector and filters, and changing that view silently records
+  statuses.
 - R-2KP80: New approval requests sound regardless of the sidebar's host selector and filters.
 - R-H5SGN: An SSH question chimes as soon as the app sees it, even at startup or with the user in another app,
   regardless of the selected session and its mute setting.
@@ -149,10 +150,27 @@ test:crates/gui/farhelm-gui/src/sounds/rules.rs::the_quiet_session_stays_quiet
 ### R-J5VZS: Silent start and the sidebar's view
 
 The session and approval state already there at startup plays no sound (an SSH question can still chime at startup,
-R-H5SGN). Changing the sidebar's view records the statuses it reveals without sounding them.
+R-H5SGN). A reset of the window (R-PT9X1) counts as a startup. A host's first successful session list after that belongs
+to the same state, however long the host takes to connect: until the app has seen it, no status of that host's sessions
+plays a sound. This includes a host added or an environment created while the app runs, so a session already waiting in
+its first list plays no sound. A change that a later reconnect of the host brings still sounds. Changing the sidebar's
+view records the statuses it reveals without sounding them.
+
+Accepted gaps, each of which can play one sound for old news. The app can learn that a host's first list succeeded just
+before it receives the statuses in it, when the list arrives while the helm is reading its collections or a session is
+created there meanwhile. And a supervisor that has only just started can answer with a list before it knows its
+sessions' live statuses (R-2FVZK): the first list then still shows the last known ones, and the live ones follow as a
+change.
+
+Accepted gap the other way: news can be silent too. Until that first list, a session usually shows the last status the
+app knew, but a blocked report (R-ZXCRA) sent before it turns the session to Waiting without a sound. On a connected
+host whose list keeps being reported as failed, that lasts until a list succeeds.
 
 enforced_by: test:crates/gui/farhelm-gui/src/sounds/owner/tests.rs::the_start_and_a_reset_record_what_is_there_silently,
-test:crates/gui/farhelm-gui/src/sounds/owner/tests.rs::a_view_change_records_the_new_views_statuses_silently
+test:crates/gui/farhelm-gui/src/sounds/owner/tests.rs::a_view_change_records_the_new_views_statuses_silently,
+test:crates/gui/farhelm-gui/src/sounds/owner/tests.rs::a_hosts_first_list_is_recorded_silently_and_a_reconnect_is_not,
+test:crates/gui/farhelm-gui/src/sounds/owner/tests.rs::after_a_reset_an_absent_hosts_next_list_is_a_first_one_again,
+test:crates/gui/farhelm-gui/src/sounds/rules.rs::a_session_of_a_host_not_listed_yet_is_recorded_silently
 
 ### R-2KP80: Approval sounds ignore the sidebar's filters
 

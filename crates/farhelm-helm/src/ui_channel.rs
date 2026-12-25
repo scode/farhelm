@@ -236,7 +236,9 @@ pub(crate) struct CollectionSpec {
     pub(crate) selected: Option<fn(&str) -> String>,
 }
 
-/// The collections a production channel pushes.
+/// The collections a production channel pushes, in the order they are read and
+/// sent. Sessions stay before hosts: the app's sounds take a host's list to be
+/// there once the host shows it (R-DZ3NE).
 pub(crate) fn production_collections() -> Vec<CollectionSpec> {
     vec![
         CollectionSpec {
