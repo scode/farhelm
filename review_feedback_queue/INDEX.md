@@ -2175,10 +2175,6 @@ consequences.
   Delete must refuse on an unreadable launch record, but its tests cover only decoding and direct agents, not the
   terminal and tab branch (`session_hosts.rs:437`).
 
-- [`damaged-tab-close-advice-cannot-work.md`](damaged-tab-close-advice-cannot-work.md) — Close of a tab with an
-  unreadable launch record, or whose socket serves another session's host, says "deleting the session ends it"
-  (`core/host_tabs.rs:1018`), but every Delete refuses; `R-06A3M` repeats it.
-
 - [`tab-input-duplicate-delivery-test-gap.md`](tab-input-duplicate-delivery-test-gap.md) — Test gap:
   `input_reaches_only_the_terminal_it_was_sent_to` (`terminal_tabs.rs:1456`) looks in the agent's transcript for the
   command's output, never its text, so duplicated input would pass.
@@ -7717,7 +7713,7 @@ consequences.
   later than 250 ms after a tab opens, the tab appears and vanishes with no message, on every try.
 
 - [`unreadable-tab-close-advises-session-delete.md`](unreadable-tab-close-advises-session-delete.md) — Closing a shell
-  tab that Farhelm has briefly lost contact with says only that deleting the session ends it, though Farhelm is
+  tab that Farhelm has briefly lost contact with says only that deleting the session may end it, though Farhelm is
   reconnecting and closing again soon would work.
 
 - [`shell-tab-band-misdescribes-lost-terminal.md`](shell-tab-band-misdescribes-lost-terminal.md) — The red band on a

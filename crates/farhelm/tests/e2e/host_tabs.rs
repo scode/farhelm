@@ -1101,13 +1101,13 @@ async fn close_stop_and_delete_kill_a_hangup_immune_unmarked_job_of_a_tab() {
 /// session records (the decision for unreadable tabs, after PR 17's
 /// placeholder rules). Spec: a host tab's host is stopped (SIGSTOP) across
 /// a restart; the next supervisor lists the tab and holds a placeholder for
-/// it; closing it is refused as a conflict saying its host cannot be read
-/// and that a Delete while the agent runs ends it; once the agent is
-/// stopped, a Delete guarded on nothing alive is refused for the same
-/// reason, and so is the one the listed row offers, whose warning covers the
-/// tab, since this supervisor never learned which process the tab's is
-/// (R-9BG71); an unconditional Delete succeeds with the tab's host process
-/// gone and its record removed.
+/// it; closing it is refused as a conflict saying the tab can't be read and
+/// that a Delete while the agent runs may end it; once the agent is stopped,
+/// a Delete guarded on nothing alive is refused for the same reason, and so
+/// is the one the listed row offers, whose warning covers the tab, since
+/// this supervisor never learned which process the tab's is (R-9BG71); an
+/// unconditional Delete succeeds with the tab's host process gone and its
+/// record removed.
 #[farhelm_testtrace::test]
 async fn an_unreadable_tab_host_at_restart_is_listed_refused_and_deleted() {
     let stack = Stack::new().await;
@@ -1134,8 +1134,8 @@ async fn an_unreadable_tab_host_at_restart_is_listed_refused_and_deleted() {
         .await
         .expect_err("an unreadable tab is not closed");
     assert!(
-        format!("{refused:#}").contains("cannot be read")
-            && format!("{refused:#}").contains("delete the session while it is running"),
+        format!("{refused:#}").contains("can't be read")
+            && format!("{refused:#}").contains("deleting the session while it's running"),
         "{refused:#}"
     );
     assert_eq!(
@@ -1160,7 +1160,7 @@ async fn an_unreadable_tab_host_at_restart_is_listed_refused_and_deleted() {
         .notice
         .expect("the unreadable tab must be reported");
     assert!(
-        notice.contains(&tab.id) && notice.contains("cannot be read"),
+        notice.contains(&tab.id) && notice.contains("can't be read"),
         "{notice}"
     );
     assert!(
@@ -1198,6 +1198,143 @@ async fn an_unreadable_tab_host_at_restart_is_listed_refused_and_deleted() {
     );
     assert!(tab_records(stack.state.path()).is_empty());
     drop((stopped, placeholder));
+    retire(stack.state.path(), sup, client).await;
+}
+
+/// A tab whose launch record is damaged says so when its close is refused,
+/// and does not send the user to a Delete that refuses over the same record.
+///
+/// Why: the record alone names the tab's socket, so neither the close nor
+/// Delete can find its shell (R-06A3M, R-M9NRD). The refusal used to promise
+/// that Delete ends the tab, and following it met a second refusal with no
+/// way on. Spec: a tab's record is overwritten with text that does not decode
+/// while no supervisor runs; the next supervisor lists the tab, refuses its
+/// close as a conflict that names the record's path and says Delete is
+/// refused too, and refuses an unconditional Delete with the shell's host
+/// still running. With the record's text back, the same Delete ends the host,
+/// so the damage was the only cause.
+#[farhelm_testtrace::test]
+async fn a_tab_with_a_damaged_record_names_it_and_sends_nobody_to_delete() {
+    let stack = Stack::new().await;
+    let home = farhelm_teststate::tempdir().expect("home");
+    let (sup, client) = stack.supervisor(tab_seams(home.path())).await;
+    let session = create(&client, stack.work.path()).await;
+    let tab = client.open_tab(&session.id).await.expect("open a tab");
+    let host = tab_host(&sup, &session.id, &tab.id).await;
+    let tab_pid = host_process(host.socket()).expect("the tab's host runs");
+    drop(host);
+    sup.stop_in_order_for_test().await;
+    retire(stack.state.path(), sup, client).await;
+    let records = tab_records(stack.state.path());
+    let [name] = &records[..] else {
+        panic!("the premise: one tab record, not {records:?}");
+    };
+    let record = stack.state.path().join("launch").join(name);
+    let sound = std::fs::read(&record).expect("read the record");
+    std::fs::write(&record, "damaged\n").expect("damage the record");
+
+    let (sup, client) = stack.supervisor(tab_seams(home.path())).await;
+    assert_eq!(
+        listed_tabs(&client, &session.id).await,
+        vec![tab.id.clone()]
+    );
+    let refused = client
+        .close_tab(&session.id, &tab.id)
+        .await
+        .expect_err("a tab whose record is damaged is not closed");
+    assert_eq!(
+        refused
+            .downcast_ref::<SupervisorError>()
+            .map(SupervisorError::kind),
+        Some(ErrorKind::Conflict)
+    );
+    let refused = format!("{refused:#}");
+    assert!(
+        refused.contains("saved record was damaged or unreadable")
+            && refused.contains(&record.display().to_string())
+            && refused.contains("Deleting the session won't work either"),
+        "{refused}"
+    );
+    let undeleted = client
+        .delete_session(&session.id)
+        .await
+        .expect_err("Delete reads the same record");
+    assert!(
+        format!("{undeleted:#}").contains(name.as_str()),
+        "{undeleted:#}"
+    );
+    assert!(!process_is_gone(tab_pid), "nothing ended the tab's host");
+
+    std::fs::write(&record, sound).expect("repair the record");
+    client.delete_session(&session.id).await.expect("delete");
+    assert!(process_is_gone(tab_pid), "Delete ended the tab's host");
+    assert!(tab_records(stack.state.path()).is_empty());
+    retire(stack.state.path(), sup, client).await;
+}
+
+/// A tab host whose tag this build cannot read is refused with the Delete
+/// that ends it, and that Delete does.
+///
+/// Why: a host started by a newer release looks like this after a rollback.
+/// Its close used to give no way out, although a Delete while the agent runs
+/// ends such a host (R-JTD92). Spec: a session's launch directory holds a
+/// tab record naming a live host with a tag that is none of Farhelm's; the
+/// next supervisor lists the tab, its refused close says the terminal
+/// couldn't be identified and suggests deleting the session while it's
+/// running, and that Delete, with the agent running, ends the host and
+/// removes the record.
+#[farhelm_testtrace::test]
+async fn a_tab_host_with_an_unreadable_tag_is_ended_by_the_delete_its_close_names() {
+    let stack = Stack::new().await;
+    let home = farhelm_teststate::tempdir().expect("home");
+    let (sup, client) = stack.supervisor(tab_seams(home.path())).await;
+    let session = create(&client, stack.work.path()).await;
+    sup.stop_in_order_for_test().await;
+    retire(stack.state.path(), sup, client).await;
+    let socket =
+        crate::host_reclaim::start_raw_tagged_host(stack.state.path(), b"a newer farhelm's tag")
+            .await;
+    let pid = host_process(&socket).expect("the tab's host runs");
+    // The agent's own record, naming the other socket, is a sound tab record.
+    let launch = stack.state.path().join("launch");
+    let of_agent = std::fs::read_dir(&launch)
+        .expect("the launch directory")
+        .map(|entry| entry.expect("an entry").path())
+        .find(|path| path.extension().is_some_and(|end| end == "host"))
+        .expect("the premise: the agent's launch record");
+    let text = std::fs::read_to_string(of_agent).expect("read the agent's record");
+    let agents_socket = text.lines().nth(1).expect("the record's socket line");
+    let name = socket.file_name().and_then(|name| name.to_str());
+    let text = text.replace(agents_socket, &format!("socket {}", name.expect("a name")));
+    let tab_id = "7d2e9f40-1c3b-4a5d-8e6f-0a1b2c3d4e5f";
+    std::fs::write(
+        launch.join(format!("{}.tab-{tab_id}.host", session.id)),
+        text,
+    )
+    .expect("write the tab's record");
+
+    let (sup, client) = stack.supervisor(tab_seams(home.path())).await;
+    assert_eq!(listed_tabs(&client, &session.id).await, vec![tab_id]);
+    let refused = client
+        .close_tab(&session.id, tab_id)
+        .await
+        .expect_err("a tab whose host's tag cannot be read is not closed");
+    let refused = format!("{refused:#}");
+    assert!(
+        refused.contains("couldn't identify this terminal")
+            && refused.contains("deleting the session while it's running"),
+        "{refused}"
+    );
+    assert!(!process_is_gone(pid), "the refused close left the host");
+    let agent = agent_host(&sup, &session.id).await;
+    assert!(
+        matches!(agent.liveness(), Liveness::Running { child: Some(_) }),
+        "premise: the agent runs, as the advice asks"
+    );
+    drop(agent);
+    client.delete_session(&session.id).await.expect("delete");
+    assert!(process_is_gone(pid), "Delete ended the tab's host");
+    assert!(tab_records(stack.state.path()).is_empty());
     retire(stack.state.path(), sup, client).await;
 }
 
@@ -1282,7 +1419,7 @@ async fn a_tab_runtime_that_becomes_unreadable_is_untold_and_deleted() {
         .expect("stop");
     let notice = stopped.notice.expect("Stop must report the unreadable tab");
     assert!(
-        notice.contains(&tab.id) && notice.contains("cannot be read"),
+        notice.contains(&tab.id) && notice.contains("can't be read"),
         "{notice}"
     );
     let guarded = h

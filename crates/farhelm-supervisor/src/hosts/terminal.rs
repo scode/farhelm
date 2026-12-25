@@ -602,14 +602,32 @@ pub enum Unavailability {
     EmulatorLost,
     /// Startup could not tell which host is this terminal's, or could not
     /// use the one it found, for a reason the connection itself does not
-    /// name: the host's tag is one this build cannot read (a newer
-    /// release's), it names another launch, several hosts claim the launch,
-    /// the launch record that names the socket cannot be read, or the
-    /// supervisor was stopping when the terminal would have been published.
+    /// name: the host's tag names another launch, several hosts claim the
+    /// launch, the launch record that names an agent's socket cannot be read
+    /// (a tab's is [`Self::UnreadableTabRecord`]), or the supervisor was
+    /// stopping when the terminal would have been published.
     /// No runtime ever ran (the handle is [`HostTerminal::unavailable`]'s),
     /// and none is tried until the supervisor's next start.
     #[error("the terminal host could not be identified: {0}")]
     Unidentified(String),
+    /// The host at the recorded socket answered, and its tag is one this
+    /// build cannot read (a newer release's). The text says what is wrong
+    /// with the tag. No runtime runs, as with [`Self::Unidentified`]. A
+    /// reason of its own because Delete can still end such a host
+    /// (R-JTD92), which it never does for one tagged for another terminal.
+    #[error("couldn't identify this terminal — {0}")]
+    UnreadableTag(String),
+    /// Startup found a tab's launch record and could not read or decode it
+    /// (it is damaged, or a newer release's). The text is the read error,
+    /// which names the record's path. As with [`Self::Unidentified`] no
+    /// runtime ever ran, and none is tried until the supervisor's next
+    /// start: only the record says which socket the tab's host serves.
+    ///
+    /// A reason of its own because it changes what the user can do: Delete
+    /// refuses over such a record too (R-M9NRD), so a refused close must not
+    /// send them there.
+    #[error("couldn't read this tab's saved record — {0}")]
+    UnreadableTabRecord(String),
     /// Startup could not scan the socket directory (a listing that failed,
     /// say), so it never asked the host at the socket the session names.
     /// Can pass: the socket is known, and a later look may reach it.
@@ -627,9 +645,9 @@ impl Unavailability {
     /// not be pinned, kept dropping its connection, lost its emulator with
     /// an encode, or was never looked at. A protocol version, snapshot
     /// format or tag this build does not know, a socket another process now
-    /// serves, a refused or malformed answer, and a shutdown that did not
-    /// end the host stay as they are until something changes outside this
-    /// supervisor.
+    /// serves, a tab record that cannot be read, a refused or malformed
+    /// answer, and a shutdown that did not end the host stay as they are
+    /// until something changes outside this supervisor.
     pub fn may_pass(&self) -> bool {
         match self {
             Unavailability::Connect(reason) => match reason {
@@ -650,7 +668,9 @@ impl Unavailability {
             Unavailability::Snapshot(_)
             | Unavailability::Replaced
             | Unavailability::ShutdownUnconfirmed
-            | Unavailability::Unidentified(_) => false,
+            | Unavailability::Unidentified(_)
+            | Unavailability::UnreadableTag(_)
+            | Unavailability::UnreadableTabRecord(_) => false,
         }
     }
 }

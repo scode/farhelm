@@ -101,7 +101,7 @@ async fn start_host_running(
 /// its socket. The first stage is `farhelm internal terminal-host`, run from
 /// the built binary as a child of this test, which forks the host and exits
 /// once it is ready; the fork happens in that process, not in this one.
-async fn start_raw_tagged_host(state: &Path, tag: &[u8]) -> PathBuf {
+pub(crate) async fn start_raw_tagged_host(state: &Path, tag: &[u8]) -> PathBuf {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     let dir = farhelm_supervisor::hosts::ensure_hosts_dir(state).expect("the socket directory");
     let socket = std::path::absolute(dir)

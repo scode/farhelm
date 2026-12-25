@@ -243,7 +243,7 @@ enforced_by:
 test:crates/farhelm-supervisor/src/service/core/host_launch.rs::the_launch_record_round_trips_and_refuses_anything_else,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_agent_launch_record_round_trips_and_refuses_other_formats,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::delete_refuses_an_unsafe_agent_launch_record_before_tearing_anything_down,
-review
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_with_a_damaged_record_names_it_and_sends_nobody_to_delete, review
 
 ### R-MARCS: Settling unheld records
 
@@ -297,6 +297,7 @@ directory too, so every Delete refuses before teardown until the directory is pr
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_recorded_host_that_cannot_be_read_is_guarded_and_signalled,
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_host_with_an_unreadable_tag_is_ended_by_the_delete_its_close_names,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::delete_refuses_an_unsafe_agent_launch_record_before_tearing_anything_down,
 test:crates/farhelm/tests/e2e/host_terminals.rs::a_stopped_recorded_host_is_guarded_and_then_signalled,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_stopped_earlier_agent_host_is_guarded_and_then_signalled,

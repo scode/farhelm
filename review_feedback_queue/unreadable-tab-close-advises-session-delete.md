@@ -6,16 +6,18 @@ Reviewed commit: a81241ccde7526f6b3020e5624c9e9c6accffef9
 
 On an overloaded machine Farhelm can lose contact with the process behind one shell tab for a while. It keeps trying and
 usually gets it back within a minute. A user who closes the tab meanwhile is refused, and the message says that the tab
-"is left as it is; deleting the session ends it". It does not say that waiting and closing again would do. Taken at its
-word, the only way to be rid of a side shell is to delete the session together with its working agent.
+"can't be read", that Farhelm "left it alone" and that deleting the session may end it. It does not say that waiting and
+closing again would do. Taken at its word, the only way to be rid of a side shell is to delete the session together with
+its working agent.
 
 ## Details
 
 Bucket: `other`. The state is uncommon, and Delete asks its own question before it ends anything. One reviewer suggested
 `high`, because the advice leads to ending a working agent for nothing.
 
-Location: `close_host_tab_under_claim`, `crates/farhelm-supervisor/src/service/core/host_tabs.rs:1009-1022`. It answers
-every `Liveness::Unavailable` with the same sentence.
+Location: `close_host_tab_under_claim`, `crates/farhelm-supervisor/src/service/core/host_tabs.rs:1009-1022`. For a tab
+it lost contact with while running, `unreadable_tab_way_out` adds only "Deleting the session may end it", also when the
+reason can pass.
 
 `Unavailability::may_pass` (`crates/farhelm-supervisor/src/hosts/terminal.rs:633`) already separates reasons that can
 pass (a timeout, a busy or closed connection, a failed request) from lasting ones. Farhelm retries the first kind after
@@ -34,11 +36,10 @@ Fix: when the reason can pass, say that Farhelm has lost contact with this tab, 
 close it again in a minute. For a lasting reason, mention Delete and say that it also ends the agent.
 
 Possible cover: R-KW9AD specifies the refusal and not its words. Two approved plans reword the same sentence and neither
-adds this. `tab-closes-ask-and-report` says that deleting the session "may end it" and gives a damaged record its own
-message (`damaged-tab-close-advice-cannot-work.md`). `deletes-finish-or-say-why` lets Delete end a hung tab once the
-agent has ended, and says for a tab not reached since a supervisor restart that deleting the session while its agent
-runs ends it (`trailing-hung-shell-tab-blocks-close-and-delete.md`). Whoever fixes this should build on whichever text
-has landed.
+adds this. `tab-closes-ask-and-report` gives a damaged record its own message. `deletes-finish-or-say-why` lets Delete
+end a hung tab once the agent has ended, and says for a tab not reached since a supervisor restart that deleting the
+session while its agent runs ends it (`trailing-hung-shell-tab-blocks-close-and-delete.md`). Whoever fixes this should
+build on whichever text has landed.
 
 Confidence: confirmed from source, not executed; how often users reach the state is not known. From the whole-product
 user-experience review; three reviewers reported it.

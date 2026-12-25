@@ -22,8 +22,7 @@ launch files that nothing reads after a crash, but these records are read by sta
 
 An unreadable record refuses Delete (`service/session_hosts.rs:439`, worded at `service/handlers.rs:1498`) and, when it
 is the agent's, Restart (`service/core/host_restart.rs:613`). A tab whose record is damaged stays in the strip and
-refuses Close with "deleting the session ends it", which is false here. `damaged-tab-close-advice-cannot-work.md`
-records that sentence.
+refuses Close too, naming the record and saying that Delete is refused as well.
 
 Fix: flush the record before the process starts. Also, after a reboot, ignore records written before it, readable or
 not, because no process they name can still run. Startup already detects a reboot.
