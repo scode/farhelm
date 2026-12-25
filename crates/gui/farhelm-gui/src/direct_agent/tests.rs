@@ -1318,7 +1318,8 @@ fn a_held_ctrl_c_clears_the_draft_and_interrupts_only_on_fresh_presses(cx: &mut 
 /// handling unchanged).
 ///
 /// Spec: during a turn with the host holding one prompt and a draft selected, a fresh press of the platform's copy key
-/// (Ctrl+C on Linux, where it is the same Copy the guard sees; Cmd+C on a Mac, where Ctrl+C copies nothing) copies the
+/// (Ctrl+C on Linux, the interrupt's own key, which Kit's Copy takes first when text is selected; Cmd+C on a Mac, where
+/// Ctrl+C copies nothing) copies the
 /// draft and a held repeat copies it again, leaving the draft. With the draft replaced by `/`, which opens the slash
 /// menu, a held Escape reaching the open menu closes it; it and further repeats keep `/` and the held prompt and send
 /// nothing.
