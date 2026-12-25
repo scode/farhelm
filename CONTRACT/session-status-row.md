@@ -91,7 +91,9 @@ part; each harness's own status reading is in its harness part.
 - R-2FVZK: After a supervisor restart a live terminal keeps its cached status until real evidence; the first new screen
   alone does not make it running. A directly integrated agent's status comes back from its agent host's checkpoint and
   journal.
-- R-A2A3P: A session with no cached status stays unclassified during the post-restart gap (known gap).
+- R-A2A3P: A session with no cached status stays unclassified during the post-restart gap (known gap). One whose status
+  is lost for good (the supervisor refused its agent's host for good, or cannot read a later launch's host) also shows
+  none, and its Delete always asks (blocked, Error and restart cases in detail).
 - R-CYAAA: An unclassified session restarts without asking, like any agent not reading working, even though its terminal
   may be live.
 
@@ -482,8 +484,17 @@ test:crates/farhelm-supervisor/src/service/ticker.rs::the_first_sample_is_not_ev
 
 Known gap: a session with no cached status shows no status after a supervisor restart until new evidence classifies it.
 
+A session whose status is unknown because the supervisor refused its agent's host for good (R-N0Z5E) also shows no
+status, unless it is blocked and reads as waiting (R-ZXCRA). As its agent may still be running, its Delete asks even
+with session confirmations skipped (R-CR7XB). A refused session that has failed keeps showing Error and follows the
+ordinary Delete rules. After a supervisor restart, a refused session counts as merely waiting for its status until the
+new supervisor refuses its host again. The same holds for a session whose later launch has a host the supervisor cannot
+read (R-6EKEX): it shows no status unless it is blocked, and its Delete asks.
+
 enforced_by:
-test:crates/gui/farhelm-gui/src/session_list/row_tests.rs::an_unclassified_row_draws_no_status_until_a_push_classifies_it
+test:crates/gui/farhelm-gui/src/session_list/row_tests.rs::an_unclassified_row_draws_no_status_until_a_push_classifies_it,
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::skipped_confirmations_still_ask_before_deleting_a_session_whose_status_is_lost,
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::skipped_confirmations_do_not_ask_about_a_passing_unknown_or_an_error
 
 ### R-CYAAA: An unclassified session restarts unasked
 

@@ -598,6 +598,23 @@ fn with_confirmations_skipped_each_request_carries_the_drawn_rows_consent(cx: &m
     assert_eq!(field(&last[0], "refuse_if_tabs_open"), json!(true));
 }
 
+/// Why this matters: the marked bar's Restart/Replace shares its check for open tabs with Delete, and Delete also asks
+/// about a status lost for good. That second reason is Delete's alone (R-CR7XB, R-BTHWQ). Specified: with Skip on, a
+/// marked session that lost both its terminal and its status and cannot resume is replaced at once, with a request that
+/// refuses if a tab has opened.
+#[gpui::test]
+fn with_confirmations_skipped_a_lost_status_does_not_make_the_press_ask(cx: &mut TestAppContext) {
+    let source = unresumable_running("a").status_lost();
+    let (mut fake, _list, cx) = open_list(cx, snapshot(&[(source, 0)], true));
+    requests(&mut fake);
+    mark(cx, &["session-row-a"]);
+    press(cx);
+    assert!(!drawn(cx, "prompt"), "nothing asks");
+    let sent = settle_queries(&mut fake);
+    assert_eq!(paths(&sent), ["/api/sessions/a/replace"]);
+    assert_eq!(field(&sent[0], "refuse_if_tabs_open"), json!(true));
+}
+
 /// A marked direct Error can be replaced without a question only with Skip on. The first request still has
 /// to name the failed run, since even a matching live Error can describe a different agent by dispatch.
 #[gpui::test]

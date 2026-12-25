@@ -18,9 +18,7 @@ From the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (ru
 `persistent-review`). Reviewer records `gui-list-nav-3/f10`, `gui-hosts-manage-1/f9`, `gui-list-nav-3/f9`. Source and
 contract analysis only, unless the text says otherwise.
 
-Coverage check when recorded: That queue item covers one of the places, the skipped rows of the bulk environment
-question. The launcher, the wait line, Rename, the unavailable card and the quick switcher with its search are not
-covered. (trailing-bulk-env-skipped-rows-raw-host-name.md)
+Coverage check when recorded: not covered.
 
 Location: `crates/gui/farhelm-gui/src/launcher/view.rs:2141`
 
@@ -30,10 +28,6 @@ The helm names an unaliased local host 'this machine' (`crates/farhelm-helm/src/
 
 - `launcher/view.rs:2141`: Restart with's source host, used in the footer target and the main action's accessible name
   (target, `action_name`). Every other mode goes through `display_name` (`host_name_with_phase`, :3417).
-
-- `session_list/bulk_environment.rs:140`, drawn at :867: the 'Skipped sessions stay marked' lines. Reached by marking a
-  sandbox or container session together with an ordinary local one and choosing the bulk Suspend; the local row is
-  ineligible ('This session doesn't run in its own sandbox or container.').
 
 - `session_list/outcome.rs:380`: 'Restarting on ...' and 'Replacing on ...' once a wait passes two seconds. Its docs say
   the host is 'as the helm names it', so this one is deliberate wording, though it differs from the summary card for the
@@ -46,8 +40,7 @@ The helm names an unaliased local host 'this machine' (`crates/farhelm-helm/src/
 Rules: R-TNNA4 (`CONTRACT/hosts-ui.md`) 'The local display name is `Local (this machine)` unless aliased'; R-Y12FT
 (`CONTRACT/session-status-row.md`) says dialogs, details and tooltips keep the display name.
 
-Tests: `bulk_environment_tests.rs` has a skipped local shell row, but I found no assertion on its host name; I found
-none on the Restart with host words.
+Tests: I found none on the Restart with host words.
 
 Fix: pass these through `identity::named` with the registry's locality, as `bulk.rs:357` does.
 
@@ -55,9 +48,8 @@ Reviewer's suggested bucket: other. The name is understandable and no target is 
 
 Confidence: confirmed by source; not executed.
 
-Possible cover: `trailing-bulk-env-skipped-rows-raw-host-name.md` in the queue covers the `bulk_environment.rs` place
-only. The same wait line also shows an internal resource name for sandbox and container sessions, a separate finding of
-this review. R-TNNA4's text is about avatars, so its reach to these surfaces is my reading.
+Possible cover: none. The same wait line also shows an internal resource name for sandbox and container sessions, a
+separate finding of this review. R-TNNA4's text is about avatars, so its reach to these surfaces is my reading.
 
 **The quick switcher.** `result_row` draws `row.host_name` as the helm sent it (`session_list/quick_switcher.rs:1587`,
 :1602-1607), and ranked matches the same raw value (:347). So with an unaliased local host, Cmd+K and local finds none
@@ -67,9 +59,8 @@ switcher goldens stage `host_name` 'Local' (`goldens/session_list.rs`, `switcher
 an alias, so the pictures hide the difference. Fix: draw and match the display name from `identity::named`, with
 locality from the registry as the summary card does.
 
-**Places that already use the helper:** `session_list/summary.rs:201`, `session_list/bulk.rs:357` and
-`session_pane/details.rs:286`. The sidebar row and rail show 'Local' through `short_name`. So the ordinary bulk question
-and the environment bulk question word the same host differently.
+**Places that already use the helper:** `session_list/summary.rs:201`, `session_list/bulk.rs:357` (also the environment
+bulk question's rows) and `session_pane/details.rs:286`. The sidebar row and rail show 'Local' through `short_name`.
 
 **Not checked:** approval cards (`approvals/region.rs:548`, `model.rs`) also show the raw name; whether that is
 deliberate is open. The unavailable card draws it at `session_pane/unavailable.rs:223`. R-FP9RZ

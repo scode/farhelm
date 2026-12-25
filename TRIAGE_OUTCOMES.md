@@ -4224,31 +4224,6 @@
   change.
 - Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
-## trailing-skipped-delete-of-refused-host-shows-no-status.md
-
-- Outcome: `fix spec+code`
-- Assessment: You turned session confirmations off. Farhelm has permanently lost the ability to read one chat-style
-  agent, so its row shows no status at all, although the agent may still be working. One click on Delete ends it, and
-  nothing on the row warned you that it might be running. Confirmed. Checked on main (`230cbcdb1`) by reading the code,
-  not reproduced. crates/gui/farhelm-gui/src/session_list/delete.rs:282-292: `asks_row` asks despite skipping only for
-  environment sessions and rows with open tabs. status.rs:317-335 `live` and 408-414 `ended_words` both return None for
-  an unknown status, so row, menu and quick switcher draw nothing. With confirmations on, the question does say the
-  state is unknown. R-CR7XB does list Delete among the skipped questions, so the skip itself is as specified; an agent
-  known to be running is ended the same way. R-A2A3P's known gap covers only a status that waits for new evidence, not a
-  lasting unknown. Checked `plans/queue/always-ask-before-hidden-loss.md`: it covers open tabs on Replace, Cmd+W after a
-  vanished tab, and credentials, not this. Not verified: How often a session ends up permanently unreadable; the
-  supervisor side was taken from the related queued finding. Bucket: `other`. Arguably `highest`: one click can end a
-  running agent, and R-MSEN9 says a skipped question authorizes only the state the screen showed. Kept in `other` when
-  recorded because the user opted out and the switch ends known running agents too.
-- Decision: One question settled 13 findings: "Should a question or approval always show everything you are agreeing
-  to?" The maintainer chose "Fix all" on 2026-12-24: Every question and card shows the whole action and what it leads
-  to, or says what it can't show. Where Farhelm no longer knows what was reported, it withdraws the request and says so.
-  For this finding that means `fix spec+code`. Rules to change: R-CR7XB, R-A2A3P.
-- Completion criteria: Either show a status such as 'Status unknown, may still be running' for a lasting unknown, or add
-  that state to the ones Delete always asks about. The first also helps people with confirmations on, but needs care not
-  to flash after an ordinary supervisor restart. About 70 lines, tests included. The rule states the behavior.
-- Execution: planned in `plans/queue/bulk-actions-cover-what-you-see.md`
-
 ## trailing-launcher-search-farhelm-picks-antigravity.md
 
 - Outcome: `fix code`

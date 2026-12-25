@@ -253,9 +253,9 @@ fn restart_help(sentence: HostSentence, unavailable: bool) -> HoverHelp {
 }
 
 /// The hover help of `action` on `row`, as listed and drawn now, with Skip session confirmations as `skipped`. Delete
-/// names the platform's Delete shortcut, and drops "after you confirm" only when the question is skipped: a session
-/// with open terminal tabs asks even then ([`delete::asks_despite_skipping`]). Restart's says whether the conversation
-/// can be resumed and why not ([`restart::hover_help`]).
+/// names the platform's Delete shortcut, and drops "asks to confirm" only when the question is skipped: some sessions'
+/// Deletes ask even then ([`delete::always_asks`], R-CR7XB). Restart's says whether the conversation can be resumed and
+/// why not ([`restart::hover_help`]).
 fn hover_help(
     action: Action,
     row: &SessionRow,
@@ -275,7 +275,7 @@ fn hover_help(
         }
         Action::Replace => replace::menu_help(row).to_owned(),
         Action::Clone => menu::CLONE_HELP.to_owned(),
-        Action::Delete if skipped && !delete::asks_despite_skipping(row) => {
+        Action::Delete if skipped && !delete::always_asks(row) => {
             format!("Delete this session ({DELETE_SESSION_SHORTCUT_NAME})")
         }
         Action::Delete => {

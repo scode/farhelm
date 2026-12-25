@@ -73,12 +73,12 @@ test:crates/farhelm/tests/e2e/terminal_tabs.rs::deleting_a_session_takes_its_tab
 
 ### R-PAD9D: Delete's confirmation and open tabs
 
-Delete's confirmation names the main program or open tabs when present, unless session confirmations are skipped. A
-session with an open terminal tab is always asked about, whether its Delete comes from the row menu, the header, the
-Delete shortcut, or a bulk Delete of marked sessions (whether one session or several are marked, from the marked bar or
-the combined marked context menu), even with Skip session confirmations on; this is judged from the row as drawn, like
-any consent. An excluded marked session (such as an environment session already being deleted, R-RY01J) does not force
-confirmation for remaining tabless targets.
+Delete's confirmation names the main program or open tabs when present, unless session confirmations are skipped
+(R-CR7XB lists what still asks). A session with an open terminal tab is always asked about, whether its Delete comes
+from the row menu, the header, the Delete shortcut, or a bulk Delete of marked sessions (whether one session or several
+are marked, from the marked bar or the combined marked context menu), even with Skip session confirmations on; this is
+judged from the row as drawn, like any consent. An excluded marked session (such as an environment session already being
+deleted, R-RY01J) does not force confirmation for remaining tabless targets.
 
 Why: so that a keystroke meant for a tab cannot end the session and every tab, and so Delete's confirmation policy does
 not differ by entry point (R-KJ5VF).

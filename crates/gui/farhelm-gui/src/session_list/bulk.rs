@@ -22,8 +22,8 @@
 //!   app's bar did the same.
 //! - **Ask once, or not at all.** The question opens when any target the batch would act on would ask on its own row,
 //!   by the same policy ([`super::stop::asks`], [`super::delete::asks_row`]): a Stop with terminal tabs or a Delete of
-//!   anything alive, unless Skip session confirmations is on ([`super::menu::skips_questions`]), and always a Delete of
-//!   a session with open terminal tabs (R-PAD9D) or of an environment session ("Environment sessions" below, R-KZ5JW).
+//!   anything alive, unless Skip session confirmations is on ([`super::menu::skips_questions`]), and always the Deletes
+//!   that switch never skips (R-CR7XB; "Environment sessions" below has more on theirs).
 //!   Restart/Replace has a policy of its own ("Asks only about tabs" below).
 //!   A row left out of the batch never makes the rest ask. Otherwise the batch starts at the press (R-BTHWQ).
 //!   Opening the question counts as a marking choice.

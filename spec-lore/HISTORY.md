@@ -1091,6 +1091,13 @@ retired: R-CVE73
   the notifications. A bulk action now reports in one window notice how many listed sessions were skipped because the
   list no longer showed them or could not be read. Updating the question's count as sessions leave was the accepted
   alternative; source: triage outcome `bulk-confirm-silently-skips-hidden-sessions.md`.
+- 2026-12-24 (R-CR7XB, R-0CP42, R-BTHWQ, R-A2A3P): the maintainer decided that a question always shows everything the
+  user agrees to, or says what it can't show. Delete of a session whose agent's host the supervisor refused for good now
+  asks also with session confirmations skipped. Showing a status for it was the accepted alternative. This extends the
+  2026-12-22 entry on R-PAD9D, R-CR7XB, R-0CP42 and R-BTHWQ, which otherwise stands; source: triage outcome
+  `trailing-skipped-delete-of-refused-host-shows-no-status.md`. The plan's execution applied the same decision to a
+  session whose later launch has a host the supervisor cannot read (R-6EKEX), a second lasting unknown that reached main
+  after the maintainer approved the wording.
 
 ## Keyboard focus rulebook
 

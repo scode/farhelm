@@ -6,8 +6,8 @@ Reviewed commit: e734645f07093eba5de0e895f525f62ace42e65b
 
 The product promise says a session known to have exited stays shown as exited. A session with a directly integrated
 agent whose host Farhelm has given up reading now loses its Exited (or Interrupted) status and shows no status at all,
-indefinitely. The product spec never says so, so a later change could restore the old, less safe display and be right by
-the governing text.
+indefinitely. One product rule now says so (`R-A2A3P`), but two others still promise that the known status is kept
+(`R-CZ0W6`, `R-4MQ7F`), so a later change could restore the old, less safe display and be right by their text.
 
 ## Details
 
@@ -35,12 +35,10 @@ CONTRACT/. These product rules were left without an exception: (1) CONTRACT/dura
 'Sessions already known exited (including user-stopped ones) keep their status.' (2) CONTRACT/session-status-row.md
 R-4MQ7F 'After a supervisor restart the helm keeps the last known status, if it has one, while the supervisor reports
 unknown (R-PR742)', which is now true only of a provisional unknown, although it cites the rule that was changed. (3)
-R-NDD3T (same file, 419) and R-A2A3P (478) explain a missing status only as 'nothing has classified yet' until new
-evidence, while here the lack of a status is the final answer. (4) R-2FVZK (463) describes a direct agent's status after
-a restart only as restored from its checkpoint. The code's behavior looks like the right one: Unknown makes Delete ask
-before ending an agent that may run. The fix is in the text: add the exception to R-CZ0W6 and R-4MQ7F and describe the
-lasting no-status case in R-NDD3T or R-A2A3P. Verify by reading the named rules together; this is a source conclusion,
-nothing was run.
+R-2FVZK (463) describes a direct agent's status after a restart only as restored from its checkpoint. The code's
+behavior looks like the right one: Unknown makes Delete ask before ending an agent that may run. The fix is in the text:
+add the exception to R-CZ0W6 and R-4MQ7F. R-A2A3P already describes the lasting no-status case. Verify by reading the
+named rules together; this is a source conclusion, nothing was run.
 
 Suggested bucket: other. A spec contradiction with no wrong action by the code. Confidence: confirmed.
 

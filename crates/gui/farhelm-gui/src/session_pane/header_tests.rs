@@ -401,6 +401,48 @@ fn open_tabs_keep_the_header_delete_asking_with_questions_skipped(cx: &mut TestA
     assert_eq!(sent, ["/api/sessions/a"]);
 }
 
+/// Why this matters: the header is where the Delete shortcut asks too, and a lost status is the one case where nothing
+/// on the screen says that an agent may still be running, so help that promised a Delete on the click would be wrong
+/// about exactly that Delete (R-CR7XB, R-A2A3P). Specified: with Skip session confirmations on, for a tabless session
+/// whose status is lost for good, the header Delete's help says it asks; the click and the shortcut each open the
+/// question and send nothing; Confirm sends one Delete that refuses if a tab has opened.
+#[gpui::test]
+fn a_lost_status_keeps_the_header_delete_and_its_shortcut_asking_with_questions_skipped(
+    cx: &mut TestAppContext,
+) {
+    let row = entry(&session("a").status_lost(), 0);
+    let (mut fake, cx) = open_main(cx, snapshot_of(vec![row], true));
+    pending(&mut fake);
+    assert!(
+        cx.update(|_, cx| {
+            let store = crate::session::current_store(cx).unwrap();
+            crate::session_list::menu::skips_questions(store.read(cx).collections())
+        }),
+        "the premise: Skip session confirmations is on"
+    );
+    assert_eq!(
+        hover(cx, "session-header-delete"),
+        Some(format!(
+            "Delete this session (asks to confirm) ({DELETE_SESSION_SHORTCUT_NAME})"
+        ))
+    );
+    test_support::click(cx, "session-header-delete");
+    assert!(drawn(cx, "prompt"), "the click asks");
+    assert_eq!(pending(&mut fake), [], "nothing was sent before the answer");
+    test_support::click(cx, "prompt-cancel");
+    assert!(!drawn(cx, "prompt"));
+
+    test_support::keys(cx, DELETE_SESSION_CHORD);
+    assert!(drawn(cx, "prompt"), "the shortcut asks");
+    assert_eq!(pending(&mut fake), [], "nothing was sent before the answer");
+    test_support::click(cx, "prompt-confirm");
+    let sent: Vec<String> = pending(&mut fake)
+        .into_iter()
+        .map(|(_, path, _)| path)
+        .collect();
+    assert_eq!(sent, ["/api/sessions/a?refuse_if_tabs_open=true"]);
+}
+
 // ---- Restart -------------------------------------------------------------------------------------------------------
 
 /// R-46TP5: Restart is "greyed out when the session cannot resume its conversation; their tooltips and accessible

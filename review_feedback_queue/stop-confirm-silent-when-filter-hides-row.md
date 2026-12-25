@@ -40,8 +40,7 @@ refusal otherwise (a note on a hidden row is seen once it is shown again).
 The status change needs nothing unusual. R-0BYNZ ('Ended sessions appear only under the All status filter') and R-13BRV
 drop a row from a Running, Waiting or Idle list as soon as its status changes, for example an agent that ends while its
 tabs stay open, or goes from Running to Idle. The open session is not affected, because the helm carries it whatever the
-filter. Single-session Suspend has the same kind of defect (a refusal that writes no operations.note) at a different
-place in the code; `trailing-single-stop-suspend-moved-on-silent-drop.md` in the queue covers that one.
+filter.
 
 Reviewer's suggested bucket: other (a rare silent no-op; nothing is lost and Stop can be pressed again).
 

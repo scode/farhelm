@@ -489,9 +489,8 @@ impl Choice {
                 "Don't show release highlights after upgrades. Applies to all windows on this helm."
             }
             Choice::CheckAnnouncements => self.tooltip(),
-            // R-0CP42: the help names the Deletes and the Replace that always ask beside the YOLO, host, trash and
-            // configuration-import exclusions (R-HXPNJ). One Delete names every disposable-environment provider, so the
-            // sentence comes from the provider UI module.
+            // R-0CP42: the help names what still asks (R-CR7XB, R-HXPNJ). One of those names every
+            // disposable-environment provider, so the sentence comes from the provider UI module.
             Choice::SkipSessionConfirmations => {
                 crate::environment_ui::skip_session_confirmations_help()
             }

@@ -1715,6 +1715,93 @@ fn skipped_confirmations_still_ask_before_deleting_a_session_with_open_tabs(
     assert!(!any_layer(cx));
 }
 
+/// Why this matters: a row whose status the supervisor lost for good shows no status, yet its agent may still be
+/// working, so a skipped question would end it with nothing on the screen having said so (R-A2A3P, R-CR7XB). Specified:
+/// with **Skip session confirmations** on, the row menu's Delete on such a session, and on one that is also blocked and
+/// so reads as waiting, asks, says that the agent may still be running, and sends nothing; Confirm then sends the
+/// Delete with the guard of the tabless row the question was drawn from.
+#[gpui::test]
+fn skipped_confirmations_still_ask_before_deleting_a_session_whose_status_is_lost(
+    cx: &mut TestAppContext,
+) {
+    let rows = [
+        (session("a").status_lost(), 0),
+        (session("b").status_lost().blocked(), 0),
+    ];
+    let (mut fake, cx) = open_main(cx, snapshot(&rows, true));
+    deletes(&mut fake);
+    assert!(
+        cx.update(|_, cx| {
+            let store = crate::session::current_store(cx).unwrap();
+            super::menu::skips_questions(store.read(cx).collections())
+        }),
+        "the premise: Skip session confirmations is on"
+    );
+    let waiting = cx.update(|_, cx| {
+        let store = crate::session::current_store(cx).unwrap();
+        let collections = store.read(cx).collections();
+        ["a", "b"].map(|key| {
+            let row = collections.get::<SessionRow>(key).unwrap();
+            row.effectively_waiting()
+        })
+    });
+    assert_eq!(
+        waiting,
+        [false, true],
+        "the premise: only b reads as waiting"
+    );
+    for (menu, path) in [
+        ("session-menu-a", "/api/sessions/a?refuse_if_tabs_open=true"),
+        ("session-menu-b", "/api/sessions/b?refuse_if_tabs_open=true"),
+    ] {
+        choose_delete(cx, menu);
+        assert!(drawn(cx, "prompt"), "{menu}: asks despite the preference");
+        assert!(
+            texts_within(&frame(cx), "prompt")
+                .iter()
+                .any(|text| text.text.as_ref()
+                    == "Status unknown — the agent may still be running and will be killed:"),
+            "{menu}: the question says what the row could not"
+        );
+        assert_eq!(deletes(&mut fake), [], "{menu}: nothing before the answer");
+        test_support::click(cx, "prompt-confirm");
+        assert_eq!(paths(&deletes(&mut fake)), [path]);
+        assert!(!any_layer(cx), "{menu}");
+    }
+}
+
+/// Why this matters: after a supervisor restart, a session whose last status the helm does not have shows none until new
+/// evidence arrives (R-A2A3P). Asking then would bring the question back for sessions that are fine, for people who
+/// turned it off. Specified: with **Skip session confirmations** on, the row menu's Delete of a session still waiting
+/// for its first status, and of a directly integrated agent that shows Error, sends one Delete at once and opens
+/// nothing.
+#[gpui::test]
+fn skipped_confirmations_do_not_ask_about_a_passing_unknown_or_an_error(cx: &mut TestAppContext) {
+    let run = "ab".repeat(16);
+    let rows = [
+        (session("a").status(json!({"state": "unknown"})), 0),
+        (session("b").failed_direct(&run), 0),
+    ];
+    let (mut fake, cx) = open_main(cx, snapshot(&rows, true));
+    deletes(&mut fake);
+    choose_delete(cx, "session-menu-a");
+    assert!(!any_layer(cx), "a passing unknown asks nothing");
+    assert_eq!(
+        paths(&deletes(&mut fake)),
+        ["/api/sessions/a?refuse_if_tabs_open=true"]
+    );
+    choose_delete(cx, "session-menu-b");
+    assert!(!any_layer(cx), "an Error asks nothing");
+    let sent = deletes(&mut fake);
+    let [(_, path)] = &sent[..] else {
+        panic!("one Delete was sent, not {}", sent.len());
+    };
+    assert!(
+        path.starts_with("/api/sessions/b?") && path.contains(&run),
+        "{path}"
+    );
+}
+
 /// An unseen restart cannot widen a skipped Delete's consent. The request uses the guard of the ended,
 /// tabless row that was on screen when the menu's Delete was pressed.
 #[gpui::test]
