@@ -450,7 +450,8 @@ test:crates/farhelm-supervisor/src/store.rs::tombstones_keep_the_identity_of_eit
 Beyond R-Z4PSC (Delete removes the session's retry record, including an unfinished create's): the removal happens in the
 same transaction as the session row's, covers `Pending` claims, and neither settles them `Created` nor writes a digest.
 
-enforced_by: test:crates/farhelm-supervisor/src/store.rs::deleting_a_session_prunes_its_reservations_in_every_scope
+enforced_by: test:crates/farhelm-supervisor/src/store.rs::deleting_a_session_prunes_its_reservations_in_every_scope,
+test:crates/farhelm-supervisor/src/store.rs::a_failed_delete_leaves_both_the_session_and_its_reservation
 
 ### R-W5AQ1: Old encodings do not survive their session
 

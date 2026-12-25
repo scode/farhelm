@@ -15612,9 +15612,12 @@ mod tests {
     /// The delete's two writes are one transaction: a failure leaves the
     /// session AND its reservation exactly as they were.
     ///
-    /// A key pruned while its session survives would allow a duplicate create.
-    /// Forced with a trigger that refuses
-    /// the row removal, the only way to fail the second half on demand.
+    /// A key pruned while its session survives would allow a duplicate create
+    /// (R-GYT7W). This runs the transaction that Farhelm's own Delete runs,
+    /// not the test-only `delete_session_settling_reservations`. Forced with
+    /// a trigger that refuses the row removal, the only way to fail the
+    /// second half on demand; the error must be that refusal, which shows
+    /// that the delete got that far. The key is released before it.
     #[farhelm_testtrace::test]
     async fn a_failed_delete_leaves_both_the_session_and_its_reservation() {
         let (dir, store) = fresh_store().await;
@@ -15628,10 +15631,16 @@ mod tests {
             .expect("plant the trigger");
         }
 
-        store
-            .delete_session_settling_reservations("s1")
+        let error = store
+            .delete_session_archiving_memberships("s1", &[], &[])
             .await
-            .expect_err("the refused row removal must fail the delete");
+            .err()
+            .expect("the refused row removal must fail the delete");
+        let chain = format!("{error:#}");
+        assert!(
+            chain.contains("refused by test trigger"),
+            "premise: the row removal is what failed, got: {chain}"
+        );
 
         assert_eq!(
             store.load_all().await.expect("load").len(),

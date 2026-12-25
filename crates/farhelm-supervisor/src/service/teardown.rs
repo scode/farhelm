@@ -998,13 +998,10 @@ impl Supervisor {
                     crate::working_copies::AllocationState::Retired => {}
                 }
             }
-            // Settles this session's create reservations in the
-            // same transaction as the row removal, which is what
-            // turns them into TOMBSTONES rather than stale claims:
-            // a replay of one of those intent keys must report the
-            // gone-error, never a dead id and never a fresh
-            // duplicate (PLAN_M3.md item 6; the store method's own
-            // docs carry the argument).
+            // Removes this session's create reservations in the same
+            // transaction as its row, so that a retry with one of those
+            // intent keys creates a fresh session instead of answering
+            // with a dead id (R-GYT7W).
             if !discard.is_empty() {
                 retirement = Some(self.trash_remover.retiring());
             }
@@ -3087,6 +3084,11 @@ mod tests {
 
     /// A refused archive leaves the checkout in place and releases management.
     /// It must not remove the trust key merely because its session was deleted.
+    ///
+    /// Trust is removed after the reply, by a worker that holds directory
+    /// admission until it is done. So the config is read only once the test
+    /// holds that lock itself: read right after the reply, it could still
+    /// show the trust that a mistaken worker was about to remove.
     #[farhelm_testtrace::test]
     async fn claude_trust_survives_a_refused_archive() {
         let state = StateDir::new();
@@ -3103,6 +3105,12 @@ mod tests {
             .unwrap_or_else(|_| panic!("archive refusal still deletes the session"));
         assert!(!outcome.archived);
         assert!(outcome.notice.is_some());
+        let _settled = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            sup.working_copy_operations.lock(),
+        )
+        .await
+        .expect("any cleanup releases directory admission");
         let value: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&trust.config_path).unwrap()).unwrap();
         assert_eq!(

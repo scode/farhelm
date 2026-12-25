@@ -5081,24 +5081,6 @@
   2 and 3 to the plan and finding that fix those defects. About 12 lines, tests included.
 - Execution: planned in `plans/queue/keep-typed-messages.md`
 
-## reload-first-stage-test-stand-in-unsignalable.md
-
-- Outcome: `fix code`
-- Assessment: A test is meant to prove that reloading an agent handles a start that is still in progress. Its stand-in
-  process does not look like a real one, so Farhelm could stop handling that case correctly and the test might not
-  notice. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The test at
-  service/core/tests/direct_agents.rs:7046 starts `sleep 600`. Farhelm only recognizes a starter whose arguments end in
-  its socket path (`names_socket`, hosts/process.rs:166). The sibling test at 9334 uses a shell loop with that argument
-  and its comment explains why. Not verified: Not run; no broken version of the product code was tried against the test.
-  Bucket: `other`. `other` fits: the product is not known to be wrong.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Use the sibling test's stand-in process and assert it was actually ended. About 15 lines, tests
-  included.
-- Execution: planned in `plans/queue/tests-supervisor-stops.md`
-
 ## permission-after-turn-hides-reported-action.md
 
 - Outcome: `fix spec+code`
@@ -5265,61 +5247,6 @@
   `fix code`.
 - Completion criteria: Give the pinned fixture a value for each of the three fields, and read the same JSON back. About
   12 lines, tests included.
-- Execution: planned in `plans/queue/tests-supervisor-stops.md`
-
-## failed-delete-test-runs-test-only-code.md
-
-- Outcome: `fix code`
-- Assessment: If deleting a session fails, everything about it must stay as it was. It does today, but the test for part
-  of this runs a separate routine that exists only for tests, so a mistake in the real one could go unnoticed.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The test at
-  crates/farhelm-supervisor/src/store.rs:15037 calls delete_session_settling_reservations (5812), which only tests use.
-  The product calls delete_session_archiving_memberships (4439, from service/teardown.rs:945).
-  failed_row_delete_restores_attachments_before_startup_reconciliation in teardown.rs uses the real path, but checks the
-  row and the attachments, not the reservations. R-GYT7W applies. Not verified: No mutation was run. Bucket: `other`.
-  `other` is right: test only, the product is correct today.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Call the product's delete in that test. About 10 lines, tests included.
-- Execution: planned in `plans/queue/tests-supervisor-stops.md`
-
-## refused-archive-trust-test-reads-early.md
-
-- Outcome: `fix code`
-- Assessment: When a delete is refused, Claude must keep trusting the session's folder. It does today, but the test
-  looks before the background cleanup could have removed that trust, so a later mistake could go unnoticed. Confirmed.
-  Checked on main (`230cbcdb1`) by reading the code, not reproduced. claude_trust_survives_a_refused_archive
-  (crates/farhelm-supervisor/src/service/teardown.rs:2770) reads the config right after the teardown returns, but trust
-  is removed by a deferred worker (teardown.rs, about 1085-1115). The sibling test at 2711 first waits on the
-  working-copy lock that the worker holds. The rule is R-TG45F. Not verified: No mutation was run. Bucket: `other`.
-  `other` is right: test only, the product is correct today.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Wait for the deferred worker the way the sibling test does before reading the config. About 8
-  lines, tests included.
-- Execution: planned in `plans/queue/tests-supervisor-stops.md`
-
-## recycled-pid-test-uses-absent-pid.md
-
-- Outcome: `fix code`
-- Assessment: When Farhelm cleans up a session, it must not kill an unrelated program that has since been given the same
-  process number. It gets this right today, but the test meant to protect it uses a number that no program has, so a
-  later mistake could go unnoticed. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The
-  test at crates/farhelm-supervisor/src/service/sweep.rs:3707 uses the number of a child it already killed and asserts
-  only that the sweep returns Ok. With no process there, nothing could be killed whether or not the identity check at
-  sweep.rs:1513 runs. changed_root_identity_is_refused (sweep.rs:3765) tests the check in isolation, not that the sweep
-  uses it. R-E9QT5 cites the weak test. Not verified: No mutation was run. Bucket: `other`. `other` is right: test only,
-  the product is correct today.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Use a live child without Farhelm's marker, pass its number with a wrong start time, and assert
-  that it survives the sweep. About 20 lines, tests included.
 - Execution: planned in `plans/queue/tests-supervisor-stops.md`
 
 ## wide-character-over-erased-half-vanishes.md

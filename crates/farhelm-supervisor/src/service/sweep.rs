@@ -4250,29 +4250,45 @@ mod tests {
     /// signaling — a completely unrelated process tree that happened to
     /// inherit the number.
     ///
-    /// Reproduced without racing the kernel for a recycled pid: the root pid
-    /// handed in is one that is ALREADY gone, so any implementation that
-    /// trusts the number would seed from whatever now holds it, while one
-    /// that captured `(pid, starttime)` first correctly finds no identity to
-    /// carry at all.
+    /// Reproduced without racing the kernel for a recycled pid: the root
+    /// handed in has the pid of a live process that has nothing to do with
+    /// the session, with another start time than that process has. To the
+    /// sweep this is a dead root whose number was reused, and the process
+    /// must still run afterwards. That a root the sweep accepts does die is
+    /// proven by `delete_hangs_up_a_pinned_tab_shell_without_markers`.
+    ///
+    /// `validate_root_identity` refuses such a root first. `tree_in` and
+    /// `signal_validated` compare the start time again, so this test can
+    /// still pass when only a later check is lost, or when the first is
+    /// skipped and the pair is passed on unchanged.
+    /// `changed_root_identity_is_refused_as_a_sweep_root` covers the first
+    /// two by themselves.
     #[farhelm_testtrace::test]
     async fn a_dead_root_pid_is_never_seeded_into_the_sweep() {
         let session_id = uuid::Uuid::new_v4().to_string();
-        let mut gone = spawn_marked_process(&session_id);
-        let gone_pid = gone.id();
-        let _ = gone.kill();
-        let _ = gone.wait();
+        let mut unrelated = FixtureChild(crate::procs::sleeper::spawn(&[]));
+        let (pid, starttime) = capture_process_identity(unrelated.0.id())
+            .expect("the child must be readable")
+            .expect("the child must be running");
 
         let scopes = crate::scope::ScopeManager::disabled();
         reap_process_tree(
             &scopes,
             ScopeUnits::default(),
-            Some((gone_pid, 1)),
+            Some((pid, starttime.wrapping_add(1))),
             &session_id,
             &SweepTarget::AgentOnly,
         )
         .await
         .expect("a dead root pid must not fail the sweep");
+        assert!(
+            unrelated
+                .0
+                .try_wait()
+                .expect("look at the unrelated process")
+                .is_none(),
+            "the process that now has the dead root's pid must survive the sweep"
+        );
     }
 
     /// A sweep never finds the supervisor running it, nor anything it could
@@ -4357,7 +4373,9 @@ mod tests {
     /// A changed start time must remove the root before enumeration can
     /// walk its descendants. The marker and scope paths are exercised by the
     /// surrounding reap tests; this direct boundary test isolates the
-    /// identity decision without signaling the test process.
+    /// identity decision without signaling the test process. A round of the
+    /// walk makes the same decision about an identity it was handed, since
+    /// the number can change hands after the first check, too.
     #[farhelm_testtrace::test]
     fn changed_root_identity_is_refused_as_a_sweep_root() {
         let pid = std::process::id();
@@ -4368,6 +4386,11 @@ mod tests {
         assert_eq!(
             validate_root_identity(Some(changed), "changed").expect("readable"),
             None
+        );
+        assert_eq!(
+            tree_through_another_user(&[(10, 101)]),
+            HashMap::new(),
+            "process 10 started at 100"
         );
     }
 

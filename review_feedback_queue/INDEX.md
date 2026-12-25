@@ -2205,10 +2205,6 @@ consequences.
   `a_restart_carries_the_prompts_still_held` (`direct_agent/runtime/tests.rs:3559`) never closes the run, and no test
   covers an event after the close or a clear that changes conversation during a Restart.
 
-- [`reload-first-stage-test-stand-in-unsignalable.md`](reload-first-stage-test-stand-in-unsignalable.md) — Test gap:
-  `a_reload_leaves_an_unconfirmed_launch_whose_first_stage_still_runs` (`service/core/tests/direct_agents.rs:7032`) uses
-  a `sleep` that `terminate_verified` never signals, so it passes even if a start ends launches.
-
 - [`permission-after-turn-hides-reported-action.md`](permission-after-turn-hides-reported-action.md) —
   `cancel_running_calls` at the turn's end drops each call's kept action (`direct_agent/acp.rs:3436`), so a later
   permission request about such a call can show only its summary with Allow (`highest` if an agent sends one).
@@ -2240,18 +2236,6 @@ consequences.
 - [`report-format-pin-omits-optional-fields.md`](report-format-pin-omits-optional-fields.md) — Test gap:
   `the_report_file_shape_is_pinned` (`hook_report.rs:1017`) never sets `transcript_path`, `agent_id` or
   `ancestry_ended`, so renaming one passes and older reports would silently lose it (`R-HP63B`, `R-1Q22S`).
-
-- [`failed-delete-test-runs-test-only-code.md`](failed-delete-test-runs-test-only-code.md) — Test gap:
-  `a_failed_delete_leaves_both_the_session_and_its_reservation` (`supervisor/src/store.rs:14956`) runs a test-only
-  delete, so the shipped `delete_session_archiving_memberships` is unchecked (`R-GYT7W`).
-
-- [`refused-archive-trust-test-reads-early.md`](refused-archive-trust-test-reads-early.md) — Test gap:
-  `claude_trust_survives_a_refused_archive` (`service/teardown.rs:2444`) reads `.claude.json` without waiting for the
-  background trust worker, so the regression it guards against (R-TG45F) can pass.
-
-- [`recycled-pid-test-uses-absent-pid.md`](recycled-pid-test-uses-absent-pid.md) — Test gap:
-  `a_dead_root_pid_is_never_seeded_into_the_sweep` (`service/sweep.rs:3820`), cited by R-E9QT5, uses a pid no process
-  holds, so it would pass without the start-time check it is meant to prove.
 
 - [`wide-character-over-erased-half-vanishes.md`](wide-character-over-erased-half-vanishes.md) — `write_at_cursor`
   (`vendor/alacritty_terminal/src/term/mod.rs:1303`) blanks a wide character or widened emoji just written over the
