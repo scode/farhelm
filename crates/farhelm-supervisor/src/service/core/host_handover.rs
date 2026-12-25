@@ -1570,7 +1570,7 @@ fn still_driven(host: &HostTerminal) -> bool {
 }
 
 /// The socket a row names for its host, before any host is asked.
-enum NamedSocket {
+pub(super) enum NamedSocket {
     /// A socket name: the row's `terminal_address`, or its launch record's.
     Name(String),
     /// The launch was never confirmed and has no launch record, so no host
@@ -1592,8 +1592,10 @@ async fn named_sockets(
     named
 }
 
-/// What `row` names as its host's socket (module docs).
-async fn named_socket(state_dir: &Path, row: &StoredSession) -> NamedSocket {
+/// What `row` names as its host's socket (module docs). Reports of a session
+/// published without a terminal are tied to their launch by it as well
+/// (`Supervisor::host_agent_anchor`).
+pub(super) async fn named_socket(state_dir: &Path, row: &StoredSession) -> NamedSocket {
     if !row.terminal_address.is_empty() {
         return NamedSocket::Name(row.terminal_address.clone());
     }

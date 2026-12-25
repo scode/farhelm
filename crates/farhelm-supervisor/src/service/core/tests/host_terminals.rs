@@ -23,7 +23,8 @@ use crate::hosts::terminal::test_host::{
     adopt_test_host_with, start_test_host, start_test_host_at, test_host_options,
 };
 use crate::hosts::{HostTerminal, Liveness};
-use crate::procs::ProcessIdentity;
+use crate::procs::{Ancestry, ChainLink, ProcessIdentity};
+use crate::service::report_files::Disposition;
 use farhelm_proto::io::parse_control;
 use farhelm_proto::{FrameKind, TerminalSelector};
 use std::sync::atomic::Ordering;
@@ -720,10 +721,12 @@ async fn the_ticker_records_a_host_agents_exit_on_its_announcement() {
 /// report from a host agent is refused, the conversation identity is never
 /// captured, and Restart cannot offer resume (the inventory's top risk 10).
 /// Spec: for a host row of generation 0 whose entry holds that host, the
-/// anchor is the host's child with its start identity; with no entry, or an
-/// entry of another generation, the anchor is a transient `Internal`; for a
-/// directly integrated agent's row (an agent host, where no hook runs), a
-/// definitive `Conflict`.
+/// anchor is the host's child with its start identity, whatever the report's
+/// chain says; with no entry, or an entry of another generation, the anchor
+/// is a transient `Internal`; for a directly integrated agent's row (an agent
+/// host, where no hook runs), a definitive `Conflict`. Once the entry holds
+/// no terminal, the same child is the anchor if the report's chain has the
+/// host above it, and a chain without the host is a `Conflict`.
 #[farhelm_testtrace::test]
 async fn a_host_agents_hook_anchor_is_its_child() {
     let state = StateDir::new();
@@ -733,9 +736,13 @@ async fn a_host_agents_hook_anchor_is_its_child() {
     let (entry, _host, test_host) = host_entry().await;
     let row = host_row("s1", test_host.socket());
     let child = ProcessIdentity::read(test_host.child_pid()).expect("the host's child");
+    let no_chain = Ancestry {
+        links: Vec::new(),
+        ended: None,
+    };
 
     let gap = sup
-        .owned_terminal_anchor(&row)
+        .owned_terminal_anchor(&row, &no_chain)
         .await
         .expect_err("no entry yet");
     assert_eq!(gap.kind, ErrorKind::Internal, "{}", gap.message);
@@ -744,12 +751,15 @@ async fn a_host_agents_hook_anchor_is_its_child() {
         .lock()
         .await
         .insert("s1".to_string(), Arc::clone(&entry));
+    let anchor = crate::procs::TerminalAnchor {
+        pid: child.pid,
+        start: Some(child.start),
+    };
     assert_eq!(
-        sup.owned_terminal_anchor(&row).await.expect("the anchor"),
-        crate::procs::TerminalAnchor {
-            pid: child.pid,
-            start: Some(child.start)
-        }
+        sup.owned_terminal_anchor(&row, &no_chain)
+            .await
+            .expect("the anchor"),
+        anchor
     );
 
     let later = StoredSession {
@@ -757,7 +767,7 @@ async fn a_host_agents_hook_anchor_is_its_child() {
         ..row.clone()
     };
     let other = sup
-        .owned_terminal_anchor(&later)
+        .owned_terminal_anchor(&later, &no_chain)
         .await
         .expect_err("another generation's entry");
     assert_eq!(other.kind, ErrorKind::Internal, "{}", other.message);
@@ -767,10 +777,57 @@ async fn a_host_agents_hook_anchor_is_its_child() {
         ..row.clone()
     };
     let direct = sup
-        .owned_terminal_anchor(&agent_host)
+        .owned_terminal_anchor(&agent_host, &no_chain)
         .await
         .expect_err("an agent host's row");
     assert_eq!(direct.kind, ErrorKind::Conflict, "{}", direct.message);
+
+    sup.sessions.lock().await.insert(
+        "s1".to_string(),
+        Arc::new(entry_with(None, LastOutcome::Running)),
+    );
+    let with_host = Ancestry {
+        links: chain_below_host(child, test_host.socket()),
+        ended: None,
+    };
+    assert_eq!(
+        sup.owned_terminal_anchor(&row, &with_host)
+            .await
+            .expect("the anchor below the recorded host"),
+        anchor
+    );
+    let lost = sup
+        .owned_terminal_anchor(&row, &no_chain)
+        .await
+        .expect_err("no terminal, and no host in the chain");
+    assert_eq!(lost.kind, ErrorKind::Conflict, "{}", lost.message);
+}
+
+/// The ancestry a hook of the agent `root` records when the agent's host
+/// serves `socket`: the hook, the agent, and the host above it. The hook and
+/// the host are made up, since collecting real ones needs a real host.
+fn chain_below_host(root: ProcessIdentity, socket: &Path) -> Vec<ChainLink> {
+    const HOOK: u32 = 900_110;
+    const HOST: u32 = 900_111;
+    let link = |pid: u32, ppid: u32, start: u64, argv: &[&str]| ChainLink {
+        pid,
+        ppid,
+        start,
+        exe: format!("/opt/test/{}", argv[0]).into_bytes(),
+        argv: Some(argv.iter().map(|word| word.as_bytes().to_vec()).collect()),
+        cwd: None,
+    };
+    let socket = socket.to_str().expect("a printable socket path");
+    vec![
+        link(HOOK, root.pid, 2, &["farhelm", "internal", "hook"]),
+        link(root.pid, HOST, root.start, &["agent"]),
+        link(
+            HOST,
+            1,
+            1,
+            &["farhelm", "internal", "terminal-host", "--socket", socket],
+        ),
+    ]
 }
 
 /// A session that can resume as soon as the supervisor drains its first
@@ -867,6 +924,409 @@ async fn bulk_replace_keeps_the_source_on_a_retry_and_on_a_late_resume() {
         row.captured_conversation.as_deref(),
         Some(TEST_CONVERSATION)
     );
+}
+
+/// A conversation the agent reported last is recorded although its terminal
+/// is gone by then, and Restart resumes that one.
+///
+/// Why: the last report of an agent can still wait on disk when the machine
+/// goes down. After the reload the session has no terminal, and a report that
+/// waited for one would never be applied: Restart would resume the
+/// conversation before it, or start over. This is the whole path with real
+/// processes for an agent whose admission checks no reporting process;
+/// [`a_pinned_agents_report_needs_no_terminal`] covers one that does.
+/// Spec: a session that can resume [`TEST_CONVERSATION`] and whose agent runs
+/// in a real host, with a report of another conversation recorded from that
+/// agent's own process. The host ends and the session is reloaded: it has no
+/// terminal. A pass settles the report, the row holds the reported
+/// conversation, and the launch that a Restart then publishes names it.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_report_waiting_across_a_reload_is_what_restart_resumes() {
+    const REPORTED: &str = "conv-reported-last";
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_seams(
+        state.path(),
+        long_lived_launcher(&state),
+        SupervisorTimeouts::default(),
+        scopeless_seams(),
+    )
+    .await
+    .expect("supervisor");
+    let id = create_resumable_session(&sup, "/tmp", "sleep 300").await.id;
+    let host = own_agent_host(&sup, &id, 0).await;
+    let agent = host.anchor().expect("the running agent");
+    let agent = ProcessIdentity {
+        pid: agent.pid,
+        start: agent.start.expect("pinned while it runs"),
+    };
+    // The launcher is a script that execs `sleep`. An exec keeps the process,
+    // so the anchor above doesn't show that it is over, and one in the middle
+    // of recording the ancestry would fail that.
+    poll_until("the launcher's exec", || {
+        crate::procs::read_process_argv(agent.pid)
+            .is_some_and(|argv| argv.first().is_some_and(|word| word.ends_with(b"sleep")))
+    })
+    .await;
+    let report = recorded_report(
+        farhelm_proto::ReportVendor::Goose,
+        REPORTED.into(),
+        "startup",
+        Some(agent),
+    );
+    crate::hook_report::write_report(state.path(), &id, &report).expect("drop the report");
+    let ended = host.shutdown().await;
+    assert!(
+        ended.as_ref().is_ok_and(|report| report.ended),
+        "premise: the host ended: {ended:?}"
+    );
+
+    let (mut reloaded, _) =
+        Supervisor::reload_sessions(state.path(), &sup.store, &scopeless_seams(), true)
+            .await
+            .expect("reload");
+    let entry = reloaded.remove(&id).expect("the session");
+    assert!(
+        entry.terminal.is_none(),
+        "premise: the reloaded session has no terminal"
+    );
+    sup.sessions
+        .lock()
+        .await
+        .insert(id.clone(), Arc::clone(&entry));
+    let before = sup.store.session(&id).await.unwrap().unwrap();
+    assert_eq!(
+        before.captured_conversation.as_deref(),
+        Some(TEST_CONVERSATION),
+        "premise: the report is not applied yet"
+    );
+
+    assert_eq!(
+        sup.apply_report_files(&[entry], true).await,
+        Disposition::Settled
+    );
+    let row = sup.store.session(&id).await.unwrap().unwrap();
+    assert_eq!(row.captured_conversation.as_deref(), Some(REPORTED));
+
+    sup.restart_session(&id, true, None, None)
+        .await
+        .expect("Restart");
+    let spec = crate::launch::spec_path_for_launch(state.path(), &id, before.generation + 1);
+    let spec: crate::launch::LaunchSpec =
+        serde_json::from_slice(&std::fs::read(spec).expect("the relaunch's spec"))
+            .expect("the spec parses");
+    assert!(
+        spec.argv.iter().any(|word| word.contains(REPORTED)),
+        "the relaunch must name the reported conversation: {:?}",
+        spec.argv
+    );
+}
+
+/// What the session's launch recorded about its host, for
+/// [`launched_without_terminal`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum RecordedSocket {
+    /// The row holds the socket's name.
+    InRow,
+    /// The launch was never confirmed, and its launch record holds the name.
+    InLaunchRecord,
+    /// Neither does: no host was started, or it ran before launches recorded
+    /// one.
+    Nowhere,
+    /// The row has no name and the launch record can't be read.
+    Unreadable,
+}
+
+/// [`launched_without_terminal`] with Goose, whose reports carry only the
+/// conversation, so a test sees the terminal's part of admission alone.
+async fn session_without_terminal(
+    state: &StateDir,
+    recorded: RecordedSocket,
+) -> (Arc<Supervisor>, Arc<SessionEntry>, std::path::PathBuf) {
+    let launch = declared_command(
+        "goose {farhelm_args}",
+        LaunchHarness::Goose,
+        Some("goose session --resume --session-id {conversation} {farhelm_args}"),
+    );
+    launched_without_terminal(state, recorded, launch).await
+}
+
+/// A supervisor whose session `s1` ran `launch` in a host that served the
+/// returned socket, is published without a terminal, and holds `recorded`
+/// about that socket. No conversation is recorded yet.
+async fn launched_without_terminal(
+    state: &StateDir,
+    recorded: RecordedSocket,
+    launch: farhelm_proto::SessionLaunch,
+) -> (Arc<Supervisor>, Arc<SessionEntry>, std::path::PathBuf) {
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .expect("supervisor");
+    let socket = socket_in_state(state);
+    let mut row = host_row("s1", &socket);
+    row.launch = launch;
+    row.outcome = LastOutcome::Exited {
+        exit_code: None,
+        annotation: None,
+    };
+    if recorded != RecordedSocket::InRow {
+        row.terminal_address = String::new();
+    }
+    if matches!(
+        recorded,
+        RecordedSocket::InLaunchRecord | RecordedSocket::Unreadable
+    ) {
+        record_s1(state, &socket);
+    }
+    if recorded == RecordedSocket::Unreadable {
+        let record = crate::launch::LaunchArtifacts::for_launch(state.path(), "s1", 0);
+        std::fs::write(record.host(), b"not a launch record").expect("spoil the launch record");
+    }
+    let mut entry = entry_with(None, row.outcome.clone());
+    entry.snapshot = IntegrationSnapshot::of(&row.launch);
+    entry.info.launch = row.launch.clone();
+    entry.info.agent_kind = entry.snapshot.kind;
+    let entry = Arc::new(entry);
+    sup.store.insert_session(row, None).await.unwrap();
+    sup.sessions
+        .lock()
+        .await
+        .insert("s1".into(), Arc::clone(&entry));
+    (sup, entry, socket)
+}
+
+/// Leave a Goose report of [`TEST_CONVERSATION`] in `s1`'s slot whose
+/// recorded ancestry is `chain`.
+fn drop_goose_report(state: &StateDir, chain: &[ChainLink]) {
+    drop_report_from(farhelm_proto::ReportVendor::Goose, state, chain);
+}
+
+/// Leave `vendor`'s report of [`TEST_CONVERSATION`] in `s1`'s slot whose
+/// recorded ancestry is `chain`.
+fn drop_report_from(vendor: farhelm_proto::ReportVendor, state: &StateDir, chain: &[ChainLink]) {
+    let mut report = recorded_report(vendor, TEST_CONVERSATION.into(), "startup", None);
+    report.ancestry = Some(
+        chain
+            .iter()
+            .map(crate::hook_report::RecordedLink::from)
+            .collect(),
+    );
+    crate::hook_report::write_report(state.path(), "s1", &report).expect("drop the report");
+}
+
+/// Whether a report still waits in `s1`'s drop directory.
+async fn report_waits(state: &StateDir) -> bool {
+    let dir = crate::hook_report::session_dir(state.path(), "s1").expect("a session directory");
+    !crate::service::report_files::reports_settled(&dir).await
+}
+
+/// A report of a session without a terminal is judged once, by the socket its
+/// launch recorded, and waits only while that record can't be read.
+///
+/// Why: such a report used to wait for a terminal that never came, ten passes
+/// a second. Nothing but the socket name says which launch it is from, so a
+/// report without that proof has to go, also one that names the right agent
+/// process: that process can be compared with nothing any more. An unreadable
+/// record is no verdict on the report, so there it must stay.
+/// Spec: `s1` has no terminal and one waiting report. With the recorded host
+/// in the report's chain, the conversation is recorded, whether the row or the
+/// launch record names the socket. With a host of another socket, with a chain
+/// that stops at the agent, and with no recorded socket at all, nothing is
+/// recorded. In all these cases the pass settles and the report is gone. With
+/// an unreadable launch record the pass says it put a report back, the report
+/// waits, and nothing is recorded.
+#[farhelm_testtrace::test]
+async fn a_report_without_a_terminal_is_judged_by_the_recorded_socket() {
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Chain {
+        ReachesHost,
+        ReachesOtherHost,
+        StopsAtAgent,
+    }
+    use Disposition::{Retry, Settled};
+    let agent = ProcessIdentity {
+        pid: 900_120,
+        start: 7,
+    };
+    for (recorded, chain, pass, captured) in [
+        (RecordedSocket::InRow, Chain::ReachesHost, Settled, true),
+        (
+            RecordedSocket::InLaunchRecord,
+            Chain::ReachesHost,
+            Settled,
+            true,
+        ),
+        (
+            RecordedSocket::InRow,
+            Chain::ReachesOtherHost,
+            Settled,
+            false,
+        ),
+        (RecordedSocket::InRow, Chain::StopsAtAgent, Settled, false),
+        (RecordedSocket::Nowhere, Chain::ReachesHost, Settled, false),
+        (RecordedSocket::Unreadable, Chain::ReachesHost, Retry, false),
+    ] {
+        let what = format!("{recorded:?}, {chain:?}");
+        let state = StateDir::new();
+        let (sup, entry, socket) = session_without_terminal(&state, recorded).await;
+        let mut links = match chain {
+            Chain::ReachesOtherHost => chain_below_host(agent, &socket_in_state(&state)),
+            _ => chain_below_host(agent, &socket),
+        };
+        if chain == Chain::StopsAtAgent {
+            links.pop();
+        }
+        drop_goose_report(&state, &links);
+
+        assert_eq!(sup.apply_report_files(&[entry], true).await, pass, "{what}");
+        assert_eq!(report_waits(&state).await, pass == Retry, "{what}");
+        let row = sup.store.session("s1").await.unwrap().unwrap();
+        assert_eq!(
+            row.captured_conversation.as_deref(),
+            captured.then_some(TEST_CONVERSATION),
+            "{what}"
+        );
+    }
+}
+
+/// An agent that is tied to the process its earlier reports came from gets a
+/// report without a terminal recorded too, once that process is gone.
+///
+/// Why: for such an agent the terminal is only the first check. The next one
+/// compares the reporting process with the pinned one and asks the process
+/// table whether that still runs. A step there that needed the terminal would
+/// lose the last conversation of every Claude, Codex or Grok session, while
+/// [`a_report_without_a_terminal_is_judged_by_the_recorded_socket`] still
+/// passes.
+/// Spec: `s1` ran Claude, has no terminal, and holds the conversation `before`
+/// pinned to a process that no longer runs. A report from its recorded host's
+/// agent waits. A pass settles it, the row holds the reported conversation,
+/// and the pin names that agent.
+#[farhelm_testtrace::test]
+async fn a_pinned_agents_report_needs_no_terminal() {
+    use crate::agent_kind::report_pin::ReportPin;
+
+    let state = StateDir::new();
+    let launch = declared_command(
+        "claude {farhelm_args}",
+        LaunchHarness::Claude,
+        Some("claude --resume {conversation} {farhelm_args}"),
+    );
+    let (sup, entry, socket) =
+        launched_without_terminal(&state, RecordedSocket::InRow, launch).await;
+    // This process's id with another start identity: a process that ended and
+    // whose id was reused, without guessing at an id that nobody has.
+    let live = ProcessIdentity::read(std::process::id()).expect("this process");
+    let ended = ReportPin {
+        process: ProcessIdentity {
+            start: live.start.wrapping_add(1),
+            ..live
+        },
+        ancestors: vec![],
+    };
+    let ended = serde_json::to_string(&ended).expect("encode the pin");
+    let row = sup.store.session("s1").await.unwrap().unwrap();
+    assert!(
+        sup.store
+            .admit_pinned_conversation(&row, None, "before", &ended, 0, None)
+            .await
+            .unwrap(),
+        "premise: the earlier conversation and its pin are recorded"
+    );
+    let agent = ProcessIdentity {
+        pid: 900_120,
+        start: 7,
+    };
+    let mut chain = chain_below_host(agent, &socket);
+    chain[0].argv = Some(
+        ["farhelm", "internal", "hook", "--vendor", "claude"]
+            .map(|word| word.as_bytes().to_vec())
+            .into(),
+    );
+    drop_report_from(farhelm_proto::ReportVendor::Claude, &state, &chain);
+
+    assert_eq!(
+        sup.apply_report_files(&[entry], true).await,
+        Disposition::Settled
+    );
+    assert!(!report_waits(&state).await);
+    let row = sup.store.session("s1").await.unwrap().unwrap();
+    assert_eq!(
+        row.captured_conversation.as_deref(),
+        Some(TEST_CONVERSATION)
+    );
+    let pin = sup.store.report_pin("s1").await.unwrap().expect("a pin");
+    let pin: ReportPin = serde_json::from_str(&pin).expect("decode the pin");
+    assert_eq!(pin.process, agent);
+}
+
+/// A chain that stops at the agent is enough while the session still has its
+/// terminal, which knows the agent's process itself.
+///
+/// Why: refusing such a chain is a loss accepted only for a session that lost
+/// its terminal. Requiring the host in every chain would extend it to every
+/// session whose hook could not see that far up.
+/// Spec: `s1` is published with its host, and a report's chain ends at the
+/// host's child. A pass settles it and the conversation is recorded.
+#[farhelm_testtrace::test]
+async fn a_chain_without_the_host_is_enough_while_the_terminal_is_published() {
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .expect("supervisor");
+    let (entry, test_host) = reporting_host(&sup).await;
+    let agent = ProcessIdentity::read(test_host.child_pid()).expect("the running agent");
+    let mut links = chain_below_host(agent, test_host.socket());
+    links.pop();
+    drop_goose_report(&state, &links);
+
+    assert_eq!(
+        sup.apply_report_files(&[entry], true).await,
+        Disposition::Settled
+    );
+    assert!(!report_waits(&state).await);
+    let row = sup.store.session("s1").await.unwrap().unwrap();
+    assert_eq!(
+        row.captured_conversation.as_deref(),
+        Some(TEST_CONVERSATION)
+    );
+}
+
+/// Replacing several sessions no longer refuses one that lost its terminal
+/// because of a report that can't be tied to its launch.
+///
+/// Why: Replace deletes the original only once all its reports are settled. A
+/// report that waited for a terminal that never came therefore blocked it for
+/// as long as the session existed, with an answer that told the user to try
+/// again.
+/// Spec: `s1` has no terminal, ended, and holds a report from another host's
+/// agent. The Delete that Replace of several sends for it succeeds, and the
+/// session is gone.
+#[farhelm_testtrace::test]
+async fn bulk_replace_takes_a_session_whose_report_lost_its_terminal() {
+    let state = StateDir::new();
+    let (sup, _entry, _socket) = session_without_terminal(&state, RecordedSocket::InRow).await;
+    let agent = ProcessIdentity {
+        pid: 900_120,
+        start: 7,
+    };
+    drop_goose_report(&state, &chain_below_host(agent, &socket_in_state(&state)));
+    assert!(report_waits(&state).await, "premise: the report waits");
+    let reply = control_reply(
+        &sup,
+        ControlMsg::DeleteSession {
+            req_id: 1,
+            session_id: "s1".into(),
+            bulk_replace: true,
+            guard: farhelm_proto::DeleteGuard::NothingAlive,
+            refuse_if_agent_request_in_flight: false,
+        },
+    )
+    .await;
+    assert!(
+        matches!(reply, ControlMsg::SessionDeleted { .. }),
+        "{reply:?}"
+    );
+    assert!(sup.store.session("s1").await.unwrap().is_none());
 }
 
 /// The replacement already exists by the time Delete runs. Closing the

@@ -3,6 +3,7 @@ summary = "Terminal host processes (and agent host sockets/stop): private socket
 depends = ["crates/agent-host","crates/farhelm-common","crates/farhelm-supervisor/src/procs","crates/terminal-host"]
 exports = ["crates/farhelm-supervisor/src/hosts/terminal"]
 implements = ["terminal-core","terminal-tabs","durability-and-upgrades","install-local","session-creation","process-cleanup","host-operation-waits","hosts-provisioning","direct-agents","security"]
+implements_rules = ["R-6HGQG"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/tests/fixtures/host-tag/v1/agent-negative-generation.hex"

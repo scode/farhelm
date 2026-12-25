@@ -39,10 +39,16 @@
 //! accepted, or refused for a reason a retry cannot change (wrong kind, wrong
 //! launch, failed attribution, malformed) — and deleted, or it hit something
 //! transient. An `Internal` refusal includes a store that could not be read
-//! or a missing or unavailable terminal anchor. An entry a relaunch has
-//! already moved past also retries. Put the report back for a later pass
-//! unless a newer one has refilled the slot. A retry ends that session's
-//! pass, so Grok's enrichment is never judged before its selection.
+//! or an anchor that may still come: the session is not published yet, its
+//! terminal host is there but can't be read, or its launch record can't be
+//! read. An entry a relaunch has already moved past also retries. Put the
+//! report back for a later pass unless a newer one has refilled the slot. A
+//! retry ends that session's pass, so Grok's enrichment is never judged
+//! before its selection.
+//!
+//! Putting a report back is itself a file event, which wakes the watch task
+//! for another pass. That task waits longer after each pass that put
+//! something back (`super::report_watch`), so a pass says whether it did.
 //!
 //! Admission also answers `Internal` when it could not read the pinned
 //! process, or a Codex or Grok report's conversation files, but only for
@@ -62,6 +68,15 @@
 //! can have only the pid (see `Supervisor::owned_terminal_anchor`). The
 //! recorded anchor can outlive the host, so final reports still go through
 //! ordinary attribution. A chain that misses the current anchor is refused.
+//!
+//! A session published without a terminal has no such anchor, for example
+//! after a reboot. Its reports are tied to the launch by the socket name the
+//! launch recorded: the chain must contain the host that served it, and the
+//! link below that host is the root (`Supervisor::host_agent_anchor`). A
+//! report whose chain was cut short below the host is refused, and so is any
+//! report of a launch that recorded no socket. Nothing can tie those to a
+//! launch any more, and keeping them would block bulk Replace for good.
+//!
 //! The per-kind attribution (Claude's position, Codex's, Grok's and OMP's
 //! corridors) then reads the same anchored chain.
 
@@ -191,30 +206,40 @@ impl Supervisor {
     /// which must not lose an event to a concurrent drain; Restart, which
     /// is about to choose the conversation to resume, and the test seam)
     /// waits its turn instead.
-    pub(crate) async fn apply_report_files(&self, entries: &[Arc<SessionEntry>], wait: bool) {
+    ///
+    /// Answers [`Disposition::Retry`] when a session's drain put a report
+    /// back, which the watch task slows down for, and `Settled` otherwise. A
+    /// pass that did not run put nothing back, so it answers `Settled` too:
+    /// that is not a claim that no report waits.
+    pub(crate) async fn apply_report_files(
+        &self,
+        entries: &[Arc<SessionEntry>],
+        wait: bool,
+    ) -> Disposition {
+        let mut pass = Disposition::Settled;
         if !self.may_record() {
-            return;
+            return pass;
         }
         let _drain = if wait {
             self.report_drain.lock().await
         } else {
             match self.report_drain.try_lock() {
                 Ok(guard) => guard,
-                Err(_) => return,
+                Err(_) => return pass,
             }
         };
         // A waiting watch drain may acquire its turn after ownership was withdrawn.
         // Admission must still leave the files for the next recording supervisor.
         if !self.may_record() {
-            return;
+            return pass;
         }
         let root = self.state_dir.join(hook_report::REPORTS_DIR);
         let names = match dir_entry_names(&root).await {
             Ok(names) => names,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return pass,
             Err(error) => {
                 warn!(path = %root.display(), %error, "could not list waiting conversation reports");
-                return;
+                return pass;
             }
         };
         if let Some(gate) = self.seams.faults.report_drain_listed() {
@@ -224,11 +249,17 @@ impl Supervisor {
             let dir = root.join(&name);
             match entries.iter().find(|entry| entry.info.id == name) {
                 Some(entry) => {
-                    drain_session_dir(&dir, |report| self.admit_report_file(entry, report)).await;
+                    let drained =
+                        drain_session_dir(&dir, |report| self.admit_report_file(entry, report))
+                            .await;
+                    if drained == Disposition::Retry {
+                        pass = Disposition::Retry;
+                    }
                 }
                 None => self.remove_orphan_dir(&name, &dir).await,
             }
         }
+        pass
     }
 
     /// Settle or retry one taken report of a published session.
@@ -442,9 +473,12 @@ impl Supervisor {
                      session's current launch",
                 )
             })?;
-        let ended = report.ancestry_ended.as_deref().map(sanitized_ended);
-        let root = self.owned_terminal_anchor(row).await?;
-        let anchored = crate::procs::anchor_chain(&chain, ended.as_deref(), root)
+        let ancestry = crate::procs::Ancestry {
+            links: chain,
+            ended: report.ancestry_ended.as_deref().map(sanitized_ended),
+        };
+        let root = self.owned_terminal_anchor(row, &ancestry).await?;
+        let anchored = crate::procs::anchor_chain(&ancestry.links, ancestry.ended.as_deref(), root)
             .map_err(|reason| RequestError::new(ErrorKind::Conflict, reason))?;
         self.report_conversation(
             id,

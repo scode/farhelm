@@ -32,6 +32,10 @@
 //!   another process. "Not gone" needs only the name, a random 40 bits, so
 //!   a different spelling can only turn gone into unavailable, never let a
 //!   live host's socket be forgotten.
+//! - Conversation reports use the same looser match, on a command line that
+//!   a report recorded rather than on a live process
+//!   (`procs::anchor_below_host`). It only picks one link of that report's
+//!   own ancestry, and nothing is signalled because of it.
 
 use std::io;
 use std::os::unix::ffi::OsStrExt as _;
@@ -170,19 +174,31 @@ fn names_socket(argv: &[Vec<u8>], socket: &Path) -> bool {
     )
 }
 
-/// Whether `argv` could be the command line of the host on a socket named
-/// `name`, however its directory is spelled: it ends with `--socket <an
-/// absolute path whose file name is name>`. The looser test
-/// [`socket_process`] uses (see the module docs for why it is safe there,
-/// and only there).
-fn may_name_socket(argv: &[Vec<u8>], name: &std::ffi::OsStr) -> bool {
+/// The socket path a terminal host's command line ends with: the absolute
+/// path after a final `--socket`. `None` for any other command line.
+///
+/// This only says that `argv` has a host's shape. Another program can be
+/// started with the same words, so nothing may be signalled on this alone.
+pub(crate) fn host_socket(argv: &[Vec<u8>]) -> Option<&Path> {
     match argv {
         [.., flag, path] if flag == b"--socket" => {
-            let path = Path::new(std::ffi::OsStr::from_bytes(path));
-            path.is_absolute() && path.file_name() == Some(name)
+            Some(Path::new(std::ffi::OsStr::from_bytes(path))).filter(|path| path.is_absolute())
         }
-        _ => false,
+        _ => None,
     }
+}
+
+/// Whether `argv` could be the command line of the host on a socket named
+/// `name`, however its directory is spelled: it ends with `--socket <an
+/// absolute path whose file name is name>`.
+///
+/// Looser than the test before a signal ([`names_socket`]), so it must never
+/// decide one. It is safe for its two callers because a socket name is random
+/// and used for one launch only. [`socket_process`] can at worst keep a host
+/// that is gone (see the module docs), and `procs::anchor_below_host` only
+/// picks a link of the ancestry that a report recorded itself.
+pub(crate) fn may_name_socket(argv: &[Vec<u8>], name: &std::ffi::OsStr) -> bool {
+    host_socket(argv).is_some_and(|path| path.file_name() == Some(name))
 }
 
 /// A live process of this user that may serve `socket`: its command line

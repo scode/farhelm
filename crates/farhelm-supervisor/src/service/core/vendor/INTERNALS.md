@@ -13,8 +13,6 @@ Rules for changing shared process-pin admission and per-harness report admission
 - R-DAA2M: Schema 31 adds the pin column with NULL for existing rows and no backfill.
 - R-ARM0G: Pinned admission writes pin and conversation in one CAS (`Store::admit_pinned_conversation`) fencing the
   prior binding, the prior pin and the prior version (details in detail).
-- R-RJK57: A report made before in-memory publication waits on disk and is taken up by the first pass after publication,
-  under the ordinary admission rules.
 
 **Codex**
 
@@ -118,16 +116,6 @@ in-memory pin mirror is needed.
 enforced_by:
 test:crates/farhelm-supervisor/src/store.rs::report_pin_replacement_version_is_independent_of_the_prior_cas_version,
 test:crates/farhelm-supervisor/src/store.rs::report_pin_cas_reload_and_relaunch_share_the_launch_contract
-
-### R-RJK57: Reports before publication wait
-
-The first pass after publication is once the session's published entry holds the agent's terminal. This holds for every
-integration's reports, not only Codex's.
-
-enforced_by:
-test:crates/farhelm-supervisor/src/service/core.rs::the_capture_pass_mirrors_a_claude_locator_stored_before_publication,
-test:crates/farhelm-supervisor/src/service/core.rs::pi_report_before_publication_and_missing_file_refresh_the_offer,
-test:crates/farhelm-supervisor/src/service/core.rs::grok_prepublication_binding_reconciles_and_file_loss_withdraws_resume
 
 ### R-JZY2N: Unknown pin liveness keeps the binding
 

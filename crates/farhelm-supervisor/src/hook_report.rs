@@ -393,6 +393,10 @@ impl std::fmt::Display for ReadError {
 /// links that go are the ones furthest from the hook, above the session's
 /// terminal root in any real ancestry, and `ancestry_ended` says the chain was
 /// cut, so a report that loses its root to this is refused with that reason.
+///
+/// The cut can also drop the link of the terminal host just above the root. It
+/// is only missed when the session has lost its terminal by the time the
+/// report is applied (`procs::anchor_below_host`); such a report is refused.
 fn serialize_within_cap(report: &HookReport) -> std::io::Result<Vec<u8>> {
     let bytes = serde_json::to_vec(report)?;
     let Some(links) = report.ancestry.as_ref() else {

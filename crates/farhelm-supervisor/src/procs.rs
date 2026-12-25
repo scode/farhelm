@@ -327,10 +327,14 @@ pub(crate) const MAX_ARGV_BYTES_PER_WALK: usize = 1024 * 1024;
 /// start token distinguishing it from PID reuse, and the image, argv and
 /// working-directory evidence captured while the edge was observed.
 ///
-/// `exe` is REQUIRED — an unreadable image ends collection at that link,
-/// so a chain never carries an edge without one — while `argv` is `None`
-/// whenever that process's command line was unreadable or exceeded its
-/// per-process bound (see the constants above for why those differ).
+/// `exe` is REQUIRED, with one exception: an unreadable image ends collection
+/// at that link, and the chain carries no edge for it unless its command line
+/// is a terminal host's. A host's link is kept with an empty `exe`, because a
+/// session that lost its terminal is recognized by that command line
+/// ([`anchor_below_host`]). The per-kind proofs never read it, since it is
+/// above the terminal root, and an empty image matches none of them. `argv`
+/// is `None` whenever that process's command line was unreadable or exceeded
+/// its per-process bound (see the constants above for why those differ).
 /// `cwd` exists for OMP alone: a Bun runtime may name its entry point
 /// relative to its own working directory, and resolving that spelling must
 /// not need the process to still be alive. It is `None` wherever the
@@ -372,6 +376,17 @@ fn check_walk_argv_budget(chain: &[ChainLink]) -> Result<(), String> {
 /// process.
 const NOT_ATTRIBUTABLE: &str =
     "the hook cannot be attributed to this session's terminal root process";
+
+/// [`NOT_ATTRIBUTABLE`], with why collection stopped as context when it gave a
+/// reason. Collection rarely reaches the top on its own: it usually stops at
+/// an ancestor it may not read (pid 1, for one), so its reason is context for
+/// the refusal, never the refusal itself.
+fn not_attributable(ended: Option<&str>) -> String {
+    match ended {
+        Some(ended) => format!("{NOT_ATTRIBUTABLE} (ancestry collection stopped: {ended})"),
+        None => NOT_ATTRIBUTABLE.to_string(),
+    }
+}
 
 /// The refusal both walk-budget checks give.
 const WALK_BUDGET_EXCEEDED: &str =
@@ -428,6 +443,13 @@ pub(crate) struct Ancestry {
 /// [`Ancestry::ended`]. The one hard failure is the reporter itself: it must
 /// be live, readable, and still carry the start token the caller observed.
 ///
+/// A terminal host whose image can't be read still gets a link, with an empty
+/// image, before collection stops there. The host outlives an update that
+/// replaces Farhelm's program file, and macOS is expected to answer no path
+/// for a running program whose file is gone (`proc_pidpath`; not tested).
+/// Without that link, a report whose session has lost its terminal could no
+/// longer be tied to its launch ([`anchor_below_host`]).
+///
 /// Collection reads every ancestor up to where it stops, including ones far
 /// above the session's terminal (its terminal host, the service manager). Those reads cost a
 /// handful of `/proc` reads per hook; argv is read from each, and a process
@@ -444,6 +466,16 @@ pub(crate) struct Ancestry {
 /// [`anchor_chain`] refuses. A changed reporter fails outright. Argv and working directory are
 /// per-observation evidence, not identity, so they are not compared.
 pub(crate) fn collect_ancestry(reporter: ProcessIdentity) -> Result<Ancestry, String> {
+    collect_ancestry_with(reporter, imp::process_exe)
+}
+
+/// [`collect_ancestry`], with `read_exe` reading each process's image. A
+/// parameter because no test can make the image of a live process of its own
+/// user unreadable.
+fn collect_ancestry_with(
+    reporter: ProcessIdentity,
+    read_exe: impl Fn(u32) -> Result<Vec<u8>, String>,
+) -> Result<Ancestry, String> {
     let mut chain: Vec<ChainLink> = Vec::with_capacity(8);
     let mut ended = None;
     let mut pid = reporter.pid;
@@ -467,15 +499,25 @@ pub(crate) fn collect_ancestry(reporter: ProcessIdentity) -> Result<Ancestry, St
         if chain.is_empty() && start != reporter.start {
             return Err("the hook connection's process identity changed".to_string());
         }
-        let exe = match imp::process_exe(pid) {
-            Ok(exe) => exe,
+        let exe = match read_exe(pid) {
+            Ok(exe) => Some(exe),
             Err(error) if chain.is_empty() => return Err(error),
             Err(error) => {
                 ended = Some(error);
-                break;
+                None
             }
         };
         let argv = read_process_argv(pid);
+        // Only a terminal host is worth a link without an image: the anchor
+        // of a session that lost its terminal needs its command line.
+        if exe.is_none()
+            && !argv
+                .as_deref()
+                .is_some_and(|argv| crate::hosts::process::host_socket(argv).is_some())
+        {
+            break;
+        }
+        let exe = exe.unwrap_or_default();
         let link_argv: usize = argv.iter().flatten().map(Vec::len).sum();
         if argv_total + link_argv > MAX_ARGV_BYTES_PER_WALK {
             ended = Some(WALK_BUDGET_EXCEEDED.to_string());
@@ -497,7 +539,9 @@ pub(crate) fn collect_ancestry(reporter: ProcessIdentity) -> Result<Ancestry, St
             argv,
             cwd,
         });
-        if parent == 0 || chain.iter().any(|link| link.pid == parent) {
+        // `ended` is set here only for a host whose image could not be read,
+        // which is where collection stops.
+        if ended.is_some() || parent == 0 || chain.iter().any(|link| link.pid == parent) {
             break;
         }
         pid = parent;
@@ -505,7 +549,8 @@ pub(crate) fn collect_ancestry(reporter: ProcessIdentity) -> Result<Ancestry, St
     let unchanged = unchanged_prefix(&chain, |link| {
         read_process(link.pid).ok().flatten()
             == Some((link.ppid, link.start, ProcessState::Running))
-            && imp::process_exe(link.pid).ok().as_ref() == Some(&link.exe)
+            // An image that still can't be read is the empty one recorded for it.
+            && read_exe(link.pid).unwrap_or_default() == link.exe
     });
     if unchanged == 0 {
         return Err("the hook ancestry changed during attribution".to_string());
@@ -555,13 +600,7 @@ pub(crate) fn anchor_chain<'c>(
         .iter()
         .take(MAX_ATTRIBUTION_ANCESTORS)
         .position(|link| link.pid == root.pid && root.start.is_none_or(|start| link.start == start))
-        .ok_or_else(|| match ended {
-            // Collection rarely reaches the top on its own: it usually stops
-            // at an ancestor it may not read (pid 1, for one), so its reason
-            // is context for the refusal, never the refusal itself.
-            Some(ended) => format!("{NOT_ATTRIBUTABLE} (ancestry collection stopped: {ended})"),
-            None => NOT_ATTRIBUTABLE.to_string(),
-        })?;
+        .ok_or_else(|| not_attributable(ended))?;
     let kept = &chain[..=index];
     let contiguous = kept.windows(2).all(|pair| pair[0].ppid == pair[1].pid);
     let distinct = kept
@@ -582,6 +621,39 @@ pub(crate) fn anchor_chain<'c>(
     }
     check_walk_argv_budget(kept)?;
     Ok(kept)
+}
+
+/// The terminal root of a chain whose session holds no terminal, found from
+/// the name of the socket its launch's host served: the link directly below
+/// the first link, from the reporter up, whose command line names that socket.
+///
+/// A terminal the supervisor holds knows its root process itself. Once its
+/// host is gone, the launch's socket name is all that is left, and it ties a
+/// chain to that launch just as well: it is random and used for one launch. The
+/// result goes to [`anchor_chain`], which checks everything below the host.
+///
+/// Refuses a chain without such a host, also when it holds the root process
+/// but collection stopped below the host. Nothing then says which of its
+/// links is the root.
+pub(crate) fn anchor_below_host(
+    chain: &[ChainLink],
+    ended: Option<&str>,
+    socket_name: &std::ffi::OsStr,
+) -> Result<TerminalAnchor, String> {
+    let host = chain.iter().position(|link| {
+        link.argv
+            .as_deref()
+            .is_some_and(|argv| crate::hosts::process::may_name_socket(argv, socket_name))
+    });
+    host.and_then(|host| Some((&chain[host], chain.get(host.checked_sub(1)?)?)))
+        // The chain may be file input, so the parent it claims is checked here;
+        // `anchor_chain` never looks above the root it is given.
+        .filter(|(host, root)| root.ppid == host.pid)
+        .map(|(_, root)| TerminalAnchor {
+            pid: root.pid,
+            start: Some(root.start),
+        })
+        .ok_or_else(|| not_attributable(ended))
 }
 
 /// Whether raw argv spells the supported hook invocation: the installed
@@ -2498,6 +2570,126 @@ mod tests {
         pid: 10,
         start: Some(10_000),
     };
+
+    /// Spec: collection keeps a link for a terminal host whose image can't be
+    /// read, with an empty image and its command line, and stops there. For
+    /// any other process whose image can't be read it stops below that
+    /// process. Both say why they stopped, and a host whose image reads
+    /// normally keeps it.
+    ///
+    /// Why: an update replaces Farhelm's program file under hosts that keep
+    /// running. If their image can then not be read, the host's link is the
+    /// only thing that ties a report to its launch once the session has lost
+    /// its terminal. A link without an image for any other process would say
+    /// nothing, and the chain must not climb past a process it could not
+    /// identify.
+    #[farhelm_testtrace::test]
+    fn only_a_host_keeps_its_link_when_its_image_cannot_be_read() {
+        // A shell whose command line ends like a host's stands in for the host.
+        // Its child prints its own pid, so by then it runs its final image,
+        // and both end when their stdin closes. The last command keeps the
+        // outer shell from replacing itself with the child.
+        const SOCKET: &str = "/nonexistent/hosts/ABCDEFGH";
+        const SCRIPT: &str = "sh -c 'echo $$; read done'; :";
+        for (words, kept) in [
+            (&["--socket", SOCKET][..], true),
+            (&["--socket", "relative/ABCDEFGH"], false),
+            (&["--state", SOCKET], false),
+        ] {
+            let mut parent = std::process::Command::new("sh")
+                .args(["-c", SCRIPT, "sh"])
+                .args(words)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .expect("a shell");
+            let mut child = String::new();
+            std::io::BufRead::read_line(
+                &mut std::io::BufReader::new(parent.stdout.take().expect("its stdout")),
+                &mut child,
+            )
+            .expect("the child's pid");
+            let child: u32 = child.trim().parse().expect("a pid");
+            let reporter = ProcessIdentity::read(child).expect("the running child");
+            let host = parent.id();
+            let unreadable = |pid| {
+                if pid == host {
+                    Err(format!("reading process {pid} executable: gone"))
+                } else {
+                    imp::process_exe(pid)
+                }
+            };
+            let cut = collect_ancestry_with(reporter, unreadable);
+            let whole = collect_ancestry(reporter);
+            drop(parent.stdin.take());
+            parent.wait().expect("the shell ends");
+
+            let cut = cut.expect("the reporter is readable");
+            assert_eq!(cut.links[0].pid, child, "{words:?}");
+            assert_eq!(cut.links.len(), if kept { 2 } else { 1 }, "{words:?}");
+            assert!(
+                cut.ended.as_deref().is_some_and(|why| why.contains("gone")),
+                "{words:?}: {:?}",
+                cut.ended
+            );
+            if kept {
+                let link = &cut.links[1];
+                assert_eq!((link.pid, link.exe.as_slice()), (host, &b""[..]));
+                let anchor = anchor_below_host(&cut.links, None, std::ffi::OsStr::new("ABCDEFGH"));
+                assert_eq!(
+                    anchor.expect("the link still names the socket"),
+                    TerminalAnchor {
+                        pid: child,
+                        start: Some(reporter.start)
+                    }
+                );
+            }
+            let whole = whole.expect("the reporter is readable");
+            assert_eq!(whole.links[1].pid, host, "{words:?}");
+            assert!(!whole.links[1].exe.is_empty(), "{words:?}");
+        }
+    }
+
+    /// Spec: without a terminal, the root is the link directly below the first
+    /// host, from the reporter up, that names the socket. There is no root
+    /// when no link names it, when the reporter itself does, and when the link
+    /// below the host is not its child.
+    ///
+    /// Why: this is all that ties such a report to its launch. The chain can
+    /// come from a file, and [`anchor_chain`] reads nothing above the root, so
+    /// a host that is not the root's parent would otherwise pass.
+    #[farhelm_testtrace::test]
+    fn a_recorded_socket_anchors_the_link_below_its_host() {
+        let mut chain = ancestry_above_a_root();
+        let argv = |path: &str| {
+            Some(
+                ["farhelm", "internal", "terminal-host", "--socket", path]
+                    .map(|word| word.as_bytes().to_vec())
+                    .to_vec(),
+            )
+        };
+        chain[3].argv = argv("/state/hosts/ABCDEFGH");
+        let name = std::ffi::OsStr::new("ABCDEFGH");
+        let found = anchor_below_host(&chain, None, name).expect("the host is in the chain");
+        assert_eq!(found, LIVE_ROOT);
+        assert!(anchor_chain(&chain, None, found).is_ok());
+
+        let other = std::ffi::OsStr::new("HGFEDCBA");
+        let error = anchor_below_host(&chain, Some("the walk stopped"), other)
+            .expect_err("no link names that socket");
+        assert!(error.starts_with(NOT_ATTRIBUTABLE), "{error}");
+        assert!(error.contains("the walk stopped"), "{error}");
+
+        let mut gap = chain.clone();
+        gap[2].ppid = 77;
+        assert!(anchor_below_host(&gap, None, name).is_err());
+
+        chain[0].argv = argv("/state/hosts/ABCDEFGH");
+        assert!(
+            anchor_below_host(&chain, None, name).is_err(),
+            "nothing is below the reporter"
+        );
+    }
 
     /// Spec: anchoring keeps the chain from the reporter through the
     /// terminal root process, matched by pid and start token while the root

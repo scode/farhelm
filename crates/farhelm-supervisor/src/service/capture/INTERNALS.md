@@ -113,10 +113,14 @@ a product promise holds are in the harness parts; the facts below are how this m
 
 - R-VCBN1: The supervisor applies waiting reports on file-watch events and at the start of every reconciliation pass,
   and does nothing while it is not recording.
+- R-RJK57: A report made before in-memory publication waits on disk and is taken up by the first pass after publication,
+  under the ordinary admission rules.
 - R-BD3SZ: A drain takes a slot by renaming it to a private name, checks the report's basics, anchors its chain at the
-  current terminal root, then runs the five-step admission.
+  launch's terminal root (when the session holds no terminal, found through the recorded socket, R-T2GB1), then runs the
+  five-step admission.
 - R-ARERC: Settled reports are deleted; unreadable, `Internal`-refused or generation-raced ones are put back unless the
-  slot was refilled, ending that session's pass; anchor mismatches are discarded.
+  slot was refilled, ending that session's pass, and are tried again after a pause that grows to at most two seconds;
+  anchor mismatches are discarded.
 - R-BDF3S: Report drains never overlap. Each drain first puts back slots a previous supervisor left taken, unless
   refilled. A pass that finds a drain running skips draining, but Restart waits and drains again, and the watch task
   waits for the drain lock.
@@ -529,13 +533,27 @@ Restart.
 enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::watch_applies_first_report_before_a_long_ticker_interval,
 review
 
+### R-RJK57: Reports before publication wait
+
+The first pass after publication is the first one that finds the session's published entry for the report's launch. An
+entry published without a terminal counts too: the report is then anchored through the socket its launch recorded
+(R-T2GB1). Which reports still wait after that is R-ARERC's. This holds for every integration's reports, not only
+Codex's.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::the_capture_pass_mirrors_a_claude_locator_stored_before_publication,
+test:crates/farhelm-supervisor/src/service/core.rs::pi_report_before_publication_and_missing_file_refresh_the_offer,
+test:crates/farhelm-supervisor/src/service/core.rs::grok_prepublication_binding_reconciles_and_file_loss_withdraws_resume
+
 ### R-BD3SZ: Taking and checking a report
 
 Renaming the slot to a private name means a hook refilling the slot meanwhile is not deleted with it. The basic checks
 are the vendor naming the session's durable kind, the conversation's size bound, the sub-agent marker, and each vendor's
 source vocabulary. Admission is R-BT97N.
 
-enforced_by: test:crates/farhelm-supervisor/src/service/report_files.rs::a_pass_takes_every_slot_before_applying_any,
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_report_without_a_terminal_is_judged_by_the_recorded_socket,
+test:crates/farhelm-supervisor/src/service/report_files.rs::a_pass_takes_every_slot_before_applying_any,
 test:crates/farhelm-supervisor/src/service/report_files.rs::a_reported_source_is_bounded_and_stripped_of_control_characters,
 test:crates/farhelm-supervisor/src/service/core.rs::a_report_anchored_at_an_earlier_generation_is_refused
 
@@ -547,9 +565,19 @@ them since the session last settled a report. After that the report is refused, 
 whose conversation files could not be read is tried again for the same time, after it was stored without a Restart offer
 (R-WAVPT). Such a report was admitted, not refused (R-8XGJP); only its file check is repeated. A report put back while
 its slot was refilled loses to the newer report. An ended terminal host can still supply its retained child anchor for a
-report from that launch; a missing or unavailable terminal or child anchor gives the retryable `Internal` result.
+report from that launch. When the session is published without a terminal, the report is anchored through the socket its
+launch recorded (R-T2GB1) and then judged like any other. The retryable `Internal` result remains for a session not
+published yet, a terminal host that is there but gives no anchor, and a launch record that cannot be read.
+
+Putting a report back wakes the watch task again. Its pause between passes therefore doubles while passes put something
+back, from 100 ms up to the ticker's two seconds, and starts over after one that does not. The pause is shared: while
+one session's report keeps being put back, another session's new report can wait as long (R-D1NGW).
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_pinned_agents_report_needs_no_terminal,
+test:crates/farhelm-supervisor/src/service/report_watch.rs::the_pause_grows_while_reports_are_put_back_and_then_starts_over,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_report_without_a_terminal_is_judged_by_the_recorded_socket,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::bulk_replace_takes_a_session_whose_report_lost_its_terminal,
 test:crates/farhelm-supervisor/src/service/report_files.rs::a_retried_report_returns_to_its_slot_unless_a_newer_one_arrived,
 test:crates/farhelm-supervisor/src/service/report_files.rs::an_unreadable_file_is_kept_but_an_invalid_one_is_not,
 test:crates/farhelm-supervisor/src/service/report_files.rs::only_failed_reads_use_up_the_retry_window,

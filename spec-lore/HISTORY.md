@@ -1894,6 +1894,10 @@ retired: R-M5WZD
   the remaining ways something of the user's is lost). It used to carry the partial replay, so when the next load failed
   too, the earlier history was gone. Carrying both was the alternative; it repeats messages. Source: triage outcome
   `restart-during-load-drops-set-aside-history.md`, plan `direct-history-survives-restart`.
+- 2026-12-24 (R-6HGQG, R-Q6EV7, R-75ND8, R-3XDE5): asked what to do with a report that nothing ties to its launch once
+  the session's terminal is gone, the maintainer decided "Discard it, and name this as an accepted gap". Such reports
+  used to wait for good, and kept Replace of several sessions refusing the session. Source: planning question of
+  `agents-start-behind-wrappers`, triage outcome `trailing-stale-report-file-terminal-less-spin-loop.md`.
 
 ## Launch templates
 
