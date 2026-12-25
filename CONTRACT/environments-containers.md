@@ -120,7 +120,8 @@ credentials in the environments-credentials part.
 - R-8HYVR: Container status checks leave the state unanswered when the machine or account cannot be verified.
 - R-S51VJ: Containers created before Farhelm recorded host identity use the previous absence check on the current route.
 - R-HH78C: A failed container Delete keeps the resource and reason visible for retry; a sealed container whose
-  destruction failed shows as being deleted with Retry (late whole-container exceptions in detail).
+  destruction failed stays listed with the reason and Retry, and its session rows say **Delete failed** (late
+  whole-container exceptions in detail).
 - R-19PR4: Container Deletes and Retry answer within 20 seconds; a late answer loses the count and the whole-container
   offer (consequences in detail).
 - R-0RC7R: Host-level Delete container always destroys the whole container after its confirmation.
@@ -589,7 +590,11 @@ Exception: a whole-container Delete that fails after its 20-second reply keeps t
 container was already known to be sealed when that Delete began; otherwise the reason reaches only the helm's log
 (R-19PR4, R-0Z07M).
 
+The container's session rows say **Deleting…** while the deletion runs and **Delete failed** while a failed one waits
+for Retry, compact rows included, as a sandbox's do (R-4S0RT).
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/compact_tests.rs::a_compact_row_says_its_containers_delete_failed,
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::retry_on_a_failed_deletion_deletes_again_and_a_late_answer_carries_on,
 review
 

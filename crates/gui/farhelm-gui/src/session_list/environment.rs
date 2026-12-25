@@ -72,8 +72,8 @@
 //! launcher can claim the target while an activity read or question is open, so the request checks again when it sends.
 //! The environment Delete is [`super::environment_delete`]'s, and its bulk form `super::bulk`'s.
 //!
-//! A failed deletion's reason ends "Retry in Hosts finishes the deletion", the old words: the Hosts panel's menu offers
-//! that Retry (`crate::hosts`'s remedies). Nothing here offers Retry, as the old row did not.
+//! A failed deletion's reason ends "Open Hosts to retry deleting it.": the Hosts panel's menu offers that Retry
+//! (`crate::hosts`'s remedies). Nothing here offers Retry, as the old row did not.
 
 use std::collections::HashSet;
 use std::rc::Rc;

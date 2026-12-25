@@ -148,7 +148,7 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
   remembered deletion.
 - R-4S0RT: During deletion Hosts and the sidebar show the sandbox and its sessions as being deleted, with session
   actions unavailable. On failure Hosts shows the reason with Retry, and the sidebar attention area shows the reason and
-  opens Hosts (**Details**) for retry.
+  opens Hosts (**Details**) for retry. While a failed deletion waits for Retry, its session rows say **Delete failed**.
 - R-DVKFK: Deleting the last two sessions at once can briefly show "the sandbox stays" for one Delete before the other
   seals; the list then corrects it (known gap).
 
@@ -748,9 +748,14 @@ test:crates/farhelm-helm/src/store.rs::schema_89_remembers_only_the_first_seal_a
 
 While deletion runs, Hosts and the sidebar attention area show the sandbox as being deleted, and its sessions show as
 being deleted with their actions unavailable. If deletion fails, Hosts shows the reason and waits for **Retry**, while
-the sidebar attention area shows the reason and offers **Details** to open Hosts for retry.
+the sidebar attention area shows the reason and offers **Details** to open Hosts for retry. A session's row says
+**Deleting…** while the deletion runs and **Delete failed** while a failed deletion waits for Retry. A compact row says
+it in the name of its mark and in the row's description. After a failure the mark's hover help points to Hosts. A late
+failure that leaves the sandbox in its ordinary state (R-AJ1SR) leaves its rows so too.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/compact_tests.rs::a_compact_row_says_its_sandbox_is_being_deleted,
+test:crates/gui/farhelm-gui/src/session_list/compact_tests.rs::a_compact_row_says_its_containers_delete_failed,
 test:crates/farhelm-helm/src/agent_requests.rs::a_listed_seal_is_finished_by_the_helm_and_a_failure_waits_for_retry,
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::failed_deletes_show_the_reason_and_open_hosts_for_retry,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::the_bars_stop_and_delete_are_unavailable_while_every_marks_environment_is_being_deleted,

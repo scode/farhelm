@@ -1637,8 +1637,8 @@ not push.
 
 Case: a session of a sandbox being deleted shows why its actions are unavailable.
 
-ported: the row's "Deleting…" or "Deleting failed" in place of the stale cause with the provider's reason as its help,
-and the same in the details bar in the age's place; every command of the row's menu and the header refused, Clone's and
+ported: the row's "Deleting…" or "Delete failed" in place of the stale cause with the provider's reason as its help, and
+the same in the details bar in the age's place; every command of the row's menu and the header refused, Clone's and
 Delete's descriptions and the header's Stop, Clone and Delete help giving the reason; the Delete shortcut refused;
 nothing sent; and everything back once the host leaves Deleting. Bulk Stop and Delete leave such a session out of their
 question and their batch with "Stop: " or "Delete: " and the reason on its row, as the old batch did when it was drawn,
@@ -2224,8 +2224,8 @@ Where the port does not match the old app, and why. Each stays until the work na
   place (`session_list::menu::refused`), as it already did while a Suspend or Resume ran, which R-4S0RT's "with their
   actions unavailable" also says, and bulk Pin and Mark read leave such a session out with the reason. The Rename
   shortcut and the status dot do not consult that place, as they do not while a Suspend or Resume runs either, so they
-  still act. A compact row keeps its stale clock and cause ("Host being deleted") rather than drawing the phase, as the
-  old compact row had no being-deleted mark.
+  still act. A compact row keeps its stale clock, but the deletion's words ("Deleting…" or "Delete failed") name it and
+  explain it instead of the cause ("Host being deleted"), which the old compact row kept (R-4S0RT, R-HH78C).
 - The helm answers an environment session's Delete within 20 seconds and carries on past that, where the old app waited
   up to nine minutes (decided by the migration's orchestrator on 2026-11-16, and R-9DAVH says so). The port shows the
   bound's 504 as no failure: the row and header drop their Delete progress and the pushed lists show how it ended. So a

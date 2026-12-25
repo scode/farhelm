@@ -1453,10 +1453,6 @@ consequences.
   (`session_list/attention.rs:1070`) draws 'Sessions stay unreachable until this host is updated.' with no role or name,
   so screen readers never get it (`R-R6TZG`).
 
-- [`compact-row-hides-failed-environment-delete.md`](compact-row-hides-failed-environment-delete.md) — The compact row
-  (`session_list/row.rs:505`) draws only the generic 'Host being deleted' cause, so a failed sandbox or container
-  deletion never shows as failed or says to retry in Hosts.
-
 - [`narrow-row-test-cannot-see-age-pushed-out.md`](narrow-row-test-cannot-see-age-pushed-out.md) — Test gap:
   `a_long_title_directory_and_error_stay_inside_the_row_at_the_narrowest_sidebar` (`session_list/row_tests.rs:690`)
   compares clipped bounds, so it passes even when a long title pushes the age out.
