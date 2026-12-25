@@ -138,8 +138,8 @@ impl DroppedTransfer {
 }
 
 impl Notice {
-    /// The notice's accessible text. The banners that name host values draw them from their sentence instead, so each
-    /// file name, session title and host message keeps its direction isolation.
+    /// The notice's accessible text, with every host value in it escaped. A banner draws [`Notice::sentence`] instead,
+    /// so each file name, session title and host message keeps its direction isolation.
     pub fn text(&self) -> SharedString {
         match self {
             Notice::ConnectionLost => {
@@ -210,11 +210,40 @@ impl Notice {
             Notice::SessionsSkipped(skipped) => skipped.text(),
         }
     }
+
+    /// The notice's words as its banner draws them, under `id`. Exhaustive, so a new notice decides whether it names
+    /// host values, which must stay parts of their own (R-N9C6S), or arrives as one text already.
+    pub(crate) fn sentence(&self, id: impl Into<ElementId>) -> HostSentence {
+        match self {
+            Notice::InterruptedUpload(upload) => upload.sentence().with_id(id),
+            Notice::DownloadEnded(download) => download.sentence().with_id(id),
+            Notice::KeptRecording(kept) => kept.sentence().with_id(id),
+            Notice::TabCloseRefused(refused) => refused.sentence().with_id(id),
+            Notice::HostCommand(command) => command.sentence().with_id(id),
+            Notice::MicrophoneNotChanged(action, reason) => {
+                microphone_sentence(action, reason).with_id(id)
+            }
+            Notice::ConnectionLost
+            | Notice::LaunchNotStarted
+            | Notice::LateAnswer { .. }
+            | Notice::LaunchMayStillStart
+            | Notice::ReplacementStarted
+            | Notice::EnvironmentLaunchUnknown
+            | Notice::VoiceInputFailed(_)
+            | Notice::TransferDropped(_)
+            | Notice::UpgradeHighlightsOptOutFailed
+            | Notice::HostSetupNotStarted
+            | Notice::UpdateAllNotStarted
+            | Notice::HostQuestionStays(_)
+            | Notice::SessionsSkipped(_) => HostSentence::new(id).text(self.text()),
+        }
+    }
 }
 
-/// The words of [`Notice::MicrophoneNotChanged`], under an id of their own so that two such banners stay apart.
-pub(crate) fn microphone_sentence(action: &'static str, reason: &HostText) -> HostSentence {
-    HostSentence::new(SharedString::from(format!("{action} {reason:?}")))
+/// The words of [`Notice::MicrophoneNotChanged`]. Its banner draws them under the post's own id ([`Notice::sentence`]),
+/// so two such banners stay apart.
+fn microphone_sentence(action: &'static str, reason: &HostText) -> HostSentence {
+    HostSentence::new("microphone-not-changed")
         .text(format!("{action} "))
         .host(reason)
 }
@@ -288,7 +317,8 @@ impl InterruptedUploads {
         }
     }
 
-    /// The banner and its Dismiss button keep this identity across redraws.
+    /// The banner's Dismiss button keeps this identity across redraws. Its words have their own
+    /// ([`Notice::sentence`]).
     pub(crate) fn key(&self) -> u64 {
         self.occurrence
     }
@@ -358,7 +388,8 @@ impl EndedDownload {
         &self.end
     }
 
-    /// The banner and its Dismiss button keep this identity across redraws.
+    /// The banner's Dismiss button keeps this identity across redraws. Its words have their own
+    /// ([`Notice::sentence`]).
     pub(crate) fn key(&self) -> u64 {
         self.occurrence
     }
@@ -470,7 +501,8 @@ impl SkippedSessions {
         }
     }
 
-    /// The banner's text and its Dismiss button keep this identity across redraws.
+    /// The banner's Dismiss button keeps this identity across redraws. Its words have their own
+    /// ([`Notice::sentence`]).
     pub(crate) fn key(&self) -> u64 {
         self.occurrence
     }
@@ -515,7 +547,8 @@ impl RefusedTabClose {
         }
     }
 
-    /// The banner and its Dismiss button keep this identity across redraws.
+    /// The banner's Dismiss button keeps this identity across redraws. Its words have their own
+    /// ([`Notice::sentence`]).
     pub(crate) fn key(&self) -> u64 {
         self.occurrence
     }

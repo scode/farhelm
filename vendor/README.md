@@ -1350,6 +1350,7 @@ Here's what each layer changes and why, in application order. Sizes are `git app
 | `accessibility-press`    | gpui 205 / 1                                                                              | Ignore a screen reader's press on a covered control         |
 | `right-to-left-wrap`     | gpui 537 / 10                                                                             | Stack wrapped Hebrew and Arabic rows in reading order       |
 | `macos-ax-focus`         | gpui_platform_macos 11 / 8                                                                | Report the focused control to Mac dictation apps            |
+| `live-setting-dump`      | gpui 3 / 0                                                                                | Show in tests what a screen reader is told unprompted       |
 
 Each layer was checked against the 0.3.0 source before it was ported, and only what 0.3.0 still lacks is here.
 `capture-alpha` was not carried over. It made screenshot capture use the surface's premultiplied-alpha mode: 0.3.0's
@@ -1488,6 +1489,12 @@ renderer keeps that mode with its pipelines and applies it to every frame it dra
   `AXFocusedUIElement` reports the focused field on first activation, without switching away and back, and follows
   subsequent focus changes. [GPUI #274](https://github.com/zed-industries/gpui/issues/274) separately tracks exposing
   the field's text and selection to dictation tools.
+- **live-setting-dump.** `Window::debug_a11y_tree_json` writes out the accessibility tree the platform gets, but left
+  out an element's live setting, which is what makes a screen reader announce it without the user going there. The layer
+  adds it. Farhelm's tests read it there, because the bridge's record does not hold it either, and calling an element's
+  code directly would not show that the drawn window has it. Nothing changes in the app. The GUI's test helper
+  `announced` and its own test in `crates/gui/farhelm-gui/src/test_support.rs` cover it. Drop the layer if upstream's
+  dump has it.
 
 Two Linux hunks are carried but never compiled by the workspace: the bridge's capture hook in `src/linux/x11/window.rs`
 and native-key's event conversion in `src/linux/x11/client.rs`. The workspace builds `gpui_platform` without its `x11`
@@ -1595,6 +1602,7 @@ git apply --directory=vendor/gpui patches/gpui/label-value/gpui-0.3.0.patch
 git apply --directory=vendor/gpui patches/gpui/accessibility-press/gpui-0.3.0.patch
 git apply --directory=vendor/gpui patches/gpui/right-to-left-wrap/gpui-0.3.0.patch
 git apply --directory=vendor/gpui_platform_macos patches/gpui/macos-ax-focus/gpui_platform_macos-0.3.0.patch
+git apply --directory=vendor/gpui patches/gpui/live-setting-dump/gpui-0.3.0.patch
 ```
 
 - Remove `vendor/gpui-agent/docs/`, `vendor/gpui-agent/scripts/`, `vendor/gpui-agent/patches/` and

@@ -76,9 +76,9 @@ use std::sync::Arc;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, Bounds, Div, ElementId, HighlightStyle, InteractiveElement as _, IntoElement,
-    ParentElement, Pixels, Point, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled, StyledText, TextAlign, TextLayout, UnderlineStyle, Window, WrapBoundary, canvas, div,
-    point, px, size,
+    ParentElement, Pixels, Point, RenderOnce, Role, SharedString, StatefulInteractiveElement,
+    Styled, StyledText, TextAlign, TextLayout, UnderlineStyle, Window, WrapBoundary,
+    accesskit::Live, canvas, div, point, px, size,
 };
 
 use unicode_segmentation::UnicodeSegmentation as _;
@@ -429,6 +429,20 @@ impl Emphasis {
     }
 }
 
+/// Have a screen reader told of `label` when it appears and when its words change, without the user going there. For a
+/// label that is not a [`HostSentence`], which has [`HostSentence::announced`].
+///
+/// `Live::Polite` waits until the reader has finished what it is saying, and `Live::Assertive` interrupts it. `label`
+/// needs an id, `Role::Label` and an accessible name. The role gives it a value, without which macOS announces nothing,
+/// and Linux announces the name (`vendor/README.md`, "GPUI", the label-value layer). A status or alert role alone is
+/// announced on neither.
+///
+/// Put this on the words alone. Everything inside a live element is live too, so on a group it would also read out the
+/// buttons and clocks in it.
+pub(crate) fn announced<E: StatefulInteractiveElement>(label: E, live: Live) -> E {
+    label.a11y_synthetic_children(move |builder| builder.parent_node().set_live(live))
+}
+
 /// A line that mixes the app's own words with host-supplied text ("Delete «api-refactor» on «build-box»?"), drawn as
 /// one text element that wraps like a sentence, and exposed to assistive technology (and to the agent bridge's element
 /// list) as one label node under its id, named by [`HostSentence::accessible_name`].
@@ -457,6 +471,8 @@ pub struct HostSentence {
     /// How many characters fit on a line of the column it is drawn in, if it is ([`HostSentence::in_column`]). Kept small
     /// for the same reason `links` is boxed.
     column: Option<u16>,
+    /// How a screen reader is told of the sentence when it appears, if it is ([`HostSentence::announced`]).
+    live: Option<Live>,
     /// The sentence's links, boxed: most sentences have none, and a sentence is often carried in a `Result`'s error.
     links: Option<Box<SentenceLinks>>,
 }
@@ -493,8 +509,20 @@ impl HostSentence {
             named_by_parent: false,
             by_first_letter: false,
             column: None,
+            live: None,
             links: None,
         }
+    }
+
+    /// Have a screen reader told of the sentence when it appears and when its words change, without the user going
+    /// there. A redraw with the same words under the same id repeats nothing; the same words under a new id are a new
+    /// sentence and are announced again. See [`announced`] for what `live` chooses.
+    ///
+    /// NOTE: A sentence whose parent names it ([`named_by_parent`](Self::named_by_parent)) has no label of its own to
+    /// announce, so there this does nothing.
+    pub(crate) fn announced(mut self, live: Live) -> Self {
+        self.live = Some(live);
+        self
     }
 
     /// Give a second rendering its own node, such as a tooltip that repeats a visible menu description.
@@ -1635,10 +1663,17 @@ impl RenderOnce for HostSentence {
         // The name is also what is read aloud. AccessKit's macOS adapter reads a label's value, and its Linux adapter
         // derives a label's spoken name from that value, so the vendored GPUI core copies the name there
         // (`vendor/README.md`, "GPUI", the label-value layer). That covers static text too, such as the tunnel warning.
-        // In a live region, the region sets the announcement priority.
+        // Being readable does not make it announced: only a live setting does that, and it goes on this label.
+        let live = self.live;
         div()
             .id(self.id)
-            .when_some(name, |label, name| label.role(Role::Label).aria_label(name))
+            .when_some(name, |label, name| {
+                let label = label.role(Role::Label).aria_label(name);
+                match live {
+                    Some(live) => announced(label, live),
+                    None => label,
+                }
+            })
             // `min_w_0` lets the sentence shrink to a flex row it sits in and wrap there. Without it a flex item's
             // minimum width is its whole unwrapped line (GPUI measures text with no wrap width for that query), so a
             // long session title in a dialog summary ran past the dialog's edge and was cut off there, hiding the part

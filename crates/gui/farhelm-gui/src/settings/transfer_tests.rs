@@ -1159,11 +1159,12 @@ fn the_notices_about_a_dropped_transfer_are_spoken(cx: &mut TestAppContext) {
         div()
             .children(
                 [
-                    DroppedTransfer::ImportCovered,
-                    DroppedTransfer::ExportAfterClose,
-                    DroppedTransfer::ImportAfterClose,
+                    (1, DroppedTransfer::ImportCovered),
+                    (2, DroppedTransfer::ExportAfterClose),
+                    (3, DroppedTransfer::ImportAfterClose),
                 ]
-                .map(|dropped| crate::main_view::banner(Notice::TransferDropped(dropped))),
+                .map(|(sequence, dropped)| (sequence, Notice::TransferDropped(dropped)))
+                .map(crate::main_view::banner),
             )
             .into_any_element()
     });

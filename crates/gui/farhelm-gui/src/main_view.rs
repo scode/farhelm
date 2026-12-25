@@ -58,8 +58,8 @@ use farhelm_input_mapping::Platform;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, Global, InteractiveElement as _,
     IntoElement, ParentElement, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled, Subscription, WeakEntity, Window, WindowId, div,
-    relative,
+    StatefulInteractiveElement as _, Styled, Subscription, WeakEntity, Window, WindowId,
+    accesskit::Live, div, relative,
 };
 
 use crate::actions::{
@@ -75,6 +75,7 @@ use crate::components::{scroll_from_controls, scroll_handle};
 use crate::desktop::linux_title_bar;
 use crate::desktop::title_band::{self, Row};
 use crate::focus::Mark;
+use crate::host_text::HostSentence;
 use crate::hosts::HostQuestion;
 use crate::layers::Anchor;
 use crate::notices::{self, Notice};
@@ -327,10 +328,9 @@ impl Render for MainView {
                 .flex_col()
                 .size_full()
                 .children(above_banners)
-                .children((!posted.is_empty()).then(|| {
-                    let banners = posted.into_iter().map(|(_, notice)| notice).collect();
-                    notice_banners(banners, reveal_latest, window, cx)
-                }))
+                .children(
+                    (!posted.is_empty()).then(|| notice_banners(posted, reveal_latest, window, cx)),
+                )
                 // In a narrow macOS window the app header leaves the sidebar's column and runs across the window's top
                 // here, above the row that scrolls sideways (`Sidebar::floating_header`).
                 .children(
@@ -577,6 +577,9 @@ fn inert(state: &ChannelState, cx: &App) -> AnyElement {
 /// Whether `notice` shows as a banner across the top of the window. Exhaustive, so a new notice decides where it is
 /// drawn: a late answer to an approval card shows in the approval region above its waiting list, as the old app drew it
 /// (`approvals.rs` at `24bc0580`), not across the window.
+///
+/// Add a new kind that shows as a banner to the test `every_window_notice_is_announced_in_its_own_words` as well: its
+/// list is written by hand, so it cannot miss a kind by itself.
 fn is_banner(notice: &Notice) -> bool {
     match notice {
         Notice::ConnectionLost
@@ -603,8 +606,11 @@ fn is_banner(notice: &Notice) -> bool {
 
 /// Leave room for the workspace even when several transfer notices are waiting for Dismiss. A new or restored
 /// stack reveals its latest notice without moving keyboard focus. Tab can still reach earlier Dismiss buttons.
+///
+/// The region is not live. Its buttons would be announced with the words, so each banner announces its own words
+/// ([`banner`]).
 pub(crate) fn notice_banners(
-    posted: Vec<Notice>,
+    posted: Vec<(u64, Notice)>,
     reveal_latest: bool,
     window: &mut Window,
     cx: &mut App,
@@ -636,9 +642,9 @@ pub(crate) fn notice_banners(
 ///
 /// The button's id names the notice, as Dismiss's does. Launch notices of different kinds can be up together, and of two
 /// buttons under one id only the first would take a press.
-fn open_launcher_banner(notice: &Notice, help: &'static str) -> Banner {
+fn open_launcher_banner(notice: &Notice, words: HostSentence, help: &'static str) -> Banner {
     let pressed = notice.clone();
-    Banner::new(notice.text()).lead_action(
+    Banner::new(words).lead_action(
         Button::new(
             SharedString::from(format!("notice-open-launcher-{notice:?}")),
             "Open launcher",
@@ -655,9 +661,14 @@ fn open_launcher_banner(notice: &Notice, help: &'static str) -> Banner {
 /// `help` says. A press that opens Settings also withdraws the notice, as Open launcher does for a launch notice: the
 /// user is acting on it, so it has nothing left to say. The button's id names the notice, as Open launcher's does and
 /// for the same reason.
-fn open_settings_banner(notice: &Notice, link: Link, help: &'static str) -> Banner {
+fn open_settings_banner(
+    notice: &Notice,
+    words: HostSentence,
+    link: Link,
+    help: &'static str,
+) -> Banner {
     let pressed = notice.clone();
-    Banner::new(spoken_words(notice)).lead_action(
+    Banner::new(words).lead_action(
         Button::new(
             SharedString::from(format!("notice-open-settings-{notice:?}")),
             link.label(),
@@ -679,8 +690,8 @@ fn open_settings_banner(notice: &Notice, link: Link, help: &'static str) -> Bann
 
 /// A banner for a message that shows only in Hosts, with a button that opens Hosts there (R-1AZV3), hovering as `help`
 /// says. Opening Hosts withdraws the notice by itself (`hosts::status`), however the user got there.
-fn open_hosts_banner(notice: &Notice, help: &'static str) -> Banner {
-    Banner::new(spoken_words(notice)).lead_action(
+fn open_hosts_banner(notice: &Notice, words: HostSentence, help: &'static str) -> Banner {
+    Banner::new(words).lead_action(
         Button::new(
             SharedString::from(format!("notice-open-hosts-{notice:?}")),
             "Open Hosts",
@@ -691,15 +702,6 @@ fn open_hosts_banner(notice: &Notice, help: &'static str) -> Banner {
     )
 }
 
-/// A notice's fixed words as a text node of their own, which a screen reader reads (R-R6TZG): the page the notice is
-/// about is out of view, so nothing else says it.
-fn spoken_words(notice: &Notice) -> gpui::Text {
-    gpui::Text::new(
-        SharedString::from(format!("notice-words-{notice:?}")).into(),
-        notice.text(),
-    )
-}
-
 /// One posted notice as a banner across the top of the window, with the way to dismiss it.
 ///
 /// The old app had no connection-lost notice, so this copies the nearest one it had: the red detach banner its
@@ -707,69 +709,62 @@ fn spoken_words(notice: &Notice) -> gpui::Text {
 /// `.banner-reclaim`, in the stylesheet at `24bc0580`). R-M97AP asks for an existing style.
 /// Like that banner, the text runs first and the button follows it rather than being pushed to the far edge. Visible to
 /// the crate so the goldens can pin it.
-pub(crate) fn banner(notice: Notice) -> AnyElement {
+///
+/// Every notice's words are built here, readable and announced to a screen reader when the banner appears
+/// (R-AMCX3). Their id comes from `sequence`, the post's own number ([`notices::posted_with_sequence`]): a redraw
+/// keeps it and announces nothing, while the same notice reported again gets a new one and is announced again. The
+/// buttons' ids name the notice instead, so focus on one survives the second report.
+pub(crate) fn banner((sequence, notice): (u64, Notice)) -> AnyElement {
+    let words = notice
+        .sentence(("notice-words", sequence))
+        .announced(Live::Polite);
     // What a notice offers besides dismissing it, before Dismiss. Exhaustive, so a new notice decides.
     let banner = match &notice {
         // Plain notices offer only Dismiss. Late answers are drawn in the approval region (see [`is_banner`]).
-        Notice::ConnectionLost | Notice::LateAnswer { .. } => Banner::new(notice.text()),
+        Notice::ConnectionLost
+        | Notice::LateAnswer { .. }
+        | Notice::VoiceInputFailed(_)
+        | Notice::MicrophoneNotChanged(..)
+        | Notice::TransferDropped(_)
+        | Notice::SessionsSkipped(_) => Banner::new(words),
         Notice::UpgradeHighlightsOptOutFailed => open_settings_banner(
             &notice,
+            words,
             Link::WhatsNew,
             "Open the setting that turns off What's new popups",
         ),
         Notice::HostSetupNotStarted | Notice::UpdateAllNotStarted => {
-            open_hosts_banner(&notice, "Open Hosts to see why it didn't start")
+            open_hosts_banner(&notice, words, "Open Hosts to see why it didn't start")
         }
         // As above, but the message can be under the host's row, so the button leads there.
         Notice::HostCommand(command) => {
             let host = command.host();
-            Banner::new(command.sentence())
-                .flush_wrapped_actions()
-                .lead_action(
-                    Button::new(
-                        SharedString::from(format!("notice-open-host-{host}")),
-                        "Open Hosts",
-                        HoverHelp::tooltip("Show this host in Hosts"),
-                        Role::Button,
-                    )
-                    .on_click(move |_, window, cx| {
-                        crate::session_list::open_host(host, Mark::take(cx), window, cx);
-                    }),
+            Banner::new(words).flush_wrapped_actions().lead_action(
+                Button::new(
+                    SharedString::from(format!("notice-open-host-{host}")),
+                    "Open Hosts",
+                    HoverHelp::tooltip("Show this host in Hosts"),
+                    Role::Button,
                 )
+                .on_click(move |_, window, cx| {
+                    crate::session_list::open_host(host, Mark::take(cx), window, cx);
+                }),
+            )
         }
         Notice::HostQuestionStays(question) => open_settings_banner(
             &notice,
+            words,
             Link::HostQuestion(*question),
             match question {
                 HostQuestion::Setup => "Open \"Set up new hosts without asking\" in Settings",
                 HostQuestion::Remove => "Open \"Remove hosts without asking\" in Settings",
             },
         ),
-        // A voice notice usually outlives the recording pill (a timeout
-        // always does), so give its explanation a screen-reader node of
-        // its own. Notices deduplicate by message, so a shutdown warning
-        // can coexist with it.
-        Notice::VoiceInputFailed(message) => Banner::new(gpui::Text::new(
-            SharedString::from(format!("voice-notice-{message}")).into(),
-            message.clone(),
-        )),
-        Notice::MicrophoneNotChanged(action, reason) => {
-            Banner::new(notices::microphone_sentence(action, reason))
-        }
-        // Its page may be out of view or gone, so the words are a screen-reader node of their own (R-R6TZG).
-        Notice::TransferDropped(dropped) => Banner::new(gpui::Text::new(
-            SharedString::from(format!("transfer-notice-{dropped:?}")).into(),
-            notice.text(),
-        )),
-        // Text with an id of its own, so that a screen reader reads it (R-R6TZG) and two of these banners stay apart.
-        Notice::SessionsSkipped(skipped) => Banner::new(gpui::Text::new(
-            SharedString::from(format!("skipped-sessions-{}", skipped.key())).into(),
-            notice.text(),
-        )),
         // R-1ZYR9, R-JEQ5E: a refused launch the user had moved on from is offered by a notice, "and the launcher
         // returns when the user opens that notice".
         Notice::LaunchNotStarted => open_launcher_banner(
             &notice,
+            words,
             "Reopen the session launcher with your settings to see why it didn't start",
         ),
         // A launch that may still start is offered the same way (its launcher holds the helm's reply), and so are an
@@ -777,19 +772,22 @@ pub(crate) fn banner(notice: Notice) -> AnyElement {
         // what is known of it).
         Notice::LaunchMayStillStart | Notice::EnvironmentLaunchUnknown => open_launcher_banner(
             &notice,
+            words,
             "Reopen the session launcher with your settings to see what happened",
         ),
         // Without "with your settings": the new session runs already, and those words would invite launching another.
-        Notice::ReplacementStarted => {
-            open_launcher_banner(&notice, "Reopen the session launcher to see what happened")
+        Notice::ReplacementStarted => open_launcher_banner(
+            &notice,
+            words,
+            "Reopen the session launcher to see what happened",
+        ),
+        Notice::InterruptedUpload(_) | Notice::DownloadEnded(_) | Notice::TabCloseRefused(_) => {
+            Banner::new(words).flush_wrapped_actions()
         }
-        Notice::InterruptedUpload(upload) => Banner::new(upload.sentence()).flush_wrapped_actions(),
-        Notice::DownloadEnded(download) => Banner::new(download.sentence()).flush_wrapped_actions(),
         // Not always dismissable, and its Dismiss has to be remembered with the recording.
         Notice::KeptRecording(kept) => {
-            return crate::voice::notice::banner(kept).into_any_element();
+            return crate::voice::notice::banner(kept, words).into_any_element();
         }
-        Notice::TabCloseRefused(refused) => Banner::new(refused.sentence()).flush_wrapped_actions(),
     };
     let dismiss = match &notice {
         Notice::InterruptedUpload(upload) => {

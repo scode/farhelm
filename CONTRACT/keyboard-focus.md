@@ -18,6 +18,8 @@ the test in R-8E0C9.
   detail).
 - R-R6TZG: Consent, warning and status text in the desktop app is available to assistive technology (known gap: some
   approval text, R-R42A3).
+- R-AMCX3: The banners across the top of the window are announced politely to a screen reader each time they appear or
+  their notice is reported again (limits in detail).
 
 **Who may move focus**
 
@@ -196,10 +198,10 @@ enforced_by: review
 All consent, warning and status text shown in the desktop app is exposed to assistive technology (screen readers and
 similar). A plain label exposes its accessible name as its text unless it sets a value of its own, so a consent, warning
 or status label named only for its field does not expose what it shows. The cited tests cover that default, one instance
-each of a consent question's title as its accessible name and a status line announced as a status, a refused tab close's
-line, the notice of a tab that is not attached, and a direct agent's transcript for a screen reader that connects late,
-with what is out of view included. Every other surface is checked in review. The UI is behind here for some approval
-text (R-R42A3).
+each of a consent question's title as its accessible name and a status line exposed with the status role, a refused tab
+close's line, the notice of a tab that is not attached, and a direct agent's transcript for a screen reader that
+connects late, with what is out of view included. Every other surface is checked in review. The UI is behind here for
+some approval text (R-R42A3).
 
 enforced_by: test:vendor/gpui/tests/driver_record.rs::a_plain_label_exposes_its_name_unless_it_sets_a_value,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_long_close_refusal_wraps_in_the_pane_and_can_be_read_aloud,
@@ -208,6 +210,20 @@ test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_title_that_names_a_host_value
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::only_the_headers_copy_of_a_wait_line_is_announced,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/reach.rs::a_screen_reader_that_connects_late_hears_all_of_the_conversation,
 review
+
+### R-AMCX3: What is announced as it appears
+
+Announced means that the user is told without going there. Only the words are announced, not buttons, clocks or
+counters, and a redraw does not repeat them. A status or alert role alone is not enough. Words already on screen when a
+screen reader connects, such as the first screen of a starting app, may only be readable. A banner still posted when the
+window reconnects to the helm appears again, so it is announced again. So is a notice reported again while its banner is
+still up. A session's reconnect card is not announced, because each attempt would interrupt. Neither is a failure
+reported somewhere other than those banners because its question had closed, nor the reason an answer on an approval
+card was refused. Other announcements have their own rules.
+
+enforced_by: test:crates/gui/farhelm-gui/src/main_view_tests.rs::every_window_notice_is_announced_in_its_own_words,
+test:crates/gui/farhelm-gui/src/main_view_tests.rs::a_notice_reported_again_is_announced_again_and_nothing_else_is,
+test:crates/gui/farhelm-gui/src/main_view_tests.rs::a_notice_still_posted_after_a_reconnection_is_announced
 
 ### R-1AA63: Only the user moves focus
 

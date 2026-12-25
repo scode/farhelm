@@ -45,6 +45,7 @@ use gpui::{
 
 use crate::components::{Button, HoverHelp, Tier};
 use crate::focus::Mark;
+use crate::host_text::announced;
 use crate::local_state::{self, LocalState};
 use crate::operations::{NotStarted, OpKey, Outcome};
 use crate::session::{self, ObservingCurrent, PerSession};
@@ -440,12 +441,12 @@ pub(super) fn copy(
         ..HighlightStyle::default()
     };
     let text: SharedString = format!("{lead_words}{rest}").into();
-    div()
+    let label = div()
         .id(id)
         .debug_selector(move || id.into())
         .role(Role::Label)
-        .aria_label(text.clone())
-        .a11y_synthetic_children(|builder| builder.parent_node().set_live(Live::Polite))
+        .aria_label(text.clone());
+    announced(label, Live::Polite)
         .child(StyledText::new(text).with_highlights([(0..lead_words.len(), lead)]))
 }
 

@@ -1550,6 +1550,12 @@ retired: R-976QA
   the keyboard sent focus home to the terminal, so the next Tab or Enter went to the agent. Focus goes to Copy ID and
   not to an answer, where a second Enter would answer, nor to a new focus stop on the card itself; source: the triage
   outcome `choosing-waiting-request-sends-focus-to-terminal.md` and the `approval-cards-tell-everything` plan.
+- 2026-12-24 (R-AMCX3, R-R6TZG): the same answer settled that a notice across the top of the window is read out when it
+  appears. Until then a screen reader found some notices only if the user went to them, and others, such as a lost
+  connection or a session that didn't start, not at all. The rule is about the words alone, because a live setting on
+  the whole notice area would also read out every Dismiss button. R-R6TZG had called a status role an announcement,
+  which it never was, so its description of a test now says what the test checks; its promise did not change. Source:
+  the triage outcome `trailing-voice-notice-banner-static-label.md` and the `screen-readers-hear-changes` plan.
 - 2026-12-25 (R-8E0C9, R-REG31, R-R42A3): typing through an input method now counts as moving on, as the maintainer
   decided on 2026-12-24 under "Your last choice wins": a launch that finished while someone wrote Japanese to another
   agent used to switch sessions in the middle of the sentence. R-8E0C9 keeps its wording, since it already said any key

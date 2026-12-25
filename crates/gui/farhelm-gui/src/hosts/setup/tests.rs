@@ -32,7 +32,8 @@ use crate::notices::Notice;
 use crate::operations::{OpKey, Work};
 use crate::session;
 use crate::test_support::{
-    any_open, click, focused, focused_id, frame, keys, label, meta, one_command, settle,
+    any_open, click, focused, focused_id, frame, keys, label, meta, notice_words, one_command,
+    settle,
 };
 
 /// The plan the fake helm offers: two steps, the first with two paths and an explanation, in the helm's own shape.
@@ -1430,7 +1431,7 @@ fn a_refused_setup_of_a_new_host_posts_a_notice_that_opens_hosts(cx: &mut TestAp
         refuse_a_setup_after_moving_on(&mut helm, cx);
         assert_eq!(posted(cx), [Notice::HostSetupNotStarted], "{way}");
         assert_eq!(
-            label(cx, "notice-words-HostSetupNotStarted").as_deref(),
+            notice_words(cx).as_deref(),
             Some("Host setup didn't start. Open Hosts to see why."),
             "{way}"
         );
@@ -1603,7 +1604,7 @@ fn an_unsaved_dont_ask_again_posts_a_notice_that_opens_its_setting(cx: &mut Test
             "refused={refused}"
         );
         assert_eq!(
-            label(cx, "notice-words-HostQuestionStays(Setup)").as_deref(),
+            notice_words(cx).as_deref(),
             Some(
                 "Couldn't turn on \"Set up new hosts without asking\". Try again under Settings → Hosts."
             )

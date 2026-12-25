@@ -502,23 +502,6 @@ fn a_jump_draws_what_it_goes_to_at_once() {
     });
 }
 
-/// What a screen reader has to read, node by node, and at last which one has focus.
-fn tree(h: &mut Harness) -> Vec<serde_json::Value> {
-    let tree = h.cx.update(|window, _| window.debug_a11y_tree_json());
-    let mut tree: serde_json::Value =
-        serde_json::from_str(&tree.expect("the premise: a screen reader")).unwrap();
-    let nodes = tree["nodes"].as_object_mut().unwrap();
-    let mut nodes: Vec<_> = std::mem::take(nodes)
-        .into_iter()
-        .map(|(id, mut node)| {
-            node["id"] = id.into();
-            node
-        })
-        .collect();
-    nodes.push(tree["gpui_focus"].take());
-    nodes
-}
-
 /// Why this matters: a screen reader reads a table from its first row to its last, wherever the user has scrolled, and
 /// in GPUI it can only read what is drawn (R-PW8TS, R-R6TZG). One can connect at any time, long after rows were left
 /// out.
@@ -580,7 +563,7 @@ fn a_screen_reader_that_connects_late_gets_every_row() {
             .map(|(what, step)| {
                 step(h);
                 settle(h.cx);
-                (what, tree(h))
+                (what, test_support::accessibility_tree(h.cx))
             })
             .collect();
         (before, trees)
@@ -663,7 +646,7 @@ fn a_screen_reader_that_connects_late_hears_all_of_the_conversation() {
                 .map(|(what, step)| {
                     step(h);
                     settle(h.cx);
-                    (what, tree(h))
+                    (what, test_support::accessibility_tree(h.cx))
                 })
                 .collect();
             (before, trees)
