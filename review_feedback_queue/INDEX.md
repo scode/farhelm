@@ -2493,10 +2493,6 @@ consequences.
   (`terminal.rs:396`) keeps the shaped rows, so a text size step on a terminal that is not live draws old-size glyphs in
   new-size cells until it reattaches (`R-1G35Z`).
 
-- [`stop-and-tab-replies-beat-list.md`](stop-and-tab-replies-beat-list.md) — Stop, tab open and tab close
-  (`farhelm-helm/src/sessions.rs:3216`, `:5536`) answer without recording the change, so the closed tab or running agent
-  still shows until the next listing (`R-86HKJ`, `R-E2H8W`).
-
 - [`copy-key-suppresses-drag-notice.md`](copy-key-suppresses-drag-notice.md) — Any key within 1.5 s of a drag cancels
   the drag-copy notice (`terminal/attached.rs:3627`), just when the user tries to copy; `R-5QGED` says it shows on every
   such drag, `R-35JH4` causes the refusal.

@@ -1618,6 +1618,20 @@ pub struct SessionClaim {
     pub identity: Option<String>,
 }
 
+/// The handles that a write to one host's recorded sessions goes through,
+/// cloned out of the registry's entry so that nothing awaits while holding the
+/// actor map's lock.
+///
+/// Holding them says nothing about the claim. The write takes `cache_lock` and
+/// checks its claim under it before touching anything
+/// ([`ConnectionManager::check_recording`]).
+struct Recording {
+    status: Arc<watch::Sender<ActorStatus>>,
+    cache_lock: Arc<tokio::sync::Mutex<()>>,
+    /// See [`ActorHandle::seed_epoch`].
+    seed_epoch: Arc<std::sync::atomic::AtomicU64>,
+}
+
 /// One host's live state and its live connection, read TOGETHER.
 ///
 /// The pair has an invariant — the client is `Some` exactly while the state
@@ -2806,7 +2820,8 @@ impl ConnectionManager {
     /// path will find it — against the connection the operation used.
     ///
     /// Every mutation whose reply carries a fresh `SessionInfo` goes
-    /// through here: a create (so its session is routable at once) and a
+    /// through here ([`Self::edit_session`] serves the ones whose reply
+    /// carries less): a create (so its session is routable at once) and a
     /// restart or rename (so the LIST reflects a completed mutation
     /// immediately rather than at the owning host's next refresh tick). The
     /// second case is not cosmetic — a restart that left the row reading
@@ -2838,18 +2853,70 @@ impl ConnectionManager {
         claim: &SessionClaim,
         session: &crate::store::CachedRow,
     ) -> anyhow::Result<()> {
-        let (status, cache_lock, seed_epoch) = {
-            let map = self.actors.lock().expect("actor map mutex poisoned");
-            let Some(handle) = map.actors.get(&claim.host) else {
-                return Err(anyhow::Error::new(ManagerError::NoSuchHost(claim.host)));
-            };
-            (
-                Arc::clone(&handle.status),
-                Arc::clone(&handle.cache_lock),
-                Arc::clone(&handle.seed_epoch),
-            )
+        let recording = self.recording(claim)?;
+        let _writing = recording.cache_lock.lock().await;
+        self.check_recording(claim, &recording)?;
+        self.record_row(claim, &recording, session).await
+    }
+
+    /// Edit what the helm has recorded about ONE session, for a mutation whose
+    /// reply proves a change but carries no `SessionInfo`: a Stop, or a tab
+    /// opened or closed (R-86HKJ).
+    ///
+    /// `edit` gets the recorded row and may change only what the reply proves.
+    /// Everything else waits for the host's next listing. The edit is written
+    /// the way [`Self::remember_session`] writes a reply's row, under the same
+    /// claim check and cache lock and with the same seed epoch, so a listing
+    /// that started before the mutation is discarded instead of undoing the
+    /// edit. The lock covers reading the row as well as writing it, so no other
+    /// write to this host's rows falls in between.
+    ///
+    /// Without a recorded row this does nothing: the reply doesn't describe the
+    /// session well enough to make one up, and the next listing brings it.
+    pub async fn edit_session(
+        &self,
+        claim: &SessionClaim,
+        session_id: &str,
+        edit: impl FnOnce(&mut SessionInfo),
+    ) -> anyhow::Result<()> {
+        let recording = self.recording(claim)?;
+        let _writing = recording.cache_lock.lock().await;
+        self.check_recording(claim, &recording)?;
+        let recorded = match &claim.identity {
+            Some(_) => self.store.cached_session(claim.host, session_id).await?,
+            None => recording
+                .status
+                .borrow()
+                .live_sessions
+                .as_ref()
+                .and_then(|live| live.iter().find(|row| row.id == session_id).cloned()),
         };
-        let _writing = cache_lock.lock().await;
+        let Some(mut row) = recorded else {
+            return Ok(());
+        };
+        edit(&mut row);
+        let row = crate::store::CachedRow::new(claim.host, row)
+            .map_err(|problem| anyhow::anyhow!("{problem}"))?;
+        self.record_row(claim, &recording, &row).await
+    }
+
+    /// The handles a write to `claim`'s host records through, or an error when
+    /// the registry no longer has an actor for it.
+    fn recording(&self, claim: &SessionClaim) -> anyhow::Result<Recording> {
+        let map = self.actors.lock().expect("actor map mutex poisoned");
+        let Some(handle) = map.actors.get(&claim.host) else {
+            return Err(anyhow::Error::new(ManagerError::NoSuchHost(claim.host)));
+        };
+        Ok(Recording {
+            status: Arc::clone(&handle.status),
+            cache_lock: Arc::clone(&handle.cache_lock),
+            seed_epoch: Arc::clone(&handle.seed_epoch),
+        })
+    }
+
+    /// Refuse a write whose claim is stale. Called with the host's cache lock
+    /// held.
+    fn check_recording(&self, claim: &SessionClaim, recording: &Recording) -> anyhow::Result<()> {
         // Re-read the CURRENT map entry, not the handle captured above: a
         // detached handle's status sender stays perfectly usable after its
         // entry has been replaced, so a write validated against the clone
@@ -2857,13 +2924,28 @@ impl ConnectionManager {
         // and respawned. The incarnation token is never reused, so this
         // second look also rules out a replacement that happens to have
         // reached the same point in its own life.
-        if !self.claim_is_current(claim, &status) {
+        if !self.claim_is_current(claim, &recording.status) {
             anyhow::bail!(
                 "host {}'s connection changed between the operation and its cache write; the \
-                 session will be picked up at the next refresh",
+                 next refresh will catch up",
                 claim.host
             );
         }
+        Ok(())
+    }
+
+    /// Write one row where the serving path finds it, advance the seed epoch
+    /// and raise the change event: the common half of
+    /// [`Self::remember_session`] and [`Self::edit_session`].
+    ///
+    /// The caller holds the host's cache lock and has checked the claim under
+    /// it ([`Self::check_recording`]).
+    async fn record_row(
+        &self,
+        claim: &SessionClaim,
+        recording: &Recording,
+        session: &crate::store::CachedRow,
+    ) -> anyhow::Result<()> {
         // Whether this write left the serving path saying something
         // different than it did a moment ago — the invalidation feed's
         // changed-only rule applied to a single-row write. A retried create
@@ -2894,7 +2976,7 @@ impl ConnectionManager {
                 // connected, where nothing would ever clear them except
                 // another connection.
                 let mut refused = None;
-                status.send_modify(|status| {
+                recording.status.send_modify(|status| {
                     if status.incarnation != claim.incarnation {
                         refused = Some("the host reconnected");
                         return;
@@ -2974,7 +3056,9 @@ impl ConnectionManager {
         }
         // AFTER the write, so a refresh that reads the epoch and then takes
         // the lock cannot see the bump without also seeing the write.
-        seed_epoch.fetch_add(1, std::sync::atomic::Ordering::Release);
+        recording
+            .seed_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
         // A create, a restart, or a rename that actually recorded something
         // is exactly what the goal promises arrives in the window without a
         // refresh when an agent or the command line made it — the caller
@@ -3017,34 +3101,18 @@ impl ConnectionManager {
     /// is indistinguishable from a duplicate and is exactly how the old browser
     /// suite found this.
     ///
-    /// Same claim discipline, same lock, same epoch bump as a seed: the
-    /// three writes are one mechanism with three verbs, and a delete that
-    /// took a different path would be a fourth place for the
-    /// refresh-versus-mutation ordering to be got wrong.
+    /// Same claim discipline, same lock, same epoch bump as a seed or an edit
+    /// ([`Self::edit_session`]): a delete that took a different path would be
+    /// one more place for the refresh-versus-mutation ordering to be got
+    /// wrong.
     pub async fn forget_session(
         &self,
         claim: &SessionClaim,
         session_id: &str,
     ) -> anyhow::Result<()> {
-        let (status, cache_lock, seed_epoch) = {
-            let map = self.actors.lock().expect("actor map mutex poisoned");
-            let Some(handle) = map.actors.get(&claim.host) else {
-                return Err(anyhow::Error::new(ManagerError::NoSuchHost(claim.host)));
-            };
-            (
-                Arc::clone(&handle.status),
-                Arc::clone(&handle.cache_lock),
-                Arc::clone(&handle.seed_epoch),
-            )
-        };
-        let _writing = cache_lock.lock().await;
-        if !self.claim_is_current(claim, &status) {
-            anyhow::bail!(
-                "host {}'s connection changed between the delete and its cache write; the \
-                 session will disappear at the next refresh",
-                claim.host
-            );
-        }
+        let recording = self.recording(claim)?;
+        let _writing = recording.cache_lock.lock().await;
+        self.check_recording(claim, &recording)?;
         // Same changed-only rule as a seed: forgetting a row that was not
         // there is a successful delete that changed nothing observable.
         let mut changed = match &claim.identity {
@@ -3055,7 +3123,7 @@ impl ConnectionManager {
             }
             None => false,
         };
-        status.send_modify(|status| {
+        recording.status.send_modify(|status| {
             // A durable write awaited above may outlive its connection. Keep
             // the in-memory update under one current-incarnation check.
             if status.incarnation != claim.incarnation || status.client.is_none() {
@@ -3070,7 +3138,9 @@ impl ConnectionManager {
                 status.live_sessions = Some(Arc::new(entries));
             }
         });
-        seed_epoch.fetch_add(1, std::sync::atomic::Ordering::Release);
+        recording
+            .seed_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
         if changed {
             self.events.bump();
         }
@@ -3079,7 +3149,8 @@ impl ConnectionManager {
 
     /// Hold this host's cache-write lock — the one every writer of its
     /// durable state already takes ([`Self::remember_session`],
-    /// [`Self::forget_session`], and the actor's own refresh commit).
+    /// [`Self::edit_session`], [`Self::forget_session`], and the actor's own
+    /// refresh commit).
     ///
     /// Exists for the REGISTRY writes that must not interleave with those
     /// writers: a retarget or a removal takes it so the row cannot move under
@@ -6893,11 +6964,9 @@ impl HostActor {
             // This refresh answers every hint it started after, if it
             // completed with a real listing. Answering one ALWAYS raises a
             // feed event, even when the cache compared equal: the hint is
-            // the supervisor saying a client may be showing something stale
-            // (a tab opened and exited between two refreshes leaves the cache
-            // unchanged but a client's optimistic tab behind), and a client
-            // re-reads only on an event. The poll's own changed-only rule is
-            // untouched for refreshes no hint asked for.
+            // the supervisor saying a client may be showing something stale,
+            // and a client re-reads only on an event. The poll's own
+            // changed-only rule is untouched for refreshes no hint asked for.
             let refresh_ok = matches!(step.health, RefreshHealth::Ok { .. });
             if !refresh_ok && let Some(manager) = self.manager.upgrade() {
                 manager.activity.observe_listing(self.id, true);
@@ -13603,11 +13672,9 @@ mod tests {
     /// away, so only the hint can explain the refresh.
     ///
     /// Why: clients re-read only on a feed event, and the poll raises one
-    /// only when the cache changed. A tab opened and exited between two
-    /// refreshes leaves the cache unchanged while a client still shows the
-    /// optimistic tab; if the hint's refresh obeyed the poll's rule, that
-    /// tab would linger until some unrelated change (the bug this exists
-    /// for).
+    /// only when the cache changed. A hint says that a client may be showing
+    /// something stale, so its refresh must not obey the poll's rule
+    /// (R-PA1T9).
     #[farhelm_testtrace::test]
     async fn a_hint_refreshes_at_once_and_always_raises_a_feed_event() {
         let (hint, _) = broadcast::channel(8);

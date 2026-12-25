@@ -74417,3 +74417,26 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `tlsqkwoz`, bookmark
   `plan/host-commands-do-not-wait/06-late-deletion-not-refused`,
   [#6446](https://github.com/scode/farhelm/pull/6446/changes).
+
+## stop-and-tab-replies-beat-list.md
+
+- Outcome: `fix code`
+- Assessment: After stopping a session or closing a tab, the user can briefly still see the old state although Farhelm
+  has said it is done. Pressing close again on a tab that is already gone shows a red error. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-helm/src/sessions.rs ~3190-3222 (Stop) records only
+  the cleared blocked mark, and ~5500-5570 (open and close tab) records nothing, while rename and restart record the
+  fresh session. R-86HKJ requires every mutation to record its result before answering, and R-E2H8W says every change a
+  command causes is on screen when its answer arrives. In crates/gui/farhelm-gui/src/terminal/set.rs the tab strip
+  (~1921) and the all-tabs list (~3123) ignore the confirmed-closed marker that ~2049 and ~2807 consult, so a second
+  press is sent and refused. Not verified: The length of the gap. From the code it is normally about a round trip or 200
+  ms, and 3 s or more after a failed refresh. Not executed. Bucket: `other`. Top of 'other': ordinary actions, but it
+  corrects itself quickly and loses nothing.
+- Decision: One question settled 22 findings: "Should what's on screen catch up once the situation it describes is
+  over?" The maintainer chose "Fix them all" on 2026-12-24: A message is tied to what it is about and goes away with it.
+  For this finding that means `fix code`.
+- Completion criteria: Shapes: (a) record the stopped session and the changed tab list before answering (~120 lines);
+  (b) wait for one refresh before answering; (c) narrow the rules and only stop the closed tab's button from being
+  pressed again (~25 lines). About 120 lines, tests included.
+- Execution: Fixed as decided. Change `qotqquvv`, bookmark
+  `plan/host-commands-do-not-wait/07-record-stop-and-tabs`,
+  [#6447](https://github.com/scode/farhelm/pull/6447/changes).
