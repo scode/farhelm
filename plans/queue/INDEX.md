@@ -4,7 +4,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [held] `direct-agent-codex.md` — Add experimental Codex (Farhelm) using the host's existing sign-in, with steering, explicit Queue, supported decisions, pinned subagents, recovery, atomic `/clear`, and Restart, exposed after launch and recovery checks pass. (after `direct-agent-viewport-rendering.md`, `keep-typed-messages.md`, `slash-menu-keeps-the-pick.md`)
 - [in-flight 135272] `always-ask-before-hidden-loss.md` — Ask before Replace, closing a tab or deleting a credential destroys something, also with confirmations skipped. (after `menus-act-on-what-you-chose.md`)
-- [in-flight e5111c] `keep-dictated-speech.md` — Keep a voice recording on the computer until it is delivered or discarded, through a lost microphone, an ended agent, a failed upload, a switch or a quit. (after `direct-agent-viewport-rendering.md`)
+- [blocked] `keep-dictated-speech.md` — Keep a voice recording on the computer until it is delivered or discarded, through a lost microphone, an ended agent, a failed upload, a switch or a quit. (after `direct-agent-viewport-rendering.md`)
 - [held] `keep-typed-messages.md` — Give every message in the Farhelm interface one recorded fate on its host, and bring back under Up each one the agent never got. (after `stop-first-then-clear.md`, `failed-restart-keeps-conversation.md`, `keep-dictated-speech.md`)
 - [held] `accept-six-edge-cases.md` — Record four accepted edge cases in the rules, with no change in behavior.
 - [in-flight 776578] `direct-approvals-show-the-action.md` — Show an agent's whole request or cancel it, and refuse wrong conversations and unconfirmed settings in the Farhelm interface. (after `chat-answers-match-the-screen.md`)

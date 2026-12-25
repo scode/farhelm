@@ -659,3 +659,106 @@ confirmation or a choice this replaces, the entry says so (R-SMCM7, R-4DGJ9).
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-25 (claim e5111c).
+
+### In short
+
+The work is finished: four draft pull requests, with passing tests and every other review done. One required step is
+left, the review of the new wording in the app. It has to run on Gemini 4 Neon through Antigravity, and Antigravity is
+signed out on the machine this plan ran on. The repository's rules allow no other model for it.
+
+### What the plan is about
+
+When something interrupted a dictated prompt, Farhelm threw the recording away: the microphone failed, the agent exited,
+the host disconnected or was suspended, the upload failed, you switched to another session, or Farhelm quit. You decided
+during triage on 2026-12-24 that dictated speech is kept in all these cases. With this plan, the recording stays on the
+computer you dictated on. A bar in its session offers it, or a notice when that bar isn't on screen, and you can send
+it, continue it or discard it.
+
+### The question
+
+How should the wording get its review? The options:
+
+1. **The landing monitor runs the review on its own machine and puts the findings in the answer** (recommended). It did
+   this for earlier plans, because it is signed in there. The range is
+   `1a402be56e265c74ad0798a265ec33cce83dec99..8f3bdd0cb4d2359c11dbeee9b580f41ec62381af`. Nobody has to sign in and
+   nothing is waived. The cost is one more pass through the queue.
+2. **Sign in to Antigravity on the machine that ran this plan, and send the plan back.** Start `agy` there without
+   arguments and follow the sign-in. Any executor can pick the plan up again, so each machine that runs one needs it.
+   Later plans that change app text then won't stop there for this reason.
+3. **Judge the wording yourself, from the list below, and waive the review for this plan.** The risk is clumsy or
+   misleading wording around buttons that send or discard a recording. The review doesn't check whether recordings are
+   kept; the tests cover that. Name any change you want in your answer.
+
+### The new wording
+
+"(reason)" and "(session)" are placeholders. The brackets around a time, as in "(0:42)", do appear on screen. Titles,
+times and counts vary.
+
+The bar's first line says why the recording is waiting. It is one of these, or the microphone's own error, or "Uploading
+the recording…":
+
+- "The microphone wasn't ready after 10 minutes."
+- "Recording stopped when you switched away."
+- "Recording stopped when you left Farhelm."
+- "Recording stopped because the agent ended."
+- "Recording stopped because the session disconnected."
+- "Recording stopped because the host was suspended."
+- "Farhelm closed while you were recording."
+- "Couldn't upload the recording: (reason)". When the recording may have arrived anyway, this follows: "It may have
+  arrived anyway. Sending again may add a second copy." The reason is an existing upload error, from the host or from
+  Farhelm, or one of two new ones: "Farhelm closed before it was sent." or "Farhelm disconnected before it was sent."
+- "The upload was cut off and may have arrived. Sending again may add a second copy."
+- "Not sent to the agent, because you switched away." The same sentence can end in "because it was waiting for an
+  answer", "because it ended", "because the session disconnected" or "because all attachment slots are in use".
+
+The bar's second line, for example: "Voice recording · 0:42 · Saved on this computer". With several recordings it starts
+with "1 of 2 recordings". It can say "Not saved: it will be lost if Farhelm quits" instead, and end with "· 1 more
+uploading".
+
+The bar's buttons and their hover text:
+
+- "Send": "Send this recording as a voice prompt"
+- "Continue": "Record more and add it to this recording"
+- "Discard": "Discard this recording"
+- A microphone button, with the existing hover text "Choose microphone"
+- When a button can't work: "Restart the agent first" or "Wait for Farhelm to reconnect, or resume the host". On
+  Continue and the microphone button, also "Wait for the last recording to finish". In chat view, also "All 32
+  attachment slots are in use. Remove an attachment first.", which you see too when you start dictating with every slot
+  taken.
+
+The notice while the session exists:
+
+- "Voice recording for "fix login" (0:42) is saved on this computer.", followed by the bar's first line
+- "Open session", unless the agent's tab is already open: "Open the session this recording belongs to"
+- "Discard": "Discard this recording"
+- "Dismiss": "Hide this notice and keep the recording in its session"
+
+The notice once the session is gone:
+
+- "The session "fix login" is gone. Its voice recording (0:42) is still saved on this computer."
+- "Send to "(session)"": "Send to "(session)" as a voice prompt". When no session can take it, this is a disabled "Send
+  to the open session": "Open a session with a running agent first".
+- "Discard": "Discard this recording"
+
+In either notice, a recording that couldn't be saved "is not saved and will be lost if Farhelm quits."
+
+Other messages:
+
+- "The microphone wasn't ready after 10 minutes. What you had already recorded is kept in its session. Check microphone
+  access in macOS or choose another input."
+- "Farhelm couldn't delete a voice recording from this computer. It will be offered again the next time Farhelm starts."
+
+### Where the work stands
+
+- [#6180](https://github.com/scode/farhelm/pull/6180/changes): a lost microphone keeps the recording.
+- [#6187](https://github.com/scode/farhelm/pull/6187/changes): an agent that exits or a lost connection keeps it.
+- [#6217](https://github.com/scode/farhelm/pull/6217/changes): a failed upload keeps it.
+- [#6244](https://github.com/scode/farhelm/pull/6244/changes): a recording you sent still uploads after you switch away,
+  then waits in its session until you press Send again.
+
+After the review, the next executor applies its findings, updates the tests and pictures that quote the wording, and
+delivers. A draft of the report is in the plan's record (`plan/keep-dictated-speech`).
