@@ -74121,3 +74121,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `qskmnwvrmxws`, bookmark
   `plan/replaced-key-keeps-sandboxes/03-refuse-resume-while-suspending`,
   [#6353](https://github.com/scode/farhelm/pull/6353/changes).
+
+## trailing-tensorlake-cleanup-rebuild-drops-storage-error.md
+
+- Outcome: `fix code`
+- Assessment: If Farhelm's own database fails while you rebuild or clean up a Tensorlake recipe, you get a general error
+  and the log does not record the cause. You or whoever helps you cannot tell what went wrong. Confirmed. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-helm/src/tensorlake/hosts.rs:167-170 and 187
+  discard the storage error. The older route logs it through storage_failure (environment/recipes.rs:1131). Bucket:
+  `other`. Other fits.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
+  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
+  versus extreme complexity tradeoff."
+- Completion criteria: Log the error in both places before returning the general message. About 6 lines, tests included.
+- Execution: Fixed as decided. Change `onyylszpzmqp`, bookmark
+  `plan/replaced-key-keeps-sandboxes/04-log-storage-failures`,
+  [#6354](https://github.com/scode/farhelm/pull/6354/changes).

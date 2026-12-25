@@ -839,7 +839,7 @@ pub(crate) fn now_secs() -> i64 {
 /// the entire error chain. Keep the decoder out of Display and source.
 #[derive(Debug, thiserror::Error)]
 #[error("Recipe {name:?} has {part} this version of Farhelm cannot read")]
-struct UnreadableRecipe {
+pub(crate) struct UnreadableRecipe {
     name: String,
     part: &'static str,
     diagnostic: serde_json::Error,

@@ -1184,6 +1184,11 @@ pub(crate) fn warn_storage(operation: &'static str, error: &anyhow::Error) {
                 io.to_string()
             } else if let Some(invalid) = error.downcast_ref::<InvalidStoredSettings>() {
                 invalid.to_string()
+            } else if let Some(unreadable) =
+                error.downcast_ref::<crate::environment::recipes::UnreadableRecipe>()
+            {
+                // Its text names the recipe and leaves out the decoder's message.
+                unreadable.to_string()
             } else {
                 tracing::warn!("{operation}");
                 return;
