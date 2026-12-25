@@ -4,7 +4,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [complete] `direct-agent-viewport-rendering.md` — Limit Farhelm-interface transcript and table rendering to rows in reach while preserving offscreen accessibility, keyboard access, selection, copying, and scroll position. (after `direct-agent-adaptive-table-widths.md`, `direct-agent-compact-prompt.md`)
 - [held] `direct-agent-codex.md` — Add experimental Codex (Farhelm) using the host's existing sign-in, with steering, explicit Queue, supported decisions, pinned subagents, recovery, atomic `/clear`, and Restart, exposed after launch and recovery checks pass. (after `direct-agent-viewport-rendering.md`)
-- [complete] `questions-need-a-fresh-click.md` — Make a question count only a separate click on words that were on screen, and a settings switch only a click on the value shown.
+- [landing 1efdf2] `questions-need-a-fresh-click.md` — Make a question count only a separate click on words that were on screen, and a settings switch only a click on the value shown.
 - [in-flight e1fd78] `menus-act-on-what-you-chose.md` — Close a sidebar menu when its items change, act only on sessions still marked, and keep a waiting Replace with… form for its own session.
 - [pending] `card-presses-hit-their-target.md` — Pause approval answers whenever they move, keep focus off Delete after an answer, and stop a screen reader's press from hitting whatever covers a button. (after `approvals-show-hidden-text.md`)
 - [pending] `chat-answers-match-the-screen.md` — Count permission answers and `/clear` in the Farhelm interface only for what was on screen, across reconnects and older saved sessions. (after `direct-agent-viewport-rendering.md`)
