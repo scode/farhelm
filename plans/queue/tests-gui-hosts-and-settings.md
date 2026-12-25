@@ -438,42 +438,137 @@ R-GN80N (PR 4).
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-25 (claim 66e036).
+### 2026-12-25: answer to a blocked question
 
-### What is done
+The question, as the executor put it:
 
-This plan fixes two small mistakes in Trash and closes ten gaps in the tests of the hosts and settings pages. It settles
-twelve review findings. Everything is built, tested and reviewed, in five draft pull requests:
-[#6507](https://github.com/scode/farhelm/pull/6507/changes),
-[#6508](https://github.com/scode/farhelm/pull/6508/changes),
-[#6509](https://github.com/scode/farhelm/pull/6509/changes), [#6510](https://github.com/scode/farhelm/pull/6510/changes)
-and [#6511](https://github.com/scode/farhelm/pull/6511/changes).
+> Blocked on 2026-12-25 (claim 66e036).
+>
+> ### What is done
+>
+> This plan fixes two small mistakes in Trash and closes ten gaps in the tests of the hosts and settings pages. It
+> settles twelve review findings. Everything is built, tested and reviewed, in five draft pull requests:
+> [#6507](https://github.com/scode/farhelm/pull/6507/changes),
+> [#6508](https://github.com/scode/farhelm/pull/6508/changes),
+> [#6509](https://github.com/scode/farhelm/pull/6509/changes),
+> [#6510](https://github.com/scode/farhelm/pull/6510/changes) and
+> [#6511](https://github.com/scode/farhelm/pull/6511/changes).
+>
+> One step is left that this run can't do itself: the review of the wording.
+>
+> For your information, not a question: the fix that closes an outdated question in Trash has 108 changed lines, 96
+> added and 12 removed. Its triage entry says to stop if it goes over about 100. I read 108 as about 100 and carried on.
+>
+> ### Question: how should the wording review be settled?
+>
+> Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
+> reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed
+> out on the machine this plan ran on, and signing in needs your account.
+>
+> The plan changes the start of one sentence. It appears in the question that "Delete all" asks in Trash, for all hosts
+> or for one. On 2026-12-24 you decided that messages that are untrue or advise something that can't work should all be
+> corrected, each with the smallest change. When Trash holds only entries that Farhelm couldn't check, the "Delete all"
+> question used to begin "Also try to delete 2 unchecked entries on …", with nothing before it for "also" to refer to.
+> It now begins "Try to delete 2 unchecked entries on …". When a sentence about checked checkouts comes first, it still
+> says "Also try to delete". No other text in the app changes.
+>
+> 1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer** (recommended).
+>    The range is `7e724eb178b8206f9a34edd6ec70c209fac1b059..464bb144ca29bc85e338204f7e86df5a5ca79ba4`. Earlier plans
+>    that stopped for this reason were settled this way, on the machine of the agent that lands the plans. It needs
+>    nothing from you while that machine is signed in, and one sign-in to Antigravity otherwise.
+> 2. **Accept the sentence as it is, for this plan only.** The next agent delivers without the review, and the report
+>    says so. The risk is small: the new wording is the old sentence without its first word.
+>
+> If no machine is signed in and that can't change soon, take the second.
 
-One step is left that this run can't do itself: the review of the wording.
+The maintainer's answer:
 
-For your information, not a question: the fix that closes an outdated question in Trash has 108 changed lines, 96 added
-and 12 removed. Its triage entry says to stop if it goes over about 100. I read 108 as about 100 and carried on.
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". If the maintainer later decides differently, that is a follow-up, not a reason to stop this plan.
 
-### Question: how should the wording review be settled?
+**The answer is the first option. The wording review is done, so nobody has to sign in for this plan, and nothing is
+waived.** The landing monitor's machine is signed in to Antigravity. The monitor ran the review there as
+`.agents/user-facing-text-review.md` requires: on `gemini-4-neon` at `high` effort, over the whole stack as pushed
+(`7e724eb178..464bb144ca`, #6507 to #6511). Its findings follow in full. The list below says which to take. Keep the
+meaning, and say in the report which ones you took and who ran the review.
 
-Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
-reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed out
-on the machine this plan ran on, and signing in needs your account.
+- Don't run the review again, unless you change user-visible wording beyond these findings. If you have to and
+  Antigravity is signed out where you are, block again and name the changed sentences.
+- Take the first finding: the sentence that this plan changes then ends with a question mark, like the one above it.
+  Applying it needs no second wording review.
+- Leave the other three alone. They are about older words that this plan doesn't change (one entry called "these", and
+  the button's hover help when Trash holds only unchecked entries). The maintainer decided on the smallest change for
+  each message, and the plan says that the next line stays. List them in the report as possible follow-ups, with that
+  reason. The hover help comes first among them, because it says that the folders will be deleted when Farhelm can only
+  try.
+- 108 changed lines for the fix that closes an outdated question in Trash count as "about 100". Keep saying so in the
+  report, as you do now.
+- Where a rule, a test, a changelog draft or a reference picture quotes a sentence you change, change it too. The rules'
+  meaning stays as it is.
+- Then rerun the tests that quote the messages and deliver.
 
-The plan changes the start of one sentence. It appears in the question that "Delete all" asks in Trash, for all hosts or
-for one. On 2026-12-24 you decided that messages that are untrue or advise something that can't work should all be
-corrected, each with the smallest change. When Trash holds only entries that Farhelm couldn't check, the "Delete all"
-question used to begin "Also try to delete 2 unchecked entries on …", with nothing before it for "also" to refer to. It
-now begins "Try to delete 2 unchecked entries on …". When a sentence about checked checkouts comes first, it still says
-"Also try to delete". No other text in the app changes.
+### Findings
 
-1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer** (recommended).
-   The range is `7e724eb178b8206f9a34edd6ec70c209fac1b059..464bb144ca29bc85e338204f7e86df5a5ca79ba4`. Earlier plans that
-   stopped for this reason were settled this way, on the machine of the agent that lands the plans. It needs nothing
-   from you while that machine is signed in, and one sign-in to Antigravity otherwise.
-2. **Accept the sentence as it is, for this plan only.** The next agent delivers without the review, and the report says
-   so. The risk is small: the new wording is the old sentence without its first word.
+1. **Location**: `crates/gui/farhelm-gui/src/trash/listing.rs:270-280` — Trash -> Delete all / Delete all on `<host>`
+   confirmation prompt
+   - **Before**: `"{attempt} to delete {unchecked} unchecked {noun} on {hosts}."` (where `attempt` is `"Try"` when
+     `count == 0` and `"Also try"` when `count > 0`)
+   - **After**: `"{attempt} to delete {unchecked} unchecked {noun} on {hosts}?"`
+   - **Why**: Composed-string hygiene and natural phrasing — ending
+     `"Try to delete 2 unchecked entries on this machine."` with a period makes the standalone confirmation title read
+     as an imperative instruction rather than a question (unlike `"Delete {count} trashed ...?"` right above it); ending
+     with `?` makes both the unchecked-only title and the `"Also try"` follow-up read naturally as questions (`R-ADFJ2`
+     does not quote exact wording).
 
-If no machine is signed in and that can't change soon, take the second.
+2. **Location**: `crates/gui/farhelm-gui/src/trash/listing.rs:281-284` — Trash -> Delete all / Delete all on `<host>`
+   confirmation prompt (unchecked-entry explanation)
+   - **Before**:
+     `"Farhelm will delete any of these it can verify, permanently losing any uncommitted or unpushed work in them. Anything it can't verify stays on disk and may disappear from Trash."`
+     (used for both `unchecked == 1` and `unchecked > 1`)
+   - **After**:
+     - `unchecked == 1`:
+       `"If Farhelm can verify this entry, it will be deleted and any uncommitted or unpushed work in it will be lost permanently. Otherwise, it stays on disk and may disappear from Trash."`
+     - `unchecked > 1`:
+       `"Farhelm will delete any of these it can verify, permanently losing any uncommitted or unpushed work in them. Anything it can't verify stays on disk and may disappear from Trash."`
+   - **Why**: Composed-string hygiene (broken plural/pronoun agreement) — `"1 unchecked entry"` is immediately followed
+     by plural `"any of these"` and `"in them"`.
+
+3. **Location**: `crates/gui/farhelm-gui/src/trash/listing.rs:264-265` — Trash -> Delete all / Delete all on `<host>`
+   confirmation prompt (checked-checkout loss warning)
+   - **Before**: `"Work in them that was never committed or pushed is lost permanently."` (used for both `count == 1`
+     and `count > 1`)
+   - **After**:
+     - `count == 1`: `"Work in it that was never committed or pushed is lost permanently."`
+     - `count > 1`: `"Work in them that was never committed or pushed is lost permanently."`
+   - **Why**: Composed-string hygiene (broken plural/pronoun agreement) — `"1 trashed checkout"` is immediately followed
+     by plural `"Work in them"`.
+
+4. **Location**: `crates/gui/farhelm-gui/src/trash/dialog.rs:980-986` — Trash -> Delete all / Delete all on `<host>`
+   confirmation -> `Delete permanently` button tooltip
+   - **Before**: `"Permanently delete these folders. Uncommitted or unpushed work in them will be lost."` (used for all
+     cases)
+   - **After**:
+     - `count == 0 && unchecked == 1`:
+       `"Try to permanently delete this entry. If Farhelm can verify it, uncommitted or unpushed work in it will be lost."`
+     - `count == 0 && unchecked > 1`:
+       `"Try to permanently delete any of these entries Farhelm can verify. Uncommitted or unpushed work in deleted entries will be lost."`
+     - `count == 1 && unchecked == 0`:
+       `"Permanently delete this folder. Uncommitted or unpushed work in it will be lost."`
+     - Otherwise (`count > 1` or `count > 0 && unchecked > 0`):
+       `"Permanently delete these folders. Uncommitted or unpushed work in them will be lost."`
+   - **Why**: Surface accuracy and plural agreement — when confirming only unchecked entries, the tooltip
+     unconditionally claims `"Permanently delete these folders"` even though unverifiable entries stay on disk, and uses
+     plural `"these folders"` / `"in them"` for a single checkout or entry (keep the `Delete permanently` button label
+     itself unchanged so the permanent-deletion warning is not softened).
+
+### Notes on non-in-app text checked
+
+- **Neighboring Trash copy**: Vocabulary (`trashed checkout`, `unchecked entry`, `Trash`, `on disk`,
+  `uncommitted or unpushed work`) is consistent across the confirmation, host card headers, and neighboring notices.
+- **Changelog fragments** (`releasing/changelog.d/trash-try-to-delete.md`,
+  `releasing/changelog.d/trash-question-closes.md`): Both are plainspoken and accurate, and `trash-try-to-delete.md`
+  (`now begins "Try to delete"`) remains accurate if the `?` and singular-agreement fixes above are folded in.
+- **Spec rules**: No spec rule edited in the range (nor `R-ADFJ2` in `CONTRACT/checkouts-trash.md`) quotes the
+  confirmation wording verbatim.
