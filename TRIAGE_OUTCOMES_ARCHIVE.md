@@ -80441,3 +80441,23 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `owuopxxppurm`, bookmark
   `plan/rules-terminal-and-agents/09-retry-after-refusal`,
   [#6614](https://github.com/scode/farhelm/pull/6614/changes).
+
+## trailing-r-yrx91-dropped-github-token-4096-bound.md
+
+- Outcome: `fix spec`
+- Assessment: The app still limits how long a GitHub token sent to your machines may be. The written rule says the limit
+  is given below it, but the number is missing, so a later change could alter it without contradicting any rule.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-proto/CONTRACT.md,
+  R-YRX91: the summary ends `(bounds and semantics in detail)`, but the detail has neither 4096 nor 1 MiB as a number.
+  The diff of 26f15b72e (#5463) shows both were in the old summary. Code and test are intact:
+  crates/farhelm-proto/src/lib.rs:382 (MAX_SYNCED_GITHUB_TOKEN_BYTES = 4096) and 7791. R-FPK9Y states the 4096 bound for
+  stored tokens in general. Bucket: `other`. `other` is right: the limit is still enforced.
+- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
+  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
+  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
+  For this finding that means `fix spec`. Rules to change: R-YRX91.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Put both
+  limits (1 MiB and 4096 bytes) back into R-YRX91's detail. No code change.
+- Execution: Fixed as decided. Change `qlyzsmsorkwt`, bookmark
+  `plan/rules-terminal-and-agents/10-credential-limits`,
+  [#6615](https://github.com/scode/farhelm/pull/6615/changes).

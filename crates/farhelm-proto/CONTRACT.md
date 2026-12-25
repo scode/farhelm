@@ -747,11 +747,12 @@ review
 
 The slots are `<state_dir>/agent-credentials` and `<state_dir>/github-token`, the files the supervisor already reads at
 every spawn (the agent-credentials shared contract). A closed slot set means a helm cannot use the request to write
-anywhere else on the host, a vendor's configuration included. The agent-credentials bound equals the supervisor reader's
-own cap (`MAX_FILE_BYTES` in `crates/farhelm-common/src/recipe_credentials.rs`), so the supervisor never installs a file
-its spawn path would refuse; this crate does not depend on `farhelm-common`, so a supervisor test pins the equality. The
-content travels as `SecretText`, whose `Debug` is redacted, because `ControlMsg` derives `Debug` and a misrouted message
-is logged with it (R-TD045). Only a helm's declared host connection may send it (R-4FXJF, R-SJNQK).
+anywhere else on the host, a vendor's configuration included. Agent-credentials content is at most 1 MiB and a GitHub
+token at most 4096 bytes. The agent-credentials bound equals the supervisor reader's own cap (`MAX_FILE_BYTES` in
+`crates/farhelm-common/src/recipe_credentials.rs`), so the supervisor never installs a file its spawn path would refuse;
+this crate does not depend on `farhelm-common`, so a supervisor test pins the equality. The content travels as
+`SecretText`, whose `Debug` is redacted, because `ControlMsg` derives `Debug` and a misrouted message is logged with it
+(R-TD045). Only a helm's declared host connection may send it (R-4FXJF, R-SJNQK).
 
 `order` is the helm's place for the delivery among its deliveries to that host's slot, and later deliveries carry
 greater orders. `CredentialFileSynced` means the slot holds this request's content (or no file, for a removal).
@@ -763,7 +764,7 @@ undo a newer one (R-4FXJF); a helm that still wants its content in place resends
 after the request's own has sent it a credential file since (R-4FXJF). It is a reply variant of its own rather than an
 `Error` text, so no wording is part of the protocol; what the helm makes of it is R-26B5T's and R-0FYHC's.
 
-enforced_by:
+enforced_by: test:crates/farhelm-proto/src/lib.rs::credential_file_slots_report_their_own_bounds,
 test:crates/farhelm-proto/src/lib.rs::credential_file_sync_is_a_request_reply_pair_with_a_stable_wire_shape,
 test:crates/farhelm-proto/src/lib.rs::credential_file_sync_debug_never_prints_the_secret,
 test:crates/farhelm-supervisor/src/service/credential_files.rs::the_synced_agent_file_bound_is_the_readers_cap,
