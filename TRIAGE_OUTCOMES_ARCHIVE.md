@@ -73883,3 +73883,75 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   tests included.
 - Execution: Fixed as decided. Change `pktrkzyr`, bookmark `plan/tests-supervisor-store/03-late-writes-and-seal`,
   [#6457](https://github.com/scode/farhelm/pull/6457/changes).
+
+## session-outcome-policy-test-not-exhaustive.md
+
+- Outcome: `fix code`
+- Assessment: Farhelm has rules for how a session's recorded ending may change, for example from running to exited. They
+  are right today. The test that says it checks every combination leaves out a third, so a later mistake there could go
+  unnoticed. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  transition_policy_covers_every_state_and_transition (crates/farhelm-supervisor/src/store.rs:8348) is a hand-written
+  list with nothing that makes the compiler ask for a new case, contrary to its documentation. The 12 missing pairs are
+  as the finding lists them. One of them, a stop request on a failed session, is covered nearby (8714). The arms of
+  apply (500-600) read as correct. Not verified: Whether service tests exercise some of the missing pairs indirectly was
+  not checked. Bucket: `other`. `other` is right: test only, the product is correct today.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Add the 12 missing rows and drop the claim that the compiler enforces completeness. Generating
+  all pairs from lists would be larger. About 30 lines, tests included.
+- Execution: Fixed as decided. Change `pvsqwszo`, bookmark `plan/tests-supervisor-store/04-saved-data`,
+  [#6458](https://github.com/scode/farhelm/pull/6458/changes).
+
+## upgraded-schema-constraints-unchecked.md
+
+- Outcome: `fix code`
+- Assessment: Data upgraded from an older Farhelm should be guarded by the same limits as data in a new installation. It
+  is today, but the comparison test skips two of the limits, so an upgrade that lost one would go unnoticed. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. migrated_and_fresh_schemas_agree
+  (crates/farhelm-supervisor/src/store.rs:9411) doesn't probe the checks on the owner fields (1897-1899 new, 2718-2720
+  upgraded) or on failed_before_host (1883-1884 and 2827-2828). The definitions agree by reading. Bucket: `other`.
+  `other` is right: test only, the product is correct today.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Add probes with invalid values for those fields next to the existing ones. About 25 lines, tests
+  included.
+- Execution: Fixed as decided. Change `pvsqwszo`, bookmark `plan/tests-supervisor-store/04-saved-data`,
+  [#6458](https://github.com/scode/farhelm/pull/6458/changes).
+
+## schema-migration-test-skips-command.md
+
+- Outcome: `fix code`
+- Assessment: When Farhelm upgrades old data, each session must keep the command that it was started with. It does
+  today, but the test for that upgrade step doesn't look at the command, so losing it would go unnoticed. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. The schema 25 test at
+  crates/farhelm-supervisor/src/store.rs:17030 asserts only the captured conversation and that the old columns are gone.
+  The migrated command is never read back. Not verified: No mutation was run. Bucket: `other`. `other` is right: test
+  only, the product is correct today.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Assert the command of the upgraded session in the same test. About 10 lines, tests included.
+- Execution: Fixed as decided. Change `pvsqwszo`, bookmark `plan/tests-supervisor-store/04-saved-data`,
+  [#6458](https://github.com/scode/farhelm/pull/6458/changes).
+
+## sealed-refusal-cannot-be-read-back.md
+
+- Outcome: `fix code`
+- Assessment: Nothing goes wrong for you today. Farhelm can save the reason it refused a new session, and one of those
+  reasons could be saved but not read back. Nothing saves that one now; if a later change did, repeating the request
+  would give a confusing error. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/farhelm-supervisor/src/store.rs:1109-1132 writes "sealed", and the reader at 1137-1150 doesn't know it. The
+  test at 14588 lists eight kinds and leaves out two, this one included. No shipped path saves it: the refusals through
+  refuse_when_sealed in service/core.rs (9590, 9698, 9723, 13412) are returned without being recorded, and the comment
+  says so. Bucket: `other`. `other` is right: no effect today.
+- Decision: One question settled 12 findings: "Should these internal loose ends be tidied, although nothing goes wrong
+  today?" The maintainer chose "Fix the six small ones, drop the rest" on 2026-12-24: Each needs up to about 25 lines.
+  For this finding that means `fix code`.
+- Completion criteria: Read "sealed" back too, and add both missing kinds to the test. About 10 lines, tests included.
+- Execution: Fixed as decided. Change `pvsqwszo`, bookmark `plan/tests-supervisor-store/04-saved-data`,
+  [#6458](https://github.com/scode/farhelm/pull/6458/changes).

@@ -1145,6 +1145,7 @@ fn error_kind_from_column(text: &str) -> anyhow::Result<farhelm_proto::ErrorKind
         "unavailable" => K::Unavailable,
         "timeout" => K::Timeout,
         "taken_over" => K::TakenOver,
+        "sealed" => K::Sealed,
         other => anyhow::bail!("reservation row has unrecognized error kind {other:?}"),
     })
 }
@@ -8671,15 +8672,27 @@ mod tests {
     /// annotation no matter which observer commits first, and terminal
     /// outcomes accepting enrichment but never reclassification.
     ///
-    /// Pure and exhaustive by construction: every transition is tried
-    /// against every state, so a new variant on either side fails to
-    /// compile rather than silently going unexercised.
+    /// The table is written by hand and holds every pair of a transition and
+    /// a state. Nothing makes the compiler ask for more: a new state or
+    /// transition needs its rows added here.
     #[farhelm_testtrace::test]
     fn transition_policy_covers_every_state_and_transition() {
         let stopped = || Some(farhelm_proto::STOP_ANNOTATION.to_string());
         let exited = |code, annotation| LastOutcome::Exited {
             exit_code: code,
             annotation,
+        };
+        let failed = || LastOutcome::Error {
+            detail: "ENOENT".into(),
+        };
+        let stop_completed = |exit_code| Transition::StopCompleted {
+            stopped_before_start: false,
+            exit_code,
+        };
+        let rediscovered = |exit_code| Transition::RediscoveredExit {
+            stopped_before_start: false,
+            address: "%2".into(),
+            exit_code,
         };
         let cases: Vec<(LastOutcome, Transition, Option<LastOutcome>)> = vec![
             // A confirmed launch fills in a launching row and clears a
@@ -8713,6 +8726,13 @@ mod tests {
                 },
                 None,
             ),
+            (
+                failed(),
+                Transition::ConfirmRunning {
+                    address: "%1".into(),
+                },
+                None,
+            ),
             // Re-confirming an unchanged running session writes nothing.
             (
                 LastOutcome::Running,
@@ -8727,7 +8747,15 @@ mod tests {
                 Transition::StopRequested,
                 Some(LastOutcome::StopRequested),
             ),
+            (
+                LastOutcome::Launching,
+                Transition::StopRequested,
+                Some(LastOutcome::StopRequested),
+            ),
             (exited(None, None), Transition::StopRequested, None),
+            (LastOutcome::StopRequested, Transition::StopRequested, None),
+            (LastOutcome::Interrupted, Transition::StopRequested, None),
+            (failed(), Transition::StopRequested, None),
             // THE race: a list observing the terminal die mid-stop yields the
             // annotated exit without knowing a stop was in flight.
             (
@@ -8738,7 +8766,16 @@ mod tests {
                 },
                 Some(exited(Some(0), stopped())),
             ),
-            // A plain observed exit stays plain.
+            // A plain observed exit stays plain, also when the launch was
+            // never confirmed.
+            (
+                LastOutcome::Launching,
+                Transition::ObservedExit {
+                    stopped_before_start: false,
+                    exit_code: Some(3),
+                },
+                Some(exited(Some(3), None)),
+            ),
             (
                 LastOutcome::Running,
                 Transition::ObservedExit {
@@ -8772,7 +8809,18 @@ mod tests {
                 },
                 None,
             ),
-            // A completed stop annotates, keeping a code already observed.
+            // A completed stop annotates, whether or not its request was
+            // recorded, keeping a code already observed.
+            (
+                LastOutcome::Launching,
+                stop_completed(Some(143)),
+                Some(exited(Some(143), stopped())),
+            ),
+            (
+                LastOutcome::Running,
+                stop_completed(Some(143)),
+                Some(exited(Some(143), stopped())),
+            ),
             (
                 LastOutcome::StopRequested,
                 Transition::StopCompleted {
@@ -8817,7 +8865,20 @@ mod tests {
                 },
                 Some(exited(None, stopped())),
             ),
+            (
+                LastOutcome::Running,
+                rediscovered(Some(7)),
+                Some(exited(Some(7), None)),
+            ),
+            // ...and it fills in a missing code, like any observed exit.
+            (
+                exited(None, None),
+                rediscovered(Some(7)),
+                Some(exited(Some(7), None)),
+            ),
             // Nothing reclassifies a reboot or a failed exec.
+            (LastOutcome::Interrupted, rediscovered(Some(7)), None),
+            (failed(), rediscovered(Some(7)), None),
             (
                 LastOutcome::Interrupted,
                 Transition::ObservedExit {
@@ -9810,10 +9871,11 @@ mod tests {
     /// (tables, column order, type, nullability, DEFAULT, primary key) and
     /// separately asserts the properties that pragma does NOT report and
     /// that this schema depends on — `STRICT` typing,
-    /// `supervisor_meta`'s single-row `CHECK`, and the `CHECK` on
-    /// `sessions.terminal_kind`. DDL text is deliberately
-    /// not compared: `ALTER TABLE ADD COLUMN` produces differently
-    /// punctuated SQL for an identical result.
+    /// `supervisor_meta`'s single-row `CHECK`, its `CHECK`s on the seal and on
+    /// the owner record (all of its fields or none), and the `CHECK`s on
+    /// `sessions.terminal_kind` and `sessions.failed_before_host`. DDL text is
+    /// deliberately not compared: `ALTER TABLE ADD COLUMN` produces
+    /// differently punctuated SQL for an identical result.
     #[farhelm_testtrace::test]
     async fn migrated_and_fresh_schemas_agree() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -9878,17 +9940,30 @@ mod tests {
                 [],
             )
             .expect("ensure the metadata singleton exists");
-            let error = conn
-                .execute("UPDATE supervisor_meta SET sealed = 2 WHERE id = 0", [])
-                .expect_err("a seal other than 0 or 1 must be refused");
-            assert!(
-                matches!(error, rusqlite::Error::SqliteFailure(code, _)
-                    if code.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_CHECK),
-                "{error:?}"
-            );
-            // The terminal kind's CHECK is the other constraint
-            // `table_info` cannot see; the migration adds it with
-            // `ALTER TABLE`, so it is the one most easily lost on that path.
+            let refused_by_check = |update: &str| {
+                let error = conn.execute(update, []).expect_err(update);
+                assert!(
+                    matches!(error, rusqlite::Error::SqliteFailure(code, _)
+                        if code.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_CHECK),
+                    "{update} in {}: {error:?}",
+                    path.display()
+                );
+            };
+            refused_by_check("UPDATE supervisor_meta SET sealed = 2 WHERE id = 0");
+            // One owner field at a time, so that each is seen to be part of
+            // the all-or-none rule.
+            for owner_field in [
+                "helm_owner_tag = 'ab12'",
+                "helm_owner_revision = 'r1'",
+                "helm_last_connected_at = 1",
+            ] {
+                refused_by_check(&format!(
+                    "UPDATE supervisor_meta SET {owner_field} WHERE id = 0"
+                ));
+            }
+            // `table_info` cannot see the CHECKs on `sessions` either, and
+            // an upgrade adds each in a step of its own, so they are easily
+            // lost on that path.
             conn.execute(
                 "INSERT INTO sessions (id, title, cwd, terminal_address, created_at, terminal_kind) \
                  VALUES ('s', 't', '/', '', 0, 'screen')",
@@ -9901,6 +9976,7 @@ mod tests {
                 [],
             )
             .expect("a host row is accepted");
+            refused_by_check("UPDATE sessions SET failed_before_host = 2 WHERE id = 's'");
         }
     }
 
@@ -15076,15 +15152,15 @@ mod tests {
     /// The kind is the part worth pinning: a replay must reproduce the
     /// FIRST attempt's answer exactly, and a kind that decayed to
     /// `Internal` in storage would silently turn a 400 into a 500 for a
-    /// byte-identical request. Every `ErrorKind` is exercised so a new
-    /// variant with no on-disk spelling fails here rather than in the field.
+    /// byte-identical request. Every `ErrorKind` is exercised, from a list
+    /// kept by hand: the compiler asks for a new kind's spelling, but not for
+    /// reading that spelling back, so a new kind needs its entry here.
     ///
-    /// `Unavailable` and `Timeout` are the newest two (protocol 13's agent
-    /// relay), and the ones this test's exhaustiveness claim was briefly
-    /// untrue of: both spellings and both inverse mappings compile whether
-    /// or not they collide with each other or with an existing word, so a
-    /// typo there is invisible until a replayed reservation comes back as
-    /// the wrong kind.
+    /// Spellings and their inverse mappings compile whether or not they
+    /// collide with each other or with an existing word, so a typo there is
+    /// invisible until a replayed reservation comes back as the wrong kind,
+    /// or cannot be read at all.
+    ///
     /// Settling a legacy claim as failed also adopts the current bounded
     /// scope; successful and pending legacy claims keep their stored spelling
     /// until writable-open cleanup or Delete applies the lifetime policy.
@@ -15105,11 +15181,13 @@ mod tests {
                 farhelm_proto::ErrorKind::Unavailable,
                 farhelm_proto::ErrorKind::Timeout,
                 farhelm_proto::ErrorKind::CheckoutConflict,
+                farhelm_proto::ErrorKind::TakenOver,
+                farhelm_proto::ErrorKind::Sealed,
             ]
             .into_iter()
             .zip([
                 "failed-0", "failed-1", "failed-2", "failed-3", "failed-4", "failed-5", "failed-6",
-                "failed-7",
+                "failed-7", "failed-8", "failed-9",
             ])
             .map(|(kind, key)| {
                 (
@@ -17618,6 +17696,13 @@ mod tests {
             .await
             .expect("create current db");
         insert_running(&store, "s1").await;
+        let command = store
+            .session("s1")
+            .await
+            .unwrap()
+            .expect("the fixture session exists")
+            .invocation();
+        assert!(!command.is_empty(), "the fixture session has a command");
         drop(store);
         {
             let conn = Connection::open(&db_path).expect("open fixture");
@@ -17642,6 +17727,7 @@ mod tests {
             .unwrap()
             .expect("the session survives");
         assert_eq!(row.captured_conversation.as_deref(), Some("conv-1"));
+        assert_eq!(row.invocation(), command, "the session keeps its command");
         drop(store);
         let columns = columns_of(&db_path);
         assert!(
