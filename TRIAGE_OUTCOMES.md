@@ -6583,23 +6583,6 @@
   the queue removal or the changelog fragment), execution blocks and brings the item back to the maintainer.
 - Execution: planned in `plans/queue/menus-and-help-stay-clear.md`
 
-## transcript-help-gone-after-crossing-link.md
-
-- Outcome: `fix code`
-- Assessment: You point at a chat line that has hover help, pass over a link in it, and come back to the plain text. The
-  line's help may not appear again until you move off the line and back on. Confirmed. Checked on main (`230cbcdb1`) by
-  reading the code, not reproduced. The help is attached only while no link is under the pointer
-  (crates/gui/farhelm-gui/src/direct_agent/view.rs:7254 and 7400, links.rs:966-971); table arrows have the same pattern
-  (about view.rs:7850). The interface library reports a hover only when it changes
-  (vendor/gpui/src/elements/div.rs:3302-3330) and keeps the old state while the listener is absent, so the help is never
-  registered again (layers/tooltip.rs:504). Not verified: Follows from source; not run. Bucket: `other`.
-- Decision: One question settled 22 findings: "Should what's on screen catch up once the situation it describes is
-  over?" The maintainer chose "Fix them all" on 2026-12-24: A message is tied to what it is about and goes away with it.
-  For this finding that means `fix code`.
-- Completion criteria: Always attach the hover listener and let the help be empty while a link is under the pointer; a
-  test for lines and one for table arrows. About 40 lines, tests included.
-- Execution: planned in `plans/queue/direct-composer-keys.md`
-
 ## recovery-preference-moved-on-test-cannot-fail.md
 
 - Outcome: `fix code`

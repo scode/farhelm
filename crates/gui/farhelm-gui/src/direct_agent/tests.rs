@@ -12336,6 +12336,65 @@ fn opening_and_closing_a_line_hold_back_the_link_under_the_pointer() {
     });
 }
 
+/// Why: a line's help is not shown over a link in it, whose own display would be covered. It was then gone for good:
+/// the pointer never left the line, so nothing told the line that the pointer was on it once it had help again.
+///
+/// Spec: the click that opens a line brings no help up under the resting pointer. In the opened line, coming back to
+/// its plain text shows how to close it; on an address in it that help is not shown; and back on the plain text it
+/// shows again.
+#[gpui::test]
+fn a_lines_help_comes_back_after_the_pointer_crossed_a_link_in_it(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
+            text: "plain words [label](https://one.example)".into(),
+        }],
+        None,
+        vec![],
+    ));
+    let label = h.link_point(0, 0);
+    h.rest_on(label);
+    h.click_at(label);
+    assert!(
+        h.rows()[0].line.as_ref().unwrap().1,
+        "the premise: the line is open"
+    );
+    advance(h.cx, crate::layers::HOVER_DELAY);
+    assert!(
+        h.cx.update(|window, cx| crate::layers::shown_tooltip(window, cx))
+            .is_none(),
+        "the click is no reason to show help"
+    );
+    let link = (0..4)
+        .find_map(|link| {
+            h.read(|view, _| {
+                let at = view.links.link_point(0, link)?;
+                view.links.on_link(0, at).then_some(at)
+            })
+        })
+        .expect("the premise: the opened line spells its address out");
+    let transcript = test_support::bounds(h.cx, super::view::TRANSCRIPT_ID);
+    let plain = gpui::point(transcript.left() + px(30.), link.y);
+    assert!(
+        h.read(|view, _| !view.links.on_link(0, plain) && view.links.toggles_line(0, plain, true)),
+        "the premise: plain text"
+    );
+    let away = gpui::point(transcript.left() + px(30.), transcript.bottom() - px(5.));
+    for (at, help) in [
+        (away, None),
+        (plain, Some("Show the short version again")),
+        (link, None),
+        (plain, Some("Show the short version again")),
+    ] {
+        h.rest_on(at);
+        advance(h.cx, crate::layers::HOVER_DELAY);
+        let shown =
+            h.cx.update(|window, cx| crate::layers::shown_tooltip(window, cx));
+        assert_eq!(shown.map(|shown| shown.text.to_string()).as_deref(), help);
+    }
+}
+
 /// Why: R-Z6HX9 makes the transcript's web links clickable, and a printed address is what it opens (R-2VP7A), so the
 /// click is the whole gesture: no destination display stands between the user and the page, and the Terminal settings'
 /// link-click choice, which decides between Farhelm and a terminal program, has no program to defer to here.

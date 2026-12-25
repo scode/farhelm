@@ -271,14 +271,14 @@ pub struct LayerStack {
     /// A tooltip showed recently enough that the next one skips the hover delay. Cleared by `cool_down`.
     warm: bool,
     cool_down: Option<ticker::Deadline>,
-    /// Every control with hover help the pointer is over, innermost first; the first one's help is the one the pointer
-    /// calls for ([`hover_began`], "Nested hover help").
+    /// Every control that takes hover help the pointer is over, innermost first; the help of the first one that has
+    /// any now is the one the pointer calls for ([`hover_began`], "Nested hover help").
     hovered: Vec<Hovered>,
-    /// The first of `hovered` when the hover news last settled. A pointer moving inside the same control leaves the
-    /// winner as it is, so it never shows a showing tooltip again, and a help a press put away stays away while the
-    /// hover lasts ([`pointer_pressed`]; the [`tooltip`] module's NOTE says when GPUI ends it). Starting a waiting
-    /// tooltip's delay over on such a move is [`hover_moved`]'s, not the winner's. A tooltip shown or waiting through a
-    /// hover is always the winner's; only the goldens' [`show_tooltip_at`] shows one that is not.
+    /// The first of `hovered` with help when the hover news last settled. A pointer moving inside the same control
+    /// leaves the winner as it is, so it never shows a showing tooltip again, and a help a press put away stays away
+    /// while the hover lasts ([`pointer_pressed`]; the [`tooltip`] module's NOTE says when GPUI ends it). Starting a
+    /// waiting tooltip's delay over on such a move is [`hover_moved`]'s, not the winner's. A tooltip shown or waiting
+    /// through a hover is always the winner's; only the goldens' [`show_tooltip_at`] shows one that is not.
     winner: Option<EntityId>,
     /// The hover news of the event being handled, waiting for [`tooltip::settle_hover`], which runs once after it:
     /// `Some` while a settle is scheduled, holding the owners whose move listener ran, in the order GPUI ran them.

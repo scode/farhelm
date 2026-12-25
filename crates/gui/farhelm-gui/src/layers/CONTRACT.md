@@ -173,7 +173,8 @@ bell, the host rail's notices panel, status sounds).
   paragraphs and no line clamp.
 - R-GQFTN: Card help draws a caller's view on a fixed-width card with caller-supplied accessible words.
 - R-FJ226: A costly card help view is made when the tooltip shows and dropped when it hides.
-- R-KYSGE: A re-render refreshes a hovered control's help but never makes the view or changes a showing tooltip.
+- R-KYSGE: A re-render refreshes a hovered control's help but never makes the view or changes a showing tooltip, except
+  that a control drawn without help loses it (detail).
 - R-AXZPT: Hover help also shows when the keyboard moves focus onto a control, after the same delay.
 - R-MJM9P: Escape with no layer open, or a press, puts focus help away until focus next lands (except an Escape taken by
   active dictation or a direct-agent prompt editor, R-X7RG1).
@@ -781,10 +782,15 @@ test:crates/gui/farhelm-gui/src/layers/beside_tests.rs::a_lazy_cards_view_goes_w
 ### R-KYSGE: Re-renders refresh help lazily
 
 A re-render refreshes the help a hovered control keeps, builder and all, so a card shown later is built for what the
-latest render described; the re-render never makes the view, nor changes a tooltip already waiting or showing.
+latest render described; the re-render never makes the view, nor changes a tooltip already waiting or showing. The
+exception is a control that has no help for a while, such as a transcript line while a link in it is under the pointer:
+drawn without help, it loses the tooltip that waits or shows, and once drawn with help again under the pointer it shows
+it as if the pointer had just come onto it (R-7WYCK). After a press on the control, help that returns before the pointer
+has moved stays down.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/layers/beside_tests.rs::a_lazy_card_shown_after_its_control_changed_is_built_for_the_latest_render
+test:crates/gui/farhelm-gui/src/layers/beside_tests.rs::a_lazy_card_shown_after_its_control_changed_is_built_for_the_latest_render,
+test:crates/gui/farhelm-gui/src/layers/tooltip_tests.rs::a_tooltip_goes_and_returns_with_its_controls_help
 
 ### R-AXZPT: Help on keyboard focus
 

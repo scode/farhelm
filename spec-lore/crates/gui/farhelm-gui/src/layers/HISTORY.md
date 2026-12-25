@@ -97,3 +97,12 @@ retired: R-3EVZS
 - 2026-12-24 (R-EN4P4): choosing a waiting request whose header holds focus became an exception to "a focused card
   control going away sends focus into the topmost dialog, or home" (R-613A0); source: the triage outcome
   `choosing-waiting-request-sends-focus-to-terminal.md`.
+
+## Help that comes and goes
+
+- 2026-12-24 (R-KYSGE): the maintainer decided that "a message is tied to what it is about and goes away with it". Until
+  then a control kept a showing tooltip across every re-render, and one that had help only at times, such as a
+  transcript line with the pointer on a link in it, never got it back while the pointer stayed on it; source: the triage
+  outcome `transcript-help-gone-after-crossing-link.md` and the `direct-composer-keys` plan. That returning help stays
+  down after a press without a pointer move was decided while the plan was built, in line with how a press already put a
+  control's help away.

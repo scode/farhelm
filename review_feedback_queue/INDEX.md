@@ -2467,10 +2467,6 @@ consequences.
   resting the pointer on a row draws its 310-pixel summary card over the menu (`layers/beside.rs:177`; `R-3Q60E`,
   `R-N5WFK`).
 
-- [`transcript-help-gone-after-crossing-link.md`](transcript-help-gone-after-crossing-link.md) — In a direct agent's
-  transcript, a line's hover help stops appearing once the pointer has crossed a link in it, as does a wide table
-  arrow's after panning to its end and back (`direct_agent/view.rs:7114`; `R-7WYCK`).
-
 - [`recovery-preference-moved-on-test-cannot-fail.md`](recovery-preference-moved-on-test-cannot-fail.md) — Test gap:
   `a_recovery_preference_is_refused_once_the_user_moved_on` draws a frame that ends the preference first, so it passes
   without the `has_moved_on` check (`focus_tests.rs:3327`; `R-RW94D`).

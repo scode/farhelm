@@ -394,6 +394,12 @@ impl HoverHelp {
 /// control puts its help away while the pointer rests there ([`layers::pointer_pressed`]), in the capture phase so a
 /// child that stops the press (a text field's input) cannot hide it.
 ///
+/// `help` is `None` while a control that has help at other times has none, such as a transcript line with the pointer on
+/// a link in it. Such a control calls this in every frame rather than only when it has help: GPUI keeps an element's
+/// hover state while the element has no hover listener and reports only changes, so a listener attached again under a
+/// resting pointer would never be told that the pointer is there. A tooltip of the control that waits or shows goes
+/// with its help ([`layers::help_drawn`]). A control with a keyboard stop always has help.
+///
 /// The move listener makes every control with help a mouse listener in GPUI's driver record, which the test bridge
 /// reads: in its snapshots a status mark is an interactive entry, and a row button holding marks lists them under it
 /// rather than being a leaf.
@@ -418,10 +424,10 @@ impl HoverHelp {
     clippy::too_many_arguments,
     reason = "one control's help wiring, each part given once; a struct would only repeat them"
 )]
-pub(crate) fn with_hover_help<E: StatefulInteractiveElement + ParentElement>(
+pub(crate) fn with_hover_help<'a, E: StatefulInteractiveElement + ParentElement>(
     element: E,
     id: &SharedString,
-    help: &HoverHelp,
+    help: impl Into<Option<&'a HoverHelp>>,
     describe: bool,
     focus: Option<&FocusHandle>,
     window: &mut Window,
@@ -432,20 +438,20 @@ pub(crate) fn with_hover_help<E: StatefulInteractiveElement + ParentElement>(
         window,
         cx,
     );
-    let element = if describe {
-        element.aria_description(help.description())
-    } else {
-        element
+    let help = help.into();
+    let element = match help {
+        Some(help) if describe => element.aria_description(help.description()),
+        _ => element,
     };
-    let help = Hint::placed(help.help.clone(), help.placement);
+    let help = help.map(|help| Hint::placed(help.help.clone(), help.placement));
     // The bounds tracker only while this control's help waits or shows, so an idle frame draws nothing for it.
-    let element = if layers::help_drawn(&owner, &help, window, cx) {
+    let element = if layers::help_drawn(&owner, help.as_ref(), window, cx) {
         element.child(owner.read(cx).track())
     } else {
         element
     };
-    if let Some(focus) = focus {
-        layers::focus_drawn(&owner, &help, focus, window, cx);
+    if let (Some(focus), Some(help)) = (focus, &help) {
+        layers::focus_drawn(&owner, help, focus, window, cx);
     }
     let moved = owner.clone();
     element

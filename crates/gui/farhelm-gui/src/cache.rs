@@ -247,7 +247,9 @@ mod tests {
         let owner = cx.update(|_, cx| cx.new(|_| layers::TooltipOwner::default()));
         cx.update(|_, cx| render_count::reset(cx));
 
-        cx.update(|window, cx| layers::hover_began(&owner, "What this list is".into(), window, cx));
+        cx.update(|window, cx| {
+            layers::hover_began(&owner, Some("What this list is".into()), window, cx)
+        });
         cx.executor().advance_clock(layers::HOVER_DELAY);
         cx.run_until_parked();
         assert!(
