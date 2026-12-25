@@ -75090,3 +75090,27 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `rnotvyozvznw`, bookmark
   `plan/tests-supervisor-sessions/03-exit-results`,
   [#6470](https://github.com/scode/farhelm/pull/6470/changes).
+
+## restart-with-refusal-liveness-untested.md
+
+- Outcome: `fix code`
+- Assessment: You restart a working agent with changed settings, and Farhelm refuses the change. Your agent must keep
+  running, and it does. If a later change stopped the agent first and refused afterwards, you would lose the running
+  agent and no test would notice. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  assert_restart_with_refused (crates/farhelm/tests/e2e/restart_with_resume.rs:588-622) allows stopping the agent but
+  compares only the error and the launch settings, for all three of its callers. The code is right:
+  restart_session_named makes these refusals (crates/farhelm-supervisor/src/service/core.rs:13655-13695) before it stops
+  anything (stop_live_agent at 13851). R-8J5JV requires the refusal "before anything is stopped" and cites one of these
+  tests; its other two citations are a pure function and a directly integrated agent. The neighboring test for an
+  invalid launch does check that the agent lives. Not verified: That no other test covers these refusals rests on the
+  reviewer's search and mine, not a full read of the suite. Bucket: `other`. `other` is right: only a test is affected
+  and the shipped code reads correct. The regression it would miss would itself be `highest`.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: In the shared helper, compare the agent's process and launch generation before and after, and
+  require the session to list as live. About 20 lines, tests included.
+- Execution: Fixed as decided. Change `ntyxkvmytqso`, bookmark
+  `plan/tests-supervisor-sessions/04-restart-with-refusal`,
+  [#6471](https://github.com/scode/farhelm/pull/6471/changes).
