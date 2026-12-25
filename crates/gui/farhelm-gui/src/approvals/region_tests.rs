@@ -12,6 +12,8 @@
 //! Several tests drive the region as a user does, where the old app's layout spec did: with the keyboard, the wheel and
 //! window resizes, with a dialog open, and in the real main window.
 
+use std::time::Duration;
+
 use farhelm_helm_client::Method;
 use farhelm_helm_client::fake::FakeHelm;
 use farhelm_proto::approvals::{
@@ -24,9 +26,9 @@ use farhelm_proto::{
     CommandLaunch, DeleteGuard, LaunchHarness, LaunchPermission, LaunchSelection, SessionLaunch,
 };
 use gpui::{
-    Bounds, Context, DriverNode, FocusHandle, IntoElement, Modifiers, ParentElement as _, Pixels,
-    Render, ScrollDelta, ScrollEvent, Styled as _, TestAppContext, VisualTestContext, Window, div,
-    point, px, size,
+    Bounds, Context, DriverNode, FocusHandle, Global, IntoElement, Modifiers, ParentElement as _,
+    Pixels, Render, ScrollDelta, ScrollEvent, Styled as _, TestAppContext, VisualTestContext,
+    Window, div, point, px, size,
 };
 use serde_json::json;
 
@@ -158,8 +160,23 @@ pub(crate) fn push(helm: &mut FakeHelm, approvals: &[PendingApproval], gone: &[&
     });
 }
 
-/// The main view's shape for the region: a pane the region centers in, holding a control standing in for a focused
-/// terminal.
+/// How tall a band the [`Shell`] draws above its pane: a stand-in for whatever appears above the terminal while a card is
+/// up (a tab strip, a notice line). None unless [`band`] sets one.
+struct BandAbove(Pixels);
+
+impl Global for BandAbove {}
+
+/// Give the band above the pane `height`, which moves the pane and the card in it, and settle.
+fn band(cx: &mut VisualTestContext, height: Pixels) {
+    cx.update(|window, cx| {
+        cx.set_global(BandAbove(height));
+        window.refresh();
+    });
+    settle(cx);
+}
+
+/// The main view's shape for the region: a pane the region centers in, below the band, holding a control standing in for
+/// a focused terminal.
 struct Shell {
     root: root::Attachment,
     terminal: FocusHandle,
@@ -169,11 +186,20 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pane = Anchor::for_element("test-pane-anchor", window, cx);
         region::set_pane(pane.clone(), cx);
+        let band = cx.try_global::<BandAbove>().map_or(px(0.), |band| band.0);
         let content = div()
             .size_full()
-            .relative()
-            .child(button("terminal", &self.terminal))
-            .child(pane.track());
+            .flex()
+            .flex_col()
+            .child(div().flex_none().h(band))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .relative()
+                    .child(button("terminal", &self.terminal))
+                    .child(pane.track()),
+            );
         root::wrap(content, &self.root, window, cx)
     }
 }
@@ -301,7 +327,7 @@ fn an_arriving_request_takes_no_focus_and_enter_answers_nothing(cx: &mut TestApp
     assert!(helm.commands().is_empty(), "Enter answered nothing");
 }
 
-/// R-6DGH0: answer buttons pause for 700 ms whenever the waiting list or the expanded request changes. Specified: a
+/// R-6DGH0: the answer buttons pause for 700 ms when the waiting list changes. Specified: a
 /// press on Deny right after the list changed sends nothing; once 700 ms have passed, it sends the Deny.
 #[gpui::test]
 fn the_answers_pause_after_the_list_changes(cx: &mut TestAppContext) {
@@ -1326,6 +1352,262 @@ fn add_host_opened_with_a_click_returns_focus_to_where_it_was(cx: &mut TestAppCo
     assert!(focused(cx, &terminal), "focus is back where it was");
 }
 
+// ---- The pause when the answers move --------------------------------------------------------------------------------
+
+/// Check that Deny on `id`'s card, which `change` has just moved or resized, is paused: a press sends nothing until
+/// [`ARM_DELAY`] has passed, and then it sends the Deny. Returns the sent command, unanswered.
+fn paused_then_denied(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    id: &str,
+    change: &str,
+) -> u64 {
+    let deny = format!("approval-{id}-answer-deny");
+    click_drawn(cx, &deny);
+    assert!(
+        helm.commands().is_empty(),
+        "{change}: a press right after it sends nothing"
+    );
+    cx.executor().advance_clock(ARM_DELAY);
+    settle(cx);
+    click_drawn(cx, &deny);
+    let (command, body) = one_command(helm, Method::Post, &format!("/api/approvals/{id}"));
+    assert_eq!(
+        body,
+        json!({ "answer": "deny" }),
+        "{change}: then it answers"
+    );
+    command
+}
+
+/// Why this matters (R-6DGH0): a click aimed at one answer takes a moment to arrive, and if the card moves in that
+/// moment it lands on another answer, which can approve what the user meant to refuse. The region doesn't know what can
+/// move a card, so the pause has to follow the buttons themselves, whatever the cause.
+///
+/// Specified, each time with the answers armed: a line appearing above the pane, which moves the card down; the helm's
+/// refusal of an answer, whose line makes the card taller; and a narrower window, in which a launch's heading takes
+/// another line. After each one Deny has moved, a press on it sends nothing, and 700 ms later the same press sends the
+/// Deny.
+#[gpui::test]
+fn the_answers_pause_when_the_card_moves(cx: &mut TestAppContext) {
+    let (mut helm, cx, _terminal) = open(cx, &[stop("a", "box")]);
+    let deny = |cx: &mut VisualTestContext, id: &str| {
+        drawn_at(&frame(cx), &format!("approval-{id}-answer-deny"))
+    };
+    let armed = |cx: &mut VisualTestContext, id: &str| {
+        assert!(
+            answers_presses(cx, &format!("approval-{id}-answer-deny")),
+            "premise: the answers of {id} are armed"
+        );
+    };
+
+    armed(cx, "a");
+    let before = deny(cx, "a");
+    band(cx, px(24.));
+    assert_eq!(
+        deny(cx, "a").top() - before.top(),
+        px(24.),
+        "premise: the line above moved the card"
+    );
+    let command = paused_then_denied(&mut helm, cx, "a", "a line above the pane");
+
+    let before = deny(cx, "a");
+    helm.reply(command, 409, Some(json!("refused for a test")));
+    settle(cx);
+    assert!(
+        deny(cx, "a").top() > before.top() + px(1.),
+        "premise: the refusal's line made the card taller"
+    );
+    let command = paused_then_denied(&mut helm, cx, "a", "a refusal line");
+    let mut launch = every_kind()
+        .into_iter()
+        .find(|approval| approval.id == "launch")
+        .expect("the fixtures hold a launch");
+    // The launch with the longest heading: one line in the wide window, more in the narrow one.
+    let ApprovalAction::Launch { verb, .. } = &mut launch.action else {
+        unreachable!("the fixture named launch is a plain launch");
+    };
+    *verb = LaunchVerb::SpawnInherited;
+    push(&mut helm, &[launch], &["a"]);
+    helm.reply(command, 204, None);
+    settle(cx);
+    cx.executor().advance_clock(ARM_DELAY);
+    settle(cx);
+
+    armed(cx, "launch");
+    let heading = drawn_at(&frame(cx), "approval-launch-heading").size.height;
+    cx.simulate_resize(size(px(340.), px(900.)));
+    settle(cx);
+    assert!(
+        drawn_at(&frame(cx), "approval-launch-heading").size.height > heading + px(1.),
+        "premise: the heading takes another line in the narrow window"
+    );
+    paused_then_denied(&mut helm, cx, "launch", "a heading on another line");
+}
+
+/// Why this matters (R-4VRJV): while a card is still moving, the pause of its first move must not run out and arm the
+/// buttons under a click that was aimed before the last one. Specified: 400 ms after a first move a second one follows;
+/// 699 ms after that the answers are still paused, though the first move's pause would have ended long ago; 1 ms later
+/// they answer.
+#[gpui::test]
+fn a_second_move_starts_the_pause_again(cx: &mut TestAppContext) {
+    let (_helm, cx, _terminal) = open(cx, &[stop("a", "box")]);
+    let deny = "approval-a-answer-deny";
+    assert!(answers_presses(cx, deny), "premise: armed");
+    band(cx, px(24.));
+    assert!(!answers_presses(cx, deny), "the first move paused them");
+    cx.executor().advance_clock(Duration::from_millis(400));
+    settle(cx);
+    band(cx, px(48.));
+    cx.executor().advance_clock(Duration::from_millis(699));
+    settle(cx);
+    assert!(
+        !answers_presses(cx, deny),
+        "only the second move's pause counts"
+    );
+    cx.executor().advance_clock(Duration::from_millis(1));
+    settle(cx);
+    assert!(answers_presses(cx, deny), "700 ms after the last move");
+}
+
+/// Why this matters: a pause without a reason makes the user wait for buttons that stood still, and one that started
+/// itself again on every frame would never let a card be answered. The line directly above the buttons is the likely
+/// mistake, since it changes as the user reads down the card and is part of what holds the buttons; it keeps its height
+/// (R-ZGZWJ), so its words must not count.
+///
+/// Specified, with a card whose body goes on below: drawing the window again leaves the answers armed; so does reading
+/// to the end, after which the line above the buttons is blank, and going back to the top, where its words return.
+#[gpui::test]
+fn the_answers_stay_armed_while_they_stand_still(cx: &mut TestAppContext) {
+    let (_helm, cx, _terminal) = open(cx, &[everything_pressable()]);
+    cx.simulate_resize(size(px(1200.), px(420.)));
+    settle(cx);
+    cx.executor().advance_clock(ARM_DELAY);
+    settle(cx);
+    let deny = "approval-a-answer-deny";
+    let words = |cx: &mut VisualTestContext| more(&frame(cx), "approval-a-more", "Request");
+    let place = drawn_at(&frame(cx), deny);
+    assert!(answers_presses(cx, deny), "premise: armed");
+    assert!(words(cx).is_some(), "premise: the body goes on below");
+
+    cx.update(|window, _| window.refresh());
+    settle(cx);
+    assert!(answers_presses(cx, deny), "a redraw starts no pause");
+
+    let body = drawn_at(&frame(cx), "approval-a-body");
+    for (by, blank) in [(px(10_000.), true), (px(-10_000.), false)] {
+        // A box under the pointer takes part of a turn for itself, so one turn may not get there.
+        for _ in 0..8 {
+            wheel(cx, body, by);
+            if words(cx).is_none() == blank {
+                break;
+            }
+        }
+        assert_eq!(
+            words(cx).is_none(),
+            blank,
+            "premise: the line above the buttons changed"
+        );
+        assert_eq!(
+            drawn_at(&frame(cx), deny),
+            place,
+            "premise: Deny stood still"
+        );
+        assert!(
+            answers_presses(cx, deny),
+            "the line above the buttons starts no pause, blank: {blank}"
+        );
+    }
+}
+
+/// Why this matters (R-6DGH0): the user's own scrolling of the region must not pause the answers. GPUI draws a scrolled
+/// region at a whole device pixel, while a trackpad scrolls by fractions of one. Comparing the bar's place by the exact
+/// offset would see it jump by up to a pixel, and keep pausing the answers of a user who scrolls to reach them.
+///
+/// Specified, on a screen with one device pixel per logical one, where the difference is largest: with the region of a
+/// very short window scrolled by 10.4 pixels when the next card opens, a further turn of 10.2 pixels moves Deny by 11
+/// and leaves the answers armed.
+#[gpui::test]
+fn scrolling_the_region_by_part_of_a_pixel_starts_no_pause(cx: &mut TestAppContext) {
+    let (mut helm, cx, _terminal) = open(cx, &[stop("a", "box")]);
+    cx.simulate_scale_factor_change(1.);
+    cx.simulate_resize(size(px(1200.), px(48.)));
+    settle(cx);
+    let region = drawn_at(&frame(cx), "approval-region");
+    wheel(cx, region, px(10.4));
+    push(&mut helm, &[stop("b", "box")], &["a"]);
+    settle(cx);
+    cx.executor().advance_clock(ARM_DELAY);
+    settle(cx);
+
+    let deny = "approval-b-answer-deny";
+    assert!(answers_presses(cx, deny), "premise: armed");
+    let before = drawn_at(&frame(cx), deny).top();
+    wheel(cx, region, px(10.2));
+    assert_eq!(
+        before - drawn_at(&frame(cx), deny).top(),
+        px(11.),
+        "premise: from 10.4 to 20.6, drawn at 10 and at 21"
+    );
+    assert!(answers_presses(cx, deny), "scrolling starts no pause");
+}
+
+/// Why this matters (R-6DGH0): scrolling the region starts no pause, but a resize that moves it must not pass for that. A
+/// region scrolled to its end moves its content by itself when the window gets taller, and that looks like scrolling to
+/// anything that asks only the scroll offset.
+///
+/// Specified: in a very short window, with the region scrolled to its end and the answers armed, making the window 20
+/// pixels taller moves Deny down; a press on it sends nothing, and 700 ms later the same press sends the Deny.
+#[gpui::test]
+fn a_taller_window_pauses_the_answers_of_a_scrolled_region(cx: &mut TestAppContext) {
+    let (mut helm, cx, _terminal) = open(cx, &[stop("a", "box")]);
+    cx.simulate_resize(size(px(1200.), px(48.)));
+    settle(cx);
+    cx.executor().advance_clock(ARM_DELAY);
+    settle(cx);
+    let region = drawn_at(&frame(cx), "approval-region");
+    wheel(cx, region, px(2000.));
+    let deny = "approval-a-answer-deny";
+    assert!(answers_presses(cx, deny), "premise: armed after scrolling");
+    let before = drawn_at(&frame(cx), deny).top();
+
+    cx.simulate_resize(size(px(1200.), px(68.)));
+    settle(cx);
+    assert!(
+        drawn_at(&frame(cx), deny).top() > before + px(1.),
+        "premise: the taller window moved Deny"
+    );
+    paused_then_denied(&mut helm, cx, "a", "a taller window");
+}
+
+/// Why this matters (R-3YG60): the Add host dialog that an agent's request opens gives the card's answer, so it shares
+/// the card's pause, and a card that moves behind it pauses it too. The dialog must come out of that pause by itself, or
+/// its Add would stay dead. Specified: with the dialog open from a card and a line appearing above the pane, a press on
+/// Add sends nothing; 700 ms later the same press sends the Allow.
+#[gpui::test]
+fn a_moving_card_pauses_the_add_host_dialog_too(cx: &mut TestAppContext) {
+    let mut add = stop("add-1", "build");
+    add.action = ApprovalAction::HostAdd {
+        destination: "ops@new.example".to_owned(),
+        alias: Some("newbox".to_owned()),
+        tailscale: false,
+    };
+    let (mut helm, cx, _terminal) = open(cx, &[add]);
+    click(cx, "approval-add-1-answer-allow");
+    assert!(any_open(cx), "premise: Allow opened Add host");
+    band(cx, px(24.));
+    click(cx, "add-host-submit");
+    assert!(
+        helm.commands().is_empty(),
+        "Add is paused with the card behind it"
+    );
+    cx.executor().advance_clock(ARM_DELAY);
+    settle(cx);
+    click(cx, "add-host-submit");
+    let (_, body) = one_command(&mut helm, Method::Post, "/api/approvals/add-1");
+    assert_eq!(body["answer"], json!("allow"));
+}
+
 // ---- What is out of view --------------------------------------------------------------------------------------------
 
 /// How tall a box draws one row of its text: 1.6 times the card's 16 pixels, rounded to the test window's half pixels,
@@ -2136,6 +2418,10 @@ fn in_a_tiny_window_the_wheel_scrolls_the_region_to_deny_and_deny_answers(cx: &m
         "the region is inside the window: {region:?}"
     );
     let heading = drawn_at(&before, "approval-a-heading");
+    // The smaller window moved the buttons, which pauses them (R-6DGH0). Nothing below waits again, so the press at the
+    // end also shows that scrolling the region starts no pause.
+    cx.executor().advance_clock(ARM_DELAY);
+    settle(cx);
 
     wheel(cx, region, px(2000.));
     let after = frame(cx);

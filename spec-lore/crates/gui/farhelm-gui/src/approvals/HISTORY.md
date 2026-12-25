@@ -14,3 +14,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 - undated (R-XKQCM): the old (browser) app queued host-add dialog opens in click order instead of refusing them while
   another dialog was open; the GPUI app refuses the open with a reason on the card; source: I0897.4
+
+## The pause when the answers move
+
+- 2026-12-24 (R-4VRJV): the maintainer decided to "Restart the card's existing short pause when it moves" (R-6DGH0). The
+  `card-presses-hit-their-target` plan chose to watch where the answer bar is drawn over listing what can move it (a tab
+  strip, a refusal line, a resized window), because a list would miss the next cause; source: triage outcome
+  `approval-buttons-shift-without-pause.md` and that plan.

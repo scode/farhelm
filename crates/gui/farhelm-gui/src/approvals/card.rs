@@ -36,6 +36,7 @@ use super::model::{
     FROM_HOST, FROM_ID_LABEL, Fact, LeadNote, ON_HOST_ONLY, OWN_HOST_HELP, Requester, Shape, count,
     sentence_case,
 };
+use super::region::{BarWatch, bar_tracker};
 use crate::assets;
 use crate::components::{
     Button, HoverHelp, More, Ring, ScrollBox, StatusMark, Tier, copy_button, more_mark, rows_below,
@@ -66,6 +67,9 @@ pub struct CardState {
     /// Where to record the heights of the fixed parts as they are drawn, for the region's placement; `None` where
     /// nothing places the card (tests, screenshot scenes).
     pub measure: Option<CardMeasure>,
+    /// What starts the answers' pause again when they are drawn somewhere else, for the region; `None` where no pause
+    /// runs (tests, screenshot scenes).
+    pub bar_watch: Option<BarWatch>,
     /// The body's scroll state, kept across frames by the region, through which a box Tab reaches below the body's fold
     /// is scrolled into view ([`crate::focus::scroll_region`]); `None` draws a plain scrolling body.
     pub body_scroll: Option<ScrollHandle>,
@@ -962,7 +966,8 @@ impl RenderOnce for MoreBelow {
 }
 
 /// The answer buttons, wrapping in a narrow pane, with the last (Deny or Dismiss) apart at the right
-/// (`.approval-card-actions`).
+/// (`.approval-card-actions`). The region's tracker goes on this element and not on the line above it, so that it
+/// follows the buttons alone.
 fn answer_bar(
     card: &Card,
     state: &CardState,
@@ -971,6 +976,7 @@ fn answer_bar(
 ) -> impl IntoElement {
     let last = card.answers.len().saturating_sub(1);
     div()
+        .relative()
         .flex()
         .flex_none()
         .flex_wrap()
@@ -989,6 +995,12 @@ fn answer_bar(
                 .when(index == last, |slot| slot.ml_auto())
                 .child(button)
         }))
+        .children(
+            state
+                .bar_watch
+                .clone()
+                .map(|watch| bar_tracker(watch, card.id.clone())),
+        )
 }
 
 /// One answer button, with its words (naming the requesting host as host text where they do) and its help. The drawn

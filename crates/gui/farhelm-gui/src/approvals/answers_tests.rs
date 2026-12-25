@@ -160,7 +160,7 @@ fn a_host_add_allow_carries_the_dialogs_destination(cx: &mut TestAppContext) {
     );
 }
 
-/// R-6DGH0: answer buttons pause for 700 ms whenever the waiting list or the expanded request changes, so a click
+/// R-6DGH0, R-4VRJV: every change of the waiting list or of the expanded request pauses the answers, so a click
 /// already aimed at the previous request cannot answer the next one. The newest change's pause decides: an earlier
 /// pause running out must not arm a card that changed since, and showing the same thing again starts no pause.
 #[gpui::test]
@@ -199,6 +199,36 @@ fn the_answer_bar_pauses_after_every_change_and_only_the_newest_pause_arms_it(
     cx.executor().advance_clock(Duration::from_millis(1));
     cx.run_until_parked();
     assert!(armed(cx), "700 ms after the newest change");
+}
+
+/// The region reports a moved answer bar after the frame that drew it, when another request may be up already. Counting
+/// a report for a card that is gone would lengthen a pause for no reason, or start one while nothing waits, and with it
+/// a timer and a redraw for a window that has nothing to show. Specified: with b expanded and armed, a move of a's bar
+/// changes nothing; a move of b's pauses the answers for 700 ms; with nothing waiting, a move of b's starts no pause.
+#[gpui::test]
+fn only_a_move_of_the_expanded_requests_bar_pauses_the_answers(cx: &mut TestAppContext) {
+    let (_fake, arming) = connected(cx, &[stop("a"), stop("b")]);
+    let armed = |cx: &mut TestAppContext| arming.read_with(cx, |arming, _| arming.armed());
+    arming.update(cx, |arming, cx| {
+        arming.observe(vec!["a".into(), "b".into()], Some("b".into()), cx)
+    });
+    cx.executor().advance_clock(ARM_DELAY);
+    cx.run_until_parked();
+    assert!(armed(cx), "premise: armed with b expanded");
+
+    arming.update(cx, |arming, cx| arming.moved("a", cx));
+    assert!(armed(cx), "a's bar is not the one on screen");
+    arming.update(cx, |arming, cx| arming.moved("b", cx));
+    assert!(!armed(cx), "b's bar moved");
+    cx.executor().advance_clock(ARM_DELAY);
+    cx.run_until_parked();
+    assert!(armed(cx), "700 ms after the move");
+
+    arming.update(cx, |arming, cx| arming.observe(Vec::new(), None, cx));
+    arming.update(cx, |arming, cx| arming.moved("b", cx));
+    cx.executor().advance_clock(ARM_DELAY);
+    cx.run_until_parked();
+    assert!(!armed(cx), "nothing waits, so nothing is armed either");
 }
 
 /// A press while the bar is paused sends nothing, checked when the press arrives rather than when the buttons were

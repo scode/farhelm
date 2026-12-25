@@ -66362,3 +66362,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   this turns out to need a lot of complexity for a tiny consequence, block and bring it back.
 - Execution: Fixed as decided. Change `krqzyyyt`, bookmark `plan/card-presses-hit-their-target/01-card-keeps-focus`,
   [#6184](https://github.com/scode/farhelm/pull/6184/changes).
+
+## approval-buttons-shift-without-pause.md
+
+- Outcome: `fix spec+code`
+- Assessment: A notice above an approval card goes away, the card jumps up, and a click aimed at one button lands on
+  another. Partly correct: the jump is real, but no layout was shown that puts Always allow under a click meant for
+  Allow. Checked on main (`c755f4a1f`) by source inspection, not reproduced. Bucket: `other` as things stand.
+- Decision: One question settled 21 findings: "When a click or key lands on something other than what you aimed at,
+  should Farhelm ignore it?" The maintainer chose "Ignore stray input everywhere" on 2026-12-24: Fix all 21 with a
+  handful of small shared guards: a press counts only for what it began on, the second half of a double-click never
+  answers a question, a menu closes if its items change, and a held key counts only where it was first pressed. About 12
+  small changes, roughly 1,300 lines with tests. On the council's opinion they wrote: "As a principle, it is clearly
+  correct. The only reason we would not fix something like this is if the consequences are tiny and it's a ton of
+  complexity to actually make it completely correct." Rules to change: R-6DGH0.
+- Completion criteria: Restart the card's existing short pause when it moves; about 40–60 lines plus a test. Covered by
+  a test. The rule states the behavior. If this turns out to need a lot of complexity for a tiny consequence, block and
+  bring it back.
+- Execution: Fixed as decided. Change `qzxpkosl`, bookmark `plan/card-presses-hit-their-target/02-moving-card-pauses`,
+  [#6192](https://github.com/scode/farhelm/pull/6192/changes).

@@ -477,7 +477,7 @@ fn an_answer_or_a_host_change_in_flight_keeps_the_dialog_from_opening(cx: &mut T
 
 // ---- Add ------------------------------------------------------------------------------------------------------------
 
-/// R-6DGH0, R-3YG60: answer buttons pause for 700 ms whenever the waiting list or the expanded request changes,
+/// R-6DGH0, R-3YG60: the answer buttons pause for 700 ms when what they answer changes,
 /// and the old dialog's Add paused with them, so a press aimed at the previous request cannot answer through the
 /// dialog either. Specified: during a pause, Add still reads "Add" but sends nothing; once the pause has run out, Add
 /// sends the Allow without anything else redrawing the dialog.

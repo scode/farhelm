@@ -1,10 +1,10 @@
 //! Answering an approval card: the command, the answer bar's pause, and a late answer's notice.
 //!
-//! R-6DGH0: "The answer buttons pause for 700 ms whenever the waiting list or the expanded request changes", so that
-//! "a click already aimed at the previous request cannot answer the next one"; the first answer pressed wins, an answer
-//! that arrives after its request stopped waiting says so (R-FBNMB), and if turning the setting on fails, nothing is
+//! The answers pause whenever what they answer changes, or they move on screen (R-6DGH0, [`Arming`]), so that a click
+//! already on its way cannot give an answer the user didn't aim at. The first answer pressed wins, an answer that
+//! arrives after its request stopped waiting says so (R-FBNMB), and if turning the setting on fails, nothing is
 //! approved and the card stays up with the reason (R-J5RH7). Ported from the old app's `ApprovalCards` answer
-//! handling at the reference commit.
+//! handling at the reference commit, which knew only the first kind of change.
 //!
 //! An answer is work in the operation store under the request's own key ([`OpKey::approval`]), so the first answer
 //! pressed holds the key and a second one is refused until the first settles, a refusal stays on the request's key for
@@ -32,14 +32,14 @@ use crate::notices::{self, Notice};
 use crate::operations::{Command, NotStarted, OpKey, Outcome, Settled, Work};
 use crate::ticker::{self, Deadline};
 
-/// How long the answer buttons stay disarmed after the waiting list or the expanded request changes: long enough to
-/// absorb a double click's second click and a click already on its way, short enough not to be noticed when nothing
-/// moved (the old app's `ARM_DELAY_MS`).
+/// How long the answer buttons stay disarmed after the waiting list or the expanded request changes, or after they
+/// moved: long enough to absorb a double click's second click and a click already on its way, short enough not to be
+/// noticed when nothing moved (the old app's `ARM_DELAY_MS`).
 pub const ARM_DELAY: Duration = Duration::from_millis(700);
 
-/// The answer bar's pause. Disarmed from the moment the region shows a different list of requests or expands a
-/// different one, and armed again [`ARM_DELAY`] later; the newest change's deadline replaces any earlier one, so an
-/// older pause can never arm a newer card.
+/// The answer bar's pause. Disarmed from the moment the region shows a different list of requests, expands a different
+/// one ([`Arming::observe`]) or draws the bar somewhere else ([`Arming::moved`]), and armed again [`ARM_DELAY`] later;
+/// the newest change's deadline replaces any earlier one, so an older pause can never arm a newer card (R-4VRJV).
 ///
 /// It is the region's own state, not a copy of the store: what it remembers is what the region last showed, which is
 /// only ever compared with what it shows now.
@@ -82,14 +82,32 @@ impl Arming {
         }
         let empty = shown.0.is_empty();
         self.shown = Some(shown);
-        self.armed = false;
         if empty {
             // Nothing is shown, so nothing can be pressed: no pause runs and nothing redraws, so a window with no
             // request waiting sees no frame from the answer bar. The next request to show starts its pause, being a
             // change from this.
+            self.armed = false;
             self.deadline = None;
             return;
         }
+        self.pause(cx);
+    }
+
+    /// The answer bar of the request `id` was drawn at another place or size than before: a new pause, as for a change
+    /// of what is shown. Ignored unless `id` is the expanded request, since the call comes after the frame that drew the
+    /// bar and the card may have changed since, which started a pause of its own.
+    ///
+    /// Like [`Arming::observe`], never call it while drawing.
+    pub fn moved(&mut self, id: &str, cx: &mut Context<Self>) {
+        let expanded = self.shown.as_ref().and_then(|(_, id)| id.as_deref());
+        if expanded == Some(id) {
+            self.pause(cx);
+        }
+    }
+
+    /// Disarm the answers and arm them [`ARM_DELAY`] from now, in place of any pause already running.
+    fn pause(&mut self, cx: &mut Context<Self>) {
+        self.armed = false;
         let arming: WeakEntity<Arming> = cx.weak_entity();
         self.deadline = Some(ticker::after(ARM_DELAY, cx, move |cx| {
             arming
