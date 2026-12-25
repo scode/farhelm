@@ -1917,10 +1917,6 @@ consequences.
   `a_restart_carries_the_prompts_still_held` (`direct_agent/runtime/tests.rs:3559`) never closes the run, and no test
   covers an event after the close or a clear that changes conversation during a Restart.
 
-- [`permission-after-turn-hides-reported-action.md`](permission-after-turn-hides-reported-action.md) —
-  `cancel_running_calls` at the turn's end drops each call's kept action (`direct_agent/acp.rs:3436`), so a later
-  permission request about such a call can show only its summary with Allow (`highest` if an agent sends one).
-
 - [`missing-socket-rules-contradict.md`](missing-socket-rules-contradict.md) — Spec text: `R-HR1TV` calls a host absent
   when its socket file is missing, while `R-HQRVS` never judges a socket gone while a live process names it; the code
   (`host_handover.rs:1259`) follows the first.

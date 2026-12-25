@@ -3873,10 +3873,11 @@ fn a_late_update_reaches_a_call_that_already_ended() {
 }
 
 /// Why: the driver remembers at most [`MAX_OPEN_TOOLS`] calls, which bounds
-/// the checkpoint (R-PS4ZX). Ended calls are kept only for late updates, so
-/// when the list is full the oldest ended one must go first: forgetting a
-/// running call instead would drop its later updates and leave it unreported
-/// as cancelled when its turn ends. Only a list of running calls alone
+/// the checkpoint (R-PS4ZX). Ended calls are kept for late updates and to
+/// refuse requests about those Farhelm ended (R-2G0T3). Both matter less than
+/// a running call, so when the list is full the oldest ended one must go
+/// first: forgetting a running call instead would drop its later updates and
+/// leave it unreported as cancelled when its turn ends. Only a list of running calls alone
 /// gives up its oldest running one, as the running list of formats 1 and 2
 /// did.
 ///
@@ -3985,8 +3986,10 @@ fn a_request_before_its_calls_start_names_the_call_the_start_joins() {
     );
 }
 
-/// Why: a permission request about an agent ID whose call already ended is
-/// about a call the agent has not reported yet, not the ended one: naming
+/// Why: a permission request about an agent ID whose call the agent itself
+/// reported ended is about a call it has not reported yet, not the ended
+/// one (a call that Farhelm ended is another matter,
+/// [`a_request_about_a_call_farhelm_ended_is_cancelled`]): naming
 /// the ended call's stream ID would let the ask bar show that call's
 /// command or diff as what the user consents to (R-N40W8), the trailing
 /// review's stale-details case.
@@ -8821,18 +8824,20 @@ fn a_request_about_a_call_whose_action_was_not_kept_is_cancelled() {
 /// otherwise mint a new call whose own title is the request's, and show a
 /// summary title as the whole action while the command the agent titled the
 /// call with before the upgrade is on screen nowhere (R-2G0T3). It is
-/// cancelled like a request about any call whose action was not kept. Only
-/// while the adopted call runs, though: once its turn ends, the agent may
-/// use the ID for a new call, and refusing that would turn down ordinary
-/// requests for good.
+/// cancelled like a request about any call whose action was not kept. Its
+/// turn's end changes nothing, since Farhelm then ends the call without the
+/// agent saying it is done. Only a new start under the ID does: an end that
+/// the agent reports does not find the adopted call either.
 ///
 /// Specified: a turn's state as format 2 held it, its call
 /// `id-0123456789abcdef01234567` running under that same stream ID,
 /// restores. A request naming that ID with a summary title and no body is
 /// answered cancelled with the warning about details Farhelm did not keep,
-/// nothing is pending, and no request is shown. After that turn is
-/// cancelled and a new prompt sent, the same request is held and shown as
-/// a new call under a minted stream ID.
+/// nothing is pending, and no request is shown. So is the same request
+/// after that turn was cancelled and a new prompt sent, and after the agent
+/// reports the ID's call completed. Once a `tool_call` starts the ID, the
+/// request is held for that call, under a minted stream ID and with the
+/// command the start gave.
 #[test]
 fn a_request_about_an_adopted_call_under_a_digest_shaped_id_is_cancelled() {
     const ADOPTED: &str = "id-0123456789abcdef01234567";
@@ -8868,23 +8873,202 @@ fn a_request_about_an_adopted_call_under_a_digest_shaped_id_is_cancelled() {
         "{since:?}"
     );
 
-    // The adopted call ends with its turn; the ID is then free for a new
-    // call, and a request under it is held like any other.
+    // Farhelm ends the adopted call with its turn; the agent has not.
     agent.input(DirectAgentInput::CancelTurn).expect("cancel");
     agent
         .line(json!({ "jsonrpc": "2.0", "id": turn_one, "result": { "stopReason": "cancelled" } }));
     assert!(agent.driver.view().turn.is_none(), "premise: turn 1 ended");
     agent.input(prompt("deploy it again")).expect("prompt");
+    let summary = json!({ "toolCallId": ADOPTED, "title": "Deploy" });
+    assert_refused(&mut agent, "ask-2", summary.clone(), NOT_KEPT);
+    agent.update(
+        json!({ "sessionUpdate": "tool_call_update", "toolCallId": ADOPTED,
+                         "status": "completed" }),
+    );
+    assert_refused(&mut agent, "ask-3", summary.clone(), NOT_KEPT);
+
+    agent.update(started(ADOPTED, "in_progress"));
+    let request = held_and_refused_by_the_user(&mut agent, "ask-4", summary);
+    assert_ne!(request.tool_call.as_deref(), Some(ADOPTED));
+    assert_eq!(
+        request.body.first(),
+        Some(&ToolBody::Text {
+            text: format!("run {ADOPTED}")
+        })
+    );
+}
+
+/// Have the agent ask, as `id`, about `tool_call`, check that the request is
+/// held and shown once, and return it. The user refuses it, so that nothing
+/// waits for the next step.
+fn held_and_refused_by_the_user(
+    agent: &mut Agent,
+    id: &str,
+    tool_call: Value,
+) -> PermissionRequest {
     let from = agent.events.len();
-    agent.line(ask(
-        "ask-2",
-        json!({ "toolCallId": ADOPTED, "title": "Deploy" }),
-    ));
-    assert!(!answered_cancelled(&agent, "ask-2"));
-    let shown = requests_shown(&events_since(&agent, from));
-    assert_eq!(shown.len(), 1, "{shown:?}");
-    assert_ne!(shown[0].tool_call.as_deref(), Some(ADOPTED));
-    assert_eq!(agent.driver.view().pending_permissions.len(), 1);
+    agent.line(ask(id, tool_call));
+    let [request] = requests_shown(&events_since(agent, from))
+        .try_into()
+        .unwrap_or_else(|shown| panic!("{id}: not shown once: {shown:?}"));
+    assert!(!answered_cancelled(agent, id), "{id}");
+    agent
+        .input(DirectAgentInput::RespondPermission {
+            request_id: request.request_id.clone(),
+            option_id: "o1".to_string(),
+        })
+        .expect("a refusal");
+    assert!(agent.driver.view().pending_permissions.is_empty(), "{id}");
+    request
+}
+
+/// The agent's answer to the prompt `turn`: it is done with its turn.
+fn end_turn(agent: &mut Agent, turn: Value) {
+    agent.line(json!({ "jsonrpc": "2.0", "id": turn, "result": { "stopReason": "end_turn" } }));
+    assert!(
+        agent.driver.view().turn.is_none(),
+        "premise: the turn ended"
+    );
+}
+
+/// Why: when the agent finishes its answer, Farhelm marks the calls still
+/// running as cancelled and forgets what they do, but the agent can go on
+/// with one and only then ask to run it. The request then showed its own
+/// short title, with Allow, and the command the agent had described before
+/// was on screen nowhere (R-2G0T3, R-N40W8).
+///
+/// Specified: `t1`, titled with its command, runs when the agent answers the
+/// turn. A request about it with a short title is answered cancelled with one
+/// warning and shown to nobody: between turns, in the next turn, and after an
+/// update that gives the command again but does not end the call. So is one
+/// that gives a title, paths and content of its own. Then either
+/// the agent reports the call completed, and a request under the ID is held
+/// as one about a new call; or it starts `t1` again, and a request about that
+/// call is held showing the new command.
+#[test]
+fn a_request_about_a_call_farhelm_ended_is_cancelled() {
+    let summary = || json!({ "toolCallId": "t1", "title": "Run command" });
+    let command = |text: &str| ToolBody::Text {
+        text: text.to_string(),
+    };
+    for starts_again in [false, true] {
+        let mut agent = resumable();
+        agent.input(prompt("clean up")).expect("prompt");
+        let turn = agent.expect_request("session/prompt");
+        let from = agent.events.len();
+        agent.update(started("t1", "in_progress"));
+        let [(_, ended)] = tool_events(&events_since(&agent, from))
+            .try_into()
+            .expect("one start");
+        end_turn(&mut agent, turn);
+
+        assert_refused(&mut agent, "between", summary(), NOT_KEPT);
+        agent.input(prompt("go on")).expect("prompt");
+        assert_refused(&mut agent, "next turn", summary(), NOT_KEPT);
+        let mut update = started("t1", "in_progress");
+        update["sessionUpdate"] = json!("tool_call_update");
+        agent.update(update);
+        assert_refused(&mut agent, "updated", summary(), NOT_KEPT);
+        let whole = json!({ "toolCallId": "t1", "title": "Run command",
+                            "locations": [ { "path": "/srv/a" } ],
+                            "content": [ text_part("cleaning up") ] });
+        assert_refused(&mut agent, "whole", whole, NOT_KEPT);
+
+        if starts_again {
+            let mut start = started("t1", "in_progress");
+            start["title"] = json!("rm -rf dist");
+            start["content"] = json!([]);
+            agent.update(start);
+            let request = held_and_refused_by_the_user(&mut agent, "again", summary());
+            assert_ne!(request.tool_call.as_deref(), Some(ended.as_str()));
+            assert_eq!(request.body.first(), Some(&command("rm -rf dist")));
+        } else {
+            agent.update(
+                json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1",
+                                 "status": "completed" }),
+            );
+            let request = held_and_refused_by_the_user(&mut agent, "settled", summary());
+            assert_ne!(request.tool_call.as_deref(), Some(ended.as_str()));
+            assert_eq!(request.title, "Run command");
+            assert_eq!(request.body, [], "a new call's request says it all");
+        }
+    }
+}
+
+/// Why: lost output also ends the running calls here and drops what they do.
+/// The guard it starts refuses requests about them, but ends with the agent's
+/// next answer to a turn, and the agent can still be at work on such a call
+/// after that (R-2G0T3).
+///
+/// Specified: `t1` runs when output is lost, and the agent then answers the
+/// turn. A request about a call never seen is held again, while one about
+/// `t1` is cancelled.
+#[test]
+fn a_call_that_lost_output_ended_stays_refused_after_the_guard() {
+    let mut agent = resumable();
+    agent.input(prompt("go")).expect("prompt");
+    let turn = agent.expect_request("session/prompt");
+    agent.update(started("t1", "in_progress"));
+    agent.gap();
+    assert_eq!(
+        agent.driver.running_call(&tool_wire_id("t1")),
+        None,
+        "premise: the loss ended it, not the turn's end"
+    );
+    end_turn(&mut agent, turn);
+    assert!(
+        unseen_call_can_be_asked_about(&mut agent, "unseen"),
+        "premise: the guard is over"
+    );
+    assert_refused(
+        &mut agent,
+        "lost",
+        json!({ "toolCallId": "t1", "title": "Run command" }),
+        NOT_KEPT,
+    );
+}
+
+/// Why: a checkpoint does not say who ended a call, so a driver rebuilt from
+/// one, after a supervisor update for example, would show the request about a
+/// call Farhelm ended without its command again if it assumed the agent had
+/// (R-2G0T3). The maintainer accepted the cost: a request under the ID of a
+/// call the agent did end is refused too.
+///
+/// Specified: `t1` ended with its turn, `t2` and `t3` by the agent's own
+/// report. Before the save a request about `t1` is cancelled and one about
+/// `t3` held. In the driver restored from the save, requests about `t1` and
+/// `t2` are both cancelled. A call started after the restore, also one under
+/// `t2`, can be asked about, showing its command.
+#[test]
+fn after_a_restore_every_ended_call_is_refused_until_it_starts_again() {
+    let summary = |id: &str| json!({ "toolCallId": id, "title": "Run command" });
+    let mut agent = resumable();
+    agent.input(prompt("go")).expect("prompt");
+    let turn = agent.expect_request("session/prompt");
+    agent.update(started("t1", "in_progress"));
+    agent.update(started("t2", "completed"));
+    agent.update(started("t3", "completed"));
+    end_turn(&mut agent, turn);
+    assert_refused(&mut agent, "t1 before", summary("t1"), NOT_KEPT);
+    // Not `t2`: a request held here starts a new, running call under its ID.
+    held_and_refused_by_the_user(&mut agent, "t3 before", summary("t3"));
+
+    let saved = agent.driver.save();
+    agent.driver =
+        AcpDriver::restore(&ADAPTER, saved, QueuedPromptIds::starting_at_one()).expect("restores");
+    assert_refused(&mut agent, "t1 after", summary("t1"), NOT_KEPT);
+    assert_refused(&mut agent, "t2 after", summary("t2"), NOT_KEPT);
+
+    for id in ["t2", "t4"] {
+        agent.update(started(id, "in_progress"));
+        let request = held_and_refused_by_the_user(&mut agent, id, summary(id));
+        assert_eq!(
+            request.body.first(),
+            Some(&ToolBody::Text {
+                text: format!("run {id}")
+            })
+        );
+    }
 }
 
 /// Why: an adopted run mints under tag 0, so a call an older checkpoint
@@ -11781,11 +11965,12 @@ fn after_a_gap_only_a_call_started_since_can_be_asked_about() {
     );
 }
 
-/// Why: the agent answers a turn only once it is done with the calls it
-/// ran there, so that answer is what makes a request naming an unseen call
-/// one about a new call again (R-2G0T3). An error ends the turn at the agent
-/// just as much. Keeping the guard past it would refuse harmless requests
-/// for the rest of the run.
+/// Why: the agent's answer to the turn is what makes a request naming an
+/// unseen call one about a new call again (R-2G0T3). An error ends the turn
+/// at the agent just as much. Keeping the guard past it would refuse
+/// harmless requests for the rest of the run. The calls that Farhelm saw and
+/// the loss ended stay refused
+/// ([`a_call_that_lost_output_ended_stays_refused_after_the_guard`]).
 ///
 /// Specified: after output lost during a turn, a request about an unseen
 /// call is cancelled until the agent answers that turn's prompt, with a
@@ -11863,8 +12048,8 @@ fn the_lost_output_guard_outlives_a_turn_ended_here() {
 }
 
 /// Why: an agent can start calls between turns, so output lost while the
-/// session is idle hides them as well, and no answer is due that would say
-/// it is done with them (R-2G0T3).
+/// session is idle hides them as well, and no answer is due that would end
+/// the guard (R-2G0T3).
 ///
 /// Specified: after a gap in an idle session a request about an unseen call
 /// is cancelled, before the next prompt and during its turn, and held once
@@ -12081,7 +12266,7 @@ const IGNORED_MESSAGE: &str = "about a tool call whose details may have been in 
                                Farhelm had to ignore";
 
 /// What the warning says of a request about a running call whose action the
-/// driver did not keep.
+/// driver did not keep, or about a call that Farhelm ended.
 const NOT_KEPT: &str = "about a tool call whose earlier details Farhelm did not keep";
 
 /// Ask, as request `id`, about `call`, which must be answered cancelled, never
@@ -13138,10 +13323,12 @@ fn a_request_about_a_running_call_the_driver_forgot_is_cancelled() {
 }
 
 /// Why: the driver also remembers calls that ended, for their late updates,
-/// and forgets those first. A request under an ended call's agent ID is about
-/// a new call anyway, so forgetting one loses nothing. Were it to count, any
-/// turn with a few hundred tool calls would end up refusing its requests
-/// (R-2G0T3).
+/// and forgets those first. A request under the ID of a call the agent ended
+/// is about a new call anyway. One that Farhelm ended would be refused while
+/// remembered, and once forgotten a request about it shows only its own
+/// wording, a gap the maintainer accepted. Were forgetting an ended call to
+/// count as a loss, any turn with a few hundred tool calls would end up
+/// refusing its requests (R-2G0T3).
 ///
 /// Specified: with one running call and the rest of the list ended, more
 /// calls start than the list holds, each ending before the next. No loss is
@@ -13175,8 +13362,8 @@ fn forgetting_an_ended_call_guards_nothing() {
 /// Why: a prompt sent mid-turn supersedes the turn while the agent's calls go
 /// on (R-S4ME6), and a supervisor can restart while they do (R-AE47K). The
 /// agent may ask about the forgotten call after either, so neither may end
-/// the guard. The agent's answer does, since it is then done with what it
-/// asked about (R-2G0T3).
+/// the guard. The agent's answer does: a request about a call the driver
+/// doesn't remember then counts as one about a new call again (R-2G0T3).
 ///
 /// Specified: with `t0` forgotten in turn 1, a request about an unseen call is
 /// cancelled once turn 2 supersedes it, after a save and restore, and after

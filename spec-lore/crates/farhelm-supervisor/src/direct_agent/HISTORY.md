@@ -411,6 +411,16 @@ cited rule; nothing here is a current rule.
   that Farhelm had to ignore, which is true of every message this cause covers. The maintainer confirmed those words at
   planning. Source: `product-council/decisions/2026-12-23-damaged-message-approval-leftovers.md`, plan
   clear-start-lost-details.
+- 2026-12-25 (R-2G0T3, R-AE47K): a permission request about a call that Farhelm ended, with its turn or because output
+  was lost, is now cancelled with a warning. Until then it passed for one about a new call and showed only its own
+  wording, with Allow, though the agent had described the command before. On 2026-12-24 the maintainer chose "Refuse it,
+  with a warning" over showing it with the earlier command, answered "Refuse them, with a warning" for every step that
+  had already ended when Farhelm restarts or loses its connection to the agent, and "Yes, as today" to whether a request
+  about a step pushed out by 256 newer ones may still show only the agent's wording; the maintainer approved the wording
+  too. The sentence on evicting an ended call replaces the one confirmed on 2026-12-22, which said that a request under
+  such a call's ID is about a new call. Who ended a call is kept in memory only, so no saved format changed. No recorded
+  session shows an agent asking this way. Source: triage outcome `permission-after-turn-hides-reported-action.md`, plan
+  `tests-direct-agent`.
 
 ## Direct-agent timing
 
