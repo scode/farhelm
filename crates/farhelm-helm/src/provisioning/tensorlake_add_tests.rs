@@ -3641,6 +3641,69 @@ async fn rerun_of_an_existing_sandbox_skips_building_even_without_a_recipe_snaps
     }
 }
 
+/// Spec: setup run again on a host whose 20 GB disk is too small for the
+/// recipe's 30 GB snapshot, built or prepared, fails with the disk's size, the
+/// snapshot's size and both ways out. Nothing is created.
+///
+/// Why: the old advice, to give the recipe a larger disk or choose a larger
+/// host, does nothing for a host that keeps the disk it was made with, so the
+/// same error came back after every try.
+#[farhelm_testtrace::test]
+async fn a_rerun_on_a_disk_too_small_for_the_snapshot_says_what_works() {
+    for prepared in [false, true] {
+        let f = fixture(false).await;
+        if prepared {
+            f.seed_prepared().await;
+        }
+        let host = f.legacy_host().await;
+        // As left by a setup that failed before it asked for a sandbox.
+        f.harness
+            .store
+            .conn()
+            .call("forget the fixture's sandbox", move |conn| {
+                conn.execute(
+                    "UPDATE hosts SET tensorlake_sandbox_id = NULL WHERE id = ?1",
+                    [host],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let mut model = f.model();
+        model.sandboxes.clear();
+        std::fs::write(
+            f.root.path().join("api/state.json"),
+            serde_json::to_vec(&model).unwrap(),
+        )
+        .unwrap();
+        f.harness
+            .store
+            .update_tensorlake_recipe_state("test-recipe", move |_, state| {
+                if prepared {
+                    state.prepared.as_mut().unwrap().disk_gb = 30;
+                } else {
+                    state.snapshot.as_mut().unwrap().disk_gb = 30;
+                }
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        f.rerun(host).await;
+        let view = f.finish(host).await;
+        assert_eq!(view.status, RunStatus::Failed);
+        let message = view.message.unwrap();
+        assert!(
+            message.starts_with(
+                "This host's disk is 20 GB and can't change, but the recipe's snapshot needs 30 GB. \
+                 Rebuild the recipe's snapshot with a disk of at most 20 GB and run setup again, or \
+                 delete this host and add it again with a recipe disk of at least 30 GB"
+            ),
+            "{message}"
+        );
+        assert!(f.model().sandboxes.is_empty(), "nothing was created");
+    }
+}
+
 /// A 404 is not permission to build while a host create may still settle, and
 /// a recorded sandbox is never replaced even when it is gone. Empty migrated
 /// recipe state must not turn either rerun into a billed builder request.

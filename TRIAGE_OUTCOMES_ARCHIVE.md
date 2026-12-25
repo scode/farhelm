@@ -74140,3 +74140,44 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `onyylszpzmqp`, bookmark
   `plan/replaced-key-keeps-sandboxes/04-log-storage-failures`,
   [#6354](https://github.com/scode/farhelm/pull/6354/changes).
+
+## trailing-ensure-snapshot-passes-build-intent-always.md
+
+- Outcome: `fix code`
+- Assessment: You set up a Tensorlake host just as another build of the same recipe finishes. Setup can start a second,
+  billed build instead of using the snapshot that is now ready. Confirmed. Checked on main (`230cbcdb1`) by reading the
+  code, not reproduced. crates/farhelm-helm/src/tensorlake/build.rs:566-582 reads the recipe row, then calls
+  start_definition with BuildIntent::Always (from d2cbcf281). The OnlyMissing exits that would reuse a ready snapshot
+  already exist at about 474 and 661. R-AM4NQ says "A ready snapshot is reused". Bucket: `other`. Other fits.
+- Decision: One question settled 26 findings: "Should adding, updating, removing and resuming a host work from the
+  host's real state, and never leave you stuck?" The maintainer chose "Fix all, and let a container host's address
+  change" on 2026-12-24: Includes a clearly worded “Forget this host” for a machine that is gone, which also drops
+  Farhelm's record of the containers and images there. If the machine only got a new address, you can enter it, and
+  Farhelm accepts it once it has confirmed the same machine and account. Nobody has worked out the size of that last
+  part. For this finding that means `fix code`.
+- Completion criteria: Pass OnlyMissing instead of Always, with a test for a build finishing in between. About 40 lines,
+  tests included.
+- Execution: Fixed as decided. Change `lxxuzmwkmlzp`, bookmark
+  `plan/replaced-key-keeps-sandboxes/05-setup-uses-the-snapshot`,
+  [#6355](https://github.com/scode/farhelm/pull/6355/changes).
+
+## trailing-registered-sandbox-disk-advice-cannot-work.md
+
+- Outcome: `fix code`
+- Assessment: A Tensorlake host's snapshot has outgrown its disk. Setup tells you to increase the recipe's disk size and
+  run setup again, but an existing host keeps its original disk, so the same error returns. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-helm/src/tensorlake/build.rs:576-579 and 622-625
+  give the advice, and provisioning/tensorlake_add.rs:1238 appends "; run setup again to continue". An existing host
+  keeps its recorded size (tensorlake_add.rs, about 912-920). The probe skips its disk check on reruns and says
+  enlarging would not help (about 940-946). "choose a larger host" at 1660-1665 is also impossible here. R-1Q83D:
+  "Existing hosts keep the disk they were made with." Corrected: the other half of the advice, rebuilding the snapshot,
+  can work. Bucket: `other`. Other fits.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: For an existing host, state its fixed disk size and name what works: rebuild a smaller snapshot,
+  or remove the host and add it again. Optionally refuse earlier, at the probe. About 50 lines, tests included.
+- Execution: Fixed as decided. Change `lxxuzmwkmlzp`, bookmark
+  `plan/replaced-key-keeps-sandboxes/05-setup-uses-the-snapshot`,
+  [#6355](https://github.com/scode/farhelm/pull/6355/changes).

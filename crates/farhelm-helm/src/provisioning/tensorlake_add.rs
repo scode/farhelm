@@ -20,6 +20,7 @@ use crate::tensorlake::api::{CreateSandbox, Resources};
 use crate::tensorlake::{
     Tensorlake,
     api::{SandboxSource, TensorlakeError},
+    build::SnapshotTooLarge,
     config::helm_tag,
     prepared::PreparedInstallFacts,
 };
@@ -1280,7 +1281,7 @@ impl ProvisioningService {
                     }
                 }
             }
-            let message = format!("{}; run setup again to continue", error);
+            let message = format!("{error}; run setup again to continue");
             self.set_step(host, index, StepStatus::Failed, Some(message.clone()))
                 .await;
             let mut memory = self.memory.lock().await;
@@ -1708,11 +1709,14 @@ impl ProvisioningService {
                 }
                 let guard = builds.lock_snapshot_use(&plan.recipe_name).await?;
                 if let Some(prepared) = builds.fresh_prepared_snapshot(&plan.recipe_name).await? {
-                    anyhow::ensure!(
-                        plan.recipe.sandbox_size()?.disk_gb >= prepared.disk_gb,
-                        "the prepared snapshot needs at least {} GB disk; choose a larger host",
-                        prepared.disk_gb
-                    );
+                    let host_gb = plan.recipe.sandbox_size()?.disk_gb;
+                    if prepared.disk_gb > host_gb {
+                        return Err(SnapshotTooLarge {
+                            snapshot_gb: prepared.disk_gb,
+                            host_gb,
+                        }
+                        .into());
+                    }
                     selected_facts = Some(prepared.facts);
                     source_guard = Some(guard);
                     break Some(SandboxSource::Snapshot(prepared.id));
