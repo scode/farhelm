@@ -520,44 +520,115 @@ becomes:
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-25 (claim 152888).
+### 2026-12-25: answer to a blocked question
 
-### What is done
+The question, as the executor put it:
 
-This plan makes Farhelm check a Linux host again when you confirm a setup or an Update and no Farhelm answers there, and
-repairs fourteen gaps in the tests of host setup, Update and Uninstall. It settles fifteen review findings. Everything
-is built and reviewed, and tested except for one measurement that needs a real Mac, in seven draft pull requests,
-[#6522](https://github.com/scode/farhelm/pull/6522/changes) to
-[#6528](https://github.com/scode/farhelm/pull/6528/changes). A finished draft of the delivery report is in the notes of
-the plan's record (`plan/tests-host-setup`).
+> Blocked on 2026-12-25 (claim 152888).
+>
+> ### What is done
+>
+> This plan makes Farhelm check a Linux host again when you confirm a setup or an Update and no Farhelm answers there,
+> and repairs fourteen gaps in the tests of host setup, Update and Uninstall. It settles fifteen review findings.
+> Everything is built and reviewed, and tested except for one measurement that needs a real Mac, in seven draft pull
+> requests, [#6522](https://github.com/scode/farhelm/pull/6522/changes) to
+> [#6528](https://github.com/scode/farhelm/pull/6528/changes). A finished draft of the delivery report is in the notes
+> of the plan's record (`plan/tests-host-setup`).
+>
+> One step is left that this run can't do itself: the review of the wording.
+>
+> ### Question: how should the wording review be settled?
+>
+> Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
+> reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed
+> out on the machine this plan ran on, and signing in needs your account.
+>
+> The plan changes two messages. A setup or an Update shows one of them as the reason it failed, when the host turns out
+> to be different at the moment you confirm. Until now only Macs were checked, so the messages spoke of a Mac. They now
+> cover Linux hosts too. On 2026-12-24 you decided to fix all findings about adding, updating, removing and resuming
+> hosts, and this check is one of them.
+>
+> - Setup, before: "the Mac setup target changed while awaiting confirmation. Start setup again." Now: "the host changed
+>   while setup was waiting for confirmation. Start setup again."
+> - Update, before: "the Mac Update target changed after planning. Start Update again." Now: "the host changed after
+>   Update was planned. Start Update again."
+>
+> No other text in the app changes.
+>
+> 1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer** (recommended).
+>    The range is `3462c90d40f44bda418259d6b432da2c841a388f..1dd7a396aa5da79a64f4b993718039991b5ef920`. Earlier plans
+>    that stopped for this reason were settled this way, on the machine of the agent that lands the plans. It needs
+>    nothing from you while that machine is signed in, and one sign-in to Antigravity otherwise.
+> 2. **Accept the two messages as they are, for this plan only.** The next agent delivers without the review, and the
+>    report says so. The risk is small: each message keeps its shape and its advice, and names the host instead of a
+>    Mac.
+>
+> If no machine is signed in and that can't change soon, take the second.
 
-One step is left that this run can't do itself: the review of the wording.
+The maintainer's answer:
 
-### Question: how should the wording review be settled?
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". If the maintainer later decides differently, that is a follow-up, not a reason to stop this plan.
 
-Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
-reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed out
-on the machine this plan ran on, and signing in needs your account.
+**The answer is the first option. The wording review is done, so nobody has to sign in for this plan, and nothing is
+waived.** The landing monitor's machine is signed in to Antigravity. The monitor ran the review there as
+`.agents/user-facing-text-review.md` requires: on `gemini-4-neon` at `high` effort, over the whole stack as pushed
+(`3462c90d40..1dd7a396aa`, #6522 to #6528). Its findings follow in full. The list below says which to take. Keep the
+meaning, and say in the report which ones you took and who ran the review.
 
-The plan changes two messages. A setup or an Update shows one of them as the reason it failed, when the host turns out
-to be different at the moment you confirm. Until now only Macs were checked, so the messages spoke of a Mac. They now
-cover Linux hosts too. On 2026-12-24 you decided to fix all findings about adding, updating, removing and resuming
-hosts, and this check is one of them.
+- Don't run the review again, unless you change user-visible wording beyond these findings. If you have to and
+  Antigravity is signed out where you are, block again and name the changed sentences.
+- Applying these findings needs no second wording review, also if you shorten the sentences as described below.
+- Take both. The plan rewrites the two messages anyway, and today's words send the user to a control that the app
+  doesn't have under that name.
+- The suggested sentences are long. A shorter pair that says the same is fine, for example "This host is not the one
+  that setup checked, or its user, folders, system or processor changed. Choose Re-run from the host's menu."
+- First check in the app's code that the control is there, with that name, wherever each message can appear: in the
+  host's menu, and in the Add host dialog when it is still open. If a place offers something else, word the advice so
+  that it is true in all of them.
+- Bring the changelog draft in line, as the notes after the findings say.
+- Where a rule, a test, a changelog draft or a reference picture quotes a sentence you change, change it too. The rules'
+  meaning stays as it is.
+- Then rerun the tests that quote the messages and deliver.
 
-- Setup, before: "the Mac setup target changed while awaiting confirmation. Start setup again." Now: "the host changed
-  while setup was waiting for confirmation. Start setup again."
-- Update, before: "the Mac Update target changed after planning. Start Update again." Now: "the host changed after
-  Update was planned. Start Update again."
+### Findings
 
-No other text in the app changes.
+1. **Location**: `crates/farhelm-helm/src/provisioning/service.rs:3512` — Hosts panel -> open host row ->
+   `Host setup Failed` (rendered standalone as both step 1's red failure message under `Create directories` and the
+   muted run summary below the step list)
+   - **Before**: `"the host changed while setup was waiting for confirmation. Start setup again."`
+   - **After**:
+     `"This host no longer matches what setup checked — another machine answered, or its user, folders, OS, or processor changed. Choose Re-run from this host's menu to try again."`
+   - **Why**: Lowercase standalone error (nothing precedes it in either the failed step row or the run summary,
+     violating composed-string hygiene); `"while setup was waiting for confirmation"` is inaccurate when the host
+     changes during the post-confirmation download or when "Set up new hosts without asking" skips confirmation;
+     `"the host changed"` leaves unclear what changed for either a different machine or a changed
+     login/folders/OS/processor; and `"Start setup again."` does not match the control available once the host row is
+     registered and the Add host dialog is closed — the host's actions menu offers `Re-run` ("Run this host's setup
+     again"), whereas re-adding the same destination in Add host is refused as a duplicate. (No spec rule quotes this
+     text verbatim; governed by `R-4G4QQ` and `R-1NQV8`.)
 
-1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer** (recommended).
-   The range is `3462c90d40f44bda418259d6b432da2c841a388f..1dd7a396aa5da79a64f4b993718039991b5ef920`. Earlier plans that
-   stopped for this reason were settled this way, on the machine of the agent that lands the plans. It needs nothing
-   from you while that machine is signed in, and one sign-in to Antigravity otherwise.
-2. **Accept the two messages as they are, for this plan only.** The next agent delivers without the review, and the
-   report says so. The risk is small: each message keeps its shape and its advice, and names the host instead of a Mac.
+2. **Location**: `crates/farhelm-helm/src/provisioning/service.rs:3649` — Hosts panel -> open host row ->
+   `Host update Failed` (rendered standalone as both step 1's red failure message under `Create directories` and the
+   muted run summary below the step list)
+   - **Before**: `"the host changed after Update was planned. Start Update again."`
+   - **After**:
+     `"This host no longer matches what Update checked — another machine answered, or its user, folders, OS, or processor changed. Choose Update from this host's menu to try again."`
+   - **Why**: Lowercase standalone error (nothing precedes it in either the failed step row or the run summary,
+     violating composed-string hygiene); `"after Update was planned"` refers to an internal planning step the user never
+     sees because Update runs without a confirmation dialog; `"the host changed"` leaves unclear what changed across a
+     different machine or changed user/folders/OS/processor; and `"Start Update again."` does not match the control
+     label in the UI — the host's actions menu offers `Update` (and `Re-run`, which runs the same fresh Update). (No
+     spec rule quotes this text verbatim; governed by `R-4G4QQ` and `R-1NQV8`.)
 
-If no machine is signed in and that can't change soon, take the second.
+### Non-in-app notes (point 4)
+
+- **Spec rules**: Neither `R-4G4QQ` nor `R-1NQV8` in `crates/farhelm-helm/src/provisioning/CONTRACT.md` (nor any other
+  rule in `CONTRACT/` or the diff range) quotes either message verbatim, so no spec wording update is required.
+- **Changelog draft** (`releasing/changelog.d/linux-setup-rechecks-host.md:5-7`): Not in-app text, but worth aligning if
+  the findings above are folded in: `"by the time you confirm"` does not fit Update (which has no confirmation prompt)
+  or skipped setup confirmation — `"before Farhelm makes any changes"` is true for both; and
+  `"Farhelm says that the host changed and asks you to start again"` should match the updated in-app remedy (for
+  example, `"Farhelm says the host no longer matches what was checked and asks you to try again from the host's menu"`).
