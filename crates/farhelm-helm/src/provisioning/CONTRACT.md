@@ -299,8 +299,8 @@ rule here that starts "Beyond R-..." adds to that product rule.
   onto the existing row for its destination.
 - R-945YG: Set up again names the row and the destination shown at the click; a setup replayed after sign-in is refused
   as stale if the row changed.
-- R-NDRWS: With the Add marker, the helm refuses an existing destination or an alias equal to any display name, at three
-  points (list in detail).
+- R-NDRWS: With the Add marker, the helm refuses an existing destination, an alias equal to any display name, or, for a
+  new host without an alias, a destination equal to another host's alias, at three points (list in detail).
 - R-KT1WH: Destination and alias spellings are compared as given, without normalization.
 - R-PHV9M: Discovery records the resolved supervisor binary, state directory and identity together; Update starts from
   those recorded coordinates, not from the standard layout.
@@ -680,7 +680,8 @@ test:/crates/farhelm-helm/src/provisioning.rs::stale_setup_confirmation_preserve
 
 Beyond R-0JSSM (adding an existing destination is refused, naming that entry, before anything contacts the destination):
 with the Add dialog marker, the alias must pass the alias syntax rules, and the helm refuses a destination that already
-has a row (naming that row's display name) or an alias equal to any host's current display name. It checks at three
+has a row (naming that row's display name), an alias equal to any host's current display name, or, for a new host
+without an alias, a destination equal to another host's alias or to the unaliased local host's name. It checks at three
 points: a read before the probe contacts ssh; again when a pending setup confirmation is confirmed, before the run
 claims the host; and inside the registration transaction, which is the only race-free check and writes the alias
 together with the new row.
@@ -688,7 +689,10 @@ together with the new row.
 enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::an_add_of_an_existing_destination_is_refused_before_ssh,
 test:/crates/farhelm-helm/src/provisioning.rs::an_add_with_a_taken_or_malformed_alias_is_refused_before_ssh,
 test:/crates/farhelm-helm/src/provisioning.rs::a_duplicate_added_before_confirmation_is_refused_at_confirmation,
-test:/crates/farhelm-helm/src/provisioning.rs::a_setup_confirmation_registers_the_dialogs_alias
+test:/crates/farhelm-helm/src/provisioning.rs::a_setup_confirmation_registers_the_dialogs_alias,
+test:/crates/farhelm-helm/src/provisioning.rs::an_unnamed_add_of_another_hosts_alias_is_refused_before_ssh,
+test:/crates/farhelm-helm/src/store.rs::a_new_entry_with_its_own_alias_may_share_a_destination_with_another_alias,
+test:/crates/farhelm-helm/src/store.rs::a_new_entry_without_an_alias_may_be_spelled_like_a_container
 
 ### R-KT1WH: No normalization in duplicate checks
 

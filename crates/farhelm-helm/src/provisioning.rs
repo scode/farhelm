@@ -3098,6 +3098,39 @@ mod tests {
         );
     }
 
+    /// A new host without a name is shown by its destination, so a destination that is another host's alias is refused,
+    /// and before ssh.
+    ///
+    /// Why it matters: the refusal used to come only from the registration, after the machine had been contacted and
+    /// possibly after the user had confirmed a setup plan. Specified (R-NDRWS): `AliasTaken` names the other host, the
+    /// probe is unspent and the list has no new row.
+    #[farhelm_testtrace::test]
+    async fn an_unnamed_add_of_another_hosts_alias_is_refused_before_ssh() {
+        let harness = harness().await;
+        let store = &harness.store;
+        let other = store.add_ssh_host("other@host", None, None).await.unwrap();
+        store.update_alias(other, Some("devbox")).await.unwrap();
+        let hosts = store.list_hosts().await.unwrap().len();
+        let root = tempfile::tempdir().unwrap();
+        let backend = FakeBackend::supervisor(root.path().to_path_buf());
+        let refused = service(&harness, backend.clone(), root.path())
+            .probe(new_entry_probe("devbox", None))
+            .await
+            .expect_err("the destination would be a second host shown as devbox");
+        assert!(
+            matches!(
+                refused.downcast_ref::<crate::store::HostStoreError>(),
+                Some(crate::store::HostStoreError::AliasTaken(name)) if name == "devbox"
+            ),
+            "{refused:#}"
+        );
+        assert!(
+            probe_unused(&backend),
+            "nothing may contact the destination"
+        );
+        assert_eq!(store.list_hosts().await.unwrap().len(), hosts);
+    }
+
     /// The alias typed in the add host dialog survives a setup confirmation
     /// and is on the host the confirmed add registers.
     ///

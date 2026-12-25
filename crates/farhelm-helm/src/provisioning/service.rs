@@ -1308,8 +1308,9 @@ impl ProvisioningService {
         let (mut target, registration) = self.target(&request, access, stored.as_ref())?;
         // An add from the add host dialog is refused before anything
         // contacts the destination when the destination is already a host
-        // entry or the alias is already a host's name. Registration checks
-        // both again in its own transaction.
+        // entry, the alias is already a host's name or, without an alias, the
+        // destination is another host's alias (R-NDRWS). Registration checks
+        // all of it again in its own transaction.
         if let ProbeRegistration::Ssh {
             destination,
             new_entry: Some(entry),

@@ -71718,3 +71718,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   About 130 lines, tests included.
 - Execution: Fixed as decided. Change `tuuputqx`, bookmark `plan/ssh-sign-in-completes/05-tailscale-setup-one-machine`,
   [#6347](https://github.com/scode/farhelm/pull/6347/changes).
+
+## aliased-host-add-refused-for-destination.md
+
+- Outcome: `fix code`
+- Assessment: You add an SSH host and give it its own name. If another host's name happens to equal the new host's
+  address, the add runs its checks and then fails at the end, although the two would never look alike in the list. You
+  must rename the other host first. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/farhelm-helm/src/store.rs:8826 (the finding said 8831) calls alias_collision for the destination
+  unconditionally. Retargeting does so only when the host has no alias (store.rs:9178-9182, test at 24404).
+  new_entry_conflict (store.rs:2828-2872) does not compare the destination with aliases, so the refusal comes only at
+  registration in provisioning/service.rs (about 1593), after the earlier checks at 1237 and 1781. Tests at 24534, 24596
+  and 24835 do not cover a new row with an alias. Bucket: `other`. Other fits.
+- Decision: One question settled 26 findings: "Should adding, updating, removing and resuming a host work from the
+  host's real state, and never leave you stuck?" The maintainer chose "Fix all, and let a container host's address
+  change" on 2026-12-24: Includes a clearly worded “Forget this host” for a machine that is gone, which also drops
+  Farhelm's record of the containers and images there. If the machine only got a new address, you can enter it, and
+  Farhelm accepts it once it has confirmed the same machine and account. Nobody has worked out the size of that last
+  part. For this finding that means `fix code`.
+- Completion criteria: Run the check only when the new host has no name of its own, and run it up front for unnamed
+  ones. The smaller shape changes only the condition at registration. About 50 lines, tests included.
+- Execution: Fixed as decided. Change `vklkwpyy`, bookmark `plan/ssh-sign-in-completes/06-named-host-add`,
+  [#6348](https://github.com/scode/farhelm/pull/6348/changes).

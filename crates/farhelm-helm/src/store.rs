@@ -1604,7 +1604,7 @@ pub struct HostRow {
     /// Explicit host-key and routing policy for an ordinary SSH host. The mode travels with every dial.
     pub tailscale: bool,
     /// An optional user-facing label. When present it replaces the derived
-    /// destination or local label everywhere except the details view.
+    /// destination or local label, except where R-SD8RV lists.
     pub alias: Option<String>,
     pub remote_farhelm: Option<String>,
     pub remote_state_dir: Option<String>,
@@ -2651,8 +2651,9 @@ pub enum HostStoreError {
     InvalidAlias(String),
     /// A write would make two rows share one display name: a proposed alias
     /// or restored derived name matches another row's current effective
-    /// display name, or a proposed destination matches another row's
-    /// explicit alias or unaliased local display name. Returned by
+    /// display name, or the proposed destination of a host without an alias
+    /// matches another row's explicit alias or unaliased local display name.
+    /// Returned by
     /// [`HelmStore::add_ssh_host`],
     /// [`HelmStore::register_probed_ssh_host`], [`HelmStore::ensure_ssh_hosts`],
     /// [`HelmStore::update_ssh_destination`], and [`HelmStore::update_alias`]
@@ -2905,7 +2906,9 @@ fn new_entry_conflict(
 /// DESTINATION rather than an alias: registering
 /// ([`HelmStore::add_ssh_host`], [`HelmStore::register_probed_ssh_host`],
 /// [`HelmStore::ensure_ssh_hosts`]), and retargeting
-/// ([`HelmStore::update_ssh_destination`]). Destination-versus-destination
+/// ([`HelmStore::update_ssh_destination`]). A row with an alias of its own is
+/// not shown by its destination, so callers that may be writing one skip this
+/// check for it (R-4V6T5). Destination-versus-destination
 /// collisions are the `hosts_ssh_destination` partial unique
 /// index's job. The local row has no destination for that index to protect,
 /// so its unaliased derived name is checked too. Other unaliased SSH
@@ -2916,9 +2919,10 @@ fn new_entry_conflict(
 ///
 /// `exclude` is the row being written, when there is one to re-affirm its
 /// own value against (registration has none: the row does not exist yet).
-/// Every caller runs this inside the SAME transaction as the write it
-/// gates, which is what makes the check and the write atomic against a
-/// concurrent writer.
+/// Every caller that writes runs this inside the SAME transaction as the
+/// write it gates, which is what makes the check and the write atomic against
+/// a concurrent writer. [`HelmStore::check_new_entry`] only reads ahead;
+/// registration repeats the check.
 fn alias_collision(
     tx: &rusqlite::Transaction<'_>,
     exclude: Option<HostId>,
@@ -8520,12 +8524,18 @@ impl HelmStore {
 
     /// Refuse a [`NewHostEntry`] for `destination` now, before the add
     /// contacts the destination over ssh: a destination that is already a
-    /// host entry, or an alias another host already displays as.
+    /// host entry, an alias another host already displays as, or, for an entry
+    /// without an alias, a destination that is another host's alias
+    /// (R-NDRWS).
+    ///
+    /// The last one is not part of [`new_entry_conflict`], which also serves
+    /// sandboxes and containers and compares with every display name. There it
+    /// would newly refuse a host whose address equals a container's name.
     ///
     /// A cheap read so the person is told at once rather than after a
     /// probe. It is not the guarantee: a conflicting write can land between
     /// this read and registration, which is why
-    /// [`Self::register_probed_ssh_host`] repeats the same check inside its
+    /// [`Self::register_probed_ssh_host`] repeats the same checks inside its
     /// own transaction.
     pub async fn check_new_entry(
         &self,
@@ -8541,7 +8551,13 @@ impl HelmStore {
                     let tx = conn
                         .transaction()
                         .context("beginning the new-entry check")?;
-                    new_entry_conflict(&tx, &destination, &entry)
+                    new_entry_conflict(&tx, &destination, &entry)?;
+                    if entry.alias().is_none()
+                        && let Some(name) = alias_collision(&tx, None, &destination)?
+                    {
+                        return Err(anyhow::Error::new(HostStoreError::AliasTaken(name)));
+                    }
+                    Ok(())
                 },
             )
             .await
@@ -8806,10 +8822,12 @@ impl HelmStore {
     /// still pass its own copied-state check before coordinates or identity
     /// can be written. Only [`Self::admit_tensorlake_install`] opens that gate.
     ///
-    /// A genuinely NEW destination matching another host's explicit alias
-    /// or unaliased local display name is refused as
-    /// [`HostStoreError::AliasTaken`] before the insert — see
-    /// [`HelmStore::add_ssh_host`]'s doc for why this check exists at all.
+    /// A genuinely NEW destination whose row gets no alias is refused as
+    /// [`HostStoreError::AliasTaken`] before the insert when it matches
+    /// another host's explicit alias or the unaliased local display name — see
+    /// [`HelmStore::add_ssh_host`]'s doc for why this check exists at all. A
+    /// row with its own alias is not shown by its destination, so it skips the
+    /// check (R-4V6T5).
     /// The CONVERGE branch (an already-registered destination) never runs
     /// it: that branch never writes `destination`, so it cannot introduce a
     /// new collision.
@@ -8989,7 +9007,11 @@ impl HelmStore {
                                 ));
                             }
                         }
-                        if let Some(name) = alias_collision(&tx, None, &destination)? {
+                        // Only a host without an alias is shown by its destination, so only then can the
+                        // destination clash with another host's name.
+                        if alias.is_none()
+                            && let Some(name) = alias_collision(&tx, None, &destination)?
+                        {
                             return Err(anyhow::Error::new(HostStoreError::AliasTaken(name)));
                         }
                         tx.execute(
@@ -25245,6 +25267,70 @@ mod tests {
             2,
             "a refused discovery-registration must not have created a row"
         );
+    }
+
+    /// A new host with a name of its own may have a destination that is another host's alias.
+    ///
+    /// Why it matters: such a host is never shown by its destination, so nothing clashes. Refusing it blamed a name the
+    /// user had not chosen, and choosing another alias did not help. Specified (R-NDRWS, R-4V6T5): both the check
+    /// before contact and the registration accept it, and the row keeps the destination and the alias as given.
+    #[farhelm_testtrace::test]
+    async fn a_new_entry_with_its_own_alias_may_share_a_destination_with_another_alias() {
+        let (_dir, store) = fresh_store().await;
+        let other = store.add_ssh_host("other@host", None, None).await.unwrap();
+        assert!(
+            store.update_alias(other, Some("devbox")).await.unwrap(),
+            "premise: the destination is another host's alias"
+        );
+        let entry = NewHostEntry::new(Some("Second box")).unwrap();
+        store.check_new_entry("devbox", &entry).await.unwrap();
+        let (host, inserted) = store
+            .register_probed_ssh_host("devbox", None, None, None, Some(&entry))
+            .await
+            .unwrap();
+        assert!(inserted);
+        let row = store
+            .list_hosts()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|row| row.id == host)
+            .unwrap();
+        assert_eq!(row.destination.as_deref(), Some("devbox"));
+        assert_eq!(row.alias.as_deref(), Some("Second box"));
+    }
+
+    /// An unnamed host whose address is spelled like a container's name can still be added.
+    ///
+    /// Why it matters: the check for an unnamed new host runs before contact now. The wider comparison beside it, with
+    /// every display name, would refuse this host, which was always accepted. Specified: neither the check nor the
+    /// registration refuses it.
+    #[farhelm_testtrace::test]
+    async fn a_new_entry_without_an_alias_may_be_spelled_like_a_container() {
+        const NAME: &str = "farhelm-sess-test-devbox";
+        let (_dir, store) = fresh_store().await;
+        let place = store.add_ssh_host("place@host", None, None).await.unwrap();
+        let container = store
+            .register_session_container(NewPodmanHost {
+                name: NAME.into(),
+                recipe: "dev".into(),
+                place_host: place,
+                user: "developer".into(),
+                home: "/home/developer".into(),
+                uid: 1000,
+            })
+            .await
+            .unwrap();
+        let shown = store.list_hosts().await.unwrap();
+        let shown = shown.iter().find(|row| row.id == container).unwrap();
+        assert_eq!(shown.display_name(), NAME, "premise");
+        let entry = NewHostEntry::new(None).unwrap();
+        store.check_new_entry(NAME, &entry).await.unwrap();
+        let (_, inserted) = store
+            .register_probed_ssh_host(NAME, None, None, None, Some(&entry))
+            .await
+            .unwrap();
+        assert!(inserted);
     }
 
     /// A successful probe still cannot register a destination that would

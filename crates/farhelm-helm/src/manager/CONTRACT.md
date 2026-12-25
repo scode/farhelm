@@ -202,7 +202,8 @@ test:crates/farhelm-helm/src/store.rs::update_ssh_destination_rejects_the_local_
 test:crates/farhelm-helm/src/store.rs::update_alias_clearing_the_local_row_compares_other_effective_names,
 test:crates/farhelm-helm/src/store.rs::update_ssh_destination_rejects_a_collision_with_another_hosts_alias,
 test:crates/farhelm-helm/src/store.rs::update_alias_clearing_rejects_a_collision_with_another_hosts_alias,
-test:crates/farhelm-helm/src/store.rs::update_ssh_destination_allows_aliased_host_to_match_another_alias
+test:crates/farhelm-helm/src/store.rs::update_ssh_destination_allows_aliased_host_to_match_another_alias,
+test:crates/farhelm-helm/src/store.rs::a_new_entry_with_its_own_alias_may_share_a_destination_with_another_alias
 
 ### R-FP9RZ: One coherent host name
 
