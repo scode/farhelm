@@ -177,3 +177,160 @@ Skipped: the tests of the helm, the supervisor and the command line, because not
   themselves, or that any launch holds back the launcher where only one that the launcher sent does. All of it is fixed.
 - User-facing text review: clean. Gemini 4 Neon had no findings. The app has no new words: a waiting form reuses the
   sentence "Wait for the pending launch to finish".
+
+### Landing
+
+#### What else landed
+
+This plan landed first in its round. After it came `trust-stays-with-its-machine` (#6147, #6156, #6157 and #6160), which
+keeps saved trust and settings with the machine they were given to, and `restored-backup-keeps-newer-work` (#6181 to
+#6183), about putting back an older database backup. They touch this plan in two small places, neither a problem. A
+"Replace with…" form that waited for you still saves its settings as your last choice when you launch it, because you
+reviewed them there; only Replace as guarded instead, which opens no form, saves nothing. And after a restored backup a
+session's status can turn to unknown, which changes its menu's choices, so an open menu closes.
+
+Main had gained more since this plan was built. One change met this plan in the text: `direct-agent-viewport-rendering`
+(#6118, #6119, #6130 and #6134), which draws only the part of a long chat that is near the view, had reworded the
+written rule about presses in a chat transcript, and this plan changes the same rule. I put the two versions together by
+hand, and a reviewer checked the result against the finished code. Of the rest, one group helps this plan: a held key no
+longer goes on in whatever gets the keyboard next (#6126 to #6129), so a key you are holding when a menu closes by
+itself does nothing behind it. The others don't affect it: questions that a double-click no longer answers (#6120 to
+#6125), pasted text, a refused settings flag and hidden proxy passwords (#6141 to #6143), clearer warnings before a
+delete, an import or an uninstall (#6144 to #6146 and #6148), approvals that show hidden text (#6150 to #6153), the
+logout warning (#6138 and #6155), removed credentials (#6136, #6137, #6149, #6158 and #6159), chat answers and `/clear`
+(#6168 to #6173), failed restarts (#6140, #6154 and #6163), and deletes that spare what you use (#6164 to #6166). What
+remains were records of decisions, plans and review findings, and a smaller test build (#6131 to #6133, #6135, #6161,
+#6162, #6167, #6174, #6186 and #6189).
+
+#### The landing's review
+
+Two reviewers shared the written rules between them, checked this plan against them, and read its code and tests for
+bugs. They worked by reading. They found no bug in the app and nothing that needs a decision from you.
+
+One of them found that three new tests of the session menu broke a rule about tests: they depend on where text wraps,
+but ran with a simplified stand-in for the fonts. I moved them to the real fonts, and they still pass (#6175). Only
+these tests changed. A new reviewer read that change and agreed.
+
+#### What changed in the report
+
+- The report says that the PRs were not moved onto a newer main. They now are.
+- The report's test results, and its comparison of the reference pictures, are from before the rebase. The results below
+  are from after it.
+- The report's third follow-up, quick launches that do nothing after you dismissed the notice of a failed New launch, is
+  now also part of a queued plan, `launch-answers-tell-the-truth`.
+
+#### Leftovers
+
+The executor's four follow-ups still stand, with the reasons given in the report: the open session's menu that closes on
+that session's own output, the shifting list under "Move to group", the dismissed notice, and the key shown beside
+"Rename". Both reviewers also came across the first one. One of them agreed with the executor's recommendation to make
+an exception for it.
+
+From the landing's reviewers. I left all four alone:
+
+- **On a Mac, an Escape or Enter meant for a menu can reach the agent instead.** You open the menu of the session you
+  are looking at, its agent writes something, and the menu closes by itself. If you press Escape in that same instant,
+  the agent gets it, and that can interrupt its turn. An Enter goes to the agent too, and can send what you had typed
+  there. This is new with this plan: before, the menu stayed open and took the key. A reviewer found it by reading, and
+  nobody reproduced it. I left it because it needs a key press within your reaction time, the product rules accept gaps
+  this short, and the exception that the executor recommends would remove its most common cause. For Escape, another way
+  to close it would be to ignore that key for half a second after a menu closes by itself, as Farhelm already does after
+  an Escape that closed one.
+- **If you answer the question about launching without permission checks or without a sandbox while another launch is
+  still starting, you have to answer it again.** Nothing is sent, Farhelm says "Wait for the pending launch to finish",
+  and the next press asks once more. This is new, because until now no form could be open at that moment. I left it
+  because it does no harm.
+- **An unfinished form whose session you deleted, and whose notice you dismissed, stays in memory until the app next
+  loses its connection to the helm.** You can't get back to it, and it does nothing. This is new too: before, at most
+  one form was kept. I left it because each one takes a failed launch first, and forms are small.
+- **The "Start a session" page of the docs is now partly wrong.** It says that `Cmd+N` or **+** brings back a draft that
+  is waiting after a failed launch. That is now true only of a New form; the others come back through their notice or
+  the same action on the same session. I left it because code changes don't edit docs pages. The next docs refresh has
+  to correct it.
+
+#### Checks
+
+Checks run now, on the three plans of this round together. What lands is the content of commit 065a22ad. Merging gives
+the commits new ids on main, which has meanwhile gained only planning documents, review findings and triage decisions.
+
+The tests ran on several commits, because the landing kept fixing `restored-backup-keeps-newer-work` in between. Commit
+44452dde has all three plans, with only what the rebase needed. The later ones add the landing's fixes: the menu tests
+of `menus-act-on-what-you-chose`, and what Restart does with a newer chat in `restored-backup-keeps-newer-work`. The
+last tests ran on the final code; after them only a comment, a sentence of a written rule and a history entry changed.
+
+On the test worker (Linux on arm64), on the final code:
+
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings`; both passed.
+- The supervisor's unit tests, `cargo nextest run --locked -p farhelm-supervisor --lib`; all 2356 passed, and the 12
+  others are ignored by design (run ff8a0762-da32-4e35-8b41-c34b97409d95).
+- The two new Restart tests alone; both passed (run d6c9203d-4f68-47b9-9b4d-41cb4eeafc73). I then broke the fix in four
+  ways on purpose, one at a time, and each time at least one of the two tests failed, as it should (runs
+  5ce80098-f591-4982-92e6-e973fa6f6357, 5e5a7f18-3470-421e-af55-0210b0d373d2, fdad4f11-f2b1-4e44-9053-c5b1220a6d17 and
+  8c0d4daa-b22c-4ed2-a603-9d446f01e8f3).
+
+On the test worker, on earlier commits. These still count, because the later fixes don't touch what they cover, or were
+tested again as listed here:
+
+- On 44452dde, all passed:
+  - the unit tests of the desktop app and of the terminal's data model,
+    `cargo nextest run --locked -p farhelm-gui -p farhelm-grid-model --lib`; 5418 passed, and the 19 others are ignored
+    by design (run 2413385b-0b38-494d-9900-a6b7acca96db);
+  - the tests of the app's package, `cargo nextest run --locked -p farhelm-desktop`; 189 passed (run
+    4de4ca7f-92a5-48d1-bad0-17fa1d07ef9a);
+  - the unit tests of the helm, the supervisor, the `farhelm` command and the code they share,
+    `cargo nextest run --locked -p farhelm-proto -p farhelm-common -p farhelm-helm -p farhelm-supervisor -p farhelm --lib --bins`;
+    5390 passed, and the 15 others are ignored by design (run 398d4611-e195-43ff-a374-668ec4bcf1cc);
+  - 405 end-to-end tests of attachments, new sessions, restarts, chat sessions, starting and stopping, terminals that
+    outlive the supervisor, and duplicate hosts (run 2d2f4c2a-b3eb-4451-b955-72526be808e9). One of them skipped the part
+    that needs zsh.
+- With the first version of the Restart fix, the two suites that drive the real app,
+  `scripts/test-worker/test-worker.sh gui smoke lifecycle`: 48 of 49 steps of the first passed, and the step that pastes
+  is always skipped on Linux (run 16753b45-7a78-44ba-90b3-c249babc8c6e); the second, which starts, updates and ends the
+  app, passed (run d47f3498-97d5-45de-ae81-d65b32304435).
+- After the menu tests had moved to the real fonts, the desktop app's unit tests again; all 5381 passed, and the 19
+  others are ignored by design (run ef7a2e81-654b-4a61-8aca-d4e18ae4d4f5).
+
+On a rented cloud machine (Linux on x86_64), twice, with an early and a nearly final version of the Restart fix: 254
+end-to-end tests of attachments, new sessions, restarts, chat sessions, starting and stopping, and duplicate hosts. The
+first time all passed (run 882493e6-7abd-46e6-b966-bb69e2c6c43a). The second time 253 passed and one failed (run
+2fa0cc18-2200-4a7d-be6c-ca48e93691df). Each time, the part of one test that needs zsh skipped itself.
+
+Runs that failed:
+
+- **One end-to-end test about jobs that a session starts in its own tmux server**, in that second run on the cloud
+  machine. It failed while it set itself up, before it reached anything that these plans change: tmux had not moved its
+  job to the place where the test expects it. The test passed in both earlier runs, and then 30 times in a row on its
+  own on the same machine. I don't know why it failed. Load on that machine is my guess, because the test ran there
+  beside others, but nothing I kept shows it. After a single failure I did not list it as an unreliable test.
+- **My own first version of a new Restart test**, twice, because it counted a message wrongly (run
+  1ce1f43d-7cb0-4bd8-a0b2-ca6e02c1b7d4 on the worker, and run f888ed40-b94d-4c24-a169-ff2bba39afa8 on the cloud machine;
+  every other test in them passed).
+- **An unfinished version of that test**, which did not compile, so nothing was tested (runs
+  f0d4567e-d218-4b8b-a394-93f839b83f0f and a50eca1d-c84c-494d-8573-a26b38852a66, and four with deliberate faults:
+  79948135-56c3-4979-8e7a-f6b075c22e76, 48ca3e9e-956e-4bde-921d-2b4404be0134, 8daa511e-44ed-4f46-acf0-2ca0bd2cfe76 and
+  43f3b8e3-d5c3-49f5-9a1c-200b04e4ea59).
+
+On the development machine:
+
+- The app's reference pictures, `python3 scripts/check-gui-goldens.py`, on 44452dde; nothing differs (run
+  22eca7ba-af75-4afa-9628-dd5e1780ca68).
+- These passed on commit 065a22ad, except the check of the desktop app's own lint rules (`check-gui-lints.py`), which
+  ran before the last fixes to the supervisor: `cargo fmt --all --check`, `python3 -B scripts/spec-for check`,
+  `python3 -B scripts/check-gui-lints.py`, `python3 scripts/check-agents-md.py`,
+  `python3 releasing/check-changelog.py format`, `python3 -B scripts/todo-picker.py check`,
+  `python3 -B scripts/test-gui-agent.py` and `python -B scripts/check-test-sleeps.py` with the isolated interpreter.
+- `dprint check` (Markdown formatting) passed on the Markdown files that the plans change, except the archive of triage
+  decisions, which fails on main too.
+
+Skipped:
+
+- A real Antigravity account, because it costs money and a real agent can't be made to fail at a chosen moment. The
+  tests use a stand-in.
+- A real backup of a real installation, and a real power loss. The tests build the same state themselves.
+- A real Tailscale network with a renamed machine. The tests use recorded answers.
+- The three tests that install or uninstall a real Farhelm. They skipped themselves and count as passed, because the
+  built program wasn't where they look for it. The plans don't change installing or uninstalling.
+- The rest of the end-to-end tests. The plans don't change what they cover.
+- Anything on a Mac, because none was available.
+- On-demand CI. Landing does not require it.
