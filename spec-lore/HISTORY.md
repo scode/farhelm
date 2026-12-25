@@ -1472,6 +1472,9 @@ retired: R-976QA
   could put Ungroup, which asks nothing, under a click meant for Move down; source: triage outcome
   `group-menu-shift-puts-ungroup-under-move-down.md`, executed by plan `menus-act-on-what-you-chose`. This narrows the
   2026-11-10 confirmation for group menus too, and R-KR9GC, R-PZA4M and R-V4P1S follow it as they do for session menus.
+- 2026-12-24 (R-2805S): the maintainer took the council's opinion on the stray-input findings, which extends the
+  exception for a sidebar menu whose items change to a host's menu; source: the triage outcome for
+  `host-menu-items-move-under-click`. R-KR9GC, R-PZA4M and R-V4P1S name host menus too, because they follow from it.
 - 2026-12-24 (R-G2CDR): the maintainer decided that a waiting launch form comes back only for the same action on the
   same session, and that a form for one session is kept when "Replace with…" opens on another. This replaces the
   2026-12-08 decision, in which New and Clone brought back whatever waited. The app did so for "Replace with…" as well,

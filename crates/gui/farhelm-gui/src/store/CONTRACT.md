@@ -267,7 +267,8 @@ test:crates/gui/farhelm-gui/src/store_tests.rs::a_snapshot_fills_the_store_and_a
 The exceptions: a session terminal's grid (R-WZMRH), a directly integrated agent's transcript, which its surface builds
 from its own stream as a terminal builds its grid (R-CZFGC), and the values a view shows ahead of the store until its
 write's reply: the sidebar width (R-Z9VG6) and the terminal text size (R-KG94Z). A direct agent's prompt draft is the
-user's, never pushed, so keeping it (`drafts::PromptDrafts`) copies nothing of the store's.
+user's, never pushed, so keeping it (`drafts::PromptDrafts`) copies nothing of the store's. A host's open menu keeps
+the name, address, build and connection state it opened with, so that its header cannot move its commands (R-2805S).
 
 enforced_by: review
 

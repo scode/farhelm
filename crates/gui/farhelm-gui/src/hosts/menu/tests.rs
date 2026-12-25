@@ -2,7 +2,8 @@
 //! machine, what its greyed Update does (nothing) and what that Update does in the installed desktop app (asks the
 //! app's updater to check), the header of a host that reports no build, Settings and Remove
 //! waiting for the host's own work, which hosts offer Remove, where focus goes, also when Down or Up on the closed
-//! toggle opens the menu, and an open menu following its row through what the helm pushes until its host goes.
+//! toggle opens the menu, an open menu following its row through what the helm pushes until its host goes, and an open
+//! menu closing when its commands change and for no other change.
 //!
 //! The panel runs over the helm client's fake, most tests with the reference screens' three hosts (the local host as
 //! 1, `build-box` as 2, `gpu-1` as 3), and the menu is opened by clicking a row's toggle. Every step ends in one of
@@ -22,7 +23,7 @@ use farhelm_proto::provisioning::{
 use farhelm_proto::ui_channel::{
     Availability, Collection, CollectionChanges, HostStateView, HostView,
 };
-use gpui::{DriverNode, Role, TestAppContext, VisualTestContext, px, size};
+use gpui::{App, DriverNode, Role, TestAppContext, VisualTestContext, Window, px, size};
 
 use super::{HostKind, settings_words};
 use crate::actions::THIS_PLATFORM;
@@ -714,7 +715,8 @@ fn apply(push: Push, now: &mut Registry, helm: &mut FakeHelm, cx: &mut VisualTes
 }
 
 /// Why this matters: R-ZQ9X6: "a focused row or a menu opened from its ⋯ button (or Shift+F10) moves with its session",
-/// and nothing closes a menu it did not open; a host's menu likewise goes only when its host does. The old app closed
+/// and nothing closes a menu it did not open; a host's menu likewise stays through changes to other hosts and goes when
+/// its own host does (it also closes when its commands change, below). The old app closed
 /// an open host menu whenever its toggle moved (`popover-host-movement.spec.ts` and
 /// `popover-expanded-host-movement.spec.ts` at reference commit `24bc0580`, inverted by that rule); each of their host
 /// menu cases is one case here. Run under Linux's click rule, where the click that opens a menu focuses its toggle, so
@@ -828,6 +830,251 @@ fn an_open_menu_follows_its_row_and_closes_when_its_host_goes(cx: &mut TestAppCo
         // Closed for the next case, which may click this toggle again.
         keys(cx, "escape");
     }
+}
+
+// ---- The menu when its commands change -----------------------------------------------------------------------------
+
+/// The push that lists `listed`, whole, as the helm sends it when one of them changed.
+fn hosts_changes(listed: &[HostView]) -> CollectionChanges {
+    let state = hosts(listed);
+    CollectionChanges {
+        collection: Collection::Hosts,
+        meta: state.meta,
+        upsert: state.entries,
+        remove: Vec::new(),
+    }
+}
+
+/// Draw the frame that a change to the open menu's commands calls for, and check that its panel is still there and
+/// empty: the frame a press can meet before the menu is gone. The new frame's listeners are in place from here on, and
+/// the close waits for the end of the caller's update.
+fn draw_emptied(window: &mut Window, cx: &mut App) {
+    window.draw(cx).clear(cx);
+    let nodes = window.driver_nodes().to_vec();
+    assert!(node(&nodes, "host-menu").is_some(), "the panel is drawn");
+    assert!(
+        node(&nodes, "host-menu-items").is_none(),
+        "and holds no commands"
+    );
+}
+
+/// Push host `host`'s run as the helm does, with the store and the drawing left for the caller's next step.
+fn run_changes(
+    host: i64,
+    operation: ProvisioningOperation,
+    status: RunStatus,
+) -> CollectionChanges {
+    let state = progress(&[run(host, operation, status)]);
+    CollectionChanges {
+        collection: state.collection,
+        meta: state.meta,
+        upsert: state.entries,
+        remove: Vec::new(),
+    }
+}
+
+/// Why this matters: the menu redraws from the store while it is open, so a setup that ends as the user goes to press
+/// Settings takes Re-run away above it, and Uninstall comes to rest under the pointer. So the menu closes instead
+/// (R-2805S). A press on the frame that draws the change meets no command. The menu reopened at the end of the first
+/// case shows that the hazard is real: Uninstall then covers the point where Settings was.
+///
+/// Specified: with `build-box`'s menu open on a failed setup, that setup completing (Re-run goes) closes the menu by
+/// itself, with focus back on its toggle. The same, and running again (Re-run and Update go), hold with a press where
+/// Settings and Remove were on the frame that first draws the change, which is a case of its own because a press
+/// beside the emptied panel would close it too. That press, and one after the close, send nothing and open nothing.
+#[gpui::test]
+fn a_changed_run_closes_the_menu_before_uninstall_takes_settings_place(cx: &mut TestAppContext) {
+    use ProvisioningOperation::Add;
+    let failed = run_changes(2, Add, RunStatus::Failed);
+    let (mut helm, _, cx) = open_panel_in_column(
+        cx,
+        vec![
+            hosts(&reference_hosts()),
+            progress(&[run(2, Add, RunStatus::Failed)]),
+        ],
+    );
+    // Tall enough that the menu is not shifted up, which would keep its last commands in place.
+    cx.simulate_resize(size(px(1600.), px(1400.)));
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(true, cx));
+    for (status, press_at_once) in [
+        (RunStatus::Completed, false),
+        (RunStatus::Completed, true),
+        (RunStatus::Running, true),
+    ] {
+        helm.push(failed.clone());
+        test_support::settle(cx);
+        click(cx, "host-menu-toggle-2");
+        test_support::show_next_frame(cx);
+        assert!(
+            node(&frame(cx), "host-menu-rerun").is_some(),
+            "{status:?}: the premise: the menu offers Re-run"
+        );
+        let presses = [
+            center(cx, "host-menu-settings"),
+            center(cx, "host-menu-remove"),
+        ];
+
+        let changes = decode_changes(run_changes(2, Add, status.clone())).unwrap();
+        cx.update(|window, cx| {
+            let store = session::current_store(cx).unwrap();
+            store.update(cx, |store, cx| store.apply(&changes, cx));
+            draw_emptied(window, cx);
+            for press in presses.iter().filter(|_| press_at_once) {
+                test_support::click_before_redraw(*press, window, cx);
+            }
+        });
+        test_support::settle(cx);
+        assert!(!any_open(cx), "{status:?}: the menu closed, nothing opened");
+        assert_eq!(focused_id(cx).as_deref(), Some("host-menu-toggle-2"));
+        for press in presses {
+            cx.simulate_click(press, gpui::Modifiers::none());
+            test_support::settle(cx);
+        }
+        assert!(!any_open(cx), "{status:?}: nothing opened after it");
+        assert!(helm.commands().is_empty(), "{status:?}: nothing was sent");
+
+        if status == RunStatus::Completed {
+            click(cx, "host-menu-toggle-2");
+            assert!(
+                bounds(cx, "host-menu-uninstall").contains(&presses[0]),
+                "the premise: Uninstall is drawn where Settings was"
+            );
+            keys(cx, "escape");
+        }
+    }
+}
+
+/// Why this matters: a host's state is pushed for many reasons, and a menu that closed on each of them could hardly be
+/// used while a host reconnects. What the header says changes with the build and the connection, and it wraps, so a
+/// header that followed the host would push every command down without any of them changing; it keeps the words it
+/// opened with instead (R-2805S). A command that only turns unavailable moves nothing.
+///
+/// Specified: with the menu open and focus on Settings, `build-box` reporting a build long enough to wrap, and then
+/// losing its connection, each leave the menu open with the header it had, every command where it was, and focus on
+/// Settings. So does work that starts on a suspended sandbox, after which its Settings opens nothing.
+#[gpui::test]
+fn a_new_build_a_lost_connection_or_a_greyed_command_leaves_the_menu_as_it_was(
+    cx: &mut TestAppContext,
+) {
+    let mut listed = reference_hosts();
+    listed.push(host(
+        4,
+        "tensorlake",
+        farhelm_proto::ui_channel::HostStateView::Suspended {
+            observed_at: 0,
+            suspended_by_farhelm_at: None,
+            suspend_cause: farhelm_proto::SuspendCause::Unknown,
+            resume_failed: None,
+        },
+    ));
+    let (mut helm, _, cx) = open_panel_in_column(cx, vec![hosts(&listed)]);
+    cx.simulate_resize(size(px(1600.), px(1400.)));
+    test_support::settle(cx);
+    // Each command's id and place, and what the header says under the name.
+    let drawn = |cx: &mut VisualTestContext, id: i64| {
+        let nodes = frame(cx);
+        let items: Vec<_> = nodes
+            .iter()
+            .filter(|node| node.role == Some(Role::MenuItem))
+            .map(|node| (node.element_id.clone(), node.bounds))
+            .collect();
+        assert!(!items.is_empty(), "the menu is open");
+        (items, label(&nodes, &format!("host-menu-summary-{id}")))
+    };
+
+    click(cx, "host-menu-toggle-2");
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    keys(cx, "down down");
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("host-menu-settings"),
+        "the premise"
+    );
+    let before = drawn(cx, 2);
+    for state in [
+        connected_with(LONG_BUILD, "id-1", 0),
+        connecting(1, Some("refused")),
+    ] {
+        let mut now = listed.clone();
+        let build_box = now.iter_mut().find(|host| host.id == 2).expect("build-box");
+        build_box.state = state;
+        helm.push(hosts_changes(&now));
+        test_support::settle(cx);
+        assert_eq!(drawn(cx, 2), before);
+        assert_eq!(focused_id(cx).as_deref(), Some("host-menu-settings"));
+    }
+    keys(cx, "escape");
+    click(cx, "host-menu-toggle-2");
+    assert_ne!(
+        drawn(cx, 2).1,
+        before.1,
+        "the premise: a menu opened now says something else"
+    );
+    keys(cx, "escape");
+
+    click(cx, "host-menu-toggle-4");
+    let before = drawn(cx, 4);
+    start_work(&mut helm, cx, Work::Save, OpKey::host("4"));
+    assert_eq!(drawn(cx, 4), before);
+    click(cx, "host-menu-settings");
+    assert_eq!(drawn(cx, 4), before, "the greyed Settings did nothing");
+}
+
+/// Why this matters: the menu keeps the header it opened with, and an address the user saved can land while it is open,
+/// because it may have waited for an install or update on the host (R-F39XV). The menu then still names the old one.
+/// Update asks nothing before it installs, and Re-run asks nothing where the user turned the question off, so either
+/// would change a machine the user was not shown (R-G9KB0). The menu closes on the press as it does for a command that
+/// started, so without a word the user would wait for one that never did (R-0GZCQ).
+///
+/// Specified: with `build-box`'s menu open on a failed setup and the host then given another address, the menu stays
+/// open with the address it had, and Update and Re-run each close it, send nothing and say in Hosts that they didn't
+/// start and why. The menu opened again names the new address, and its Update is sent and takes the line away.
+#[gpui::test]
+fn update_and_rerun_start_nothing_once_the_host_is_at_another_address(cx: &mut TestAppContext) {
+    let listed = reference_hosts();
+    let mut moved = listed.clone();
+    let build_box = moved.iter_mut().find(|host| host.id == 2);
+    build_box.expect("build-box").destination = Some("dev@new-box".into());
+    let failed = run(2, ProvisioningOperation::Add, RunStatus::Failed);
+    let (mut helm, _, cx) = open_panel(cx, vec![hosts(&listed), progress(&[failed])]);
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    let named = |cx: &mut VisualTestContext| label(&frame(cx), "host-menu-summary-2");
+
+    for (command, name) in [
+        ("host-menu-update", "Update"),
+        ("host-menu-rerun", "Re-run"),
+    ] {
+        helm.push(hosts_changes(&listed));
+        test_support::settle(cx);
+        click(cx, "host-menu-toggle-2");
+        assert!(
+            named(cx).contains("dev@build-box"),
+            "{command}: the premise"
+        );
+        helm.push(hosts_changes(&moved));
+        test_support::settle(cx);
+        assert!(named(cx).contains("dev@build-box"), "{command}: unchanged");
+        test_support::show_next_frame(cx);
+        click(cx, command);
+        assert!(!any_open(cx), "{command}: the menu closed");
+        assert!(helm.commands().is_empty(), "{command}: nothing was sent");
+        assert_eq!(
+            label(&frame(cx), "hosts-address-changed"),
+            format!(
+                "{name} build-box: didn't start because its address changed while the menu was open. \
+                 Open the menu again to use the new address."
+            )
+        );
+    }
+
+    click(cx, "host-menu-toggle-2");
+    assert!(named(cx).contains("dev@new-box"));
+    click(cx, "host-menu-update");
+    let _ = test_support::one_command(&mut helm, Method::Post, "/api/hosts/2/update");
+    assert!(
+        node(&frame(cx), "hosts-address-changed").is_none(),
+        "the Update that started took the line away"
+    );
 }
 
 // ---- The menu in the real main view --------------------------------------------------------------------------------
@@ -1003,10 +1250,13 @@ fn add_host_takes_an_open_host_or_session_menu_away(cx: &mut TestAppContext) {
     assert_eq!(focused_id(cx).as_deref(), Some("host-rail-add"));
 }
 
-/// A redraw can turn a setup Re-run into an update before the new wording appears. A press in that frame sends no
-/// request. Once the menu shows the update, another press can run it.
+/// Why this matters: one Re-run can stand for a setup or for an Update, with the same name in the same place, and only
+/// the line under it says which. A press aimed at the one must not start the other, so the menu closes when that line
+/// changes (R-2805S). Specified: with `build-box`'s menu open on the Re-run of a failed setup, a failed Update taking
+/// that run's place closes the menu, and a press on Re-run in the frame that draws the change sends nothing. The menu
+/// opened again says it tries the update, and its Re-run sends that.
 #[gpui::test]
-fn rerun_waits_for_its_changed_operation_to_be_shown(cx: &mut TestAppContext) {
+fn a_rerun_that_would_run_something_else_closes_the_menu(cx: &mut TestAppContext) {
     let (mut helm, _, cx) = open_panel(
         cx,
         vec![
@@ -1030,13 +1280,15 @@ fn rerun_waits_for_its_changed_operation_to_be_shown(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         let store = session::current_store(cx).unwrap();
         store.update(cx, |store, cx| store.apply(&changes, cx));
-        window.draw(cx).clear(cx);
-        assert!(painted(window.driver_nodes()).contains("Try the failed update again"));
+        draw_emptied(window, cx);
         test_support::click_before_redraw(position, window, cx);
     });
     test_support::settle(cx);
     assert!(helm.commands().is_empty());
+    assert!(!any_open(cx), "the menu closed");
+    click(cx, "host-menu-toggle-2");
     test_support::show_next_frame(cx);
+    assert!(painted(&frame(cx)).contains("Try the failed update again"));
     click(cx, "host-menu-rerun");
     let _ = test_support::one_command(&mut helm, Method::Post, "/api/hosts/2/update");
 }

@@ -43,7 +43,7 @@ const SUMMARY_TEXT: f32 = 11.;
 
 /// A menu's header: `title` over `summary`, both host text, or both the app's words, or the app's words for a title
 /// alone (see the module docs).
-#[derive(IntoElement)]
+#[derive(Clone, IntoElement)]
 pub struct MenuHeader {
     title: Title,
     /// `None` for a header with a title alone ([`MenuHeader::title`]).
@@ -51,6 +51,7 @@ pub struct MenuHeader {
 }
 
 /// A single host value, a sentence mixing host values with app words, or just the app’s words.
+#[derive(Clone)]
 enum Title {
     Host(HostText),
     Sentence(HostSentence),

@@ -32,7 +32,7 @@ use crate::session_list::environment_tests::{bash_session, idle, listing};
 use crate::session_list::host_rail::tests::hover_help;
 use crate::session_list::tests::{Fixture, session};
 use crate::test_support::{
-    any_open, center, click, focused_id, frame, keys, label, meta, one_command, settle,
+    self, any_open, center, click, focused_id, frame, keys, label, meta, one_command, settle,
 };
 
 // ---- Fixtures ------------------------------------------------------------------------------------------------------
@@ -674,6 +674,32 @@ fn retry_on_a_failed_deletion_deletes_again_and_a_late_answer_carries_on(cx: &mu
         Some("Retry host · gpubox")
     );
     assert_eq!(label(cx, "host-refusal-reason").as_deref(), Some(failure));
+}
+
+/// Why this matters: when a deletion fails, Retry keeps its name and place, but what it does turns from a reconnect into
+/// finishing the deletion, and a sandbox's files and sessions go with that. Suspend and Update go at the same time, so
+/// this does not show that Retry's changed line alone would close the menu; it shows that the menu a user could press
+/// that Retry in closes, by itself, with no press (R-2805S). Specified: with connected `gpubox`'s menu open, its
+/// deletion failing closes the menu and sends nothing; the menu opened again offers "Finish the deletion".
+#[gpui::test]
+fn a_failed_deletion_closes_the_menu_opened_before_it(cx: &mut TestAppContext) {
+    let (mut helm, cx) = panel(cx, connected(), Vec::new());
+    click(cx, "host-menu-toggle-4");
+    assert!(
+        painted(cx).contains("Try the connection again"),
+        "the premise"
+    );
+    push_sandbox(
+        &mut helm,
+        HostStateView::Deleting {
+            failure: Some("Tensorlake refused the termination".into()),
+        },
+    );
+    settle(cx);
+    assert!(!test_support::any_open(cx), "the menu closed");
+    assert!(helm.commands().is_empty());
+    click(cx, "host-menu-toggle-4");
+    assert!(painted(cx).contains("Finish the deletion"));
 }
 
 // ---- A sandbox's Re-run --------------------------------------------------------------------------------------------

@@ -1706,10 +1706,6 @@ consequences.
   picks reconnect or delete-again from live state at the press, so Retry on a sandbox or container can send the one the
   menu did not name (`R-DT3YT`; `R-NX2GG` may accept it).
 
-- [`host-menu-items-move-under-click.md`](host-menu-items-move-under-click.md) — An open host menu rereads its commands
-  on every draw (`hosts/menu.rs:311`), so items move as the host changes and a click aimed at Settings can start Update,
-  which asks nothing.
-
 - [`always-update-rule-describes-missing-save.md`](always-update-rule-describes-missing-save.md) — Spec text: `R-4NQ49`
   (`CONTRACT/hosts-ui.md:785`) says Always update uses Settings' optimistic save, newest-choice rollback and corrective
   read; none of these exists, and `R-898GY` rules them out.
