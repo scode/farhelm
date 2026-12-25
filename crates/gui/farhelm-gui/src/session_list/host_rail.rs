@@ -208,7 +208,7 @@ impl SessionList {
 
     /// Show the Hosts panel in place of the list's column, if it does not show, without a focus move. The one path
     /// that shows it, because the panel must hear of it ([`HostsPanel::shown`], which acknowledges the hosts' warnings):
-    /// the Hosts button, a link to an individual host, or a golden scene.
+    /// the Hosts button, a link to an individual host, a notice's Open Hosts ([`super::open_hosts`]), or a golden scene.
     ///
     /// [`HostsPanel::shown`]: crate::hosts::HostsPanel::shown
     pub(crate) fn show_hosts(&mut self, cx: &mut Context<Self>) {

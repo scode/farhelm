@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use gpui::{App, AppContext as _, ElementId, Entity, Global, SharedString};
 
 use crate::host_text::{HostSentence, HostText};
+use crate::hosts::HostQuestion;
 pub use crate::voice::notice::KeptRecording;
 
 /// Everything the notice center can show. Exhaustive, so adding a notice makes every surface decide about it.
@@ -67,6 +68,14 @@ pub enum Notice {
     TabCloseRefused(Rc<RefusedTabClose>),
     /// The helm refused an explicit Don't show again after the highlights dialog closed.
     UpgradeHighlightsOptOutFailed,
+    /// Setting up a host or sandbox that Hosts doesn't list yet didn't start, and only the line at the top of Hosts
+    /// says why, which was closed (R-1AZV3). `hosts::status` posts it, and withdraws it when Hosts opens or that line
+    /// goes.
+    HostSetupNotStarted,
+    /// A host question's "don't ask again" was not saved while Hosts, where a line reports it, was closed (R-GP73S). It
+    /// says all there is to do, so opening Hosts leaves it. `hosts` withdraws it once the question is off, or when a
+    /// later "don't ask again" of the same kind goes out.
+    HostQuestionStays(HostQuestion),
     /// A dictated recording that waits where the user can't see it. `voice::notice` decides which ones do and
     /// [`show_recordings`] posts, updates and withdraws them together, so nothing posts one by itself.
     KeptRecording(Rc<KeptRecording>),
@@ -174,6 +183,17 @@ impl Notice {
             Notice::TransferDropped(dropped) => dropped.text().into(),
             Notice::UpgradeHighlightsOptOutFailed => {
                 "Couldn't turn off What's new popups. Try again under Settings → App.".into()
+            }
+            Notice::HostSetupNotStarted => {
+                "Host setup didn't start. Open Hosts to see why.".into()
+            }
+            Notice::HostQuestionStays(HostQuestion::Setup) => {
+                "Couldn't turn on \"Set up new hosts without asking\". Try again under Settings → Hosts."
+                    .into()
+            }
+            Notice::HostQuestionStays(HostQuestion::Remove) => {
+                "Couldn't turn on \"Remove hosts without asking\". Try again under Settings → Hosts."
+                    .into()
             }
             Notice::SessionsSkipped(skipped) => skipped.text(),
         }

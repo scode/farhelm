@@ -1,7 +1,8 @@
 //! Tests of setting up an SSH host over the helm client's fake: the confirmation a probe's plan opens (what it shows,
 //! where focus starts, Copy plan), what each answer sends and under which key, setup without asking, and where a
-//! refused setup shows, before and after the user moved on; then the rerun of a failed setup from a host's menu, and
-//! the refusals of a setup and a rerun while a session launch is in flight.
+//! refused setup shows, before and after the user moved on; then the rerun of a failed setup from a host's menu, the
+//! refusals of a setup and a rerun while a session launch is in flight, and the window notices about a setup that didn't
+//! start and a "don't ask again" that was not saved.
 //!
 //! A new host's tests start where the Add host tests leave off, through the same root view and helpers
 //! (`hosts/add/tests.rs`): Add host opened from its rail button, a destination typed, Add pressed, and the fake helm
@@ -19,11 +20,15 @@ use gpui::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 use crate::focus;
+use crate::hosts::HostQuestion;
 use crate::hosts::add::tests::{
     alias, alias_focused, destination, dialog_key, error_line, one_probe, open_dialog,
     open_rail_with, type_text, work,
 };
-use crate::hosts::tests::{nothing_in_flight, start_work};
+use crate::hosts::tests::{
+    answer, hosts_panel_shown, main_view, nothing_in_flight, posted, start_work, walk_back_to,
+};
+use crate::notices::Notice;
 use crate::operations::{OpKey, Work};
 use crate::session;
 use crate::test_support::{
@@ -1372,4 +1377,312 @@ fn a_setup_that_goes_out_takes_the_not_started_line_away(cx: &mut TestAppContext
     settle(cx);
     one_command(&mut helm, Method::Post, "/api/hosts/provision");
     assert_eq!(label(cx, "hosts-setup-not-started"), None, "the line went");
+}
+
+// ---- The window notices --------------------------------------------------------------------------------------------
+
+/// The notice's Open Hosts, and its Dismiss.
+const OPEN_HOSTS: &str = "notice-open-hosts-HostSetupNotStarted";
+const DISMISS: &str = "notice-dismiss-HostSetupNotStarted";
+
+/// What the line at the top of Hosts says for a refused setup ([`USED`]) under its element id.
+fn refused_line() -> Option<String> {
+    Some(format!("Add host: {USED}"))
+}
+
+/// From the main view: open Add host from the rail, probe `dev@newbox`, and return with the helm's plan answered: the
+/// setup question is open, or, with "Set up new hosts without asking" on, the setup was submitted.
+fn probe_from_the_rail(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    click(cx, "host-rail-add");
+    type_text(cx, "dev@newbox");
+    click(cx, "add-host-submit");
+    answer(helm, "/api/hosts/probe", 200, Some(plan_reply()));
+    settle(cx);
+}
+
+/// A new host's setup refused by the helm after the user moved on, over the main view as it stands: Set up is pressed, a
+/// key press goes elsewhere, and the helm refuses.
+fn refuse_a_setup_after_moving_on(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    probe_from_the_rail(helm, cx);
+    assert_eq!(
+        label(cx, "prompt").as_deref(),
+        Some("Set up host · dev@newbox"),
+        "premise: the setup question is open"
+    );
+    click(cx, "prompt-confirm");
+    assert!(!any_open(cx), "premise: the question closed");
+    keys(cx, "tab");
+    answer(helm, "/api/hosts/provision", 409, Some(json!(USED)));
+    settle(cx);
+    assert!(!any_open(cx), "premise: nothing opened");
+}
+
+/// R-1AZV3, R-V4P1S: a new host has no row and no avatar, so with Hosts closed a refusal of its setup showed nowhere the
+/// user was looking, and they went on believing the machine was being set up.
+///
+/// Specified, with Sessions showing: a setup refused after the user moved on posts one notice, whose words a screen
+/// reader gets, and opens nothing. Its Open Hosts, pressed by a click and by Enter, shows Hosts with the refusal at the
+/// top, sends nothing and takes the notice away. Dismiss takes it away and leaves Sessions showing.
+#[gpui::test]
+fn a_refused_setup_of_a_new_host_posts_a_notice_that_opens_hosts(cx: &mut TestAppContext) {
+    let (mut helm, cx) = main_view(cx, Default::default(), Vec::new());
+    for way in ["click", "enter", "dismiss"] {
+        refuse_a_setup_after_moving_on(&mut helm, cx);
+        assert_eq!(posted(cx), [Notice::HostSetupNotStarted], "{way}");
+        assert_eq!(
+            label(cx, "notice-words-HostSetupNotStarted").as_deref(),
+            Some("Host setup didn't start. Open Hosts to see why."),
+            "{way}"
+        );
+        assert!(!hosts_panel_shown(cx), "{way}: Hosts opened by itself");
+        let _ = helm.commands();
+        match way {
+            "click" => click(cx, OPEN_HOSTS),
+            "enter" => {
+                walk_back_to(cx, OPEN_HOSTS);
+                keys(cx, "enter");
+            }
+            _ => click(cx, DISMISS),
+        }
+        assert_eq!(posted(cx), [], "{way}");
+        assert_eq!(hosts_panel_shown(cx), way != "dismiss", "{way}");
+        if way != "dismiss" {
+            assert_eq!(label(cx, "hosts-add-error"), refused_line(), "{way}");
+            click(cx, "hosts-panel-toggle");
+            assert!(!hosts_panel_shown(cx), "premise: Sessions show again");
+        }
+        assert_eq!(posted(cx), [], "{way}: leaving Hosts posts nothing");
+        assert!(
+            !helm
+                .commands()
+                .iter()
+                .any(|command| command.path.starts_with("/api/hosts")),
+            "{way}: the press changed a host"
+        );
+    }
+}
+
+/// R-1AZV3: a notice about a message the user is looking at would only repeat it. Specified: the same refusal with Hosts
+/// showing puts the line there and posts nothing.
+#[gpui::test]
+fn a_refused_setup_posts_no_notice_while_hosts_shows(cx: &mut TestAppContext) {
+    let (mut helm, cx) = main_view(cx, Default::default(), Vec::new());
+    click(cx, "hosts-panel-toggle");
+    assert!(hosts_panel_shown(cx), "premise: Hosts shows");
+    refuse_a_setup_after_moving_on(&mut helm, cx);
+    assert_eq!(label(cx, "hosts-add-error"), refused_line());
+    assert_eq!(posted(cx), []);
+}
+
+/// R-1AZV3: the app's own refusal during a launch ends at the same line, so it needs the notice as much as the helm's.
+///
+/// Specified, with "Set up new hosts without asking" on: the user moves on while the probe is out and a launch starts, so
+/// the plan is not submitted; the notice shows, and Open Hosts leads to the line that names the launch. An Update of a
+/// listed host refused by the same launch replaces that line, and the notice about the new host goes with it.
+#[gpui::test]
+fn a_setup_held_back_by_a_launch_posts_the_notice(cx: &mut TestAppContext) {
+    let without_asking = farhelm_proto::ui_channel::Preferences {
+        skip_host_setup_confirmation: Some(true),
+        ..Default::default()
+    };
+    let (mut helm, cx) = main_view(cx, without_asking, Vec::new());
+    let mut launch = None;
+    for replaced in [true, false] {
+        click(cx, "host-rail-add");
+        type_text(cx, "dev@newbox");
+        // The launch of the first round is still out, and Add itself waits for it, so it ends before the next Add.
+        if let Some(launch) = launch.take() {
+            helm.reply(launch, 200, None);
+            settle(cx);
+        }
+        click(cx, "add-host-submit");
+        let (probe, _) = one_command(&mut helm, Method::Post, "/api/hosts/probe");
+        keys(cx, "tab");
+        launch = Some(start_work(&mut helm, cx, Work::Launch, OpKey::new_launch()));
+        helm.reply(probe, 200, Some(plan_reply()));
+        settle(cx);
+        assert!(helm.commands().is_empty(), "premise: no setup was sent");
+        assert!(!any_open(cx), "premise: Add host closed");
+        assert_eq!(posted(cx), [Notice::HostSetupNotStarted]);
+        if replaced {
+            cx.update(|window, cx| {
+                crate::hosts::update::start_all(&[2], focus::Mark::take(cx), window, cx);
+            });
+            settle(cx);
+            assert_eq!(posted(cx), [], "its line was replaced");
+        }
+    }
+    click(cx, OPEN_HOSTS);
+    assert_eq!(
+        label(cx, "hosts-setup-not-started"),
+        Some(during_launch("Add host"))
+    );
+}
+
+/// R-1AZV3: a notice whose line has gone would send the user to a page that says nothing about it. Specified: opening Add
+/// host again, a later setup that goes out, and a reset of the connection to the helm each take the notice away.
+#[gpui::test]
+fn the_setup_notice_goes_with_its_line(cx: &mut TestAppContext) {
+    let (mut helm, cx) = main_view(cx, Default::default(), Vec::new());
+    for way in ["add host", "a later setup", "a reset"] {
+        refuse_a_setup_after_moving_on(&mut helm, cx);
+        assert_eq!(posted(cx), [Notice::HostSetupNotStarted], "premise: {way}");
+        match way {
+            "add host" => {
+                click(cx, "host-rail-add");
+                assert!(any_open(cx), "premise: Add host opened");
+                assert_eq!(posted(cx), [], "{way}");
+                keys(cx, "escape");
+            }
+            "a later setup" => {
+                cx.update(|window, cx| {
+                    let offer = reference_offer(cx.focus_handle(), focus::Mark::take(cx));
+                    super::submit(offer, window.window_handle(), cx);
+                });
+                settle(cx);
+                assert_eq!(posted(cx), [], "{way}");
+                answer(&mut helm, "/api/hosts/provision", 200, None);
+                settle(cx);
+            }
+            _ => {
+                helm.break_channel();
+                settle(cx);
+                assert!(!posted(cx).contains(&Notice::HostSetupNotStarted), "{way}");
+            }
+        }
+    }
+}
+
+/// R-GP73S, R-9BKQW: "don't ask again" closes the question that offered it, so with Hosts closed its failed save showed
+/// nowhere, and the next setup asked again without a word why.
+///
+/// Specified, with Sessions showing: a save the helm refuses, and one not sent because another preference save is out,
+/// each post the notice, whose words and button name the setting, while the setup itself goes out. Opening Hosts leaves
+/// the notice. Its button, pressed by a click and by Enter, opens Settings at "Set up new hosts without asking", changes
+/// no setting and takes the notice away.
+#[gpui::test]
+fn an_unsaved_dont_ask_again_posts_a_notice_that_opens_its_setting(cx: &mut TestAppContext) {
+    const OPEN_SETTINGS: &str = "notice-open-settings-HostQuestionStays(Setup)";
+    let (mut helm, cx) = main_view(cx, Default::default(), Vec::new());
+    let notice = Notice::HostQuestionStays(HostQuestion::Setup);
+    for refused in [true, false] {
+        probe_from_the_rail(&mut helm, cx);
+        let other = (!refused).then(|| start_work(&mut helm, cx, Work::Save, OpKey::preferences()));
+        click(cx, "prompt-alternative-0");
+        let sent = helm.commands();
+        assert!(
+            sent.iter().any(|sent| sent.path == "/api/hosts/provision"),
+            "the setup went out"
+        );
+        assert_eq!(
+            sent.iter().any(|sent| sent.path == "/api/preferences"),
+            refused,
+            "the helm refuses the first save, and the store the second"
+        );
+        // The fake helm answers in the order it was asked, and the other save went out first.
+        if let Some(other) = other {
+            helm.reply(other, 200, None);
+        }
+        for command in sent {
+            let save = command.path == "/api/preferences";
+            let words = json!("the helm's database refused");
+            helm.reply(
+                command.id,
+                if save { 500 } else { 200 },
+                save.then_some(words),
+            );
+        }
+        settle(cx);
+        assert_eq!(
+            posted(cx),
+            std::slice::from_ref(&notice),
+            "refused={refused}"
+        );
+        assert_eq!(
+            label(cx, "notice-words-HostQuestionStays(Setup)").as_deref(),
+            Some(
+                "Couldn't turn on \"Set up new hosts without asking\". Try again under Settings → Hosts."
+            )
+        );
+        assert_eq!(
+            label(cx, OPEN_SETTINGS).as_deref(),
+            Some("Open Settings → Hosts")
+        );
+
+        click(cx, "hosts-panel-toggle");
+        assert!(hosts_panel_shown(cx), "premise: Hosts shows");
+        assert_eq!(posted(cx), std::slice::from_ref(&notice), "Hosts leaves it");
+        click(cx, "hosts-panel-toggle");
+
+        if refused {
+            click(cx, OPEN_SETTINGS);
+        } else {
+            walk_back_to(cx, OPEN_SETTINGS);
+            keys(cx, "enter");
+        }
+        assert_eq!(
+            focused_id(cx).as_deref(),
+            Some("settings-skip-host-setup"),
+            "refused={refused}"
+        );
+        assert_eq!(posted(cx), [], "refused={refused}");
+        assert!(
+            !helm
+                .commands()
+                .iter()
+                .any(|command| command.path == "/api/preferences" && command.method == Method::Put),
+            "opening the setting changed it"
+        );
+        keys(cx, "escape");
+        assert!(!any_open(cx), "premise: Settings closed");
+    }
+}
+
+/// R-GP73S: with the choice on, however it got there, the notice would contradict the switch. Specified: the helm pushing
+/// "Set up new hosts without asking" as on takes the notice away; and with Hosts showing, where the line says it, the
+/// refusal posts no notice.
+#[gpui::test]
+fn the_unsaved_dont_ask_again_notice_goes_once_the_choice_is_on(cx: &mut TestAppContext) {
+    let (mut helm, cx) = main_view(cx, Default::default(), Vec::new());
+    let refuse = |helm: &mut FakeHelm, cx: &mut VisualTestContext| {
+        probe_from_the_rail(helm, cx);
+        click(cx, "prompt-alternative-0");
+        for command in helm.commands() {
+            let status = if command.path == "/api/preferences" {
+                500
+            } else {
+                200
+            };
+            helm.reply(
+                command.id,
+                status,
+                (status == 500).then(|| json!("refused")),
+            );
+        }
+        settle(cx);
+    };
+    click(cx, "hosts-panel-toggle");
+    refuse(&mut helm, cx);
+    assert!(
+        label(cx, "hosts-stop-asking-error").is_some(),
+        "premise: the line says it"
+    );
+    assert_eq!(posted(cx), [], "with Hosts showing");
+    click(cx, "hosts-panel-toggle");
+
+    refuse(&mut helm, cx);
+    assert_eq!(
+        posted(cx),
+        [Notice::HostQuestionStays(HostQuestion::Setup)],
+        "premise: the notice shows"
+    );
+    let on = preferences(true);
+    helm.push(CollectionChanges {
+        collection: on.collection,
+        meta: on.meta,
+        upsert: on.entries,
+        remove: Vec::new(),
+    });
+    settle(cx);
+    assert_eq!(posted(cx), []);
 }

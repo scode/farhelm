@@ -27,12 +27,14 @@
 //!   sent and the helm's reason, but not the consumed plan, if the user has not moved on since the action that sent it
 //!   ([`Offer::mark`]: the answer they pressed, or Add itself when the plan went out without asking). If they have,
 //!   nothing opens, and the refusal shows at the top of the Hosts panel instead ([`panel_lines`]): no row exists for a
-//!   host the helm did not add. It shows there until Add host opens again or the next setup starts.
+//!   host the helm did not add. It shows there until Add host opens again or the next setup starts. While Hosts is
+//!   closed a window notice leads the user to it ([`super::status::announce_new_host`]).
 //! - **A refused permanent answer.** The setup goes ahead whether or not its preference save succeeds, and the dialog
 //!   that asked has closed, so a refusal of that save shows on the same panel line, "Set up new hosts without asking:"
-//!   and the helm's words, with the same lifetime; it also goes once the preference is on, or after a reset. A save the
-//!   operation store refuses because another preference save is in flight shows there too, in the words Settings uses
-//!   for such a press ([`Refused::WORDS`]).
+//!   and the helm's words, until Add host opens again, the next permanent answer goes out, the preference is on, or a
+//!   reset. A save the operation store refuses because another preference save is in flight shows there too, in the
+//!   words Settings uses for such a press ([`Refused::WORDS`]). While Hosts is closed a window notice says so as well
+//!   and opens the setting ([`super::save_permanent_answer`]).
 //! - **The rerun of a failed or unfinished setup** ([`rerun`], the host menu's Re-run) probes the host's registered destination again,
 //!   with the install paths it recorded, under the host's own key, as the old app did ("failed ADD rerun probes the
 //!   registered destination"). A supervisor that answers now is registered as it is and the row follows the pushed
@@ -51,11 +53,11 @@
 //! - **During a launch.** A submission and a rerun refuse to start while a session launch is in flight
 //!   ([`super::launch_in_flight`]), as Add does. A new host's Add host reopens saying so, as for a helm refusal, while
 //!   the user has not moved on, and otherwise the Hosts panel's line says "Add host: not started, …", as it prefixes a
-//!   helm refusal; a registered host's refusal is on that line naming the host, "Set up <host>: not started, …" or
-//!   "Re-run <host>: not started, …", as Remove's line does for a Remove not started. "Set up, don't ask again" then
-//!   leaves the preference off: it is saved only when no launch holds the setup back. The old app held all of this back
-//!   behind its one page-wide token for launches and host registry changes; here each side refuses its own action
-//!   (decided by the migration's orchestrator on 2026-11-14).
+//!   helm refusal, with the same notice while Hosts is closed; a registered host's refusal is on that line naming the
+//!   host, "Set up <host>: not started, …" or "Re-run <host>: not started, …", as Remove's line does for a Remove not
+//!   started. "Set up, don't ask again" then leaves the preference off: it is saved only when no launch holds the setup
+//!   back. The old app held all of this back behind its one page-wide token for launches and host registry changes;
+//!   here each side refuses its own action (decided by the migration's orchestrator on 2026-11-14).
 //! - **A Tensorlake sandbox's creation confirmation** ([`Target::Environment`]) is the same kind of question, asked by Add
 //!   host's Tensorlake sandbox form when Continue's plan arrives ([`confirm`]): "Create Tensorlake sandbox · <name>",
 //!   the confirmed size and the helm's plan with Copy plan. [`CreationPlanBody`] uses the same [`CreationSummary`]
@@ -87,6 +89,7 @@ use super::add::{self, Reply};
 use super::identity::{display_name, host_mark};
 use super::offers::{HostKind, SetupRerun};
 use super::setup_sign_in;
+use super::status::About;
 use crate::assets;
 use crate::components::{Button, HoverHelp, Role, Tier, copy_button, with_hover_help};
 use crate::environment_ui::{CreationSummary, StandaloneUi};
@@ -549,9 +552,9 @@ pub(crate) fn submit(offer: Offer, window: AnyWindowHandle, cx: &mut App) {
 ///
 /// Submit `offer` under its key, as the operation store's work, so it goes on whatever view is open. An accepted
 /// submission needs nothing more here: the run shows in the pushed host progress. A new host's refusal reopens Add host
-/// through [`Offer::mark`], or shows on the Hosts panel's line if the user moved on since; a registered host's shows
-/// under its row, where the operation store keeps it (the module docs). Sends nothing while a session launch is in
-/// flight ([`refuse_during_launch`]).
+/// through [`Offer::mark`], or shows on the Hosts panel's line if the user moved on since, with a window notice while
+/// Hosts is closed; a registered host's shows under its row, where the operation store keeps it (the module docs).
+/// Sends nothing while a session launch is in flight ([`refuse_during_launch`]).
 pub(super) fn submit_plan(
     offer: Offer,
     consent: Option<SetupConsent>,
@@ -590,7 +593,8 @@ pub(super) fn submit_plan(
             {
                 match &offer.target {
                     Target::New { .. } | Target::Environment(_) => {
-                        show(cx, |lines| lines.setup = Some(offer.key.clone()))
+                        show(cx, |lines| lines.setup = Some(offer.key.clone()));
+                        super::status::announce_new_host(cx);
                     }
                     Target::Registered { host, .. } => {
                         super::status::failed(*host, super::status::Action::Setup, cx);
@@ -655,27 +659,31 @@ fn reopen_new(offer: &Offer, problem: HostSentence, window: AnyWindowHandle, cx:
 /// Refuse `offer`'s submission because a session launch is in flight ([`super::launch_in_flight`]), sending nothing:
 /// the plan stays unused, and the user can probe again once the launch is over. A new host's refusal reads "Add host:
 /// not started, …", the words Add itself shows for the same refusal and the prefix the panel gives a helm refusal of a
-/// new host's setup: in Add host reopened, or on the Hosts panel's line if the user moved on. A registered host's
-/// refusal is on the panel's line, "Set up <host>: not started, …", naming the host as Remove's line does
-/// ([`not_started`]).
+/// new host's setup: in Add host reopened, or, if the user moved on, on the Hosts panel's line, with a window notice
+/// while Hosts is closed. A registered host's refusal is on the panel's line, "Set up <host>: not started, …", naming
+/// the host as Remove's line does ([`not_started`]).
 ///
 /// Add host reopens on a later turn of the app, not now: a submission from the confirmation's answer runs while the
 /// window is being updated, where updating it again would fail. Add host's own close of the dialog, on the path
 /// without asking, is queued before this, so the reopened dialog is not closed with it.
 fn refuse_during_launch(offer: Offer, window: AnyWindowHandle, cx: &mut App) {
-    let line = match &offer.target {
-        Target::New { .. } | Target::Environment(_) => {
-            not_started_line().text(format!("Add host: {}", super::LAUNCH_IN_FLIGHT))
-        }
-        Target::Registered { name, .. } => not_started_line()
-            .text("Set up ")
-            .host(name)
-            .text(format!(": {}", super::LAUNCH_IN_FLIGHT)),
+    let (about, line) = match &offer.target {
+        Target::New { .. } | Target::Environment(_) => (
+            About::NewHost,
+            not_started_line().text(format!("Add host: {}", super::LAUNCH_IN_FLIGHT)),
+        ),
+        Target::Registered { name, .. } => (
+            About::ListedHosts,
+            not_started_line()
+                .text("Set up ")
+                .host(name)
+                .text(format!(": {}", super::LAUNCH_IN_FLIGHT)),
+        ),
     };
     cx.defer(move |cx| {
         let problem = add::error_line().text(format!("Add host: {}", super::LAUNCH_IN_FLIGHT));
         if !reopen_new(&offer, problem, window, cx) {
-            not_started(line, cx);
+            not_started(about, line, cx);
         }
     });
 }
@@ -722,17 +730,21 @@ fn not_started_line() -> HostSentence {
     HostSentence::new("hosts-setup-not-started")
 }
 
-/// Show `line` ([`not_started_line`] and the refusal) on the Hosts panel's line, saying a setup, rerun or Update was
-/// not started because a session launch is in flight, or because the host's address changed under its open menu
-/// (`super::menu`), until the next setup, rerun or Update starts, Add host opens, or the UI session resets. The refusal
-/// is the app's own, of work that never started, so it is no record of the operation store, whose records are the
-/// helm's answers to work it was sent. Visible to the hosts module for Update's and the menu's own lines
-/// (`super::update`), which carry their own ids.
-pub(super) fn not_started(line: HostSentence, cx: &mut App) {
+/// Show `line` ([`not_started_line`] and the refusal) on the Hosts panel's line, saying a setup, rerun or Update, `about`
+/// what it concerns, was not started because a session launch is in flight, or because the host's address changed under
+/// its open menu (`super::menu`), until the next setup, rerun, Update or Uninstall starts, another such line replaces
+/// it, Add host opens, or the UI session resets. One about a new host is also announced while Hosts is closed
+/// ([`super::status::announce_new_host`]). The refusal is the app's own, of work that never started, so it is no record
+/// of the operation store, whose records are the helm's answers to work it was sent. Visible to the hosts module for
+/// Update's and the menu's own lines (`super::update`), which carry their own ids.
+pub(super) fn not_started(about: About, line: HostSentence, cx: &mut App) {
     let Some(store) = super::current_operations_id(cx) else {
         return;
     };
-    show(cx, |lines| lines.not_started = Some((store, line)));
+    show(cx, |lines| lines.not_started = Some((store, about, line)));
+    if about == About::NewHost {
+        super::status::announce_new_host(cx);
+    }
 }
 
 /// `POST /api/hosts/probe` for a registered host's setup rerun. SSH pins the entry and destination shown at the
@@ -784,7 +796,7 @@ pub(crate) fn rerun(
             .text("Re-run ")
             .host(&display_name(host))
             .text(format!(": {}", super::LAUNCH_IN_FLIGHT));
-        not_started(line, cx);
+        not_started(About::ListedHosts, line, cx);
         return;
     }
     let command = match rerun_command(host, how) {
@@ -945,14 +957,15 @@ fn settle_creation_rerun(offer: Offer, skips: bool, window: AnyWindowHandle, cx:
 }
 
 /// Turn on "Set up new hosts without asking" for the permanent answer: only its field of the preference row, under the
-/// row's key, as Settings' switch saves it. Not retried; a refusal shows on the Hosts panel's line (the module docs).
-/// While another preference save is in flight (from Settings, the templates dialog or a tunnel consent) the store refuses
-/// this one, which sends nothing and says so on the same line, so the user is not asked again later with no word why.
+/// row's key, as Settings' switch saves it. Not retried; a refusal shows on the Hosts panel's line, and in a window
+/// notice while Hosts is closed (the module docs). While another preference save is in flight (from Settings, the
+/// templates dialog or a tunnel consent) the store refuses this one, which sends nothing and says so in the same places,
+/// so the user is not asked again later with no word why.
 fn stop_asking(cx: &mut App) {
     use super::PermanentAnswer;
 
     super::save_permanent_answer(
-        crate::settings::skip_host_setup_command,
+        super::HostQuestion::Setup,
         |answer, cx| {
             let words = match answer {
                 PermanentAnswer::Admitted => None,
@@ -970,7 +983,9 @@ fn stop_asking(cx: &mut App) {
 /// are the operation store's record under that key, so a reset, which empties the store, takes them away), and a
 /// refused permanent answer's words, copied, because Settings' saves share the preference row's key and its record
 /// would show their refusals too, and a setup, rerun or Update the app didn't start. Each stays until Add host
-/// opens again or the next one of its kind starts. The panel redraws when it changes ([`observe_panel_lines`]).
+/// opens again or later work replaces or clears it: the next setup clears a refused one, the next permanent answer a
+/// refused one, and [`not_started`] and [`remedy_not_started`] say what clears theirs. The panel redraws when it changes
+/// ([`observe_panel_lines`]), and the notice that leads to the ones about a new host goes with them ([`show`]).
 ///
 /// The copied words carry the entity id of the operation store they came from, and show only while that is the current
 /// store: a reset drops everything that came from the helm (R-XC6EG), and a new
@@ -979,9 +994,9 @@ fn stop_asking(cx: &mut App) {
 struct PanelLines {
     setup: Option<OpKey>,
     stop_asking: Option<(EntityId, HostText)>,
-    /// A setup, rerun or Update the app did not start ([`not_started`] says why it wouldn't), with the id of the store
-    /// current then.
-    not_started: Option<(EntityId, HostSentence)>,
+    /// A setup, rerun, Update or Uninstall the app did not start ([`not_started`]), with the id of the store current
+    /// then and what it was about.
+    not_started: Option<(EntityId, About, HostSentence)>,
     /// The latest host menu remedy (Retry or Adopt) not started because a session launch was in flight, with the
     /// store's id and the remedy it names: a slot of its own, so other host work starting leaves it standing. It ends
     /// when that remedy starts on any host, when the other remedy is refused in its place, when Add host opens, or on a
@@ -991,9 +1006,11 @@ struct PanelLines {
 
 impl Global for PanelLines {}
 
-/// Change the panel's lines with `change`.
+/// Change the panel's lines with `change`, the only way they change, so that no window notice outlives the line it leads
+/// to ([`super::status::settle_notices`]).
 fn show(cx: &mut App, change: impl FnOnce(&mut PanelLines)) {
     change(cx.default_global::<PanelLines>());
+    super::status::settle_notices(cx);
 }
 
 /// Redraw the Hosts panel whenever its lines change, for as long as it keeps the subscription: the global notifies no
@@ -1002,7 +1019,8 @@ pub(crate) fn observe_panel_lines(cx: &mut Context<super::HostsPanel>) -> Subscr
     cx.observe_global::<PanelLines>(|_, cx| cx.notify())
 }
 
-/// Add host opened: what the panel's line said belongs to an earlier add, as the old panel's error did, so it goes.
+/// Add host opened: what the panel's line said belongs to an earlier add, as the old panel's error did, so it goes, and
+/// with it the notice that led there.
 pub(crate) fn forget_panel_lines(cx: &mut App) {
     show(cx, |lines| {
         lines.setup = None;
@@ -1021,14 +1039,10 @@ pub(crate) fn panel_lines(cx: &App) -> Vec<HostSentence> {
     let Some(lines) = cx.try_global::<PanelLines>() else {
         return Vec::new();
     };
-    let setup = lines.setup.as_ref().and_then(|key| {
-        let operations = session::current_operations(cx)?;
-        let failure = operations.read(cx).failure(key)?;
-        (failure.work == Work::Setup).then(|| {
-            HostSentence::new("hosts-add-error")
-                .text("Add host: ")
-                .host(&failure.message)
-        })
+    let setup = setup_refusal(lines, cx).map(|words| {
+        HostSentence::new("hosts-add-error")
+            .text("Add host: ")
+            .host(&words)
     });
     let current = super::current_operations_id(cx);
     let stop_asking = lines
@@ -1043,8 +1057,8 @@ pub(crate) fn panel_lines(cx: &App) -> Vec<HostSentence> {
     let not_started = lines
         .not_started
         .as_ref()
-        .filter(|(store, _)| Some(*store) == current)
-        .map(|(_, line)| line.clone());
+        .filter(|(store, _, _)| Some(*store) == current)
+        .map(|(_, _, line)| line.clone());
     let remedy_not_started = lines
         .remedy_not_started
         .as_ref()
@@ -1056,6 +1070,28 @@ pub(crate) fn panel_lines(cx: &App) -> Vec<HostSentence> {
         .chain(remedy_not_started)
         .chain(stop_asking)
         .collect()
+}
+
+/// The helm's words for the refused setup of a new host that `lines` holds, while the operation store still has them.
+fn setup_refusal(lines: &PanelLines, cx: &App) -> Option<HostText> {
+    let operations = session::current_operations(cx)?;
+    let failure = operations.read(cx).failure(lines.setup.as_ref()?)?;
+    (failure.work == Work::Setup).then(|| failure.message.clone())
+}
+
+/// Whether one of the panel's lines says that a new host or sandbox was not set up: what the window notice leads to
+/// ([`super::status::settle_notices`]). It judges the lines as [`panel_lines`] does, so the notice never leads to a line
+/// the panel doesn't draw.
+pub(super) fn new_host_waits(cx: &App) -> bool {
+    let Some(lines) = cx.try_global::<PanelLines>() else {
+        return false;
+    };
+    let current = super::current_operations_id(cx);
+    let not_started = lines
+        .not_started
+        .as_ref()
+        .is_some_and(|(store, about, _)| Some(*store) == current && *about == About::NewHost);
+    not_started || setup_refusal(lines, cx).is_some()
 }
 
 // ---- The plan -------------------------------------------------------------------------------------------------------

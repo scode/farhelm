@@ -77,6 +77,7 @@ use super::listed;
 use super::offers::{self, Update};
 use super::refusal;
 use super::setup_sign_in;
+use super::status::About;
 use crate::components::{Button, HoverHelp, Role, Tier};
 use crate::environment_ui::ProviderUi;
 use crate::focus::{self, Mark};
@@ -163,7 +164,8 @@ fn start_as(verb: &'static str, host: i64, mark: Mark, window: &mut Window, cx: 
             return;
         };
         let line = not_started_line().text(verb).host(&name);
-        super::setup::not_started(line.text(format!(": {}", super::LAUNCH_IN_FLIGHT)), cx);
+        let line = line.text(format!(": {}", super::LAUNCH_IN_FLIGHT));
+        super::setup::not_started(About::ListedHosts, line, cx);
         return;
     }
     if start_with(
@@ -222,7 +224,7 @@ pub(crate) fn start_all(hosts: &[i64], mark: Mark, window: &mut Window, cx: &mut
     // One line for the press, not one per host it would have updated.
     if super::launch_in_flight(cx) {
         let line = not_started_line().text(format!("Update all: {}", super::LAUNCH_IN_FLIGHT));
-        super::setup::not_started(line, cx);
+        super::setup::not_started(About::ListedHosts, line, cx);
         return;
     }
     let Some(operations) = session::current_operations(cx) else {

@@ -854,7 +854,7 @@ fn still_at(host: i64, address: Option<&str>, command: &str, cx: &mut App) -> bo
         .text(format!("{command} "))
         .host(&display_name(&view))
         .text(format!(": {ADDRESS_CHANGED}"));
-    super::setup::not_started(line, cx);
+    super::setup::not_started(super::status::About::ListedHosts, line, cx);
     false
 }
 

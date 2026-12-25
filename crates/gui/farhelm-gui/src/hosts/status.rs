@@ -31,6 +31,10 @@
 //!   only the preference), or a press of the Settings switch ([`auto_update_chosen`]). A save the operation store
 //!   refuses because another preference save is in flight is a failed save too: nothing was saved.
 //!
+//! - **The notice for a message only Hosts shows** (R-1AZV3): a new host's setup that didn't start has no row and no
+//!   avatar to mark, so while Hosts is closed a window notice says that there is something to read there
+//!   ([`announce_new_host`]). It goes when Hosts opens or when that message goes ([`settle_notices`]).
+//!
 //! ## What is kept, and for how long
 //!
 //! The warnings, whether Hosts is open, and Always update's choice, waiting save and failure live in one app global
@@ -47,7 +51,7 @@
 //! ## Not ported
 //!
 //! R-NCQ3X has an uncertain first Add warn the host that registered for it, if one did; here a new host's setup refused
-//! before the helm registered it has no host to warn and shows its existing Add notice, and a first Add whose run then
+//! before the helm registered it has no host to warn and gets the window notice above, and a first Add whose run then
 //! fails warns through the pushed progress like any setup. A destination or installation change has no warning of its
 //! own (R-8TFXG: one "that leaves an Update outcome uncertain warns that same host entry"): an Update left uncertain
 //! around such a change warns only through its own refusal, its run's failure, or its run's withdrawal. The old app's
@@ -74,6 +78,7 @@ use super::update;
 pub use super::update::Urgency;
 use crate::focus::Mark;
 use crate::host_text::HostText;
+use crate::notices::{self, Notice};
 use crate::operations::{NotStarted, OpKey, Outcome, Work};
 use crate::session;
 
@@ -465,14 +470,51 @@ pub(crate) fn failed(host: i64, action: Action, cx: &mut App) {
     change(cx, |state| state.raise(host, action));
 }
 
-/// Hosts shows now: acknowledge every warning, and warn of nothing while it shows. The Hosts panel's `shown`.
+/// Hosts shows now: acknowledge every warning, and warn of nothing while it shows. The notice that a message waits
+/// there has done its work. The Hosts panel's `shown`.
 pub(super) fn opened(cx: &mut App) {
     change(cx, State::opened);
+    notices::withdraw(Notice::HostSetupNotStarted, cx);
+}
+
+/// Whether Hosts shows now, so that a line drawn there is where the user sees it. `false` while the window is inert.
+pub(super) fn hosts_show(cx: &App) -> bool {
+    kept(cx).is_some_and(|state| state.open)
 }
 
 /// Hosts no longer shows. The Hosts panel's `hidden`.
 pub(super) fn closed(cx: &mut App) {
     change(cx, |state| state.open = false);
+}
+
+// ---- The notice for a message only Hosts shows ----------------------------------------------------------------------
+
+/// What a line at the top of Hosts about work not started concerns, which decides whether a window notice leads to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum About {
+    /// A host or sandbox that Hosts doesn't list yet, so nothing but the line can say that adding it stopped.
+    NewHost,
+    /// One or more hosts that Hosts lists.
+    ListedHosts,
+}
+
+/// The line at the top of Hosts now says why a new host or sandbox was not set up ([`setup::panel_lines`]): post the
+/// notice that leads there, unless Hosts shows. Call it after writing the line, since a notice without a line is
+/// withdrawn ([`settle_notices`]).
+///
+/// [`setup::panel_lines`]: super::setup::panel_lines
+pub(super) fn announce_new_host(cx: &mut App) {
+    if !hosts_show(cx) {
+        notices::post(Notice::HostSetupNotStarted, cx);
+    }
+}
+
+/// Withdraw the notice once Hosts no longer has the message it leads to. Called wherever such a line changes, and on
+/// every change of the store, which covers a reset: it drops the lines along with everything else from the helm.
+pub(super) fn settle_notices(cx: &mut App) {
+    if !super::setup::new_host_waits(cx) {
+        notices::withdraw(Notice::HostSetupNotStarted, cx);
+    }
 }
 
 /// Follow the current store's host progress, host list and preferences ([`State::observe`]): the Hosts panel calls it

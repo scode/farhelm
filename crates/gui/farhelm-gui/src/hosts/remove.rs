@@ -52,7 +52,8 @@
 //!   whether or not that save succeeds, so a refusal of the save shows on the panel's line, "Remove hosts without
 //!   asking:" and the helm's words, or Settings' words for a press refused that way ([`Refused::WORDS`], "Not saved:"
 //!   and the store's shared reason) when the operation store refused it because another preference save was in flight,
-//!   until the next permanent answer, a reset, or the preference turning on.
+//!   until the next permanent answer, a reset, or the preference turning on. While Hosts is closed a window notice says
+//!   so as well and opens the setting ([`super::save_permanent_answer`]).
 //!
 //! NOTE: Three of the recorded deviations (`docs/gpui/parity/settings-and-hosts.md`). The old dialog turned its summary
 //! into a red "Farhelm refused this action" and drew the reason below the explanation in the body's ink; the prompt's
@@ -582,16 +583,16 @@ fn refused_line(words: &HostText) -> HostSentence {
 const REFUSED_LEAD_IN: &str = "Couldn't remove this host: ";
 
 /// Turn on "Remove hosts without asking" for the permanent answer: only its field of the preference row, under the
-/// row's key, as Settings' switch saves it. Not retried. A refusal shows on the Hosts panel's line (the module docs),
-/// and so does the operation store's refusal to start it while another save is in flight under the preference row's
-/// key: Settings' switches, the template editor, ntfy's form, the checkout field and the setup confirmation's own
-/// permanent answer all save there, and their work outlives the views that started it, so one can still be in flight
-/// while this question is open.
+/// row's key, as Settings' switch saves it. Not retried. A refusal shows on the Hosts panel's line, and in a window
+/// notice while Hosts is closed (the module docs), and so does the operation store's refusal to start it while another
+/// save is in flight under the preference row's key: Settings' switches, the template editor, ntfy's form, the checkout
+/// field and the setup confirmation's own permanent answer all save there, and their work outlives the views that
+/// started it, so one can still be in flight while this question is open.
 fn stop_asking(cx: &mut App) {
     use super::PermanentAnswer;
 
     super::save_permanent_answer(
-        crate::settings::skip_host_remove_command,
+        super::HostQuestion::Remove,
         |answer, cx| {
             let line = match answer {
                 PermanentAnswer::Admitted => None,

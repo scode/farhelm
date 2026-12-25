@@ -247,7 +247,9 @@ notice. The picker closes on selection and the recording may have ended before t
 separate form (R-2743Q).
 
 Exceptions: a trust hint's Don't show again save that fails after its session has left the screen is best effort and
-surfaces no error (R-CJ2QS).
+surfaces no error (R-CJ2QS). A host dialog's permanent answer has no switch beside it to show the error, so its failed
+save shows in Hosts, or while Hosts is closed in a window notice that opens the setting (R-9BKQW) and goes once that
+choice is on.
 
 Why: for the host confirmation choices and opt-out-on there is no optimistic copy, so a failed save never took effect,
 and silence would hide why the switch snapped back.
@@ -256,7 +258,9 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_save_restores_the_stored_value_and_shows_the_error_beside_the_switch,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_link_choice_shows_the_stored_choice_and_a_failure_line,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::idle_auto_suspend_refusal_reveals_the_restored_custom_duration,
-review
+test:crates/gui/farhelm-gui/src/hosts/setup/tests.rs::an_unsaved_dont_ask_again_posts_a_notice_that_opens_its_setting,
+test:crates/gui/farhelm-gui/src/hosts/setup/tests.rs::the_unsaved_dont_ask_again_notice_goes_once_the_choice_is_on,
+test:crates/gui/farhelm-gui/src/hosts/remove/tests.rs::an_unsaved_dont_ask_again_for_removal_posts_a_notice, review
 
 ### R-MX3GK: A failed newest save reverts the shared choice
 
@@ -332,8 +336,8 @@ The messages: the launcher's refusal after Launch for a missing Tensorlake API k
 sandbox size is invalid, whose disk is too small for its snapshot or whose setup details are unavailable; Restart with's
 refusal after Restart for a custom agent that was deleted or no longer supports resumption; New sandbox's setup line,
 while a key is missing (R-DHHS2); Add host's line about a missing Tensorlake API key (R-Y8MF7); a changed host identity,
-where the SSH destination can be edited; and a failed What's new opt-out. In the Restart menu, only lost resumption has
-the entry (R-3TSBX).
+where the SSH destination can be edited; a failed What's new opt-out; and a failed "don't ask again" for host setup or
+removal, when it is reported in a window notice. In the Restart menu, only lost resumption has the entry (R-3TSBX).
 
 The refusal about unavailable setup details goes away without a recheck, and the next Launch gives it again if it still
 holds; a launcher waiting behind its notice keeps it (R-G2CDR). Other settings keep their own rules: the checkout folder
@@ -342,6 +346,8 @@ launcher that is already open (R-H5QV0). While Add host asks for a Tensorlake AP
 Settings closes, so a key saved there brings up its sandbox form without another click (R-Y8MF7).
 
 enforced_by: test:crates/gui/farhelm-gui/src/whats_new/tests.rs::a_refused_opt_out_offers_its_setting,
+test:crates/gui/farhelm-gui/src/hosts/setup/tests.rs::an_unsaved_dont_ask_again_posts_a_notice_that_opens_its_setting,
+test:crates/gui/farhelm-gui/src/hosts/remove/tests.rs::an_unsaved_dont_ask_again_for_removal_posts_a_notice,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_refusals_button_opens_the_setting_it_names,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_refusal_no_setting_fixes_has_no_button,
 test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::the_ssh_key_button_gets_focus_once_the_account_answers,

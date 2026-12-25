@@ -435,6 +435,7 @@ fn a_failed_check_can_retry_and_all_dismissals_record_the_release(cx: &mut TestA
 /// went away with the notice (Linux).
 #[gpui::test]
 fn a_refused_opt_out_offers_its_setting(cx: &mut TestAppContext) {
+    const OPEN_SETTINGS: &str = "notice-open-settings-UpgradeHighlightsOptOutFailed";
     keep_host(
         cx,
         Box::new(|_, _| Box::pin(async { Ok(UpgradeNotes::Show(highlights())) })),
@@ -474,7 +475,7 @@ fn a_refused_opt_out_offers_its_setting(cx: &mut TestAppContext) {
         "premise: the refused opt-out posted its notice"
     );
     assert_eq!(
-        label(main.cx, "notice-open-settings").as_deref(),
+        label(main.cx, OPEN_SETTINGS).as_deref(),
         Some("Open Settings → App")
     );
 
@@ -493,7 +494,7 @@ fn a_refused_opt_out_offers_its_setting(cx: &mut TestAppContext) {
             "premise: the session's terminal has focus before the press"
         );
         main.helm.commands();
-        click(main.cx, "notice-open-settings");
+        click(main.cx, OPEN_SETTINGS);
         assert_eq!(
             focused_id(main.cx).as_deref(),
             Some("settings-show-whats-new"),

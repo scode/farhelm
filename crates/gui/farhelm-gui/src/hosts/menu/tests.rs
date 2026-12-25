@@ -29,7 +29,7 @@ use super::{HostKind, settings_words};
 use crate::actions::THIS_PLATFORM;
 use crate::hosts::progress::tests::step;
 use crate::hosts::tests::{
-    aliased, connected, connected_with, connecting, host, hosts, local_down, open_panel,
+    aliased, answer, connected, connected_with, connecting, host, hosts, local_down, open_panel,
     open_panel_in_column, progress, reference_hosts, run, start_work,
 };
 use crate::layers;
@@ -1277,53 +1277,14 @@ fn the_apps_own_update_check_waits_for_no_launch(cx: &mut TestAppContext) {
 
 // ---- The menu in the real main view --------------------------------------------------------------------------------
 
-/// The real main view over the reference hosts, `build-box` (2) with a failed setup run, so it offers Re-run; one
-/// session, `a`, open; the Welcome card seen; in a 1200 by 700 window with every command sent at startup answered. The
-/// tests here need what only the main view draws together: the Hosts panel or the session list, beside the host rail
-/// and its foot.
+/// The real main view ([`crate::hosts::tests::main_view`]) with `build-box` (2) holding a failed setup run, so it offers
+/// Re-run. The tests here need what only the main view draws together: the Hosts panel or the session list, beside the
+/// host rail and its foot.
 fn main_view(
     cx: &mut TestAppContext,
 ) -> (farhelm_helm_client::fake::FakeHelm, &mut VisualTestContext) {
-    use crate::hosts::tests::{progress, run};
-    use crate::session_list::host_rail::tests::answer_everything;
-    use crate::session_list::tests::{listing, open_main, preferences_state, session};
-    use farhelm_proto::provisioning::{ProvisioningOperation, RunStatus};
-    let snapshot = vec![
-        listing(&["a"], &[session("a")]),
-        preferences_state(farhelm_proto::ui_channel::Preferences {
-            visit_history: vec!["a".to_owned()],
-            welcome_seen: Some(true),
-            ..Default::default()
-        }),
-        hosts(&reference_hosts()),
-        progress(&[run(2, ProvisioningOperation::Add, RunStatus::Failed)]),
-    ];
-    let (mut fake, cx) = open_main(cx, snapshot);
-    cx.simulate_resize(size(px(1200.), px(700.)));
-    answer_everything(&mut fake);
-    test_support::settle(cx);
-    (fake, cx)
-}
-
-/// Answer the one command the window sent to `path` since the last look with `status` and `body`, and any other it
-/// sent meanwhile (the list's own bookkeeping) as done; fails if none went to `path`. It checks nothing about those
-/// others, so a stray request among them goes unnoticed: a test that must show something was not sent looks itself.
-fn answer(
-    fake: &mut farhelm_helm_client::fake::FakeHelm,
-    path: &str,
-    status: u16,
-    body: Option<serde_json::Value>,
-) {
-    let mut found = false;
-    for command in fake.commands() {
-        if command.path == path && !found {
-            fake.reply(command.id, status, body.clone());
-            found = true;
-        } else {
-            fake.reply(command.id, 200, None);
-        }
-    }
-    assert!(found, "a command went to {path}");
+    let failed = progress(&[run(2, ProvisioningOperation::Add, RunStatus::Failed)]);
+    crate::hosts::tests::main_view(cx, Default::default(), vec![failed])
 }
 
 /// Open a host's menu from its rail avatar, drawn under `avatar` (`host-rail-host-<id>`), with a right press, as a

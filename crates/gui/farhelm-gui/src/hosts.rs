@@ -170,6 +170,7 @@ use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, HostText};
 use crate::layers::{self, Anchor, LayerId};
 use crate::local_time::{self, Zone};
+use crate::notices::{self, Notice};
 use crate::operations::{Command, Failure, NotStarted, OpKey, Outcome, Work};
 use crate::render_count;
 use crate::session::{self, PerSession};
@@ -311,11 +312,15 @@ impl HostsPanel {
     /// Record what the current store's host progress says about each host's run ([`progress::follow_current`]), now.
     /// Reaching the panel's ticker hold through [`PerSession::current`] here, on every change of the connection, is
     /// also what drops the pulse and the clock as soon as a reset replaces the UI session, whether or not the panel is
-    /// drawn. The rail's state ([`status::follow`]) and the uninstall's removal notice ([`uninstall::follow`]) follow
-    /// the same changes from here. Retire the disclosure on recovery, removal or a different connection.
+    /// drawn. The rail's state ([`status::follow`]), the uninstall's removal notice ([`uninstall::follow`]) and the
+    /// window notices that lead to Hosts or its settings ([`status::settle_notices`], [`settle_question_notices`])
+    /// follow the same changes from here, also while Hosts is closed. Retire the disclosure on recovery, removal or a
+    /// different connection.
     fn follow_runs(&mut self, cx: &mut Context<Self>) {
         status::follow(cx);
         uninstall::follow(cx);
+        status::settle_notices(cx);
+        settle_question_notices(cx);
         let runs = self.runs.current(cx);
         // A retry after a restored sign-in wait has no previous diagnostic. Keep the user's choice
         // through that attempt too, so a failure appears as soon as the helm reports it.
@@ -1291,17 +1296,69 @@ enum PermanentAnswer {
     Refused(HostText),
 }
 
-/// Save a confirmation's permanent answer under the same key Settings uses.
+/// The questions a host dialog's "don't ask again" turns off. Each has a switch under Settings → Hosts that turns it
+/// back on, which is also where a user goes when the answer could not be saved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HostQuestion {
+    /// The question before setting up a new SSH host.
+    Setup,
+    /// The question before a host is forgotten.
+    Remove,
+}
+
+impl HostQuestion {
+    /// The preference save that turns the question off, as its switch sends it.
+    fn command(self) -> Result<Command, farhelm_helm_client::PathError> {
+        match self {
+            HostQuestion::Setup => crate::settings::skip_host_setup_command(),
+            HostQuestion::Remove => crate::settings::skip_host_remove_command(),
+        }
+    }
+
+    /// Whether the question is still asked, as far as the helm's pushed preferences say.
+    fn asks(self, cx: &App) -> bool {
+        match self {
+            HostQuestion::Setup => setup::asks_first(cx),
+            HostQuestion::Remove => remove::asks_first(cx),
+        }
+    }
+}
+
+/// Withdraw the notice about a "don't ask again" that was not saved ([`Notice::HostQuestionStays`]) once its question is
+/// off, however that came about: the notice would contradict the switch. The panel calls it whenever the store changes.
+fn settle_question_notices(cx: &mut App) {
+    for question in [HostQuestion::Setup, HostQuestion::Remove] {
+        if !question.asks(cx) {
+            notices::withdraw(Notice::HostQuestionStays(question), cx);
+        }
+    }
+}
+
+/// Save `question`'s permanent answer under the same key Settings uses, and report what became of it: `show` writes the
+/// panel's line, and while Hosts is closed, where nobody sees that line, a notice says it too (R-GP73S). Sending an
+/// answer withdraws the notice of an earlier one, whose failure it overtakes (R-FN7TM).
 /// A reset retires the store and leaves its generic connection notice to explain the loss.
 fn save_permanent_answer(
-    make_command: fn() -> Result<Command, farhelm_helm_client::PathError>,
+    question: HostQuestion,
     show: fn(PermanentAnswer, &mut App),
     cx: &mut App,
 ) {
+    let report = move |answer: PermanentAnswer, cx: &mut App| {
+        let notice = Notice::HostQuestionStays(question);
+        match answer {
+            PermanentAnswer::Admitted => notices::withdraw(notice, cx),
+            PermanentAnswer::Busy | PermanentAnswer::Refused(_) => {
+                if !status::hosts_show(cx) && question.asks(cx) {
+                    notices::post(notice, cx);
+                }
+            }
+        }
+        show(answer, cx);
+    };
     let Some(operations) = session::current_operations(cx) else {
         return;
     };
-    let command = match make_command() {
+    let command = match question.command() {
         Ok(command) => command,
         Err(error) => {
             tracing::debug!(?error, "the permanent answer's preference not built");
@@ -1311,13 +1368,13 @@ fn save_permanent_answer(
     let started = operations.update(cx, |operations, cx| {
         operations.start(&OpKey::preferences(), command, cx, move |settled, cx| {
             if let Outcome::Refused(refusal) = &settled.outcome {
-                show(PermanentAnswer::Refused(refusal.words.clone()), cx);
+                report(PermanentAnswer::Refused(refusal.words.clone()), cx);
             }
         })
     });
     match started {
-        Ok(()) => show(PermanentAnswer::Admitted, cx),
-        Err(NotStarted::Busy(_)) => show(PermanentAnswer::Busy, cx),
+        Ok(()) => report(PermanentAnswer::Admitted, cx),
+        Err(NotStarted::Busy(_)) => report(PermanentAnswer::Busy, cx),
         Err(not_started) => {
             tracing::debug!(?not_started, "the permanent answer's preference not sent")
         }
