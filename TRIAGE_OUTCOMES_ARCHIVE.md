@@ -78321,3 +78321,64 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   wait is optional and adds about 50 more. About 15 lines, tests included.
 - Execution: Fixed as decided. Change `qrqztszsvzss`, bookmark `plan/tests-helm-connections/09-create-launch-wait`,
   [#6561](https://github.com/scode/farhelm/pull/6561/changes).
+
+## settings-footer-claims-switches-save.md
+
+- Outcome: `fix code`
+- Assessment: On the Notifications page of Settings, the footer says switches save right away. The sound switches do,
+  but the ones for ntfy alerts, blocked agents and quiet hours look the same and wait for Save. The footer corrects
+  itself once you flip one, and closing asks about unsaved changes. Confirmed. Checked on main (`230cbcdb1`) by reading
+  the code, not reproduced. settings.rs, FOOTER_NOTE: 'Switches save right away. Form changes wait for Save.', drawn on
+  every page without unsaved changes except custom agents, which are left out for this same reason (about 2193-2195).
+  The Notifications page draws the immediate switches and the ntfy form together (section body, about 1960). R-8BSR6
+  makes the latter one form with one Save. The words 'Form changes wait for Save' hint at it without saying which
+  switches belong to a form. Not verified: That the form's switches look identical was taken from the finding (ntfy.rs).
+  Bucket: `other`. 'other' is right: the choice is never lost silently.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: Reword the note, for example 'Switches outside a form save right away. Form changes wait for
+  Save.', or give Notifications its own note. About 10 lines, tests included.
+- Execution: Fixed as decided. Change `xpllnozvusvx`, bookmark
+  `plan/settings-pages-keep-edits/01-true-words`,
+  [#6540](https://github.com/scode/farhelm/pull/6540/changes).
+
+## checkouts-page-claims-live-updates.md
+
+- Outcome: `fix code`
+- Assessment: A label on the Checkouts settings page says changes made from the command line or by an agent show up
+  right away. They don't: the page keeps showing the values it read when it opened. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. settings/frame.rs has_live_choices (about :171) includes Checkouts,
+  with the tooltip 'Changes from the command line or an agent show here right away.' (about :470). settings/checkouts.rs
+  says of its values 'which the helm does not push', and the command line writes them straight to the store (helm
+  checkout_config.rs, about :1745). A save over a changed value is refused, not silently overwritten (R-C4076). Bucket:
+  `other`. other is right: a stale save is refused, so nothing is overwritten.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: Drop the label from that page. Larger shape: read the values again when the page is shown. About
+  15 lines, tests included.
+- Execution: Fixed as decided. Change `xpllnozvusvx`, bookmark
+  `plan/settings-pages-keep-edits/01-true-words`,
+  [#6540](https://github.com/scode/farhelm/pull/6540/changes).
+
+## credential-delete-says-saving.md
+
+- Outcome: `fix code`
+- Assessment: You delete a saved credential in Settings. While Farhelm works, the line above the buttons says it is
+  saving, which is the opposite of what you asked for. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. settings/credentials/editor.rs, footer() (about :411), shows one fixed 'Saving…' line and accessible name
+  whenever busy() holds, and busy() is saving or deleting. The deletion is normally short, so it is a brief flash. Not
+  verified: How long the line is visible in practice. Bucket: `other`. other is right: brief wrong wording.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: Say 'Deleting…' while the deletion is out. About 12 lines, tests included.
+- Execution: Fixed as decided. Change `xpllnozvusvx`, bookmark
+  `plan/settings-pages-keep-edits/01-true-words`,
+  [#6540](https://github.com/scode/farhelm/pull/6540/changes). The queue
+  file also named a second case that this outcome does not decide and that was not built: "Saving…" also shows, for up
+  to 20 seconds, while a replaced token that is already stored is sent to the hosts that use it.

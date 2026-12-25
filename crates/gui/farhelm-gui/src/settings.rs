@@ -224,8 +224,14 @@ const SUMMARY_WITH_APP: &str = "For every host on this helm, plus this app";
 /// summary, so these are its words cut short rather than words of their own.
 const SUMMARY: &str = "For every host on this helm";
 
-/// The footer explains why forms and ordinary switches behave differently.
+/// The footer explains why forms and ordinary switches behave differently. True on every page that draws it, which is
+/// why Notifications has a note of its own ([`NOTIFICATIONS_NOTE`]). Search results, which mix pages, draw it too.
 const FOOTER_NOTE: &str = "Switches save right away. Form changes wait for Save.";
+
+/// Notifications' own footer note, by the names of its cards: Blocked agents and ntfy alerts are one form, and its
+/// switches look just like the sound switches above them, so "switches save right away" would be untrue there.
+const NOTIFICATIONS_NOTE: &str =
+    "Sounds and announcements save right away. Blocked agents and ntfy alerts wait for Save.";
 
 /// Both close buttons and Escape go through the same draft check.
 const CLOSE_HELP: &str = "Close Settings. Farhelm asks first if you have unsaved changes.";
@@ -2211,8 +2217,14 @@ impl Render for SettingsDialog {
         let frame = if let Some(name) = note {
             frame.footer_lead(editing::unsaved_lead("settings-unsaved", name, palette))
         } else if !confirming && self.shown.custom_agent_key().is_none() {
-            // A custom registration stores its capability checkboxes together with the other draft fields.
-            frame.note(FOOTER_NOTE)
+            // A custom registration stores its capability checkboxes together with the other draft fields. Search
+            // results cover the page, so they never get Notifications' note.
+            let notifications = !searching && self.shown == Section::Notifications;
+            frame.note(if notifications {
+                NOTIFICATIONS_NOTE
+            } else {
+                FOOTER_NOTE
+            })
         } else {
             frame
         };

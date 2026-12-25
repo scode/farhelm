@@ -1434,13 +1434,20 @@ fn back_and_cancel_discard_the_draft_without_asking(cx: &mut TestAppContext) {
     );
 }
 
+/// Check that the credential editor's progress line says `words`, on screen and to assistive technology.
+fn assert_progress(cx: &mut VisualTestContext, words: &str) {
+    assert_eq!(label_of(cx, "credential-saving").as_deref(), Some(words));
+    assert!(painted(cx).contains(words), "{words} is on screen");
+}
+
 /// R-32JTB: waiting for the helm's round trip after Save is accepted, so the editor does not let the user
 /// leave while its save or Delete is out. Leaving early used to drop the reply, so a replacement's delivery failures
 /// never reached the overview, and a late Delete reply needed a guard against closing an editor opened since.
 /// Specified: while a replacement's save is out, Back and Cancel are unavailable and a click on Cancel sends nothing and
 /// keeps the editor; the done reply with a host it did not reach closes the editor and shows that host on the overview.
 /// While a Delete is out, Back and Cancel are unavailable likewise and Cancel keeps the editor; the done reply closes it
-/// and reads the catalog again.
+/// and reads the catalog again. The line above the buttons names the work that is out, "Saving…" or "Deleting…": a
+/// Delete that says it is saving reads as the opposite of what was asked for.
 #[gpui::test]
 fn back_and_cancel_wait_for_a_save_or_delete(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
@@ -1451,6 +1458,7 @@ fn back_and_cancel_wait_for_a_save_or_delete(cx: &mut TestAppContext) {
     press(cx, "credential-save");
     let (save, method, _, _) = one_command(&mut helm);
     assert_eq!(method, Method::Put, "the premise: the save is out");
+    assert_progress(cx, "Saving…");
     assert_eq!(available(cx, "credential-back"), Some(false));
     assert_eq!(available(cx, "credential-cancel"), Some(false));
     click(cx, "credential-cancel");
@@ -1479,6 +1487,7 @@ fn back_and_cancel_wait_for_a_save_or_delete(cx: &mut TestAppContext) {
     delete_credential(cx);
     let (delete, method, _, _) = one_command(&mut helm);
     assert_eq!(method, Method::Delete, "the premise: the Delete is out");
+    assert_progress(cx, "Deleting…");
     assert_eq!(available(cx, "credential-back"), Some(false));
     assert_eq!(available(cx, "credential-cancel"), Some(false));
     click(cx, "credential-cancel");

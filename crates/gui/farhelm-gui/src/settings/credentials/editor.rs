@@ -475,13 +475,19 @@ impl Editor {
                     error.map(|reason| choices::failure_outcome("credential-error", reason, cx)),
                 )
                 .children(busy.then(|| {
+                    // The same line for both kinds of work, naming the one that is out.
+                    let progress = if this.deleting {
+                        "Deleting…"
+                    } else {
+                        "Saving…"
+                    };
                     choices::outcome_line(
                         "credential-saving",
                         Role::Status,
                         theme::color(palette.fg_0),
                     )
-                    .aria_label("Saving…")
-                    .child("Saving…")
+                    .aria_label(progress)
+                    .child(progress)
                 }))
                 .into_any_element()
         });
