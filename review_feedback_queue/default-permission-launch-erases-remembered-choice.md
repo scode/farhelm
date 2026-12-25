@@ -33,7 +33,7 @@ when the launched agent offers only one mode, or when the user did not touch the
 Possible cover: R-RMC2Y says that such a launch clears the memory "instead of preselecting YOLO for another harness".
 That explains why YOLO is not stored. It does not explain why an earlier deliberate choice is erased, since leaving it
 alone would satisfy the reason too. The triage decision on `custom-permission-clears-default-untested.md` in
-`TRIAGE_OUTCOMES.md` confirmed the clearing for Custom, which is not part of this item.
+`TRIAGE_OUTCOMES_ARCHIVE.md` confirmed the clearing for Custom, which is not part of this item.
 
 Confidence: confirmed from source.
 
