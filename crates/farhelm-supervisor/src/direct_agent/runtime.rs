@@ -4489,15 +4489,9 @@ async fn serve(
     // connection is given up and the next one tries again, the link
     // unavailable meanwhile, as a terminal host's adoption does
     // (`Unavailability::ChildUnpinned`).
-    let child = match pin_child(&mut connection).await {
-        Ok((Child::Running(root), _)) => Some(root),
-        // The pin asked `Info` again, still before `Read`: a child reaped
-        // since the connection's first `Info` is an exit to wait for before
-        // the protocol begins (`Core::caught_up_with`).
-        Ok((Child::Reaped, pinned)) => {
-            info.child_exit = info.child_exit.or(pinned.child_exit);
-            None
-        }
+    let (child, newest) = match pin_child(&mut connection).await {
+        Ok((Child::Running(root), newest)) => (Some(root), newest),
+        Ok((Child::Reaped, newest)) => (None, newest),
         Ok((Child::Unpinned, info)) => {
             return Ended::Lost(format!(
                 "the host says its child {} runs, but the child could not be read to pin it",
@@ -4505,6 +4499,16 @@ async fn serve(
             ));
         }
         Err(error) => return Ended::Lost(error.to_string()),
+    };
+    // The pin asked again, still before `Read`, and only its newest answer
+    // may settle the record (`Core::reconcile`): the connection counts the
+    // input that answer reports written or discarded as settled, so nothing
+    // asks again for a message an older one left pending (R-650Q4). A child
+    // reaped since the first answer is an exit to wait for before the
+    // protocol begins (`Core::caught_up_with`).
+    info = Info {
+        child_exit: info.child_exit.or(newest.child_exit),
+        ..newest
     };
     // This write may land after `close()`, which only marks the runtime
     // closed: a caller that read the pin after closing (Restart) can miss
@@ -4520,6 +4524,8 @@ async fn serve(
     // before it closes the runtime (`LaunchedHost::child_to_sweep`).
     {
         let mut state = shared.state.lock().expect("direct agent state lock");
+        // Output may have come since the first answer.
+        state.unread |= (state.core.as_ref()).is_none_or(|core| core.offset() < info.end);
         state.child = child;
         // The tag above names this session, so the process serving this
         // connection is the session's host: what a teardown that can no

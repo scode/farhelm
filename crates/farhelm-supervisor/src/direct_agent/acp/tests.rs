@@ -2641,7 +2641,7 @@ fn id_of(text: &str) -> String {
 }
 
 /// A prompt with no attachments.
-fn prompt(text: &str) -> DirectAgentInput {
+pub(crate) fn prompt(text: &str) -> DirectAgentInput {
     DirectAgentInput::SendPrompt {
         text: text.to_string(),
         attachments: Vec::new(),

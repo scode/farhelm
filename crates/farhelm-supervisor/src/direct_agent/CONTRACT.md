@@ -1073,6 +1073,7 @@ whether or not the lost message is still in its record.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::reconciliation_settles_each_message_against_the_hosts_positions,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_message_settled_during_the_child_pin_is_settled_by_the_adoption,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_start_whose_input_breaks_fails_unless_the_agent_ends,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_live_agent_that_stops_reading_its_input_fails_its_start,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replacement_learns_what_no_accepted_checkpoint_holds,

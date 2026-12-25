@@ -377,11 +377,6 @@ consequences.
   other-host, and template actions even when "Run farhelm commands without asking" is on, contradicting active
   permissions (`R-4WE27`/`R-532BN`; borderline `high`/`other`, elevated from reviewer's `other`).
 
-- [`trailing-adoption-discards-pin-child-info.md`](trailing-adoption-discards-pin-child-info.md) — Direct-agent
-  `serve()` (`direct_agent/runtime.rs:3637`) discards `pin_child`'s fresher `Info` (which updates
-  `connection.input.drained`), leaving `Delivery::Inherited` intents permanently unsettled if pending input drains or
-  stdin closes while the child stays running during child pinning.
-
 - [`trailing-transfer-export-frame-not-cleared.md`](trailing-transfer-export-frame-not-cleared.md) —
   `Transfer::export_frame` (`settings/transfer.rs:1197`) is never cleared when leaving Export & import or entering
   Settings search, bypassing the `ActionFrame` presentation gate on return (borderline `high`/`other`, elevated from
