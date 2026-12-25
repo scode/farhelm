@@ -20,7 +20,7 @@ use farhelm_proto::ui_channel::{
 use farhelm_proto::{LifecycleDirection, TunnelState, TunnelView};
 use gpui::SharedString;
 
-use crate::environment_ui::ProviderUi;
+use crate::environment_ui::{ProviderUi, cpu_count};
 use crate::host_text::{HostSentence, HostText};
 use crate::hosts::identity::display_name;
 use crate::hosts::offers::{HostKind, runs_newer_version};
@@ -352,8 +352,9 @@ fn machine_line(line: HostSentence, host: &HostView) -> Option<HostSentence> {
     }
     if let Some(size) = environment.size {
         line = line.text(format!(
-            " · {} CPUs · {} GB memory",
-            size.cpus, size.memory_gb
+            " · {} · {} GB memory",
+            cpu_count(size.cpus),
+            size.memory_gb
         ));
     }
     Some(line)

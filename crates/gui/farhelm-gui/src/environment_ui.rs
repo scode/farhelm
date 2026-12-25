@@ -378,7 +378,6 @@ impl CreationSummary {
             ProviderKind::Podman => None,
             ProviderKind::Tensorlake => {
                 let size = scope.size?;
-                let unit = if size.cpus == 1 { "CPU" } else { "CPUs" };
                 let minutes = farhelm_proto::DEFAULT_IDLE_AUTO_SUSPEND_MINUTES;
                 let (timeout, deletion) = match scope.ownership {
                     // A setup retry can recover a session-owned host whose
@@ -396,10 +395,12 @@ impl CreationSummary {
                 Some(Self {
                     recipe: scope.recipe.clone(),
                     size: format!(
-                        "{} {unit} · {} GB memory · {} GB disk",
-                        size.cpus, size.memory_gb, size.disk_gb
+                        "{} · {} GB memory · {} GB disk",
+                        cpu_count(size.cpus),
+                        size.memory_gb,
+                        size.disk_gb
                     ),
-                    work: tensorlake_work(scope, size, unit),
+                    work: tensorlake_work(scope, size),
                     consequence: format!(
                         "The sandbox bills while running. Suspend preserves its processes and files, and only snapshot \
                          storage bills while suspended. While Farhelm is connected, it suspends idle sandboxes after \
@@ -417,15 +418,13 @@ impl CreationSummary {
 
 /// A fresh snapshot can make the current plan shorter without changing the
 /// work the provider may have to do by the time the user accepts.
-fn tensorlake_work(
-    scope: &CreationScope,
-    size: farhelm_proto::recipes::RecipeSize,
-    unit: &str,
-) -> String {
+fn tensorlake_work(scope: &CreationScope, size: farhelm_proto::recipes::RecipeSize) -> String {
     let limits = |prefix: &str| {
         format!(
-            "{prefix} {} {unit}, {} GB memory and up to {} GB disk",
-            size.cpus, size.memory_gb, size.disk_gb
+            "{prefix} {}, {} GB memory and up to {} GB disk",
+            cpu_count(size.cpus),
+            size.memory_gb,
+            size.disk_gb
         )
     };
     match (scope.allow_build, scope.allow_prepare) {
@@ -1117,7 +1116,7 @@ impl ProviderUi {
                 mark: self.mark(),
                 size: recipe
                     .applicable_size()
-                    .map(|size| format!("{} CPUs · {} GB memory", size.cpus, size.memory_gb)),
+                    .map(|size| format!("{} · {} GB memory", cpu_count(size.cpus), size.memory_gb)),
             }),
             ProviderKind::Podman => None,
         }
@@ -2138,6 +2137,15 @@ pub(crate) struct LaunchPlaceNote {
     pub(crate) checking: &'static str,
     /// Before the place's name, when the helm's list has no entry for the recipe there.
     pub(crate) not_offered_on: &'static str,
+}
+
+/// A machine's CPU count in words, "1 CPU" or "2 CPUs", for every place that writes a size out. Settings' recipe rows
+/// use a shorter form of their own.
+pub(crate) fn cpu_count(cpus: u32) -> String {
+    match cpus {
+        1 => "1 CPU".to_owned(),
+        _ => format!("{cpus} CPUs"),
+    }
 }
 
 /// How the launcher's Recipe select lists one recipe, as [`ProviderUi::recipe_listing`] chooses it: the mark drawn

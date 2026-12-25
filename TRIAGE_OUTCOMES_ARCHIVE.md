@@ -81803,3 +81803,20 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. The finding's later notes, which this decision doesn't cover, stay in its narrowed file.
   Change `synusonusllw`, bookmark `plan/recipes-and-containers-settings/02-snapshot-row-facts`,
   [#6684](https://github.com/scode/farhelm/pull/6684/changes).
+
+## one-cpu-shown-as-plural.md
+
+- Outcome: `fix code`
+- Assessment: When an environment has a single CPU, two places in Farhelm say '1 CPUs'. Other screens say '1 CPU'
+  correctly. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/gui/farhelm-gui/src/environment_ui.rs:1086 and crates/gui/farhelm-gui/src/hosts/identity/phase.rs:352-355
+  always use the plural. environment_ui.rs:381 and crates/farhelm-helm/src/environment/mod.rs:624 handle one CPU
+  correctly. One CPU is an allowed setting (crates/farhelm-proto/src/recipes.rs:873). Bucket: `other`.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: Use one small shared helper for the CPU count in both places, with a test. About 25 lines, tests
+  included.
+- Execution: Fixed as decided. Change `lwroyvmpssxk`, bookmark `plan/recipes-and-containers-settings/03-one-cpu`,
+  [#6685](https://github.com/scode/farhelm/pull/6685/changes).
