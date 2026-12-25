@@ -7870,3 +7870,233 @@ fn tab_held_into_a_prompt_editor_stops_there(cx: &mut TestAppContext) {
         "a fresh Tab goes on"
     );
 }
+
+/// Put focus on the sidebar's actions button for session a, for a walk with [`walk_back_to`].
+fn focus_sidebar(window: &mut Window<'_>) {
+    click(window.cx, "session-menu-a");
+    keys(window.cx, "escape");
+    assert_eq!(
+        test_support::focused_id(window.cx).as_deref(),
+        Some("session-menu-a"),
+        "the premise: focus is in the sidebar"
+    );
+}
+
+/// Shift+Tab until `id` has focus. Backwards, and from the sidebar ([`focus_sidebar`]), because a live terminal keeps
+/// Tab for its program, so a walk that enters one never leaves it: from the sidebar the walk goes up to the banners and
+/// then round to what is drawn after the session pane.
+fn walk_back_to(window: &mut Window<'_>, id: &str) {
+    for _ in 0..80 {
+        if test_support::focused_id(window.cx).as_deref() == Some(id) {
+            return;
+        }
+        keys(window.cx, "shift-tab");
+    }
+    panic!("Shift+Tab never reached {id}");
+}
+
+/// Hold `key`, already down since before focus came home, for two more repeats, then press it afresh. Panics unless
+/// a's agent terminal (stream 0) holds focus, gets nothing from the repeats, and gets the fresh press at once.
+fn only_a_fresh_press_arrives(window: &mut Window<'_>, key: &'static str, case: &str) {
+    assert!(
+        test_support::terminal_focused(window.cx),
+        "the premise: {case}: focus went home to the terminal"
+    );
+    assert!(
+        !window.typed_into(0),
+        "the premise: {case}: nothing reached the agent before the repeats"
+    );
+    test_support::press(window.cx, key, true);
+    test_support::press(window.cx, key, true);
+    assert!(!window.typed_into(0), "{case}: a repeat reached the agent");
+    test_support::release(window.cx, key);
+    test_support::press(window.cx, key, false);
+    assert!(window.typed_into(0), "{case}: a fresh press counts at once");
+    test_support::release(window.cx, key);
+}
+
+/// Why this matters: a control outside any dialog that goes away when it is pressed leaves focus to go home on its own,
+/// with no layer closing to arm a guard. The rest of a held Enter then went to the session's agent, where it could send
+/// a half-written draft or accept a prompt (R-S0XCJ, R-TJPYT). The user is not made to wait for it: the accepted gap in
+/// R-S0XCJ is for new presses, which count at once.
+///
+/// Specified, with a's agent terminal as home and nothing open over the page: Enter on Clear of the marked sessions'
+/// bar, on a notice's Dismiss, and on Deny of an agent's approval card (which goes once the helm drops the request)
+/// takes the control away and moves focus to the terminal. The repeats of that Enter reach nothing, and a fresh Enter
+/// reaches the agent.
+#[gpui::test]
+fn enter_held_on_a_control_that_vanishes_reaches_nothing(cx: &mut TestAppContext) {
+    use crate::approvals::region_tests::{push, stop, waiting};
+    let mut state = snapshot(&[]);
+    state.push(waiting(&[]));
+    let mut window = open(cx, state);
+    window.go_live(0, "agent");
+    window
+        .cx
+        .update(|_, cx| crate::focus::set_click_focuses_controls(true, cx));
+
+    mark_b(&mut window);
+    walk_back_to(&mut window, CLEAR_MARKED);
+    test_support::press(window.cx, "enter", false);
+    assert!(!drawn(window.cx, CLEAR_MARKED), "the premise: Clear went");
+    only_a_fresh_press_arrives(&mut window, "enter", "Clear");
+
+    window
+        .cx
+        .update(|_, cx| notices::post(Notice::ConnectionLost, cx));
+    settle(window.cx);
+    focus_sidebar(&mut window);
+    walk_back_to(&mut window, "notice-dismiss-ConnectionLost");
+    test_support::press(window.cx, "enter", false);
+    assert!(
+        window.cx.update(|_, cx| notices::posted(cx)).is_empty(),
+        "the premise: Enter dismissed the notice"
+    );
+    only_a_fresh_press_arrives(&mut window, "enter", "Dismiss");
+
+    push(&mut window.helm, &[stop("r", "box")], &[]);
+    settle(window.cx);
+    test_support::advance(window.cx, crate::approvals::answers::ARM_DELAY);
+    focus_sidebar(&mut window);
+    walk_back_to(&mut window, "approval-r-answer-deny");
+    window.helm.commands();
+    test_support::press(window.cx, "enter", false);
+    assert!(
+        window
+            .helm
+            .commands()
+            .iter()
+            .any(|command| command.path == "/api/approvals/r"),
+        "the premise: Enter answered the request"
+    );
+    push(&mut window.helm, &[], &["r"]);
+    settle(window.cx);
+    only_a_fresh_press_arrives(&mut window, "enter", "Deny");
+}
+
+/// The marked sessions' bar's Clear.
+const CLEAR_MARKED: &str = "session-marked-clear";
+
+/// Mark session b with a modified click on its row, which brings up the bar with [`CLEAR_MARKED`].
+fn mark_b(window: &mut Window<'_>) {
+    let at = test_support::center(window.cx, "session-row-b");
+    let marks = window.cx.update(|_, cx| Modifiers::secondary_key(cx));
+    window.cx.simulate_click(at, marks);
+    settle(window.cx);
+    assert!(
+        drawn(window.cx, CLEAR_MARKED),
+        "the premise: b is marked and the bar shows"
+    );
+}
+
+/// Why this matters: a control can also go because of something the user did not do, such as the helm dropping the
+/// session it was about, while the user holds a key on it for a reason of its own. Nothing about the key's own handling
+/// moved focus then, so a guard set by the press's action would miss it (R-S0XCJ).
+///
+/// Specified: with focus on Clear of the marked sessions' bar and a letter held there, the one marked session leaves the
+/// list, the bar goes and focus goes home. The letter's repeats reach nothing, and a fresh press of it types into the
+/// agent's terminal.
+#[gpui::test]
+fn a_key_held_on_a_control_an_update_takes_away_reaches_nothing(cx: &mut TestAppContext) {
+    let mut window = open(cx, snapshot(&[]));
+    window.go_live(0, "agent");
+    mark_b(&mut window);
+    walk_back_to(&mut window, CLEAR_MARKED);
+    test_support::press(window.cx, "x", false);
+    assert!(
+        drawn(window.cx, CLEAR_MARKED),
+        "the premise: the letter did nothing to Clear"
+    );
+    window.helm.push(CollectionChanges {
+        collection: Collection::Sessions,
+        meta: listing_meta(&["a"], 1, false),
+        upsert: Vec::new(),
+        remove: vec!["b".into()],
+    });
+    settle(window.cx);
+    assert!(
+        !drawn(window.cx, CLEAR_MARKED),
+        "the premise: the bar went with b"
+    );
+    only_a_fresh_press_arrives(&mut window, "x", "a pushed update");
+}
+
+/// [`Window::push_tabs`] for a directly integrated agent's session: the row it pushes names an ordinary terminal agent,
+/// which would replace the surface under test.
+fn push_direct_tabs(window: &mut Window<'_>, tabs: &[&str]) {
+    let row = direct_snapshot(tabs).swap_remove(0).entries.swap_remove(0);
+    window.helm.push(CollectionChanges {
+        collection: Collection::Sessions,
+        meta: listing_meta(&["a", "b"], 2, false),
+        upsert: vec![row],
+        remove: Vec::new(),
+    });
+    settle(window.cx);
+}
+
+/// Why this matters: a shell tab can exit under a key the user is holding in it, and in a directly integrated agent's
+/// session focus then goes to the prompt editor, where a held Backspace would delete a kept draft and a held letter
+/// would run on into it (R-S0XCJ, R-Y35VV).
+///
+/// Specified: with a draft in a direct agent's editor, a letter is pressed in a shell tab and the tab exits. Focus goes
+/// to the editor, and the key's repeats leave the draft as it was. A fresh press edits it at once. The same goes for
+/// Backspace in a second tab.
+#[gpui::test]
+fn a_shell_tab_exiting_under_a_held_key_leaves_the_draft_alone(cx: &mut TestAppContext) {
+    use crate::focus_tests::held;
+    let (mut window, agents) = open_direct(cx, &[]);
+    attach_direct(&mut window, &agents, 0);
+    let set = window.set();
+    let view = window
+        .cx
+        .update(|_, cx| set.read(cx).main().direct_agent().cloned())
+        .expect("the premise: a's surface is open");
+    let draft = |window: &mut Window<'_>| {
+        window.cx.update(|_, cx| {
+            let editor = view.read(cx).composer_state()?;
+            Some(editor.text(cx).to_string())
+        })
+    };
+    choose_direct(&mut window, &view);
+    keys(window.cx, "d r a f t");
+
+    for (tab, button, key, before, after) in [
+        ("t1", T1_TAB, "x", "draft", "draftx"),
+        ("t2", T2_TAB, "backspace", "draftx", "draft"),
+    ] {
+        push_direct_tabs(&mut window, &[tab]);
+        let shell = window.stream_of(Some(tab));
+        window.go_live(shell, "shell");
+        click(window.cx, button);
+        assert_eq!(window.chosen().as_deref(), Some(tab), "the premise");
+        window.received(shell);
+        keys(window.cx, key);
+        assert!(
+            window.typed_into(shell),
+            "the premise: {key} went to the shell"
+        );
+        window.opened.borrow_mut()[shell]
+            .0
+            .detach(Some(DetachCode::TabClosed), "the shell exited");
+        settle(window.cx);
+        push_direct_tabs(&mut window, &[]);
+        assert_eq!(window.chosen(), None, "the premise: the tab went");
+        // Focus goes home to the surface, which hands it on to its editor with the frame after.
+        test_support::redraw(window.cx);
+        let editor = view.clone();
+        assert!(
+            window.cx.update(|window, cx| {
+                editor
+                    .read(cx)
+                    .composer_state()
+                    .is_some_and(|editor| editor.focus_handle(cx).is_focused(window))
+            }),
+            "the premise: focus went to the prompt editor"
+        );
+        assert!(!held(window.cx, key), "held {key} goes no further");
+        assert!(!held(window.cx, key), "nor does its next repeat");
+        assert_eq!(draft(&mut window).as_deref(), Some(before), "held {key}");
+        keys(window.cx, key);
+        assert_eq!(draft(&mut window).as_deref(), Some(after), "a fresh {key}");
+    }
+}

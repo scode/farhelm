@@ -141,10 +141,6 @@ consequences.
   is replayed as a click at the control's center, so for a covered or scrolled-away control it can allow an agent's
   request or delete a trashed folder (`vendor/gpui/src/window.rs:8329`; overlaps calculated).
 
-- [`held-enter-on-vanishing-control-types-into-agent.md`](held-enter-on-vanishing-control-types-into-agent.md) — Holding
-  Enter on Allow, Clear or Dismiss sends the key's repeats to the open session's agent once the control goes and focus
-  returns home (`focus.rs:2071`; `R-TJPYT` forbids it, `R-S0XCJ` may accept it).
-
 - [`bulk-action-hits-session-just-unmarked.md`](bulk-action-hits-session-just-unmarked.md) — `bulk_lifecycle` and
   `bulk_start` (`session_list/bulk.rs:1047`, `:1384`) skip the still-marked check that Confirm makes, so an unasked
   Delete can remove a session unmarked just before (`R-5NHH8` may accept it; borderline).

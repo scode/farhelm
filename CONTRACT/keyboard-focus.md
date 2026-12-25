@@ -358,13 +358,18 @@ line or by an agent, whose terminal then takes the rest of the user's typing. Wh
 the user types in it, the nearest earlier surviving tab takes focus, or the session's main terminal if there is none. In
 a directly integrated agent's session, its surface is home in place of the terminal (R-Y35VV).
 
-Accepted gap: because focus returns home on its own, a key can occasionally land in a terminal unexpectedly. That is
-accepted in exchange for never having to click back into the terminal. A short delay before the terminal takes focus
-back is a possible later mitigation, not a rule.
+Accepted gap: because focus returns home on its own, a key the user presses then can occasionally land in a terminal
+unexpectedly. That is accepted in exchange for never having to click back into the terminal. It covers new presses only,
+which count at once: unless the user clicks in between, the repeats of a key held since before focus went home reach
+neither a terminal nor a directly integrated agent's prompt editor (R-Y35VV). A short delay before the terminal takes
+focus back is a possible later mitigation, not a rule.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/focus_tests.rs::focus_goes_home_when_nothing_holds_it_and_never_takes_it_from_a_control,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::a_removal_pushed_from_elsewhere_selects_the_next_session_whose_terminal_takes_focus,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::enter_held_on_a_control_that_vanishes_reaches_nothing,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_key_held_on_a_control_an_update_takes_away_reaches_nothing,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_shell_tab_exiting_under_a_held_key_leaves_the_draft_alone,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_reaped_tab_goes_silently_and_its_predecessor_takes_focus
 
 ### R-QTNR6: Home never takes focus from a control
