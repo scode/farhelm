@@ -981,7 +981,7 @@
   `fix code`.
 - Completion criteria: Give the readiness status its words as a value and a polite live setting, as the workspace-trust
   hint has, leaving the running clock out. About 30 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/screen-readers-hear-changes.md`
 
 ## trailing-voice-notice-banner-static-label.md
 
@@ -1002,7 +1002,7 @@
   `fix code`.
 - Completion criteria: Make the notice area announce new notices politely, which covers every window notice at once. Or
   do it for the voice notice only. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/screen-readers-hear-changes.md`
 
 ## trailing-cancelled-sandbox-inline-ghost-tab-stop.md
 
@@ -1553,7 +1553,7 @@
   draw them, and assert it in the prompt tests. About 90 lines, tests included. Size gate: if the diff goes over about
   100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment),
   execution blocks and brings the item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/screen-readers-hear-changes.md`
 
 ## one-line-code-fence-hides-reply-text.md
 
@@ -2230,7 +2230,7 @@
   and test that each is readable. About 80 lines, tests included. Size gate: if the diff goes over about 100 lines
   (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution
   blocks and brings the item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/screen-readers-hear-changes.md`
 
 ## sign-in-button-silent-during-launch.md
 
@@ -2254,7 +2254,7 @@
 - Completion criteria: Draw Sign in unavailable with "Wait for the pending launch to finish", as Update is.
   Alternatively let sign-in run during a launch, since a host that needs sign-in has no connection to lose; that would
   change the exclusion rule. About 60 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/screen-readers-hear-changes.md`
 
 ## danger-banner-and-alerts-not-announced.md
 
@@ -2283,7 +2283,7 @@
   instead of the role. About 100 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests
   and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings
   the item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/screen-readers-hear-changes.md`
 
 ## home-folder-template-keeps-old-repository.md
 
@@ -3494,7 +3494,7 @@
   For this finding that means `fix spec`. Rules to change: R-PRYFD.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Name the
   refused count, the free slots and the checked or queued items in the summary line. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## trailing-grok-drift-wrapper-bypasses-version-gate.md
 
@@ -3702,7 +3702,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Reword the
   clause to 'unless its row shows a directly integrated agent's Error whose agent is not shown as ended'. No code
   change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## trailing-discarded-refresh-sets-refresh-health-ok.md
 
@@ -3959,7 +3959,7 @@
   For this finding that means `fix spec`.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add the
   missing entries to the four manifests. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## trailing-r-p529b-and-r-kfy26-dropped-obligations.md
 
@@ -4058,7 +4058,7 @@
   For this finding that means `fix spec`. Rules to change: R-MT5QX.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. State the
   count, length and character limits in the rule's detail. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## trailing-r-yrx91-dropped-github-token-4096-bound.md
 
@@ -4076,7 +4076,7 @@
   For this finding that means `fix spec`. Rules to change: R-YRX91.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Put both
   limits (1 MiB and 4096 bytes) back into R-YRX91's detail. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## trailing-service-core-vendor-internals-unrouted-for-core-rs.md
 
@@ -4117,7 +4117,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add "(one
   the agent does not offer is a warning: R-ZE9PQ)" to the summary, and name the model in the detail sentence about
   effort. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## trailing-hosts-terminal-split-breaks-grid-and-agent-kind-routing.md
 
@@ -4467,7 +4467,7 @@
   For this finding that means `fix spec`. Rules to change: R-DK175, R-JV4T2.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add the
   Rename shortcut to the exceptions in R-DK175 and say in R-JV4T2 that it is one, as the other two do. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## trailing-r-ey4z6-stale-agent-clone-remedy.md
 
@@ -4568,7 +4568,7 @@
 - Completion criteria: Mark the reason inside a question as a live label (as the trust hint does,
   session_pane/trust_band.rs:447). That covers every question that can fail. An alert role alone is not enough. About 35
   lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/screen-readers-hear-changes.md`
 
 ## trailing-tunnel-open-clears-failures-before-consent.md
 
@@ -4815,7 +4815,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Name the
   link as it is now in both rules, and reword R-VCW6N to say that the hover explains that the version highlights when a
   newer one is ready to restart into. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## trailing-shortcuts-dialog-launch-sequence-digits.md
 
@@ -5898,7 +5898,7 @@
   For this finding that means `fix spec`. Rules to change: R-53Q3V.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add the
   condition to the rule, or point it at the rule that has it. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## trailing-upgraded-checkpoint-keeps-misread-approval-details.md
 
@@ -6003,7 +6003,7 @@
   `fix code`.
 - Completion criteria: Add lines above and below, scroll to the middle, and assert room both ways before the swipe.
   About 12 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-direct-agent.md`
 
 ## trailing-raw-input-approval-spec-conflict.md
 
@@ -6026,7 +6026,7 @@
   exception in the product promise and point to the detailed rule. Alternative, if the 2026-12-24 decision should reach
   here: say in the question that the agent sent details Farhelm does not show (about 60 lines, both rules). No code
   change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## trailing-refused-host-unknown-product-spec-conflict.md
 
@@ -6068,7 +6068,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Accept the
   gap in R-47Y29 until the Linux tunnel work in TODO.md, and correct the comment of the test that covers it. No code
   change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## trailing-skipped-delete-of-refused-host-shows-no-status.md
 
@@ -7653,7 +7653,7 @@
   sentence to the rule on link warnings: it catches common disguises only, it will sometimes miss one or warn about an
   honest link, and reports of further ones aren't wanted, because the address shown on hover is what counts. No
   characters are added to the table. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## long-wrapped-address-opens-cut-short.md
 
@@ -8017,7 +8017,7 @@
   tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting
   `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item back to the
   maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/screen-readers-hear-changes.md`
 
 ## launcher-failure-text-not-keyboard-scrollable.md
 
@@ -8158,7 +8158,7 @@
   70 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting
   `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item back to the
   maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/screen-readers-hear-changes.md`
 
 ## quick-launch-pill-silent-to-screen-readers.md
 
@@ -8240,7 +8240,7 @@
   `fix code`.
 - Completion criteria: Give the line the note role and its words as a name, as the host's tunnel page does, with a test.
   About 20 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/screen-readers-hear-changes.md`
 
 ## ctrl-insert-interrupts-direct-agent.md
 
@@ -8278,7 +8278,7 @@
   `fix code`.
 - Completion criteria: Keep one constant element identity around the permission options, drawing the outline inside it,
   and test that focus survives the warning's start and end. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/screen-readers-hear-changes.md`
 
 ## catch-up-shape-breaches-untested.md
 
@@ -8296,7 +8296,7 @@
   `fix code`.
 - Completion criteria: Two short tests modeled on the existing one: a second snapshot, and an end marker before any
   snapshot. About 35 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-direct-agent.md`
 
 ## late-paste-test-leaves-read-unanswered.md
 
@@ -8313,7 +8313,7 @@
   Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
   `fix code`.
 - Completion criteria: Assert that no clipboard read is outstanding before the remount. About 5 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-direct-agent.md`
 
 ## enter-on-closing-choice-menu-sends-command.md
 
@@ -8369,7 +8369,7 @@
   `fix code`.
 - Completion criteria: Also assert that the total number of one-second clock holders across all views is one, with a
   small test-only count. About 15 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-direct-agent.md`
 
 ## thought-fold-moves-after-reattach.md
 
@@ -8480,7 +8480,7 @@
   `fix code`.
 - Completion criteria: Record in the existing loop whether the trailing count is visible and assert where it goes. About
   15 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-direct-agent.md`
 
 ## notice-mid-thought-ends-thinking-label.md
 
@@ -8535,7 +8535,7 @@
   `fix code`.
 - Completion criteria: Two view-level tests through a swipe helper that takes modifiers and phase: Shift with a vertical
   wheel, and a new gesture or pointer move that ends the previous claim. About 45 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-direct-agent.md`
 
 ## key-press-helper-self-test-cannot-fail.md
 
@@ -9500,7 +9500,7 @@
   For this finding that means `fix spec`. Rules to change: R-PQ8Y1.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Cite the
   hover tests instead, after checking that they cover the rule. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## second-press-on-tab-close-stacks-question.md
 
@@ -9889,7 +9889,7 @@
   two tests. About 20 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not
   counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item back
   to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/screen-readers-hear-changes.md`
 
 ## attention-rule-lists-unrecognized-omits-ownership.md
 
@@ -10881,7 +10881,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Say in the
   internal rule that a recipe's deletion is the exception. Pairs with close-during-recipe-delete-drops-edits.md. No code
   change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## refused-page-save-steals-page-and-focus.md
 
@@ -11037,7 +11037,7 @@
   written into the rules, with the reason. For this finding that means `fix spec`. Rules to change: R-NS0X3, R-H6N07.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. State the
   exception in the two rules, with its reason: the user has just agreed to delete the whole recipe. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## container-recipe-told-to-rebuild-snapshot.md
 
@@ -11407,7 +11407,7 @@
   For this finding that means `fix spec`. Rules to change: R-QKS1Y.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Remove
   R-QKS1Y, or reword it to what R-6MZVY says. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## feedback-failure-claims-nothing-sent.md
 
@@ -11825,7 +11825,7 @@
   written into the rules, with the reason. For this finding that means `fix spec`. Rules to change: R-QN2WF.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add a
   sentence to R-QN2WF that a drop in between does not stop the clock. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## scrollback-rule-contradicts-full-screen.md
 
@@ -11845,7 +11845,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Say in the
   rule that earlier output is kept but can't be scrolled to while a running program shows its full-screen display. No
   code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## wheel-dead-on-disconnected-terminal.md
 
@@ -12054,7 +12054,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. State the
   exception for uploads in both rules. Coordinate with keep-dictated-speech, which adds its own exception to the same
   two rules. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## refused-drop-erases-uploaded-path.md
 
@@ -12481,7 +12481,7 @@
   written into the rules, with the reason. For this finding that means `fix spec`. Rules to change: R-8K281, R-66SF7.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. State in
   R-8K281 and R-66SF7 that a link opened twice after a lost answer is accepted. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## openssh-floor-contradiction-blocks-overrides.md
 
@@ -13808,7 +13808,7 @@
   For this finding that means `fix spec`. Rules to change: R-58387.
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Limit the
   rule to managed checkouts, drop the replacement identity sentence, and correct the comment. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## global-post-clone-clear-says-this-host.md
 
@@ -14240,7 +14240,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Correct the
   sentence in the terminal host's SPEC.md and the comment to say it reads one more byte to detect oversize input. No
   code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## terminal-host-decoder-limits-untested.md
 
@@ -14718,7 +14718,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add the
   missing message to each list, or make the documentation point at the rule instead of repeating the list. No code
   change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## unknown-terminal-kind-test-lacks-stream.md
 
@@ -15457,7 +15457,7 @@
 - Completion criteria: Remember which calls Farhelm itself ended with a turn, and cancel a later request about one of
   them with a warning, or show the kept command in it. Surviving a Farhelm update needs a new saved-state format;
   keeping it in memory only is the smaller shape. About 120 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-direct-agent.md`
 
 ## permission-choices-cut-or-left-out.md
 
@@ -15537,7 +15537,7 @@
 - Completion criteria: Work out the kept length first and report the difference, reserving room for the widest number,
   and assert the number in a test. Alternatively reword the marker to give the whole size ('cut from N bytes'), which
   also stays closer to right when text is cut twice. About 30 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-direct-agent.md`
 
 ## direct-reconnect-backoff-never-resets.md
 
@@ -15659,7 +15659,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Say in
   R-HR1TV that the startup check of a row's named socket makes no process search, because a missing file means outside
   removal (R-EQ4P1), and limit R-HQRVS to what connecting to a socket decides. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## input-encoded-before-replay-ends.md
 
@@ -15833,7 +15833,7 @@
   in the rule that the tests cover only the old Grok and that the current one is unproven, or add a nested private
   backend to the current Grok's fixture and test the switch. The test would rest on an unverified process tree until
   someone records a real one. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## direct-agent-activity-dated-by-any-line.md
 
@@ -16242,7 +16242,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add this
   case to the closed list of accepted terminal differences: writing over a half-erased wide character can blank it until
   the program redraws. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## screen-text-tab-over-styled-blanks.md
 
@@ -16284,7 +16284,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add this
   case to the closed list of accepted terminal differences: a clipboard request that names several targets counts by its
   first one only. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## snapshot-reader-accepts-impossible-cells.md
 
@@ -16304,7 +16304,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Narrow the
   rule to what the version 1 reader checks. Alternative: reject impossible combinations in the reader, which is more
   work and could refuse existing saved screens. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## snapshot-fuzz-omits-emoji-and-jamo-input.md
 
@@ -16344,7 +16344,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add this
   case to the closed list of accepted terminal differences: cutting a wide character can blank its left neighbor until
   the program redraws. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## insert-mode-blanks-character-before-cursor.md
 
@@ -16367,7 +16367,7 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add this
   case to the closed list of accepted terminal differences: insert mode with a wide character at the right edge can
   blank the character before the cursor until the program redraws. No code change.
-- Execution: pending
+- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## delete-characters-overrun-erases-left.md
 
