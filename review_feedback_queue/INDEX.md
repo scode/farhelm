@@ -462,11 +462,6 @@ consequences.
   banner (`launcher/view/escalation.rs:218`), refused-launch alert, progress pill and upload failures set a role but no
   live priority, so no screen reader announces them (borderline `high`/`other`).
 
-- [`session-click-redirects-pending-quick-launch.md`](session-click-redirects-pending-quick-launch.md) —
-  `settle_folder_default` (`launcher/view/history.rs:369`) reads the live selection while a hidden quick launch waits,
-  so opening another session on the host redirects the launch into its folder; only host-resuming launches are
-  protected.
-
 - [`update-installs-on-unverified-silent-host.md`](update-installs-on-unverified-silent-host.md) — Update never compares
   the recorded identity when no supervisor answers (`provisioning/service.rs:2091`, `3522`), so it can install Farhelm
   on another machine now behind the destination before failing with the identity message.

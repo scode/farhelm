@@ -77704,3 +77704,28 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `wuwnpznkuzmr`, bookmark
   `plan/launcher-lists-stay-steady/02-recent-row-identity`,
   [#6552](https://github.com/scode/farhelm/pull/6552/changes).
+
+## session-click-redirects-pending-quick-launch.md
+
+- Outcome: `fix code`
+- Assessment: You press a template shortcut whose template names no folder, and Farhelm briefly looks up the folder you
+  last used on that host. If you open another session on that host in the meantime, just to look at it, the new agent
+  starts in that session's folder instead. Nothing is shown before it starts. Confirmed. Checked on main (`230cbcdb1`)
+  by reading the code, not reproduced. launcher/view/history.rs, settle_folder_default (about 352-386), reads the
+  session open at that moment and prefers its folder over the history, except while a suspended host is being woken. Its
+  comment gives the principle: "Later navigation can move focus, but cannot change the launch's working directory."
+  history_settled_for_quick_launch (launcher/view.rs:440-458) runs it again when the lookup answers. The waking case has
+  a test (templates/dispatch_tests.rs:916). The wait happens only when no session on the target host was open at the
+  press (launcher/entry.rs:590-613). apply_from_store (templates/dispatch.rs, about 566) reads the open session late
+  too. R-FB2G4 and R-JAC03 do not say which moment counts. Not verified: Read from source, not run. How long the lookup
+  takes on a slow host was not measured. Bucket: `high`. `high` is right given that nothing is shown before an agent
+  starts. The earlier discard of a near twin speaks for `other`.
+- Decision: One question settled 21 findings: "Should Farhelm always use what you typed or chose last, and never take it
+  away?" The maintainer chose "Fix them all" on 2026-12-24: Your last choice wins, Launch waits for or includes what you
+  see being filled in, and focus and typed text stay where they are. For this finding that means `fix code`.
+- Completion criteria: Remember which session was open at the press and use that for a launch still out of sight, as the
+  waking case already does. An open New dialog can keep following the open session, since it shows the folder. About 60
+  lines, tests included.
+- Execution: Fixed as decided. Change `vkrmuvxpskmo`, bookmark
+  `plan/launcher-lists-stay-steady/03-quick-launch-session`,
+  [#6562](https://github.com/scode/farhelm/pull/6562/changes).

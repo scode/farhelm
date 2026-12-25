@@ -18,7 +18,7 @@ use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
 use farhelm_proto::launcher::{LaunchTemplate, LauncherKind, TemplateDestination, TemplateFields};
 use farhelm_proto::ui_channel::{
     Availability, Collection, CollectionChanges, CollectionMeta, CollectionState, HostStateView,
-    HostView, KeyedEntry, Preferences,
+    HostView, KeyedEntry, Preferences, SessionRow,
 };
 use farhelm_proto::{LaunchHarness, LaunchTarget, Place};
 use gpui::{TestAppContext, VisualTestContext};
@@ -946,7 +946,8 @@ fn a_suspended_quick_launch_keeps_its_folder_default_when_selection_moves(cx: &m
     assert_eq!(
         cx.update(|_, cx| {
             let store = crate::session::current_store(cx).expect("the test opened a helm");
-            launcher::entry::session_folder(store.read(cx).collections(), Some("other"), 12)
+            let open = launcher::entry::open_session(cx);
+            launcher::entry::session_folder(store.read(cx).collections(), open.as_ref(), 12)
         })
         .as_deref(),
         Some("/srv/other"),
@@ -1035,9 +1036,14 @@ fn a_suspended_quick_launch_retries_history_for_the_new_connection(cx: &mut Test
 
 /// History on the awakened installation includes a recent plain-folder launch, which New inherits.
 fn folder_history_after_wake() -> serde_json::Value {
+    last_work_history(12)
+}
+
+/// The launch history of `host` whose only launch went into `/srv/last-work`.
+fn last_work_history(host: i64) -> serde_json::Value {
     json!({
         "launches": [{
-            "host": 12, "github_repo": null, "canonical_cwd": "/srv/last-work", "cwd": "/srv/last-work",
+            "host": host, "github_repo": null, "canonical_cwd": "/srv/last-work", "cwd": "/srv/last-work",
             "selection": { "harness": "codex" }, "created_at": 1, "creation_seq": null,
         }],
         "folders": [],
@@ -2941,15 +2947,7 @@ fn creates_and_history_reads(
     helm: &mut FakeHelm,
     cx: &mut VisualTestContext,
 ) -> (Vec<FakeCommand>, usize) {
-    let history = json!({
-        "launches": [{
-            "host": 1, "github_repo": null, "canonical_cwd": "/srv/last-work", "cwd": "/srv/last-work",
-            "selection": { "harness": "codex" }, "created_at": 1, "creation_seq": null,
-        }],
-        "folders": [],
-        "checkout_config_revision": 1,
-    });
-    creates_answering_with(helm, cx, &catalog(), &history)
+    creates_answering_with(helm, cx, &catalog(), &last_work_history(1))
 }
 
 /// R-FB2G4 and R-JAC03: with no session open on the host, New starts in "the directory of the newest recent setup on
@@ -3002,6 +3000,201 @@ fn a_quick_launch_of_a_template_with_a_folder_reads_no_history(cx: &mut TestAppC
         create.body.clone().unwrap_or_default()["cwd"],
         json!("/srv/here")
     );
+}
+
+/// Open the session `key` in `folder` on `host`, listed under `identity`, beside the sessions already listed.
+fn open_listed(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    key: &'static str,
+    (host, identity, folder): (i64, &str, &str),
+) {
+    let mut sessions = listing(&[key], &[session(key).host(host).cwd(folder)]);
+    sessions.entries[0].value["host_identity"] = json!(identity);
+    push(helm, cx, sessions);
+    let row: &'static str = format!("session-row-{key}").leak();
+    test_support::click(cx, row);
+    assert_eq!(
+        cx.update(|_, cx| local_state::selected(cx)).as_deref(),
+        Some(key),
+        "the premise: {key} is open"
+    );
+    let default = cx.update(|_, cx| {
+        let store = crate::session::current_store(cx).expect("the test opened a helm");
+        let open = launcher::entry::open_session(cx);
+        launcher::entry::session_folder(store.read(cx).collections(), open.as_ref(), host)
+    });
+    assert_eq!(
+        default.as_deref(),
+        Some(folder),
+        "the premise: New beside {key} would start in its folder"
+    );
+}
+
+/// The folder of the one create a quick launch sends once everything it still waits for is answered, each history read
+/// naming `/srv/last-work` on `host`.
+fn quick_launched_in(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    host: i64,
+) -> serde_json::Value {
+    let (sent, _) = creates_answering_with(helm, cx, &catalog(), &last_work_history(host));
+    let [create] = &sent[..] else {
+        panic!("one create, not {sent:?}");
+    };
+    assert!(!any_open(cx), "the launcher was never shown");
+    let body = create.body.clone().unwrap_or_default();
+    assert_eq!(
+        body["host"],
+        json!(host),
+        "the launch kept its host: {body}"
+    );
+    body["cwd"].clone()
+}
+
+/// Why this matters: a quick launch waits out of sight for the host's history, and a session opened meanwhile used to
+/// become its folder, so the agent started in a project the user had only gone to look at (R-FB2G4, R-P2NN2).
+/// Specified: with no session open, ⚡ on `go` (no folder) asks for host1's history; a session on host1 in `/srv/other`
+/// is opened before the answer; the launch starts in `/srv/last-work`, the folder the history names.
+#[gpui::test]
+fn a_session_opened_after_the_press_does_not_move_a_quick_launch(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, Some("go"));
+    assert_eq!(cx.update(|_, cx| local_state::selected(cx)), None);
+    chord(cx);
+    let held = answer_except(&mut helm, cx, |command| {
+        command.path.starts_with("/api/launch-history")
+    });
+    let [history] = &held[..] else {
+        panic!("one history read expected, got {held:?}");
+    };
+    open_listed(&mut helm, cx, "other", (1, "identity1", "/srv/other"));
+    helm.reply(history.id, 200, Some(last_work_history(1)));
+    assert_eq!(quick_launched_in(&mut helm, cx, 1), json!("/srv/last-work"));
+}
+
+/// The same promise while the model catalog is still out, when the template that chooses the host has not been applied:
+/// the folder decided for that host afterwards must not come from a session opened since the press either. Specified:
+/// with no session open, ⚡ on a template that runs `true` on host9 waits for the catalog; a session on host9 in
+/// `/srv/other` is opened; the launch starts on host9 in the last folder of its history.
+#[gpui::test]
+fn a_session_opened_before_the_template_applies_does_not_move_a_quick_launch(
+    cx: &mut TestAppContext,
+) {
+    let (mut helm, cx) = window(cx, None);
+    list_away_and_back(&mut helm, cx);
+    push(&mut helm, cx, marked(Some("away")));
+    chord(cx);
+    let held = held_catalog(&mut helm, cx);
+    open_listed(&mut helm, cx, "other", (9, "identity9", "/srv/other"));
+    answer_from_catalog(&mut helm, held, 9);
+    assert_eq!(quick_launched_in(&mut helm, cx, 9), json!("/srv/last-work"));
+}
+
+/// A template sequence can leave the open session's host and come back to it, and then that session's folder is the
+/// default again. It must be the session of the press, even when the listing no longer holds it: a session the
+/// sidebar's filter hides is listed only while it is open (R-GR6H6), so opening another one takes it away. Specified:
+/// with `first` open on host1 in `/srv/first`, a sequence of `away` (host9) and `back` (host1) waits for the catalog;
+/// `other` on host1 is opened and the helm stops listing `first`; the launch starts on host1 in `/srv/first`.
+#[gpui::test]
+fn a_sequence_back_to_the_pressed_sessions_host_keeps_its_folder(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, None);
+    list_away_and_back(&mut helm, cx);
+    open_listed(&mut helm, cx, "first", (1, "identity1", "/srv/first"));
+    keys(
+        cx,
+        &format!("{SEQUENCE_PREFIX_CHORD} a w a y space b a c k enter"),
+    );
+    let held = held_catalog(&mut helm, cx);
+    open_listed(&mut helm, cx, "other", (1, "identity1", "/srv/other"));
+    helm.push(CollectionChanges {
+        collection: Collection::Sessions,
+        meta: listing(&["other"], &[session("other")]).meta,
+        upsert: Vec::new(),
+        remove: vec!["first".into()],
+    });
+    settle(cx);
+    let listed = cx.update(|_, cx| {
+        let store = crate::session::current_store(cx).expect("the test opened a helm");
+        let collections = store.read(cx).collections();
+        collections.get::<SessionRow>("first").is_some()
+    });
+    assert!(!listed, "the premise: the hidden session left the listing");
+    answer_from_catalog(&mut helm, held, 1);
+    assert_eq!(quick_launched_in(&mut helm, cx, 1), json!("/srv/first"));
+}
+
+/// List host9 (connected) beside host1, and the templates `away` and `back`, which run `true` on host9 and on host1.
+fn list_away_and_back(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    push(helm, cx, fixture_hosts(&[0, 8]));
+    let on = |name: &str, identity: &str| {
+        template(
+            name,
+            TemplateFields {
+                host: Some(identity.into()),
+                ..runs_true()
+            },
+        )
+    };
+    let mut listed = templates_with(on("away", "identity9"));
+    let back = on("back", "identity1");
+    listed.meta.order.push(back.name.clone());
+    listed.entries.push(KeyedEntry {
+        key: back.name.clone(),
+        value: serde_json::to_value(back).unwrap(),
+    });
+    push(helm, cx, listed);
+}
+
+/// Hold the model catalog read a quick launch out of sight waits for, and every command after it, since the fake helm
+/// answers in order. Answer them with [`answer_from_catalog`].
+fn held_catalog(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> Vec<FakeCommand> {
+    let reached = std::cell::Cell::new(false);
+    let held = answer_except(helm, cx, |command| {
+        reached.set(reached.get() || command.path.ends_with("launch-catalog"));
+        reached.get()
+    });
+    assert!(reached.get(), "the premise: the catalog read is out");
+    assert!(!any_open(cx), "the premise: the launch is out of sight");
+    held
+}
+
+/// Answer what [`held_catalog`] kept, in order: the catalog, any history read with [`last_work_history`] of `host`, and
+/// the rest without a body.
+fn answer_from_catalog(helm: &mut FakeHelm, held: Vec<FakeCommand>, host: i64) {
+    for command in held {
+        let body = if command.path.ends_with("launch-catalog") {
+            Some(catalog())
+        } else if command.path.starts_with("/api/launch-history") {
+            Some(last_work_history(host))
+        } else {
+            None
+        };
+        helm.reply(command.id, 200, body);
+    }
+}
+
+/// The other side of the promise above: a New the user can see follows the session they open (R-FB2G4), because its
+/// folder shows before anything launches. Specified: New opened with no session waits for host1's history; a session on
+/// host1 in `/srv/other` is opened before the answer, and New's folder becomes `/srv/other`.
+#[gpui::test]
+fn an_open_new_follows_a_session_opened_while_its_folder_waits(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, None);
+    assert!(
+        cx.update(launcher::entry::open_new),
+        "the premise: New opened"
+    );
+    settle(cx);
+    assert!(launcher::view_tests::draft(cx).folder_default_waiting());
+    let mut sessions = listing(&["other"], &[session("other").host(1).cwd("/srv/other")]);
+    sessions.entries[0].value["host_identity"] = json!("identity1");
+    push(&mut helm, cx, sessions);
+    assert_eq!(
+        cx.update(|_, cx| local_state::selected(cx)).as_deref(),
+        Some("other"),
+        "the premise: with none open, the window opened the first session it was told of"
+    );
+    assert!(!launcher::view_tests::draft(cx).folder_default_waiting());
+    assert_eq!(launcher::view_tests::draft(cx).folder.value(), "/srv/other");
 }
 
 /// R-ATHWC and R-JAC03: a template's wrapper prefix is one of the launch choices it carries, and a quick launch uses

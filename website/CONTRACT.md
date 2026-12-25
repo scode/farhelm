@@ -126,7 +126,7 @@ parts = ["launcher-composer","templates-quick-launch","terminal-core","terminal-
 
 [[docs]]
 page = "website/src/content/docs/docs/using/launch-templates.mdx"
-parts = ["templates","templates-quick-launch","agent-cli-launch","environments-sandbox-sessions","harness-cursor","harness-grok"]
+parts = ["templates","templates-quick-launch","launcher-flow","agent-cli-launch","environments-sandbox-sessions","harness-cursor","harness-grok"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/manage-hosts.mdx"

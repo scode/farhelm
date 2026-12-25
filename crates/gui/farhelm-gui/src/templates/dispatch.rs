@@ -49,7 +49,8 @@
 //! land in the launcher while its catalog read is out wait for it in order (`Launcher::apply_batch`). The templates
 //! and bindings are resolved at the press; the hosts, remembered wrapper prefixes and default folders they are applied
 //! against are read from the store when they apply, which for a press that waited is a frame or two later and
-//! fresher.
+//! fresher. The exception is the open session, whose folder New may default to: a launch out of sight counts the one
+//! that was open at the press, whatever the user opens while it waits (R-P2NN2).
 //!
 //! The banner New opens with goes about six seconds after the templates applied, or at the user's first edit (R-S53ZM,
 //! which the sequence's banner follows); the launcher keeps that deadline (`launcher::view::BANNER_SHOWS_FOR`).
@@ -58,7 +59,9 @@
 //! New at once and applies the template there as a press in the open launcher does, never launching.
 
 use farhelm_proto::launcher::{LaunchTemplate, stacked_quick_launch_eligible};
-use farhelm_proto::ui_channel::{Availability, Collection, HostView, PREFERENCES_KEY, Preferences};
+use farhelm_proto::ui_channel::{
+    Availability, Collection, HostView, PREFERENCES_KEY, Preferences, SessionRow,
+};
 use gpui::{App, Entity, Window};
 
 use super::sequence::{self, Binding, Refusal};
@@ -71,7 +74,7 @@ use crate::launcher::draft::{Catalog, LaunchDraft};
 use crate::launcher::request::Recipes;
 use crate::launcher::view::{BatchApplied, Launcher, Note, Prepared};
 use crate::launcher::{self, entry};
-use crate::{layers, local_state, session, session_list};
+use crate::{layers, session, session_list};
 
 /// Where a quick launch came from. It decides only the banner New shows when the templates cannot launch on their own:
 /// a number key's explains the sequence prefix, a sequence's speaks of the combined setup (it already used the prefix),
@@ -279,7 +282,8 @@ fn apply_in_launcher(
     catalog: Catalog<'_>,
     cx: &App,
 ) -> Result<BatchApplied, HostSentence> {
-    apply_from_store(draft, templates, catalog, cx)
+    let open = entry::open_session(cx);
+    apply_from_store(draft, templates, catalog, open.as_ref(), cx)
         .map(|applied| BatchApplied {
             notice: applied.notice,
             note: None,
@@ -344,7 +348,8 @@ pub fn pick_from_switcher(name: &str, window: &mut Window, cx: &mut App) {
     launcher.update(cx, |launcher, cx| {
         launcher.apply_batch(
             move |draft, catalog, cx| {
-                apply_from_store(draft, &templates, catalog, cx)
+                let open = entry::open_session(cx);
+                apply_from_store(draft, &templates, catalog, open.as_ref(), cx)
                     .map(|applied| BatchApplied {
                         notice: applied.notice,
                         note: banner,
@@ -427,8 +432,12 @@ fn on_the_page(
         return;
     };
     let launches = stacked_quick_launch_eligible(templates.iter().map(|template| &template.fields));
+    // The session of the press (R-P2NN2): the catalog may answer after the user has opened another. It only seeds the
+    // folder of a host the templates switch to. The launcher decides that folder again before it launches
+    // (`Launcher::settle_folder_default`), by the copy `prepare_unseen` takes in this same press, so the two agree.
+    let open = entry::open_session(cx);
     let finish = move |draft: &mut LaunchDraft, catalog: Catalog<'_>, cx: &App| {
-        match apply_from_store(draft, &templates, catalog, cx) {
+        match apply_from_store(draft, &templates, catalog, open.as_ref(), cx) {
             // The draft is untouched: New shows its prefill.
             Err(refusal) => Prepared::Show {
                 note: Note::Refusal(not_launched(&[Part::Host(refusal)])),
@@ -549,11 +558,14 @@ fn stored_templates(cx: &App) -> Vec<LaunchTemplate> {
 
 /// Apply `templates` to `draft` with [`apply::apply`], against `catalog` and what the store holds now: the hosts, the
 /// remembered wrapper prefixes, New's folder for a host a template switches to, and the recipe catalog an environment
-/// placement is checked against. All of them or, with its refusal sentence, none.
+/// placement is checked against. All of them or, with its refusal sentence, none. That folder can come from the open
+/// session, and `open` is the session that counts as open: the current one for a launcher the user sees, the one at the
+/// press for a launch out of sight.
 fn apply_from_store(
     draft: &mut LaunchDraft,
     templates: &[LaunchTemplate],
     catalog: Catalog<'_>,
+    open: Option<&SessionRow>,
     cx: &App,
 ) -> Result<apply::Applied, String> {
     let Some(store) = session::current_store(cx) else {
@@ -570,8 +582,7 @@ fn apply_from_store(
         .get::<Preferences>(PREFERENCES_KEY)
         .cloned()
         .unwrap_or_default();
-    let selected = local_state::selected(cx);
-    let default_folder = |host| entry::default_folder(collections, selected.as_deref(), host);
+    let default_folder = |host| entry::default_folder(collections, open, host);
     // Every snapshot carries the recipe catalog, and a press needs a snapshot, so it is never still loading here; an
     // unreadable one names no recipe.
     let known_recipes: Vec<String> = match Recipes::of(collections) {

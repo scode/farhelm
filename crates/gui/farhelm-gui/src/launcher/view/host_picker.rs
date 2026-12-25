@@ -45,9 +45,8 @@ use crate::focus::{self, Mark};
 use crate::host_text::HostSentence;
 use crate::hosts::identity::{display_name, host_mark};
 use crate::launcher::draft::Field;
-use crate::launcher::entry::default_folder;
+use crate::launcher::entry::{default_folder, open_session};
 use crate::layers::{self, Anchor, LayerId, Popover};
-use crate::local_state;
 use crate::theme::{self, metrics};
 
 /// The menu can be wide enough to name a longer host without widening the address field's Host segment.
@@ -319,8 +318,8 @@ impl Launcher {
     /// leaves the folder alone for the same host. That also leaves a new environment, which brings the host's folder
     /// back.
     pub(super) fn pick_host(&mut self, host: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let selected = local_state::selected(cx);
-        let folder = default_folder(self.store.read(cx).collections(), selected.as_deref(), host);
+        let open = open_session(cx);
+        let folder = default_folder(self.store.read(cx).collections(), open.as_ref(), host);
         self.draft.choose_host(host, folder);
         self.host_picker.note = None;
         self.sync_fields(window, cx);
