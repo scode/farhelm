@@ -1137,24 +1137,36 @@ fn an_unreadable_account_does_not_claim_the_key_is_missing(cx: &mut TestAppConte
 
 /// The helm refuses a build without Farhelm's readable SSH key, so a button that looks ready would only lead to that
 /// refusal (R-VBYPY). Specified: with an API key saved and no SSH key made, Build is unavailable, sends nothing and
-/// names the section where the key is made; an unreadable key does the same with its reason.
+/// names the section where the key is made. With an unreadable key, Build is unavailable and sends nothing too, and the
+/// hint gives the reason instead of a section.
 #[gpui::test]
 fn without_a_readable_ssh_key_build_is_unavailable_and_says_why(cx: &mut TestAppContext) {
-    let (mut helm, cx) = open_with(cx, vec![entry("rust-dev", idle(), Value::Null)]);
-    open_settings(cx);
-    click(cx, section_button(Section::Recipes));
-    let read = one_account_read(&mut helm);
-    let mut keyless = account(true);
-    keyless["ssh_key"] = json!({ "state": "not_created" });
-    helm.reply(read.id, 200, Some(keyless));
-    settle(cx);
-    assert_eq!(available(cx, "recipe-build-rust-dev"), Some(false));
-    assert_eq!(
-        label_of(cx, "recipe-rust-dev-key-hint").as_deref(),
-        Some("Create Farhelm's SSH key in Settings → Tensorlake")
-    );
-    click(cx, "recipe-build-rust-dev");
-    assert_eq!(sent(&mut helm), []);
+    for (key, hint) in [
+        (
+            json!({ "state": "not_created" }),
+            "Create Farhelm's SSH key in Settings → Tensorlake",
+        ),
+        (
+            json!({ "state": "unavailable", "reason": "permission denied" }),
+            "Farhelm's local SSH key is unavailable: permission denied",
+        ),
+    ] {
+        let (mut helm, cx) = open_with(cx, vec![entry("rust-dev", idle(), Value::Null)]);
+        open_settings(cx);
+        click(cx, section_button(Section::Recipes));
+        let read = one_account_read(&mut helm);
+        let mut keyless = account(true);
+        keyless["ssh_key"] = key;
+        helm.reply(read.id, 200, Some(keyless));
+        settle(cx);
+        assert_eq!(available(cx, "recipe-build-rust-dev"), Some(false));
+        assert_eq!(
+            label_of(cx, "recipe-rust-dev-key-hint").as_deref(),
+            Some(hint)
+        );
+        click(cx, "recipe-build-rust-dev");
+        assert_eq!(sent(&mut helm), []);
+    }
 }
 
 /// Retry follows a failed first build and a failed rebuild alike, but only the second may replace a snapshot. Specified

@@ -32,6 +32,7 @@ use super::{Section, TrustAgent, ntfy};
 use crate::components::{Button, HoverHelp, Role};
 use crate::desktop::updates::fake::{Feed, Seen, fake_host};
 use crate::focus::{self, Mark};
+use crate::hook_setup::HookAgent;
 use crate::main_view::MainView;
 use crate::operations::{OpKey, Work};
 use crate::test_support::{
@@ -2140,57 +2141,100 @@ fn every_built_in_agents_name_fits_the_settings_sidebar() {
 /// Each switch writes one field of the shared preference row, and a sparse body naming only it keeps a stale copy of
 /// another field from being written back over a change made since (an agent's, say): the helm's `put_preferences`
 /// merges only the fields named. It is one request under the preference row's key, so the store shows it busy while it
-/// runs. Specified: for every switch, in its section, a click sends `PUT /api/preferences` with only its field, set to
-/// the opposite of the stored value, while the preference row's key holds a save; once the helm pushes the new row and
-/// answers, the switch shows the new value and the key is free.
+/// runs. Specified: for each switch here, in its section, a click sends `PUT /api/preferences` with only its field, set
+/// to the opposite of the stored value, while the preference row's key holds a save; once the helm pushes the new row and
+/// answers, the switch shows the new value and the key is free. A hint's switch stores the hint's dismissal, so turning
+/// it off sends `true`.
+///
+/// The other switches' saves are tested where they are used, so a new switch needs a row here or a test of its own:
+/// - sounds: [`each_sound_switch_saves_its_own_preference_field`];
+/// - Codex's trust hint and Grok's hook reminder: [`the_hint_switches_are_the_shared_dismissals_inverted`] and
+///   [`grok_hook_setup_and_its_hint_are_independent_settings`];
+/// - Claude's trust hint: `the_band_follows_only_the_stored_dismissal` (`session_pane/trust_band_tests.rs`);
+/// - announcements: `announcement_search_reaches_the_shared_opt_out` (`settings/search/tests.rs`);
+/// - upgrade highlights: [`enabling_upgrade_highlights_starts_from_the_running_release`].
 #[gpui::test]
 fn each_switch_saves_its_own_preference_field_under_the_preferences_key(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
     open_settings(cx);
     let mut row = Preferences::default();
+    // What each switch shows before the click, then what the click sends: opposites, except for a hint.
     let table = [
         (
             Section::Sessions,
             Choice::SkipSessionConfirmations,
             "skip_session_confirmations",
+            false,
             true,
         ),
         (
             Section::Sessions,
             Choice::NameSessionsOnQuickLaunch,
             "name_session_on_quick_launch",
+            true,
             false,
         ),
         (
             Section::Sessions,
             Choice::ColorTerminalFrames,
             "color_terminal_frames",
+            false,
             true,
         ),
         (
             Section::Hosts,
             Choice::AutoUpdateRemoteHosts,
             "auto_update_remote_hosts",
+            true,
             false,
         ),
         (
             Section::Hosts,
             Choice::SkipHostSetupConfirmation,
             "skip_host_setup_confirmation",
+            false,
             true,
         ),
         (
             Section::Hosts,
             Choice::SkipHostRemoveConfirmation,
             "skip_host_remove_confirmation",
+            false,
+            true,
+        ),
+        (
+            Section::Agent(TrustAgent::Muse.harness()),
+            Choice::ShowMuseTrustHint,
+            "muse_trust_hint_dismissed",
+            true,
+            true,
+        ),
+        (
+            Section::Agent(TrustAgent::Antigravity.harness()),
+            Choice::ShowAntigravityTrustHint,
+            "antigravity_trust_hint_dismissed",
+            true,
+            true,
+        ),
+        (
+            Section::Agent(TrustAgent::Antigravity.harness()),
+            Choice::ShowHookSetupHint(HookAgent::Antigravity),
+            "antigravity_hook_hint_dismissed",
+            true,
             true,
         ),
     ];
-    for (section, choice, field, sent_value) in table {
-        click(cx, section_button(section));
+    for (section, choice, field, shown, sent_value) in table {
+        click_section(cx, section);
+        // An agent's page reads its own settings on its first visit, which have to be answered before the save.
+        let reads = sent_reads(&mut helm);
+        if !reads.is_empty() {
+            answer_trust(&mut helm, &reads, false, cx);
+        }
+        into_view(cx, choice.id());
         assert_eq!(
             switch_on(cx, choice.id()),
-            Some(!sent_value),
+            Some(shown),
             "{field}: the premise: the stored value shows"
         );
         click(cx, choice.id());
@@ -2216,7 +2260,7 @@ fn each_switch_saves_its_own_preference_field_under_the_preferences_key(cx: &mut
         assert_eq!(preference_work(cx), None, "{field}: the key is free again");
         assert_eq!(
             switch_on(cx, choice.id()),
-            Some(sent_value),
+            Some(!shown),
             "{field}: the switch follows the stored value"
         );
     }
@@ -2403,7 +2447,7 @@ fn a_click_held_while_a_choice_changes_saves_nothing(cx: &mut TestAppContext) {
 
 /// The switches must show the same defaults before and after the helm sends an empty row. Naming and automatic remote
 /// updates start on and respect a saved opt-out. Confirmation skips and frame coloring require an explicit opt-in.
-/// Hints use the inverse of their saved dismissal, and the sound rules test the sound defaults.
+/// Each hint uses the inverse of its own saved dismissal and no other's, and the sound rules test the sound defaults.
 #[test]
 fn name_sessions_on_quick_launch_reads_as_on_when_the_helm_stored_no_choice() {
     let empty = Preferences::default();
@@ -2434,8 +2478,8 @@ fn name_sessions_on_quick_launch_reads_as_on_when_the_helm_stored_no_choice() {
         Choice::ShowCodexTrustHint,
         Choice::ShowMuseTrustHint,
         Choice::ShowAntigravityTrustHint,
-        Choice::ShowHookSetupHint(crate::hook_setup::HookAgent::Grok),
-        Choice::ShowHookSetupHint(crate::hook_setup::HookAgent::Antigravity),
+        Choice::ShowHookSetupHint(HookAgent::Grok),
+        Choice::ShowHookSetupHint(HookAgent::Antigravity),
     ];
     for &choice in Choice::ALL.iter().filter(|&&choice| {
         choice != naming
@@ -2462,19 +2506,22 @@ fn name_sessions_on_quick_launch_reads_as_on_when_the_helm_stored_no_choice() {
         Choice::CheckAnnouncements.stored(None) && Choice::CheckAnnouncements.stored(Some(&empty))
     );
     assert!(!Choice::CheckAnnouncements.stored(Some(&opted_out)));
-    // A hint's switch is its dismissal inverted: "Unset and false both allow the hint".
-    let dismissed = |value: bool| -> Preferences {
-        serde_json::from_value(json!({
-            "claude_trust_hint_dismissed": value,
-            "codex_trust_hint_dismissed": value,
-            "muse_trust_hint_dismissed": value,
-            "antigravity_trust_hint_dismissed": value,
-            "grok_hook_hint_dismissed": value,
-            "antigravity_hook_hint_dismissed": value,
-        }))
-        .unwrap()
-    };
-    for hint in hints {
+    // A hint's switch is its own dismissal inverted: "Unset and false both allow the hint". One dismissal is stored at a
+    // time, since a switch reading another hint's would otherwise look right.
+    let dismissals = [
+        "claude_trust_hint_dismissed",
+        "codex_trust_hint_dismissed",
+        "muse_trust_hint_dismissed",
+        "antigravity_trust_hint_dismissed",
+        "grok_hook_hint_dismissed",
+        "antigravity_hook_hint_dismissed",
+    ];
+    // Zipping stops at the shorter list, so a hint added to one alone would go unchecked.
+    assert_eq!(hints.len(), dismissals.len());
+    for (hint, field) in hints.into_iter().zip(dismissals) {
+        let dismissed = |value: bool| -> Preferences {
+            serde_json::from_value(json!({ field: value })).unwrap()
+        };
         assert!(
             hint.stored(None) && hint.stored(Some(&empty)),
             "{hint:?} shows the hint unset"
@@ -2483,10 +2530,13 @@ fn name_sessions_on_quick_launch_reads_as_on_when_the_helm_stored_no_choice() {
             hint.stored(Some(&dismissed(false))),
             "{hint:?} shows the hint for an explicit false"
         );
-        assert!(
-            !hint.stored(Some(&dismissed(true))),
-            "{hint:?} hides the hint once dismissed"
-        );
+        for shown in hints {
+            assert_eq!(
+                shown.stored(Some(&dismissed(true))),
+                shown != hint,
+                "{shown:?} with only {field}"
+            );
+        }
     }
 }
 
@@ -6402,10 +6452,14 @@ fn nothing_edits_the_form_while_its_save_is_in_flight(cx: &mut TestAppContext) {
     let (id, first) = save_ntfy(&mut helm, cx);
     assert_eq!(preference_work(cx), Some(Work::Save), "the premise: saving");
 
+    // A click on a control scrolled out of the page would miss it, and the form would look locked whether it is or not.
+    into_view(cx, "ntfy-topic");
     click(cx, "ntfy-topic");
     cx.simulate_input("typed");
     test_support::check(cx);
+    into_view(cx, "ntfy-enabled");
     click(cx, "ntfy-enabled");
+    into_view(cx, "ntfy-priority-Urgent");
     click(cx, "ntfy-priority-Urgent");
     assert_eq!(switch_on(cx, "ntfy-enabled"), Some(false));
     assert_eq!(
@@ -6426,6 +6480,7 @@ fn nothing_edits_the_form_while_its_save_is_in_flight(cx: &mut TestAppContext) {
     );
 
     cx.update(|_, cx| topic.set_read_only(false, cx));
+    into_view(cx, "ntfy-topic");
     click(cx, "ntfy-topic");
     cx.simulate_input("queued");
     settle(cx);
@@ -6683,6 +6738,8 @@ fn send_test_sends_nothing_of_the_form_and_reports_how_it_went(cx: &mut TestAppC
     assert_eq!(label_of(cx, "ntfy-working").as_deref(), Some("Working…"));
     assert!(!drawn(cx, "ntfy-saved"), "a test took the saved line away");
     assert!(!drawn(cx, NOTIFICATIONS_SAVE), "the saved form has no Save");
+    // Send test is at the page's end, which can leave the switch out of view for the click.
+    into_view(cx, "ntfy-enabled");
     click(cx, "ntfy-enabled");
     assert_eq!(
         sent(&mut helm),
