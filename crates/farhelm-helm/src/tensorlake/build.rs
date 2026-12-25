@@ -676,9 +676,9 @@ impl RecipeBuilds {
         {
             anyhow::bail!("{}", failure.message);
         }
-        let snapshot = state.snapshot.ok_or_else(|| {
-            anyhow::anyhow!("the snapshot build ended without a snapshot; run setup again")
-        })?;
+        let snapshot = state
+            .snapshot
+            .ok_or_else(|| anyhow::anyhow!("The snapshot build ended without a snapshot"))?;
         usable(snapshot, frozen)
     }
 
@@ -1670,7 +1670,7 @@ impl RecipeBuilds {
             }
             anyhow::ensure!(
                 !receiver.borrow().persistence_failed,
-                "Farhelm could not save preparation progress; run setup again"
+                "Farhelm could not save preparation progress"
             );
             let (_, state) = self
                 .store
@@ -1685,7 +1685,7 @@ impl RecipeBuilds {
             // started after Rebuild; the next iteration must join that job.
             anyhow::ensure!(
                 state.prepared.is_some(),
-                "snapshot preparation ended without a snapshot; run setup again"
+                "Snapshot preparation ended without a snapshot"
             );
             // Freshness is rechecked at the top, outside source exclusion. A
             // concurrent Rebuild may require another preparation, never a stale return.
