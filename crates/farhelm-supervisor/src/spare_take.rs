@@ -188,7 +188,10 @@ pub(super) fn take_with_rename(
     merge
         .current_dir(&preparation.cwd)
         .args(NO_AUTO_GIT_CLEANUP)
-        .args(["merge", "--ff-only", &tracking]);
+        // This step completes a clone, and an ordinary clone doesn't apply the
+        // user's `merge.verifySignatures`. Applying it here would fail the
+        // launch on an unsigned commit after the content has moved (R-N5ZT0).
+        .args(["merge", "--ff-only", "--no-verify-signatures", &tracking]);
     run_preparation_child_process(&mut merge, "spare fast-forward")?;
     Ok(true)
 }
