@@ -61088,3 +61088,527 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `qyzylqxz`, bookmark
   `plan/acp-raw-input-meta-spec-rationale/01-acp-raw-input-meta-spec`,
   [#6033](https://github.com/scode/farhelm/pull/6033/changes).
+
+## trailing-agent-host-shutdown-ignores-displaced-close.md
+
+- Outcome: `discard`
+- Assessment: You delete or restart a chat-view session while another connection takes over its agent. Farhelm could
+  take the closed connection as proof that the agent had stopped, and leave it running. Farhelm now waits until the
+  agent is really gone. Already addressed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/farhelm-supervisor/src/service/core/direct_agents.rs:2971-3015 (shut_down_agent_host) now hands the result to
+  hosts/stop.rs:580-613, which waits for the host's process or socket to go and otherwise uses the verified signal. Its
+  text says that neither a goodbye nor a closed connection "is a confirmation". end_agent_host_rooted (2910-2952) also
+  takes a fresh look and keeps the pinned root on failure. agent_client.rs:467 still returns false for a close without a
+  goodbye, but nothing reads that as confirmation any more. Bucket: `high`. No bucket applies any more; `high` was
+  reasonable when it was recorded.
+- Decision: already fixed. Commit 8e297b47d (2026-12-14, "fix: end stopped direct agent hosts on delete (#5548)"), one
+  day after the finding was recorded (def4e5b6f, 2026-12-13).
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## prompt-released-as-restart-closes-shown-sent.md
+
+- Outcome: `other`
+- Assessment: You have a message waiting for a chat-view agent and press Restart just as the agent becomes free. The new
+  run shows the message as sent, although the agent never received it, and no warning says so. The text stays readable
+  in the conversation. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/farhelm-supervisor/src/direct_agent/runtime.rs:4406-4410 (on_event) never checks whether the run has closed.
+  The close_if comment (about 3340-3352) says a prompt can be "released into a closed runtime whose task sends nothing
+  more". Restart reads the carried run only afterwards (service/core/direct_agents.rs:3547-3563), so it sees a sent
+  message and an empty queue. Bucket: `high`. `high` fits while the plan is on hold: the display is misleading, but the
+  text is kept.
+- Decision: Covered, so not asked about. Queued plan plans/queue/keep-typed-messages.md (held, not landed), PR 6: "Also
+  removes the queued finding `prompt-released-as-restart-closes-shown-sent.md`, which this covers." Its acceptance
+  criterion: "Restarting before a sent prompt has been handed to the agent adds a warning that it may not have been
+  delivered. This also holds when the agent's host is gone, and for a queued prompt released as the old run closes." The
+  text itself is not lost, so the lost-work exclusion does not apply.
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## restored-db-hides-newer-run-and-fails-restart.md
+
+- Outcome: `other`
+- Assessment: You restore Farhelm's databases from a backup, as its own message advises. An agent you had restarted
+  since that backup is still running, but Farhelm shows it as ended. When you press Restart, it stops the hidden agent
+  and then fails, so you have to press Restart again. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. attribute_host_rows looks only for a host of the row's own or an earlier generation
+  (crates/farhelm-supervisor/src/service/core/host_handover.rs:771-793, 854-867). The new host record is written with
+  write_private_file, which refuses an existing file (crates/farhelm-supervisor/src/service/core/host_launch.rs:616;
+  crates/farhelm-common/src/files.rs:486-510). The unwind steps were taken from the finding, not traced again, since the
+  queued plan replaces the cause. Not verified: Nothing was run. Bucket: `high`. `high` is right for what this file
+  claims; the more serious part was triaged separately in `highest`.
+- Decision: Covered, so not asked about. plans/queue/restored-backup-keeps-newer-work.md, acceptance criteria: "With a
+  backup older than a session's last Restart, the next start finds the agent that Restart started. The session lists its
+  real status, its terminal or chat works, and Restart asks first if the agent is working." and "The next Restart of
+  such a session succeeds the first time. (same finding; also the queued
+  `restored-db-hides-newer-run-and-fails-restart.md`)". Its second pull request removes this feedback file. The unasked
+  stop of a working agent is that plan's own finding, already decided.
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trailing-direct-agent-clear-notes-scales-over-status.md
+
+- Outcome: `discard`
+- Assessment: At large text sizes, the notes shown when clearing a conversation could grow over the status line below.
+  They now keep a fixed size, and the longest one has moved into the conversation. Already addressed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. crates/gui/farhelm-gui/src/direct_agent/view.rs:8979 `clear_notes`
+  uses a fixed text size and 17px lines since commit 742fa2788 (2026-12-21, #5893). The long discard notice became a
+  transcript notice in commit e763e7331 (2026-12-14, #5607). Left over: the comment that budgets the height of the
+  controls does not mention the two short notes. Not verified: The layout was not measured on screen. Bucket: `other`.
+  other is right: already fixed.
+- Decision: already fixed. Commits 742fa2788 (2026-12-21, #5893) and e763e7331 (2026-12-14, #5607).
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trailing-direct-agent-multiline-strip-overflows-body.md
+
+- Outcome: `discard`
+- Assessment: In Farhelm's chat view, a long upload error used to lie over the last lines of the conversation. It now
+  has a row of its own between the conversation and the message box, and scrolls when it is long. Already addressed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. The strip is an in-flow row between transcript and
+  prompt area, capped at 44 px and scrolling: crates/gui/farhelm-gui/src/direct_agent/view.rs:10014-10026 with
+  STRIP_ROOM at view.rs:1295, and strip_in_flow at crates/gui/farhelm-gui/src/terminal/attachments.rs:1173. The fixing
+  commit comes after the reviewed one. Bucket: `other`.
+- Decision: already fixed. Commit a86a8ad3a (#5659, 2026-12-15, keep agent upload errors from covering the transcript's
+  last rows).
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trailing-mac-loopback-spec-summary-and-r-99f5k-drift.md
+
+- Outcome: `discard`
+- Assessment: The written rules for clicking a link to a web server on a remote machine disagreed with what the Mac app
+  does. Someone reading them could have judged correct behavior as a bug. The text has since been rewritten. Already
+  addressed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. Commit 29294c623 (2026-12-22, #6009)
+  rewrote the summary of R-47Y29 (preview fully visible and uncovered at mouse down, unchanged at release, for every
+  loopback link) and R-99F5K (now defers to R-Z6HX9, R-EAST9, R-47Y29 and R-SZ05K). Neither quoted sentence remains on
+  main. Bucket: `other`. other is right: spec wording only.
+- Decision: already fixed. Commit 29294c623 (2026-12-22, #6009).
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trailing-templates-bolt-missing-action-frame.md
+
+- Outcome: `other`
+- Assessment: Another Farhelm window changes which template is marked for quick launch in the same instant you click the
+  mark. Your click does what the mark on your screen meant, not what it means after the change. Another click corrects
+  it. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. templates/dialog.rs about 900-925
+  captures the drawn mark with no check that it is still what the screen shows; templates/shortcuts.rs:164 mark_write
+  writes the result. Bucket: `other`. `other` fits: a harmless, reversible preference.
+- Decision: Covered, so not asked about. R-5NHH8: "An action taken in the sub-second window before the screen updates
+  ... may be carried out as delivered (accepted)", with the reason "Accepted: confirmed by the maintainer on
+  2026-10-10".
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trailing-entry-info-launch-error-drops-failed-run.md
+
+- Outcome: `discard`
+- Assessment: An Antigravity session failed to start and its agent was gone. Stop, Delete or Replace could be refused as
+  if something might still be running. This no longer happens. Already addressed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. The helper the finding describes (ended_direct_attempt) no longer exists. The
+  session listing in crates/farhelm-supervisor/src/service/status.rs (about line 715) now sets agent_ended from
+  error_agent_ended(entry, direct). A host that is gone gives agent_running() == Some(false)
+  (direct_agent/runtime.rs:2615), so the agent counts as ended, and failed_run_guard()
+  (crates/farhelm-proto/src/lib.rs:1596) returns None. Stop, Delete and Replace then use the ordinary guards for an
+  ended agent. Bucket: `other`. No bucket applies; the item can go.
+- Decision: already fixed. Commit af0c42880 (2026-12-13, #5437, "let a stopped, failed antigravity acp session count as
+  ended") replaced the code the finding is about.
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trailing-overlong-id-refuses-prompt-during-clear.md
+
+- Outcome: `other`
+- Assessment: In an Antigravity session saved by an older Farhelm with an unusually long conversation ID, someone runs
+  /clear and sends a message before the new conversation is open. Farhelm refuses the message and advises running
+  /clear, which is already under way. Sending it again a moment later works. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. acp.rs `on_input`: SendPrompt calls `refuse_overlong_conversation()` in every phase
+  but Failed, so also in `Phase::Clearing`, where the prompt would only be queued. `send_queued`'s comment expects
+  prompts "held for a `/clear` that ends keeping that conversation". R-BWGME says that a prompt sent meanwhile waits.
+  New openings with an ID over 128 bytes fail, so only a run saved by an older build can hold one (R-A6JEC).
+  `a_restored_conversation_past_the_bound_takes_no_work_and_names_each_held_prompt` covers the refusal while idle. Not
+  verified: No agent is known to use IDs that long. Bucket: `other`. `other` is right: the message can be sent again.
+- Decision: Filtered, so not asked about. FILTER.md, "Upgrades from older releases combined with another rare
+  condition": it needs state that an older release wrote (a saved conversation ID over 128 bytes) and also a narrow
+  timing window (a message sent while /clear is still opening the new conversation). None of the exclusions applies:
+  updates work, no database is damaged and there is no security consequence. The message is refused visibly and can be
+  sent again.
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trailing-stop-restart-docs-omit-clear-hold-refusal.md
+
+- Outcome: `other`
+- Assessment: You use the experimental Antigravity session in Farhelm's own interface, clear the conversation, send a
+  message right away and then press Restart. Farhelm refuses and tells you why, but the guide on restarting does not
+  mention this case. Partly correct. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The behavior
+  exists: crates/farhelm-supervisor/src/direct_agent/CONTRACT.md:1628-1631 says Restart and Restart with refuse while a
+  clear holds a prompt and the agent runs. website/src/content/docs/docs/using/stop-restart-resume.mdx does not mention
+  it. Corrected: the list of refusals after a clear that the finding cites at lines 129-140 is no longer on the page.
+  The current section on this kind of session (from line 196) only has one general bullet on when Restart is
+  unavailable, so the page no longer looks like a complete list with one gap. Bucket: `other`. `other` is right: an
+  omission that misleads nobody about safety or data.
+- Decision: Covered, so not asked about. triage.md, "Preparing each item", sets aside a finding that "only reports stale
+  user-facing docs prose under `website/src/content/docs/`". website/AGENTS.md, "Regular changes do not edit docs
+  pages": "Regular code, test, and spec changes — including plans and triage fixes — do NOT edit user-facing docs pages
+  under `website/src/content/docs/`"; dedicated docs refreshes do. The page is not the custom-agent contract page, the
+  one exception.
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trailing-acp-body-update-clears-locations-unshowable.md
+
+- Outcome: `discard`
+- Assessment: An agent asked permission for an action whose file paths Farhelm could not show. Farhelm rightly cancelled
+  the request but could give the wrong reason in its warning. It now gives the right one. Already addressed. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. acp.rs `note_report` now keeps the mark while the call's whole
+  action is unknown: `let unshowable = action.is_none() && self.state.calls[index].unshowable;`. Before d2c39c26e it
+  read `supplied.body.is_none() && …`, which is the reported bug. The new comment says that only a message giving the
+  call's whole action again clears the mark. `a_call_message_with_an_unreadable_field_leaves_no_action_to_approve`
+  checks that content alone afterwards still gives the reason "hold what Farhelm cannot show", unreadable locations
+  included. Not verified: The test uses unreadable paths, not the finding's path with a NUL character; both go through
+  the same branch. Bucket: `other`. `other` was right.
+- Decision: already fixed. d2c39c26e (#5963, 2026-12-22), "fix: refuse a tool call whose details an agent sent in an
+  unreadable form".
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trailing-restart-separator-retains-asks-collision.md
+
+- Outcome: `discard`
+- Assessment: After restarting a session, a permission answer in the new run could be described with the title of a
+  request from the earlier run. This no longer happens. Already addressed. Checked on main (`230cbcdb1`) by reading the
+  code, not reproduced. Commit 48acfb609 (2026-12-14, #5539): `Transcript::add` clears `asks` and `seen_asks` at the
+  restart separator, and a rebuild adds the pending requests after replaying history. The test
+  `a_new_runs_answer_never_names_an_earlier_runs_request_under_its_id`
+  (crates/gui/farhelm-gui/src/direct_agent/transcript.rs:6795) covers it. Bucket: `other`. other is right: already
+  fixed.
+- Decision: already fixed. Commit 48acfb609 (2026-12-14, #5539).
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trailing-r-a70gf-stale-clear-held-restart-gap.md
+
+- Outcome: `discard`
+- Assessment: The written behavior listed a gap about prompts held while a conversation is being cleared. A reader could
+  have believed a limitation that no longer existed; that text is now gone. Already addressed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. The accepted-gap sentence the finding quotes was added by 45a806023
+  (2026-12-13, #5431) and removed by e763e7331 (2026-12-14, #5607), whose diff deletes the line. A search of the current
+  spec tree on main 230cbcdb1 finds it nowhere. Bucket: `other`. `other` was right.
+- Decision: already fixed. Commit e763e7331 (2026-12-14, #5607) removed the sentence.
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trailing-r-qhc43-dropped-slash-menu-and-status-obligations.md
+
+- Outcome: `discard`
+- Assessment: The written rules for the menu that opens when you type a slash, and for the line showing the agent's
+  settings, had lost some requirements. They have since been put back, and the app itself was not the problem. Already
+  addressed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. Checked CONTRACT/direct-agents.md and
+  its history with `git log -S`. 059f90319 (#5622, 2026-12-15) restored menu navigation and Esc in R-QHC43's detail and
+  `without confirmation` in its summary. 4ff332644 (#6107, 2026-12-24) added the strip showing Model, Effort and
+  Permissions and updated R-X68AF's citation. Bucket: `other`. Moot: already fixed.
+- Decision: already fixed. 059f90319 (#5622) restored the slash-menu obligations, and 4ff332644 (#6107) covers the
+  status display.
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trailing-checkout-bytes-lower-bound-single-title.md
+
+- Outcome: `other`
+- Assessment: No user can reach this through the app or the command line. Only a hand-written request could pass the
+  early size check and then be refused after its sandbox had already been created. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-helm/src/sessions.rs:1354-1377 measures the request
+  as sent, clearing only the folder, while the later sandbox step (~1826-1845) copies one title into both title fields,
+  so a request with a title in only one of them is measured too small. I checked the shipped senders: the app's
+  environment request (crates/gui/farhelm-gui/src/launcher/request.rs:812-820) and the agent path (sessions.rs:1172 and
+  1178-1182) both set the two titles alike. Bucket: `other`. 'other' fits; it is at the bottom of it.
+- Decision: Filtered, so not asked about. FILTER.md, 'Harm whose route is not established in shipped code': 'an input
+  sequence no shipped control produces'. R-T9M0P: the helm's HTTP API has one client, the GUI.
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trailing-config-bundle-quick-check-skips-unique.md
+
+- Outcome: `other`
+- Assessment: Someone imports a settings file that was altered so that it holds duplicate entries. The import fails
+  without changing anything, but the message suggests the file was swapped rather than saying it is invalid. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/farhelm-helm/src/store/config_bundle.rs:1791-1797 runs PRAGMA quick_check, which does not check UNIQUE indexes,
+  while the check_schema doc (about 1812) relies on constraints holding. Apply errors become a storage error and a 500.
+  Corrected: ordinary damage is an implausible route, because the gzip checksum catches it and exports come from VACUUM.
+  A crafted file is needed. The import transaction rolls back. Not verified: Not reproduced with a real import. Bucket:
+  `other`. Other fits.
+- Decision: Filtered, so not asked about. FILTER.md, "Rare, self-correcting glitches and imprecise diagnostics": the
+  trigger is an input the shipped clients never send, and the whole consequence is a safe failure with a misleading
+  message.
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trailing-config-bundle-repo-case-normalization.md
+
+- Outcome: `other`
+- Assessment: Someone imports a settings file whose repository names were edited to use capital letters. The same
+  repository can then appear twice among the suggestions for a new session. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. crates/farhelm-helm/src/store/config_bundle.rs:3091-3115 validates the repository
+  and discards the normalized value. The UNIQUE key in store/repository_history.rs:16-19 is case-sensitive, and list
+  (106-116) reparses each row. Corrected: Farhelm's own exports cannot trigger it. History writers store the parsed
+  lowercase form (sessions.rs:2207 and 2571) and the migration canonicalizes old rows. Bucket: `other`. Other fits.
+- Decision: Filtered, so not asked about. FILTER.md, "Harm whose route is not established in shipped code": it needs an
+  input sequence no shipped control produces. The consequence is only a duplicate suggestion.
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trailing-conversation-fits-allows-none-ready.md
+
+- Outcome: `other`
+- Assessment: A chat session was opened by an older Farhelm with an agent that never named its conversation, and it kept
+  running through an update. Farhelm still lets you type prompts, which the agent cannot match to a conversation,
+  instead of telling you to clear or replace the session. Confirmed. Checked on main (`230cbcdb1`) by reading the code,
+  not reproduced. conversation_fits (direct_agent/acp.rs:2002-2007) counts a missing conversation ID as usable. Since
+  b26a3c635 (#5556, first tagged in v0.47.0-rc.7) an opening that names no conversation fails the start
+  (acp.rs:2214-2240), so only a session opened by an earlier build can be ready without one. Not verified: No agent is
+  known to have opened a session without naming it. Bucket: `other`. `other` is right.
+- Decision: Filtered, so not asked about. FILTER.md, "Upgrades from older releases combined with another rare
+  condition": it needs a session an older release opened and kept running, plus an agent that broke the protocol by
+  naming no conversation. None of the exclusions applies (no broken update, database damage or security effect).
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trailing-direct-agent-keep-place-assumes-prefix-trim.md
+
+- Outcome: `discard`
+- Assessment: While you read back in a very long chat, Farhelm drops the oldest output. It used to assume everything
+  dropped came from the very top, so the text you were reading could jump. It now tracks the lines you are reading.
+  Already addressed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. keep_place is gone. The reader's
+  row is found through per-item survivors (crates/gui/farhelm-gui/src/direct_agent/transcript.rs:736, used in
+  view.rs:9209-9285 and view.rs:9680-9720), and the trim removes exactly the dropped slots from that record, kept
+  startup items excluded (transcript.rs:870-913). Bucket: `other`.
+- Decision: already fixed. Commit de45d7d5d (#5848, 2026-12-21, group reads and searches and expand long tool results)
+  removed keep_place and its prefix assumption.
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trailing-initial-tab-attach-ignores-fault.md
+
+- Outcome: `other`
+- Assessment: The app comes back to the shell tab you last used, but that tab's screen cannot be read even after several
+  automatic retries. A message about an earlier interrupted upload is held back until you pick a tab, reconnect, or
+  leave the session. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. initial_tab_attach in
+  crates/gui/farhelm-gui/src/terminal/attached.rs ~771-790 does not look at the recorded fault; fail with no restart
+  left leaves the stream Attaching with no attachment (~1360-1366), so terminal/set.rs follow_tab_attach (~1660-1680)
+  stays pending and take_carried (set.rs ~1690) waits. Narrowed: choosing any tab, a successful Reconnect, or leaving
+  the session delivers the message, so it is delayed and not lost. Bucket: `other`. Other fits, at its bottom.
+- Decision: Filtered, so not asked about. FILTER.md, "Rare, self-correcting glitches and imprecise diagnostics": it
+  needs a run of unreadable streams on a restored tab, and the whole consequence is a delayed message that the user's
+  next action delivers. No work is lost.
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trailing-restore-modes-quadratic-before-validate.md
+
+- Outcome: `discard`
+- Assessment: If the saved state of a chat session had been forged with a huge list of permission modes, reconnecting to
+  it could have taken a very long time. Current Farhelm stops reading the list once it is over the limit. Already
+  addressed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. restore now stops as soon as more than
+  512 distinct modes are kept (direct_agent/acp.rs:1610-1620, keep_mode at acp.rs:6467), so the work grows only linearly
+  with the input, and an over-long list is still refused afterwards. The unbounded duplicate search the finding
+  describes was removed in the same change. Bucket: `other`. No bucket needed; it is fixed.
+- Decision: already fixed. Commit 171c1d107 (#5860, 2026-12-21, "fix: confirm Antigravity permission modes through ACP
+  config options") replaced the unbounded duplicate search with the bounded loop.
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trailing-tunnel-close-failure-blank-host.md
+
+- Outcome: `other`
+- Assessment: You close a tunnel to a remote host and switch to another session, and the close fails. If Farhelm could
+  not read its list of hosts at that time, the message you find when you come back shows the ports and the reason but
+  leaves the host's name blank. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  tunnels.rs:800-812: the name comes from the host registry, else the last listing, else empty. A state made on return
+  has no listing, and session_is_remote (tunnels.rs:857) is false without the host's entry, so none is read. Correction
+  to the finding: an unavailable refresh does not drop entries within a connection, the helm keeps the previous ones
+  (farhelm-helm/src/ui_channel.rs:496-503). So this needs a host list that was never readable in this connection while
+  the session list was. Not verified: Not run. Bucket: `other`. other is right.
+- Decision: Filtered, so not asked about. FILTER.md, "Rare, self-correcting glitches and imprecise diagnostics".
+  Trigger: the host list unreadable since the connection began, and the close failing in the window between switching
+  away and coming back. Whole consequence: an error message missing a detail, corrected once the host list can be read.
+  None of the exclusions applies: the ports and the reason are shown, and no wrong action follows.
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trailing-tunnel-consent-refusal-leaks-to-templates.md
+
+- Outcome: `other`
+- Assessment: With the Templates window open, you have just changed a quick-launch shortcut. An agent asks to open a
+  link, you allow tunnels from its card, and saving that permission fails. The Templates window then also says that your
+  shortcut was not saved, although it was. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  save_consent (tunnels.rs:905-945) saves under the shared preferences key and shows the refusal in the warning, but
+  never calls Operations::forget (operations.rs:1328), whose doc describes exactly this case. TemplatesDialog keeps
+  last_write after a successful change (templates/dialog.rs:187, 1140) and pairs it with whatever failure that key holds
+  (1315-1322). A busy refusal never reaches the record, so only a save the helm itself refuses triggers this. Not
+  verified: Not run. Bucket: `other`. other is right.
+- Decision: Filtered, so not asked about. FILTER.md, "Rare, self-correcting glitches and imprecise diagnostics".
+  Trigger: the helm failing to store a preference (a fault in its own database) at that specific point, with Templates
+  open after a shortcut change and an approval card waiting. Whole consequence: a misleading error message that goes
+  when the user closes the dialog or the next save starts. The shortcut really was saved, so no failed operation is
+  reported as a success and nothing is wrong durably.
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trailing-tunnel-open-refusal-overwrites-busy.md
+
+- Outcome: `other`
+- Assessment: You Cmd-click a localhost link and, while its tunnel is still opening, click a second one. Farhelm says
+  that another tunnel action is still running. If the first one then fails, its error takes the place of that message,
+  so the note about your second click is gone. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. Tunnels::settled (tunnels.rs:665) replaces all kept failures with the open's refusal, while end_close
+  (tunnels.rs:763) was changed to append what was said meanwhile. R-G4KWT describes keeping such refusals only for a
+  close that ran. The user did see the busy message until the first action answered. Not verified: How long an open
+  usually takes (the helm waits for the browser to launch). Not run. Bucket: `other`. other is right.
+- Decision: Filtered, so not asked about. FILTER.md, "Rare, self-correcting glitches and imprecise diagnostics".
+  Trigger: a second tunnel action inside the short time an open is in flight, and that open then failing. Whole
+  consequence: a diagnostic, already shown once, is lost; the refused action did nothing and works when repeated. No
+  exclusion applies.
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trailing-v3-golden-checkpoints-not-adopted.md
+
+- Outcome: `discard`
+- Assessment: Farhelm must still take over chat sessions that an older version saved. Four of six samples of one older
+  format were only read by tests, not taken over, so a break in resuming those sessions could have gone unnoticed. The
+  tests now take over all six. Already addressed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  runtime/tests.rs:8677-8679: format_three_golden_checkpoints_are_adopted calls adopts_golden_launches_and_clears(3),
+  which adopts initial, restart-carried, mid-turn, restart-plan, clear-opening and clear-configuring against a real host
+  (8560-8640). Format 3 is no longer the current format either; every later format runs through the same helper. Bucket:
+  `other`. Moot.
+- Decision: already fixed. b664e66ff (2026-12-19, #5752) added the shared helper and the format 3 call; found with git
+  log -S.
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trailing-escape-retracts-during-empty-history-walk.md
+
+- Outcome: `other`
+- Assessment: You press Up through old messages and stop on one that had only files, so the box is empty. Pressing
+  Escape to get out takes back a message that was waiting for the agent. Its text returns, but its files have to be
+  added again. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. escape
+  (crates/gui/farhelm-gui/src/direct_agent/view.rs:4205-4222) does not check whether a history walk is under way, while
+  put_back (view.rs:5410) does. Bucket: `other`.
+- Decision: Covered, so not asked about. Queued plan plans/queue/chat-answers-match-the-screen.md, PR 4: 'Up never stops
+  on a sent message that had only files and no text', and it 'Also removes the queued finding
+  trailing-escape-retracts-during-empty-history-walk.md, whose only cause is an empty entry in the walk'.
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trailing-is-notification-head-null-method-and-result.md
+
+- Outcome: `other`
+- Assessment: You start a chat session or clear its conversation, and the agent answers with a reply over 4 MiB written
+  in an unusual form. Farhelm drops it as too long and mistakes it for a message nobody waits for, so the session keeps
+  waiting until you restart it. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  is_notification_head (direct_agent/acp.rs:4941) counts any `method` key, a null one included, as naming a method, and
+  stops at the first payload key. A reply with a null method first, then its result, and its ID only at the end is
+  therefore read as a notification, and the drop does not count as possibly losing an awaited answer. The test
+  only_a_heads_notification_envelope_rules_out_lost_output (acp/tests.rs:10335) covers ordinary replies, not a null
+  method. Not verified: No agent has been seen sending a null method in a reply; the feedback itself says so. Bucket:
+  `other`. `other` is right.
+- Decision: Filtered, so not asked about. FILTER.md, "Harm whose route is not established in shipped code": every
+  consequence depends on an agent sending a reply over 4 MiB with a null method before the result and the ID last, which
+  nobody has observed ("platform or vendor behavior nobody verified"). The harm is a wait that Restart ends, not lost
+  work or security.
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trailing-macos-voice-devices-unfiltered-uids.md
+
+- Outcome: `other`
+- Assessment: If a microphone's software gave Farhelm a blank or repeated identity, the microphone menu could show the
+  wrong entry as chosen or refuse your choice. No microphone that does this is known. Partly correct. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-desktop/src/voice.rs about 415-427 passes device
+  identities on unfiltered. settings/voice.rs uses an empty identity for System Default, so a blank one would collide
+  with it. VoiceInputDeviceUid::parse rejects invalid identities when a choice is saved. Corrected: this needs a driver
+  that breaks the operating system's own rules, and the finding names none. Not verified: Whether any real driver
+  reports an empty, repeated or oversized identity. Bucket: `other`. `other` is right, at its low end.
+- Decision: Filtered, so not asked about. FILTER.md, "Harm whose route is not established in shipped code": it rests on
+  a vendor behavior nobody has verified, with no security or lost-work side.
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## held-enter-on-edit-submits-field.md
+
+- Outcome: `other`
+- Assessment: In a machine's settings, if you press Enter on Edit and hold it slightly too long, the field opens and is
+  submitted right away, before you can type anything. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. crates/gui/farhelm-gui/src/hosts/settings.rs:927 (`field_input`) uses the ordinary draft input, which also
+  submits on repeated Enter events (drafts.rs around :217-245), and Edit moves focus into that field while the key is
+  still down. Not verified: Not run. I judge the plan's coverage from its text; it is not implemented yet. Bucket:
+  `other`.
+- Decision: Covered, so not asked about. plans/queue/held-keys-stay-put.md, acceptance: "Anywhere else, a held letter,
+  Backspace, Enter or Space does nothing more once focus has moved." What remains, that saving an untouched address is
+  still sent, is untouched-destination-save-reverts-pending-change.md.
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## refused-restart-setup-save-goes-unsaid.md
+
+- Outcome: `other`
+- Assessment: You accept an agent's optional setup, and edit the form while it is being saved. If the save fails, you
+  are not told, and the setup is not on. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  launcher/view/hook_question.rs:227, retire_hook_answer, drops the question while its save is still out. The refused
+  result is then written to the dropped attempt, which nothing draws, and the in-flight check depends on the open
+  question. Not verified: Not reproduced. Bucket: `other`. `other` fits. R-JGR7C is not met here, but no work or
+  permission is at stake.
+- Decision: Filtered, so not asked about. FILTER.md, "Races a person would have to win inside a sub-second window": it
+  needs an edit during a short local save that also fails. The setting was not stored, so the next pick of the agent
+  asks again.
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## trash-help-blames-deletes-for-notice-save.md
+
+- Outcome: `other`
+- Assessment: Farhelm reads a host's Trash but fails to store the matching notifications in its own database. Hovering
+  the Trash button then says that some checkouts could not be deleted, although you deleted nothing. Opening Trash shows
+  the real reason. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. listing.rs
+  `has_refusals` is also true for a host whose only problem is `notice_error`, and `help` then adds the sentence about
+  failed deletes. The helm sets that error only when its own notice store fails (farhelm-helm/src/sessions.rs:462-473).
+  The dialog words it correctly. The next successful read clears it (trash.rs `listed`). Not verified: A failing store
+  was not observed. Bucket: `other`. other is right.
+- Decision: Filtered, so not asked about. FILTER.md, "Rare, self-correcting glitches and imprecise diagnostics".
+  Trigger: the helm's local database failing at that specific point. Whole consequence: a misleading status sentence
+  that the next successful read replaces; no deletion was attempted, so none is misreported as a success.
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## held-enter-closes-naming-dialog.md
+
+- Outcome: `other`
+- Assessment: You finish a quick launch with Enter and hold the key slightly too long. The dialog for naming the new
+  session closes before you can type. The session keeps its automatic name, and you can still rename it. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. session_list/rename.rs:413 uses DraftInput::new,
+  which drops the information that Enter is being held, and submitting an unchanged name in naming mode cancels the
+  dialog. Bucket: `other`. `other` fits: the session can still be renamed.
+- Decision: Covered, so not asked about. Plan plans/queue/held-keys-stay-put.md, acceptance: "Ending a quick-launch key
+  sequence with Enter or Escape ... and holding that key ... sends no repeat to the agent, to a session the sequence
+  opened, to New session or to a naming dialog".
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).
+
+## delete-misses-job-of-dropped-unscoped-tab.md
+
+- Outcome: `other`
+- Assessment: You had a shell tab open from an older Farhelm release, and its shell ended while Farhelm was down. A
+  background job it started can keep running after you delete the session. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. Adoption only logs when a recorded tab's host is gone (service/core/host_tabs.rs
+  around 1604), reclaim removes the record without a sweep (host_reclaim.rs:747-753), and Delete's selection
+  (service/core.rs:15213-15227) then does not know the tab. New Linux tabs always run in a systemd scope (core.rs:15675,
+  d448a7cae, #6104), so on Linux this needs a tab opened unscoped by an earlier release. Not verified: Not run. macOS is
+  not affected: with no scopes, Delete always keeps its full process sweep. Bucket: `other`. `other` fits: a stray
+  background job, with no lost work.
+- Decision: Filtered, so not asked about. Filter: "Upgrades from older releases combined with another rare condition".
+  The tab must predate the upgrade, and its shell must also have ended while the supervisor was down.
+- Completion criteria: Remove the feedback file and its index entry.
+- Execution: complete (queue cleanup).

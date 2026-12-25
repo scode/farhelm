@@ -352,11 +352,6 @@ consequences.
   When `ConfirmRunning` fails for an adopted unconfirmed direct agent (`service/status.rs:297`), the session stays
   `Unknown` after exit and loses its host address on Stop or launch errors.
 
-- [`trailing-agent-host-shutdown-ignores-displaced-close.md`](trailing-agent-host-shutdown-ignores-displaced-close.md) —
-  `shut_down_agent_host` (`service/core/direct_agents.rs:2606-2615`) discards `AgentConnection::shutdown()`'s `bool` via
-  `.map(drop)`, treating a displaced close without `Goodbye` as confirmed shutdown across Delete, Restart, and rollback
-  (borderline `high`/`other`).
-
 - [`trailing-config-import-modeless-open-panel.md`](trailing-config-import-modeless-open-panel.md) — Interacting with
   Settings while the modeless Open file panel is up can open the import question over another section or Close prompt,
   leave the visible page blank, and hide the import outcome/warning.
@@ -828,14 +823,6 @@ consequences.
   Claude a different view of its home, Restart can't see the saved transcript, silently starts a new conversation and
   clears the saved link (`service/core.rs`, `R-JVJKA` calls it a known gap without a reason).
 
-- [`prompt-released-as-restart-closes-shown-sent.md`](prompt-released-as-restart-closes-shown-sent.md) — `on_event`
-  (`direct_agent/runtime.rs:4334`) still feeds a closed runtime, so a turn ending as Restart closes the run releases a
-  queued prompt that is carried as sent, never sent and not named (`R-ACCKR`).
-
-- [`restored-db-hides-newer-run-and-fails-restart.md`](restored-db-hides-newer-run-and-fails-restart.md) — After an
-  older `supervisor.db` is restored, a session restarted since is listed as ended while its agent runs, and Restart
-  stops that agent, then fails on the old run's launch record (`service/core/host_launch.rs:616`).
-
 - [`repeated-tool-start-blanks-approval-action.md`](repeated-tool-start-blanks-approval-action.md) — `start_tool`
   rebuilds a running call's kept action from an empty base (`direct_agent/acp.rs:4353`), so a sparse repeated start
   blanks it or marks a lost one known, and Allow can be offered without the command (`R-2G0T3`).
@@ -894,20 +881,6 @@ consequences.
   `CONTRACT/attachments.md` `R-PRYFD` summary omits the required refused-count and free-slot warning fields from its
   detail and narrows outstanding uploads (queued/checking/uploading) to "in-flight".
 
-- [`trailing-direct-agent-clear-notes-scales-over-status.md`](trailing-direct-agent-clear-notes-scales-over-status.md) —
-  `DirectAgentView::clear_notes()` omits fixed `TEXT_MD` typography (scaling up to 28 pt against `R-7V91N`) and is
-  unbudgeted in `fit_composer`, pushing the composer across `status_line` and off-pane at narrow width with a pending
-  ask bar.
-
-- [`trailing-direct-agent-multiline-strip-overflows-body.md`](trailing-direct-agent-multiline-strip-overflows-body.md) —
-  Bottom-pinned multi-line `attachments::strip` grows upward past `body`'s 44 px floor over `turn_header` when a
-  permission prompt is open (and fixing `link-tunnel/f8` with `overflow_hidden` alone would clip upload failure lines,
-  violating `R-EDBS2`).
-
-- [`trailing-mac-loopback-spec-summary-and-r-99f5k-drift.md`](trailing-mac-loopback-spec-summary-and-r-99f5k-drift.md) —
-  Spec text: the `R-47Y29` summary omits a detail obligation (the unchanged-at-release refusal), and
-  `direct_agent/CONTRACT.md` `R-99F5K` still contradicts `R-47Y29`, `R-SZ05K`, and `R-NFHM0`.
-
 - [`trailing-grok-drift-wrapper-bypasses-version-gate.md`](trailing-grok-drift-wrapper-bypasses-version-gate.md) — Test
   gap: `drift/mod.rs:1634` wraps every Grok Build 2.x drift case in `selection.wrapper_prefix = [env, GROK_HOME=...]`,
   making `requires_grok_build` false so neither `shim_grok_version_ok` nor `grok_restart_version_ok` ever runs against
@@ -931,29 +904,15 @@ consequences.
   `grok_restart_version_ok` runs `-l -i -c` through `grok_version_output`'s 4096-byte stdout cap, so interactive rc
   banners over 4 KiB trip `OutputOverCap` and refuse Restart on hosts where Create succeeded.
 
-- [`trailing-templates-bolt-missing-action-frame.md`](trailing-templates-bolt-missing-action-frame.md) —
-  `TemplatesDialog::row` (`templates/dialog.rs:885`) captures `marked` directly in `IconButton::on_click` without an
-  `ActionFrame` guard, so Space or Enter before presentation can invert a concurrent agent/CLI `quick_launch_template`
-  update against `R-EJJ1R`.
-
 - [`trailing-bulk-queued-and-hidden-row-env-checks.md`](trailing-bulk-queued-and-hidden-row-env-checks.md) —
   `Queued::changed_since_press` and `advance` in `session_list/bulk.rs` omit `start_refusal` / `environment.frozen()`
   checks for queued targets, and `bulk_start` resolves environments via `environment::of_key` instead of `target.host`,
   missing hidden rows.
 
-- [`trailing-entry-info-launch-error-drops-failed-run.md`](trailing-entry-info-launch-error-drops-failed-run.md) —
-  `entry_info` (`service/status.rs:609-617`) computes `failed_run` for uncommitted `entry.run.launch_error` only from
-  `direct.status().run_id()`, omitting the `ended_direct_attempt(entry)` fallback used by `session_status` when
-  `Link::Gone` has `core: None`.
-
 - [`trailing-manifests-omit-grok-and-delete-consent.md`](trailing-manifests-omit-grok-and-delete-consent.md) — Spec
   routing: `session_list/CONTRACT.md` omits `harness-grok`, `sessions-restart`, and `crates/farhelm-proto/src/launch`
   after adding `R-BW23J`, `hosts/CONTRACT.md` omits `destructive-consent`, and it, `hosts/terminal/CONTRACT.md` and
   `host_handover/CONTRACT.md` omit `sessions-delete`, after adding no-tabs Delete rules.
-
-- [`trailing-overlong-id-refuses-prompt-during-clear.md`](trailing-overlong-id-refuses-prompt-during-clear.md) —
-  `AcpDriver` refuses `SendPrompt` during an in-flight `/clear` on a restored overlong-ID run
-  (`direct_agent/acp.rs:3294`), contradicting `R-BWGME` and `send_queued`.
 
 - [`trailing-settle-closed-output-fires-while-deferred.md`](trailing-settle-closed-output-fires-while-deferred.md) —
   `Core::settle_closed_output` (`direct_agent/runtime.rs:989`) fires while `self.deferred == true`, marking a cleanly
@@ -968,10 +927,6 @@ consequences.
   lost-permission-answer warnings into a fresh `/clear` transcript for already-checkpointed or driver-synthesized
   intents.
 
-- [`trailing-stop-restart-docs-omit-clear-hold-refusal.md`](trailing-stop-restart-docs-omit-clear-hold-refusal.md) —
-  Docs: `website/src/content/docs/docs/using/stop-restart-resume.mdx:129-140` omits the new Restart refusal while
-  `/clear` is still holding waiting prompts.
-
 - [`trailing-failed-run-delete-hides-undeletable-host.md`](trailing-failed-run-delete-hides-undeletable-host.md) —
   `undeletable_direct_host` is unreachable after `check_failed_run` in `DeleteGuard::FailedRun`
   (`service/core.rs:14611-14616`), hiding the `NewerTag`/`Foreign` cause and remedy.
@@ -980,18 +935,9 @@ consequences.
   — Spec manifest: `crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md:4` omits `destructive-consent`
   from `implements` despite owning `R-BB0YW`.
 
-- [`trailing-acp-body-update-clears-locations-unshowable.md`](trailing-acp-body-update-clears-locations-unshowable.md) —
-  `note_report` (`direct_agent/acp.rs:3119`) clears `CallRef::unshowable` on body-only updates even when `locations`
-  caused it, yielding a misleading cancellation warning (request still cancels).
-
 - [`trailing-acp-restore-skips-filtered-option-bounds.md`](trailing-acp-restore-skips-filtered-option-bounds.md) —
   `AcpDriver::restore` (`direct_agent/acp.rs:1117`) skips option count, label, ID, and byte-budget checks for
   filtered-out approving options when `details` is `None`, and re-checkpointing carries them into format 3.
-
-- [`trailing-restart-separator-retains-asks-collision.md`](trailing-restart-separator-retains-asks-collision.md) —
-  `Transcript::add` on `RESTART_SEPARATOR` and `Transcript::rebuild` (`direct_agent/transcript.rs:289-312,470`) retain
-  unresolved earlier-run `asks`/`seen_asks`, so `9ed65118`'s duplicate-ID guard drops Run 2's `p0` and labels Run 2's
-  resolution with Run 1's title/option (`direct-agent-startup-and-replay.md` PR 07 clears only `seen_asks`, not `asks`).
 
 - [`trailing-fit-event-omits-json-envelope-headroom.md`](trailing-fit-event-omits-json-envelope-headroom.md) —
   `fit_event` (`direct_agent/transcript.rs`) chunks thought, notice and prompt text at `MAX_EVENT_BYTES / 6` without
@@ -1048,10 +994,6 @@ consequences.
   — Spec text: `R-JC44E` (`farhelm-helm/CONTRACT.md:104`) tightened its `Only ...` list of 202 Accepted handoffs in a
   way that omits confirmed host uninstall and interactive SSH sign-in handoffs.
 
-- [`trailing-r-a70gf-stale-clear-held-restart-gap.md`](trailing-r-a70gf-stale-clear-held-restart-gap.md) — Spec text:
-  `R-A70GF` (`gui/farhelm-gui/src/direct_agent/CONTRACT.md:128`) still carries an accepted gap saying Restart drops
-  clear-held prompts without warning, contradicting `R-BPTZ2`/`R-BWGME`/`R-BQ832` after `b46c213c`.
-
 - [`trailing-service-core-manifest-omits-agent-credentials.md`](trailing-service-core-manifest-omits-agent-credentials.md)
   — Spec manifest: `crates/farhelm-supervisor/src/service/core/CONTRACT.md:4` still omits `environments-credentials` and
   `crates/SHARED/agent-credentials.md` participation after `#5366`.
@@ -1080,11 +1022,6 @@ consequences.
 - [`trailing-r-p529b-and-r-kfy26-dropped-obligations.md`](trailing-r-p529b-and-r-kfy26-dropped-obligations.md) — Spec
   text: tightening `R-P529B` (`session_list/CONTRACT.md:149`) and `R-KFY26` (`CONTRACT/sessions-restart.md`) in `#5463`
   dropped 504 carry-on and Restart-with obligations without moving them to detail.
-
-- [`trailing-r-qhc43-dropped-slash-menu-and-status-obligations.md`](trailing-r-qhc43-dropped-slash-menu-and-status-obligations.md)
-  — Spec text: tightening `R-QHC43` (`CONTRACT/direct-agents.md:44`) in `#5463` dropped slash-menu navigation, Esc
-  behavior, status-line model/effort display, and unconfirmed `/clear` discard obligations without moving them to
-  detail.
 
 - [`trailing-gui-split-children-omit-store-depends.md`](trailing-gui-split-children-omit-store-depends.md) — Spec
   manifest: `settings/containers` uses the store's operations and session but omits `crates/gui/farhelm-gui/src/store`
@@ -1132,10 +1069,6 @@ consequences.
 - [`trailing-bounded-cmd-ended-skips-kill-group.md`](trailing-bounded-cmd-ended-skips-kill-group.md) —
   run_until_answered leaves same-group descendants running when the probe exits without answering.
 
-- [`trailing-checkout-bytes-lower-bound-single-title.md`](trailing-checkout-bytes-lower-bound-single-title.md) —
-  checkout_bytes_lower_bound omits mirroring single-sided title/github_checkout.title that create_in_session_sandbox
-  copies before computing client_identity.
-
 - [`trailing-checkpoint-launch-plan-unbounded.md`](trailing-checkpoint-launch-plan-unbounded.md) — Checkpoint restore
   bounds StartupStep::Prompt to 64 KiB but leaves LaunchPlan fields (initial_prompt, cwd, system_prompt_append)
   completely unbounded.
@@ -1146,14 +1079,6 @@ consequences.
 - [`trailing-codex-row-gone-cleanup-strands-profile-record.md`](trailing-codex-row-gone-cleanup-strands-profile-record.md)
   — Row-gone cleanup paths call remove_profile_best_effort, permanently stranding .codex-profile records in
   state_dir/launch on transient unlink errors.
-
-- [`trailing-config-bundle-quick-check-skips-unique.md`](trailing-config-bundle-quick-check-skips-unique.md) —
-  open_untrusted() uses PRAGMA quick_check, allowing corrupted UNIQUE indexes to pass inspect and fail apply as HTTP 500
-  Storage.
-
-- [`trailing-config-bundle-repo-case-normalization.md`](trailing-config-bundle-repo-case-normalization.md) —
-  decode_repositories() validates via parse_github_repo() without canonicalizing to lowercase, allowing duplicate
-  case-variant repository history rows.
 
 - [`trailing-config-export-wrong-read-error-msg.md`](trailing-config-export-wrong-read-error-msg.md) — Export write
   failures and non-UTF-8 destination refusals report 'the file could not be read'.
@@ -1170,18 +1095,11 @@ consequences.
   `session/set_config_option` reply, plus Guarded `/clear` omitting `configOptions`) clears `unknown` on deferred effort
   before the model change answers, letting effort be skipped (`R-A6JEC`).
 
-- [`trailing-conversation-fits-allows-none-ready.md`](trailing-conversation-fits-allows-none-ready.md) —
-  conversation_fits() returns true for session_id == None in Ready/Configuring, so a restored pre-#5556 session opened
-  without a sessionId still sends null.
-
 - [`trailing-custom-agent-discard-while-busy.md`](trailing-custom-agent-discard-while-busy.md) — Custom agent footer
   Discard runs restore() while a save or delete is in flight.
 
 - [`trailing-delete-skips-live-direct-host-without-record.md`](trailing-delete-skips-live-direct-host-without-record.md)
   — Delete skips ending entry.direct's live agent host when no .host launch record matches its socket.
-
-- [`trailing-direct-agent-keep-place-assumes-prefix-trim.md`](trailing-direct-agent-keep-place-assumes-prefix-trim.md) —
-  DirectAgentView::keep_place assumes prefix-only trims after trims began keeping startup notices at the top.
 
 - [`trailing-direct-agent-second-click-refused-file-silent.md`](trailing-direct-agent-second-click-refused-file-silent.md)
   — A second stationary click on a covered or clipped file link in a direct-agent transcript clears the refusal and
@@ -1205,9 +1123,6 @@ consequences.
 
 - [`trailing-host-process-test-pre-exec-alloc.md`](trailing-host-process-test-pre-exec-alloc.md) — pre_exec closure in
   host_process test allocates via io::Error::other, violating async-signal-safety.
-
-- [`trailing-initial-tab-attach-ignores-fault.md`](trailing-initial-tab-attach-ignores-fault.md) — Restoring a shell tab
-  whose first messages keep failing to decode never settles restoration because initial_tab_attach ignores self.fault.
 
 - [`trailing-launcher-recent-footer-missing-live-value.md`](trailing-launcher-recent-footer-missing-live-value.md) — The
   headings "Custom approval flags" and "Wrapper prefix" in the recent setup footer have no role, so a screen reader gets
@@ -1256,10 +1171,6 @@ consequences.
 - [`trailing-rename-body-no-scroll-stop.md`](trailing-rename-body-no-scroll-stop.md) — Rename dialog's scrollable body
   (escaped current title / unavailability / refusal) has no keyboard scroll stop.
 
-- [`trailing-restore-modes-quadratic-before-validate.md`](trailing-restore-modes-quadratic-before-validate.md) —
-  AcpDriver::restore deduplicates state.meta.modes with O(N^2) Vec::contains before SessionMeta::validate() bounds the
-  list length.
-
 - [`trailing-settings-secret-error-resurrection.md`](trailing-settings-secret-error-resurrection.md) — Credential editor
   (and sibling TensorlakeKey) filter refusal errors at render time by secret string equality instead of edit revision,
   resurrecting dismissed errors and retaining an extra copy of the secret.
@@ -1286,23 +1197,11 @@ consequences.
   — TranscriptLinks::left checks stale drawn bounds of a dismissed disclosure without checking whether its layer is
   open, mistaking another overlay for a self-covering display.
 
-- [`trailing-tunnel-close-failure-blank-host.md`](trailing-tunnel-close-failure-blank-host.md) — Persisted tunnel close
-  failure renders a blank host name when returning without HostView and before snapshot loads.
-
-- [`trailing-tunnel-consent-refusal-leaks-to-templates.md`](trailing-tunnel-consent-refusal-leaks-to-templates.md) —
-  Refused tunnel consent save is never forgotten from OpKey::preferences(), leaking into an open Templates dialog.
-
 - [`trailing-tunnel-consent-refusal-missing-aria-value.md`](trailing-tunnel-consent-refusal-missing-aria-value.md) — The
   reason a tunnel consent save was refused is readable but no longer an alert, so nothing announces it (R-R6TZG).
 
 - [`trailing-tunnel-open-clears-failures-before-consent.md`](trailing-tunnel-open-clears-failures-before-consent.md) —
   Declining the tunnel consent warning clears an earlier undismissed tunnel failure notice.
-
-- [`trailing-tunnel-open-refusal-overwrites-busy.md`](trailing-tunnel-open-refusal-overwrites-busy.md) — Refused tunnel
-  open overwrites a busy refusal from a concurrent close or Cmd-click.
-
-- [`trailing-v3-golden-checkpoints-not-adopted.md`](trailing-v3-golden-checkpoints-not-adopted.md) — Format 3 golden
-  blobs for /clear and Restart are never adopted by a runtime, leaving R-AE47K unsatisfied for the current format.
 
 - [`trailing-closed-run-cutoff-retraction-maybe-sent.md`](trailing-closed-run-cutoff-retraction-maybe-sent.md) —
   `DirectAgentView::settle_stale` names a take-back it can't settle by ID (earlier rows trimmed, or a prompt saved
@@ -1310,20 +1209,10 @@ consequences.
   that note when another prompt was cut off. With an earlier note up, the prompt is only counted and its text never
   shown.
 
-- [`trailing-escape-retracts-during-empty-history-walk.md`](trailing-escape-retracts-during-empty-history-walk.md) —
-  `DirectAgentView::escape` omits `self.history.is_none()`, so pressing Escape on an empty attachment-only history entry
-  still retracts a queued prompt into prompt history and drops its attachments (`put_back` half fixed in `#5620`;
-  `R-DBDAA` still omits active history walks).
-
 - [`trailing-resent-typed-prompt-upgraded-to-command.md`](trailing-resent-typed-prompt-upgraded-to-command.md) —
   `Completed::sent_name` does not distinguish `first_word`/`fallback` prompt guards from actual command completions,
   upgrading resent recalled typed prompts matching an advertised literal `<U+` command to `Sent::Command` and escaping
   `<U+` on next recall.
-
-- [`trailing-is-notification-head-null-method-and-result.md`](trailing-is-notification-head-null-method-and-result.md) —
-  `is_notification_head` marks `"result"`/`"error"` as notification payload and accepts `"method": null`, misclassifying
-  an overlong JSON-RPC response with explicit null `method` ahead of `result`/`error`/`params` and trailing `id` as a
-  notification and skipping lost-output recovery.
 
 - [`trailing-status-line-hints-highlighted-row-when-none.md`](trailing-status-line-hints-highlighted-row-when-none.md) —
   `status_line_element` displays `"Enter runs the highlighted row · Tab completes it · Esc closes the menu"` whenever
@@ -1592,11 +1481,6 @@ consequences.
   and re-folding a member of an expanded direct-agent read/search group (`direct_agent/transcript.rs:1185-1225`) leaves
   a stale `self.groups` choice that permanently splits the re-folded item out as a lone row beside the collapsed group
   (`R-F20D9`).
-
-- [`trailing-macos-voice-devices-unfiltered-uids.md`](trailing-macos-voice-devices-unfiltered-uids.md) —
-  `mac::devices()` (`crates/farhelm-desktop/src/voice.rs:415`) does not filter empty, invalid (`VoiceInputDeviceUid`),
-  or duplicate CoreAudio UIDs before returning them to microphone pickers, colliding with Settings' `""` System Default
-  sentinel and menu `ElementId`/`FocusHandle`s.
 
 - [`trailing-voice-host-text-drops-bidi-isolation.md`](trailing-voice-host-text-drops-bidi-isolation.md) —
   `voice/controller.rs:177,661-664` and `voice/overlay.rs:331-344,363-375,454,475-483` flatten `HostText` via
@@ -2541,10 +2425,6 @@ consequences.
   on every draw (`hosts/menu.rs:311`), so items move as the host changes and a click aimed at Settings can start Update,
   which asks nothing.
 
-- [`held-enter-on-edit-submits-field.md`](held-enter-on-edit-submits-field.md) — Holding Enter on Edit in Host settings
-  also submits the field it opens (`hosts/settings.rs:881`): the editor closes, and an unchanged destination is sent to
-  the helm, which refuses it on a host that owns containers.
-
 - [`slow-machine-deletion-reported-as-refused.md`](slow-machine-deletion-reported-as-refused.md) — A Delete sandbox or
   container still running after 20 seconds is shown as "Couldn't remove this host" with a "Keep this host" Cancel
   (`hosts/remove.rs:399`), though the deletion goes on (`R-KJ5VF`).
@@ -2676,10 +2556,6 @@ consequences.
 - [`enter-on-hook-agent-chip-never-launches.md`](enter-on-hook-agent-chip-never-launches.md) — Enter on the Grok or
   Antigravity chip (launcher/view/choices.rs:132) starts a setup read that swallows the launch press and is repeated on
   each Enter, so it never launches from there (R-YPHS5).
-
-- [`refused-restart-setup-save-goes-unsaid.md`](refused-restart-setup-save-goes-unsaid.md) — An edit during a Restart
-  setup save drops the question (launcher/view/hook_question.rs:236), so a refused save is never shown and the launcher
-  can close before it settles (R-JGR7C, R-0GZCQ).
 
 - [`replace-with-checkout-hint-test-cannot-fail.md`](replace-with-checkout-hint-test-cannot-fail.md) — Test gap:
   replace_with_of_an_unmanaged_source_has_no_checkout_hint (launcher/replace_with_tests.rs:221) uses a fixture whose
@@ -2963,10 +2839,6 @@ consequences.
   question stays open after its checkouts are gone (`trash/dialog.rs:551`), and confirming it leaves false 'could not be
   deleted' messages (`R-2805S`).
 
-- [`trash-help-blames-deletes-for-notice-save.md`](trash-help-blames-deletes-for-notice-save.md) — `has_refusals`
-  (`trash/listing.rs:582`) also counts a failed save of notifications, so the Trash button says 'Some checkouts could
-  not be deleted' although nobody deleted anything (`R-WC0GZ`).
-
 - [`trash-help-cuts-off-failure-sentence.md`](trash-help-cuts-off-failure-sentence.md) — With several hosts freeing
   space, the Trash button's help is cut at 8 lines before its last sentence, that some checkouts could not be deleted
   (`trash/listing.rs:623`; widths estimated).
@@ -3184,10 +3056,6 @@ consequences.
 - [`feedback-failure-claims-nothing-sent.md`](feedback-failure-claims-nothing-sent.md) — Every failed feedback send
   shows "Nothing was sent" (`feedback.rs:817`), also after a timeout or lost connection, when the message and contact
   may already have been delivered.
-
-- [`held-enter-closes-naming-dialog.md`](held-enter-closes-naming-dialog.md) — `RenameEditor`
-  (`session_list/rename.rs:413`) acts on held Enter repeats, so an Enter held through a quick launch accepts the default
-  name and closes the naming dialog unseen (`R-9K1CK`).
 
 - [`held-cut-key-starts-template-sequence.md`](held-cut-key-starts-template-sequence.md) — The launcher fields' prefix
   handlers (`components/text_input.rs:1334`, `:1344`) ignore whether the key is held, so a held Cmd+X cuts and then arms
@@ -4148,10 +4016,6 @@ consequences.
 - [`failed-terminal-restart-sweeps-without-root.md`](failed-terminal-restart-sweeps-without-root.md) —
   `unwind_failed_host_relaunch` (`service/core/host_restart.rs:797`) ends the new host without pinning its agent, so
   without systemd containment an unmarked agent that ignores hangup survives; no shipped agent was shown to do both.
-
-- [`delete-misses-job-of-dropped-unscoped-tab.md`](delete-misses-job-of-dropped-unscoped-tab.md) — On Linux, a
-  background job from a shell tab an earlier release opened without a scope can survive Delete, which reports success,
-  when that tab ended while the supervisor was down (`adopt_tab_hosts`, `service/core/host_tabs.rs:1604`; `R-GVF5A`).
 
 - [`missing-socket-file-judged-gone.md`](missing-socket-file-judged-gone.md) — Tab re-adoption, reload and the
   spare-claim check judge a terminal gone on a missing socket file alone (`service/core/host_tabs.rs:1292`), against
