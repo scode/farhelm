@@ -6038,6 +6038,42 @@ mod tests {
         assert!(backend.operations.lock().unwrap().is_empty());
     }
 
+    /// The advice for a host listed twice never asks for the removal of an entry
+    /// that removing does not merely forget (R-JWFRY).
+    ///
+    /// Why it matters: a setup fails with this sentence when the address the user
+    /// typed leads back to this computer, whose entry has no Remove, or to a
+    /// sandbox or container Farhelm manages, which Remove would delete.
+    ///
+    /// Specified: the user is told to remove the other entry only when it is an
+    /// ordinary SSH host. For every other kind the advice is about this entry.
+    #[farhelm_testtrace::test]
+    fn a_shared_identity_never_advises_removing_a_host_that_is_not_just_forgotten() {
+        for kind in [
+            HostKind::Ssh,
+            HostKind::Local,
+            HostKind::Tensorlake,
+            HostKind::Podman,
+        ] {
+            let text = super::service::shared_identity(Some(("\"twin\"", kind)), "shared");
+            assert!(
+                text.contains("\"twin\"") && text.contains("\"shared\""),
+                "{text}"
+            );
+            assert!(text.contains("change") && text.contains("Retry"), "{text}");
+            assert_eq!(
+                text.contains("Remove that host"),
+                kind == HostKind::Ssh,
+                "{text}"
+            );
+            assert_eq!(
+                text.contains("Remove this host"),
+                kind != HostKind::Ssh,
+                "{text}"
+            );
+        }
+    }
+
     /// The same refusal ends a run whose host's identity froze after the plan
     /// was made: the user reads the identities and the remedy, not a quote of
     /// "host stderr", and nothing on the host has changed.

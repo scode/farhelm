@@ -10,6 +10,6 @@ asked), or a Destination or Alias you typed but did not save (which used to be d
 
 The plan's maintainer note says no release note is needed; this fragment is here because every `feat`/`fix`-style PR
 leaves one. Switching sections keeps unsaved choices and saves in progress, but an open Destination or Alias field with
-nothing being saved is cancelled when you leave Connection. The question's Discard closes Host settings and drops those
-changes, but does not cancel a save that was already sent. The docs pages' screenshots of Host settings still show the
-old layout until a docs refresh.
+nothing being saved is cancelled when you leave Connection. A dot in the sidebar marks each section with unsaved
+changes, Connection included. The question's Discard closes Host settings and drops those changes, but does not cancel a
+save that was already sent. The docs pages' screenshots of Host settings still show the old layout until a docs refresh.

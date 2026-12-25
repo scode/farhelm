@@ -33,7 +33,6 @@ use super::unavailable::{
     HOST_SETTINGS_ID, Notice, notice as notice_in,
 };
 use crate::actions::{DELETE_SESSION_CHORD, FocusPreviousControl};
-use crate::host_text::HostText;
 use crate::hosts::tests::{LOCAL_DIAL_FAILURE, start_work};
 use crate::layers;
 use crate::local_time::{self, Zone};
@@ -853,11 +852,11 @@ fn lines(notice: &Notice) -> (String, String, Option<String>) {
 }
 
 /// [`notice_in`] with its times in UTC, so phase evidence can be compared without the viewer's time zone.
-fn notice(
+fn notice<'a>(
     host_name: &str,
     lookup: HostLookup<'_>,
     failure: Option<&str>,
-    twin: impl Fn(i64) -> Option<HostText>,
+    twin: impl Fn(i64) -> Option<&'a HostView>,
 ) -> Notice {
     notice_in(host_name, lookup, failure, twin, Zone::UTC)
 }
@@ -865,8 +864,10 @@ fn notice(
 /// The card's words for `state` on the host named `buildbox`, with a duplicate's twin named `other-box`.
 fn words_for(state: HostStateView) -> (String, String, Option<String>) {
     let host = known(state);
+    let mut twin = known(connected());
+    twin.name = "other-box".into();
     lines(&notice("buildbox", HostLookup::Known(&host), None, |_| {
-        Some(HostText::from_host("other-box"))
+        Some(&twin)
     }))
 }
 

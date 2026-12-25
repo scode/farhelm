@@ -272,7 +272,8 @@ review
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/host_rail/tests.rs::a_failed_registry_refresh_names_the_avatars_state_as_last_read,
-test:crates/gui/farhelm-gui/src/session_list/host_rail/tests.rs::a_host_list_never_read_shows_the_unavailable_status
+test:crates/gui/farhelm-gui/src/session_list/host_rail/tests.rs::a_host_list_never_read_shows_the_unavailable_status,
+test:crates/gui/farhelm-gui/src/hosts/tests.rs::a_failed_read_keeps_the_rows_it_had_and_says_so
 
 ### R-RAXFJ: The rail scrolls; its foot stays
 

@@ -131,7 +131,7 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
 - R-FDMZZ: In the host settings dialog the header, footer, section sidebar and shown section's heading stay put at a
   height capped by the window while the section's body (and an overflowing sidebar) scrolls, or the whole card scrolls
   when the window is too short. Checkouts, Credentials and Tunnels mark unsaved changes and offer Discard and Save in
-  the footer (detail).
+  the footer; Connection marks an unsaved field but saves it in place (detail).
 - R-48RSY: Switching sections in host settings keeps unsaved drafts, saves in flight and their outcome lines, except
   that an idle open Connection field is cancelled; the footer stays visible and section buttons follow the platform's
   normal Tab rules.
@@ -472,9 +472,14 @@ test:crates/farhelm-helm/src/provisioning/automatic.rs::eligibility_uses_age_and
 ### R-JWFRY: Two entries never share a machine
 
 The entry says which entry holds the machine, by name, and asks the user to remove that entry or change this one's
-destination and then press Retry.
+destination and then press Retry. When the other entry cannot simply be forgotten (the computer Farhelm runs on, which
+has no Remove, or a sandbox or container, whose removal deletes it), it asks the user to remove this entry or change its
+destination instead.
 
-enforced_by: test:crates/farhelm-helm/src/manager.rs::a_second_entry_reaching_a_known_identity_is_a_duplicate,
+enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/identity/phase/tests.rs::a_duplicate_never_advises_removing_a_host_that_is_not_just_forgotten,
+test:crates/farhelm-helm/src/provisioning.rs::a_shared_identity_never_advises_removing_a_host_that_is_not_just_forgotten,
+test:crates/farhelm-helm/src/manager.rs::a_second_entry_reaching_a_known_identity_is_a_duplicate,
 test:crates/farhelm-helm/src/hosts.rs::a_second_entry_for_one_install_is_marked_duplicate_and_serves_nothing,
 test:crates/farhelm-helm/src/manager.rs::a_frozen_duplicate_never_dials_again_on_its_own
 
@@ -642,9 +647,10 @@ test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::credentials_follow_perm
 Sections are chosen from a sidebar on the left, in R-G8CKR's order, and one is shown at a time. The header and footer
 include the close controls and a note saying which settings need an explicit Save (the checkout folder and, on an
 ordinary SSH host, credentials and tunnels). Other changes save as they are made. Each of those explicit-Save sections
-has a dot in the sidebar while it has unsaved changes. When shown, an edited section replaces the footer note with its
-name and its own Discard and Save. The sidebar scrolls on its own when it overflows, and a window too short for the
-frame scrolls the whole card (R-GN61V).
+has a dot in the sidebar while it has unsaved changes. Connection has the same dot while an open Destination or Alias
+field holds unsaved typing or its save is out; those fields have their own Save, not the footer's. When shown, an edited
+section replaces the footer note with its name and its own Discard and Save. The sidebar scrolls on its own when it
+overflows, and a window too short for the frame scrolls the whole card (R-GN61V).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::the_sidebar_lists_the_sections_in_order_and_shows_one_page_at_a_time,

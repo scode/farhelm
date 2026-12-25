@@ -283,11 +283,7 @@ impl Card {
         else {
             return None;
         };
-        let twin = |id: i64| {
-            collections
-                .get::<HostView>(&HostView::key(id))
-                .map(identity::display_name)
-        };
+        let twin = |id: i64| collections.get::<HostView>(&HostView::key(id));
         let connection = phase::connection_line(
             &entry,
             format!("host-card-connection-{host}"),

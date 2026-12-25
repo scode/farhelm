@@ -353,11 +353,6 @@ consequences.
   retract an unseen prompt after supervisor-restart ID reuse or cancel an unseen turn behind covering overlays
   (borderline `high`/`other`; the tab-switch and park half is fixed).
 
-- [`trailing-host-own-sessions-help-contradicts-commands.md`](trailing-host-own-sessions-help-contradicts-commands.md) —
-  `Permission::OwnSessions` help (`hosts/settings.rs:567-581`) unconditionally says agents must ask for same-host,
-  other-host, and template actions even when "Run farhelm commands without asking" is on, contradicting active
-  permissions (`R-4WE27`/`R-532BN`; borderline `high`/`other`, elevated from reviewer's `other`).
-
 - [`trailing-tensorlake-resume-on-suspending-stalls-120s.md`](trailing-tensorlake-resume-on-suspending-stalls-120s.md) —
   Tensorlake Resume (`tensorlake/lifecycle.rs:290-346`) does not reject a `Suspending` sandbox, overwriting observed
   `Suspending` with `Resuming…`, swallowing 409 Conflict, and stalling 120s while holding the host lock (borderline
@@ -1640,11 +1635,6 @@ consequences.
   from its `ActionFrame` `Offer`, letting an unpresented Discard fire after identity arrival/change + save refusal
   (`R-G9KB0`/`R-2JC9M`/`R-VJ0D4`).
 
-- [`trailing-host-settings-connection-sidebar-omits-unsaved-dot.md`](trailing-host-settings-connection-sidebar-omits-unsaved-dot.md)
-  — `HostSettingsDialog::page_edited` (`hosts/settings.rs:1609-1620`) unconditionally returns `false` for
-  `Page::Connection` despite `#5705` keeping off-screen saving/refused Destination/Alias drafts in the close guard
-  (`R-VJ0D4`).
-
 - [`trailing-overview-pillar-svg-advertises-retired-cursor.md`](trailing-overview-pillar-svg-advertises-retired-cursor.md)
   — `website/scripts/render-svgs.mjs:238-240` (rewritten in `#5672`) and its rendered `pillars-{dark,light}.svg` still
   advertise built-in integration for retired Cursor (`R-WQSFF`).
@@ -2256,10 +2246,6 @@ consequences.
   (`hosts/identity/phase.rs:669`) ignores the host kind, so a sandbox or container with a changed identity is told to
   edit an SSH destination it does not have and to expect credential and tunnel resets that do not apply.
 
-- [`duplicate-host-advice-removes-local-host.md`](duplicate-host-advice-removes-local-host.md) — An SSH entry that
-  reaches this machine reads Duplicate and advises 'Remove Local (this machine)' (`hosts/identity/phase.rs:712`), which
-  has no Remove, and does not mention removing the new entry (`R-JWFRY` needs an exception).
-
 - [`host-menu-items-move-under-click.md`](host-menu-items-move-under-click.md) — An open host menu rereads its commands
   on every draw (`hosts/menu.rs:311`), so items move as the host changes and a click aimed at Settings can start Update,
   which asks nothing.
@@ -2287,10 +2273,6 @@ consequences.
 - [`add-host-hides-take-over-remedy.md`](add-host-hides-take-over-remedy.md) — If the user presses anything while Add
   host checks a host owned by another Farhelm, the dialog says only that it is managed elsewhere (`hosts/add.rs:1258`),
   not that pressing Add again offers Take over (`R-0GZCQ`).
-
-- [`unread-host-list-claims-zero-hosts.md`](unread-host-list-claims-zero-hosts.md) — When the first read of the host
-  list fails, the Hosts heading still shows '0' and is named '0 hosts' beside the error (`hosts.rs:552`), though the
-  number is unknown.
 
 - [`cancelled-add-host-install-untested.md`](cancelled-add-host-install-untested.md) — Test gap: with 'Set up new hosts
   without asking' on, nothing tests that closing Add host during its check stops the install; the late-plan test
@@ -2871,10 +2853,6 @@ consequences.
 - [`container-second-create-test-cannot-fail.md`](container-second-create-test-cannot-fail.md) — Test gap:
   `lost_session_create_records_login_and_refuses_an_automatic_second_run` (`podman/tests.rs:530`) retries with `None`,
   which fails anyway, so it passes without the settle-window refusal it names.
-
-- [`untouched-destination-save-reverts-pending-change.md`](untouched-destination-save-reverts-pending-change.md) —
-  `save_field` skips an untouched alias but not an untouched destination (`hosts/settings.rs:993`), so saving the old
-  address again queues behind a waiting change and reverts it.
 
 - [`agent-host-remove-rename-rules-disagree.md`](agent-host-remove-rename-rules-disagree.md) — Spec text: `R-ZC715` and
   `R-4H358`'s summary refuse an agent's host remove when any shown field changed, while `R-4H358`'s detail, `R-N4JZD`

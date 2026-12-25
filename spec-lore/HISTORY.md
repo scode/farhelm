@@ -1587,6 +1587,10 @@ retired: R-976QA
   ordinary SSH hosts, with the same explicit Save, unsaved dot and pinned actions. Loopback on a shared host admits
   other accounts too, so the section warns about that access. A tunnel failure on a connected SSH host now warrants the
   same attention row as on an environment host. Source: `ssh-host-outbound-tunnels`, decisions 1, 5 and 6.
+- 2026-12-24 (R-FDMZZ): the maintainer approved that Connection carries the unsaved dot too, while an open Destination
+  or Alias field holds unsaved typing or its save is out. Those fields keep their own Save, so the footer still offers
+  Discard and Save only for the other three sections. Source: triage outcome
+  `trailing-host-settings-connection-sidebar-omits-unsaved-dot.md`.
 - 2026-12-24 (R-8NGCK): the maintainer decided that a Tailscale node name is the unique one Tailscale assigned ("Prefer
   Tailscale's own unique name"), accepting that hosts added under the other name need their address edited. Until then a
   short name also matched the hostname a machine reports for itself; source: triage outcome

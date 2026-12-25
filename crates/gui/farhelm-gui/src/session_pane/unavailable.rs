@@ -70,10 +70,7 @@ use crate::assets::Icon;
 use crate::components::{self, Button, HoverHelp, Ring, Tier, spinner_icon};
 use crate::environment_ui::ProviderUi;
 use crate::host_text::{HostSentence, HostText};
-use crate::hosts::{
-    self,
-    identity::{self, phase},
-};
+use crate::hosts::{self, identity::phase};
 use crate::local_time::Zone;
 use crate::operations::Work;
 use crate::prompt::ActionFrame;
@@ -186,11 +183,7 @@ impl Notice {
             Some(Availability::Available) | None => None,
         };
         // A duplicate's lines name the entry that holds the same machine as its own row shows it.
-        let twin = |id: i64| {
-            collections
-                .get::<HostView>(&HostView::key(id))
-                .map(identity::display_name)
-        };
+        let twin = |id: i64| collections.get::<HostView>(&HostView::key(id));
         notice(
             &row.host_name,
             HostLookup::of(collections, row.host),
@@ -211,15 +204,15 @@ impl Notice {
 }
 
 /// The notice for a session on the host the helm calls `host_name`, which the registry places as `lookup`; `failure`
-/// is the helm's words for a host list it could not read, and `twin` names another host by id, as a duplicate's lines
+/// is the helm's words for a host list it could not read, and `twin` finds another host by id, as a duplicate's lines
 /// need; `zone` is the viewer's, for the times the host's evidence gives. The old `stale_session_notice`, case for case.
 /// A session that names no host is "This session's host" ("this session's host" inside a sentence), and the name is the
 /// helm's as sent, as the old card's was.
-pub(crate) fn notice(
+pub(crate) fn notice<'a>(
     host_name: &str,
     lookup: HostLookup<'_>,
     failure: Option<&str>,
-    twin: impl Fn(i64) -> Option<HostText>,
+    twin: impl Fn(i64) -> Option<&'a HostView>,
     zone: Zone,
 ) -> Notice {
     let cause = status::cause(lookup);
