@@ -46,9 +46,10 @@ pub(crate) fn live_observation(
 /// That holds only while the helm has the host's current activity. A host it
 /// cannot reach may hold activity from before the mark that it has not
 /// fetched, and so may a connected host whose first refresh after
-/// reconnecting has not finished (just after a laptop wakes, say) or whose
-/// refreshes are failing: in all three the helm is still serving the old
-/// cached list. Activity like that must read as new output once it arrives.
+/// reconnecting has not finished (just after a laptop wakes, say), was
+/// discarded (R-7TRZ7), or whose refreshes are failing: the helm is then still
+/// serving the old cached list. Activity like that must read as new output
+/// once it arrives.
 /// The activity stamp half of the mark is still written, since it names
 /// activity the helm itself served. Shared by the Mark read route, the manual
 /// Unmute and the timed mute expiry (R-5PHKR), so all of them draw the line

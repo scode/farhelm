@@ -1586,13 +1586,13 @@ impl HostStateView {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "status")]
 pub enum RefreshView {
-    /// Connected, first refresh still in flight.
+    /// Connected, but the helm has not kept a refresh of this connection yet.
     #[serde(rename = "pending")]
     Pending,
     #[serde(rename = "ok")]
     Ok { sessions: usize },
-    /// The last refresh failed; the PREVIOUS cache is still in place, so
-    /// this host's rows are still listed.
+    /// A refresh failed, and the helm has kept none since; the PREVIOUS cache
+    /// is still in place, so this host's rows are still listed.
     #[serde(rename = "failed")]
     Failed { error: String },
 }
