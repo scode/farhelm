@@ -73546,3 +73546,23 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   accepted only up to what is left. About 50 lines, tests included.
 - Execution: Fixed as decided. Change `stkuplmmkluy`, bookmark `plan/tests-protocol-and-hosts/02-input-budget-takeover`,
   [#6434](https://github.com/scode/farhelm/pull/6434/changes).
+
+## agent-host-group-hangup-untested.md
+
+- Outcome: `fix code`
+- Assessment: When an agent session ends, the programs the agent started alongside itself should be told to stop too.
+  The checks only cover the agent itself, so a mistake that leaves its helpers running on your machine could go
+  unnoticed. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/agent-host/src/host.rs:368-378 (hang_up signals the group). In tests/host_lifecycle.rs,
+  ending_the_host_hangs_up_the_child (about 996) has a group of one, and
+  the_exit_is_reported_while_a_descendant_holds_the_pipes (394) never checks the helper after the host ends. The crate's
+  TESTING.md:93 and 106-111 exclude the related mutants and say `Whether the tests would catch them is not known`.
+  Bucket: `other`. `other` is right: no shipped defect.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Add a test with a background process in the agent's group, and one where the agent has already
+  exited but a helper survives. About 90 lines, tests included.
+- Execution: Fixed as decided. Change `yvtnnzqmkvqv`, bookmark `plan/tests-protocol-and-hosts/03-group-hangup`,
+  [#6435](https://github.com/scode/farhelm/pull/6435/changes).

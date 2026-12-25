@@ -2834,10 +2834,6 @@ consequences.
   `terminal-host/tests/protocol_codec.rs:579,670` claim every refusal, but no test covers the tag, snapshot, dimension
   and host-field limits or the edges of the journal cap.
 
-- [`agent-host-group-hangup-untested.md`](agent-host-group-hangup-untested.md) — Test gap:
-  `ending_the_host_hangs_up_the_child` (`agent-host/tests/host_lifecycle.rs:996`) has a lone child, so neither the
-  process-group signal nor the guard for a reaped child is tested (`R-QKWRB`).
-
 - [`stale-installer-lock-cleanup-untested.md`](stale-installer-lock-cleanup-untested.md) — Test gap:
   `locks_held_by_others_refuse_before_anything_changes` (`installation/install/tests.rs:864`) never creates a marked
   lock folder, and the one test that does can skip itself (`R-3WG6J`, `R-1172X`).
