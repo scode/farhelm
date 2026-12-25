@@ -885,3 +885,66 @@ New text:
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-25 (claim dfb118).
+
+### What is done
+
+This plan settles thirteen review findings, nearly all about the session launcher: messages that were lost or named the
+wrong button, presses that acted on something you had not seen, and one computer shown under two names. In triage you
+decided to fix all of them.
+
+All of it is built, in nine draft pull requests: [#6591](https://github.com/scode/farhelm/pull/6591/changes),
+[#6592](https://github.com/scode/farhelm/pull/6592/changes),
+[#6593](https://github.com/scode/farhelm/pull/6593/changes),
+[#6594](https://github.com/scode/farhelm/pull/6594/changes),
+[#6595](https://github.com/scode/farhelm/pull/6595/changes),
+[#6596](https://github.com/scode/farhelm/pull/6596/changes),
+[#6597](https://github.com/scode/farhelm/pull/6597/changes), [#6598](https://github.com/scode/farhelm/pull/6598/changes)
+and [#6599](https://github.com/scode/farhelm/pull/6599/changes). The tests pass, and the code reviews and the
+spec-compliance review are finished. The delivery report is drafted.
+
+### What is missing
+
+Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
+reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed out
+on the machine this plan ran on, and signing in needs your account. So nobody has done that review for these texts, all
+in the desktop app:
+
+- The note under a container recipe in the launcher, when the chosen host doesn't have the recipe:
+  `This recipe isn't available on <host>`. When Farhelm can't find out whether the recipe is built there:
+  `Couldn't load build status: <reason>`. Both are new.
+- Three messages that ask for another press now use the button's real name, one of Launch, Replace, Restart and "Stop
+  and restart". Here with Replace:
+  - "Couldn't verify that this is still the same host. Press Replace again to confirm."
+  - "Your session settings changed. Review them and press Replace again."
+  - "Recipe setup details are still updating. Press Replace again in a moment."
+- A message that used to show only inside the question asked before a YOLO launch can now also show beside the
+  launcher's main button:
+  `Not launched. Couldn't update YOLO settings for <host>: <reason>. Nothing was started, and <host> may still ask before YOLO launches.`
+- When you open "Restart with" for a session, its Host field now adds the host's state after the name: "(Suspended)" or
+  "(Stopped)".
+- "● Changed" now also shows beside an edited wrapper prefix and edited custom permission flags.
+- The closed Recipe field's hover help shows the recipe's whole label and, for a new sandbox, its size.
+- "Local (this machine)" replaces "this machine" in "Restart with", the lines "Restarting on ..." and "Replacing on
+  ...", Rename, the card of an unavailable session and the quick switcher.
+
+### The question
+
+How should the wording review be settled?
+
+1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer.** The review
+   covers all nine pull requests, commits `a5d5e4d29..b8531981b`. Several earlier plans that stopped for the same reason
+   were settled this way, on the machine of the agent that lands the plans. The next agent to take this plan applies the
+   findings and delivers. This needs nothing from you as long as that machine is still signed in. Otherwise it costs you
+   one sign-in to Antigravity, on that machine or on the one this plan ran on.
+2. **Accept the wording as it is above, as an exception to that rule for this plan only.** The next agent delivers
+   without the review, and the report says so. The risk is small: only the two texts under a container recipe are new
+   sentences. The others exist already and now show in more places or name the right button. All of them can be reworded
+   later.
+
+Recommendation: the first. If no machine is signed in and that can't change for a while, the second is reasonable,
+because none of these fixes reaches users while the plan waits. One of them matters for cost: today a press can wake a
+sleeping sandbox, which costs money, while the launcher still shows it as connected.
