@@ -466,16 +466,27 @@ impl Environment<'_> {
     }
 }
 
+/// What a Suspend's row or host says when its activity check answered after the user moved on, so no question opened
+/// over what they turned to (R-V4P1S). Nothing was sent, so it asks for `action`, the button's name, again.
+pub(crate) fn moved_on(action: &str) -> String {
+    format!("Session check finished in the background. Choose {action} again to confirm.")
+}
+
 /// Use the verb the control showed. `stop` selects Stop and suspend. Otherwise the shown phase decides
 /// between Suspend and Resume. [`menu::Actionable::allows_action`] refuses a changed phase before any read.
 /// Resume goes at once. Suspend and Stop and suspend still read live host activity, which can require an additional
 /// warning and leaves the original Stop guards intact.
+///
+/// `ask` opens the question where the control asks its questions and returns whether it opened. When it didn't, because
+/// the user has moved on or turned to another session, the session's row says so ([`moved_on`]), as it says that a
+/// launch or a host change started during the check: a press must not vanish (R-97RYH). A line left after a Stop keeps
+/// its Suspend button, and the words go beside it ([`bulk::leave_line`]).
 pub(crate) fn begin_shown(
     target: &menu::Actionable,
     stop: bool,
     window: AnyWindowHandle,
     cx: &mut App,
-    ask: impl FnOnce(Asked, ProviderUi, &mut Window, &mut App) + 'static,
+    ask: impl FnOnce(Asked, ProviderUi, &mut Window, &mut App) -> bool + 'static,
 ) {
     let Some(shown) = target.environment else {
         return;
@@ -517,13 +528,14 @@ pub(crate) fn begin_shown(
             // Nothing else may redraw if the question does not open (the user moved on), and the control must not
             // stay drawn as reading.
             window.refresh();
-            if lifecycle_refusal(asked.host, cx).is_some() {
+            if let Some(refusal) = lifecycle_refusal(asked.host, cx) {
+                explain(&asked, refusal, cx);
                 return;
             }
-            if asks {
-                ask(asked, ui, window, cx);
-            } else {
+            if !asks {
                 send(asked, cx);
+            } else if !ask(asked.clone(), ui, window, cx) {
+                could_not_ask(&asked, cx);
             }
         });
     });
@@ -798,9 +810,21 @@ fn explain(asked: &Asked, reason: &str, cx: &mut App) {
     bulk::leave_line(&asked.key, work(verb), verb.name(), reason, cx);
 }
 
+/// Say on `asked`'s session that its Suspend's question could not open ([`moved_on`]), unless choosing it again could
+/// not work either. An environment that is being deleted by now gives that as the reason. One that was suspended or
+/// stopped meanwhile needs no line, since the row shows that already.
+fn could_not_ask(asked: &Asked, cx: &mut App) {
+    if let Some(deleting) = deleting_reason(&asked.key, cx) {
+        explain(asked, deleting, cx);
+    } else if !of_key(&asked.key, cx).is_some_and(|env| env.resumable() || env.changing()) {
+        explain(asked, &moved_on(asked.verb.name()), cx);
+    }
+}
+
 /// Send `asked` through the operation store on its session's key. Nothing is sent for a session with a request in flight
-/// or on a host that a launch or a change of its own rules out now ([`lifecycle_refusal`]), and its row says which: a
-/// question may have been confirmed long after it opened.
+/// or on a host that a launch or a change of its own rules out now ([`lifecycle_refusal`]), and its row says which. An
+/// open question already refuses its answer for the host's reason, so the check here only backs that up. It does not
+/// know about work on the session itself, which can start while the question is open.
 fn send(asked: Asked, cx: &mut App) {
     if let Some(refusal) = lifecycle_refusal(asked.host, cx) {
         explain(&asked, refusal, cx);

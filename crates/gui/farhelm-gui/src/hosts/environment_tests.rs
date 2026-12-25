@@ -1466,8 +1466,8 @@ fn the_suspend_question_follows_its_host(cx: &mut TestAppContext) {
 /// under the row, and Suspend follows it.
 ///
 /// Specified: with `gpubox`'s Suspend read out, a key press moves the user on; the read's answer, a running session,
-/// opens nothing and sends nothing, and the row reads "Farhelm checked this host's sessions after you moved on. Choose
-/// Suspend again to see the question."
+/// opens nothing and sends nothing, and the row reads "Session check finished in the background. Choose Suspend again
+/// to confirm."
 #[gpui::test]
 fn a_suspend_read_after_the_user_moved_on_says_so(cx: &mut TestAppContext) {
     let (mut helm, cx) = panel(cx, connected(), Vec::new());
@@ -1481,7 +1481,7 @@ fn a_suspend_read_after_the_user_moved_on_says_so(cx: &mut TestAppContext) {
     assert!(helm.commands().is_empty(), "nothing was sent");
     assert_eq!(
         label(cx, "host-error-4").as_deref(),
-        Some(crate::hosts::lifecycle::MOVED_ON)
+        Some("Session check finished in the background. Choose Suspend again to confirm.")
     );
 }
 

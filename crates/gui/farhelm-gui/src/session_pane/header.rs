@@ -881,7 +881,7 @@ impl SessionPane {
                     key: &key,
                     mark: &mark,
                 };
-                let _ = pane.update(cx, |pane, cx| {
+                pane.update(cx, |pane, cx| {
                     pane.ask(
                         asking,
                         || environment::question(&asked, ui),
@@ -889,7 +889,8 @@ impl SessionPane {
                         window,
                         cx,
                     )
-                });
+                })
+                .unwrap_or(false)
             },
         );
     }
