@@ -1405,10 +1405,41 @@ impl SpawnInputs<'_> {
     /// update until it exits. A record that cannot be written is logged and
     /// has the same effect.
     fn spawn(&self, log: File) -> anyhow::Result<StartedSupervisor> {
-        use farhelm_supervisor::service::SESSION_START_PATH_ENV;
         let log = rotated_supervisor_log(self.state_dir, log);
         // Of the log it writes to, so read only once a full one is moved aside.
         let log_start = log.metadata().ok().map(|metadata| metadata.len());
+        let mut command = self.command(log);
+        detach_from_terminal(&mut command);
+        let child = command.spawn().with_context(|| {
+            format!(
+                "starting the managed supervisor child through the farhelm at {}",
+                self.farhelm.display()
+            )
+        })?;
+        // A child already gone gets no record; startup's liveness check
+        // reports why it went.
+        if let Some(record) = ManagedSupervisor::for_process(child.id(), self.program)
+            && let Err(error) = record.write(self.state_dir)
+        {
+            tracing::warn!(
+                %error,
+                "recording the supervisor this launch started; later launches will treat it as not the app's own"
+            );
+        }
+        Ok(StartedSupervisor {
+            child,
+            log: self.state_dir.join(SUPERVISOR_LOG),
+            log_start,
+        })
+    }
+
+    /// The supervisor's command: its arguments, its streams and what it does
+    /// not inherit from the app (R-XRXV5). Everything it inherits also reaches
+    /// every session it starts, long after this app has quit. Separate from
+    /// [`spawn`](Self::spawn) so that a test can read the environment without
+    /// starting anything.
+    fn command(&self, log: File) -> Command {
+        use farhelm_supervisor::service::SESSION_START_PATH_ENV;
         let mut command = Command::new(self.farhelm);
         command
             .args(["supervisor", "run", "--state-dir"])
@@ -1443,28 +1474,10 @@ impl SpawnInputs<'_> {
             // reopening itself.
             .env_remove(bundle::REOPENED_ENV)
             .env(SESSION_START_PATH_ENV, self.session_start_path);
-        detach_from_terminal(&mut command);
-        let child = command.spawn().with_context(|| {
-            format!(
-                "starting the managed supervisor child through the farhelm at {}",
-                self.farhelm.display()
-            )
-        })?;
-        // A child already gone gets no record; startup's liveness check
-        // reports why it went.
-        if let Some(record) = ManagedSupervisor::for_process(child.id(), self.program)
-            && let Err(error) = record.write(self.state_dir)
-        {
-            tracing::warn!(
-                %error,
-                "recording the supervisor this launch started; later launches will treat it as not the app's own"
-            );
-        }
-        Ok(StartedSupervisor {
-            child,
-            log: self.state_dir.join(SUPERVISOR_LOG),
-            log_start,
-        })
+        // An app opened from inside a session has that session's variables.
+        // With them, stopping the session could end the supervisor too.
+        farhelm_supervisor::launch::scrub_session_identity(&mut command);
+        command
     }
 }
 
@@ -3512,6 +3525,55 @@ mod tests {
         let bundle = dir.path().join("Farhelm.app").join("Contents");
         check(&bundle.join("Versions").join("1:0").join("farhelm"))
             .expect("only the forwarder's folder counts in the versioned layout");
+    }
+
+    /// The supervisor the app starts inherits neither a session's identity nor
+    /// the settings meant for this one launch of the app (R-XRXV5).
+    ///
+    /// Why it matters: the app can be opened from inside a session, and the
+    /// supervisor passes its environment on to every session it starts. With a
+    /// session's markers it also counted as part of that session, and stopping
+    /// the session could end or freeze it. Specified: the composed command
+    /// removes each of these variables, whatever this test process has.
+    #[test]
+    fn the_started_supervisor_inherits_no_session_or_launch_variables() {
+        use farhelm_supervisor::launch;
+        let dir = tempfile::tempdir().unwrap();
+        let farhelm = dir.path().join("farhelm");
+        std::fs::write(&farhelm, "").unwrap();
+        let command = SpawnInputs {
+            farhelm: &farhelm,
+            absolute: &farhelm,
+            program: &ProgramFile::read(&farhelm).expect("the fixture program"),
+            state_dir: dir.path(),
+            session_start_path: OsStr::new("/bin"),
+        }
+        .command(File::create(dir.path().join("log")).unwrap());
+        for removed in [
+            launch::SESSION_ID_ENV_VAR,
+            launch::AGENT_ID_ENV_VAR,
+            launch::TAB_ID_ENV_VAR,
+            launch::SESSION_TOKEN_ENV_VAR,
+            launch::SUPERVISOR_SOCK_ENV_VAR,
+            launch::GOOSE_REPORTER_ENABLED_ENV_VAR,
+            launch::GOOSE_INSTRUCTIONS_ENV_VAR,
+            launch::GOOSE_EXTRA_INSTRUCTIONS_ENV_VAR,
+            launch::GOOSE_REPORTER_EXE_ENV_VAR,
+            launch::PI_REPORTER_EXE_ENV_VAR,
+            launch::OMP_REPORTER_EXE_ENV_VAR,
+            "FARHELM_HELM_PAYLOAD_DIR",
+            ANNOUNCEMENTS_PATH_ENV,
+            DEVBUILD_ENV,
+            "FARHELM_E2E_PROVISIONING_BACKEND_DIR",
+            bundle::REOPENED_ENV,
+        ] {
+            assert!(
+                command
+                    .get_envs()
+                    .any(|(key, value)| key == removed && value.is_none()),
+                "{removed} is removed"
+            );
+        }
     }
 
     /// A discovery that fails outright means "not answering" only for the

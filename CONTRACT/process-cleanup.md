@@ -23,8 +23,8 @@ directory has vanished (R-2S528).
   processes deliberately escaping it.
 - R-690V3: Session teardown covers ordinary agent descendants, background servers included (limits in detail).
 - R-TC54G: Teardown need not reach shell-startup services, programs that left the session's groups, tmux jobs moved out,
-  unscoped detached descendants whose environment cannot be read, or unscoped programs of other users that the host
-  hides (list in detail).
+  unscoped detached descendants whose environment cannot be read, unscoped programs of other users that the host hides,
+  or, without a scope, some Farhelm supervisors started from inside the session (list in detail).
 - R-91B8Y: Whatever tears down an agent or a tab as the user sees it, by any button or flow, ends the programs that
   agent or tab started first, within the same limits.
 - R-2S528: If the working directory vanished since creation, Restart and opening a tab fail with an error naming it; the
@@ -98,7 +98,8 @@ directory has vanished (R-2S528).
 ### R-6EZDQ: Ownership is session-wide
 
 Restart reaps leftover descendants before relaunching. Stop and Delete reap the agent's processes. Both hold within the
-containment limits R-YQ043, R-WYGMZ, R-VWAAM, R-EWWP0, R-3MGAF and R-CWRRM.
+containment limits R-YQ043, R-WYGMZ, R-VWAAM, R-EWWP0, R-3MGAF and R-CWRRM, and pass over the supervisor running the
+cleanup (R-TC54G).
 
 Exceptions: coinciding rare faults and exactly timed crashes (R-XJFA6).
 
@@ -136,7 +137,10 @@ Outside the teardown guarantee:
 - jobs a user-run tmux moves outside those groups, while its server inside the scope ends (R-WYGMZ);
 - under unscoped cleanup, detached descendants whose environment cannot be read or has been overwritten (R-EWWP0);
 - under unscoped cleanup on a Linux host that hides other users' processes, programs running as another user, such as
-  `sudo`, and what they started (R-TMNM3).
+  `sudo`, and what they started (R-TMNM3);
+- under unscoped cleanup, the Farhelm supervisor running the cleanup, even when a program of the session started it, and
+  what is reachable only through it (R-SRER9); and any other supervisor the desktop app started from inside the session
+  once that app has exited, since it carries no session marker (R-XRXV5).
 
 enforced_by: review
 

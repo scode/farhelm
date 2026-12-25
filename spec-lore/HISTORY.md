@@ -1012,6 +1012,12 @@ retired: R-CVE73
   program under `sudo` still reads as gone. Asked whether cleanup may keep missing it for sessions an earlier release
   started without a scope, the maintainer decided "Accept it as a named gap". Source: planning question of
   `agents-start-behind-wrappers`.
+- 2026-12-24 (R-TC54G, R-6EZDQ): the maintainer decided that a sweep passes over the supervisor running it, and that on
+  Linux stopping a session's scope still ends a supervisor started inside it. Until then the sweep had no protected
+  process at all, and a supervisor the desktop app started from inside a session could be stopped or frozen by that
+  session's Stop or Delete; source: planning answer `service-spares-itself`, plan `app-starts-and-explains`. The same
+  answer accepts that a supervisor the desktop app started from inside a session for another state directory outlives
+  that session once the app has exited, because it carries no session marker.
 
 ## Security
 

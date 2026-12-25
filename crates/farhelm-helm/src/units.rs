@@ -78,15 +78,15 @@ pub struct SupervisorUnitInputs<'a> {
 ///
 /// `UnsetEnvironment=` is there for the three session markers
 /// (`FARHELM_SESSION_ID`, `FARHELM_AGENT_ID`, `FARHELM_TAB_ID`). The kill
-/// sweep claims every process carrying a session's markers, and nothing
-/// exempts the supervisor. A tab's startup file that runs
+/// sweep claims every process carrying a session's markers, except the
+/// supervisor running it (R-SRER9). A tab's startup file that runs
 /// a bare `systemctl --user import-environment` (or `dbus-update-activation-
 /// environment --systemd --all`) copies that tab's markers into the user
-/// manager, and the next supervisor it starts would inherit them: deleting
-/// that session, or closing that tab, would then make the supervisor signal
-/// itself. A supervisor systemd manages never legitimately belongs to
-/// a session, so stripping them costs nothing. This covers only supervisors
-/// started through this unit; R-FF6BP records the limit.
+/// manager, and the next supervisor it starts would inherit them. It would
+/// hand them to every process it starts, and deleting that session, or closing
+/// that tab, could then end those. A supervisor systemd manages never
+/// legitimately belongs to a session, so stripping them costs nothing. This
+/// covers only supervisors started through this unit; R-FF6BP has the others.
 ///
 /// Fails when any path cannot cross a text boundary faithfully (see
 /// [`path_text`]), the Farhelm program path contains `$`, or a `PATH`
@@ -583,8 +583,8 @@ mod tests {
     /// and reads them through its own constants. If a marker were renamed
     /// there and not here, the unit would keep stripping a name nothing uses,
     /// and a supervisor that inherited the new marker from a polluted user
-    /// manager could be claimed by its own sweep again, with every exact-text
-    /// test still green.
+    /// manager would hand it to every process it starts, which a sweep of that
+    /// session could then claim, with every exact-text test still green.
     #[farhelm_testtrace::test]
     fn the_supervisor_unit_strips_the_sweeps_session_markers() {
         use farhelm_supervisor::launch::{AGENT_ID_ENV_VAR, SESSION_ID_ENV_VAR, TAB_ID_ENV_VAR};

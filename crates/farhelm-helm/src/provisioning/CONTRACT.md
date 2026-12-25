@@ -1,7 +1,7 @@
 +++
 summary = "Discovery-first convergence of a supervisor installation on a machine (frozen plans behind one-use confirmation, action vocabulary, command status records, systemd and LaunchAgent contracts, remote uninstall, automatic updates, snapshot preparation) and the release trust boundary (payload sources, verification chain with the version in the signed comment, asset inventory, verification with the release ring)."
 depends = ["crates/farhelm-common","crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api"]
-wire_depends = ["crates/farhelm","crates/farhelm-supervisor","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/status"]
+wire_depends = ["crates/farhelm","crates/farhelm-supervisor","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep"]
 implements = ["hosts-provisioning","hosts-supported-setup","hosts-connection","host-operation-waits","durability-and-upgrades","environments-recipes","environments-sandbox-sessions","environments-containers","destructive-consent","security","tensorlake-hosts","hosts-ui","environments-credentials"]
 implements_rules = ["R-VH2PB","R-C5RDQ"]
 mixed = ["crates/farhelm-helm/src/provisioning"]
@@ -355,10 +355,11 @@ rule here that starts "Beyond R-..." adds to that product rule.
 - R-MPCF5: The unit sets `ManagedOOMPreference=avoid`, asking systemd-oomd not to pick the supervisor's control group,
   which holds every terminal and agent host, when memory pressure is high; it is a preference, not a guarantee (limits
   in detail).
-- R-AHQVJ: The unit sets `UnsetEnvironment=FARHELM_SESSION_ID FARHELM_AGENT_ID FARHELM_TAB_ID`, so the kill sweep can
-  never target a supervisor the unit started.
-- R-FF6BP: Only supervisors started through the provisioned unit are protected from inherited session markers; the sweep
-  has no protected set (accepted).
+- R-AHQVJ: The unit sets `UnsetEnvironment=FARHELM_SESSION_ID FARHELM_AGENT_ID FARHELM_TAB_ID`, so a supervisor the unit
+  started never inherits a session's markers and hands none on by inheritance.
+- R-FF6BP: Supervisors started through the provisioned unit, the remote Mac's launchd job or the desktop app shed
+  inherited session markers; one started by hand does not. Apart from the supervisor running it, a sweep has no
+  protected process, and on Linux stopping a session's scope still ends a supervisor started inside it (accepted).
 - R-K9ZR5: Uninstall's stop runs under the user manager's default stop timeout; a host that raised it can outlast the
   helm's bound and fail the step into a retry (accepted).
 
@@ -895,23 +896,29 @@ enforced_by: test:/crates/farhelm-helm/src/units.rs::the_supervisor_unit_renders
 
 ### R-AHQVJ: The unit strips the session markers
 
-The kill sweep claims every process carrying a session's markers and has no exemption for the supervisor. A tab's
+The kill sweep claims every process carrying a session's markers, except the supervisor running it (R-SRER9). A tab's
 startup file that runs a bare `systemctl --user import-environment`, or
 `dbus-update-activation-environment --systemd --all`, copies that tab's markers into the user manager; a supervisor
 started afterwards would inherit them. A systemd-managed supervisor never legitimately belongs to a session, so
 stripping the markers costs nothing.
 
-Why: a supervisor inheriting a tab's markers through the user manager would signal itself when that session is deleted
-or that tab closed.
+Why: a supervisor that inherited a tab's markers would hand them to the processes it starts, which a sweep of that
+session or tab could then claim, and another supervisor's sweep could claim the marked supervisor itself.
 
 enforced_by: test:/crates/farhelm-helm/src/units.rs::the_supervisor_unit_strips_the_sweeps_session_markers
 
-### R-FF6BP: Hand-started supervisors are not protected
+### R-FF6BP: Which supervisors shed inherited markers
 
-A supervisor started by hand from an environment carrying markers, and other user services that inherited them, are not
-protected, and the sweep deliberately has no protected-process set.
+What the desktop app removes is in R-XRXV5. The app itself keeps what it inherited, so an app started from inside a
+session ends with that session. On a Mac the supervisor it started stays when it is the one running the sweep (R-SRER9),
+or once the app has exited; one for another state directory is swept while its app is still open. On Linux the app and
+the supervisor it started also sit in that session's systemd scope, and stopping the scope ends both.
 
-enforced_by: review
+A supervisor started by hand from an environment carrying markers hands them to what it starts, and another supervisor
+on the same machine can sweep it. Other user services that inherited markers are not protected either.
+
+enforced_by: test:/crates/farhelm-desktop/src/lib.rs::the_started_supervisor_inherits_no_session_or_launch_variables,
+review
 
 ### R-K9ZR5: Uninstall's stop and a raised default
 

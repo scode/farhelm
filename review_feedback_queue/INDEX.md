@@ -554,10 +554,6 @@ consequences.
   cell-extras cap, a widened keycap base becomes a wide ASCII cell that `row_from_cells` (`grid_output.rs:210`) cannot
   encode, so every attach fails and the app reattaches twice a second.
 
-- [`app-started-in-session-dies-with-it.md`](app-started-in-session-dies-with-it.md) — The desktop app starts its
-  supervisor without removing inherited session markers (`farhelm-desktop/src/lib.rs:1407`), so ending the session it
-  was started from makes the sweep signal the supervisor and the app.
-
 - [`late-whole-environment-delete-failure-only-logged.md`](late-whole-environment-delete-failure-only-logged.md) — a
   whole sandbox or container Delete that fails after the 20-second bound, before the environment is sealed, goes only to
   `log_late_failure` (`sessions.rs:4059`), though the reply says the hosts list will show the result (accepted today by

@@ -72653,3 +72653,32 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   the item back to the maintainer.
 - Execution: Fixed as decided. Change `uxpqvzlkxkuo`, bookmark `plan/app-starts-and-explains/04-open-when-owned`,
   [#6425](https://github.com/scode/farhelm/pull/6425/changes).
+
+## app-started-in-session-dies-with-it.md
+
+- Outcome: `fix spec+code`
+- Assessment: On a Mac, an agent or you start the Farhelm app from a terminal inside a Farhelm session, for example
+  after an update. Later you stop or delete that session. Farhelm's background service can then be stopped along with
+  it, or left frozen, so no session on the Mac can be managed until you end the service by hand. Partly correct. Checked
+  on main (`230cbcdb1`) by reading the code, not reproduced. The desktop's supervisor launch removes five variables, not
+  the three session markers (crates/farhelm-desktop/src/lib.rs:1407-1440), while the systemd unit
+  (crates/farhelm-helm/units/farhelm-supervisor.service.in) and the remote Mac's job
+  (crates/farhelm-helm/src/provisioning/macos.rs:69-82) strip them. The sweep has no exclusion for its own process
+  (crates/farhelm-supervisor/src/service/sweep.rs:716-790), and sends SIGTERM, then SIGSTOP to what is left
+  (sweep.rs:1177-1251). Narrowed: a supervisor is started from that environment only when none answers or the app
+  replaces its own (lib.rs:963-977). On the installation that owns the session that means running the app's program
+  directly after an update or rebuild. On Linux the app would also sit in the session's own systemd scope, so removing
+  variables alone may not protect it there. Not verified: Whether macOS `open` passes on the caller's environment. That
+  the service ends up frozen rather than stopped, which needs its orderly stop to outlast the grace period. Bucket:
+  `high`. `other` fits better: mostly people working on Farhelm start it that way, and sessions' own work survives.
+- Decision: One question settled 16 findings: "Should Farhelm close the remaining gaps where something of yours is lost,
+  exposed, left running or left billing?" The maintainer chose "Close them all, and remember which key each sandbox
+  belongs to" on 2026-12-24: “Not found” counts as deleted only under a key that is known to reach the sandbox, build or
+  snapshot. Existing ones are checked once with the saved key. Saving a key that can't see some of them names those and
+  asks first. If the old key is gone for good, you can choose to forget an entry, after a warning that it may still cost
+  money. The size is a rough guess. For this finding that means `fix spec+code`. Rules to change: R-FF6BP.
+- Completion criteria: Remove the session's marker, token and socket variables when the app starts its background
+  service, as the other two start routes do, with a test of the composed environment. Name the app's route in R-FF6BP.
+  About 30 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `ttvstqmmmrmq`, bookmark `plan/app-starts-and-explains/05-service-markers`,
+  [#6427](https://github.com/scode/farhelm/pull/6427/changes).

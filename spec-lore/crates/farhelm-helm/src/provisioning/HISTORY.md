@@ -51,6 +51,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   its next Update, ignored by the supervisor, was retired with the supervisor's own handling of that variable when the
   upgrade floor reached v0.39.0; the host-launch history records that such a unit's value now reaches sessions unread;
   source: the maintainer's planning answers for the `remove-remaining-tmux-remnants` plan.
+- 2026-12-24 (R-FF6BP, R-AHQVJ): the maintainer decided that a sweep passes over the supervisor running it, and that on
+  Linux stopping a session's scope still ends a supervisor started inside it. Until then the sweep had no protected
+  process at all, and a supervisor the desktop app started from inside a session could be stopped or frozen by that
+  session's Stop or Delete; source: planning answer `service-spares-itself`, plan `app-starts-and-explains`.
 
 retired: R-VBZGK
 

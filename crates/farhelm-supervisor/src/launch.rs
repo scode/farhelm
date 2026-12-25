@@ -2352,7 +2352,7 @@ pub(crate) async fn check_grok_restart_version(
         shell_quote(&bin_dir.to_string_lossy()),
         shell_quote(program),
     );
-    scrub_preparation_authority(&mut shell);
+    scrub_session_identity(&mut shell);
     shell.args(["-l", "-i", "-c", &script]);
     let caps = OutputCaps {
         stdout: limits.stdout,
@@ -2578,7 +2578,7 @@ fn preparation_child_command(
         path.push(inherited_path);
     }
     command.env("PATH", path);
-    scrub_preparation_authority(&mut command);
+    scrub_session_identity(&mut command);
     if let Some(session) = session {
         command
             .env(SESSION_ID_ENV_VAR, session)
@@ -2592,9 +2592,17 @@ fn preparation_child_command(
     command
 }
 
-/// Credentials and reporter identity never belong to Git, hooks or background
-/// login initialization, including a supervisor nested inside another session.
-fn scrub_preparation_authority(command: &mut std::process::Command) {
+/// Keep `command` from inheriting the session this process may itself run in:
+/// the ownership markers, the session's credential and socket, and the agent
+/// reporters' variables.
+///
+/// For children that belong to no session, or not to that one. Git, hooks and
+/// background login initialization must not hold its credential, also when the
+/// supervisor preparing them is nested inside a session. A supervisor that the
+/// desktop app starts must not count as part of the session the app was opened
+/// from (R-XRXV5). Only the child's environment changes, and a caller that
+/// gives the child a session of its own sets that afterwards.
+pub fn scrub_session_identity(command: &mut std::process::Command) {
     command
         .env_remove(SESSION_ID_ENV_VAR)
         .env_remove(AGENT_ID_ENV_VAR)
@@ -2625,7 +2633,7 @@ fn scrub_preparation_authority(command: &mut std::process::Command) {
 /// projection also waits for rc.
 pub(crate) fn background_guard_command(program: &Path) -> std::process::Command {
     let mut command = std::process::Command::new(program);
-    scrub_preparation_authority(&mut command);
+    scrub_session_identity(&mut command);
     disable_git_prompts(&mut command);
     command
 }

@@ -117,6 +117,8 @@ behind these promises are in this module's INTERNALS.
 
 - R-8R2J8: Process markers are ownership hints, not credentials; across versions they follow the running-sessions
   surface, and nothing older than the markers is promised beyond the legacy case.
+- R-SRER9: A process-tree sweep never counts or signals the supervisor running it, and does not reach other processes
+  through it; stopping a systemd scope that contains the supervisor still ends it (accepted).
 
 **Stop**
 
@@ -459,6 +461,17 @@ Nothing older than the markers themselves is promised beyond the legacy case of 
 enforced_by:
 test:crates/farhelm/tests/e2e/marker_model.rs::a_session_marked_process_with_no_kind_marker_is_still_reaped_by_stop,
 review
+
+### R-SRER9: A sweep passes over its own supervisor
+
+This holds also when that supervisor carries the session's markers or was started by a process of the session, as when
+the desktop app was opened from inside one. Processes below the supervisor are swept when they carry the session's
+markers or descend from one of the session's recorded roots without the supervisor in between.
+
+Why: a sweep that signals its own supervisor stops or freezes the service that manages every other session. On Linux a
+supervisor started from inside a session is in that session's scope, and there this does not help (R-FF6BP).
+
+enforced_by: test:/crates/farhelm-supervisor/src/service/sweep.rs::a_sweep_passes_over_the_supervisor_running_it
 
 ### R-JGQCF: Stop's guards
 

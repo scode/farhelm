@@ -473,7 +473,8 @@ struct ProcSnapshot {
     /// pid → (ppid, starttime). Absent means this process's row could not
     /// be read because it exited mid-scan — the ordinary, tolerated case
     /// ([`procs::listing`] simply omits it) — or because the host hides it,
-    /// being another user's. Omitted rows only
+    /// being another user's, or because it is this supervisor's own, which
+    /// [`snapshot_proc`] leaves out (R-SRER9). Omitted rows only
     /// UNDER-collect candidates. Rows that were both read can still span
     /// different moments, however: an old parent row and a later child row
     /// can share a recycled PID number without describing one real edge.
@@ -544,12 +545,20 @@ struct ProcessTree {
 /// that does not exist yet. [`kill_process_tree`] is what actually
 /// compensates for this: it re-walks between each signal phase rather than
 /// trusting one walk to see a tree that can still be growing.
+///
+/// This process, the supervisor running the sweep, is left out (R-SRER9).
 fn snapshot_proc(
     session_id: &str,
     target: &SweepTarget,
 ) -> Result<(ProcSnapshot, Vec<String>), String> {
     let mut listing = procs::listing()?;
     let soft_errors = std::mem::take(&mut listing.soft_errors);
+    // Dropping the row here, before anything is matched, covers every way in
+    // at once: markers, a given root, a seed, and the parent-child walk, which
+    // then does not pass through this process to its other children either. A
+    // supervisor that signalled itself would stop halfway through the sweep,
+    // or freeze itself with nothing left to resume it.
+    listing.table.remove(&std::process::id());
     let snapshot = marked_in(listing, target, |pid| {
         environ_markers_of(pid, session_id, target)
     });
@@ -4264,6 +4273,51 @@ mod tests {
         )
         .await
         .expect("a dead root pid must not fail the sweep");
+    }
+
+    /// A sweep never finds the supervisor running it, nor anything it could
+    /// reach only through that supervisor (R-SRER9).
+    ///
+    /// Why it matters: on a Mac, a supervisor whose app was opened from inside
+    /// a session is a descendant of that session. It used to find itself when
+    /// the session was stopped, and ended or froze itself, which left every
+    /// other session without a manager. Specified: with this process given
+    /// both as the root and as an identity from an earlier round, the
+    /// enumeration contains neither it nor an unmarked child of it, and still
+    /// contains a child that carries the session's marker. Nothing is
+    /// signalled.
+    #[farhelm_testtrace::test]
+    fn a_sweep_passes_over_the_supervisor_running_it() {
+        let session_id = uuid::Uuid::new_v4().to_string();
+        let marked = FixtureChild(spawn_marked_process(&session_id));
+        let unmarked = FixtureChild(crate::procs::sleeper::spawn(&[]));
+        let own = std::process::id();
+        let read = |pid: u32| match procs::read_process(pid) {
+            Ok(Some((parent, starttime, _))) => (parent, starttime),
+            other => panic!("test setup: reading pid {pid}: {other:?}"),
+        };
+        assert_eq!(
+            read(unmarked.0.id()).0,
+            own,
+            "test setup: the unmarked process must be this one's child"
+        );
+
+        let (tree, _unreadable) = enumerate_tree(
+            Some(own),
+            &session_id,
+            &HashMap::from([(own, read(own).1)]),
+            &SweepTarget::AgentOnly,
+        )
+        .expect("the process table must be readable");
+        assert_eq!(
+            tree.identities.keys().copied().collect::<Vec<_>>(),
+            vec![marked.0.id()],
+            "only the marked child belongs to the session"
+        );
+        assert!(
+            !marked_process_gone(unmarked.0.id()),
+            "the unmarked child must have been there to find"
+        );
     }
 
     /// A root identity captured before teardown remains eligible when the
