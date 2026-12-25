@@ -1272,6 +1272,42 @@ fn cells_are_the_old_apps_rounding_of_the_measured_character() {
     assert!(Geometry::for_character(8.4, 18.48, 80, 24, -2.).is_none());
 }
 
+/// A program must not get a scroll step for a movement too small to be one. X11 touchpads and high-resolution wheels on
+/// Linux send small fractions of a line, and a step for each of them made a short swipe race through a pager.
+///
+/// Specified, off a Mac: moves of 0.4 of a line give nothing until the third, which completes a line, in either
+/// direction; the rest carries over, so the next line needs only two more. A turn back first undoes what was kept, and
+/// never gives a step the old way. The three lines of an ordinary notch still come out at once, and Alt's factor
+/// applies to a fraction too. On a Mac, where a slow click of a wheel is a fraction of a line, each event counts.
+#[test]
+fn fractional_wheel_lines_add_up_to_a_step_off_a_mac() {
+    let lines = |wheel: &mut WheelAccumulator, delta, mods, mac| {
+        wheel.consume(delta, WheelUnit::Lines, 20.0, 24, mods, mac)
+    };
+    for way in [1.0, -1.0] {
+        let mut wheel = WheelAccumulator::default();
+        let given: Vec<_> = (0..5)
+            .map(|_| lines(&mut wheel, 0.4 * way, 0, false))
+            .collect();
+        // 0.4, 0.8, 1.2, then 0.6 and 1.0 of the 0.2 kept.
+        assert_eq!(given, [0.0, 0.0, way, 0.0, way]);
+    }
+
+    let mut wheel = WheelAccumulator::default();
+    let given: Vec<_> = [0.4, 0.4, -0.4, -0.4, -0.4, -0.4, -0.4]
+        .map(|delta| lines(&mut wheel, delta, 0, false))
+        .into();
+    assert_eq!(given, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0]);
+
+    let mut wheel = WheelAccumulator::default();
+    assert_eq!(lines(&mut wheel, -3.0, 0, false), -3.0);
+    assert_eq!(lines(&mut wheel, 0.4, 2, false), 2.0);
+
+    let mut wheel = WheelAccumulator::default();
+    assert_eq!(lines(&mut wheel, 0.1, 0, true), 0.1);
+    assert_eq!(lines(&mut wheel, -0.1, 0, true), -0.1);
+}
+
 /// Motion equality is against the last report of any kind and ignores Meta;
 /// wheel fractions and focus gating live in the client, not the byte encoder.
 #[test]
@@ -1297,11 +1333,24 @@ fn pointer_rounding_dedup_wheel_and_focus_contracts() {
     assert!(d.admit(MouseEventKind::Move, 0, 1, 1, 1));
     let mut wheel = WheelAccumulator::default();
     for _ in 0..3 {
-        assert_eq!(wheel.consume(20.0, WheelUnit::Pixels, 20.0, 24, 0), 0.0);
+        assert_eq!(
+            wheel.consume(20.0, WheelUnit::Pixels, 20.0, 24, 0, false),
+            0.0
+        );
     }
-    assert_eq!(wheel.consume(20.0, WheelUnit::Pixels, 20.0, 24, 0), 1.0);
-    assert_eq!(wheel.consume(100.0, WheelUnit::Pixels, 20.0, 24, 1), 0.0);
-    assert_eq!(wheel.consume(-1.0, WheelUnit::Lines, 20.0, 24, 4), -5.0);
+    assert_eq!(
+        wheel.consume(20.0, WheelUnit::Pixels, 20.0, 24, 0, false),
+        1.0
+    );
+    assert_eq!(
+        wheel.consume(100.0, WheelUnit::Pixels, 20.0, 24, 1, false),
+        0.0
+    );
+    let mut wheel = WheelAccumulator::default();
+    assert_eq!(
+        wheel.consume(-1.0, WheelUnit::Lines, 20.0, 24, 4, false),
+        -5.0
+    );
     assert!(!wheel_goes_to_program(MouseMode::Off, false));
     assert!(wheel_goes_to_program(MouseMode::Off, true));
     assert_eq!(focus_report(true, false), None);

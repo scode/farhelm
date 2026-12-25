@@ -148,7 +148,8 @@ pub enum WheelUnit {
     Pages,
 }
 
-/// Pixel fractions belong to one terminal, not to a window or process.
+/// The part of a line the wheel has moved over a program and not yet reported. It belongs to one terminal, not to a
+/// window or process.
 #[derive(Default)]
 pub struct WheelAccumulator {
     partial: f64,
@@ -158,6 +159,17 @@ impl WheelAccumulator {
     /// Return the old client's signed line amount. Any nonzero amount means one
     /// wire wheel report, not `abs(amount)` reports; the existing client contract
     /// uses the amount only for admission and the original delta's sign for button.
+    /// What is kept back is always less than a line, so a nonzero amount has the
+    /// sign of the delta that completed it.
+    ///
+    /// Pixels and, off a Mac, lines add up until they make a whole line: Linux
+    /// touchpads under X11 and high-resolution wheels send small fractions of a
+    /// line, and a report for each would race through the program's text. An
+    /// ordinary Linux notch is three lines in one event, so it reports at once.
+    ///
+    /// `mac` says the lines come from macOS, where they do not add up. It sends
+    /// lines only for a wheel that turns in clicks, and scales them by the speed:
+    /// a slow click is about 0.1 of a line, and must still be one report.
     pub fn consume(
         &mut self,
         delta: f64,
@@ -165,6 +177,7 @@ impl WheelAccumulator {
         cell_height: f64,
         rows: u16,
         mods: u8,
+        mac: bool,
     ) -> f64 {
         if !delta.is_finite()
             || !cell_height.is_finite()
@@ -181,27 +194,39 @@ impl WheelAccumulator {
                 if delta.abs() < 50.0 {
                     amount *= 0.3;
                 }
-                self.partial += amount;
-                amount = self.partial.trunc();
-                self.partial %= 1.0;
+                self.whole_lines(amount)
             }
-            WheelUnit::Pages => amount *= f64::from(rows),
-            WheelUnit::Lines => {}
+            WheelUnit::Lines if mac => amount,
+            WheelUnit::Lines => self.whole_lines(amount),
+            WheelUnit::Pages => amount * f64::from(rows),
         }
-        amount
+    }
+
+    /// Add `lines` to what was kept back, return the whole lines and keep the rest.
+    fn whole_lines(&mut self, lines: f64) -> f64 {
+        self.partial += lines;
+        let whole = self.partial.trunc();
+        self.partial -= whole;
+        whole
     }
 }
+
+/// How many lines GPUI's Linux platform sends for one notch of an ordinary wheel, under X11 and Wayland alike. It is
+/// `SCROLL_LINES` in `vendor/gpui_platform_linux/src/linux/platform.rs`, which is private to that crate, so the value
+/// is repeated here.
+const LINUX_LINES_PER_NOTCH: f64 = 3.0;
 
 /// How many pixels one wheel event scrolls the terminal's own scrollback, positive toward older lines: 50 pixels a
 /// notch, five times that with Alt (Option), and nothing for a Shift wheel off a Mac, which the platform turns
 /// horizontal. `delta` is GPUI's vertical delta, positive when the content moves down (toward older lines) on every
-/// platform, in `unit`: a wheel's whole lines are notches, and a trackpad's pixels count 1.25 each.
+/// platform, in `unit`: a notch is one line on a Mac and [`LINUX_LINES_PER_NOTCH`] elsewhere, and a trackpad's pixels
+/// count 1.25 each.
 ///
 /// The old app read the browser's wheel event (`wheelPixels` in grid-terminal.js at the reference commit): notches
 /// were `wheelDeltaY / 120` where the engine had it, else `-deltaY / 40` in pixels or `-deltaY` in lines. A
 /// trackpad's pixel deltas come out at 50 / 40 = 1.25 of a pixel each on the second rule, and on WebKit's
-/// `wheelDeltaY`, three times the platform's delta, also at 1.25; a wheel notch is one line. The browser ceiled the
-/// magnitude to a whole pixel, which this keeps.
+/// `wheelDeltaY`, three times the platform's delta, also at 1.25. Its line was a notch, unlike GPUI's on Linux. The
+/// browser ceiled the magnitude to a whole pixel, which this keeps.
 ///
 /// Ported from Visual Studio Code's `StandardWheelEvent` and `ScrollableElement._onMouseWheel` as compiled into
 /// xterm.js 6.0.0 (MIT; notices in this crate's LICENSE-PORTED), through the old app.
@@ -211,7 +236,8 @@ pub fn wheel_pixels(delta: f64, unit: WheelUnit, alt: bool, shift: bool, mac: bo
     }
     let notches = match unit {
         WheelUnit::Pixels => delta / 40.0,
-        WheelUnit::Lines => delta,
+        WheelUnit::Lines if mac => delta,
+        WheelUnit::Lines => delta / LINUX_LINES_PER_NOTCH,
         WheelUnit::Pages => delta * 3.0,
     };
     let mut pixels = 50.0 * notches;
@@ -245,38 +271,29 @@ mod wheel_tests {
     /// The old app's scroll distances, which users' hands are tuned to: a wheel notch is 50 pixels, Alt makes it five
     /// times that, a trackpad pixel counts 1.25 and a part pixel rounds away from zero, and off a Mac a Shift wheel
     /// scrolls nothing (the platform turned it horizontal). The sign follows GPUI's: positive is toward older lines.
+    ///
+    /// A notch is what each platform sends for one: a line on a Mac, three lines in one event on Linux. Taking the
+    /// Linux lines for notches moved the history three times too far. A part of a Linux notch, as a high-resolution
+    /// wheel sends it, moves that part of the distance.
     #[test]
     fn wheel_pixels_keeps_the_old_distances() {
-        assert_eq!(
-            wheel_pixels(1.0, WheelUnit::Lines, false, false, false),
-            50.0
-        );
-        assert_eq!(
-            wheel_pixels(-1.0, WheelUnit::Lines, false, false, false),
-            -50.0
-        );
-        assert_eq!(
-            wheel_pixels(1.0, WheelUnit::Lines, true, false, false),
-            250.0
-        );
-        assert_eq!(
-            wheel_pixels(8.0, WheelUnit::Pixels, false, false, false),
-            10.0
-        );
-        assert_eq!(
-            wheel_pixels(1.0, WheelUnit::Pixels, false, false, false),
-            2.0
-        );
-        assert_eq!(
-            wheel_pixels(-1.0, WheelUnit::Pixels, false, false, false),
-            -2.0
-        );
-        assert_eq!(wheel_pixels(1.0, WheelUnit::Lines, false, true, false), 0.0);
-        assert_eq!(wheel_pixels(1.0, WheelUnit::Lines, false, true, true), 50.0);
-        assert_eq!(
-            wheel_pixels(f64::NAN, WheelUnit::Lines, false, false, false),
-            0.0
-        );
+        let linux = |delta, unit, alt, shift| wheel_pixels(delta, unit, alt, shift, false);
+        let mac = |delta, unit, alt, shift| wheel_pixels(delta, unit, alt, shift, true);
+        for (notch, wheel_pixels) in [
+            (3.0, &linux as &dyn Fn(f64, WheelUnit, bool, bool) -> f64),
+            (1.0, &mac),
+        ] {
+            assert_eq!(wheel_pixels(notch, WheelUnit::Lines, false, false), 50.0);
+            assert_eq!(wheel_pixels(-notch, WheelUnit::Lines, false, false), -50.0);
+            assert_eq!(wheel_pixels(notch, WheelUnit::Lines, true, false), 250.0);
+            assert_eq!(wheel_pixels(8.0, WheelUnit::Pixels, false, false), 10.0);
+            assert_eq!(wheel_pixels(1.0, WheelUnit::Pixels, false, false), 2.0);
+            assert_eq!(wheel_pixels(-1.0, WheelUnit::Pixels, false, false), -2.0);
+            assert_eq!(wheel_pixels(f64::NAN, WheelUnit::Lines, false, false), 0.0);
+        }
+        assert_eq!(linux(0.3, WheelUnit::Lines, false, false), 5.0);
+        assert_eq!(linux(3.0, WheelUnit::Lines, false, true), 0.0);
+        assert_eq!(mac(1.0, WheelUnit::Lines, false, true), 50.0);
     }
 }
 

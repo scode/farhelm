@@ -59,9 +59,9 @@ drops a held Shift, since some layouts can't type `/` without it.
 
 Pointer helpers reuse the protocol's `MouseMode`. Apply selection/link admission before `MouseDeduper::admit` and only
 record reports actually sent. Geometry uses client pixel rounding and clamping; wheel deltas use positive down and
-negative up. A nonzero accumulated amount admits one report, as the existing client does. Off-mode alternate screen
-wheel still goes to the supervisor as `Mouse::Wheel`; normal-screen wheel scrolls local history. Focus is reported only
-while mode 1004 is enabled. UI callbacks and transport are outside this crate.
+negative up. Pixels, and lines off a Mac, add up to whole lines; a nonzero amount admits one report, as the existing
+client does. Off-mode alternate screen wheel still goes to the supervisor as `Mouse::Wheel`; normal-screen wheel scrolls
+local history. Focus is reported only while mode 1004 is enabled. UI callbacks and transport are outside this crate.
 
 ## What the tests prove
 

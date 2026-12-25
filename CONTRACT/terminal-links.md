@@ -17,7 +17,8 @@ open-url-and-tunnels part.
 - R-D132T: Selecting text copies it to the system clipboard: a plain drag without mouse reporting, or Shift-drag
   (Option-drag on macOS) to force a local selection under mouse reporting.
 - R-VW7J4: After the program exits, wheel, clicks and drags act on the terminal itself even if the program was reporting
-  mouse input.
+  mouse input. While the terminal is not live (disconnected, or still catching up after a reconnect), the wheel does
+  too, except under the unreachable card (R-WHJ9X).
 - R-TASG4: Every completed selection re-copies, even one identical to the current clipboard.
 - R-FARNY: A program's OSC 52 write to the clipboard selection copies to the system clipboard; it is the only path for a
   selection an app under mouse reporting makes itself.
@@ -126,10 +127,15 @@ mouse.
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_drag_selects_and_copies_and_a_click_does_not,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::under_mouse_reporting_only_the_forcing_modifier_selects
 
-### R-VW7J4: The mouse is the terminal's after exit
+### R-VW7J4: When the mouse is the terminal's
+
+A terminal that is not live keeps showing its last screen, and no program hears its input. That covers reconnecting,
+catching up, a stalled or refused attachment and a stream that stopped on an error. The wheel scrolls the history that
+screen can show and sends nothing. A terminal under the unreachable card stays inert (R-WHJ9X).
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_plain_drag_and_pointer_motion_stay_local_after_exit
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_plain_drag_and_pointer_motion_stay_local_after_exit,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::the_wheel_scrolls_a_disconnected_terminal_whose_program_took_it
 
 ### R-TASG4: Every selection re-copies
 

@@ -2,7 +2,7 @@
 summary = "Native key, text and pointer events mapped to the supervisor's grid input messages without gpui; Alt-click cursor moves; checked against the supervisor's real encoder."
 depends = ["crates/farhelm-proto/src/grid","crates/farhelm-supervisor","crates/farhelm-terminal-emulator","crates/gui/farhelm-grid-model"]
 implements = ["terminal-core"]
-implements_rules = ["R-Y35VV"]
+implements_rules = ["R-Y35VV","R-VW7J4"]
 +++
 
 # Input mapping: contract

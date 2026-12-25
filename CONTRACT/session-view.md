@@ -232,7 +232,8 @@ session opened while unreachable has no terminal or tab strip.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::a_session_whose_host_drops_away_keeps_its_terminal_inert_under_the_card,
-test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::a_session_opened_unreachable_shows_the_card_and_mounts_no_terminal
+test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::a_session_opened_unreachable_shows_the_card_and_mounts_no_terminal,
+test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::a_wheel_turn_over_the_card_leaves_the_terminal_beneath_it_alone
 
 ### R-58N4A: When the host returns
 
