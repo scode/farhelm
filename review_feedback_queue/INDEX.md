@@ -1699,10 +1699,6 @@ consequences.
   `omp_approval_mode_witness_rejects_wrong_shapes` (`structured_launches.rs:2908`), cited by `R-Z7D9B`, never runs
   launch code and expects `yolo` as the default where the product uses `write`.
 
-- [`cosmic-paste-skips-files-with-brackets.md`](cosmic-paste-skips-files-with-brackets.md) — On Wayland,
-  `local_file_uri` (gpui_platform_linux `clipboard.rs:577`) rejects `[ ] ^ |` in file addresses, so files copied in
-  COSMIC Files with such names are left out of a paste silently; dropping them works.
-
 - [`cleared-scrollback-moves-selection.md`](cleared-scrollback-moves-selection.md) — After `CSI 3 J`, or an attach with
   no scrollback, the client numbers the screen from 0 (`farhelm-grid-model/src/lib.rs:485`), so the first scroll moves
   or drops a selection and copying takes the wrong text.

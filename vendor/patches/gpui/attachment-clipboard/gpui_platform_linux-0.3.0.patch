@@ -36,7 +36,7 @@ index d7849d0..2efc8f8 100644
      pub(crate) fn window_identifier(
          &self,
 diff --git a/src/linux/platform.rs b/src/linux/platform.rs
-index b1286f8..51b16b3 100644
+index bcef968..b25762e 100644
 --- a/src/linux/platform.rs
 +++ b/src/linux/platform.rs
 @@ -1181,6 +1181,20 @@ impl Platform for LinuxPlatform {
@@ -61,7 +61,7 @@ index b1286f8..51b16b3 100644
  }
  
 diff --git a/src/linux/wayland/client.rs b/src/linux/wayland/client.rs
-index 9abe86d..f67d749 100644
+index e23ef40..493e625 100644
 --- a/src/linux/wayland/client.rs
 +++ b/src/linux/wayland/client.rs
 @@ -93,7 +93,7 @@ use crate::linux::{
@@ -118,7 +118,7 @@ index 9abe86d..f67d749 100644
  
      pub(crate) fn active_window(&self) -> Option<AnyWindowHandle> {
 diff --git a/src/linux/wayland/clipboard.rs b/src/linux/wayland/clipboard.rs
-index 86dc7da..c99af7e 100644
+index 86dc7da..16d7b94 100644
 --- a/src/linux/wayland/clipboard.rs
 +++ b/src/linux/wayland/clipboard.rs
 @@ -6,12 +6,16 @@ use std::{
@@ -157,7 +157,7 @@ index 86dc7da..c99af7e 100644
  pub(crate) struct Clipboard {
      connection: Connection,
      loop_handle: LoopHandle<'static, ()>,
-@@ -31,12 +45,312 @@ pub(crate) struct Clipboard {
+@@ -31,12 +45,319 @@ pub(crate) struct Clipboard {
      primary_contents: Option<ClipboardItem>,
  
      // External clipboard
@@ -230,7 +230,8 @@ index 86dc7da..c99af7e 100644
 +    }
 +
 +    /// A file manager's mixed offer can contain comments, blank lines, and non-file URIs. Only local files become
-+    /// attachments, in their original order, and the presence of a local file ends MIME selection.
++    /// attachments, in their original order, and the presence of a local file ends MIME selection. A name with characters
++    /// its producer left unescaped is one of them, unless its line is damaged too.
 +    #[test]
 +    fn attachment_clipboard_prefers_local_files_from_a_mixed_list() {
 +        let offer = offer_with(&["text/plain", "image/png", FILE_LIST_MIME_TYPE]);
@@ -243,7 +244,8 @@ index 86dc7da..c99af7e 100644
 +                Task::ready(decode_payload(
 +                    b"# files\r\nfile:///files/a%20b\r\n\r\nhttps://example.org/a\n\xff\n\
 +                      file://server/files/c\nfile://server/c:/remote\nfile:///files/invalid%q0\n\
-+                      file://localhost/files/d\nfile:/files/e\nfile:relative\n"
++                      file://localhost/files/d\nfile:/files/e\nfile:relative\n\
++                      file:///files/photo[1].png\nfile:///files/a^b|c\nfile:///files/ab|\nfile:///files/[bad]%q0\n"
 +                        .to_vec(),
 +                    true,
 +                    format,
@@ -255,12 +257,17 @@ index 86dc7da..c99af7e 100644
 +        let [ClipboardEntry::ExternalPaths(paths)] = item.entries.as_slice() else {
 +            panic!("a valid file list supplies a file payload");
 +        };
++        // Compared as text: two paths are equal even when only one ends in the slash that keeps a file from opening.
++        let names: Vec<_> = paths.0.iter().map(|path| path.as_os_str()).collect();
 +        assert_eq!(
-+            paths.0.as_slice(),
++            names,
 +            [
-+                PathBuf::from("/files/a b"),
-+                PathBuf::from("/files/d"),
-+                PathBuf::from("/files/e"),
++                "/files/a b",
++                "/files/d",
++                "/files/e",
++                "/files/photo[1].png",
++                "/files/a^b|c",
++                "/files/ab|",
 +            ]
 +        );
 +    }
@@ -471,7 +478,7 @@ index 86dc7da..c99af7e 100644
  pub(crate) trait ReceiveData {
      fn receive_data(&self, mime_type: String, fd: BorrowedFd<'_>);
  }
-@@ -76,6 +390,114 @@ impl<T: ReceiveData> DataOffer<T> {
+@@ -76,6 +397,114 @@ impl<T: ReceiveData> DataOffer<T> {
          self.mime_types.iter().any(|t| t == mime_type)
      }
  
@@ -586,7 +593,7 @@ index 86dc7da..c99af7e 100644
      fn read_bytes(&self, connection: &Connection, mime_type: &str) -> Option<Vec<u8>> {
          let pipe = Pipe::new().unwrap();
          self.inner.receive_data(mime_type.to_string(), unsafe {
-@@ -135,6 +557,78 @@ impl<T: ReceiveData> DataOffer<T> {
+@@ -135,6 +564,89 @@ impl<T: ReceiveData> DataOffer<T> {
      }
  }
  
@@ -606,14 +613,22 @@ index 86dc7da..c99af7e 100644
 +
 +/// The URL parser can repair malformed input, including dropping a remote authority before a drive-letter path.
 +/// Use the parser's syntax notices to keep those repaired URLs out of the local file list.
++///
++/// Two notices are no damage and pass. A file URI can use a single slash when it gives an absolute path without an
++/// authority. And a character that belongs escaped, such as `[` or `|`, still names the file it stands for: the parser's
++/// own `Url::from_file_path`, which COSMIC's file manager builds its list with, leaves several of them as they are. The
++/// one exception is a root folder named with one letter and `|`, which the parser turns into a drive letter such as
++/// `c:`.
 +fn local_file_uri(line: &str) -> Option<PathBuf> {
 +    if !line.get(..6)?.eq_ignore_ascii_case("file:/") {
 +        return None;
 +    }
 +    let invalid = Cell::new(false);
 +    let note_violation = |violation| {
-+        // A file URI can use a single slash when it gives an absolute path without an authority.
-+        if violation != url::SyntaxViolation::ExpectedFileDoubleSlash {
++        if !matches!(
++            violation,
++            url::SyntaxViolation::ExpectedFileDoubleSlash | url::SyntaxViolation::NonUrlCodePoint
++        ) {
 +            invalid.set(true);
 +        }
 +    };
@@ -624,7 +639,10 @@ index 86dc7da..c99af7e 100644
 +    if invalid.get() || url.query().is_some() || url.fragment().is_some() {
 +        return None;
 +    }
-+    url.to_file_path().ok()
++    // `to_file_path` takes a name that ends like `ab|` or `ab:` for a drive letter and ends it with a slash, and no file
++    // opens under such a path. Collecting the components drops the slash.
++    let path = url.to_file_path().ok()?;
++    Some(path.components().collect())
 +}
 +
 +/// `item`'s text with CRLF line endings made LF, as the synchronous text read always made them.
@@ -665,7 +683,7 @@ index 86dc7da..c99af7e 100644
  impl Clipboard {
      pub fn new(connection: Connection, loop_handle: LoopHandle<'static, ()>) -> Self {
          Self {
-@@ -145,8 +639,8 @@ impl Clipboard {
+@@ -145,8 +657,8 @@ impl Clipboard {
              contents: None,
              primary_contents: None,
  
@@ -675,7 +693,7 @@ index 86dc7da..c99af7e 100644
              cached_primary_read: None,
              current_primary_offer: None,
          }
-@@ -161,7 +655,8 @@ impl Clipboard {
+@@ -161,7 +673,8 @@ impl Clipboard {
      }
  
      pub fn set_offer(&mut self, data_offer: Option<DataOffer<WlDataOffer>>) {
@@ -685,7 +703,7 @@ index 86dc7da..c99af7e 100644
          self.current_offer = data_offer;
      }
  
-@@ -190,22 +685,48 @@ impl Clipboard {
+@@ -190,22 +703,48 @@ impl Clipboard {
          }
      }
  

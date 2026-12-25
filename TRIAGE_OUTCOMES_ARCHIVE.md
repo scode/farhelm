@@ -75808,3 +75808,33 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `wmrmtqvoyqpr`, bookmark
   `plan/keyboards-type-their-letters/04-mac-modifier-return`,
   [#6500](https://github.com/scode/farhelm/pull/6500/changes).
+
+## cosmic-paste-skips-files-with-brackets.md
+
+- Outcome: `fix code`
+- Assessment: On Linux with the COSMIC desktop's file manager, you copy several files and paste them into a session. Any
+  file with a square bracket, ^ or | in its name, such as photo[1].png, is left out and nothing says so. If it was the
+  only file, its path on your own computer is typed in as text instead. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. vendor/gpui_platform_linux/src/linux/wayland/clipboard.rs:577-601 rejects a line on
+  any parser notice except the missing double slash. In url 2.5.8 (the locked version) src/parser.rs:1704-1741 raises
+  NonUrlCodePoint for [ ] ^ |, while the same crate writes those characters unescaped into file URLs
+  (SPECIAL_PATH_SEGMENT, parser.rs:20-42; lib.rs:2948-2976). Rejected lines vanish in parse_file_uri_list (563-573)
+  without a log; an empty list makes read_payload (438-465) go on to the image or text. Drag and drop
+  (client.rs:3021-3031) parses the same list with the plain parser and accepts these files. The clipboard test (121-149)
+  has no such name. By the same parser code, any program that builds the list with this crate is affected, not only
+  COSMIC's file manager. Not verified: That COSMIC's file manager builds its list this way (the reviewer read its
+  source; not looked up again), and the behavior on a real desktop. GNOME's and KDE's escaping rests on the reviewer's
+  account. Bucket: `other`. `other` fits: one desktop environment, nothing stored is lost. The silence is the strongest
+  argument for a higher place within it.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
+  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
+  versus extreme complexity tradeoff."
+- Completion criteria: Reject only the notices that mean a repaired or damaged address (a remote host before a drive
+  letter, a bad percent escape) and ignore the one about unusual characters. Add a bracketed name to the existing test,
+  and update the patch file. About 25 lines, tests included.
+- Execution: Fixed as decided. Change `qnwrlyuvlwvo`, bookmark
+  `plan/keyboards-type-their-letters/05-bracket-file-names`,
+  [#6501](https://github.com/scode/farhelm/pull/6501/changes).
