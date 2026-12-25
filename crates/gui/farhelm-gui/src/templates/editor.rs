@@ -23,10 +23,10 @@
 //! - **Text fields.** One input per text field the draft sets, made when the field appears and dropped when it goes, so
 //!   removing a field and adding it again starts from its starting value (R-FFS9P: removing and adding a field
 //!   "replaces it with a fresh value"). A field whose stored text holds characters an input cannot show or keep
-//!   ([`Field::read_only`]) is shown escaped and read-only, and the raw value goes on being saved untouched; the
-//!   escaped form never reaches the draft. The Custom approvals' words box is the Approvals field's text: it is escaped
-//!   by that field's rule and replaced by removing and adding Approvals, and the parsed words drawn under it come from
-//!   the stored words, never from the escapes it shows.
+//!   ([`Field::read_only`]) is shown escaped and read-only, and a save that is not refused for it (R-FFS9P) writes the
+//!   raw value untouched; the escaped form never reaches the draft. The Custom approvals' words box is the Approvals
+//!   field's text: it is escaped by that field's rule and replaced by removing and adding Approvals, and the parsed
+//!   words drawn under it come from the stored words, never from the escapes it shows.
 //! - **Saving.** Save is the one write: `PUT /api/templates/{name}` with the whole template, as work on the template's
 //!   key in the operation store. It refuses first, in the old order: a new or changed name with whitespace, the helm's
 //!   own shape check, the draft's own reason ([`Draft::refusal`]), then a name another template has
@@ -140,7 +140,8 @@ pub(super) fn said(words: impl Into<SharedString>) -> HostSentence {
     HostSentence::new(STATUS).text(words)
 }
 
-/// The helm's refusal, in its own words, which may quote host values, for the status line.
+/// A refusal that may quote stored or pasted text, for the status line: the helm's, in its own words, or the draft's
+/// ([`Draft::refusal`]). Drawn as host text, so hidden characters in it are never shown raw (R-07RYQ).
 pub(super) fn helm_said(message: &HostText) -> HostSentence {
     HostSentence::new(STATUS).host(message)
 }
@@ -781,7 +782,7 @@ impl Editor {
             return Some(said(capitalize_validation(reason)));
         }
         if let Some(reason) = self.draft.refusal(catalog) {
-            return Some(said(reason));
+            return Some(helm_said(&HostText::from_host(reason)));
         }
         let names = available_names(cx);
         let names: Option<Vec<&str>> = names

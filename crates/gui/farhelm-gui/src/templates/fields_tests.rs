@@ -166,8 +166,12 @@ fn the_switch_and_agent_decide_what_is_offered() {
     assert!(!any_agent.contains(&Field::Container));
 }
 
-/// An incompatible field stays visible and refuses saving until corrected or removed (R-BKGDB), naming the field, while
-/// a model of any text fits an agent launch: the editor never refuses a model the catalog does not list.
+/// An incompatible field stays visible and refuses saving until corrected or removed (R-BKGDB), naming the field. Only
+/// the text of a model is free (R-72V1B). Why: a template with a model for Grok Build, which offers no model choice,
+/// used to save and was then refused at every launch. Specified: a model no catalog lists saves for an agent type that
+/// offers a model choice, and for an Agent template without an agent type, which another template may supply (R-5EZHH);
+/// any model, Default included, is refused for Grok Build and on a Command template; with a retired agent type the
+/// refusal is the agent row's, since the model may fit its replacement.
 #[test]
 fn incompatible_fields_refuse_saving_but_any_model_text_fits() {
     let switched = draft(TemplateFields {
@@ -189,19 +193,51 @@ fn incompatible_fields_refuse_saving_but_any_model_text_fits() {
         !LaunchHarness::GrokBuild.offers_model(),
         "premise: Grok Build 2.x has no model choice"
     );
-    let grok_model = draft(TemplateFields {
-        model: Some(Some("grok-anything".into())),
-        ..agent_fields(Some(LaunchHarness::GrokBuild))
-    });
-    assert!(
-        !Field::Model.offered(&grok_model.fields),
-        "not offered for adding"
-    );
-    assert_eq!(
-        grok_model.refusal(None),
-        None,
-        "but a set model fits any agent launch; application judges it"
-    );
+    for model in [Some("grok-anything".to_owned()), None] {
+        let with_model = |fields| {
+            draft(TemplateFields {
+                model: Some(model.clone()),
+                ..fields
+            })
+        };
+        let unfit = "Model: doesn't apply to this launch mode or agent. Remove it to save.";
+        assert_eq!(
+            with_model(agent_fields(Some(LaunchHarness::GrokBuild)))
+                .refusal(None)
+                .as_deref(),
+            Some(unfit),
+            "{model:?} for an agent type without a model choice"
+        );
+        assert_eq!(
+            with_model(TemplateFields {
+                kind: Some(LauncherKind::Command),
+                ..TemplateFields::default()
+            })
+            .refusal(None)
+            .as_deref(),
+            Some(unfit),
+            "{model:?} on a Command template"
+        );
+        assert_eq!(
+            with_model(agent_fields(None)).refusal(None),
+            None,
+            "{model:?} without an agent type"
+        );
+        assert!(
+            with_model(agent_fields(Some(LaunchHarness::Grok)))
+                .refusal(None)
+                .is_some_and(|reason| reason.starts_with("Agent type: ")),
+            "{model:?} with a retired agent type is refused for the agent"
+        );
+        assert_eq!(
+            Field::Model.refusal(
+                &with_model(agent_fields(Some(LaunchHarness::Grok))).fields,
+                None
+            ),
+            None,
+            "and the model's own row leaves it to the agent's"
+        );
+    }
     assert_pi_premise();
     let pi_yolo = draft(TemplateFields {
         permissions: Some(Some(LaunchPermission::Guarded)),
@@ -241,6 +277,47 @@ fn a_command_template_refuses_an_agent_no_command_may_declare() {
         assert_eq!(draft(agent_fields(Some(agent))).refusal(None), None);
     }
     assert_eq!(command(LaunchHarness::Antigravity).refusal(None), None);
+}
+
+/// Text that is not `owner/repo` can never become a checkout, so Save refuses it in application's words (R-6BFEX). Why:
+/// a pasted web address or a missing owner used to save silently, and every later launch from the template was refused.
+/// Specified: a repository without an owner, one given as a URL, and one with an invisible character are refused, the
+/// last with that character escaped; a valid one saves; an empty one keeps the sentence every empty text has; a folder
+/// is not judged as a repository.
+#[test]
+fn a_repository_that_does_not_parse_refuses_saving() {
+    let refusal = |destination| {
+        draft(TemplateFields {
+            destination: Some(destination),
+            ..agent_fields(None)
+        })
+        .refusal(None)
+    };
+    let github = |text: &str| refusal(TemplateDestination::Github(text.into()));
+    assert_eq!(
+        github("project").as_deref(),
+        Some("Destination: \"project\" is not a GitHub repository (expected owner/repo)")
+    );
+    assert_eq!(
+        github("https://github.com/acme/project").as_deref(),
+        Some(
+            "Destination: \"https://github.com/acme/project\" is not a GitHub repository \
+             (use owner/repo without a URL or branch)"
+        )
+    );
+    assert_eq!(
+        github("acme/pro\u{202E}ject").as_deref(),
+        Some(
+            "Destination: \"acme/pro\\u{202e}ject\" is not a GitHub repository \
+             (use owner/repo without a URL or branch)"
+        )
+    );
+    assert_eq!(github("acme/project"), None);
+    assert_eq!(
+        github("").as_deref(),
+        Some("Enter a destination, or remove this field")
+    );
+    assert_eq!(refusal(TemplateDestination::Folder("project".into())), None);
 }
 
 /// A new environment saves only with a recipe, and with no folder but its home. Why: application refuses the other

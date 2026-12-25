@@ -8,10 +8,10 @@ use std::time::Duration;
 
 use farhelm_helm_client::fake::FakeHelm;
 use farhelm_helm_client::{ApiPath, Method};
-use farhelm_proto::launcher::{LaunchTemplate, LauncherKind, TemplateFields};
+use farhelm_proto::launcher::{LaunchTemplate, LauncherKind, TemplateDestination, TemplateFields};
 use farhelm_proto::ui_channel::{Availability, CollectionChanges};
 use gpui::{TestAppContext, VisualTestContext};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::dialog_tests::{open_header, painted, push, template, templates_state};
 use super::editor::DeleteKind;
@@ -784,8 +784,8 @@ fn a_template_failing_save_rules_is_deleted_permanently(cx: &mut TestAppContext)
 /// saves it back with its empty recipe.
 #[gpui::test]
 fn a_stored_template_only_the_editor_refuses_is_deleted_with_undo(cx: &mut TestAppContext) {
-    let saved = template(
-        "stuck",
+    let body = delete_and_undo_a_stuck_template(
+        cx,
         TemplateFields {
             kind: Some(LauncherKind::Agent),
             target: Some(farhelm_proto::LaunchTarget::Environment {
@@ -795,6 +795,32 @@ fn a_stored_template_only_the_editor_refuses_is_deleted_with_undo(cx: &mut TestA
             ..TemplateFields::default()
         },
     );
+    assert_eq!(body["target"]["recipe"], "", "{body}");
+}
+
+/// The same for a repository that is not `owner/repo` (R-6BFEX). Why: a template saved with one before the editor
+/// refused it, or one that came with an imported configuration, still has to be removable without a false warning.
+/// Specified: its Delete is the plain one, and Undo saves it back with the text it had.
+#[gpui::test]
+fn a_stored_template_with_a_bad_repository_is_deleted_with_undo(cx: &mut TestAppContext) {
+    let body = delete_and_undo_a_stuck_template(
+        cx,
+        TemplateFields {
+            kind: Some(LauncherKind::Agent),
+            destination: Some(TemplateDestination::Github("project".into())),
+            ..TemplateFields::default()
+        },
+    );
+    assert_eq!(
+        body,
+        json!({"kind": "agent", "destination": {"github": "project"}})
+    );
+}
+
+/// Open a stored template with `fields`, which the editor's own save check must refuse, delete it by the plain Delete
+/// and press Undo; returns the body Undo saves it back with.
+fn delete_and_undo_a_stuck_template(cx: &mut TestAppContext, fields: TemplateFields) -> Value {
+    let saved = template("stuck", fields);
     let (mut helm, cx) = open_header(cx, &[saved], None);
     open_editor(&mut helm, "template-open-stuck", cx);
     assert!(
@@ -805,8 +831,7 @@ fn a_stored_template_only_the_editor_refuses_is_deleted_with_undo(cx: &mut TestA
     delete_open(&mut helm, "stuck", &[], cx);
     assert!(drawn(cx, "templates-undo-notice"));
     click(cx, "templates-undo");
-    let (_, body) = one(&mut helm, Method::Put, "/api/templates/stuck");
-    assert_eq!(body["target"]["recipe"], "", "{body}");
+    one(&mut helm, Method::Put, "/api/templates/stuck").1
 }
 
 /// Undo would have to recreate the retired declaration. Delete stays permanent even

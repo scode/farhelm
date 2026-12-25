@@ -587,14 +587,17 @@ impl Rows<'_> {
                     .into_any_element(),
             );
         }
-        controls.push(
-            hint(
-                "templates-model-hint",
-                "Leave blank to use the agent's default model, or enter any model ID.",
-                self.palette,
-            )
-            .into_any_element(),
-        );
+        // Not under a model that does not fit: Save refuses both things the hint offers there (R-72V1B).
+        if Field::Model.offered(fields) {
+            controls.push(
+                hint(
+                    "templates-model-hint",
+                    "Leave blank to use the agent's default model, or enter any model ID.",
+                    self.palette,
+                )
+                .into_any_element(),
+            );
+        }
         controls
     }
 

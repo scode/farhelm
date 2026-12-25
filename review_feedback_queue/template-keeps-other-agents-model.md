@@ -14,8 +14,8 @@ same change clears the model, and typing it there gets an explanation at once.
 
 Confidence: confirmed from source.
 
-`Field::refusal` (`crates/gui/farhelm-gui/src/templates/fields.rs:222-331`) accepts any model text for an agent that is
-not a shell. It is given the model catalog and does not consult it for this. `apply_template`
+`Field::refusal` (`crates/gui/farhelm-gui/src/templates/fields.rs:222-331`) accepts any model text for an agent type
+that offers a model choice. It is given the model catalog and does not consult it for this. `apply_template`
 (`crates/farhelm-proto/src/launcher.rs:1138-1165`) refuses a model that the catalog lists only for other agents, with
 "is not offered by".
 
@@ -24,11 +24,9 @@ agents. A model the catalog does not know must stay allowed.
 
 Bucket: `other`. The later refusal names the model, and the editor can repair the template.
 
-Coverage: `template-editor-saves-model-grok-build-refuses.md` and its plan cover an agent that offers no model choice at
-all. The plan keeps the rest: "Any model text still saves for an agent type that offers a model choice", so this case
-remains. `R-72V1B` ("Model text is unrestricted") and `R-MDN9D` specify the behavior and do not say why a certain
-refusal should go unmentioned. `agent-template-saved-with-unoffered-choices.md` is the same mismatch made through the
-command line, in different code.
+Coverage: R-72V1B refuses a model only for an agent type that offers no model choice, so this case remains. `R-72V1B`
+and `R-MDN9D` specify the behavior and do not say why a certain refusal should go unmentioned.
+`agent-template-saved-with-unoffered-choices.md` is the same mismatch made through the command line, in different code.
 
 This came from the whole-product user-experience review at the reviewed commit. It rests on reading the source; nothing
 was built or run.

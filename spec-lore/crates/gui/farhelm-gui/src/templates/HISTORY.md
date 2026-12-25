@@ -56,6 +56,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   brings back another action's form (R-G2CDR): a dismissed "Replace with…" form would otherwise have blocked quick
   launches with nothing on screen to say why; source: triage outcome `replace-with-opens-other-sessions-launch.md`,
   worked out by plan `menus-act-on-what-you-chose`.
+- 2026-12-24 (R-72V1B, R-6BFEX): the maintainer decided that the template editor refuses to save what can never work. A
+  model on an agent type without a model choice was saved before, and a test pinned it; a repository that does not parse
+  was refused only on application. Source: triage outcomes `template-editor-saves-model-grok-build-refuses.md` and
+  `template-editor-saves-invalid-repository.md`.
 
 ## Retired old-app rules
 

@@ -1888,6 +1888,9 @@ retired: R-M5WZD
   refuses Save when the new agent type offers no Custom (R-BKGDB). Clearing them in the editor was the rejected
   alternative; source: triage outcome `trailing-template-switch-custom-flags.md`, planned in the
   `launcher-and-template-fixes` plan.
+- 2026-12-24 (R-FFS9P): a repository holding invisible formatting no longer keeps its raw value through an unrelated
+  save, because the editor now refuses to save a repository that does not parse (R-6BFEX). Source: triage outcome
+  `template-editor-saves-invalid-repository.md`.
 - 2026-12-24 (R-43XN2, R-9E7MH): the maintainer decided that a container host's templates are disabled when a new
   machine is accepted for it ("Disable such templates when a new machine is accepted"). The rule used to name only
   missing recipes and places as inapplicable, and did not say what happens to a template whose host entry became another

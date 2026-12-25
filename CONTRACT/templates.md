@@ -73,8 +73,8 @@ template commands are in the agent CLI parts.
 - R-2AMC4: In the editor, choices follow the agent type when set; other fields need no agent type; the model takes free
   text.
 - R-FFS9P: The editor's initial prompt is a growing multiline box when supported or unset; invisible formatting in
-  editor text fields renders escaped and read-only while keeping its raw value across unrelated saves (R-MHSFN and
-  custom-agent exceptions in detail).
+  editor text fields renders escaped and read-only while keeping its raw value across unrelated saves (R-MHSFN,
+  repository and custom-agent exceptions in detail).
 - R-BKGDB: Incompatible template fields stay visible and prevent saving until corrected or removed.
 - R-1RSBF: Template saving is explicit; Save is greyed and inert with no unsaved changes and keeps focus after saving.
 - R-ZMCGP: A save the helm refuses is reported and the editor keeps the draft, never treating it as saved and never
@@ -363,15 +363,17 @@ that the message is sent on every launch from the template and can be edited in 
 mentions it. Newline and tab remain editable. In every template editor text field (template name, session name, command,
 resume command, model, wrapper prefix, folder or repository, custom permission flags, and initial prompt), invisible
 formatting is shown escaped and read-only, retaining its raw value through unrelated saves (subject to R-MHSFN's save
-refusals for session names and commands, and to a custom agent's model grammar below); removing and adding a field—or
-choosing Replace name for the template name—replaces it with a fresh value. The characters R-07RYQ spells out beyond
-control and format characters, such as variation selectors, are shown the same way, but R-MHSFN doesn't refuse them.
-Custom permission flags belong to the Approvals field, so removing and adding Approvals replaces them. A custom agent's
-model and effort are each one word of lowercase letters, digits, hyphens and underscores, so saving refuses such
-characters there: the model box still shows them escaped, while the effort box does not escape them.
+refusals for session names and commands, to the repository grammar of R-V4HG8, which has no such characters, so saving
+refuses them in a repository, and to a custom agent's model grammar below); removing and adding a field—or choosing
+Replace name for the template name—replaces it with a fresh value. The characters R-07RYQ spells out beyond control and
+format characters, such as variation selectors, are shown the same way, but R-MHSFN doesn't refuse them. Custom
+permission flags belong to the Approvals field, so removing and adding Approvals replaces them. A custom agent's model
+and effort are each one word of lowercase letters, digits, hyphens and underscores, so saving refuses such characters
+there: the model box still shows them escaped, while the effort box does not escape them.
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::the_initial_prompt_keeps_its_line_breaks,
 test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::an_escaped_field_keeps_its_raw_value_until_replaced,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_refused_repository_shows_its_hidden_characters,
 test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::escaped_custom_words_keep_their_raw_value_until_replaced,
 test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::custom_words_with_hidden_characters_make_approvals_read_only,
 test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::single_line_fields_share_the_read_only_boundary,
