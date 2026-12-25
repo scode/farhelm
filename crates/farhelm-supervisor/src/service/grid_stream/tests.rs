@@ -457,12 +457,12 @@ async fn an_attach_during_a_replay_waits_for_its_size_after_it() {
 /// An attach during a replay that does not end goes ahead after both of its
 /// waits, with the screen the replay has got to.
 ///
-/// Why: a viewer that gets no message for five seconds gives the attempt up
+/// Why: a viewer that gets no message for 30 seconds gives the attempt up
 /// and starts another, so an attach that waited for as long as a replay
 /// takes would never show the terminal. Specified: on a paused clock, with
 /// the rest of the journal never sent and a size the terminal never takes,
 /// the first message comes when [`CATCH_UP_WAIT`] and then
-/// [`ATTACH_SIZE_WAIT`] are over, within the viewer's five seconds, and the
+/// [`ATTACH_SIZE_WAIT`] are over, within the viewer's 30 seconds, and the
 /// attach completes with the past screen.
 #[farhelm_testtrace::test]
 async fn an_attach_during_a_replay_that_does_not_end_goes_ahead() {
@@ -485,7 +485,7 @@ async fn an_attach_during_a_replay_that_does_not_end_goes_ahead() {
         .expect("the stream goes on");
     let waited = attached.elapsed();
     assert!(
-        (CATCH_UP_WAIT + ATTACH_SIZE_WAIT..Duration::from_secs(5)).contains(&waited),
+        (CATCH_UP_WAIT + ATTACH_SIZE_WAIT..Duration::from_secs(30)).contains(&waited),
         "the attach waited {waited:?}"
     );
     viewer.take(first);

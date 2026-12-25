@@ -15,6 +15,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   message between the app and the helm. The cost is that an attach the host accepts and then sends nothing for is
   retried after 60 s instead of 5 s. Source: triage outcome `slow-link-never-opens-long-direct-transcript.md`, plan
   `direct-history-survives-restart`.
+- 2026-12-24 (R-FCWQN, R-5JX22): from the same "Fix all" answer, a terminal's first message gets 30 s instead of 5 s. An
+  attach waits behind upload data already sent to the host, so on a slow uplink a session could not open while an upload
+  ran. The plan reused the watchdog's period, which needs no new setting. A message from the helm that the attach was
+  answered was the alternative. The cost is that an attach that was answered and then sends nothing is retried after 30
+  s. Source: triage outcome `upload-starves-session-attach-on-slow-uplink.md`, plan `host-commands-do-not-wait`.
 
 ## Maintainer-confirmed decisions
 

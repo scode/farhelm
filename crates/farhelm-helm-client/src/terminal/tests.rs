@@ -1094,11 +1094,12 @@ fn quick_watchdog() -> ChannelConfig {
     }
 }
 
-/// Answer two attaches by accepting their upgrades and then saying nothing, not even a pong, as a helm does while
-/// the supervisor has not answered the attach (it reads nothing from the socket until then). Each must end as a
-/// failed attempt on the ladder: the GUI is shown attempt `first` and then `first + 1`, each wait and each attempt in
-/// flight, with no `Attached` between. The sockets stay open on the helm side, so only the stream's watchdog can have
-/// ended them, which each one shows by closing.
+/// Answer two attaches by accepting their upgrades and then saying nothing, not even a pong, as a helm does while the
+/// supervisor has not answered the attach (it reads nothing from the socket until then). Each must end as a failed
+/// attempt on the ladder: the GUI is shown attempt `first` and then `first + 1`, each wait and each attempt in flight,
+/// with no `Attached` between. The sockets stay open on the helm side, so only the stream can have ended them, which
+/// each one shows by closing. What ends them is the bound on the first message: it is the watchdog's period too, but
+/// runs from the socket's opening, so it is over before the unanswered ping's.
 async fn two_silent_attaches(
     accepted: &mut mpsc::UnboundedReceiver<Accepted>,
     events: &mut TerminalEvents,
@@ -1131,8 +1132,8 @@ async fn two_silent_attaches(
 /// the helm answers nothing then, not even a ping.
 ///
 /// Spec: a stream whose first two attaches are accepted and then silent shows `Attaching`, then attempt 1's wait and
-/// attempt in flight, then attempt 2's, as each attach's unanswered ping times out; each silent socket is closed by
-/// the stream; the third attach replays and is the stream's first attachment (`Attached(1)`), live.
+/// attempt in flight, then attempt 2's, as each attach's wait for its first message runs out; each silent socket is
+/// closed by the stream; the third attach replays and is the stream's first attachment (`Attached(1)`), live.
 #[tokio::test]
 async fn a_first_attach_the_helm_accepts_and_never_answers_is_retried_on_the_ladder() {
     tokio::time::timeout(Duration::from_secs(60), async {
@@ -1165,8 +1166,9 @@ async fn a_first_attach_the_helm_accepts_and_never_answers_is_retried_on_the_lad
 /// that keeps stalling attaches would hold the terminal on attempt 1 behind the card forever, never reaching the probes.
 ///
 /// Spec: after a live attachment drops, the GUI is shown attempt 1; two reattaches accepted and then silent (no pong,
-/// no output) each fail by the stream's watchdog, showing attempts 2 and 3 in turn rather than attempt 1 again, and
-/// the stream closes each; the next reattach replays and is the stream's second attachment (`Attached(2)`), live.
+/// no output) each fail by the bound on their first message, showing attempts 2 and 3 in turn rather than attempt 1
+/// again, and the stream closes each; the next reattach replays and is the stream's second attachment (`Attached(2)`),
+/// live.
 #[tokio::test]
 async fn a_reattach_the_helm_accepts_and_never_answers_is_a_failed_attempt() {
     tokio::time::timeout(Duration::from_secs(60), async {

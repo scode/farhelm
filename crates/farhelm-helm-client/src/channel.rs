@@ -54,7 +54,8 @@ use farhelm_proto::ui_channel::ApiPath;
 /// tokio time, so a paused test clock drives it).
 #[derive(Debug, Clone)]
 pub struct ChannelConfig {
-    /// How long the snapshot, an admitted command or a ping may stay unanswered before the channel counts as broken.
+    /// How long the snapshot, an admitted command or a ping may stay unanswered before the channel counts as broken. A
+    /// terminal attachment's first message gets this long too (`crate::terminal`, "The catch-up's idle bound").
     pub watchdog: Duration,
     /// How often to ping while connected. Only one ping is outstanding at a time.
     pub ping_interval: Duration,
@@ -64,8 +65,10 @@ pub struct ChannelConfig {
     pub reconnect_max: Duration,
     /// A terminal stream's reconnect schedule. The UI channel ignores it.
     pub terminal_ladder: TerminalLadder,
-    /// How long a terminal attachment's catch-up may go without a grid message before the stream stops waiting for its
-    /// replay to end (`crate::terminal`, "The catch-up's idle bound"). The UI channel ignores it.
+    /// How long an attachment's catch-up may go without another message, once its first one has arrived, before the
+    /// stream stops waiting for its replay to end (`crate::terminal`, "The catch-up's idle bound"). The first message
+    /// has a longer bound of its own: [`Self::watchdog`] for a terminal, [`Self::first_snapshot`] for a directly
+    /// integrated agent. The UI channel ignores it.
     pub replay_idle: Duration,
     /// How long an attach to a directly integrated agent may take to bring its first message, which is its whole
     /// snapshot: up to about 1 MiB in one frame, so nothing shows that it is on its way until all of it is here. At

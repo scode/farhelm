@@ -17,8 +17,8 @@
 //! The two differ in two ways. A direct-agent stream has no size, so its handle has no `resize` and its attach asks for
 //! none (the helm defaults one the supervisor ignores). And its replay starts with a
 //! [`farhelm_proto::direct_agent::DirectAgentOutput::Snapshot`] instead of a screen, one message holding the whole
-//! transcript, so an attach waits longer for it ("The catch-up's idle bound"). In what follows, "grid message" reads
-//! "direct-agent message" for that stream.
+//! transcript, so an attach waits longer for it than for a terminal's first message ("The catch-up's idle bound"). In
+//! what follows, "grid message" reads "direct-agent message" for that stream.
 //!
 //! Each stream reconnects on its own, independently of the UI channel and of other streams. The rules come from how
 //! the helm and supervisor decide who holds a terminal (R-CQ5K5, R-A2QJ0):
@@ -88,13 +88,20 @@
 //!
 //! - **What it measures.** Silence, not elapsed time: it starts when the socket opens and starts again as the caller
 //!   takes each grid message, so a slow replay whose messages keep arriving is never cut off. Only whole messages show:
-//!   one still on its way looks like silence, and a first one that alone takes longer than the bound never gets through.
-//!   A terminal's is small. A direct agent's is its whole snapshot, so the wait for that one is much longer
-//!   ([`ChannelConfig::first_snapshot`], 60 s). Nothing else counts. A pong, a control message this client does not
-//!   know or a WebSocket ping is no evidence of a replay, and letting one count would hand a broken or hostile peer a
-//!   way to keep a terminal hidden for free (the old app excluded empty frames for the same reason; here an empty
-//!   binary message does not decode, which ends the stream as a protocol fault).
-//!   The bound is paused while the stream waits on its caller, as the watchdog is, because that delay is ours.
+//!   one still on its way looks like silence, and a first one that alone takes longer than its bound never gets
+//!   through. Nothing else counts. A pong, a control message this client does not know or a WebSocket ping is no
+//!   evidence of a replay, and letting one count would hand a broken or hostile peer a way to keep a terminal hidden
+//!   for free (the old app excluded empty frames for the same reason; here an empty binary message does not decode,
+//!   which ends the stream as a protocol fault). The bound is paused while the stream waits on its caller, as the
+//!   watchdog is, because that delay is ours.
+//! - **The first message gets longer.** An attach shares the host's link with everything already queued on it. Behind
+//!   an upload on a slow uplink, the attach waits for the upload data sent before it, and 5 s of silence then says
+//!   nothing about the attach. Giving up at that point also starts the same wait over, so such a session could stay
+//!   closed for as long as the upload ran. A terminal therefore gets the watchdog's period for its first message
+//!   ([`ChannelConfig::watchdog`], 30 s by default). A direct agent's first message is its whole snapshot, so it gets
+//!   longer still ([`ChannelConfig::first_snapshot`], 60 s). That covers a snapshot on its way: until the supervisor
+//!   has answered the attach, the helm answers no pings, so an unanswered one ends a direct agent's attempt after about
+//!   35 s. The cost is that an attach that was answered and never sends anything is retried only after that wait.
 //! - **No grid message at all.** The attach failed: the socket ends as a failed attempt that never attached, so the
 //!   ladder climbs a rung instead of starting over. This is the old app's rule for a reconnect that produced nothing.
 //!   A first attach goes the same way, which differs from the old app where its socket had opened: that one revealed
@@ -406,7 +413,8 @@ impl Codec for Grid {
     const STREAM: StreamKind = StreamKind::Grid;
     const MAX_OUTPUT: usize = GRID_MAX_MESSAGE;
     fn first_message_wait(config: &ChannelConfig) -> Duration {
-        config.replay_idle
+        // Small, but it can sit behind upload data on a slow uplink ("The catch-up's idle bound" in the module docs).
+        config.watchdog
     }
     fn decode(bytes: &[u8]) -> Result<GridOutput, GridError> {
         GridOutput::decode(bytes)

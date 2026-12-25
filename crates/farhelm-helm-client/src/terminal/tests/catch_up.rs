@@ -52,11 +52,12 @@ fn answer_pings_only(mut socket: WebSocketStream<TcpStream>) -> Arc<AtomicUsize>
 }
 
 /// Why: the helm answers pings once the supervisor has answered the attach, so a reattach that then sends no replay
-/// keeps a healthy-looking link that the watchdog never ends, and the terminal would sit behind its reconnect card
+/// keeps a healthy-looking link that no unanswered ping ever ends, and the terminal would sit behind its reconnect card
 /// until the connection dropped. The old app's catch-up watchdog counted such a reconnect as a failed attempt.
 ///
 /// Spec: after a working attachment drops, a reattach whose helm answers every ping (with an unknown control message
-/// and a WebSocket ping beside each pong) but sends no grid message is ended at the bound as a failed attempt. The
+/// and a WebSocket ping beside each pong) but sends no grid message is ended after the watchdog's period as a failed
+/// attempt, whatever the bound between later messages is (here an hour, so that it cannot be what ended it). The
 /// stream shows no `Attached` for it, shows the ladder's second rung rather than starting over at the first, and
 /// attaches again.
 #[tokio::test]
@@ -65,7 +66,8 @@ async fn a_reattach_that_sends_no_grid_message_climbs_the_ladder() {
         let config = ChannelConfig {
             ping_interval: Duration::from_millis(20),
             terminal_ladder: ladder(&[10, 20], 30),
-            replay_idle: Duration::from_millis(300),
+            watchdog: Duration::from_millis(1500),
+            replay_idle: Duration::from_secs(3600),
             ..ChannelConfig::default()
         };
         let (_handle, mut events, mut accepted, first) = attached(config).await;
@@ -94,6 +96,46 @@ async fn a_reattach_that_sends_no_grid_message_climbs_the_ladder() {
             reconnecting(2, 2, Retrying, None)
         );
         accepted.recv().await.unwrap();
+    })
+    .await
+    .expect("the stream test finished in time");
+}
+
+/// Why: an attach waits behind upload data already on its way to the host, so on a slow uplink the first message comes
+/// late although nothing is wrong. Bounded like the silence between later messages, each attempt was given up before
+/// that message arrived, and the next one queued behind the same upload, so the session never opened.
+///
+/// Spec: a first grid message that comes after several of the idle bounds, from a helm that has answered no ping yet
+/// (it reads nothing from the socket until the supervisor has answered the attach), attaches at the first attempt.
+/// After it the ordinary idle bound holds, so silence ends the catch-up with `ReplayIdle`.
+#[tokio::test]
+async fn a_late_first_message_still_attaches() {
+    tokio::time::timeout(Duration::from_secs(25), async {
+        let (addr, mut accepted) = server().await;
+        let config = ChannelConfig {
+            ping_interval: Duration::from_millis(50),
+            replay_idle: Duration::from_millis(200),
+            // The first message's wait stays at the default 30 s, so that giving it to the silence after that message
+            // too would outlast this test.
+            ..ChannelConfig::default()
+        };
+        let (_handle, mut events) =
+            open_terminal(HelmEndpoint::new(addr, "test-secret"), attach("s1"), config);
+        let mut socket = accepted.recv().await.unwrap().socket;
+        // The premise: the stream serves the socket, so its bounds are running.
+        read_ping(&mut socket).await;
+        // sleep-ok: five idle bounds of a helm with nothing to send; only real time passing shows the first message waits
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        send_numbered(&mut socket, 0).await;
+        let expected = [
+            TerminalEvent::State(StreamState::Attaching),
+            TerminalEvent::State(StreamState::Attached(Attachment(1))),
+            TerminalEvent::Output(numbered(0)),
+            TerminalEvent::ReplayIdle,
+        ];
+        for want in expected {
+            assert_eq!(next_event(&mut events).await, want);
+        }
     })
     .await
     .expect("the stream test finished in time");

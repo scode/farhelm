@@ -74338,3 +74338,30 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `yslrukkp`, bookmark
   `plan/host-commands-do-not-wait/03-discarded-refresh-health`,
   [#6443](https://github.com/scode/farhelm/pull/6443/changes).
+
+## upload-starves-session-attach-on-slow-uplink.md
+
+- Outcome: `fix code`
+- Assessment: You attach a file of several megabytes to a session on a remote machine over a slow connection, then
+  switch to another session there. Until the upload ends you see only the reconnect card, because the app gives up on
+  each attempt after five seconds and asks again behind newer file data. It recovers by itself shortly after the upload.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The client gives an attach 5 s to send
+  anything (crates/farhelm-helm-client/src/channel.rs:81; the catch-up bound in terminal.rs starts when serve begins).
+  The helm sends nothing before the supervisor answers the attach (crates/farhelm-helm/src/terminal.rs, serve_term).
+  Attach frames share one writer with upload data, and an upload may have 4 MiB unacknowledged. The comment on
+  UPLOAD_ENQUEUE_FRAMES (crates/farhelm-helm/src/client.rs:206-232) says its limit does not bound bytes already in the
+  pipe or ssh buffers. An attempt that got nothing counts as failed, so it climbs the reconnect ladder. Not verified:
+  How much of the 4 MiB really sits ahead of the attach in the ssh and TCP buffers, which decides how slow the link has
+  to be. It needs a run over a throttled link. Bucket: `other`. other is defensible; high could be argued, since the
+  trigger is ordinary, but the state is temporary and open terminals stay attached.
+- Decision: One question settled 29 findings: "Should one slow, failed or oversized thing be kept from breaking or
+  blocking everything around it?" The maintainer chose "Fix all" on 2026-12-24: Farhelm retries a failed check before
+  giving up, does slow work without holding up other actions, and refuses an oversized request instead of dropping the
+  connection. Whatever it does to be faster falls back to the slower way when it fails. For this finding that means
+  `fix code`.
+- Completion criteria: Give the wait for an attachment's first message its own, longer bound (up to the 30 s watchdog),
+  and keep 5 s between later messages. The fuller shape is a helm message saying the attach was answered, which starts
+  the short bound. About 50 lines, tests included.
+- Execution: Fixed as decided. Change `zzwnnyoz`, bookmark
+  `plan/host-commands-do-not-wait/04-first-message-bound`,
+  [#6444](https://github.com/scode/farhelm/pull/6444/changes).

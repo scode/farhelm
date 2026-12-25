@@ -185,10 +185,10 @@ test:crates/farhelm-helm-client/src/transfers/tests.rs::quitting_removes_a_parti
 Beyond R-QX3VH (bounded retries, then periodic re-probing): a terminal stream's reconnects climb their own ladder, waits
 of 0.5, 1, 2, 4, 8 and 15 s (six retries), then a probe every 30 s forever. The UI channel keeps its own doubling from 1
 to 8 s. As on the UI channel, only a link that answered a heartbeat reconnects at once, and an attachment starts the
-ladder over. An attach that brings no stream message within 5 s, or within 60 s for a directly integrated agent, whose
-first message is its whole snapshot, never became an attachment: it is a failed attempt and climbs the ladder. A pong or
-an unknown control message does not count. Recovery stops instead of climbing the ladder for a non-5xx attach refusal
-(R-MSPRF) and for a stream that keeps sending unreadable messages (R-13JEK).
+ladder over. An attach that brings no stream message within 30 s, the watchdog's period, or within 60 s for a directly
+integrated agent, whose first message is its whole snapshot, never became an attachment: it is a failed attempt and
+climbs the ladder. A pong or an unknown control message does not count. Recovery stops instead of climbing the ladder
+for a non-5xx attach refusal (R-MSPRF) and for a stream that keeps sending unreadable messages (R-13JEK).
 
 enforced_by:
 test:crates/farhelm-helm-client/src/reconnect.rs::the_terminal_ladder_retries_six_times_then_probes_every_30_s,

@@ -256,13 +256,13 @@ async fn answer_pings(socket: &mut WebSocketStream<TcpStream>, answered: &Atomic
     }
 }
 
-/// Why: a direct agent's first message is its whole snapshot. Bounded like a terminal's first message, a long
-/// conversation on a slow connection never opened: each attempt was given up before the snapshot was in, and the next
-/// one started over (R-FCWQN). The connection's own liveness check must not cut the wait short either.
+/// Why: a direct agent's first message is its whole snapshot. Bounded at 5 s, like the silence between later messages,
+/// a long conversation on a slow connection never opened: each attempt was given up before the snapshot was in, and the
+/// next one started over (R-FCWQN). The connection's own liveness check must not cut the wait short either.
 ///
 /// Spec: a snapshot that comes after several of the idle bounds, and after longer than a ping may stay unanswered, on
 /// a link that answers its pings, attaches at the first attempt. After it the ordinary idle bound holds, so silence
-/// ends the catch-up. The default wait is 60 s, against 5 s for a terminal.
+/// ends the catch-up. The default wait is 60 s, against 5 s between the messages after it.
 #[tokio::test]
 async fn a_snapshot_that_takes_long_to_arrive_still_attaches() {
     let default = ChannelConfig::default();
@@ -305,6 +305,33 @@ async fn a_snapshot_that_takes_long_to_arrive_still_attaches() {
         for want in expected {
             assert_eq!(next_agent(&mut events).await, want);
         }
+    })
+    .await
+    .expect("the stream test finished in time");
+}
+
+/// Why: the wait for a snapshot is long for one that is on its way. Until the supervisor has answered the attach, the
+/// helm answers no pings, and a stalled helm must not keep the view waiting for the whole of it.
+///
+/// Spec: after a working attachment drops, a reattach the helm accepts and answers nothing for, not even a ping, ends
+/// by the watchdog as a failed attempt, long before the default 60 s wait for the first snapshot.
+#[tokio::test]
+async fn a_reattach_that_answers_no_ping_ends_before_the_wait_for_its_snapshot() {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        let (_handle, mut events, mut accepted, first) = agent_attached(quick_watchdog()).await;
+        drop(first);
+        for wait in [Some(10), None] {
+            assert_eq!(
+                next_agent(&mut events).await,
+                agent_reconnecting(1, 3, ReconnectPhase::Retrying, wait)
+            );
+        }
+        let mut silent = accepted.recv().await.unwrap();
+        read_ping(&mut silent.socket).await;
+        assert_eq!(
+            next_agent(&mut events).await,
+            agent_reconnecting(2, 3, ReconnectPhase::Retrying, Some(10))
+        );
     })
     .await
     .expect("the stream test finished in time");
