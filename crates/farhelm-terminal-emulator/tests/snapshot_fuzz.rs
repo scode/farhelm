@@ -40,6 +40,21 @@ const OPS: &[&str] = &[
     "😀",
     "ab",
     "e\u{301}",
+    // Input that edits the cell before it: an emoji selector widens or
+    // narrows it, and conjoining Korean letters join it. Alone, each meets
+    // whatever the random order left there: a wrap, an erased cell, half of
+    // a wide character. A lone selector does nothing unless the last
+    // character before it takes one, and a pair has used up its own, so
+    // the bare emoji are here for it to change after a move, a resize or
+    // a restore.
+    "❤\u{fe0f}",
+    "⌚\u{fe0e}",
+    "❤",
+    "⌚",
+    "\u{fe0f}",
+    "\u{fe0e}",
+    "\u{1100}\u{1161}\u{11a8}",
+    "\u{1161}",
     "\x1b[3b",
     "\t",
     "\x1b[Z",

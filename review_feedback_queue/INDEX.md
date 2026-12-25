@@ -3038,10 +3038,6 @@ consequences.
   (`snapshot/v1/wire.rs:609`) accepts control characters, letters as combining marks and impossible flag combinations,
   although `R-2YXHK` allows only cells that live output can make.
 
-- [`snapshot-fuzz-omits-emoji-and-jamo-input.md`](snapshot-fuzz-omits-emoji-and-jamo-input.md) — Test gap: the operation
-  list in `farhelm-terminal-emulator/tests/snapshot_fuzz.rs:26` has no emoji selector or jamo continuation, the patched
-  inputs that edit neighboring cells directly (`R-4QTDA`).
-
 - [`cut-wide-character-blanks-left-neighbor.md`](cut-wide-character-blanks-left-neighbor.md) — `write_at_cursor`
   (`vendor/alacritty_terminal/src/term/mod.rs:1304`) treats a wide lead cut off in the last column as a spacer and
   blanks the unrelated character to its left (`R-CAP7W`).

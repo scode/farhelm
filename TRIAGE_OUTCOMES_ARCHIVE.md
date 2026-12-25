@@ -73671,3 +73671,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `xtztsrzqolxw`, bookmark
   `plan/tests-protocol-and-hosts/06-message-and-launcher-tests`,
   [#6438](https://github.com/scode/farhelm/pull/6438/changes).
+
+## snapshot-fuzz-omits-emoji-and-jamo-input.md
+
+- Outcome: `fix code`
+- Assessment: Farhelm saves and restores terminal screens and tests this with random input. That input never includes
+  emoji style markers or Korean letters built from parts, so a mistake in restoring such text could go unnoticed.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The input lists in
+  crates/farhelm-terminal-emulator/tests/snapshot_fuzz.rs:26-73 and in short_scripts (tests/snapshot.rs ~1630) contain
+  neither U+FE0E/U+FE0F nor conjoining jamo, although the vendored width handling treats both specially. No failure is
+  known. Not verified: Whether adding them exposes a failure; that needs a run. Bucket: `other`. `other` is right: no
+  known failure.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Add a few such sequences to both input lists. About 10 lines, tests included.
+- Execution: Fixed as decided. Change `lpryqxvukrzy`, bookmark
+  `plan/tests-protocol-and-hosts/07-snapshot-neighbor-input`,
+  [#6439](https://github.com/scode/farhelm/pull/6439/changes).
