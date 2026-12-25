@@ -1732,7 +1732,18 @@ impl std::fmt::Debug for SessionAuth {
     }
 }
 
-/// Maximum number of argv elements in a resume template.
+/// Maximum number of argv elements in a resume command, or in the command a
+/// named conversation start runs, besides the launch's wrapper prefix.
+/// [`SessionLaunch::check_command_length`] applies it to every create, Restart
+/// with and named start.
+///
+/// Independent of the byte caps it is enforced alongside, because the two
+/// bound different things: a command of ten thousand EMPTY elements costs
+/// almost nothing in bytes while still being nothing a resume could
+/// legitimately be, and a create stores it. 64 elements is far beyond every
+/// real resume command (`claude --resume {conversation}` is three). A wrapper
+/// is the user's own and can be far longer, so its words are left out and
+/// bounded apart (R-NQHRB).
 pub const RESUME_TEMPLATE_ELEMENT_CAP: usize = 64;
 
 /// Whether restarting a session can resume its own conversation, and when it

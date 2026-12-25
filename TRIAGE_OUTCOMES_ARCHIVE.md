@@ -67480,3 +67480,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `oxonqrlx`, bookmark
   `plan/restart-finds-the-conversation/04-claude-fresh-notice`,
   [#6204](https://github.com/scode/farhelm/pull/6204/changes).
+
+## wrapper-words-count-toward-resume-limit.md
+
+- Outcome: `fix code`
+- Assessment: Someone runs agents through a long wrapper, such as a container command with many options. Farhelm accepts
+  up to 256 words, but beyond about 60 every launch fails, complaining about a resume command they never wrote.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. launches.rs `recompose` starts the
+  command with every wrapper word. session_launch.rs `CreateFields::check` counts the whole resume command against
+  RESUME_TEMPLATE_ELEMENT_CAP = 64 (lib.rs:1733). core.rs applies the same count to Restart with (3982) and to named
+  starts (2017, whose message says only "exceeds the launch request bound"). None of them subtracts the wrapper. R-2EJVX
+  and R-NQHRB set the wrapper limit at 256 words, and no rule mentions 64. Not verified: Not run. Bucket: `other`.
+  `other` is right: few wrappers are that long, nothing is stopped, and a wrapper script works around it.
+- Decision: One question settled 8 findings: "Should Farhelm refuse to save something that can never work?" The
+  maintainer chose "Fix them all" on 2026-12-24: The editor refuses with the reason, or the limit goes away. Templates
+  that are already stuck can be deleted. For this finding that means `fix code`. In their feedback on the council's
+  opinion, which doesn't change the scope, they added: "Yeah, these are just basic UX issues, and unless there is
+  extreme complexity, we should just fix them."
+- Completion criteria: Leave the wrapper words out of the count in all three places, since they have their own limit.
+  Raising the limit to 256 plus 64 would be simpler still. About 45 lines, tests included.
+- Execution: Fixed as decided. Change `ysqwwyvo`, bookmark
+  `plan/restart-finds-the-conversation/05-wrapper-words`,
+  [#6220](https://github.com/scode/farhelm/pull/6220/changes).

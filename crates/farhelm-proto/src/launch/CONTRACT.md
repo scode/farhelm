@@ -241,7 +241,12 @@ keep restarting (R-75ND8) and same-protocol older helms keep interoperating (R-B
 stored launch (`farhelm agent clone`, plain Replace, `--inherit-agent`) keeps its prefix unchecked by these caps
 (R-P3M2C, R-89YGK).
 
+The 64-word limit on a composed resume command, and on the command a named start runs, counts only the words after the
+prefix, which has its own limit.
+
 enforced_by: test:crates/farhelm-proto/src/launch.rs::wrapper_prefix_preserves_raw_spelling_and_join_roundtrips,
+test:crates/farhelm-proto/src/session_launch.rs::wrapper_words_do_not_count_toward_the_resume_commands_length,
+test:crates/farhelm-supervisor/src/service/core.rs::restart_with_and_named_starts_leave_wrapper_words_out_of_the_length,
 test:crates/farhelm-helm/src/launches.rs::wrapper_prefix_surrounds_every_agent_start_and_resume,
 test:crates/farhelm-proto/src/launch.rs::wrapper_prefix_limits_apply_to_new_values_but_not_to_the_shape_check,
 test:crates/farhelm-supervisor/src/service/core.rs::a_stored_wrapper_prefix_over_the_limits_still_restarts,

@@ -2026,12 +2026,10 @@ pub(crate) fn validate_named_start(
     let bytes = serde_json::to_vec(named)
         .expect("named start serializes")
         .len();
-    if bytes + create_launch_field_bytes(launch) > super::handlers::CREATE_FIELD_CAP
-        || named.argv.len() > crate::store::RESUME_TEMPLATE_ELEMENT_CAP
-    {
+    if bytes + create_launch_field_bytes(launch) > super::handlers::CREATE_FIELD_CAP {
         return Err("named conversation start exceeds the launch request bound".into());
     }
-    Ok(())
+    launch.check_command_length("command to resume this conversation", &named.argv)
 }
 
 /// Refuse a named Restart with of `launch` unless the launch can open a
@@ -3986,13 +3984,9 @@ fn validate_restart_with(launch: &SessionLaunch) -> Result<(), RequestError> {
     let argv = launch.start_argv().map_err(invalid)?;
     crate::agent_kind::ensure_executable_argv("command", &argv).map_err(invalid)?;
     if let Some(resume) = launch.resume_argv().map_err(invalid)? {
-        if resume.len() > crate::store::RESUME_TEMPLATE_ELEMENT_CAP {
-            return Err(invalid(format!(
-                "resume command has {} elements, exceeding the {}-element limit",
-                resume.len(),
-                crate::store::RESUME_TEMPLATE_ELEMENT_CAP
-            )));
-        }
+        launch
+            .check_command_length("resume command", &resume)
+            .map_err(invalid)?;
         crate::agent_kind::ensure_resume_template(&resume).map_err(invalid)?;
     }
     Ok(())
@@ -20558,6 +20552,74 @@ pub(crate) mod tests {
         }
     }
 
+    /// Restart with and a named start each have their own validation, so
+    /// leaving a wrapper out of create's count alone would still refuse it
+    /// there. Specified for both: 100 wrapper words with 64 other elements
+    /// pass; 65 others are refused, with and without the wrapper, in words
+    /// that say what is too long.
+    #[farhelm_testtrace::test]
+    fn restart_with_and_named_starts_leave_wrapper_words_out_of_the_length() {
+        let cap = farhelm_proto::RESUME_TEMPLATE_ELEMENT_CAP;
+        let wrapper = vec!["wrap".to_string(); 100];
+        for (wrapped, others, accepted) in [
+            (true, cap, true),
+            (false, cap, true),
+            (true, cap + 1, false),
+            (false, cap + 1, false),
+        ] {
+            let prefix = if wrapped { wrapper.clone() } else { Vec::new() };
+            let SessionLaunch::Agent { mut selection, .. } = named_test_launch() else {
+                unreachable!("the fixture provides an agent selection");
+            };
+            selection.wrapper_prefix = wrapped.then(|| wrapper.clone());
+            // Program, selector, conversation and Farhelm's arguments, padded
+            // with options to the length under test.
+            let resume = [
+                prefix.clone(),
+                vec!["claude".into()],
+                vec!["--verbose".into(); others - 4],
+                ["--resume", "{conversation}", "{farhelm_args}"]
+                    .map(String::from)
+                    .to_vec(),
+            ]
+            .concat();
+            assert_eq!(resume.len(), prefix.len() + others, "the fixture premise");
+            let launch = SessionLaunch::Agent {
+                selection,
+                start: [prefix, vec!["claude".into(), "{farhelm_args}".into()]].concat(),
+                resume: Some(resume),
+                custom_reporting: None,
+            };
+            let conversation = "11111111-2222-3333-4444-555555555555".to_string();
+            let named = farhelm_proto::NamedConversationStart {
+                argv: IntegrationSnapshot::of(&launch)
+                    .filled_named_resume_argv(&conversation)
+                    .expect("fill the resume command"),
+                conversation,
+            };
+            let restart_with = validate_restart_with(&launch).map_err(|refusal| refusal.message);
+            let named_start = validate_named_start(&launch, &named);
+            if accepted {
+                assert_eq!((restart_with, named_start), (Ok(()), Ok(())), "{wrapped}");
+                continue;
+            }
+            for (refusal, what) in [
+                (restart_with, "resume command"),
+                (named_start, "command to resume this conversation"),
+            ] {
+                let excluding = if wrapped {
+                    " excluding its wrapper"
+                } else {
+                    ""
+                };
+                assert_eq!(
+                    refusal.expect_err("too long"),
+                    format!("{what} has 65 words{excluding}, exceeding the 64-word limit")
+                );
+            }
+        }
+    }
+
     /// Why: Restart with stores its new launch, and loading refuses a row
     /// that fails create's checks, so one accepted here would leave the
     /// supervisor unable to load its sessions after its next restart; the
@@ -20575,7 +20637,7 @@ pub(crate) mod tests {
             .expect("supervisor for early refusal");
         let too_many = format!(
             "claude {} {{conversation}} {{farhelm_args}}",
-            vec!["x"; crate::store::RESUME_TEMPLATE_ELEMENT_CAP].join(" ")
+            vec!["x"; farhelm_proto::RESUME_TEMPLATE_ELEMENT_CAP].join(" ")
         );
         let cwd = crate::agent_kind::CWD_PLACEHOLDER;
         for (launch, says) in [
@@ -20601,7 +20663,7 @@ pub(crate) mod tests {
                     LaunchHarness::Claude,
                     Some(&too_many),
                 ),
-                "-element limit".to_string(),
+                "-word limit".to_string(),
             ),
             (
                 SessionLaunch::plain_command("claude 'unterminated"),

@@ -3857,10 +3857,6 @@ consequences.
   (`farhelm-proto/src/conversation.rs:45`) applies the 128-byte limit for bare IDs to Pi and OMP session file paths, and
   the refusal names neither length nor the ASCII-only rule.
 
-- [`wrapper-words-count-toward-resume-limit.md`](wrapper-words-count-toward-resume-limit.md) — The 64-element limit on
-  resume commands (`session_launch.rs:872`) also counts wrapper words, so a saved wrapper of about 60 to 256 words makes
-  every launch of a resumable agent fail with an unrelated message.
-
 - [`grok-restart-permission-test-cannot-fail.md`](grok-restart-permission-test-cannot-fail.md) — Test gap:
   `grok_restart_with_permission_uses_replacement_resume_template` (`agent_kind/mod.rs:4730`) builds both snapshots by
   hand and never runs the Restart with path, so it cannot catch a kept permission.

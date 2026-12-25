@@ -384,6 +384,35 @@ impl SessionLaunch {
         }
     }
 
+    /// Refuse `argv`, a command composed for this launch, when it has more than
+    /// [`RESUME_TEMPLATE_ELEMENT_CAP`](crate::RESUME_TEMPLATE_ELEMENT_CAP)
+    /// words besides the launch's wrapper prefix; `what` names it in the
+    /// refusal.
+    ///
+    /// The wrapper's words are left out because they have their own, larger
+    /// limit (R-NQHRB): counted here, a wrapper every editor accepts made each
+    /// launch that used it fail over a resume command the user never wrote.
+    /// They are left out only where `argv` really starts with them, so a
+    /// prefix that a peer declares but does not run buys no extra room. A
+    /// written command has no declared prefix, and all of it counts.
+    pub fn check_command_length(&self, what: &str, argv: &[String]) -> Result<(), String> {
+        let prefix = self
+            .agent_selection()
+            .and_then(|selection| selection.wrapper_prefix.as_deref())
+            .unwrap_or_default();
+        let (words, excluding) = match argv.strip_prefix(prefix) {
+            Some(rest) if !prefix.is_empty() => (rest.len(), " excluding its wrapper"),
+            _ => (argv.len(), ""),
+        };
+        let cap = crate::RESUME_TEMPLATE_ELEMENT_CAP;
+        if words > cap {
+            return Err(format!(
+                "{what} has {words} words{excluding}, exceeding the {cap}-word limit"
+            ));
+        }
+        Ok(())
+    }
+
     /// An agent launch's choices, or `None` for any other kind: what
     /// remembered defaults, recent setups, Clone and Restart with read for
     /// an agent launch, and what nothing may guess for a command.
@@ -799,8 +828,7 @@ pub fn create_launch_field_bytes(launch: &SessionLaunch) -> usize {
 
 /// Every caller-supplied field of one create that counts toward
 /// [`CREATE_FIELD_CAP`], plus the launch whose resume command
-/// [`RESUME_TEMPLATE_ELEMENT_CAP`](crate::RESUME_TEMPLATE_ELEMENT_CAP)
-/// bounds.
+/// [`SessionLaunch::check_command_length`] bounds.
 ///
 /// The supervisor fills it from the create it was sent. The helm fills it
 /// before a new environment exists, when the checkout's resolved fields are
@@ -813,8 +841,8 @@ pub struct CreateFields<'a> {
     /// whose directory travels in the checkout fields).
     pub cwd: &'a str,
     /// The launch as the create stores it, counted through
-    /// [`create_launch_field_bytes`]; its resume command is also what the
-    /// element cap checks.
+    /// [`create_launch_field_bytes`]; its resume command's length is checked
+    /// too.
     pub launch: &'a SessionLaunch,
     /// A named conversation start, counted at its JSON size.
     pub named_start: Option<&'a crate::NamedConversationStart>,
@@ -845,13 +873,12 @@ impl CreateFields<'_> {
             + self.title.map_or(0, str::len)
     }
 
-    /// Refuse a create over [`CREATE_FIELD_CAP`], or whose resume command
-    /// has more than
-    /// [`RESUME_TEMPLATE_ELEMENT_CAP`](crate::RESUME_TEMPLATE_ELEMENT_CAP)
-    /// elements. The element count is bounded apart from the bytes: ten
-    /// thousand EMPTY elements cost almost nothing and are still nothing a
-    /// resume command could legitimately be. The message names only fields
-    /// and sizes, never their text.
+    /// Refuse a create over [`CREATE_FIELD_CAP`], or whose resume command is
+    /// too long for [`SessionLaunch::check_command_length`]. The element count
+    /// is bounded apart from the bytes: ten thousand EMPTY elements cost
+    /// almost nothing and are still nothing a resume command could
+    /// legitimately be. The message names only fields and sizes, never their
+    /// text.
     pub fn check(&self) -> Result<(), String> {
         let bytes = self.bytes();
         if bytes > CREATE_FIELD_CAP {
@@ -860,20 +887,11 @@ impl CreateFields<'_> {
                  together are {bytes} bytes, exceeding the {CREATE_FIELD_CAP}-byte limit"
             ));
         }
-        let elements = self
-            .launch
-            .resume_argv()
-            .ok()
-            .flatten()
-            .map_or(0, |resume| resume.len());
-        if elements > crate::RESUME_TEMPLATE_ELEMENT_CAP {
-            return Err(format!(
-                "resume command has {elements} elements, exceeding the \
-                 {}-element limit",
-                crate::RESUME_TEMPLATE_ELEMENT_CAP
-            ));
+        match self.launch.resume_argv() {
+            Ok(Some(resume)) => self.launch.check_command_length("resume command", &resume),
+            // A command that does not split is `validate_new`'s to refuse.
+            Ok(None) | Err(_) => Ok(()),
         }
-        Ok(())
     }
 }
 
@@ -1544,6 +1562,52 @@ mod tests {
         });
         assert_eq!(command.agent_kind(), AgentKind::Muse);
         assert!(!command.has_resume());
+    }
+
+    /// A wrapper of up to 256 words passes every editor (R-NQHRB), so a create must not refuse it over the 64-word
+    /// limit on the resume command after it. Specified, for a create's shared check: a launch with 100 wrapper words
+    /// passes with exactly 64 other words; 65 are refused with and without a wrapper, naming that count and not the
+    /// wrapper's; and a prefix the resume command does not start with excuses nothing.
+    #[test]
+    fn wrapper_words_do_not_count_toward_the_resume_commands_length() {
+        let words = |count: usize| vec!["word".to_string(); count];
+        let check = |declared: Option<Vec<String>>, resume: Vec<String>| {
+            let launch = SessionLaunch::Agent {
+                custom_reporting: None,
+                selection: LaunchSelection {
+                    wrapper_prefix: declared,
+                    ..selection_for_muse()
+                },
+                start: vec!["muse".into(), FARHELM_ARGS_PLACEHOLDER.into()],
+                resume: Some(resume),
+            };
+            CreateFields {
+                cwd: "/",
+                launch: &launch,
+                named_start: None,
+                prompt: None,
+                checkout_bytes: 0,
+                title: None,
+            }
+            .check()
+        };
+        let cap = crate::RESUME_TEMPLATE_ELEMENT_CAP;
+        let wrapper = vec!["wrap".to_string(); 100];
+        let wrapped = |others| [wrapper.clone(), words(others)].concat();
+        assert_eq!(check(Some(wrapper.clone()), wrapped(cap)), Ok(()));
+        assert_eq!(check(None, words(cap)), Ok(()));
+        assert_eq!(
+            check(Some(wrapper.clone()), wrapped(cap + 1)).unwrap_err(),
+            "resume command has 65 words excluding its wrapper, exceeding the 64-word limit"
+        );
+        assert_eq!(
+            check(None, words(cap + 1)).unwrap_err(),
+            "resume command has 65 words, exceeding the 64-word limit"
+        );
+        assert_eq!(
+            check(Some(wrapper.clone()), words(cap + 1)).unwrap_err(),
+            "resume command has 65 words, exceeding the 64-word limit"
+        );
     }
 
     /// Spec: a launch's resume command is displayed the way its start command is: an agent launch's wrapper prefix
