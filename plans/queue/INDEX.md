@@ -17,5 +17,5 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 640fa9] `trust-stays-with-its-machine.md` — Keep trust, remembered commands and host names with the machine they were given to.
 - [complete] `paste-flags-and-proxy-secrets.md` — Strip a paste's hidden interrupt characters, refuse a Claude settings flag Farhelm would override, and mask every proxy password.
 - [in-flight 3ec710] `deletes-spare-what-you-use.md` — Keep nested archives, nested checkouts and recipe base snapshots when something around them is deleted.
-- [pending] `restored-backup-keeps-newer-work.md` — After an older supervisor database is restored, keep newer attachments and recognize agents that still run from a later Restart.
+- [in-flight fae338] `restored-backup-keeps-newer-work.md` — After an older supervisor database is restored, keep newer attachments and recognize agents that still run from a later Restart.
 - [held] `accept-six-edge-cases.md` — Record six accepted edge cases in the rules, with no change in behavior.
