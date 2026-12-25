@@ -553,10 +553,32 @@ fn a_model_the_agent_type_does_not_offer_is_refused(cx: &mut TestAppContext) {
     );
 }
 
+/// Assert that the shown launcher holds nothing the refused `nowhere` sets: its Command tab, its command and its YOLO
+/// answer. A partly applied `nowhere` would leave those behind; it names no folder, so looking at that proves nothing
+/// about the refusal. Its host matches no row and could not be chosen, so the last check shows only that the refusal did
+/// not move the draft's own host.
+fn assert_nothing_of_nowhere_applied(cx: &mut VisualTestContext) {
+    let draft = crate::launcher::view_tests::shown_draft(cx);
+    assert_eq!(
+        draft.tab,
+        crate::launcher::draft::Tab::Agent,
+        "nowhere's tab was not applied"
+    );
+    assert_eq!(
+        draft.command.command, "",
+        "nowhere's command was not applied"
+    );
+    assert_eq!(
+        draft.command.yolo, None,
+        "nowhere's YOLO answer was not applied"
+    );
+    assert_eq!(draft.host, Some(1), "the refusal left the host alone");
+}
+
 /// R-94924 and R-12PKE: a template that does not apply "is refused with a message naming the field, and nothing from it
 /// is applied", and a quick launch's refusal reveals New with it. Specified: with `nowhere` marked, the chord sends no
-/// create and opens New on its prefill (the folder untouched) with the refusal alert, "Not launched." first, naming
-/// `nowhere` and its host.
+/// create and opens New on its prefill (none of the fields `nowhere` sets changed) with the refusal alert, "Not
+/// launched." first, naming `nowhere` and its host.
 #[gpui::test]
 fn a_refused_mark_opens_new_unchanged_with_the_refusal(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, Some("nowhere"));
@@ -567,10 +589,7 @@ fn a_refused_mark_opens_new_unchanged_with_the_refusal(cx: &mut TestAppContext) 
         shown.starts_with("Not launched. ") && shown.contains("nowhere") && shown.contains("host"),
         "{shown:?}"
     );
-    assert!(
-        !text(cx).contains("/srv"),
-        "the prefill's folder, untouched"
-    );
+    assert_nothing_of_nowhere_applied(cx);
 }
 
 /// The launcher, not the shortcut, judges whether a draft can launch: a template naming a host that is not connected
@@ -1105,7 +1124,8 @@ fn a_woken_checkout_shortcut_returns_if_the_host_drops_out_during_preview(cx: &m
 /// must refuse rather than put Replace with's draft in the launcher the preparation holds. Specified: with session `a`
 /// listed, `partial` marked and the chord pressed, before the catalog read answers, New and Replace with of `a` refuse
 /// to open, a second chord opens nothing, and the prefix arms no sequence; after a key press, the read's answer opens
-/// nothing, sends no create, and the "launch not started" notice offers the launcher.
+/// nothing, sends no create, and the "launch not started" notice offers the launcher. One catalog read was sent in all:
+/// a preparation draws nothing, and a second one would end like the first, so its read is the only sign of it.
 #[gpui::test]
 fn presses_during_a_preparation_wait_and_its_result_respects_the_moved_on_rule(
     cx: &mut TestAppContext,
@@ -1130,9 +1150,21 @@ fn presses_during_a_preparation_wait_and_its_result_respects_the_moved_on_rule(
         "the prefix armed no sequence"
     );
     keys(cx, "x");
+    let catalog_reads = std::cell::Cell::new(0);
+    let sent = answer_except(&mut helm, cx, |command| {
+        if command.path.ends_with("launch-catalog") {
+            catalog_reads.set(catalog_reads.get() + 1);
+        }
+        command.path == "/api/sessions"
+    });
     assert!(
-        creates(&mut helm, cx).is_empty(),
-        "answering the catalog read sent no create"
+        sent.is_empty(),
+        "answering the catalog read sent no create: {sent:?}"
+    );
+    assert_eq!(
+        catalog_reads.get(),
+        1,
+        "the second chord started no second preparation"
     );
     assert!(
         !any_open(cx),
@@ -1389,8 +1421,8 @@ fn a_quick_launch_from_the_page_leaves_the_hosts_panel(cx: &mut TestAppContext) 
 /// presses apply in order", and "A refusal applies nothing from that press's templates and does not discard a later press".
 /// Launching from an open launcher would discard what the user was preparing. Specified: with New open, the chord with
 /// `partial` marked puts its folder in the draft and sends nothing; with ⚡ moved to `nowhere`, the next press shows its
-/// refusal and leaves the folder; with ⚡ on `go`, the next applies the command (the Command tab showing `true`), takes
-/// the refusal away, and still sends no create, the launcher staying open.
+/// refusal, leaves the folder and applies none of its own fields; with ⚡ on `go`, the next applies the command
+/// (the Command tab showing `true`), takes the refusal away, and still sends no create, the launcher staying open.
 #[gpui::test]
 fn presses_apply_to_the_open_launcher_in_order(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, Some("partial"));
@@ -1408,8 +1440,9 @@ fn presses_apply_to_the_open_launcher_in_order(cx: &mut TestAppContext) {
     );
     assert!(
         text(cx).contains("/srv/partial"),
-        "the refused press changed nothing"
+        "the refused press left partial's folder"
     );
+    assert_nothing_of_nowhere_applied(cx);
 
     push(&mut helm, cx, marked(Some("go")));
     chord(cx);
@@ -3230,8 +3263,9 @@ fn a_click_on_the_banner_keeps_it_and_a_tab_choice_takes_it_away(cx: &mut TestAp
 /// R-Q0EMW: a number key "applies it to an open session launcher draft under the same focus, ordering and refusal rules
 /// as the ⚡ chord", and a partial template there needs no banner, since the user is already completing the draft;
 /// launching from there would discard what they were preparing. Specified: with New open, 1 on `partial` and 2 on
-/// `nowhere`, 1 puts the folder in the draft and says nothing; 2 shows its refusal and leaves the folder; 3, unbound,
-/// refuses there by its key without opening Templates; nothing is sent and New stays open.
+/// `nowhere`, 1 puts the folder in the draft and says nothing; 2 shows its refusal, leaves the folder and applies none
+/// of its own fields; 3, unbound, refuses there by its key without opening Templates; nothing is sent and New stays
+/// open.
 #[gpui::test]
 fn number_keys_apply_to_the_open_launcher(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, None);
@@ -3250,8 +3284,9 @@ fn number_keys_apply_to_the_open_launcher(cx: &mut TestAppContext) {
     assert!(shown.contains("nowhere"), "{shown:?}");
     assert!(
         text(cx).contains("/srv/partial"),
-        "the refused press changed nothing"
+        "the refused press left partial's folder"
     );
+    assert_nothing_of_nowhere_applied(cx);
 
     number_key(cx, 3);
     assert_eq!(note(cx).as_deref(), Some("No template is bound to key 3"));

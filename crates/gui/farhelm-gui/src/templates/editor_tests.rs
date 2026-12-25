@@ -22,7 +22,7 @@ use super::fields::Draft;
 use crate::components::EditCommand;
 use crate::focus;
 use crate::layers;
-use crate::test_support::{self, any_open, click, frame, keys, meta, settle};
+use crate::test_support::{self, any_open, click, frame, keys, label, meta, settle};
 
 // ---- Helpers -------------------------------------------------------------------------------------------------------
 
@@ -2453,8 +2453,12 @@ fn a_wrapper_prefix_that_does_not_parse_refuses_save(cx: &mut TestAppContext) {
     );
     click(cx, "templates-save");
     assert!(saves(&mut helm).is_empty(), "nothing was saved");
-    assert!(drawn(cx, "templates-editor-status"), "the reason is said");
-    assert!(painted(cx).contains("Wrapper prefix"), "{}", painted(cx));
+    // The status line's own node: "Wrapper prefix" is also the name of the field, which is on screen either way.
+    assert_eq!(
+        label(cx, "templates-editor-status-text").as_deref(),
+        Some("Wrapper prefix cannot contain Farhelm placeholders"),
+        "the reason is said"
+    );
 }
 
 // ---- Rename and Duplicate ------------------------------------------------------------------------------------------
