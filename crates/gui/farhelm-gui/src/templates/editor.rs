@@ -402,6 +402,13 @@ impl Editor {
         self.typed_text(Text::Flags, cx)
     }
 
+    /// What the input `which` shows on screen, for tests that check a stored value is shown escaped. The draft cannot
+    /// tell them: it holds the raw value whatever the input shows.
+    #[cfg(test)]
+    pub(super) fn input_text(&self, which: Text, cx: &App) -> String {
+        self.typed_text(which, cx)
+    }
+
     /// Whether the input `which` holds focus, for tests that check where a closing question put it back; text inputs
     /// all report the same element id, so the id alone cannot tell them apart.
     #[cfg(test)]
@@ -638,11 +645,7 @@ impl Editor {
     /// the same rule, and the Custom words box by its Approvals field's).
     fn read_only(&self, which: Text) -> bool {
         match which {
-            Text::TemplateName => self
-                .draft
-                .name
-                .chars()
-                .any(farhelm_proto::text::is_presentation_unsafe),
+            Text::TemplateName => farhelm_proto::text::needs_spelling_out(&self.draft.name),
             Text::Field(field) => field.read_only(&self.draft.fields),
             Text::Flags => Field::Permissions.read_only(&self.draft.fields),
         }

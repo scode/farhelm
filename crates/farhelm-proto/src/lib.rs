@@ -197,8 +197,8 @@ pub mod recipes;
 /// The helm's Tensorlake account settings and compatibility recipe imports.
 pub mod tensorlake;
 
-/// The one list of characters that must never be shown as themselves when
-/// peer-supplied text reaches a human (see the module's own docs).
+/// Which characters peer-supplied text may not show a human as themselves, and
+/// which ones a value is refused for (see the module's own docs).
 pub mod text;
 
 /// UTC calendar arithmetic shared by the crates that print dates.
@@ -2524,7 +2524,7 @@ pub enum AgentVerb {
     /// are on, sends an ntfy alert. Answered with [`AgentReply::Notified`].
     Notify {
         /// Why the session is blocked, in the agent's words: what is blocked and what it needs. The helm strips
-        /// characters that must not be shown as themselves, and refuses an empty one or one longer than
+        /// control and invisible formatting characters (R-7CNC8), and refuses an empty one or one longer than
         /// [`AGENT_NOTIFY_REASON_CAP`] characters.
         reason: String,
     },

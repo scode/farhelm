@@ -96,7 +96,7 @@ use farhelm_proto::SessionLaunch;
 use farhelm_proto::direct_agent::{
     ConfigCategory, ConfigChoice, ConfigOption, DIRECT_AGENT_MAX_ID_BYTES, SessionMeta,
 };
-use farhelm_proto::text::{escaped, is_presentation_unsafe};
+use farhelm_proto::text::{escaped, needs_spelling_out};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Instant;
@@ -979,9 +979,10 @@ fn first_word(prompt: &str, rest: &str, escape: bool) -> (String, Option<Complet
     (shown, Some(record))
 }
 
-/// Whether `text` holds an invisible or direction-changing character the editor must not show raw.
+/// Whether `text` holds an invisible or direction-changing character the editor must not show raw: exactly what
+/// [`escaped`] would spell out, a literal `<U+` aside, so the two never disagree about a name (R-51AQN).
 fn hidden(text: &str) -> bool {
-    text.chars().any(is_presentation_unsafe)
+    needs_spelling_out(text)
 }
 
 /// Whether `after`, what follows a command name in a prompt, ends the name there: nothing, or whitespace.

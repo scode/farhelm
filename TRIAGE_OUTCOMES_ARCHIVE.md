@@ -61941,3 +61941,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `mmortzwk`, bookmark
   `plan/approvals-show-hidden-text/02-name-first-message`,
   [#6151](https://github.com/scode/farhelm/pull/6151/changes).
+
+## invisible-characters-unescaped-in-approvals.md
+
+- Outcome: `fix spec+code`
+- Assessment: Approval cards promise to show hidden characters, but some still draw as nothing, so an agent's folder or
+  command can differ from what you read. Confirmed. Needs a misbehaving agent. The omission was deliberate, to keep
+  emoji intact. Checked on main (`c755f4a1f`) by source inspection, not reproduced. Bucket: Borderline: that agent
+  already runs on the host.
+- Decision: One question settled 11 findings: "Must a question or approval show everything you're agreeing to, or say
+  what it isn't showing?" The maintainer chose "Always show it or say so" on 2026-12-24: One rule for all 11: approvals
+  mark hidden text (“N more lines”), and warnings name the full consequence. Host setup and the container check also say
+  when your sessions may end at logout, and Farhelm offers to turn that off on a container host, but only if you choose
+  it. Roughly 900 lines. On the council's opinion they wrote: "If you're getting an approval card, the whole point of it
+  is to certify that what you're looking at is what you are agreeing with." Rules to change: R-07RYQ.
+- Completion criteria: Reveal them except inside real emoji; about 50–80 lines. Covered by a test. The rule states the
+  behavior.
+- Execution: Fixed as decided. Change `mnnorvxu`, bookmark
+  `plan/approvals-show-hidden-text/03-reveal-invisible-characters`,
+  [#6152](https://github.com/scode/farhelm/pull/6152/changes).

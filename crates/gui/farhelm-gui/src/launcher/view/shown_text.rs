@@ -1,7 +1,7 @@
 //! How the launcher's text fields show a value holding characters that change how text reads (a direction override, a
-//! zero-width space; [`farhelm_proto::text::is_presentation_unsafe`]): with each such character spelled `<U+XXXX>`. The
-//! wrapper prefix, initial prompt, Custom flags, command line, resume command and Clone's copied folder and name go
-//! through here. The closed model field's display does the same (`model_field`).
+//! zero-width space, a selector outside an emoji; [`farhelm_proto::text::shown_chars`]): with each such character
+//! spelled `<U+XXXX>`. The wrapper prefix, initial prompt, Custom flags, command line, resume command and Clone's
+//! copied folder and name go through here. The closed model field's display does the same (`model_field`).
 //!
 //! Why: these values often come from somewhere other than the user's typing (a session's stored launch, which may
 //! have come from another host or an agent, a remembered prefix, a template), and a field showing them raw could hide or
@@ -25,14 +25,16 @@
 //! - **Raw**, shown and taken as typed: the conversation id, and the folder and name outside Clone.
 //!
 //! An editable spelling escapes only the hidden characters, and the decoder accepts only exactly the spelling the app
-//! writes, so `<U+0041>`, `<U+200b>` or `<U+0200B>` stay as typed. A read-only one uses the app's full host-text
-//! spelling ([`farhelm_proto::text::escaped`]), which also marks a literal `<U+`, since it is never edited.
+//! writes, so `<U+0041>`, `<U+200b>` or `<U+0200B>` stay as typed. It takes `<U+FE0F>` for the emoji selector whatever
+//! stands before it: the app shows that spelling only outside an emoji, but an edit can put an emoji in front of it.
+//! A read-only spelling is the app's full host-text one ([`farhelm_proto::text::escaped`]), which also marks a literal
+//! `<U+`, since it is never edited.
 //!
 //! Old specs: `restart-with.spec.ts`'s "restart with shows an unsafe stored wrapper prefix without editing its escape
 //! text" and "restart with preserves raw command bytes", and `launcher-tabs.spec.ts`'s "agent switch loads that agent's
 //! remembered wrapper prefix".
 
-use farhelm_proto::text::{escaped, is_presentation_unsafe, notation};
+use farhelm_proto::text::{can_be_spelled_out, escaped, notation, shown_chars};
 use gpui::{AnyElement, Context, IntoElement, ParentElement as _, Window, div};
 
 use super::{Input, Launcher, on_launcher};
@@ -70,17 +72,17 @@ impl Opened {
 }
 
 /// Whether `text` holds a hidden character; with `multiline`, a newline or tab does not count, as a message legitimately
-/// has them.
+/// has them. The selector inside an ordinary emoji is not one (R-07RYQ), so a message with "❤️" in it stays editable.
 fn needs_escaping(text: &str, multiline: bool) -> bool {
-    text.chars()
-        .any(|ch| !(multiline && matches!(ch, '\n' | '\t')) && is_presentation_unsafe(ch))
+    shown_chars(text)
+        .any(|(ch, spelled_out)| spelled_out && !(multiline && matches!(ch, '\n' | '\t')))
 }
 
 /// The editable spelling leaves ordinary punctuation alone so the field can still be edited as written.
 fn spelled(raw: &str) -> String {
-    raw.chars()
-        .map(|ch| {
-            if is_presentation_unsafe(ch) {
+    shown_chars(raw)
+        .map(|(ch, spelled_out)| {
+            if spelled_out {
                 notation(ch)
             } else {
                 ch.to_string()
@@ -89,7 +91,8 @@ fn spelled(raw: &str) -> String {
         .collect()
 }
 
-/// Decode the app's exact spelling. Comparing with `notation` keeps case and padding in step with the renderer.
+/// Decode the app's exact spelling of any character it can spell out ([`can_be_spelled_out`]), whatever now stands
+/// around it (R-YQCPT). Comparing with `notation` keeps case and padding in step with the renderer.
 fn unspell(mut visible: &str) -> String {
     let mut raw = String::with_capacity(visible.len());
     while let Some(start) = visible.find("<U+") {
@@ -99,7 +102,7 @@ fn unspell(mut visible: &str) -> String {
         if let Some(end @ 7..=9) = candidate
             && let Ok(code) = u32::from_str_radix(&visible[3..end], 16)
             && let Some(ch) = char::from_u32(code)
-            && is_presentation_unsafe(ch)
+            && can_be_spelled_out(ch)
             && notation(ch) == visible[..=end]
         {
             raw.push(ch);
@@ -256,13 +259,43 @@ impl Launcher {
 
 #[cfg(test)]
 mod tests {
-    use super::{spelled, unspell};
+    use super::{needs_escaping, spelled, unspell};
 
     /// Nearby edits must keep the bytes the renderer spelled out, including controls and supplementary characters.
     #[test]
     fn editable_spellings_round_trip() {
         let raw = "é\u{0}\t\n\u{1b}\u{200b}\u{202e}\u{e0001}";
         assert_eq!(unspell(&spelled(raw)), raw);
+    }
+
+    /// Why this matters: Clone and the command fields show a value from another session spelled out and send what comes
+    /// back out of the field. A character the display spells and the decoder does not know would go out as the literal
+    /// text `<U+FE0F>`, in a command a redirection (R-YQCPT).
+    ///
+    /// Specified: each kind of character that only shown text spells out goes to its spelling and back, the selector of
+    /// an ordinary emoji stays as it is, and a selector whose spelling an edit left behind an emoji is still read as
+    /// that character. A template's first message with a hidden selector counts as hiding something, which makes it
+    /// read-only (R-C4JRZ), and one with an ordinary emoji does not.
+    #[test]
+    fn hidden_selectors_round_trip_and_an_emoji_keeps_its_own() {
+        for (raw, shown) in [
+            ("rm\u{fe0f} x", "rm<U+FE0F> x"),
+            ("a\u{180b}\u{180f}", "a<U+180B><U+180F>"),
+            ("a\u{2065}\u{fff0}", "a<U+2065><U+FFF0>"),
+            ("a\u{fe00}\u{e0100}\u{e0fff}", "a<U+FE00><U+E0100><U+E0FFF>"),
+            ("\u{2764}\u{fe0e}", "\u{2764}<U+FE0E>"),
+            ("\u{2764}\u{fe0f}\u{fe0f}", "\u{2764}\u{fe0f}<U+FE0F>"),
+            (
+                "\u{2764}\u{fe0f} 1\u{fe0f}\u{20e3}",
+                "\u{2764}\u{fe0f} 1\u{fe0f}\u{20e3}",
+            ),
+        ] {
+            assert_eq!(spelled(raw), shown, "{raw:?}");
+            assert_eq!(unspell(shown), raw, "{shown:?}");
+        }
+        assert_eq!(unspell("\u{2764}<U+FE0F>"), "\u{2764}\u{fe0f}");
+        assert!(needs_escaping("review this\nrm\u{fe0f}", true));
+        assert!(!needs_escaping("review this\n\u{2764}\u{fe0f}", true));
     }
 
     /// Accept only spellings the renderer could write. A malformed prefix may sit beside a real spelling.

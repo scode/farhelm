@@ -462,3 +462,9 @@ cited rule; nothing here is a current rule.
 - 2026-12-23 (R-FW5K0, R-GB1W8): stray output that starts like a message is no longer quoted where the agent may ask
   forms, although the quote helps to find a fault in the agent. One bad character is enough to make a form unreadable,
   and the warning would then have repeated the start of it; source: plan direct-agent-antigravity-questions.
+- 2026-12-24 (R-FW5K0): the detail names the characters a suggested text answer is declined for, instead of pointing at
+  what display hides or escapes. Which forms are declined did not change: the code had read the "hidden" characters of
+  the maintainer's confirmation of 2026-12-23 above as the per-character test, and the planner kept that. Display now
+  spells out variation selectors and a few other characters too (R-07RYQ), and a default that holds one still reaches
+  the user, spelled out above its text box; source: triage outcome `invisible-characters-unescaped-in-approvals.md`,
+  planned in `approvals-show-hidden-text`.

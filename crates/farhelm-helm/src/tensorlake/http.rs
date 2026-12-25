@@ -178,7 +178,7 @@ async fn read_bounded(
 }
 
 /// The server's error text, made safe to show: bounded, invalid UTF-8
-/// replaced, characters that must never be shown as themselves dropped,
+/// replaced, control and invisible formatting characters dropped,
 /// whitespace collapsed, and the key redacted should the server echo it.
 /// A failed read leaves the status in charge of classification and replaces
 /// the partial body (possibly a prefix of the key) with the cause.

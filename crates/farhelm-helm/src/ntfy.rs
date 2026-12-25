@@ -330,9 +330,9 @@ impl Policy {
     }
 }
 
-/// Strip characters that must never be shown as themselves and cap each
-/// untrusted display field before it enters the bounded queue. The filter is
-/// the repository's shared presentation list, not just controls: a title
+/// Strip control, direction-changing and invisible formatting characters and
+/// cap each untrusted display field before it enters the bounded queue. The
+/// filter is `is_presentation_unsafe`, not just controls: a title
 /// carrying a bidirectional override could otherwise reorder the alert's text
 /// on the phone so it appears to name a different host. A title generated from
 /// a folder is still the session's title.

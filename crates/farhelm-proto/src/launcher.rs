@@ -3126,6 +3126,31 @@ mod tests {
         }
     }
 
+    /// The editor spells out more characters than a save refuses (R-MHSFN, R-99X1Y): a selector outside an emoji is
+    /// shown escaped but allowed. If this check followed what is shown, a template saved with one could no longer be
+    /// saved after an unrelated edit.
+    ///
+    /// Specified: a template whose name, session name, launch command and resume command each hold a selector that
+    /// belongs to no emoji passes the check.
+    #[test]
+    fn a_selector_outside_an_emoji_is_no_reason_to_refuse_a_template() {
+        for selector in ['\u{fe0f}', '\u{fe0e}', '\u{180b}'] {
+            let text = format!("a{selector}b");
+            assert!(crate::text::needs_spelling_out(&text), "premise: {text:?}");
+            let fields = TemplateFields {
+                name: Some(text.clone()),
+                command: Some(format!("tool {text}")),
+                resume_command: Some(Some(format!("tool {text} --resume {{conversation}}"))),
+                ..Default::default()
+            };
+            assert_eq!(
+                check_template_shape(&template(&text, fields)),
+                Ok(()),
+                "{text:?}"
+            );
+        }
+    }
+
     /// Every template writer shares this check. A placeholder's quoting and
     /// joining can be judged on either command alone, even for a partial template.
     #[test]

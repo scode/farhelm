@@ -645,9 +645,10 @@ const COMMAND_WARNING: &str = "⚠ The copied command contains hidden characters
 const HIDDEN_COMMAND: &str = "codex --prompt \u{202E}abc\n# tail";
 
 /// R-TTZPZ: "the home directory shows as `~`", the session list's fold. The old bar added one guard: the fold must not
-/// remove a presentation-unsafe character, since the copy holds it and the shortened label would then hide its escape.
+/// remove a hidden character, since the copy holds it and the shortened label would then hide its escape.
 /// Specified: `/home/alice/src` shows as `~/src`, and so does a hidden character after the account, which the fold
-/// keeps; one inside the account segment keeps the whole path; a path outside a home is unchanged.
+/// keeps; one inside the account segment, a direction override or a selector, keeps the whole path; an emoji's own
+/// selector there is not hidden, so that home folds; a path outside a home is unchanged.
 #[test]
 fn the_directory_folds_its_home_unless_the_fold_hides_a_character() {
     assert_eq!(directory_label("/home/alice/src"), "~/src");
@@ -656,6 +657,11 @@ fn the_directory_folds_its_home_unless_the_fold_hides_a_character() {
         directory_label("/home/al\u{202E}ice/src"),
         "/home/al\u{202E}ice/src"
     );
+    assert_eq!(
+        directory_label("/home/alice\u{FE0F}/src"),
+        "/home/alice\u{FE0F}/src"
+    );
+    assert_eq!(directory_label("/home/al\u{2764}\u{FE0F}/src"), "~/src");
     assert_eq!(directory_label("/tmp/work"), "/tmp/work");
 }
 

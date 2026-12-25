@@ -21130,6 +21130,8 @@ fn a_recalled_prompt_with_an_unproven_name_shows_every_hidden_character(cx: &mut
 ///   `/review now` stays as it is.
 /// - No record, only `review` advertised: `/review` U+202E `all now` and the emoji prompt both show every hidden
 ///   character on their first line escaped and read back as shown.
+/// - Recorded as the command `review` U+FE0F, a selector that belongs to no emoji: the name is escaped and reads back
+///   raw. With no record, `/review` ❤️ `now` stays as it is, since that selector is part of an emoji.
 /// - No record and nothing advertised: a name stops at a line break, the hidden character in the line after it stays
 ///   as it was, and the escaped stretch stops after 256 bytes; a choice query holding a hidden character
 ///   (`/model` U+202E `x`) shows it escaped with a record intact over that spelling; a name that starts with a space
@@ -21197,6 +21199,29 @@ fn put_back_escapes_the_whole_command_name_and_leaves_what_follows() {
         read_back(emoji, Sent::Unknown, &review),
         (emoji_escaped.to_owned(), prompt(emoji_escaped)),
         "with no record, a hidden character after the advertised name is shown"
+    );
+
+    let selector = SessionMeta {
+        commands: vec![command("review\u{fe0f}", None)],
+        ..SessionMeta::default()
+    };
+    assert_eq!(
+        read_back(
+            "/review\u{fe0f} now",
+            Sent::Command("review\u{fe0f}"),
+            &selector
+        ),
+        (
+            "/review<U+FE0F> now".to_owned(),
+            prompt("/review\u{fe0f} now")
+        ),
+        "a name whose selector belongs to no emoji shows it, and is still that command's name"
+    );
+    let heart = "/review \u{2764}\u{fe0f} now";
+    assert_eq!(
+        read_back(heart, Sent::Unknown, &none),
+        (heart.to_owned(), prompt(heart)),
+        "an emoji's own selector is not hidden"
     );
 
     assert_eq!(

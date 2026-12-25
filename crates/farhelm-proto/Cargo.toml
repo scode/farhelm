@@ -27,3 +27,5 @@ tree-sitter-bash.workspace = true
 
 [dev-dependencies]
 farhelm-testtrace.workspace = true
+# A second reading of Unicode's emoji variation data, to check the list in `src/text.rs` against.
+unicode-width = "0.2"

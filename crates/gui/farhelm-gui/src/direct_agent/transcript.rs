@@ -2892,12 +2892,12 @@ fn outcome_bytes(outcome: &QuestionOutcome) -> usize {
     length(title) + length(description) + fields.iter().map(field_bytes).sum::<usize>()
 }
 
-/// Some whitespace, including U+0085, appears as a visible escape (R-67S0N).
+/// Some whitespace, including U+0085, appears as a visible escape (R-67S0N), so a line holding only that is not blank.
 /// Check after layout so tabs and line breaks still count as separators.
 pub(super) fn first_prompt_line(text: &str) -> Option<String> {
     layout_lines(text).into_iter().find(|line| {
-        line.chars()
-            .any(|ch| !ch.is_whitespace() || farhelm_proto::text::is_presentation_unsafe(ch))
+        farhelm_proto::text::shown_chars(line)
+            .any(|(ch, spelled_out)| spelled_out || !ch.is_whitespace())
     })
 }
 

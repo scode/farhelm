@@ -220,9 +220,10 @@ pub fn blocked_instructions(settings: &Settings) -> Option<String> {
     })
 }
 
-/// Custom criteria as they are stored: whitespace runs (line breaks included) one space, characters that must not be
-/// shown as themselves removed, trimmed; empty means Farhelm's default (`None`). Refused, with a reason a form can
-/// show, when longer than [`BLOCKED_CRITERIA_CAP`] characters. The helm applies it to every save.
+/// Custom criteria as they are stored: whitespace runs (line breaks included) one space, control and invisible
+/// formatting characters removed (variation selectors stay), trimmed; empty means Farhelm's default (`None`). Refused,
+/// with a reason a form can show, when longer than [`BLOCKED_CRITERIA_CAP`] characters. The helm applies it to every
+/// save.
 pub fn normalize_blocked_criteria(text: &str) -> Result<Option<String>, &'static str> {
     let safe: String = text
         .chars()

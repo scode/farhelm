@@ -24,6 +24,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   monitor, for this function and this purpose only. The alternatives were the thin stroke at that position, waiting for
   Kit, and a fork of it. The exact pin and `the_block_caret_follows_kits_own_over_every_wrap` are what make it
   acceptable. Source: the answered block in plan `direct-agent-compact-prompt`.
+- 2026-12-24 (R-99X1Y, R-07RYQ): the maintainer decided to reveal invisible characters "except inside real emoji", so
+  the escape table grew from Unicode's format category to everything Unicode says to draw as nothing. That took a second
+  test. Whether a selector belongs to an emoji cannot be read from the selector alone, and the per-character test also
+  judges custom agents and templates saved earlier. The planner kept that test as it was for refusing and stripping, and
+  gave showing one that reads the whole string; source: triage outcome `invisible-characters-unescaped-in-approvals.md`,
+  planned in `approvals-show-hidden-text`.
 
 ## How the port compared with the old app
 

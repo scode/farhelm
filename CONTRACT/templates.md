@@ -94,7 +94,7 @@ template commands are in the agent CLI parts.
 **What a template save accepts**
 
 - R-MHSFN: Template session names, launch commands and resume commands cannot contain control or invisible formatting
-  characters; saving one is refused from GUI, CLI or agent.
+  characters (variation selectors are allowed; detail); saving one is refused from GUI, CLI or agent.
 - R-GAE06: A template saved before the character rule still launches, but saving any change to it is refused until those
   fields are fixed.
 - R-1EEKC: Every template save checks that placeholders in launch and resume commands stand alone unquoted;
@@ -357,16 +357,19 @@ mentions it. Newline and tab remain editable. In every template editor text fiel
 resume command, model, wrapper prefix, folder or repository, custom permission flags, and initial prompt), invisible
 formatting is shown escaped and read-only, retaining its raw value through unrelated saves (subject to R-MHSFN's save
 refusals for session names and commands, and to a custom agent's model grammar below); removing and adding a field—or
-choosing Replace name for the template name—replaces it with a fresh value. Custom permission flags belong to the
-Approvals field, so removing and adding Approvals replaces them. A custom agent's model and effort are each one word of
-lowercase letters, digits, hyphens and underscores, so saving refuses such characters there: the model box still shows
-them escaped, while the effort box does not escape them.
+choosing Replace name for the template name—replaces it with a fresh value. The characters R-07RYQ spells out beyond
+control and format characters, such as variation selectors, are shown the same way, but R-MHSFN doesn't refuse them.
+Custom permission flags belong to the Approvals field, so removing and adding Approvals replaces them. A custom agent's
+model and effort are each one word of lowercase letters, digits, hyphens and underscores, so saving refuses such
+characters there: the model box still shows them escaped, while the effort box does not escape them.
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::the_initial_prompt_keeps_its_line_breaks,
 test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::an_escaped_field_keeps_its_raw_value_until_replaced,
 test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::escaped_custom_words_keep_their_raw_value_until_replaced,
 test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::custom_words_with_hidden_characters_make_approvals_read_only,
-review
+test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::single_line_fields_share_the_read_only_boundary,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_hidden_selector_is_shown_escaped_and_saved_raw,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::an_emoji_with_its_own_selector_stays_editable, review
 
 ### R-BKGDB: Incompatible fields block saving
 
@@ -438,11 +441,16 @@ test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::the_label_the_user_saw
 
 The refusal has a clear message.
 
+The refusal uses the narrower per-character test (`crates/gui/farhelm-gui/src/components/INTERNALS.md`, R-99X1Y).
+Variation selectors, and the few other characters that R-07RYQ spells out and this test doesn't name, can be saved, and
+the editor shows them escaped and read-only (R-FFS9P).
+
 Why: the template editor's single-line fields can neither show nor keep them.
 
 enforced_by: test:crates/farhelm-proto/src/launcher.rs::template_commands_refuse_controls_and_invisible_formatting,
 test:crates/farhelm-proto/src/launcher.rs::template_session_names_refuse_hidden_characters_only_when_saved,
-test:crates/farhelm-helm/src/templates.rs::template_writes_refuse_hidden_command_characters_without_storing
+test:crates/farhelm-helm/src/templates.rs::template_writes_refuse_hidden_command_characters_without_storing,
+test:crates/farhelm-proto/src/launcher.rs::a_selector_outside_an_emoji_is_no_reason_to_refuse_a_template
 
 ### R-GAE06: Older templates with such characters
 

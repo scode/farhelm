@@ -40,6 +40,7 @@
 //! and this view goes away as soon as nothing is on its way.
 
 use farhelm_proto::direct_agent::{QuestionAction, QuestionRequest};
+use farhelm_proto::text::needs_spelling_out;
 
 use super::*;
 use crate::direct_agent::question::{Form, Label, Problem, Said, Stage};
@@ -82,11 +83,26 @@ fn aside(id: impl Into<ElementId>, words: &'static str) -> gpui::Stateful<gpui::
         .child(words)
 }
 
+/// How many lines of its own the answer `typed` has if it is spelled out above its text box, and none unless it holds a
+/// character its box can't show. Rows that a long line wraps onto are not counted. Asked line by line, since a line break
+/// is no hidden character here.
+fn spelled_out_lines(typed: &str) -> usize {
+    let lines = layout_lines(typed);
+    if lines.iter().any(|line| needs_spelling_out(line)) {
+        lines.len()
+    } else {
+        0
+    }
+}
+
 /// Said when Enter tries to send a draft past a waiting form. The agent couldn't take it before the answer anyway.
 pub(crate) const QUESTION_FIRST_TEXT: &str =
     "Answer the agent's question first. Your draft is kept here.";
 const BOTH_TEXT: &str = "Both answers will be sent";
 const SECRET_TEXT: &str = "Don't enter passwords or other secrets.";
+/// Said above the buttons while an answer is spelled out above its text box, which can't show all of it. The footer never
+/// scrolls, so the words are in view wherever the box and the copy are.
+const HIDDEN_TEXT: &str = "This answer has hidden characters, spelled out above.";
 const SENDING_TEXT: &str = "Sending…";
 const UNCERTAIN_TEXT: &str =
     "The connection dropped while sending. Your response may not have arrived.";
@@ -147,7 +163,8 @@ pub(super) struct Dock {
     pressed: Option<(Act, Point<Pixels>)>,
     /// The text box on screen and the field it is for.
     input: Option<FieldInput>,
-    /// The text box has not been drawn yet, so focus on it couldn't scroll to it.
+    /// The text box has to be scrolled into view if it has focus: it has not been drawn yet, so focus on it couldn't
+    /// scroll to it, or a change to its answer put lines above it, which can push it out of view.
     input_unseen: bool,
     /// On the whole dock, to tell whether focus is anywhere in it. No tab stop.
     frame: FocusHandle,
@@ -612,8 +629,10 @@ impl DirectAgentView {
         }
     }
 
-    /// Bring a text box that got focus before it was ever drawn into view. Focus scrolls to a control only where the
-    /// control already has a place, and a long message can fill the pane above the box.
+    /// Bring the focused text box into view after it got focus before it was ever drawn, or after its answer's
+    /// spelled-out copy gained or lost a line above it. Focus scrolls to a control only as it arrives, and only where the
+    /// control already has a place, and a long message or copy can fill the pane above the box. Not after every edit: a
+    /// box taller than the view would jump to its top at each key.
     fn reveal_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dock) = self.dock.as_mut().filter(|dock| dock.input_unseen) else {
             return;
@@ -661,8 +680,12 @@ impl DirectAgentView {
             return false;
         };
         let text = input.state.text(cx).to_string();
-        let changed = dock.form.typed(input.field) != text;
+        let before = dock.form.typed(input.field);
+        let changed = before != text;
         if changed {
+            if spelled_out_lines(before) != spelled_out_lines(&text) {
+                dock.input_unseen = true;
+            }
             dock.form.set_typed(input.field, text);
         }
         changed
@@ -1432,6 +1455,15 @@ impl DirectAgentView {
                 let label = HostSentence::new(format!("{DOCK_INPUT_ID}-label"))
                     .host(&HostText::from_host(asked.title.as_str()))
                     .accessible_name();
+                // The box edits the raw answer, so a character that draws as nothing is invisible in it. The agent can
+                // have put one in its suggestion, and a form of one screen has no review before it is sent (R-YC4WY).
+                // So the answer is drawn escaped as well, for as long as the box holds such a character. The copy stands
+                // above the box, where a short one comes into view with it. The footer says that it is there, since a
+                // long one doesn't fit in view with the box.
+                let typed = dock.form.typed(field);
+                if spelled_out_lines(typed) > 0 {
+                    body.extend(self.dock_prose(&format!("shown-{field}"), typed, plain));
+                }
                 text_row = Some(body.len());
                 body.push(
                     div()
@@ -1697,6 +1729,14 @@ impl DirectAgentView {
                 .text_color(tone_color(Tone::Dim))
                 .child(BOTH_TEXT)
         });
+        let hidden = dock
+            .input
+            .as_ref()
+            .filter(|input| spelled_out_lines(dock.form.typed(input.field)) > 0)
+            .map(|input| {
+                let id = ElementId::named_usize("direct-agent-question-hidden", input.field);
+                aside(id, HIDDEN_TEXT)
+            });
         let typing = dock
             .input
             .as_ref()
@@ -1805,6 +1845,7 @@ impl DirectAgentView {
                 .children(problems)
                 .children(note)
                 .children(both)
+                .children(hidden)
                 .children(
                     dock.input
                         .is_some()

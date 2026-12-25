@@ -36,7 +36,7 @@
 //! - **The directory and the command line copy themselves.** Each is a [`CopyField`]: the value drawn as itself in the
 //!   monospace face, and a click copies the raw recorded value and says "✓ Copied" for a moment. The directory is
 //!   shown with a personal home folded to `~`, as the session list folds it ([`abbreviate_home`]), except when the
-//!   folded-away account segment holds a presentation-unsafe character: the fold would then hide the escape of a
+//!   folded-away account segment holds a character shown as an escape: the fold would then hide the escape of a
 //!   character the copy holds. Hover help, accessible description and the copied bytes keep the raw value, as
 //!   "{value} — click to copy" with the value escaped. A value that would show nothing shows the old marker instead
 //!   (`(empty)`, or `(whitespace only: N characters)`; [`blank_placeholder`]), so neither field is ever an unnamed sliver of
@@ -319,12 +319,13 @@ impl Details {
 }
 
 /// `cwd` as the directory field shows it: a personal home folded to `~` as the session list folds it
-/// ([`abbreviate_home`]), unless the fold would remove a presentation-unsafe character. Then the path is shown whole, so
-/// abbreviating it cannot hide the escaped spelling of a character the copy holds (the old bar's `directory_label`).
+/// ([`abbreviate_home`]), unless the fold would remove a character that is shown as an escape. Then the path is shown
+/// whole, so abbreviating it cannot hide the escaped spelling of a character the copy holds (the old bar's
+/// `directory_label`).
 pub(crate) fn directory_label(cwd: &str) -> String {
     let hidden = |text: &str| {
-        text.chars()
-            .filter(|ch| farhelm_proto::text::is_presentation_unsafe(*ch))
+        farhelm_proto::text::shown_chars(text)
+            .filter(|(_, spelled_out)| *spelled_out)
             .count()
     };
     let folded = abbreviate_home(cwd);

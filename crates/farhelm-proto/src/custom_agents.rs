@@ -192,6 +192,33 @@ mod tests {
         }
     }
 
+    /// Why: a launch checks its registration again, so a check that grew to every character the app spells out would
+    /// stop an agent that was registered with a selector in its display name or path and works today (R-99X1Y).
+    ///
+    /// Specified: a registration whose display name and command each hold a selector outside an emoji passes the create
+    /// check and the saved one; a zero-width space in either still fails both.
+    #[farhelm_testtrace::test]
+    fn a_selector_outside_an_emoji_is_no_reason_to_refuse_an_agent() {
+        let agent = |display_name: &str, command: &str| CustomAgent {
+            id: "acme-code".into(),
+            display_name: display_name.into(),
+            command: command.into(),
+            supports_resumption: true,
+            supports_reporting: false,
+        };
+        let shown_escaped = agent("Acme\u{fe0f}", "/opt/acme\u{fe0f}/agent");
+        assert!(crate::text::needs_spelling_out(&shown_escaped.display_name));
+        assert_eq!(shown_escaped.validate(), Ok(()));
+        assert_eq!(shown_escaped.validate_saved(), Ok(()));
+        for refused in [
+            agent("Ac\u{200b}me", "acme-code"),
+            agent("Acme", "acme\u{200b}-code"),
+        ] {
+            assert!(refused.validate().is_err(), "{refused:?}");
+            assert!(refused.validate_saved().is_err(), "{refused:?}");
+        }
+    }
+
     /// Custom values need no catalog entry, but the wrapper receives only values within the documented grammar.
     #[farhelm_testtrace::test]
     fn custom_model_and_effort_are_bounded_literals() {
