@@ -491,10 +491,6 @@ consequences.
   (`direct_agent/runtime.rs:3218`) shows a prompt as sent or queued before any checkpoint holds it, so one sent just
   before the supervisor stops vanishes unnamed (`R-4TAK1` may accept it).
 
-- [`wide-keycap-past-cap-breaks-terminal-view.md`](wide-keycap-past-cap-breaks-terminal-view.md) — Past the 64 MiB
-  cell-extras cap, a widened keycap base becomes a wide ASCII cell that `row_from_cells` (`grid_output.rs:210`) cannot
-  encode, so every attach fails and the app reattaches twice a second.
-
 - [`late-whole-environment-delete-failure-only-logged.md`](late-whole-environment-delete-failure-only-logged.md) — a
   whole sandbox or container Delete that fails after the 20-second bound, before the environment is sealed, goes only to
   `log_late_failure` (`sessions.rs:4059`), though the reply says the hosts list will show the result (accepted today by

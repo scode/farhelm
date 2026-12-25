@@ -8,6 +8,10 @@
 use super::test_client::{TestClient, held_history, row_text};
 use super::*;
 use farhelm_proto::grid::{GRID_MAX_LINK_URI_BYTES, GridStreamCheck};
+use farhelm_terminal_emulator::alacritty_terminal::term::{
+    CELL_EXTRA_COST, HYPERLINK_COST, MAX_EXTRA_STORAGE_BYTES,
+};
+use farhelm_terminal_emulator::alacritty_terminal::vte::ansi::Hyperlink;
 use farhelm_terminal_emulator::{Collected, FeedMode, Size};
 
 // ---- Helpers ----------------------------------------------------------------
@@ -658,7 +662,10 @@ fn a_row_with_too_many_links_drops_links_and_keeps_its_text() {
 /// never be able to make the sender produce one. Spec: a screen and history
 /// of such text, packed into `rows` and `history` messages, all encode and
 /// apply to a client, which then shows exactly the emulator's screen and
-/// history.
+/// history. That holds as well once the terminal's storage for marks and
+/// links is full, where a keycap emoji loses its marks but stays two columns
+/// wide in the emulator: the bare digit goes out one column wide, and what
+/// follows it stays in place.
 #[test]
 fn hostile_text_packs_into_messages_a_client_accepts() {
     let mut output = Vec::new();
@@ -672,8 +679,46 @@ fn hostile_text_packs_into_messages_a_client_accepts() {
         }
         output.extend(b"\x1b[m\r\n");
     }
-    let emulator = emulator(40, 10, 1000, &output);
+    let mut emulator = emulator(40, 10, 1000, &output);
+    // One oversized link takes what is left of the storage, but for one cell's marks, which the next output takes.
+    // Reaching the limit with output alone would need over 25,000 links.
+    let storage = emulator.term().extra_storage().clone();
+    let room = MAX_EXTRA_STORAGE_BYTES - storage.used() - HYPERLINK_COST - CELL_EXTRA_COST;
+    let _filler = storage
+        .link(Hyperlink {
+            id: Some(String::new()),
+            uri: "u".repeat(room),
+        })
+        .expect("the filler fits");
+    feed(
+        &mut emulator,
+        "e\u{301}\x1b[42m1\u{fe0f}\u{20e3}\x1b[m2\u{fe0f}\u{20e3}z".as_bytes(),
+    );
     let screen = screen(&emulator);
+    let row = usize::from(screen.cursor.y);
+    let cells = &emulator.term().grid()[Line(i32::from(screen.cursor.y))];
+    for column in [1, 3] {
+        assert!(cells[Column(column)].flags.contains(Flags::WIDE_CHAR));
+        assert!(
+            cells[Column(column)].zerowidth().is_none(),
+            "premise: no marks left"
+        );
+    }
+    let runs = screen.lines[row].runs.iter();
+    let runs: Vec<_> = runs
+        .map(|run| (run.col, run.width, run.text.as_str()))
+        .collect();
+    assert_eq!(
+        runs,
+        [
+            (0, 1, "e\u{301}"),
+            (1, 1, "1"),
+            (2, 1, " "),
+            (3, 1, "2"),
+            (5, 1, "z")
+        ],
+        "the colored digit's second column keeps its background"
+    );
     let mut client = started_client(screen.cols, screen.rows);
     let history = HistoryCursor::new().read(&emulator, 0, usize::MAX);
     deliver(

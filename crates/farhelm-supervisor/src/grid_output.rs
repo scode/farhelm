@@ -11,11 +11,13 @@
 //! - **Cells to runs** ([`row_from_cells`]): one emulator row becomes a
 //!   [`CellRow`] of styled runs, the wire's rows with links resolved rather
 //!   than indexed, so that two reads of the same cells compare equal.
-//!   Printable ASCII of one style shares a run; any other cell (a wide
-//!   character, one with combining characters, any non-ASCII character) is
-//!   a run of its own, as the format requires. Blank cells in the default
-//!   style are left out, which the format reads as blank. Wide-wrap padding
-//!   is marked separately and carries a space run only when it needs paint.
+//!   Printable ASCII of one style shares a run; any other cell (one with
+//!   combining characters, any non-ASCII character, wide or not) is a run of
+//!   its own, as the format requires. An ASCII character with no marks counts
+//!   as one column even where the emulator made its cell wide. Blank cells
+//!   in the default style are left out, which the format reads as blank.
+//!   Wide-wrap padding is marked separately and carries a space run only
+//!   when it needs paint.
 //!   An isolated spacer outside a wide run keeps its own background. If an erase changes the right half's color,
 //!   decorations or link, the two columns get their own runs so the client can paint and hit-test them separately.
 //! - **The screen** ([`Screen`], [`SentScreen`]): what the screen looks
@@ -203,7 +205,11 @@ pub fn row_from_cells(row: &TermRow<Cell>, cols: usize, colors: &Colors) -> Cell
         let wide = cell.flags.contains(Flags::WIDE_CHAR);
         // `col < cols <= u16::MAX`, so the column fits.
         let at = col as u16;
-        if !wide && zerowidth.is_empty() && (character == ' ' || character.is_ascii_graphic()) {
+        // `wide` does not matter here. The emulator widens a digit, `#` or `*` for a keycap emoji even when the
+        // terminal's extra storage is full and the marks that make it one were dropped (R-Q0KMA). The format has no
+        // plain ASCII of two columns, and a message with one would end the attachment on every try. The bare character
+        // goes out as the single column it draws in, and its spacer is handled above like any left on its own.
+        if zerowidth.is_empty() && (character == ' ' || character.is_ascii_graphic()) {
             match runs.last_mut() {
                 Some(last)
                     if last_ascii
