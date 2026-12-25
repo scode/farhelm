@@ -181,19 +181,20 @@ recognized files and the app's empty directories, rather than recursively deleti
 installation directory or the app.
 
 Your session history, attachments, credentials, host registry, preferences, logs and cached payloads remain. The output
-names the known retained state location; custom data locations also remain untouched. Project directories, agent tools
-and their data, programs you installed separately, unrelated files, and shared directories such as `~/.local/bin` and
-`~/Applications` are preserved. There is no purge option. Uninstalling a helm does not remove remote installations or
-stop sessions on remote hosts.
+names each data folder it knows that exists: the one your shell selects and the default one. Other custom data locations
+also remain untouched. Project directories, agent tools and their data, programs you installed separately, unrelated
+files, and shared directories such as `~/.local/bin` and `~/Applications` are preserved. There is no purge option.
+Uninstalling a helm does not remove remote installations or stop sessions on remote hosts.
 
 Uninstall also refuses, with nothing removed, when an install or update of this installation holds its lock, and when
 what it is about to remove changed after you confirmed; an install or update started while uninstall is running refuses
 in turn. On a Mac it also refuses while any program still runs a version of Farhelm kept in the app, naming the version
-and the `lsof` command that shows which program it is, and on a volume where files cannot be locked, where it says how
-to remove Farhelm by hand. If you interrupt an uninstall after confirming (Ctrl-C, a closed terminal), the app records
-that an uninstall was interrupted and the retry finishes it; on Linux it can leave `.farhelm-install.lock` in the
-installation's directory, and the retry then refuses and names it: once nothing is running, remove it as the message
-says. The command does not inspect running processes or prove that sessions have stopped.
+and the `lsof` command that shows which program it is (only the path, when no safe command can be printed), and on a
+volume where files cannot be locked, where it says how to remove Farhelm by hand. If you interrupt an uninstall after
+confirming (Ctrl-C, a closed terminal), the app records that an uninstall was interrupted and the retry finishes it; on
+Linux it can leave `.farhelm-install.lock` in the installation's directory, and the retry then refuses and names it:
+once nothing is running, remove it as the message says. The command does not inspect running processes or prove that
+sessions have stopped.
 
 An uninstall from 0.31.0 or an earlier release, typed in a session that still runs such a release, refuses the record
 that newer installers write and asks to rerun the installer. Quit Farhelm and run `~/.local/bin/farhelm uninstall` from
@@ -218,8 +219,15 @@ file. Setup may also have left a `.farhelm-setup.lock` file in that directory, w
 ## Refusals and interrupted removal
 
 A refusal names the path and the check or concrete error that prevented removal. Investigate that evidence rather than
-deleting the named file just to get past the check. Missing or invalid ownership records may require rerunning the
-installer to repair the installation. Preserve any intentional modifications before reinstalling.
+deleting the named file just to get past the check. On a Mac, missing or invalid ownership records may require rerunning
+the installer to repair the installation. Preserve any intentional modifications before reinstalling. On a Mac that the
+Farhelm app set up as a host, the refusal says to uninstall it from that host's menu in the app. If that Mac also has
+Farhelm.app, remove Farhelm.app first: the host's uninstall is refused while it is there.
+
+On Linux the installer cannot repair anything, since it refuses to run there. If the Farhelm app set the computer up as
+a host, uninstall it from that host's menu in the app. Otherwise stop Farhelm, then delete the files the refusal names:
+the `farhelm` program, its `.farhelm-installation` record if there is one, and what an interrupted install left: the
+`.farhelm-install.lock` folder and the `.farhelm.old` copy of the previous program.
 
 Removal can fail after some work has completed, for example if deleting a file fails. The output reports completed
 actions and the failure. Uninstall removes everything else before the files `farhelm uninstall` itself needs (on a Mac

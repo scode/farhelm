@@ -149,7 +149,15 @@ fn run_with_inputs(
             path_text(&stop.state_dir)
         )?;
     }
-    writeln!(preview, "retain data under {}", path_text(&state))?;
+    // Worked out once, here: taking the locks below can create a missing
+    // state folder, which must not turn up as kept data in the final message.
+    let kept_data = existing_data_dirs(&runtime_state_dirs(&state, home));
+    for dir in &kept_data {
+        writeln!(preview, "retain data under {}", path_text(dir))?;
+    }
+    if kept_data.is_empty() {
+        preview.push_str("no Farhelm data folder in the standard locations\n");
+    }
     preview.push_str("Other custom data locations, projects, agent tools and dependencies are untouched.\nAn install or upgrade running now makes uninstall refuse, and one started during it refuses instead.\n");
     output
         .write_all(preview.as_bytes())
@@ -208,7 +216,21 @@ fn run_with_inputs(
             )?,
         }
     } else {
-        report.push_str("Farhelm uninstalled. User data was retained.\n");
+        report.push_str("Farhelm uninstalled. ");
+        if kept_data.is_empty() {
+            // "Was", not "is": taking the locks may have created one since.
+            report.push_str(
+                "There was no data folder in the standard locations. Any custom data folders stay \
+                 untouched.\n",
+            );
+        } else {
+            let dirs: Vec<String> = kept_data.iter().map(|dir| path_text(dir)).collect();
+            writeln!(
+                report,
+                "User data was retained under {}.",
+                dirs.join(" and ")
+            )?;
+        }
     }
     let written = output
         .write_all(report.as_bytes())
@@ -293,11 +315,17 @@ fn remove_prepared_app(
 fn hold_versions(app: &app::AppPlan, folders: &removal::HeldFs) -> Result<Vec<std::fs::File>> {
     use std::fs::TryLockError;
     let in_use = |version: &app::VersionProgram| {
+        let holds = match ownership::lsof_command(&version.program) {
+            Some(command) => format!("holds it, so nothing was removed; `{command}` shows which"),
+            None => format!(
+                "holds {}, so nothing was removed",
+                path_text(&version.program)
+            ),
+        };
         anyhow::anyhow!(
-            "Farhelm {} is still in use: some running program (not necessarily Farhelm) holds it, \
-             so nothing was removed; `lsof {}` shows which. Quit it, then run uninstall again",
+            "Farhelm {} is still in use: some running program (not necessarily Farhelm) {holds}. \
+             Quit it, then run uninstall again",
             version.name.to_string_lossy(),
-            path_text(&version.program)
         )
     };
     let refuse = |version: &app::VersionProgram, error: std::io::Error| {
@@ -475,8 +503,9 @@ fn lock_and_recheck(
     })
 }
 
-/// The state directories whose runtime locks uninstall takes on macOS: the
-/// one this shell selects and the default one.
+/// The state directories uninstall knows: the one this shell selects and the
+/// default one. It names them as kept data, and on macOS it takes their
+/// runtime locks.
 ///
 /// The desktop app, opened from Finder or the Dock, does not see a shell's
 /// `XDG_STATE_HOME`, so its supervisor and helm use the default location even
@@ -488,6 +517,16 @@ fn runtime_state_dirs(state: &Path, home: &Path) -> Vec<PathBuf> {
         state_dirs.push(default);
     }
     state_dirs
+}
+
+/// The folders of `dirs` that exist, to name as kept data. One that cannot be
+/// checked is named too: naming a folder that may be gone does less harm than
+/// hiding data that stays.
+fn existing_data_dirs(dirs: &[PathBuf]) -> Vec<PathBuf> {
+    dirs.iter()
+        .filter(|dir| dir.try_exists().unwrap_or(true))
+        .cloned()
+        .collect()
 }
 
 /// A supervisor the desktop app started that uninstall will stop.
@@ -780,34 +819,120 @@ mod tests {
     /// process holds it, which need not even be Farhelm, so the refusal
     /// points at `lsof` rather than guessing. Spec: with a shared lock held
     /// on an old version's program, uninstall refuses naming that version
-    /// and `lsof` with its path; every file stays, the record is not moved
+    /// and `lsof` with its path as a shell reads it, here in a home folder
+    /// with an accent and a space; every file stays, the record is not moved
     /// to "removing", and nothing calls the uninstall incomplete, which would
-    /// have the user look for what is already gone.
+    /// have the user look for what is already gone. A path with a control
+    /// character is named without a command, since a pasted escape would name
+    /// another file.
     #[test]
     fn a_version_in_use_refuses_naming_it_and_removes_nothing() {
-        let fixture = AppFixture::new();
-        let state = tempfile::tempdir().expect("state");
-        let program = fixture.app.join("Contents/Versions/1.2.3/farhelm");
-        let user = std::fs::File::open(&program).expect("open");
-        user.lock_shared()
-            .expect("a running 1.2.3 holds its version");
-        let (result, output) = uninstall_with(&inputs(&fixture, state.path()));
-        let error = result.expect_err("a version in use refuses");
-        let text = format!("{error:#}");
-        assert!(output.contains("remove the app"), "the plan ran: {output}");
-        assert!(!output.contains("incomplete"), "{output}");
-        assert!(text.contains("Farhelm 1.2.3 is still in use"), "{text}");
-        assert!(
-            text.contains(&format!("lsof {}", path_text(&program))),
-            "names lsof with the program's path, quoted for pasting: {text}"
-        );
-        assert!(program.exists(), "nothing removed");
-        assert!(fixture.app.join("Contents/MacOS/farhelm-desktop").exists());
-        assert_eq!(
-            record_of(&fixture).state,
-            farhelm_supervisor::installation::InstallState::Complete,
-            "nothing recorded"
-        );
+        for (home, pasteable) in [("Zoë Müller", true), ("two\nlines", false)] {
+            let fixture = AppFixture::with_home(home);
+            let state = tempfile::tempdir().expect("state");
+            let program = fixture.app.join("Contents/Versions/1.2.3/farhelm");
+            let user = std::fs::File::open(&program).expect("open");
+            user.lock_shared()
+                .expect("a running 1.2.3 holds its version");
+            let (result, output) = uninstall_with(&inputs(&fixture, state.path()));
+            let error = result.expect_err("a version in use refuses");
+            let text = format!("{error:#}");
+            assert!(output.contains("remove the app"), "the plan ran: {output}");
+            assert!(!output.contains("incomplete"), "{output}");
+            assert!(text.contains("Farhelm 1.2.3 is still in use"), "{text}");
+            if pasteable {
+                assert!(
+                    text.contains(&format!("`lsof '{}'` shows which", program.display())),
+                    "names lsof with the program's path, quoted for pasting: {text}"
+                );
+            } else {
+                assert!(text.contains(&path_text(&program)), "{text}");
+                assert!(!text.contains("lsof"), "{text}");
+            }
+            assert!(program.exists(), "nothing removed");
+            assert!(fixture.app.join("Contents/MacOS/farhelm-desktop").exists());
+            assert_eq!(
+                record_of(&fixture).state,
+                farhelm_supervisor::installation::InstallState::Complete,
+                "nothing recorded"
+            );
+        }
+    }
+
+    /// The preview and the final message name every data folder uninstall
+    /// knows that exists, on both platforms.
+    ///
+    /// Why: the shell's `XDG_STATE_HOME` folder and the default one can both
+    /// hold data (the app opened from Finder uses the default one whatever the
+    /// shell says), and someone who wants to delete everything needs both
+    /// names (R-S2GM6). Spec: with both, one or neither present, each existing
+    /// folder is named before and after, a missing one is not, and with none
+    /// both texts say that the standard locations had no folder, although
+    /// taking the macOS locks creates the folders. Each says once that custom
+    /// folders stay.
+    #[test]
+    fn the_kept_data_folders_that_exist_are_named_before_and_after() {
+        for platform in [PlatformArtifacts::Macos, PlatformArtifacts::Linux] {
+            for present in [[true, true], [true, false], [false, true], [false, false]] {
+                let (app, flat) = (AppFixture::new(), Fixture::new());
+                flat.flat(None);
+                let ownership = match platform {
+                    PlatformArtifacts::Macos => app.inputs(),
+                    PlatformArtifacts::Linux => flat.inputs(platform),
+                };
+                let state = tempfile::tempdir().expect("state");
+                let dirs = [
+                    state.path().join("farhelm"),
+                    ownership
+                        .home
+                        .as_ref()
+                        .expect("home")
+                        .join(".local/state/farhelm"),
+                ];
+                for (dir, present) in dirs.iter().zip(present) {
+                    if present {
+                        std::fs::create_dir_all(dir).expect("data folder");
+                    }
+                }
+                let (result, output) = uninstall_with(&Inputs {
+                    ownership,
+                    xdg_state_home: Some(state.path().as_os_str().to_os_string()),
+                    interactive: true,
+                    supervisor_stop_grace: std::time::Duration::from_secs(10),
+                });
+                let case = format!("{platform:?} {present:?}: {output}");
+                result.expect(&case);
+                let (before, after) = output
+                    .split_once("Farhelm uninstalled.")
+                    .unwrap_or_else(|| panic!("{case}"));
+                for (dir, present) in dirs.iter().zip(present) {
+                    let name = path_text(dir);
+                    let planned = before.contains(&format!("retain data under {name}\n"));
+                    assert_eq!(planned, present, "{case}");
+                    assert_eq!(after.contains(&name), present, "{case}");
+                }
+                if platform == PlatformArtifacts::Macos {
+                    // The premise of the "none" case: a list made after the
+                    // locks were taken would name folders uninstall created.
+                    assert!(dirs.iter().all(|dir| dir.exists()), "{case}");
+                }
+                let none = present == [false, false];
+                assert_eq!(
+                    before.contains("no Farhelm data folder in the standard locations\n"),
+                    none,
+                    "{case}"
+                );
+                assert_eq!(before.matches("ustom data").count(), 1, "{case}");
+                assert_eq!(
+                    after.contains(
+                        " There was no data folder in the standard locations. Any custom data \
+                         folders stay untouched.\n"
+                    ),
+                    none,
+                    "{case}"
+                );
+            }
+        }
     }
 
     /// Run a confirmed uninstall of `fixture` with `state` as its state root.

@@ -18,8 +18,8 @@
 //! module only reads metadata and returns a plan; it removes nothing.
 
 use super::ownership::{
-    FLAT_RECORD, InspectionInputs, MetadataClassifier, exists_dir, open_regular, path_text,
-    read_record, reject_unexpected, repair_refusal, validate_dir,
+    FLAT_RECORD, InspectionInputs, MetadataClassifier, RecordKind, exists_dir, open_regular,
+    path_text, read_record, reject_unexpected, repair_refusal, validate_dir,
 };
 use anyhow::{Context as _, Result, bail};
 use std::ffi::OsStr;
@@ -142,6 +142,10 @@ fn reject_unexpected_but_temporaries(path: &Path, allowed: &[&str]) -> Result<()
     Ok(())
 }
 
+/// Where the app puts the program on a computer it sets up as a host, under
+/// that computer's home folder (the helm's `provisioning/plan.rs`).
+const HOST_PROGRAM: &str = ".local/lib/farhelm/farhelm";
+
 /// Inspect the app bundle that holds the running CLI.
 pub(super) fn inspect_app(
     inputs: &InspectionInputs,
@@ -155,6 +159,22 @@ pub(super) fn inspect_app(
         )
     })?;
     let Some(program) = farhelm_supervisor::app_bundle::versioned_program(&executable) else {
+        // A Mac that the app only set up as a host has its program here, and
+        // need not have the Terminal command that the other advice names. With
+        // the desktop app beside it, the host's uninstall is refused until
+        // that app is gone, so the text gives that order (R-MD97T).
+        let host_program = inputs.home.as_ref().map(|home| home.join(HOST_PROGRAM));
+        if host_program.is_some_and(|path| {
+            fs::canonicalize(path).is_ok_and(|host_program| host_program == executable)
+        }) {
+            bail!(
+                "{} was set up by the Farhelm app on the computer that uses this Mac as a host. \
+                 Choose Uninstall in this host's menu in that app. If Farhelm.app is also installed \
+                 on this Mac, remove it first with `~/.local/bin/farhelm uninstall` (uninstalling \
+                 from the host's menu is refused while Farhelm.app is present).",
+                path_text(&executable)
+            );
+        }
         bail!(
             "{} is not a farhelm installed in Farhelm.app (it is not in \
              Farhelm.app/Contents/Versions/<version>/); run the installed one with \
@@ -180,19 +200,23 @@ pub(super) fn inspect_app(
     // the race-free installer write it (an installation id, a generation and
     // a state appended; farhelm_supervisor::installation). Only the first two
     // matter to this uninstaller.
-    let fields = match read_record(&record, &[2, 5], uid, true, classifier) {
+    let fields = match read_record(&record, &[2, 5], uid, true, classifier, RecordKind::App) {
         Ok(fields) => fields,
         Err(error)
             if error
                 .downcast_ref::<std::io::Error>()
                 .is_some_and(|io| io.kind() == ErrorKind::NotFound) =>
         {
-            return repair_refusal(&record, "it is missing");
+            return repair_refusal(RecordKind::App, &record, "it is missing");
         }
         Err(error) => return Err(error),
     };
     if fields[0] != RECORD_MAGIC {
-        return repair_refusal(&record, "its magic field is not farhelm-app-v2");
+        return repair_refusal(
+            RecordKind::App,
+            &record,
+            "its magic field is not farhelm-app-v2",
+        );
     }
     let link = link_field(&fields[1], &record)?;
     let installation_id = fields.get(2).cloned();
@@ -336,11 +360,16 @@ pub(super) fn inspect_app(
 /// become a symlink since, or the home folder been renamed).
 fn link_field(bytes: &[u8], record: &Path) -> Result<PathBuf> {
     if bytes.is_empty() || bytes.contains(&0) {
-        return repair_refusal(record, "its Terminal link is empty or contains NUL");
+        return repair_refusal(
+            RecordKind::App,
+            record,
+            "its Terminal link is empty or contains NUL",
+        );
     }
     let link = PathBuf::from(OsString::from_vec(bytes.to_vec()));
     if !link.is_absolute() || link.file_name() != Some(OsStr::new("farhelm")) {
         return repair_refusal(
+            RecordKind::App,
             record,
             "its Terminal link is not an absolute path to farhelm",
         );
@@ -483,10 +512,16 @@ pub(crate) mod tests {
 
     impl AppFixture {
         pub(crate) fn new() -> Self {
+            Self::with_home("home")
+        }
+
+        /// The fixture under a home folder called `name`, for tests about how
+        /// a path is printed.
+        pub(crate) fn with_home(name: &str) -> Self {
             let root = tempfile::tempdir().expect("fixture root");
             let home = fs::canonicalize(root.path())
                 .expect("physical root")
-                .join("home");
+                .join(name);
             let app = home.join("Applications/Farhelm.app");
             let contents = app.join("Contents");
             for dir in ["MacOS", "Resources", "Versions/1.2.3", "Versions/1.2.4"] {
@@ -623,6 +658,32 @@ pub(crate) mod tests {
         assert!(error.contains("~/.local/bin/farhelm uninstall"), "{error}");
     }
 
+    /// On a Mac that the app set up as a host, `farhelm uninstall` in a
+    /// session runs the host's program. That Mac need not have the app, so
+    /// the refusal points to the host's menu, and offers the Terminal command
+    /// only for an app of its own, which has to go first: the menu's uninstall
+    /// is refused while that app is there (R-MD97T).
+    #[test]
+    fn a_hosts_program_refuses_with_the_hosts_menu() {
+        let fixture = AppFixture::new();
+        let program = fixture.home.join(HOST_PROGRAM);
+        fs::create_dir_all(program.parent().unwrap()).unwrap();
+        fs::write(&program, b"host cli").unwrap();
+        let mut inputs = fixture.inputs();
+        inputs.current_exe = program.clone();
+        let error = inspect(&inputs).unwrap_err().to_string();
+        assert_eq!(
+            error,
+            format!(
+                "{} was set up by the Farhelm app on the computer that uses this Mac as a host. \
+                 Choose Uninstall in this host's menu in that app. If Farhelm.app is also \
+                 installed on this Mac, remove it first with `~/.local/bin/farhelm uninstall` \
+                 (uninstalling from the host's menu is refused while Farhelm.app is present).",
+                path_text(&program)
+            )
+        );
+    }
+
     /// The record is the ownership evidence: missing, foreign-magic,
     /// writable or malformed, it refuses before anything is planned.
     #[test]
@@ -650,11 +711,13 @@ pub(crate) mod tests {
                 .contains("writable")
         );
         fs::remove_file(&record).unwrap();
-        assert!(
-            inspect(&fixture.inputs())
-                .unwrap_err()
-                .to_string()
-                .contains("rerun the installer")
+        assert_eq!(
+            inspect(&fixture.inputs()).unwrap_err().to_string(),
+            format!(
+                "Cannot verify installer ownership record {}: it is missing. Rerun the installer, \
+                 or upgrade once to a release that writes uninstall metadata.",
+                path_text(&record)
+            )
         );
     }
 

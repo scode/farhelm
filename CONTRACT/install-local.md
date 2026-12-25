@@ -97,8 +97,8 @@ uninstall command's own contract (`crates/farhelm/src/uninstall/CONTRACT.md`) an
 - R-K6457: Ambiguous ownership or an unsupported installation produces an actionable refusal before any change.
 - R-6G602: Uninstall stops, disables and removes no systemd user service, including units the removed
   `farhelm helm setup` wrote, and examines no processes on Linux; docs say how to remove the units by hand.
-- R-S2GM6: Uninstall retains persistent user data (list in detail), names the retained locations on completion, and
-  never presents itself as erasing all traces.
+- R-S2GM6: Uninstall retains persistent user data (list in detail), names the retained data folders it knows on
+  completion, and never presents itself as erasing all traces.
 - R-YRHPX: There is no `--purge` in this first version of uninstall (accepted).
 - R-E9EEE: Uninstall leaves project directories, agent harness installations and data, independent dependencies and
   unrelated files untouched, and never removes or re-permissions shared parent directories.
@@ -136,8 +136,8 @@ uninstall command's own contract (`crates/farhelm/src/uninstall/CONTRACT.md`) an
   without doing it.
 - R-KRH2Q: On macOS uninstall also reads locks: the supervisor's and helm's state-directory locks, and per-version locks
   inside the app.
-- R-697Z8: A version in use refuses uninstall with nothing removed, naming the version and an `lsof` command; a held
-  lock is reported as such, not as proof of what runs.
+- R-697Z8: A version in use refuses uninstall with nothing removed, naming the version and an `lsof` command (only the
+  path when it cannot be quoted safely); a held lock is reported as such, not as proof of what runs.
 - R-6W247: On a volume where the locks cannot be taken, uninstall refuses and says how to remove Farhelm by hand.
 - R-81WC2: Uninstall neither forcibly terminates agents nor claims all processes stopped, and explains the stopping
   prerequisite before removal, even with `--yes`.
@@ -489,10 +489,15 @@ enforced_by: review
 ### R-S2GM6: What uninstall keeps
 
 Persistent user data is retained, including session history, attachments, credentials, the host registry, preferences,
-logs, cached payloads, repository caches, and prepared checkouts inside the configured checkout roots. Completion names
-the retained data locations; retaining data must not be presented as erasing all traces of Farhelm.
+logs, cached payloads, repository caches, and prepared checkouts inside the configured checkout roots. Retaining data
+must not be presented as erasing all traces of Farhelm.
 
-enforced_by: test:scripts/test-uninstall.py::test_fresh_preview_and_remove, review
+The preview and completion name the data folders uninstall knows, the one the shell selects and the default one, that
+exist when it makes its plan. When neither exists, it says so. Checkout folders are not named, and the preview says that
+other custom locations are untouched.
+
+enforced_by: test:scripts/test-uninstall.py::test_fresh_preview_and_remove,
+test:crates/farhelm/src/uninstall.rs::the_kept_data_folders_that_exist_are_named_before_and_after, review
 
 ### R-YRHPX: No purge
 
@@ -615,7 +620,8 @@ test:crates/farhelm/src/uninstall.rs::a_version_in_use_refuses_naming_it_and_rem
 ### R-697Z8: A version in use
 
 A version in use refuses with nothing removed, naming the version and an `lsof` command on its program that shows what
-holds it. A held lock is reported as such, not as proof of what is running.
+holds it. The command works when pasted. A path that is not UTF-8 or holds a control character is named without a
+command. A held lock is reported as such, not as proof of what is running.
 
 Why: a lock says only that something holds it, not what, and it need not be Farhelm.
 

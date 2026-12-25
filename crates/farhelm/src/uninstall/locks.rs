@@ -42,6 +42,7 @@
 //! proof that a process is running: a lock directory can be left by a
 //! crash (R-2MJM0 forbids describing a file's existence as such proof).
 
+use super::ownership::{FLAT_RECORD, lsof_command, pasteable, remove_by_hand};
 use anyhow::{Context as _, Result, bail};
 use std::{
     fs,
@@ -52,7 +53,7 @@ use std::{
 
 /// The installer's lock directory name inside the install directory
 /// (`LOCK_DIR` in scripts/install.sh).
-const INSTALL_LOCK: &str = ".farhelm-install.lock";
+pub(super) const INSTALL_LOCK: &str = ".farhelm-install.lock";
 /// The supervisor's state-directory lock (`supervisor.lock`).
 const SUPERVISOR_LOCK: &str = "supervisor.lock";
 /// The helm's state-directory lock (`helm-token.lock`). Named through the
@@ -82,26 +83,24 @@ impl InstallLock {
                     .map(|pid| format!(" (it records pid {})", pid.trim()))
                     .unwrap_or_default();
                 // A journal means an installer stopped partway through
-                // replacing files, and only the installer can restore the
-                // previous installation from it. Without one (an install or
-                // uninstall interrupted before or after its changes, this
-                // command's own Ctrl-C included), the lock is only a marker
-                // the user can clear once its process is gone, without a
-                // reinstall.
+                // replacing files. Only an installer could restore the
+                // previous installation from it, and none runs on Linux any
+                // more, so what is left is removing everything by hand.
+                // Without one (an install or uninstall interrupted before or
+                // after its changes, this command's own Ctrl-C included), the
+                // lock is only a marker the user can clear once its process
+                // is gone.
                 let advice = if dir.join("journal").exists() {
-                    "an install or update may be running, or one was interrupted partway; wait for it \
-                     to finish, or re-run the installer, which restores the previous installation \
-                     from the interrupted run's journal, then retry uninstall"
-                        .to_string()
-                } else if let Some(path) = dir
-                    .to_str()
-                    .filter(|text| !text.chars().any(char::is_control))
-                {
+                    format!(
+                        "an install or update may be running, or one was interrupted partway. If one \
+                         is running, wait for it to finish, then retry uninstall. Otherwise, {}.",
+                        remove_by_hand(&install_root.join(FLAT_RECORD))
+                    )
+                } else if let Some(path) = pasteable(&dir) {
                     format!(
                         "an install, update or uninstall may be running, or one was interrupted; once \
                          the recorded process is not running, remove the lock with `rm -f {pid} && \
-                         rmdir {dir}` (or re-run the installer, which clears it), then retry \
-                         uninstall",
+                         rmdir {dir}`, then retry uninstall",
                         pid = farhelm_proto::text::shell_quote(&format!("{path}/pid")),
                         dir = farhelm_proto::text::shell_quote(path),
                     )
@@ -110,9 +109,9 @@ impl InstallLock {
                     // the path cannot be printed faithfully on one line,
                     // leave recovery manual rather than offer a command that
                     // could remove a different path or execute substitutions.
-                    "an install, update or uninstall may be running, or one was interrupted; once \
-                     the recorded process is not running, remove the lock directory shown above \
-                     by hand (or re-run the installer, which clears it), then retry uninstall"
+                    "an install, update, or uninstall may be running, or one was interrupted. Once \
+                     the recorded process is not running, remove that lock folder by hand, then \
+                     retry uninstall."
                         .to_string()
                 };
                 bail!(
@@ -325,10 +324,12 @@ impl RuntimeLocks {
             Err(fs::TryLockError::WouldBlock) => bail!(
                 "{} is held by another process, usually a Farhelm supervisor using {} that \
                  uninstall did not stop (uninstall stops only one this installation's app \
-                 recorded starting); `lsof {}` shows which. Stop it, then retry uninstall",
+                 recorded starting){}. Stop it, then retry uninstall",
                 super::path_text(&path),
                 super::path_text(state_dir),
-                super::path_text(&path)
+                lsof_command(&path)
+                    .map(|command| format!("; `{command}` shows which"))
+                    .unwrap_or_default()
             ),
             Err(fs::TryLockError::Error(error)) => {
                 Err(error).with_context(|| format!("locking {}", super::path_text(&path)))
@@ -399,7 +400,7 @@ mod tests {
             .split_once("remove the lock with `")
             .expect("command advice")
             .1
-            .split_once("` (or re-run")
+            .split_once("`, then retry")
             .expect("end of command")
             .0;
         assert_eq!(
@@ -449,13 +450,45 @@ mod tests {
                 .expect("stale lock refuses")
                 .to_string();
             assert!(error.contains(&super::super::path_text(&dir)), "{error}");
-            assert!(error.contains("by hand"), "{error}");
+            assert!(
+                error.ends_with("remove that lock folder by hand, then retry uninstall."),
+                "{error}"
+            );
             assert!(
                 !error.contains("rm -f") && !error.contains("rmdir"),
                 "{error}"
             );
             assert!(dir.join("pid").is_file(), "the refusal changes nothing");
         }
+    }
+
+    /// A lock with a journal says how to remove the installation by hand.
+    ///
+    /// Why: the journal belongs to an installer that stopped halfway, and no
+    /// installer runs on Linux any more to finish or undo its work. Spec: the
+    /// refusal names the program, the record and the lock folder to delete,
+    /// does not mention rerunning an installer, and changes nothing.
+    #[test]
+    fn an_interrupted_installers_lock_names_the_by_hand_removal() {
+        let root = tempfile::tempdir().expect("install root");
+        let dir = root.path().join(INSTALL_LOCK);
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("journal"), b"journal").unwrap();
+        fs::write(root.path().join(FLAT_RECORD), b"record").unwrap();
+        let error = InstallLock::acquire(root.path())
+            .err()
+            .expect("an interrupted install refuses")
+            .to_string();
+        let [program, record, lock] = ["farhelm", FLAT_RECORD, INSTALL_LOCK]
+            .map(|name| super::super::path_text(&root.path().join(name)));
+        assert!(
+            error.ends_with(&format!(
+                ". Otherwise, stop Farhelm, then delete {program}, {record}, and {lock} by hand."
+            )),
+            "{error}"
+        );
+        assert!(!error.contains("run the installer"), "{error}");
+        assert!(dir.join("journal").exists());
     }
 
     /// The installation locks refuse when another run holds either, are
@@ -504,11 +537,12 @@ mod tests {
     /// created and locked before it can be treated as idle. Spec: with
     /// another descriptor holding either lock, acquire refuses naming it;
     /// with both free, both are taken and released on drop, even when the
-    /// directory was missing.
+    /// directory was missing. The `lsof` command names the lock exactly as a
+    /// shell reads it, also in a folder with an accent and a space.
     #[test]
     fn runtime_locks_refuse_while_held_and_lock_a_missing_state_dir() {
         let base = tempfile::tempdir().expect("base");
-        let state = base.path().join("state");
+        let state = base.path().join("état local");
         assert!(!state.exists(), "the first launch has not made state yet");
         let held = RuntimeLocks::acquire(std::slice::from_ref(&state))
             .expect("create and lock the missing state dir");
@@ -541,13 +575,14 @@ mod tests {
                 .err()
                 .expect("a held lock refuses")
                 .to_string();
+            let physical = fs::canonicalize(state.join(name)).expect("lock path");
             let remedy = if name == HELM_LOCK {
-                "quit Farhelm Desktop"
+                "quit Farhelm Desktop".to_string()
             } else {
-                "lsof"
+                format!("`lsof '{}'` shows which", physical.display())
             };
             assert!(
-                refusal.contains(name) && refusal.contains(remedy),
+                refusal.contains(name) && refusal.contains(&remedy),
                 "{refusal}"
             );
             drop(holder);

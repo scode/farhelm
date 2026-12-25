@@ -71857,3 +71857,76 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   fragment), execution blocks and brings the item back to the maintainer.
 - Execution: Fixed as decided. Change `ylrxsqsp`, bookmark `plan/host-uninstall-is-complete/01-truthful-outcome`,
   [#6384](https://github.com/scode/farhelm/pull/6384/changes).
+
+## uninstall-lsof-command-escapes-accents.md
+
+- Outcome: `fix code`
+- Assessment: Someone whose Mac home folder or data folder has an accented or non-English letter in its path tries to
+  uninstall while something still uses Farhelm. Uninstall refuses and prints a command that should show what to quit.
+  Pasted into a terminal, that command looks for a file that doesn't exist, so they don't learn what is in the way.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. uninstall.rs:266-273 and
+  uninstall/locks.rs:325-333 print `lsof` with path_text. path_text (uninstall/ownership.rs:411-424) double-quotes the
+  path and writes every byte outside printable ASCII as a literal \xNN, which a shell leaves unchanged inside double
+  quotes. InstallLock::acquire (locks.rs:97-117) already uses farhelm_proto::text::shell_quote and notes that
+  'Diagnostic byte escapes are not shell arguments'. The test at uninstall.rs:680 pins the wrong form with an ASCII
+  path. R-4MRGE trusts paths not to hold characters a shell interprets; an accented letter is not one, so it is no
+  cover. Not verified: The shell behavior is standard quoting; it was not run. Bucket: `other`. other is right: a broken
+  hint in a safe refusal. What settles it: R-697Z8 (CONTRACT/install-local.md): a version in use refuses 'naming the
+  version and an `lsof` command on its program that shows what holds it'. R-5P1FX: 'The `lsof` command shows which
+  process holds the lock.' The fallback is decided too: the outcome displayed-recovery-paths-shell-quoting.md quotes the
+  paths and 'prints only the path, without a command, when it cannot be quoted safely'.
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Print both commands with the existing shell quoting helper, give no command when the path holds
+  control characters, as the stale-lock advice does, and give the test a path with an accent. About 45 lines, tests
+  included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`,
+  the queue removal or the changelog fragment), execution blocks and brings the item back to the maintainer.
+- Execution: Fixed as decided. Change `yyroqqmu`, bookmark `plan/host-uninstall-is-complete/02-working-advice`,
+  [#6386](https://github.com/scode/farhelm/pull/6386/changes).
+
+## uninstall-omits-retained-data-locations.md
+
+- Outcome: `fix code`
+- Assessment: After uninstalling, Farhelm says only that user data was kept, not where. On a Mac whose terminal uses a
+  custom data location, the plan shown beforehand names only that folder, although the app opened normally keeps its
+  data in the default one, which also stays. Someone who wants to delete everything can miss it. Confirmed. Checked on
+  main (`230cbcdb1`) by reading the code, not reproduced. uninstall.rs:205 prints only 'Farhelm uninstalled. User data
+  was retained.' The preview (152) prints one 'retain data under' line, for the shell-selected folder, though
+  runtime_state_dirs (455-462) adds the default folder on macOS. R-S2GM6's detail says 'Completion names the retained
+  data locations'. The test it cites (scripts/test-uninstall.py:234-250) never looks for the location in the output. The
+  missing location on completion affects every uninstall; the incomplete preview affects only a shell with a custom data
+  location. Bucket: `other`. other is right: information only, nothing is lost.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: Name each kept data folder that exists, in both the plan and the final message, and check it in
+  the uninstall tests. Whether to also mention checkout folders is a small choice; the plan already says other custom
+  locations are untouched. About 35 lines, tests included.
+- Execution: Fixed as decided. Change `yyroqqmu`, bookmark `plan/host-uninstall-is-complete/02-working-advice`,
+  [#6386](https://github.com/scode/farhelm/pull/6386/changes).
+
+## linux-uninstall-advises-refused-installer.md
+
+- Outcome: `fix code`
+- Assessment: Someone runs Farhelm's uninstall command on a Linux machine, for example on a host the app set up. It
+  safely refuses, but says to run the installer again, and the installer refuses to run on Linux. The user is left
+  without a working next step. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. Texts:
+  uninstall/locks.rs:91-95, 106 and 116; repair_refusal, ownership.rs:190-195; the digest mismatch,
+  ownership.rs:338-343. scripts/install.sh:714-724 exits with 'This installer only supports macOS for now.' before any
+  change. Correction: the finding's route limit is too narrow. The app sets up Linux hosts with the program at
+  ~/.local/lib/farhelm/farhelm (crates/farhelm-helm/src/provisioning/plan.rs:702) and no helm source writes the
+  .farhelm-installation record, so running that program's uninstall reaches inspect_flat's 'it is missing; rerun the
+  installer' refusal (ownership.rs:124-135) in a current build. The interrupted-install and digest cases still need an
+  installer-made Linux install, which the current installer can't make. Not verified: Whether a saved copy of an old
+  Linux-capable installer still finds current releases. Not run. Bucket: `other`. other is right: a safe refusal with
+  unusable advice.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: On Linux, say instead that a host the app set up is uninstalled from that host's menu in the app,
+  and otherwise give the by-hand steps: stop Farhelm, then delete the program and its record. Adjust the two tests that
+  require 'rerun the installer' and the matching sentence in the install guide. About 45 lines, tests included.
+- Execution: Fixed as decided. Change `yyroqqmu`, bookmark `plan/host-uninstall-is-complete/02-working-advice`,
+  [#6386](https://github.com/scode/farhelm/pull/6386/changes).

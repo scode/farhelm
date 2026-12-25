@@ -3126,10 +3126,6 @@ consequences.
   `the_helper_asks_for_a_retry_when_the_version_is_gone` (`version_lock.rs:430`) claims the held-version case (status
   75), but only the renamed and bad-descriptor cases run (`R-7340V`).
 
-- [`uninstall-lsof-command-escapes-accents.md`](uninstall-lsof-command-escapes-accents.md) — The `lsof` commands
-  uninstall prints (`farhelm/src/uninstall.rs:269`, `uninstall/locks.rs:325`) use `path_text`'s `\xNN` escapes instead
-  of shell quoting, so they fail for non-ASCII paths (`R-697Z8`, `R-5P1FX`).
-
 - [`linux-uninstall-ownership-tests-too-loose.md`](linux-uninstall-ownership-tests-too-loose.md) — Test gap: four tests
   in `farhelm/src/uninstall/ownership.rs` (`:541`, `:597`, `:618`, `:664`) would pass without the program type check,
   the record size limit or the record's owner check (`R-FNGF0`, `R-K6457`).
@@ -3137,14 +3133,6 @@ consequences.
 - [`uninstall-stops-supervisor-before-noticing-app.md`](uninstall-stops-supervisor-before-noticing-app.md) —
   `lock_and_recheck` (`farhelm/src/uninstall.rs:430`) checks for an open app in two state folders only, so with another
   folder it stops the supervisor before `hold_versions` refuses (`R-VXAVN`).
-
-- [`uninstall-omits-retained-data-locations.md`](uninstall-omits-retained-data-locations.md) — Uninstall's completion
-  text (`farhelm/src/uninstall.rs:205`) does not name where data was kept, against `R-S2GM6`, and the preview omits the
-  default folder when the shell sets `XDG_STATE_HOME`.
-
-- [`linux-uninstall-advises-refused-installer.md`](linux-uninstall-advises-refused-installer.md) — Linux uninstall
-  refusals (`uninstall/locks.rs:91`, `ownership.rs:190`, `:342`) advise re-running the installer, which exits on Linux
-  (`install.sh:715`); the route to this version is unverified (`R-K6457`).
 
 - [`host-setup-probe-hides-hello-error.md`](host-setup-probe-hides-hello-error.md) — When a shell startup file on a host
   prints text, the host can't be added or updated, and the error neither names that likely cause nor says what to do; it
