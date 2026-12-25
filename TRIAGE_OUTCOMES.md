@@ -7277,23 +7277,6 @@
   hover tests instead, after checking that they cover the rule. No code change.
 - Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
-## second-press-on-tab-close-stacks-question.md
-
-- Outcome: `fix code`
-- Assessment: You double-click the close button on a shell tab. The first click opens the "close this tab?" question and
-  the second opens it again on top, so you may have to dismiss it twice. Confirmed. Checked on main (`230cbcdb1`) by
-  reading the code, not reproduced. close_on_outside_press in crates/gui/farhelm-gui/src/layers.rs ~1640 ignores presses
-  on the button that opened the question, and the button's handler (terminal/set.rs ~1968) calls ask_to_close (~720)
-  every time, overwriting the record of the first question. The wrong tab cannot be closed. The test at
-  terminal/set/tests.rs:3770 covers only another tab's button. Not verified: How the two questions look on screen.
-  Bucket: `other`. Other fits: an extra question, no wrong close.
-- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
-  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
-  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
-- Completion criteria: Either ignore a press while that tab's question is open, or let it close the question like other
-  menus' buttons. Coordinate with the plan in progress. About 35 lines, tests included.
-- Execution: planned in `plans/queue/tab-closes-ask-and-report.md`
-
 ## sidebar-help-covers-open-menu.md
 
 - Outcome: `fix code`

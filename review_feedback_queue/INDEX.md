@@ -2586,10 +2586,6 @@ consequences.
   (when a hover may replace a submenu) cites `submenu_help_leaves_the_parent_menu_clear`, a placement test that never
   opens a layer (`layers/CONTRACT.md:495`).
 
-- [`second-press-on-tab-close-stacks-question.md`](second-press-on-tab-close-stacks-question.md) — A double click on a
-  shell tab's × opens two identical close questions on top of each other, so one Cancel seems to do nothing
-  (`terminal/set.rs:720`).
-
 - [`sidebar-help-covers-open-menu.md`](sidebar-help-covers-open-menu.md) — With a row's menu open beside the sidebar,
   resting the pointer on a row draws its 310-pixel summary card over the menu (`layers/beside.rs:177`; `R-3Q60E`,
   `R-N5WFK`).

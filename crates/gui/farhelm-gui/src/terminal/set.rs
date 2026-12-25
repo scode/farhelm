@@ -715,6 +715,11 @@ fn closing(key: &str, id: &str, cx: &App) -> bool {
 /// reports an element's last bounds during the one frame that no longer draws it, so an anchor gone in that frame still
 /// gets the anchored question, which closes as its anchor goes.
 ///
+/// A press while this tab's question is already open does nothing: a press on a question's own anchor does not close it
+/// (R-GQ2XD), so without that a double-click on the × would stack a second copy to answer. Another tab's × replaces the
+/// question. Its press in the strip falls outside the question and has closed it already; the all-tabs list can open
+/// over the question, as that hangs from the list's own button, so there it is closed here.
+///
 /// The question names the tab as it was named when it opened and acts on its id, so a tab before it closing in the
 /// meantime closes the right one. The set records the question's layer ([`TerminalSet::asking`]), so the strip's ×
 /// stays shown while its question is open, even once the pointer has left the tab for the question.
@@ -727,11 +732,22 @@ fn ask_to_close(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let mark = Mark::take(cx);
     if skips {
         set.update(cx, |set, cx| set.close_tab(id, cx));
         return;
     }
+    let open = set
+        .read(cx)
+        .asking
+        .clone()
+        .filter(|(_, layer)| layers::is_open(*layer, window, cx));
+    if let Some((asked, layer)) = open {
+        if asked == id {
+            return;
+        }
+        layers::close(layer, window, cx);
+    }
+    let mark = Mark::take(cx);
     let question = Question::new(
         format!("Close {label}?"),
         Answer::new(
@@ -1147,10 +1163,11 @@ pub struct TerminalSet {
     /// Whether the terminals are inert ([`TerminalSet::set_inert`]), which new tabs take on too.
     inert: bool,
     /// The tab whose close question was asked last, by id, and the question's layer: while that layer is open, the
-    /// tab's × stays shown ([`TerminalSet::strip`]). Never cleared, only replaced: the layer manager says whether the
-    /// layer is still open whenever the strip draws, so a question answered, cancelled or dismissed some other way
-    /// needs no bookkeeping here. Only the last one matters, since a press on another tab's × closes the open question
-    /// before it asks its own. The session header keeps its questions the same way (`session_pane::header`'s `asked`).
+    /// tab's × stays shown ([`TerminalSet::strip`]) and asks nothing more ([`ask_to_close`]). Never cleared, only
+    /// replaced: the layer manager says whether the layer is still open, so a question answered, cancelled or dismissed
+    /// some other way needs no bookkeeping here. Only the last one matters, since another tab's × closes the open
+    /// question before it asks its own. The session header keeps its questions the same way
+    /// (`session_pane::header`'s `asked`).
     asking: Option<(String, LayerId)>,
     /// Each listed shell tab's × anchor, by tab id, as the strip last drew it: the close shortcut asks its question
     /// under the shown tab's × as the × itself does ([`TerminalSet::close_shown`]), and an [`Anchor`] is made only while
@@ -2056,7 +2073,7 @@ impl TerminalSet {
                 } else {
                     format!("Close {label} and stop its shell and running processes")
                 };
-                IconButton::new(
+                let close = IconButton::new(
                     close_element_id(&id),
                     Icon::Close,
                     format!("Close {label}"),
@@ -2073,7 +2090,14 @@ impl TerminalSet {
                 .first_click_only(skips)
                 .on_click(move |_, window, cx| {
                     ask_to_close(&set, &id, &label, skips, &anchor, window, cx)
-                })
+                });
+                // A press while the question is open does nothing, so it must not take the keyboard out of the question
+                // either: Enter after a double-click still answers it (R-KR9GC).
+                if asked {
+                    close.keeps_focus_on_press()
+                } else {
+                    close
+                }
             };
             let close_selector = close_element_id(&id);
             // The × over the tab's leading slot: placed by a box that takes no input, around a box as large as the ×

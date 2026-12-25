@@ -673,6 +673,10 @@ retired: R-KCWCF
   session confirmations are skipped, and that slower deliberate clicks still close tab after tab. This adds to the
   2026-12-19 confirmation of when a new tab's close button takes the pointer. Source: triage outcome
   `second-close-click-ends-next-tab.md`, executed by the `questions-need-a-fresh-click` plan.
+- 2026-12-24 (R-Z8SP5): by the maintainer's decision to ignore stray input everywhere, a second press on a tab's close
+  button no longer asks its question again. That the press is ignored, rather than closing the question, was the plan's
+  choice; the outcome allowed either. Source: triage outcome `second-press-on-tab-close-stacks-question.md`, executed by
+  the `tab-closes-ask-and-report` plan.
 
 - 2026-12-19 (R-K9KZ9): the maintainer confirmed that Claude Code should send a fixed placeholder to tokenless endpoints
   on recipe and SSH hosts, accepting that these endpoints must ignore the bearer header. Claude Code 2.1.353 refused

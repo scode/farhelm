@@ -76,8 +76,8 @@ never on what is current when the answer arrives.
 - R-4F46F: An inline question is not a layer; it takes focus unless the user moved on, and returns it inside its owner.
 - R-KB8RG: Escape on an inline question is Cancel and does not reach the owner's dialog.
 - R-66F7N: An anchored question's text stops at about twelve lines; a host-value line scrolls instead.
-- R-GQ2XD: An anchored question closes on a press outside it, which nothing vetoes, when its subject is gone, and when
-  its anchor goes.
+- R-GQ2XD: An anchored question closes on a press outside it, its anchor and any menu opened over it, which nothing
+  vetoes, when its subject is gone, and when its anchor goes. A press on its anchor does not close it.
 
 **Rewording in place**
 
@@ -342,12 +342,14 @@ test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_anchored_question_quoting_a_
 
 ### R-GQ2XD: How long an anchored question lives
 
-An anchored question closes when the user presses outside it, which nothing can veto, when its subject is gone, and when
-its anchor (the control it hangs from) goes, even while its subject is still there: a question asked under the
-terminal's all-tabs button closes when that button hides, although its tab still exists (R-2805S). It does not move to
-the middle of the window.
+An anchored question closes when the user presses outside it, its anchor (the control it hangs from) and any menu opened
+over it (the all-tabs list, R-HGHZ2), which nothing can veto, when its subject is gone, and when its anchor goes, even
+while its subject is still there: a question asked under the terminal's all-tabs button closes when that button hides,
+although its tab still exists (R-2805S). It does not move to the middle of the window. A press on the anchor leaves the
+question open, so the anchor's own handler must allow for a question that is already open, or it asks a second time.
 
 enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_second_press_on_a_tabs_close_leaves_its_one_question_open,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_anchored_question_sits_below_its_anchor_and_closes_like_a_menu,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_closes_when_its_subject_is_gone
 
