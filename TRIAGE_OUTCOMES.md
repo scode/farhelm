@@ -1229,24 +1229,6 @@
   first statement to a refusal of the final delete, and name the longer gaps in the second. No code change.
 - Execution: planned in `plans/queue/rules-sessions-and-launching.md`
 
-## trailing-r-53q3v-omits-refusal-wait.md
-
-- Outcome: `fix spec`
-- Assessment: After an action is refused, Farhelm ignores Enter until the refusal is on screen, so you cannot retry
-  something you have not read. One rule reads as if Enter works at once, so a reader could remove that wait as a
-  mistake. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. R-53Q3V says "A fresh Enter
-  there retries the action (including a deletion) even if..." with no mention of the wait. R-VMEW7 says answers other
-  than Cancel do nothing until the refusal is on screen, and prompt.rs implements that when it settles (it advances its
-  wording counter). The app behaves safely; only the rule text is incomplete. Bucket: `other`. `other` is right: the
-  product already does the safe thing.
-- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
-  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
-  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
-  For this finding that means `fix spec`. Rules to change: R-53Q3V.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add the
-  condition to the rule, or point it at the rule that has it. No code change.
-- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
-
 ## trailing-enter-sends-fragment-when-default-withdrawn.md
 
 - Outcome: `fix spec+code`

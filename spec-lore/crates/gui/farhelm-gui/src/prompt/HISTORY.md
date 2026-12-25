@@ -72,6 +72,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   choice, approved with the wording. For keys on a Cancel wholly out of view this narrows "Cancel and Escape still act
   at once" of 2026-12-22; Escape is unchanged. Source: triage outcome
   `trailing-scrollable-question-drawn-bounds-clipping.md` and the planning answers for `launcher-environments-explain`.
+- 2026-12-24 (R-53Q3V): the maintainer approved adding R-VMEW7's condition to R-53Q3V: a fresh Enter retries only once
+  the refusal is on screen. The app already waited, but R-53Q3V read as if Enter worked at once, so the wait could have
+  been removed as a mistake. Source: triage outcome `trailing-r-53q3v-omits-refusal-wait.md`, plan
+  `rules-terminal-and-agents`.
 
 ## Earlier behavior
 

@@ -1392,10 +1392,6 @@ consequences.
   text: `R-SBZ3E` says every refused Replace has already created its new session (contradicting `R-2PHC8`), and
   `R-MSEN9` calls accepted gaps that last as long as the question "1-frame".
 
-- [`trailing-r-53q3v-omits-refusal-wait.md`](trailing-r-53q3v-omits-refusal-wait.md) — Spec text: `R-53Q3V` still says a
-  fresh Enter on a refused answer retries at once, without the wait for the refusal to be shown that #5941 added
-  (`R-VMEW7`).
-
 - [`trailing-enter-sends-fragment-when-default-withdrawn.md`](trailing-enter-sends-fragment-when-default-withdrawn.md) —
   When an agent withdraws the highlighted slash command just before Enter and nothing else matches
   (`direct_agent/view.rs:4871`), the unfinished text and attached files are sent as a prompt (`R-51AQN` is unclear,
