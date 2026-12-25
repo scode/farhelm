@@ -27,6 +27,10 @@ SAMPLE = 1
 REMOTE_PERIOD = 5
 REMOTE_TIMEOUT = 6
 SERVICE = 'farhelm-supervisor.service'
+# The host compares the app's start time from these samples with the one the
+# gates read, as text. `ps` prints it in the caller's language and time zone,
+# so both use exactly this environment.
+PS_ENV = {'LC_ALL': 'C', 'TZ': 'UTC'}
 
 
 def local(home, run=subprocess.run):
@@ -44,7 +48,7 @@ def local(home, run=subprocess.run):
         if not re.fullmatch(r'\d+\.\d+\.\d+(?:-(?:rc|dev)\.\d+)?', version):
             raise ValueError('unrecognized marker')
     output = run(['/bin/ps', '-axwwo', 'pid=,ppid=,lstart=,comm='], capture_output=True,
-                 check=True, timeout=3, env={'LC_ALL': 'C'}).stdout
+                 check=True, timeout=3, env=PS_ENV).stdout
     desktop, payloads = [], []
     for line in output.decode(errors='replace').splitlines():
         fields = line.split(maxsplit=7)

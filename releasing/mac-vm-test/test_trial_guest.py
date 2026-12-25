@@ -1,6 +1,7 @@
 """Offline evidence for the boundary between guest inspection and manual input."""
 
 import hashlib
+from itertools import chain, repeat
 import json
 from pathlib import Path
 import shutil
@@ -11,6 +12,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import trial_commands as commands
+import trial_monitor
 from trial_guest import STAGED_FILES, FRESH, INSTALLER, UPDATER, install_command, observe, track_desktop
 
 
@@ -104,6 +106,78 @@ class TrialGuestTests(unittest.TestCase):
         observe(self.ops, 'restarted', {})
         with self.assertRaisesRegex(RuntimeError, 'local supervisor'):
             observe(self.ops, 'local', {})
+
+    def start_override(self, readings):
+        """Launch the old app with the override. Its log gives `readings` in turn, then repeats the last one.
+
+        The clock moves only when the wait pauses, so a test decides how long the app takes without sleeping.
+        """
+        self.ops.task['pass_id'] = UPDATER
+        self.ops.context.update(update_path='override')
+        self.settings.parent.mkdir(parents=True)
+        self.settings.write_text('{"install_updates_automatically":false}')
+        running = dict(self.ops.version.return_value, desktop_pids=[2], running_versions=['1.0.0'])
+        operations = chain(['launch_override'], repeat('update_logs'))
+        logs = chain(readings, repeat(readings[-1]))
+        now = [0]
+
+        def perform(name):
+            """One launch, then nothing but readings of its log."""
+            self.assertEqual(name, next(operations))
+            return {'running': running} if name == 'launch_override' else next(logs)
+
+        def pause(seconds):
+            """Advance the injected clock."""
+            now[0] += seconds
+
+        self.ops.perform.side_effect = perform
+        self.facts = {}
+        observe(self.ops, 'override', self.facts, clock=lambda: now[0], pause=pause)
+
+    def test_override_waits_for_a_late_startup_line(self):
+        """The app is up before its updater writes the line, so an early look must not fail the trial."""
+        line = 'updater: FARHELM_DESKTOP_UPDATE_LATEST override is active'
+        self.start_override([{'available': False, 'reason': 'launch log has not appeared yet'},
+                             {'available': True, 'lines': []}, {'available': True, 'lines': [line]}])
+        self.assertEqual(self.facts['logs']['lines'], [line])
+        self.assertEqual(self.facts['wait_seconds'], 2)
+
+    def test_missing_override_line_fails_at_the_deadline(self):
+        """An app that never got the override still fails, later than its 30-second login lookup can last."""
+        last = {'available': True, 'lines': ['updater: active for bundle']}
+        with self.assertRaisesRegex(RuntimeError, 'missing override startup announcement'):
+            self.start_override([last])
+        self.assertEqual(self.facts['logs'], last)
+        self.assertEqual(self.facts['wait_seconds'], 60)
+
+    def test_only_a_bonus_restart_waits_for_the_supervisor(self):
+        """A bonus upgrade checks survival right after the restart. A P0 pair has to reach its Update action."""
+        state = {'trial_desktop': {'pid': 1, 'start': 'old'}}
+        for pair, expected in [('upgrade-v1.0.0', True), (INSTALLER, False), (UPDATER, False)]:
+            with (self.subTest(pair=pair), patch.object(commands, 'observe'),
+                  patch.object(commands, 'desktop', return_value={'pid': 2, 'start': 'new'}),
+                  patch.object(commands, 'wait_running') as wait):
+                self.ops.task['pass_id'] = pair
+                commands.gate(self.ops, dict(state), 'restarted', {'versions': {}})
+                self.assertIs(wait.call_args.kwargs['supervisor'], expected)
+                self.assertEqual(wait.call_args.kwargs['previous_pids'], [1])
+
+    def test_start_time_reads_like_the_monitor(self):
+        """The host compares the gate's start time with the monitor's as text.
+
+        A guest's time zone or a truncated line must not make one process look like two, so both calls to `ps` get
+        the same environment, nothing inherited, and full width.
+        """
+        stamp = 'Wed Jan  7 12:00:00 2026'
+        program = self.ops.home / 'Applications/Farhelm.app/Contents/MacOS/farhelm-desktop'
+        self.ops.command.return_value = {'stdout': f'{stamp} {program}\n'}
+        gate = commands.desktop(self.ops, {'desktop_pids': [10]})
+        run = Mock(return_value=subprocess.CompletedProcess([], 0, f'10 1 {stamp} {program}\n'.encode()))
+        sample, = trial_monitor.local(self.ops.home, run)['desktop']
+        self.assertEqual(gate, {'pid': sample['pid'], 'start': sample['started']})
+        for call in (self.ops.command.call_args, run.call_args):
+            self.assertEqual(call.kwargs['env'], {'LC_ALL': 'C', 'TZ': 'UTC'})
+            self.assertIn('ww', call.args[0][1])
 
     def test_override_removal_needs_distinguishable_default(self):
         """Promotion during discovery means the endpoint cannot disprove a leaked override."""

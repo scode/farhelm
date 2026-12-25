@@ -2451,25 +2451,6 @@
   the current test guards against. About 60 lines, tests included.
 - Execution: planned in `plans/queue/tools-spec-lookup.md`
 
-## trailing-trial-override-races-updater-startup-log.md
-
-- Outcome: `fix code`
-- Assessment: A release trial starts the app with a test update source and at once looks for a line in its log. The app
-  may not have written it yet, so the trial fails although nothing is wrong. Confirmed. Checked on main (`230cbcdb1`) by
-  reading the code, not reproduced. releasing/mac-vm-test/trial_guest.py about 124-136 reads the update logs once after
-  launching. wait_running (guest_ui.py:22-41) is satisfied by the background service that survived the restart. The app
-  looks up the login environment before it starts the updater, and updater.rs:390 then writes the line. No human step
-  falls in between, and the gate retries only the 'remote' action. Corrected: the login lookup may take up to 30 seconds
-  (login_path.rs:19), not 5. The Skydive bonus check shares this gate. Not verified: The real timing, and so how often
-  the race is lost. Bucket: `other`. The bucket fits, but this is the most worthwhile of the release tooling findings.
-- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
-  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
-  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
-  that means `fix code`.
-- Completion criteria: Poll the logs until the line appears, with a deadline longer than the login lookup's limit. About
-  20 lines, tests included.
-- Execution: planned in `plans/queue/tools-release-checks.md`
-
 ## trailing-trial-staging-failure-wedges-pair.md
 
 - Outcome: `fix code`
@@ -2486,24 +2467,6 @@
   that means `fix code`.
 - Completion criteria: Clear the pending task when staging fails before the guest has started. Alternative: give the
   trial the same failed-export escape Skydive has. About 30 lines, tests included.
-- Execution: planned in `plans/queue/tools-release-checks.md`
-
-## trailing-trial-ps-lstart-tz-and-width-mismatch.md
-
-- Outcome: `fix code`
-- Assessment: A release trial compares process start times read in two slightly different ways. With a custom time zone
-  set or a very long command line, the same process can look different and the trial fails wrongly. Confirmed. Checked
-  on main (`230cbcdb1`) by reading the code, not reproduced. releasing/mac-vm-test/trial_commands.py about line 57 keeps
-  the caller's environment and does not ask for full width. trial_monitor.py:44 uses a clean environment and full width.
-  trial.py observed_prefix compares the two. guest_operations uses UTC for its own start times. Not verified: Whether
-  the test machines set a time zone variable, which the time mismatch needs. Bucket: `other`. The bucket fits, very
-  rare.
-- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
-  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
-  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
-  that means `fix code`.
-- Completion criteria: Use the same fixed environment and full-width option in both places. About 10 lines, tests
-  included.
 - Execution: planned in `plans/queue/tools-release-checks.md`
 
 ## trailing-r-9a5tq-rewrite-and-r-bq832-miscitation.md
@@ -2585,24 +2548,6 @@
   that means `fix code`.
 - Completion criteria: Mark the run failed only for errors in the top tier and for permission blocks, record the others
   as could not run, and align the guide's stop wording. About 40 lines, tests included.
-- Execution: planned in `plans/queue/tools-release-checks.md`
-
-## trailing-skydive-bonus-upgrade-skips-supervisor-wait.md
-
-- Outcome: `fix code`
-- Assessment: In a release test's optional upgrade check, the tool can look before the new background service has
-  started. It then reports a failure although the upgrade is working. Confirmed. Checked on main (`230cbcdb1`) by
-  reading the code, not reproduced. releasing/mac-vm-test/trial_commands.py gate waits for the supervisor only for the
-  'local' action, while the bonus check in skydive_commands.py requires the new supervisor at once (see also
-  checkpoint_contract.py:124). Corrected for likelihood: skydive_assignment.py:171-174 tells the operator to wait for a
-  usable list and a connected local machine first, so the race is rare. Not verified: The real startup timing was not
-  measured. Bucket: `other`. The bucket fits, rare maintainer tooling.
-- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
-  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
-  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
-  that means `fix code`.
-- Completion criteria: Ask the existing wait to include the supervisor for this check as well. About 12 lines, tests
-  included.
 - Execution: planned in `plans/queue/tools-release-checks.md`
 
 ## trailing-skydive-reconcile-skips-non-common-desktop-track.md

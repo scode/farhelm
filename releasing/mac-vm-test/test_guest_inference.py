@@ -84,6 +84,8 @@ class GuestInferenceTests(unittest.TestCase):
         self.directory.chmod(0o775)
         original = '[features]\nshell_tool = true\n[projects."/guest"]\ntrust_level = "trusted"\n'
         self.config.write_text(original)
+        # Under umask 002 the file would be group-writable, which setup refuses.
+        self.config.chmod(0o644)
         self.configure()
         self.assertEqual(self.control.mutate.call_args.args[0][2:4], ['owned-mac', '/opt/homebrew/bin/python3'])
         content = self.config.read_bytes()
