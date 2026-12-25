@@ -117,7 +117,8 @@ parts; the GUI launcher's own rules are the launcher parts.
 - R-WVMVV: Agent template writes cannot unset a field; dropping one means deleting the template and creating it again.
 - R-4BFBR: An edit that switches a template between agent-launch and command-launch is refused; delete and recreate
   instead.
-- R-HC4R4: A command line in a template write needs `--yolo` or `--no-yolo` with it.
+- R-HC4R4: A command line in a template write, or a nonblank resume command in a template edit, needs `--yolo` or
+  `--no-yolo` with it.
 - R-VEA30: Agent template writes may set a managed checkout destination, with the same repository spellings as create.
 - R-2AB7P: Template create and edit take `--quick-launch` and `--key DIGIT` (edit also the `--no-…` forms); assigning
   moves the binding, and clearing one not held is refused.
@@ -483,9 +484,13 @@ enforced_by: review
 
 ### R-HC4R4: A command line needs a YOLO assertion
 
-Why: a YOLO assertion is about one command line.
+An edit needs the answer whenever it gives a nonblank resume command, even an unchanged one. `--no-resume-command` and a
+blank value need none. The answer replaces the stored one and speaks for both command lines, so it is `--yolo` when
+either one bypasses safety checks. Why: the stored answer was given about the command lines the template had then, and
+it covers the resume command too (R-TFMRJ), so a resume command must not inherit an answer nobody gave about it.
 
-enforced_by: review
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_template_edits_resume_command_needs_its_own_yolo_answer,
+test:crates/farhelm-helm/src/agent_requests.rs::template_writes_create_merge_and_delete, review
 
 ### R-VEA30: Checkout templates
 

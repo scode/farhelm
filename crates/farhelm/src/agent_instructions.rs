@@ -224,7 +224,9 @@ fn render(agent: &Command) -> String {
          the kind of an existing title. A kind without a title is refused.\n\
          Edit sets only the fields you give and\n\
          cannot unset one or change a template between agent and command launches, so delete\n\
-         and recreate a template to do either. --command always needs --yolo or --no-yolo. The\n\
+         and recreate a template to do either. --command always needs --yolo or --no-yolo, and so\n\
+         does --resume-command on edit. That choice covers both the template's command and its\n\
+         resume command: use --yolo if either bypasses safety checks. The\n\
          --quick-launch flag marks a template: an agent launch needs an agent, and a command\n\
          launch needs a nonblank command. With no launch kind, judge it as an agent launch.\n\
          --key DIGIT assigns any template a number key (1–9 or 0). Both move an existing\n\
@@ -671,6 +673,24 @@ mod tests {
             "Farhelm can’t verify that Grok Build 2.x can reopen this conversation with the saved command and permissions",
             "Grok itself can show a lookup error and open a new conversation",
             "Restart stays unavailable until Farhelm can verify the new conversation",
+        ] {
+            assert!(
+                manual.contains(guidance),
+                "missing {guidance:?} in {manual}"
+            );
+        }
+    }
+
+    /// An agent that edits only a template's resume command is refused unless
+    /// it says whether the command bypasses safety checks (R-HC4R4). The
+    /// manual has to say so first, and that the answer speaks for the
+    /// template's other command too, which the agent may never have seen.
+    #[farhelm_testtrace::test]
+    fn the_manual_asks_for_a_yolo_answer_with_a_templates_resume_command() {
+        let manual = text().split_whitespace().collect::<Vec<_>>().join(" ");
+        for guidance in [
+            "--command always needs --yolo or --no-yolo, and so does --resume-command on edit.",
+            "That choice covers both the template's command and its resume command: use --yolo if either bypasses safety checks.",
         ] {
             assert!(
                 manual.contains(guidance),

@@ -69643,3 +69643,27 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   lines, tests included. The rule states the behavior.
 - Execution: Fixed as decided. Change `lvozzwlo`, bookmark `plan/approval-cards-tell-everything/05-restart-names-start`,
   [#6319](https://github.com/scode/farhelm/pull/6319/changes).
+
+## template-resume-edit-keeps-yolo-answer.md
+
+- Outcome: `fix spec+code`
+- Assessment: An agent changes only the command that a saved template uses to resume a session. Farhelm asks you to
+  approve it, but does not make the agent say again whether the new command skips safety checks. The old 'no' then
+  covers a command nobody gave that answer for, and later restarts run it without a question. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. write_template_for_agent requires an answer only when
+  fields.command is present (crates/farhelm-helm/src/agent_requests.rs:3478-3485). merge_template_fields keeps the
+  stored answer beside a new resume command. The refusal table (around 15527) covers only the main command. R-HC4R4: 'A
+  command line in a template write needs --yolo or --no-yolo with it', because 'a YOLO assertion is about one command
+  line'. R-TFMRJ: the assertion 'covers the resume command'. R-PSRNR exempts plain restart from the YOLO check. Not
+  verified: Not run. Bucket: `other`. other is defensible: the card shows the whole resulting template (R-Z7K9Q), and an
+  agent can state a false 'no' anyway. A host the user lets run agent commands without asking shows no card for the
+  edit, so there the old answer carries over unseen. If the maintainer counts that as skipping a safety check, it
+  belongs in highest.
+- Decision: One question settled 13 findings: "Should a question or approval always show everything you are agreeing
+  to?" The maintainer chose "Fix all" on 2026-12-24: Every question and card shows the whole action and what it leads
+  to, or says what it can't show. Where Farhelm no longer knows what was reported, it withdraws the request and says so.
+  For this finding that means `fix spec+code`. Rules to change: R-HC4R4, R-CRWGR.
+- Completion criteria: Also require the answer when the edit carries a non-empty resume command, extend the refusal
+  test, and say so in the rules. About 35 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `rqsyqsus`, bookmark `plan/approval-cards-tell-everything/06-resume-needs-yolo`,
+  [#6321](https://github.com/scode/farhelm/pull/6321/changes).

@@ -205,8 +205,8 @@ here add the command-line surface on top of them. Agents are taught this surface
 
 - R-ZZXEG: What agents were taught (`farhelm spawn`, the `farhelm agent` verbs, their flags and aliases, and the output
   agents are told to read) is part of the cross-version surface newer binaries keep accepting. The exceptions are the
-  refusals above, R-8TTK1 and the Cursor and old Grok refusals in R-6W088. A new retirement is a decision to surface
-  (R-V6CP2).
+  refusals above, R-8TTK1 and the refusals R-6W088 lists (Cursor, old Grok, and a template edit's resume command without
+  a YOLO answer). A new retirement is a decision to surface (R-V6CP2).
 
 ## Rules
 
@@ -648,7 +648,9 @@ Why: the instructions pointer and `farhelm agent instructions` put that text in 
 conversation's, so the agent keeps typing and parsing what it was told after the binary behind it has changed.
 
 An agent taught to choose Cursor or old Grok gets a refusal with a remedy, including when it tries to save that choice
-in a template (R-6W088).
+in a template (R-6W088). An agent taught that only `--command` needs a YOLO answer gets a refusal that names the flags
+to add (R-HC4R4, R-6W088).
 
 enforced_by: test:crates/farhelm/src/agent_instructions.rs::the_manual_distinguishes_grok_launch_and_restart_choices,
-review
+test:crates/farhelm/src/agent_instructions.rs::the_manual_asks_for_a_yolo_answer_with_a_templates_resume_command,
+test:crates/farhelm-helm/src/agent_requests.rs::a_template_edits_resume_command_needs_its_own_yolo_answer, review
