@@ -573,8 +573,9 @@ struct MarkedMoves {
 }
 
 impl MarkedMoves {
-    /// Trade the next row's hold for its request in one update. Remote changes can make a queued row ineligible
-    /// before its turn, and a refusal settles just that row. In both cases keep processing the rest.
+    /// Trade the next row's hold for its request in one update. Remote changes can leave a queued row with nothing to
+    /// move before its turn ([`settled_meanwhile`]), and a refusal settles just that row. In both cases keep processing
+    /// the rest.
     fn advance(&self, cx: &mut App) {
         let Some(operations) = self.operations.upgrade() else {
             return;
@@ -585,7 +586,7 @@ impl MarkedMoves {
             };
             let op = OpKey::session(&key);
             operations.update(cx, |ops, cx| ops.release(&op, cx));
-            if !eligible_member(&key, Some(request.target), cx) {
+            if settled_meanwhile(&key, request.target, cx) {
                 continue;
             }
             if menu::refused(&key, cx) {
@@ -622,6 +623,22 @@ impl MarkedMoves {
             }
         }
     }
+}
+
+/// Whether an accepted move of `key` to `target` has nothing left to do at its turn, by what the listing shows: the
+/// session is already there, or it was retired and can't move.
+///
+/// A row the listing lacks answers no. [`eligible_member`] would drop it, which is right when a move is accepted, but a
+/// filter or the listing's cap can hide an accepted row while it waits, and its move was promised all the same
+/// (R-7VQSH). The helm refuses the request if the session is really gone.
+fn settled_meanwhile(key: &str, target: SessionGroupTarget, cx: &App) -> bool {
+    session::current_store(cx).is_some_and(|store| {
+        store
+            .read(cx)
+            .collections()
+            .get::<SessionRow>(key)
+            .is_some_and(|row| row.group == target.group() || super::retired::is(row))
+    })
 }
 
 /// Skip ineligible or already-correct members before reporting busy rows.

@@ -2650,10 +2650,6 @@ consequences.
   (`session_list/rename.rs:445`) puts a pushed title into the untouched quick-launch naming dialog without selecting it
   again, so typing adds to the name instead of replacing it (`R-GSGD4`).
 
-- [`marked-group-move-leaves-hidden-rows-behind.md`](marked-group-move-leaves-hidden-rows-behind.md) —
-  `MarkedMoves::advance` (`session_list/groups.rs:582`) treats a row hidden by a filter as if it needed no move, so a
-  marked move to a group silently leaves it behind (`R-7VQSH`).
-
 - [`required-update-consequence-not-accessible.md`](required-update-consequence-not-accessible.md) — `identity_line`
   (`session_list/attention.rs:1070`) draws 'Sessions stay unreachable until this host is updated.' with no role or name,
   so screen readers never get it (`R-R6TZG`).

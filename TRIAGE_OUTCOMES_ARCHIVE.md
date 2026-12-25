@@ -69813,3 +69813,30 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `mylyxrkqmlnq`, bookmark
   `plan/bulk-actions-cover-what-you-see/04-delete-names-all`,
   [#6311](https://github.com/scode/farhelm/pull/6311/changes).
+
+## marked-group-move-leaves-hidden-rows-behind.md
+
+- Outcome: `fix code`
+- Assessment: You mark several sessions and move them to a group while the list is filtered, say to working sessions. If
+  one of them stops matching the filter before its turn, or you change the filter, it stays where it was. Nothing tells
+  you, and the marks are already gone. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  groups.rs:572-617: at each turn `MarkedMoves::advance` calls `eligible_member` (623-634), which is false for a row
+  absent from the current, filtered listing, and `continue`s with no line. marking.rs:1259-1300 clears the marks right
+  after handing over. The other bulk actions handle this on purpose: bulk.rs `changed_since_press` says 'A filter or a
+  failed listing can hide an admitted row (R-7VQSH). Send its original host-qualified key'. The finding's correction
+  that a failed listing alone is not a trigger is plausible and was not re-checked. The helm's group route resolves the
+  session without the window's filter. Not verified: Not run. The time a batch takes (one request per reply) was not
+  measured; on a local helm it is short. Bucket: `other`. `other` is right: only an organizing step is lost and it can
+  be repeated.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
+  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
+  versus extreme complexity tradeoff."
+- Completion criteria: At a queued row's turn, skip it only when the listing shows it already in the target group or
+  retired; when the listing simply does not hold it, send the move with its original key. Add a test that hides a queued
+  row. About 60 lines, tests included.
+- Execution: Fixed as decided. Change `xrztmpszwomq`, bookmark
+  `plan/bulk-actions-cover-what-you-see/05-group-move-hidden`,
+  [#6312](https://github.com/scode/farhelm/pull/6312/changes).

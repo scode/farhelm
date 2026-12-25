@@ -408,6 +408,75 @@ fn marked_new_group_sends_one_request_and_clears_marks_at_dispatch(cx: &mut Test
     );
 }
 
+/// Why this matters: a move of several marked sessions sends one request at a time, so the later ones wait. The user has
+/// already been promised those moves, and their marks are gone. If a waiting session's move is dropped because a filter
+/// hides it, nothing on screen ever says that it stayed behind (R-7VQSH, R-97RYH).
+///
+/// Specified: a, b and c are moved to "Project" and a's request is in flight. Then b is filtered out of the list, and c
+/// joins the group from elsewhere. Once a's request is answered, b's goes out under its own key, and after that nothing
+/// is sent for c.
+#[gpui::test]
+fn a_marked_move_reaches_a_session_hidden_before_its_turn(cx: &mut TestAppContext) {
+    use super::marking::{Gesture, MENU_TOGGLE_ID};
+    let roster = || vec![group(10, "Project", 1, false)];
+    let state = grouped_snapshot(
+        &[
+            session("m").grouped(10),
+            session("a"),
+            session("b"),
+            session("c"),
+        ],
+        roster(),
+    );
+    let (mut fake, list, cx) = super::marking_tests::open_list(cx, state);
+    let _ = group_commands(&mut fake);
+    cx.update(|_, cx| {
+        list.update(cx, |list, cx| {
+            for key in ["a", "b", "c"] {
+                list.row_clicked(key, Gesture::Toggle, cx);
+            }
+        })
+    });
+    test_support::settle(cx);
+    test_support::click(cx, MENU_TOGGLE_ID);
+    test_support::click(cx, "session-marked-menu-group");
+    test_support::click(cx, "session-marked-menu-group-10");
+    test_support::settle(cx);
+    let [first] = &group_commands(&mut fake)[..] else {
+        panic!("one move at a time")
+    };
+    assert_eq!(first.path, "/api/sessions/a/group", "the premise");
+    cx.update(|_, cx| {
+        assert!(
+            super::outcome::in_flight("c", cx).is_some(),
+            "the premise: c waits for its turn"
+        );
+    });
+
+    let mut meta = super::host_rail::tests::filtered(&["m", "a", "c"], 4, 3);
+    meta.session_groups = roster();
+    fake.push(change(meta, &[session("c").grouped(10)], &["b"]));
+    test_support::settle(cx);
+    assert!(!drawn(cx, "session-row-b"), "the premise: b is hidden");
+    assert!(
+        group_commands(&mut fake).is_empty(),
+        "b still waits for a's answer"
+    );
+    fake.reply(first.id, 200, None);
+    test_support::settle(cx);
+    let [second] = &group_commands(&mut fake)[..] else {
+        panic!("b's move goes out")
+    };
+    assert_eq!(second.path, "/api/sessions/b/group");
+    assert_eq!(second.body, Some(json!({"target": {"group": 10}})));
+    fake.reply(second.id, 200, None);
+    test_support::settle(cx);
+    assert!(
+        group_commands(&mut fake).is_empty(),
+        "c is already in the group"
+    );
+}
+
 /// A collapsed group's mark is how a user sees that something inside it needs them, so a member whose agent said it is
 /// blocked must raise it to the waiting mark, past a mute, as a detected question does. Specified: in a collapsed group
 /// holding a running member and a muted, blocked, running member, the header's attention mark names the blocked member
