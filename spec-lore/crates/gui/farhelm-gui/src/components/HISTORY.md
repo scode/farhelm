@@ -47,6 +47,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-24 (R-3K9DF): the second exception also covers the template editor's edited fields, following the maintainer's
   answer to planning question `typed-code-in-message` of `direct-composer-keys`: a code that stands as text becomes its
   character once the field is edited, as in the launcher's other fields.
+- 2026-12-24 (R-V21EK): the maintainer decided to fix right-to-left wrapping now instead of before a Linux release: "Fix
+  them all", with it named as "the largest, at about 250 lines". That ends the gap accepted the same day, above. A patch
+  layer in the vendored GPUI picks the rows in reading order, so a value drawn alone now stays inside its box on Linux
+  too, and the approval card's isolate is needed only for direction. Rows are made of the glyphs already shaped for the
+  whole line, because a row cut out of the text would have lost the isolate opened on an earlier one. Source: triage
+  outcome `right-to-left-paragraph-lines-reversed.md`, planned in `terminal-scrolls-and-draws`.
 
 ## How the port compared with the old app
 

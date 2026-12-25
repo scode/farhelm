@@ -470,8 +470,8 @@ fn own_words(id: SharedString, label: &str, words: SharedString) -> impl IntoEle
 }
 
 /// `value` on its own, for the places on the card where a value an agent wrote can wrap: as a [`HostSentence`] of that
-/// one part, not a bare [`host_text::element`]. The sentence's isolate is what keeps a wrapped Hebrew or Arabic value
-/// inside the card on Linux (R-V21EK), so the user can read all of what Allow agrees to. It also names the value for a
+/// one part, not a bare [`host_text::element`]. The sentence's isolate keeps the value left to right whatever letter it
+/// starts with (R-V21EK), so the user reads what Allow agrees to in the order it runs. It also names the value for a
 /// screen reader, which bare text does not.
 ///
 /// This is for a command, a flag or an address, which reads left to right. A message, a name or a reason is [`prose`].

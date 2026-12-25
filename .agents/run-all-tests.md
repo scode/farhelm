@@ -190,8 +190,9 @@ second clippy run on floating stable is needed.
 - The vendored terminal crates' three recorded test commands from `.agents/validation.md` (`vendor/vte`,
   `vendor/alacritty_terminal`, and both together in `vendor/pair-tests`), which the sweep's workspace batteries never
   reach
-- The vendored GPUI core's recorded native-key, driver record, hitbox occlusion, accessibility press and motion
-  preference tests from `.agents/validation.md` (`vendor/gpui`), which the workspace batteries never reach either
+- The vendored GPUI core's recorded native-key, driver record, hitbox occlusion, accessibility press, motion preference,
+  activation token, mixed-font ellipsis and right-to-left wrap tests from `.agents/validation.md` (`vendor/gpui`), which
+  the workspace batteries never reach either
 - The vendored Linux tree's recorded Wayland clipboard tests from `.agents/validation.md` (`gpui_platform_linux`, not a
   workspace member either)
 - The GPUI app's screenshot goldens from `.agents/validation.md` (`scripts/check-gui-goldens.py`), ignored in the

@@ -17,9 +17,12 @@
 //!
 //! Direction isolation comes in two shapes. A host value drawn alone ([`element`], [`marked`]) is its own text element,
 //! which GPUI shapes as a bidirectional paragraph of its own, so right-to-left letters in a session title reorder only
-//! within that title. NOTE: on Linux, GPUI draws a wrapped line that starts in Hebrew or Arabic outside its box, so
-//! that shape is safe only for a value that stays on one line. A value that can wrap is drawn as a sentence of its own,
-//! as an approval card does (R-V21EK). A sentence that mixes the app's words with host text ([`HostSentence`]) is one
+//! within that title. Such a value takes its direction from its first letter. A command or an address has to read left
+//! to right whatever letter it starts with, so an approval card draws it as a sentence of its own (R-V21EK). In both
+//! shapes the rows of a value that wraps stand in reading order. Upstream's GPUI doesn't do that for right-to-left
+//! text; the `right-to-left-wrap` layer of our copy does (`vendor/README.md`, "The patch layers").
+//!
+//! A sentence that mixes the app's words with host text ([`HostSentence`]) is one
 //! text element, so it wraps at word boundaries like the old app's inline text, and each host value in it sits inside a
 //! left-to-right isolate (U+2066 … U+2069), the Unicode form of the old app's `dir="ltr"` `unicode-bidi: isolate`
 //! spans. The isolate is load-bearing: GPUI applies the bidirectional algorithm to a whole text element across its runs
@@ -33,7 +36,7 @@
 //! between a row and a dialog that names it. Prose drawn as a sentence of its own must not lose its direction that way:
 //! "delete src and not docs" in Hebrew would show the two names swapped. An approval card draws its messages, names and
 //! reasons with [`HostSentence::by_first_letter`], whose isolate (U+2068) takes the direction the value would have
-//! alone, while the line around it still runs left to right, as GPUI's wrapping needs.
+//! alone, while the line around it still runs left to right.
 //!
 //! Typography is separate from trust. A technical host value inside a sentence (a destination, an executable path, a
 //! version) is set in the monospace face with [`HostSentence::mono`], as the old app's `MonoPeer` runs were, and is
@@ -514,8 +517,7 @@ impl HostSentence {
     /// or Arabic sentence would otherwise trade places. A command, a flag or an address keeps the default: those read
     /// left to right whatever letter they start with.
     ///
-    /// The value stays as isolated as in any sentence, and the line itself stays left to right. So GPUI can wrap it on
-    /// Linux, though the wrapped rows of a right-to-left value stand in reverse order (R-V21EK).
+    /// The value stays as isolated as in any sentence, and the line itself stays left to right.
     pub(crate) fn by_first_letter(mut self) -> Self {
         self.by_first_letter = true;
         self
@@ -2737,6 +2739,48 @@ pub(crate) mod tests {
         assert!(!probed(text, TextAlign::Left, cut).shows_whole_link(0));
     }
 
+    /// Why this matters: a link the user clicks, or one an approval is judged by, has to be found where it is drawn, and
+    /// both the hit test and the boxes read the wrapped rows from the layout. Rows of right-to-left text are put
+    /// together again after shaping, so their glyphs could stand somewhere else than the layout says.
+    ///
+    /// Specified, for a file named in the middle of a Hebrew paragraph: it is on the second row, between the words read
+    /// before and after it. It is found under the pointer from its left to its right edge, not beside it and not above
+    /// it on the first row, and it counts as wholly shown.
+    #[test]
+    fn a_link_in_a_wrapped_right_to_left_paragraph_is_found_where_it_is_drawn() {
+        let text = "נא לעדכן גם את כל הקובץ [src/a.rs] לפני סיום העבודה";
+        let probe = TextProbe::default();
+        let drawn = probe.clone();
+        draw_real(linux_text_system(), move || ProbedView {
+            text,
+            probe: drawn,
+            align: TextAlign::Left,
+            cut: [0., 0.],
+        });
+        let (boxes, rows) = {
+            let probed = probe.0.borrow();
+            let probed = probed.as_ref().unwrap();
+            let rows = probed.lines().unwrap();
+            let rows: Vec<_> = rows.iter().map(|row| row.bounds).collect();
+            (probed.link_boxes(0).unwrap(), rows)
+        };
+        assert_eq!(boxes.len(), 1, "on one row: {boxes:?}");
+        let (link, row) = (boxes[0], rows[1]);
+        assert_eq!(link.top(), row.top(), "the premise: on the second row");
+        assert!(
+            row.left() < link.left() - px(4.) && link.right() + px(4.) < row.right(),
+            "the premise: between other words, {link:?} in {row:?}"
+        );
+        for x in [link.left() + px(1.), link.center().x, link.right() - px(1.)] {
+            assert_eq!(probe.link_at(point(x, row.center().y)), Some(0));
+            assert_eq!(probe.link_at(point(x, rows[0].center().y)), None);
+        }
+        for x in [link.left() - px(4.), link.right() + px(4.)] {
+            assert_eq!(probe.link_at(point(x, row.center().y)), None);
+        }
+        assert!(probe.shows_whole_link(0));
+    }
+
     /// Runs [`check_column_breaks`] on the Linux engine with only the bundled fonts.
     #[test]
     fn a_column_breaks_values_at_their_own_seams() {
@@ -3015,16 +3059,64 @@ pub(crate) mod tests {
             .collect()
     }
 
+    /// The reading-order check, on [`RIGHT_TO_LEFT`]'s lines shaped in `window` and wrapped at [`NARROW_BOX`]. Specified,
+    /// for each line drawn alone, as a sentence of its own with either kind of isolate, and with the app's words around
+    /// it: it takes several rows, and everything on one row comes before everything on the next in the text.
+    fn check_reading_order(cx: &mut gpui::HeadlessAppContext, window: gpui::AnyWindowHandle) {
+        for (id, line) in RIGHT_TO_LEFT {
+            let value = HostText::from_host(line);
+            let whole = HostSentence::new(id).host(&value);
+            let among_words = HostSentence::new(id)
+                .text("The agent build-box runs says ")
+                .host(&value)
+                .text(" and waits for you.");
+            let texts = [
+                SharedString::from(line),
+                whole.clone().by_first_letter().drawn_text(),
+                whole.drawn_text(),
+                among_words.drawn_text(),
+            ];
+            for text in texts {
+                let wrapped = wrapped(cx, window, &text, NARROW_BOX);
+                let mut rows: Vec<Vec<usize>> = vec![Vec::new()];
+                for (run_ix, run) in wrapped.runs().iter().enumerate() {
+                    for (glyph_ix, glyph) in run.glyphs.iter().enumerate() {
+                        if (wrapped.wrap_boundaries().iter())
+                            .any(|at| (at.run_ix, at.glyph_ix) == (run_ix, glyph_ix))
+                        {
+                            rows.push(Vec::new());
+                        }
+                        rows.last_mut().unwrap().push(glyph.index);
+                    }
+                }
+                assert!(rows.len() > 2, "premise: {text:?} wraps: {rows:?}");
+                for pair in rows.windows(2) {
+                    assert!(
+                        pair[0].iter().max() < pair[1].iter().min(),
+                        "{text:?} is out of order: {pair:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Why this matters: GPUI wraps a line after the shaper has put its words in drawing order, and used to cut it from
+    /// the left. A Hebrew or Arabic reply then had its end on the first row and its beginning on the last (R-V21EK).
+    ///
+    /// Specification: with the Linux engine, [`check_reading_order`] holds.
+    #[test]
+    fn wrapped_right_to_left_rows_stand_in_reading_order() {
+        let (mut cx, window, _) = draw_real(linux_text_system(), || FlowView);
+        check_reading_order(&mut cx, window);
+    }
+
     /// Why this matters: an approval asks the user to allow what the card shows. On Linux a wrapped line that starts in
-    /// Hebrew or Arabic was drawn almost entirely outside its box, where no scrolling reaches it. The shaper lists such
-    /// a line's glyphs from the right, and GPUI's wrapping expects them from the left. Inside a sentence's isolate the
-    /// line itself runs left to right, and GPUI gets the order it expects (R-V21EK).
+    /// Hebrew or Arabic was drawn almost entirely outside its box, where no scrolling reaches it: the shaper lists such
+    /// a line's glyphs from the right, and GPUI's wrapping expected them from the left (R-V21EK).
     ///
     /// Specified, with the Linux engine, for one long line in each script and one that names files, in a 200-pixel box:
-    /// drawn as a sentence of its own, with either kind of isolate, it is as tall as its wrapped rows, there is more
-    /// than one, and every glyph lies inside the box. The premise,
-    /// checked first: without the isolate most of the glyphs lie outside. If that stops holding, the shaper or GPUI has
-    /// learned to wrap right-to-left text, and the isolate may no longer be needed.
+    /// every glyph lies inside the box, whether the line is drawn alone or as a sentence of its own with either kind of
+    /// isolate. As a sentence it is as tall as its wrapped rows, and there is more than one.
     #[test]
     fn a_wrapped_right_to_left_value_stays_inside_its_box() {
         let (mut cx, window, nodes) = draw_real(linux_text_system(), || RightToLeftView);
@@ -3035,11 +3127,8 @@ pub(crate) mod tests {
                 .count()
         };
         for (id, line) in RIGHT_TO_LEFT {
-            let bare = placed(&mut cx, window, &SharedString::from(line), NARROW_BOX);
-            assert!(
-                outside(&bare) > bare.len() / 2,
-                "premise: {id} without the isolate leaves the box: {bare:?}"
-            );
+            let alone = placed(&mut cx, window, &SharedString::from(line), NARROW_BOX);
+            assert_eq!(outside(&alone), 0, "{id} alone leaves the box: {alone:?}");
             for id in [id.to_owned(), format!("{id}-prose")] {
                 let (_, texts) = painted(&nodes, &id);
                 assert_eq!(texts.len(), 1, "{id} paints one text: {texts:?}");
@@ -3062,8 +3151,8 @@ pub(crate) mod tests {
     /// break before. The Linux engine's tests prove none of that for a Mac, where the maintainer runs Farhelm.
     ///
     /// Specification: with macOS's own text system and the bundled fonts, [`check_flow`],
-    /// [`check_break_before_value`], [`check_isolation`], [`check_own_direction`] and [`check_isolates_draw_nothing`]
-    /// hold.
+    /// [`check_break_before_value`], [`check_isolation`], [`check_own_direction`], [`check_isolates_draw_nothing`] and
+    /// [`check_reading_order`] hold.
     #[cfg(target_os = "macos")]
     #[test]
     fn on_macos_core_text_keeps_a_sentence_flowing_and_its_host_parts_isolated() {
@@ -3076,6 +3165,7 @@ pub(crate) mod tests {
         check_own_direction(&mut cx, window);
         check_isolates_draw_nothing(&mut cx, window, &*text_system);
         check_column_breaks(&mut cx, window);
+        check_reading_order(&mut cx, window);
     }
 
     /// Why this matters: the quick switcher marks the characters a search matched in host values, and the marks are

@@ -446,10 +446,6 @@ consequences.
   was not archived' notice is lost when the window's connection to the helm resets, and is kept nowhere else
   (`session_list/delete_notice.rs`; `R-74JV4` allows it today; borderline `high`/`other`).
 
-- [`right-to-left-paragraph-lines-reversed.md`](right-to-left-paragraph-lines-reversed.md) — Hebrew or Arabic text that
-  wraps in a direct agent's transcript or a dialog shows its last line first (`host_text.rs:909`), because GPUI wraps
-  after reordering.
-
 - [`trash-recheck-disables-buttons-and-moves-focus.md`](trash-recheck-disables-buttons-and-moves-focus.md) — While any
   host frees space, the open Trash dialog disables every Delete and Retry about every 3 seconds and throws keyboard
   focus off them (`trash/dialog.rs:398`, `R-1AA63`; borderline `high`/`other`).
@@ -500,10 +496,9 @@ consequences.
   whose supervisor doesn't answer plans an Add (`provisioning/service.rs:1360`) with no version, database or owner
   check, so it can install an older Farhelm or miss another owner (R-QPEP8).
 
-- [`approval-hides-right-to-left-prompt.md`](approval-hides-right-to-left-prompt.md) — On Linux, a long line that starts
-  in Hebrew or Arabic is drawn almost entirely outside its box in an agent's Add host dialog, notices, session titles
-  and other places (`host_text.rs`); on approval cards it is visible, with its wrapped lines in reverse order
-  (`R-V21EK`).
+- [`approval-hides-right-to-left-prompt.md`](approval-hides-right-to-left-prompt.md) — On a directly integrated agent's
+  surface, a sentence that mixes Hebrew or Arabic with file names shows its parts in the wrong order within a row
+  (`host_text.rs`, R-67S0N).
 
 - [`hung-exited-chat-session-undeletable.md`](hung-exited-chat-session-undeletable.md) — after a supervisor restart, a
   direct agent's session that shows as exited but whose agent host hangs refuses every Delete the app offers

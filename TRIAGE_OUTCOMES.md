@@ -730,29 +730,6 @@
   the item back to the maintainer.
 - Execution: planned in `plans/queue/launcher-environments-explain.md`
 
-## right-to-left-paragraph-lines-reversed.md
-
-- Outcome: `fix code`
-- Assessment: An agent replies in Hebrew or Arabic in Farhelm's chat view and a paragraph takes more than one line. The
-  first line shows the end of the paragraph and the last line its beginning. The same happens to such text in dialogs,
-  and copying it elsewhere is the only way to read it comfortably. Confirmed. Checked on main (`230cbcdb1`) by reading
-  the code, not reproduced. host_text.rs (drawn_with_links) wraps each host value in a left-to-right isolate.
-  vendor/gpui/src/text_system/line_layout.rs:373-466 walks glyphs left to right and cuts at widths, and its
-  test_wrap_right_to_left_text pins that visual cut, so the piece drawn first holds the last words. The chat view draws
-  its prose as HostSentence cells (direct_agent/view.rs:6519). The plan approvals-show-hidden-text states the same fact
-  for approval cards: "Wrapped lines of a fully right-to-left text then stand in reverse order, which is the part left
-  for before a Linux release." Not verified: macOS, the only platform with a released app, was not checked: the finding
-  assumes that Apple's shaper returns glyphs left to right for a whole line too. Seeing it needs a rendering run.
-  Bucket: `high`. `high` is right for anyone using these languages. If macOS turns out unaffected, `other` fits until
-  Linux ships.
-- Decision: One question settled 24 findings: "Should these separate, ordinary bugs be fixed?" The maintainer chose "Fix
-  them all" on 2026-12-24: Right-to-left wrapping is the largest, at about 250 lines. For this finding that means
-  `fix code`.
-- Completion criteria: Break the text in reading order and shape each line by itself, in the vendored text layout (its
-  own patch layer). Smaller alternative: extend the planned acceptance from approval cards to all wrapped text and fix
-  every place at once before the Linux release. About 250 lines, tests included.
-- Execution: planned in `plans/queue/terminal-scrolls-and-draws.md`
-
 ## trash-recheck-disables-buttons-and-moves-focus.md
 
 - Outcome: `fix code`
