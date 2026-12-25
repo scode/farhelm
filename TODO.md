@@ -105,7 +105,7 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
   2026-12-23 (`product-council/decisions/2026-12-23-unsent-messages-when-agent-exits.md`). Settle in planning what
   happens to a prompt that never reached the host because the connection was down. Also queued in
   `review_feedback_queue/trailing-closed-run-discards-later-in-flight-prompts.md`. From plan
-  `returned-prompt-count-first`.
+  `returned-prompt-count-first`. Plan: `plans/queue/keep-typed-messages.md`.
 
 ## Near term
 
