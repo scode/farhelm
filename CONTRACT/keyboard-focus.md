@@ -189,11 +189,14 @@ enforced_by: review
 All consent, warning and status text shown in the desktop app is exposed to assistive technology (screen readers and
 similar). A plain label exposes its accessible name as its text unless it sets a value of its own, so a consent, warning
 or status label named only for its field does not expose what it shows. The cited tests cover that default, one instance
-each of a consent question's title as its accessible name and a status line announced as a status, and a direct agent's
-transcript for a screen reader that connects late, with what is out of view included. Every other surface is checked in
-review. The UI is behind here for some approval text (R-R42A3).
+each of a consent question's title as its accessible name and a status line announced as a status, a refused tab close's
+line, the notice of a tab that is not attached, and a direct agent's transcript for a screen reader that connects late,
+with what is out of view included. Every other surface is checked in review. The UI is behind here for some approval
+text (R-R42A3).
 
 enforced_by: test:vendor/gpui/tests/driver_record.rs::a_plain_label_exposes_its_name_unless_it_sets_a_value,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_long_close_refusal_wraps_in_the_pane_and_can_be_read_aloud,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::tabs_past_the_bound_are_listed_but_not_attached,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_title_that_names_a_host_value_is_drawn_and_named_escaped,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::only_the_headers_copy_of_a_wait_line_is_announced,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/reach.rs::a_screen_reader_that_connects_late_hears_all_of_the_conversation,

@@ -1126,7 +1126,8 @@ fn a_stalled_terminal_holds_back_no_other(cx: &mut TestAppContext) {
 /// most 32 tabs, as the old app did, while still listing every one so none is hidden from the user. Specified: with 35
 /// tabs listed (t1 to t35), 33 streams open (the agent terminal and t1 to t32), the strip draws a tab for the agent
 /// terminal and each of the 35. The shortcuts wrap through the attached tabs, where there is a terminal to focus.
-/// Choosing t35 still shows the not-attached notice, and reopening shows the agent terminal.
+/// Choosing t35 still shows the not-attached notice, which a screen reader can read (R-R6TZG), and reopening shows the
+/// agent terminal.
 #[gpui::test]
 fn tabs_past_the_bound_are_listed_but_not_attached(cx: &mut TestAppContext) {
     let ids: Vec<String> = (1..=35).map(|n| format!("t{n}")).collect();
@@ -1151,7 +1152,13 @@ fn tabs_past_the_bound_are_listed_but_not_attached(cx: &mut TestAppContext) {
         })
     });
     settle(window.cx);
-    assert!(window.cx.debug_bounds(NOT_ATTACHED_ID).is_some());
+    assert_eq!(
+        test_support::label(window.cx, NOT_ATTACHED_ID).as_deref(),
+        Some(
+            "This session has more than 32 terminal tabs open. Close another tab to view this one."
+        ),
+        "a screen reader gets the notice too"
+    );
     keys(window.cx, previous);
     keys(window.cx, next);
     assert_eq!(window.chosen().as_deref(), Some("t35"));
@@ -4035,6 +4042,47 @@ fn a_refused_close_leaves_its_tab_listed_attached_and_live(cx: &mut TestAppConte
         (Some("Close Terminal 1?".to_owned()), 1),
         "t1's × asks again"
     );
+}
+
+/// The supervisor's words for a failed close put the cause last, after a tab id and what was tried, so a line that does
+/// not wrap shows that the close failed and hides why; and a line drawn without a name does not exist for a screen
+/// reader (R-R6TZG). Specified: a close refused with one 600-character word, which has nowhere to break between words,
+/// draws t1's refusal line inside the pane's width and over several lines, and a screen reader reads "Close tab: " and
+/// all of it. Wrapping needs the real text system (R-VE9DD).
+#[test]
+fn a_long_close_refusal_wraps_in_the_pane_and_can_be_read_aloud() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut window = open(cx, skipping(&["t1"]));
+        tab_requests(&mut window.helm);
+        click(window.cx, "session-terminal-close-t1");
+        let close = tab_requests(&mut window.helm)[0].0;
+        window.helm.reply(close, 500, Some(json!("short")));
+        settle(window.cx);
+        let refusal = "session-terminal-close-refusal-t1";
+        let one_line = test_support::bounds(window.cx, refusal).size.height;
+
+        click(window.cx, "session-terminal-close-t1");
+        let close = tab_requests(&mut window.helm)[0].0;
+        let why = "x".repeat(600);
+        window.helm.reply(close, 500, Some(json!(why)));
+        settle(window.cx);
+        let pane = test_support::bounds(window.cx, "main-pane");
+        // The sentence itself: the padded box around it is as wide as the pane whatever the words do.
+        let words = window.node(refusal).expect("the refusal").bounds;
+        assert!(
+            words.left() >= pane.left() && words.right() <= pane.right(),
+            "{words:?} inside {pane:?}"
+        );
+        let line = test_support::bounds(window.cx, refusal);
+        assert!(
+            line.size.height > one_line * 1.5,
+            "{line:?} is taller than one line, {one_line:?}"
+        );
+        assert_eq!(
+            test_support::label(window.cx, refusal),
+            Some(format!("Close tab: {why}"))
+        );
+    });
 }
 
 /// R-CR7XB: Skip session confirmations skips "terminal-tab Close", which then runs on the first press; each tab closes
