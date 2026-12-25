@@ -619,19 +619,22 @@ pub(crate) struct SshStderrLine {
 
 /// Exit codes belong to the outer process. In particular, 255 from a local
 /// Podman client carries no evidence about SSH authentication.
+///
+/// A nested route keeps its place's display name rather than its address,
+/// because it is only used to say which host failed (R-SD8RV).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) enum ProcessRoute {
     #[default]
     DirectSsh,
     LocalPodman,
     NestedSsh {
-        destination: String,
+        place: crate::access::PlaceName,
     },
 }
 
 impl ProcessRoute {
     /// Retain enough route context for diagnosis after the registry changes.
-    fn for_route(route: &RemoteRoute) -> Self {
+    pub(crate) fn for_route(route: &RemoteRoute) -> Self {
         match route {
             RemoteRoute::Ssh { .. } => Self::DirectSsh,
             RemoteRoute::PodmanExec {
@@ -639,10 +642,10 @@ impl ProcessRoute {
                 ..
             } => Self::LocalPodman,
             RemoteRoute::PodmanExec {
-                via: crate::access::BaseRoute::Ssh { destination, .. },
+                via: crate::access::BaseRoute::Ssh { name, .. },
                 ..
             } => Self::NestedSsh {
-                destination: destination.clone(),
+                place: name.clone(),
             },
         }
     }
@@ -666,12 +669,12 @@ pub(crate) fn ssh_session_refused(bytes: &[u8]) -> bool {
         .contains("session open refused by peer")
 }
 
-/// Name the place behind a failed nested login, preserving the bounded host
-/// spelling until the caller performs its ordinary final diagnostic escaping.
-pub(crate) fn ssh_session_limit_detail(destination: &str) -> String {
+/// Say which place refused a session, by its display name (R-SD8RV). The
+/// caller's ordinary final diagnostic step escapes it.
+pub(crate) fn ssh_session_limit_detail(place: &crate::access::PlaceName) -> String {
     format!(
         "container host {} refused an SSH session channel. Its SSH session limit may have been reached",
-        crate::manager::diagnostic_excerpt(destination, 128)
+        place.shown()
     )
 }
 
@@ -683,9 +686,10 @@ pub(crate) fn ssh_session_limit_detail(destination: &str) -> String {
 pub(crate) struct SessionLimitRefusal(String);
 
 impl SessionLimitRefusal {
-    /// Only the bounded place name reaches the public diagnosis.
-    pub(crate) fn at(destination: &str) -> Self {
-        Self(ssh_session_limit_detail(destination))
+    /// Only the place's name reaches the public diagnosis. Its type keeps an
+    /// address from being passed instead.
+    pub(crate) fn at(place: &crate::access::PlaceName) -> Self {
+        Self(ssh_session_limit_detail(place))
     }
 }
 
@@ -700,10 +704,10 @@ pub(crate) fn nested_session_failure(
 ) -> Option<SessionLimitRefusal> {
     match route {
         RemoteRoute::PodmanExec {
-            via: crate::access::BaseRoute::Ssh { destination, .. },
+            via: crate::access::BaseRoute::Ssh { name, .. },
             ..
         } if code == Some(255) && ssh_session_refused(stderr) => {
-            Some(SessionLimitRefusal::at(destination))
+            Some(SessionLimitRefusal::at(name))
         }
         RemoteRoute::Ssh { .. } | RemoteRoute::PodmanExec { .. } => None,
     }

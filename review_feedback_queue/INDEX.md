@@ -2586,10 +2586,6 @@ consequences.
   `the_interaction_signal_is_throttled_but_not_lost` (`session_pane/interaction_tests.rs:159`) keeps the session
   waiting, so removing the check that drops the signal (`R-11XY6`) fails nothing.
 
-- [`ssh-destination-shown-behind-alias.md`](ssh-destination-shown-behind-alias.md) — An aliased host's real SSH
-  destination shows on the session card (`unavailable.rs:240`) and in refusals to agents, from `skew_remediation`
-  (`manager.rs:7891`) and dial errors, against `R-SD8RV`.
-
 - [`parked-session-waits-out-reconnect.md`](parked-session-waits-out-reconnect.md) — `SessionPane::sync`
   (`session_pane.rs:633`) nudges only the open session when its host returns, so a parked direct-agent session, and the
   same one reopened, waits out a retry of up to 30 seconds (`R-58N4A`).

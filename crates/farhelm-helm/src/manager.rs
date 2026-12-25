@@ -7720,22 +7720,22 @@ fn ssh_failure_detail(
             format!("container execution failed (exit status {code})")
         }
         (ProcessRoute::LocalPodman, _, _) => stage_failure_context(stage).to_string(),
-        (ProcessRoute::NestedSsh { destination }, true, Some(255))
+        (ProcessRoute::NestedSsh { place }, true, Some(255))
             if snapshot.session_refusal.is_some()
                 || snapshot
                     .stderr_tail
                     .iter()
                     .any(|line| crate::transport::ssh_session_refused(&line.bytes)) =>
         {
-            crate::transport::ssh_session_limit_detail(destination)
+            crate::transport::ssh_session_limit_detail(place)
         }
-        (ProcessRoute::NestedSsh { destination }, true, Some(255)) => format!(
+        (ProcessRoute::NestedSsh { place }, true, Some(255)) => format!(
             "SSH could not connect or log in to container host {}",
-            diagnostic_excerpt(destination, 128)
+            place.shown()
         ),
-        (ProcessRoute::NestedSsh { destination }, true, Some(code)) => format!(
+        (ProcessRoute::NestedSsh { place }, true, Some(code)) => format!(
             "container execution through container host {} failed (exit status {code})",
-            diagnostic_excerpt(destination, 128)
+            place.shown()
         ),
         (ProcessRoute::DirectSsh, true, Some(255)) => {
             "SSH could not connect or log in to the host".to_string()
@@ -7961,18 +7961,22 @@ fn incarnation_start_from(bits: u64) -> u64 {
 /// one to update, and recommending the host's update would be wrong twice
 /// over: the panel's Update refuses it, since it would install this helm's
 /// older build over a newer one (R-V0PFN: Update never downgrades a host).
-/// The destination is named because a user staring at a hosts list needs to
-/// know WHICH machine to go to, and the local row is named as such because
-/// "update the binary on <local>" would be nonsense.
+///
+/// A remote host is named because a user staring at a hosts list needs to
+/// know WHICH machine to go to. It is named as the list names it, by its alias
+/// if it has one (R-SD8RV): the sentence also stands on the card over a session
+/// and in what an agent is told. The local row is worded as this machine, since
+/// that is where its supervisor is updated, whatever its alias.
 fn skew_remediation(row: &HostRow, peer_protocol: u32, our_protocol: u32) -> String {
     let host_is_newer = peer_protocol > our_protocol;
-    match (row.destination.as_deref(), host_is_newer) {
-        (Some(dest), false) => format!(
-            "update the farhelm binary on {dest} (or this helm) so the two speak the same protocol \
+    let host = row.kind.is_remote().then(|| row.display_name());
+    match (host, host_is_newer) {
+        (Some(host), false) => format!(
+            "update the farhelm binary on {host} (or this helm) so the two speak the same protocol \
              version"
         ),
-        (Some(dest), true) => format!(
-            "{dest} runs a newer farhelm than this helm; update this helm so the two speak the \
+        (Some(host), true) => format!(
+            "{host} runs a newer farhelm than this helm; update this helm so the two speak the \
              same protocol version"
         ),
         (None, false) => "update the farhelm binary on this machine so the helm and its local \
@@ -8072,11 +8076,28 @@ mod tests {
     /// A nested exec consumes a session on the place host's shared SSH
     /// connection. A refused channel must name that host and the session limit,
     /// keep the underlying diagnostic, and yield to a reached-Farhelm marker.
+    /// Every sentence about that host uses its alias and never its address
+    /// (R-SD8RV), since the text also stands on session cards and reaches agents.
     #[farhelm_testtrace::test]
     fn nested_container_channel_refusal_names_the_place_host() {
         let row = diagnostic_ssh_row();
+        let place = HostRow {
+            destination: Some("place.example".into()),
+            alias: Some("Place box".into()),
+            ..diagnostic_ssh_row()
+        };
+        let route = crate::access::RemoteRoute::PodmanExec {
+            via: crate::access::base_route(&place).unwrap(),
+            podman: "/usr/bin/podman".into(),
+            container: "a".repeat(64),
+            user: crate::access::ContainerUser {
+                name: "developer".into(),
+                home: "/home/developer".into(),
+                uid: 1000,
+            },
+        };
         let mut snapshot = SshSnapshot {
-            process_route: ProcessRoute::NestedSsh { destination: "place.example".into() },
+            process_route: ProcessRoute::for_route(&route),
             exit: Some(diagnostic_status(255)),
             stderr_tail: vec![crate::transport::SshStderrLine {
                 bytes: b"mux_client_request_session: session request failed: Session open refused by peer".to_vec(),
@@ -8085,18 +8106,20 @@ mod tests {
             ..Default::default()
         };
         let render = |snapshot: &SshSnapshot| {
-            ssh_failure_detail(
+            let text = ssh_failure_detail(
                 &row,
                 ConnectionStage::ConnectingToHost,
                 false,
                 snapshot,
                 true,
                 None,
-            )
+            );
+            assert!(!text.contains("place.example"), "{text}");
+            text
         };
         let text = render(&snapshot);
         assert!(
-            text.contains("container host place.example refused an SSH session channel"),
+            text.contains("container host Place box refused an SSH session channel"),
             "{text}"
         );
         assert!(text.contains("SSH session limit"), "{text}");
@@ -8113,7 +8136,20 @@ mod tests {
         snapshot.exit = Some(diagnostic_status(125));
         let text = render(&snapshot);
         assert!(!text.contains("SSH session limit"), "{text}");
-        assert!(text.contains("exit status 125"), "{text}");
+        assert!(
+            text.contains("container host Place box failed (exit status 125)"),
+            "{text}"
+        );
+        // The same exit without a refused channel is an ordinary failed login.
+        let login = render(&SshSnapshot {
+            process_route: snapshot.process_route.clone(),
+            exit: Some(diagnostic_status(255)),
+            ..Default::default()
+        });
+        assert!(
+            login.contains("could not connect or log in to container host Place box"),
+            "{login}"
+        );
         snapshot.exit = None;
         assert!(!render(&snapshot).contains("SSH session limit"));
         snapshot.exit = Some(diagnostic_status(255));
@@ -9013,7 +9049,10 @@ mod tests {
     /// the panel's Update, which now refuses to install the helm's older
     /// build over it. Specified: an older host is told to update the host,
     /// a newer host (higher protocol) to update this helm, for a remote row
-    /// and for the local one.
+    /// and for the local one. A remote host goes by its alias alone (R-SD8RV),
+    /// also a container, whose stored destination is an internal name. Without
+    /// an alias it goes by its destination. The local host's own alias changes
+    /// nothing: its supervisor is updated on this machine.
     #[farhelm_testtrace::test]
     fn a_skew_remedy_names_the_side_that_is_behind() {
         let row = |id, kind, destination: Option<&str>| HostRow {
@@ -9040,19 +9079,32 @@ mod tests {
             environment_suspension: None,
             tensorlake: None,
         };
-        let remote = row(7, HostKind::Ssh, Some("box.example"));
-        let older = skew_remediation(&remote, 9, 10);
+        let unnamed = row(7, HostKind::Ssh, Some("box.example"));
         assert!(
-            older.contains("update the farhelm binary on box.example"),
-            "{older}"
+            skew_remediation(&unnamed, 9, 10).contains("update the farhelm binary on box.example")
         );
-        let newer = skew_remediation(&remote, 11, 10);
-        assert!(
-            newer.contains("box.example runs a newer farhelm"),
-            "{newer}"
-        );
-        assert!(newer.contains("update this helm"), "{newer}");
-        let local = row(1, HostKind::Local, None);
+        let aliased = |kind, destination| HostRow {
+            alias: Some("Build box".into()),
+            ..row(8, kind, destination)
+        };
+        for remote in [
+            aliased(HostKind::Ssh, Some("box.example")),
+            aliased(HostKind::Podman, Some("podman:box")),
+        ] {
+            let older = skew_remediation(&remote, 9, 10);
+            assert!(
+                older.contains("update the farhelm binary on Build box"),
+                "{older}"
+            );
+            let newer = skew_remediation(&remote, 11, 10);
+            assert!(newer.contains("Build box runs a newer farhelm"), "{newer}");
+            assert!(newer.contains("update this helm"), "{newer}");
+            for text in [older, newer] {
+                assert!(!text.contains("box.example"), "{text}");
+                assert!(!text.contains("podman:"), "{text}");
+            }
+        }
+        let local = aliased(HostKind::Local, None);
         assert!(skew_remediation(&local, 11, 10).contains("update the helm"));
         assert!(
             skew_remediation(&local, 9, 10).contains("update the farhelm binary on this machine")
@@ -17422,11 +17474,10 @@ mod tests {
 
     /// A version-skewed LOCAL row's remediation must name THIS machine.
     ///
-    /// The local row has no destination, so the remote-shaped sentence
-    /// ("update the farhelm binary on <dest>") would render as nonsense at
-    /// best and as advice about a machine that does not exist at worst —
-    /// and skew is precisely the state R-7H7DZ requires to carry an
-    /// actionable remedy rather than a diagnosis.
+    /// The remote-shaped sentence ("update the farhelm binary on <name>")
+    /// would send the user looking for another machine, so the row's kind
+    /// picks the wording — and skew is precisely the state R-7H7DZ requires to
+    /// carry an actionable remedy rather than a diagnosis.
     #[farhelm_testtrace::test(start_paused = true)]
     async fn a_skewed_local_row_is_told_to_update_this_machine() {
         let fixture = fixture(Cadence::default(), |store, transport| async move {

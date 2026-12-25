@@ -10306,6 +10306,108 @@ mod tests {
         );
     }
 
+    /// In a refusal, Farhelm's own words name an aliased host by its alias
+    /// (R-SD8RV), and what SSH printed after a sign-in question is left out
+    /// (R-9AFPY).
+    ///
+    /// Why: `sessions::refusal_text` builds the refusal from the same state the
+    /// app shows, so a sentence written for the Hosts panel reaches agents too.
+    /// Specified, for an action on a session of an aliased host: when the host
+    /// runs another Farhelm version, the refusal says so and names the alias;
+    /// when sign-in failed after a question, it is the fixed sentence, although
+    /// Hosts has SSH's text. The address is in neither.
+    #[farhelm_testtrace::test]
+    async fn a_refusal_about_an_aliased_host_keeps_its_address_and_sign_in_output_back() {
+        let (builder, remote) = FleetBuilder::new()
+            .await
+            .local(HostScript {
+                identity: Some("identity-local".to_string()),
+                sessions: vec![session("asker", 1)],
+                ..HostScript::default()
+            })
+            .await
+            .ssh(
+                "user@builder",
+                HostScript {
+                    identity: Some("identity-builder".to_string()),
+                    sessions: vec![session("far", 2)],
+                    ..HostScript::default()
+                },
+            )
+            .await;
+        let h = builder.start().await;
+        let local = local_id(&h.store).await;
+        h.await_refreshed(local).await;
+        h.await_refreshed(remote).await;
+        trust_without_asking(&h).await;
+        h.store
+            .update_alias(remote, Some("Build box"))
+            .await
+            .unwrap();
+        h.manager.sync_registry().await.unwrap();
+        let far = full_id(&h, remote, "far");
+        let refusal = async || {
+            let outcome = HelmAgentRequests::for_state(&h.state)
+                .handle(
+                    origin_of(&h, local),
+                    "asker",
+                    AgentVerb::Rename {
+                        session_id: Some(far.clone()),
+                        expected_title: Some("far".to_string()),
+                        title: "renamed".to_string(),
+                    },
+                )
+                .await;
+            match outcome {
+                AgentOutcome::Err {
+                    kind: ErrorKind::Conflict,
+                    message,
+                } => message,
+                other => panic!("a disconnected host refuses the rename: {other:?}"),
+            }
+        };
+
+        h.fleet.edit(remote, |script| {
+            script.protocol = farhelm_proto::PROTOCOL_VERSION - 1
+        });
+        h.fleet.kill_connection(remote);
+        h.await_state(remote, |state| {
+            matches!(state, crate::manager::HostState::VersionSkew { .. })
+        })
+        .await;
+        let skewed = refusal().await;
+        assert!(
+            skewed.contains("update the farhelm binary on Build box"),
+            "{skewed}"
+        );
+        assert!(!skewed.contains("user@builder"), "{skewed}");
+
+        h.fleet.edit(remote, |script| {
+            script.sign_in_failure = Some("private sign-in evidence for user@builder");
+        });
+        assert!(h.manager.retry_now(remote).await.unwrap());
+        h.await_state(remote, |state| {
+            matches!(state, crate::manager::HostState::SignInNeeded)
+        })
+        .await;
+        let shown = h
+            .manager
+            .snapshots()
+            .into_iter()
+            .find(|row| row.id == remote)
+            .and_then(|row| row.connection_failure)
+            .expect("premise: Hosts has the failed sign-in");
+        assert!(
+            shown.detail.contains("private sign-in evidence"),
+            "premise: Hosts shows what SSH printed: {}",
+            shown.detail
+        );
+        let unsigned = refusal().await;
+        assert!(unsigned.contains("SSH sign-in needed"), "{unsigned}");
+        assert!(!unsigned.contains("private"), "{unsigned}");
+        assert!(!unsigned.contains("user@builder"), "{unsigned}");
+    }
+
     /// Spec: once a host is aliased, its RAW destination stops resolving —
     /// the alias replaces it as the display name rather than adding a
     /// second name for the same host — and the refusal's known-hosts list

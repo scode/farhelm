@@ -108,7 +108,10 @@ impl PlaceCommands for Machine {
             }
             Answer::SshFails(stderr) => exited(255, stderr),
             Answer::SessionLimit => {
-                return Err(crate::transport::SessionLimitRefusal::at(DESTINATION).into());
+                return Err(crate::transport::SessionLimitRefusal::at(
+                    &crate::access::PlaceName::new(DESTINATION),
+                )
+                .into());
             }
             Answer::Silence => std::future::pending().await,
         };

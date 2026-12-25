@@ -5381,10 +5381,11 @@ mod tests {
     }
 
     /// Launch setup can fail before any supervisor hello, through a normal
-    /// command, payload upload, or discovery. All three must name the place's
-    /// session limit only when the refused mux channel ends in SSH exit 255,
-    /// and the diagnosis must preserve that status on non-secret commands.
-    /// A successful fallback followed by exit 125 retains its actual failure.
+    /// command, payload upload, or discovery. All three must name the place, by
+    /// its alias alone (R-SD8RV), and its session limit only when the refused
+    /// mux channel ends in SSH exit 255, and the diagnosis must preserve that
+    /// status on non-secret commands. A successful fallback followed by exit
+    /// 125 retains its actual failure.
     #[farhelm_testtrace::test]
     async fn nested_setup_paths_preserve_mux_refusal_without_masking_remote_failure() {
         let root = tempfile::tempdir().unwrap();
@@ -5394,6 +5395,7 @@ mod tests {
             via: crate::access::BaseRoute::Ssh {
                 destination: "place.example".into(),
                 access: crate::ssh::SshAccessKind::UserConfig,
+                name: crate::access::PlaceName::new("Place box"),
             },
             podman: "/usr/bin/podman".into(),
             container: "a".repeat(64),
@@ -5431,7 +5433,8 @@ mod tests {
                     "{message}"
                 );
                 if code == 255 {
-                    assert!(message.contains("place.example"), "{message}");
+                    assert!(message.contains("container host Place box"), "{message}");
+                    assert!(!message.contains("place.example"), "{message}");
                     assert!(message.contains("SSH exit status 255"), "{message}");
                 } else {
                     assert!(

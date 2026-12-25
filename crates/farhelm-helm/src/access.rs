@@ -55,6 +55,37 @@ impl HostAccess {
 /// Bounds how long a silent helm can leave listeners or an environment helper alive.
 const STDIN_IDLE_LIMIT_SECS: u64 = 120;
 
+/// What Farhelm calls an SSH place in its own sentences: the host's alias, or
+/// its address if it has none (R-SD8RV).
+///
+/// The name rides the route because the messages about a container's place are
+/// built where only the route is known. It is no part of where the route
+/// leads, so all names are equal and routes leave it out when serialized.
+/// Otherwise a new alias would make a finished Podman check look out of date,
+/// and it would change the setup plans shown to the user.
+#[derive(Debug, Clone)]
+pub(crate) struct PlaceName(String);
+
+impl PlaceName {
+    pub(crate) fn new(name: impl Into<String>) -> Self {
+        Self(name.into())
+    }
+
+    /// The name as a message shows it. An accepted alias always fits; only a
+    /// very long address is cut.
+    pub(crate) fn shown(&self) -> String {
+        crate::manager::diagnostic_excerpt(&self.0, 256)
+    }
+}
+
+impl PartialEq for PlaceName {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for PlaceName {}
+
 /// Only ordinary hosts can hold containers. Keeping this separate from
 /// `RemoteRoute` makes recursive container nesting unrepresentable.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -65,6 +96,9 @@ pub(crate) enum BaseRoute {
         destination: String,
         #[serde(skip_serializing_if = "SshAccessKind::is_user_config")]
         access: SshAccessKind,
+        /// For messages only; see [`PlaceName`].
+        #[serde(skip)]
+        name: PlaceName,
     },
 }
 
@@ -93,6 +127,7 @@ impl BaseRoute {
             Self::Ssh {
                 destination,
                 access,
+                name: _,
             } => {
                 RemoteRoute::Ssh {
                     destination: destination.clone(),
@@ -345,6 +380,7 @@ impl RemoteRoute {
                     BaseRoute::Ssh {
                         destination,
                         access,
+                        name: _,
                     } => {
                         let access = SshAccess::prepare(*access, control_dir, destination).await?;
                         let mut remote = vec![
@@ -487,6 +523,7 @@ pub(crate) fn base_route(row: &HostRow) -> anyhow::Result<BaseRoute> {
             access: row
                 .ssh_access()
                 .context("an SSH place has no access policy")?,
+            name: PlaceName::new(row.display_name()),
         }),
         HostKind::Tensorlake | HostKind::Podman => {
             anyhow::bail!("an environment cannot hold containers")
@@ -556,6 +593,7 @@ mod tests {
                 via: BaseRoute::Ssh {
                     destination: destination.into(),
                     access: SshAccessKind::UserConfig,
+                    name: PlaceName::new(destination),
                 },
                 podman: "/usr/bin/podman".into(),
                 container: container_id.clone(),
@@ -579,6 +617,47 @@ mod tests {
         assert_eq!(
             resolve_host_access(&store, host, &places).await.unwrap(),
             route("after.example")
+        );
+    }
+
+    /// A place's name follows its alias (R-SD8RV) without making its route a
+    /// different one.
+    ///
+    /// Why: finished Podman checks are kept while the route they ran over is
+    /// still equal, and setup plans show the serialized route. Specified: a
+    /// place without an alias is named by its address; with one, only the
+    /// name changes, and the two routes are equal and serialize alike.
+    #[farhelm_testtrace::test]
+    async fn an_alias_names_the_place_but_does_not_change_its_route() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = HelmStore::open(&directory.path().join("helm.db"))
+            .await
+            .unwrap();
+        let place = store
+            .add_ssh_host("place.example", None, None)
+            .await
+            .unwrap();
+        let route = async || {
+            let rows = store.list_hosts().await.unwrap();
+            base_route(rows.iter().find(|row| row.id == place).unwrap()).unwrap()
+        };
+        let name = |route: &BaseRoute| match route {
+            BaseRoute::Ssh { name, .. } => name.shown(),
+            BaseRoute::Local => panic!("an SSH place has an SSH route"),
+        };
+        let before = route().await;
+        store.update_alias(place, Some("Place box")).await.unwrap();
+        let after = route().await;
+        assert_eq!(name(&before), "place.example");
+        assert_eq!(name(&after), "Place box");
+        assert_eq!(before, after);
+        assert_eq!(
+            serde_json::to_value(&after).unwrap(),
+            serde_json::json!({"kind": "ssh", "destination": "place.example"})
+        );
+        assert_eq!(
+            serde_json::to_value(&before).unwrap(),
+            serde_json::to_value(&after).unwrap()
         );
     }
 
@@ -638,6 +717,7 @@ mod tests {
         let nested = container_route(BaseRoute::Ssh {
             destination: "place's $host".into(),
             access: SshAccessKind::UserConfig,
+            name: PlaceName::new("Place box"),
         })
         .command(
             Path::new("/state"),
