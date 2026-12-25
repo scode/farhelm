@@ -9,6 +9,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-24 (R-ZYMSN): the maintainer approved the wider clock-skew gap: on a host whose clock runs ahead of the
+  helm's, activity from shortly before the end of a timed mute can still read as unseen, since such a mute now marks
+  seen only what came before its deadline. Source: triage outcome `late-mute-expiry-marks-later-output-seen.md`, plan
+  `status-follows-the-agent`.
 - 2026-12-24 (R-C7QWK, R-TPNTJ, R-AX2Y8): the maintainer decided that a message that says something untrue is corrected,
   the silent-hook warning among them: a command such as `/model` is an Enter too and brings no report. Until then the
   minute started at the Enter for every agent, and an agent that had exited could still get the warning. The outcome

@@ -148,12 +148,22 @@ impl HelmStore {
     }
 
     /// End one mute and advance the seen record in the same transaction:
-    /// its activity stamp to the observation's and its mark time to
+    /// its activity stamp to the observation's (for a timed end no further
+    /// than the deadline, see below) and its mark time to
     /// `marked_at` (the helm's Unix seconds when the mute ended, R-5PHKR; `None`
     /// keeps the stored mark time, for a host that is not connected), so
     /// held activity from before the unmute published later still reads as
     /// seen (R-QCJP5). A timed end must match the deadline it sampled, so an
     /// intervening unmute followed by another mute keeps the newer choice.
+    ///
+    /// A timed end can run long after its deadline (the helm's machine was
+    /// asleep, say), and the observation can then include output from after
+    /// the mute. That output was never muted and nobody has seen it, so the
+    /// record takes the deadline's second instead of a later activity stamp
+    /// (R-5PHKR). A later mark that is already there stays, since the record
+    /// only moves forward. The deadline is the helm's time and the stamp the
+    /// host's; R-ZYMSN accepts the clock skew between them.
+    ///
     /// Without a readable observation (e.g. an identity-less host went away),
     /// the saved order key is the last evidence available and the seen
     /// record stays.
@@ -184,7 +194,10 @@ impl HelmStore {
                         ],
                     )? != 0;
                     if changed && let Some(observation) = observation {
-                        write_seen_stamp(&tx, &key, observation.activity, marked_at)?;
+                        let covered = deadline.map_or(observation.activity, |deadline| {
+                            observation.activity.min(deadline.div_euclid(1000))
+                        });
+                        write_seen_stamp(&tx, &key, covered, marked_at)?;
                     }
                     tx.commit()?;
                     Ok(changed)

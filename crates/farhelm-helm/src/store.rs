@@ -928,9 +928,12 @@ pub struct SessionKey {
 /// are never compared with each other here: the helm serves both on the row
 /// (`SessionRow::seen_activity_at` and `SessionRow::seen_marked_at`), and the
 /// client compares the session's latest activity against each (R-ZYMSN).
+/// After a mute that ended by its timer, the activity stamp can be the
+/// deadline instead, a time on the helm's clock (R-5PHKR,
+/// `HelmStore::unmute_session`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SeenRecord {
-    /// The host activity stamp the mark recorded (`seen_activity_at`).
+    /// The host activity the mark covered (`seen_activity_at`).
     pub activity_at: i64,
     /// The helm's Unix-seconds time of the latest mark (`seen_marked_at`),
     /// or `None` for a row last marked before schema 110 recorded it.

@@ -659,8 +659,9 @@ test:crates/farhelm-helm/src/store.rs::the_seen_mark_time_only_moves_forward_and
 
 Comparing latest activity against the helm's mark time keeps held supervisor activity that predates a seen mark from
 turning the session unseen when published later. Accepted gap: on a remote host whose clock differs from the helm's,
-cross-machine clock skew can briefly keep post-mark activity reading as seen (host clock behind) or let pre-mark held
-activity still read as unseen (host clock ahead).
+cross-machine clock skew can briefly keep post-mark activity reading as seen (host clock behind) or let pre-mark
+activity still read as unseen (host clock ahead): held-back activity after any mark, and any activity shortly before the
+end of a mute that ended by its timer.
 
 Accepted gap: a mark taken while the session's host is not reachable (not connected, or connected but its latest session
 list not yet fetched), whether by opening it, Mark read, leaving it, or a mute ending, records no new mark time, because
@@ -670,7 +671,8 @@ still turn the session unseen once the helm catches up.
 enforced_by: test:crates/gui/farhelm-gui/src/session_list/tests.rs::an_idle_mark_inks_by_whether_its_output_was_seen,
 test:crates/gui/farhelm-gui/src/session_list/tests.rs::the_seen_mark_is_due_on_a_new_session_or_activity_and_sent_only_when_eligible_and_unseen,
 test:crates/gui/farhelm-gui/src/session_list/tests.rs::activity_published_after_the_seen_mark_but_sampled_before_it_reads_seen,
-test:crates/farhelm-helm/src/sessions_tests.rs::mark_read_of_a_working_session_covers_activity_held_back_before_it
+test:crates/farhelm-helm/src/sessions_tests.rs::mark_read_of_a_working_session_covers_activity_held_back_before_it,
+test:crates/farhelm-helm/src/session_mute.rs::a_timed_expiry_leaves_output_after_the_deadline_unseen
 
 ### R-G6GBH: When a session is marked seen automatically
 

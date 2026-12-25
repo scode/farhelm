@@ -70,8 +70,9 @@ pub(crate) fn seen_mark_time(status: &HostStatus, at: i64) -> Option<i64> {
 /// The seen mark time is the deadline's second, not `now`'s (R-5PHKR): after
 /// a suspend or a helm restart the scan can run hours after the mute ended,
 /// and dating the mark by the scan would make output from that gap read as
-/// seen. A host that is not connected gets no mark time at all, for the
-/// reason [`seen_mark_time`] gives.
+/// seen. For the same reason the store records no activity from after the
+/// deadline (`HelmStore::unmute_session`). A host that is not connected gets
+/// no mark time at all, for the reason [`seen_mark_time`] gives.
 async fn expire(state: &AppState, now: i64) -> anyhow::Result<()> {
     for (key, deadline) in state.store.due_mutes(now).await? {
         let status = state.manager.status(key.host);
@@ -237,6 +238,69 @@ mod tests {
                 marked_at: Some(deadline.div_euclid(1000)),
             }
         );
+    }
+
+    /// Why: a session that worked on after its timed mute ended, while the
+    /// helm's machine slept, looked read once the helm came back: the expiry
+    /// marked everything known by then as seen, and the output of those hours
+    /// went unnoticed (R-5PHKR).
+    ///
+    /// Specified, for an expiry scan an hour after the deadline: with
+    /// activity dated after the deadline the record holds the deadline's
+    /// second for both values, so the session reads unseen; a mark the user
+    /// made after that activity is kept, and the session stays seen.
+    #[farhelm_testtrace::test]
+    async fn a_timed_expiry_leaves_output_after_the_deadline_unseen() {
+        let now = now_ms();
+        let deadline = now - 3_600_000;
+        let ended = deadline.div_euclid(1000);
+        let later = ended + 1_200;
+        let rows = ["unseen", "marked"].map(|id| {
+            let mut info = rest_harness::session(id, ended - 600);
+            info.last_activity_at = later;
+            info
+        });
+        let harness = rest_harness::helm_listing(rows.to_vec()).await;
+        let local = rest_harness::local_id(&harness.store).await;
+        let [unseen, marked] = ["unseen", "marked"].map(|id| SessionKey::new(local, id));
+        for key in [&unseen, &marked] {
+            assert_eq!(
+                harness
+                    .store
+                    .mute_session(key, Some(deadline), None)
+                    .await
+                    .unwrap(),
+                Some(true)
+            );
+        }
+        harness
+            .store
+            .mark_seen_at(&marked, later, Some(later + 60))
+            .await
+            .unwrap();
+
+        expire(&harness.state, now).await.unwrap();
+
+        let records = harness
+            .store
+            .seen_records(&[unseen.clone(), marked.clone()])
+            .await
+            .unwrap();
+        assert_eq!(
+            records[&unseen],
+            crate::store::SeenRecord {
+                activity_at: ended,
+                marked_at: Some(ended),
+            }
+        );
+        assert_eq!(
+            records[&marked],
+            crate::store::SeenRecord {
+                activity_at: later,
+                marked_at: Some(later + 60),
+            }
+        );
+        assert_eq!(harness.store.next_mute_deadline().await.unwrap(), None);
     }
 
     /// Why: a mark time vouches for every activity stamp before it, and a
