@@ -2710,10 +2710,6 @@ consequences.
   `e2e/attachment_uploads.rs` (`:507`, `:1914`, `:2141`) do not observe that overrun bytes are never written, that a
   commit keeps its slot, or that Delete waits for every upload.
 
-- [`create-retry-tests-skip-stored-session.md`](create-retry-tests-skip-stored-session.md) — Test gap: the create-retry
-  tests for the first prompt and extra instructions (`service/core.rs:18651`, `:18695`) store no session row, so the
-  path they claim to cover never runs; `R-6K6BY` and `R-NCDCD` rest on them.
-
 - [`mac-forwarder-test-checks-legacy-hooks-only.md`](mac-forwarder-test-checks-legacy-hooks-only.md) — Test gap:
   `a_supervisor_in_the_versioned_layout_hands_sessions_the_forwarder` (`service/core.rs:29049`) checks hook commands
   only through a test-only legacy function, so new launches naming a removable version folder would pass (`R-ND8DR`).

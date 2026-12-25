@@ -7622,23 +7622,6 @@
   About 65 lines, tests included.
 - Execution: planned in `plans/queue/tests-supervisor-stops.md`
 
-## create-retry-tests-skip-stored-session.md
-
-- Outcome: `fix code`
-- Assessment: Nothing is wrong today. When Farhelm retries creating a session, it must refuse a retry whose prompt or
-  options changed; a future mistake there could go unnoticed and start the agent with the wrong ones. Confirmed. Checked
-  on main (`230cbcdb1`) by reading the code, not reproduced. core.rs:19044-19081 and 19087-19165 build the reservation
-  by hand with no stored session, so validate_retry (core.rs:10665) takes its missing-row branch rather than the
-  comparison. The nearby test at core.rs:19259 does store one, but with no prompt or extra options. These tests are the
-  only named enforcement of R-6K6BY and R-NCDCD. Bucket: `other`. other is right.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Store a session with a prompt and options in those tests, sharing the seeding code with the
-  neighboring test. About 50 lines, tests included.
-- Execution: planned in `plans/queue/tests-supervisor-sessions.md`
-
 ## mac-forwarder-test-checks-legacy-hooks-only.md
 
 - Outcome: `fix code`
