@@ -44,9 +44,8 @@ changes the default.
 Suggested bucket: `highest`, because running processes the user owns are lost, which that bucket names. It could be
 argued down to `high`: the machine must run out of memory first, and the conversation can usually be resumed.
 
-Possible cover: none. R-CEY1Z and R-SCDAF require the scope and say nothing about memory.
-`memory-pressure-kill-can-end-all-sessions.md` in this queue is about another service choosing the supervisor's own
-group, and its planned fix (`plans/queue/agents-start-behind-wrappers.md`, PR 6) changes only the supervisor's service
-file.
+Possible cover: none. R-CEY1Z and R-SCDAF require the scope and say nothing about memory. Triage outcome
+`memory-pressure-kill-can-end-all-sessions.md` was about another service choosing the supervisor's own group, and its
+fix (R-MPCF5) changed only the supervisor's service file.
 
 This came from the whole-product user-experience review. It was read from source and not reproduced.

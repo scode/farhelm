@@ -1,7 +1,7 @@
 +++
 summary = "Discovery-first convergence of a supervisor installation on a machine (frozen plans behind one-use confirmation, action vocabulary, command status records, systemd and LaunchAgent contracts, remote uninstall, automatic updates, snapshot preparation) and the release trust boundary (payload sources, verification chain with the version in the signed comment, asset inventory, verification with the release ring)."
 depends = ["crates/farhelm-common","crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api"]
-wire_depends = ["crates/farhelm","crates/farhelm-supervisor","crates/farhelm-supervisor/src/service/status"]
+wire_depends = ["crates/farhelm","crates/farhelm-supervisor","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/status"]
 implements = ["hosts-provisioning","hosts-supported-setup","hosts-connection","host-operation-waits","durability-and-upgrades","environments-recipes","environments-sandbox-sessions","environments-containers","destructive-consent","security","tensorlake-hosts","hosts-ui","environments-credentials"]
 mixed = ["crates/farhelm-helm/src/provisioning"]
 
@@ -351,6 +351,9 @@ rule here that starts "Beyond R-..." adds to that product rule.
   stopping intentionally ends them (R-69HF6, R-VFTYR).
 - R-JDFW5: The unit sets `TimeoutStopSec=90` explicitly, so the orderly stop keeps its grace on a user manager with a
   lowered default and the helm knows the number.
+- R-MPCF5: The unit sets `ManagedOOMPreference=avoid`, asking systemd-oomd not to pick the supervisor's control group,
+  which holds every terminal and agent host, when memory pressure is high; it is a preference, not a guarantee (limits
+  in detail).
 - R-AHQVJ: The unit sets `UnsetEnvironment=FARHELM_SESSION_ID FARHELM_AGENT_ID FARHELM_TAB_ID`, so the kill sweep can
   never target a supervisor the unit started.
 - R-FF6BP: Only supervisors started through the provisioned unit are protected from inherited session markers; the sweep
@@ -862,6 +865,21 @@ that grace even on a user manager whose `DefaultTimeoutStopSec=` was lowered, an
 known number.
 
 enforced_by: test:/crates/farhelm-helm/src/units.rs::the_supervisor_unit_renders_to_its_exact_reviewed_text
+
+### R-MPCF5: `ManagedOOMPreference=avoid`
+
+systemd-oomd ends whole control groups. For a supervisor started through the unit, the unit's group holds every terminal
+host and agent host on the host (R-SCDAF), so picking it would end every session at once, while each agent normally has
+a scope of its own that can be picked instead.
+
+Accepted gaps: systemd-oomd can still pick the group when it has no other candidate. For memory pressure it honors the
+setting only when the group and the watched ancestor have the same owner, and for swap use only for groups owned by
+root, so a user service is not covered there. A systemd that does not know the setting ignores it. A host set up by an
+earlier release gets the setting when its unit is next written (R-GK76R). A supervisor the unit did not start does not
+get the setting. That includes the one the desktop app starts on its own Linux machine (R-Y06B7) and one started by
+hand.
+
+enforced_by: test:/crates/farhelm-helm/src/units.rs::the_supervisor_unit_renders_to_its_exact_reviewed_text, review
 
 ### R-AHQVJ: The unit strips the session markers
 
