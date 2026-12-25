@@ -71016,3 +71016,28 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `twmmpzmqtkqx`, bookmark
   `plan/checkout-spares-never-block/03-files-in-the-way`,
   [#6328](https://github.com/scode/farhelm/pull/6328/changes).
+
+## old-checkout-folder-gone-stops-spares.md
+
+- Outcome: `fix code`
+- Assessment: The user changes where managed checkouts are kept and later removes the old folder or unmounts its disk.
+  From then on Farhelm prepares no ready checkouts on that host, so new sessions fall back to slower clones. Nothing in
+  the app says why. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The spare builder
+  cleans up all recorded locations before preparing, and any error ends the attempt
+  (crates/farhelm-supervisor/src/service/spare_builder.rs:337-354). In spare_checkouts.rs, open_namespace opens the
+  recorded checkout root outside the part that tolerates a missing folder, so a missing root is an error;
+  sweep_locations then keeps the record and fails with "spare cleanup retained uncertain folders" (about :224). Only a
+  log warning results, and it recurs on every attempt. Cache consolidation runs in the same attempt, so it stops too. A
+  deleted and recreated spare folder takes a second route to the same failure ("spare namespace was replaced"). Not
+  verified: Not run; read from source. Bucket: `high`. high is arguable: nothing is lost and sessions still start, only
+  slower, so other would also fit.
+- Decision: One question settled 29 findings: "Should one slow, failed or oversized thing be kept from breaking or
+  blocking everything around it?" The maintainer chose "Fix all" on 2026-12-24: Farhelm retries a failed check before
+  giving up, does slow work without holding up other actions, and refuses an oversized request instead of dropping the
+  connection. Whatever it does to be faster falls back to the slower way when it fails. For this finding that means
+  `fix code`.
+- Completion criteria: Log and keep failures at locations other than the current checkout root, and carry on preparing
+  at the current root. About 75 lines, tests included.
+- Execution: Fixed as decided. Change `nzozszwmvypq`, bookmark
+  `plan/checkout-spares-never-block/04-old-folder-gone`,
+  [#6329](https://github.com/scode/farhelm/pull/6329/changes).

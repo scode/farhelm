@@ -394,7 +394,8 @@ fn ensure_child(parent: &fs::File, name: &CStr) -> anyhow::Result<fs::File> {
 
 /// Remember namespace authority before mkdir can strand a building directory.
 /// An occupied ready slot starts no work. Old-root cleanup is the worker's prior
-/// step; this operation never silently forgets old locations or adopts a ready slot.
+/// step. Old roots keep their records and an occupied ready slot is never adopted.
+/// A namespace replaced at the current root is recorded afresh (R-9D0NT).
 pub(crate) fn prepare(
     cache: &Path,
     repo: &GithubRepo,
@@ -416,13 +417,18 @@ pub(crate) fn prepare(
     let mut record = read_record(cache)?;
     if let Some(existing) = record
         .locations
-        .iter()
+        .iter_mut()
         .find(|location| location.path == path)
     {
-        existing
-            .identity
-            .verify(&namespace)
-            .context("spare namespace was replaced")?;
+        // Someone deleted the namespace, and the lookup above or another
+        // repository of this owner made a new one. The old ready checkout went
+        // with it, and the new folder is Farhelm's (R-AT4SS), so its identity
+        // takes the old one's place. An occupied ready slot in it is refused
+        // below for want of a recorded identity, before the record is written.
+        if existing.identity.verify(&namespace).is_err() {
+            existing.identity = identity;
+            existing.ready = None;
+        }
     } else {
         record.locations.push(Namespace {
             path: path.clone(),
@@ -714,6 +720,70 @@ mod tests {
             prepare(&fixture.cache, &fixture.repo, root, root_identity)
                 .unwrap()
                 .is_none()
+        );
+    }
+
+    /// Deleting the hidden folder of ready checkouts must not stop Farhelm from
+    /// preparing new ones (R-9D0NT). The folder is shared by an owner's
+    /// repositories: whichever of them is prepared first makes it anew, and the
+    /// others then find a folder their records don't know. Before, each of those
+    /// refused it on every later attempt.
+    ///
+    /// Specified: after the deletion, preparing the second repository succeeds
+    /// and records the new folder's identity with no ready checkout. The first
+    /// one's ready checkout, already published in that folder, is untouched. An
+    /// occupied ready slot without a recorded identity is still refused, and the
+    /// record then stays as it was.
+    #[farhelm_testtrace::test]
+    fn a_replaced_namespace_at_the_current_root_is_recorded_afresh() {
+        let fixture = Fixture::new(1);
+        let namespace = &fixture.location.path;
+        let hidden = namespace.parent().unwrap();
+        let root = hidden.parent().unwrap();
+        let root_identity = DirectoryEvidence::capture(&fs::File::open(root).unwrap()).unwrap();
+        let other_repo =
+            farhelm_proto::github_checkout::parse_github_repo("example/other").unwrap();
+        let other_cache = crate::repo_cache::path(&fixture.state, &other_repo);
+        let publish = |cache: &Path, repo: &GithubRepo, marker: &str| {
+            let prepared = prepare(cache, repo, root, root_identity).unwrap().unwrap();
+            fs::write(prepared.target.path().join("marker"), marker).unwrap();
+            prepared.record_ready(cache, &crate::files::RealFs).unwrap();
+            prepared.publish().unwrap();
+        };
+        publish(&fixture.cache, &fixture.repo, "before");
+        publish(&other_cache, &other_repo, "before");
+        let old = fixture.record().locations[0].clone();
+        assert!(old.ready.is_some(), "premise: a ready checkout is recorded");
+
+        // Parked rather than deleted, so the new folder can't get the old one's
+        // inode number and the identities are sure to differ.
+        fs::rename(hidden, root.join("parked")).unwrap();
+        publish(&other_cache, &other_repo, "after");
+        let new = DirectoryEvidence::capture(&fs::File::open(namespace).unwrap()).unwrap();
+        assert_ne!(new, old.identity, "premise: the folder was replaced");
+
+        // A ready slot that no record explains is refused before anything is
+        // written, so the old evidence is still there afterwards.
+        let slot = namespace.join(&fixture.repo.name);
+        fs::create_dir(&slot).unwrap();
+        assert!(prepare(&fixture.cache, &fixture.repo, root, root_identity).is_err());
+        let kept = fixture.record();
+        assert_eq!(kept.locations.len(), 1);
+        assert_eq!(kept.locations[0].identity, old.identity);
+        assert_eq!(kept.locations[0].ready, old.ready);
+        fs::remove_dir(&slot).unwrap();
+
+        let prepared = prepare(&fixture.cache, &fixture.repo, root, root_identity)
+            .unwrap()
+            .expect("a building folder in the new namespace");
+        assert!(prepared.target.path().is_dir());
+        let record = fixture.record();
+        assert_eq!(record.locations.len(), 1);
+        assert_eq!(record.locations[0].identity, new);
+        assert_eq!(record.locations[0].ready, None);
+        assert_eq!(
+            fs::read_to_string(namespace.join("other/marker")).unwrap(),
+            "after"
         );
     }
 
