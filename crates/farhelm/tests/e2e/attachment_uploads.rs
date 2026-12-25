@@ -1943,29 +1943,59 @@ async fn an_abort_stops_a_transfer_with_chunks_still_queued() {
 /// the NEXT transfer be started on a number the previous one is still
 /// enqueueing events for, so an ack or an abort for a finished upload
 /// lands on a live one.
+///
+/// Specified: the connection's eight uploads are open and the first one's
+/// save is held at the gate after its commit. A ninth upload is refused over
+/// the limit, the first channel is refused as in use, and a second commit is
+/// refused. Once the save finishes, an upload on the first channel is
+/// admitted; seven others are still open, so its admission also shows that
+/// the slot came back.
 #[farhelm_testtrace::test]
 async fn a_commit_frees_neither_the_channel_nor_the_slot_until_the_transfer_ends() {
-    let h = upload_harness(
-        SlowFs::seam("link", Duration::from_millis(800)),
-        SupervisorTimeouts::default(),
-    )
-    .await;
+    let (seam, release) = GatedPublicationFs::new();
+    let h = upload_harness(seam.clone(), SupervisorTimeouts::default()).await;
     let (session, _work) = basic_session(&h).await;
+    let (other_session, _other_work) = basic_session(&h).await;
     let mut peer = RawPeer::connect(&h.sup).await;
 
-    let started = peer.begin(1, &session.id, 1, "shot.png", 4).await;
-    assert!(matches!(started, ControlMsg::UploadStarted { .. }));
+    for channel in 1..=8u32 {
+        let started = peer
+            .begin(
+                100 + u64::from(channel),
+                &session.id,
+                channel,
+                "shot.png",
+                4,
+            )
+            .await;
+        assert!(
+            matches!(started, ControlMsg::UploadStarted { .. }),
+            "premise: transfer {channel} of eight is admitted, got: {started:?}"
+        );
+    }
     peer.chunk(1, b"abcd".to_vec()).await;
     peer.control(&ControlMsg::CommitUpload {
         req_id: 2,
         channel: 1,
     })
     .await;
+    seam.wait_at(&seam.entered, "link").await;
 
-    // The publication is still running: the channel is not reusable...
+    // The publication is still running: its slot is not free. The ninth goes
+    // to another session, because the held save has this one's lifecycle
+    // claim: an upload wrongly admitted here would wait for it in silence
+    // instead of starting...
+    let ninth = peer.begin(6, &other_session.id, 9, "ninth.png", 4).await;
+    assert!(
+        matches!(&ninth, ControlMsg::Error { req_id: 6, message, .. }
+            if message.contains("uploads in flight")),
+        "an upload whose save is still running must keep its slot, got: {ninth:?}"
+    );
+    // ...its channel is not reusable...
     let reused = peer.begin(3, &session.id, 1, "other.png", 4).await;
     assert!(
-        matches!(reused, ControlMsg::Error { req_id: 3, .. }),
+        matches!(&reused, ControlMsg::Error { req_id: 3, message, .. }
+            if message.contains("already in use")),
         "a channel whose transfer is still publishing must not be reusable, got: {reused:?}"
     );
     // ...and a second commit is refused rather than queued behind the
@@ -1976,35 +2006,26 @@ async fn a_commit_frees_neither_the_channel_nor_the_slot_until_the_transfer_ends
         channel: 1,
     })
     .await;
+    let refused = peer.next_outcome(20).await;
+    assert!(
+        matches!(&refused, ControlMsg::Error { req_id: 4, message, .. }
+            if message.contains("already been committed")),
+        "a second commit must say so, got: {refused:?}"
+    );
 
-    let mut committed = false;
-    let mut second_commit_refused = false;
-    for _ in 0..4 {
-        match peer.next_control(20).await {
-            ControlMsg::UploadCommitted { req_id: 2, .. } => committed = true,
-            ControlMsg::Error {
-                req_id: 4, message, ..
-            } => {
-                assert!(
-                    message.contains("already been committed"),
-                    "a second commit must say so, got: {message}"
-                );
-                second_commit_refused = true;
-            }
-            ControlMsg::UploadAck { .. } => continue,
-            other => panic!("unexpected message: {other:?}"),
-        }
-        if committed && second_commit_refused {
-            break;
-        }
-    }
-    assert!(committed && second_commit_refused);
+    release.send(()).expect("the save is still held");
+    let committed = peer.next_outcome(20).await;
+    assert!(
+        matches!(committed, ControlMsg::UploadCommitted { req_id: 2, .. }),
+        "the first commit is answered once its save finishes, got: {committed:?}"
+    );
 
-    // Once the transfer has ended, the channel is reusable again — and
-    // the new transfer receives only its OWN events.
-    peer.begin_when_channel_reusable(5, &session.id, 1, "again.png", 4)
+    // Once the transfer has ended, its channel and its slot are free again —
+    // and the new transfer receives only its OWN events. Its size differs from
+    // the old one's, so that a late ack of the old transfer cannot pass.
+    peer.begin_when_channel_reusable(5, &session.id, 1, "again.png", 6)
         .await;
-    peer.chunk(1, b"efgh".to_vec()).await;
+    peer.chunk(1, b"efghij".to_vec()).await;
     let ControlMsg::UploadAck {
         channel: 1,
         received,
@@ -2013,7 +2034,7 @@ async fn a_commit_frees_neither_the_channel_nor_the_slot_until_the_transfer_ends
         panic!("the new transfer must be the one acked");
     };
     assert_eq!(
-        received, 4,
+        received, 6,
         "the ack must count the NEW transfer's bytes, not the old one's"
     );
 }
