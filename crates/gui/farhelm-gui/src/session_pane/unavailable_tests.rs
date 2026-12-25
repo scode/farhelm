@@ -266,7 +266,7 @@ fn a_session_opened_unreachable_shows_the_card_and_mounts_no_terminal(cx: &mut T
 }
 
 /// R-WHJ9X: "A terminal already open keeps its last screen and tab strip dimmed and inert beneath the card, clearly not
-/// live", and R-58N4A: "When the host returns, retained terminals retry promptly and automatically". The old card stood
+/// live", and R-58N4A gives them back when the host returns. The old card stood
 /// over the panes it found and went once the session read fresh (`terminal-multihost.spec.ts`, "supervisor-outage";
 /// "focus returns when replay precedes fresh detail"). Specified: with a live and its terminal focused, a push that
 /// lists a stale keeps its one stream attached, makes the set and its terminal inert, draws the card over the terminal,
@@ -371,7 +371,7 @@ fn reconnect_nows(main: &MainWindow, index: usize) -> usize {
         .count()
 }
 
-/// R-58N4A: "When the host returns, retained terminals retry promptly and automatically". The stream's own retry knows
+/// R-58N4A: the open session's terminal retries at once when its host returns. The stream's own retry knows
 /// nothing of the host, and after a Suspend its wait had grown to 15 seconds or more, so a user watched "reconnecting"
 /// long after Hosts read Connected; the old app nudged its terminals when the session's `unavailable` flag cleared.
 /// Specified: with a live, gone stale, and its stream dropped into a reconnect's wait (the premise, with nothing asked

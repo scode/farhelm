@@ -7114,27 +7114,6 @@
   send. About 25 lines, tests included.
 - Execution: planned in `plans/queue/tests-gui-sessions.md`
 
-## parked-session-waits-out-reconnect.md
-
-- Outcome: `fix code`
-- Assessment: You send a message in the Farhelm interface and switch to another session. The host drops away for a while
-  and comes back. When you return, the first session can say it is reconnecting for up to 30 seconds, although the host
-  is already connected, and your message waits with it. Confirmed. Checked on main (`230cbcdb1`) by reading the code,
-  not reproduced. session_pane.rs, sync ('The host answering again ends every reconnect wait') nudges only the mounted
-  session, and only if it was seen unreachable; Mounted::new starts with stale: false, and prune_parked only drops sets.
-  The wait grows to 30 seconds after the retries (farhelm-helm-client/src/reconnect.rs:71-81).
-  DirectAgentView::reconnect_now (view.rs:2734) is not called by anything else automatic for a parked view. Reconnect
-  now ends the wait by hand. Not verified: Not run. That no other caller nudges a parked view rests partly on the
-  finding's search. Bucket: `other`. 'other' is right: it heals itself within 30 seconds.
-- Decision: One question settled 29 findings: "Should one slow, failed or oversized thing be kept from breaking or
-  blocking everything around it?" The maintainer chose "Fix all" on 2026-12-24: Farhelm retries a failed check before
-  giving up, does slow work without holding up other actions, and refuses an oversized request instead of dropping the
-  connection. Whatever it does to be faster falls back to the slower way when it fails. For this finding that means
-  `fix code`.
-- Completion criteria: Nudge a kept view when it is shown again on a reachable host. The fuller shape also watches each
-  hidden session's host, so the message goes out without a return. About 50 lines, tests included.
-- Execution: planned in `plans/queue/hosts-reconnect-with-reasons.md`
-
 ## unavailable-card-tests-skip-host-states.md
 
 - Outcome: `fix code`

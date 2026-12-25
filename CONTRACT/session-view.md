@@ -39,8 +39,9 @@ filters in the session-list part, and the terminal's own behavior in the termina
   and last-known status stay available.
 - R-WHJ9X: An already-open terminal keeps its last screen and tabs dimmed and inert under the unreachable card; a
   session opened while unreachable has no terminal.
-- R-58N4A: When the host returns, retained terminals retry promptly and automatically; a rebooted session still shows
-  its interrupted card.
+- R-58N4A: When the host returns, the open session's retained terminals retry promptly and automatically, and a session
+  kept in the background retries within 30 seconds or when the user returns to it; a rebooted session still shows its
+  interrupted card.
 - R-48MNQ: A dropped terminal stream between window and helm shows the same card with
   `Session unavailable — reconnecting`, the reason if the last attempt was refused with one, and Reconnect now, not a
   red banner (exceptions in detail).
@@ -232,7 +233,11 @@ test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::a_session_ope
 
 ### R-58N4A: When the host returns
 
-enforced_by:
+A session kept in the background (R-CZFGC) isn't told that its host is back. Its stream retries at its next attempt, at
+most 30 seconds later (R-FCWQN). Returning to the session ends that wait.
+
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::returning_to_a_parked_session_reconnects_it_at_once,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::returning_to_a_live_parked_session_reconnects_nothing,
 test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::a_host_that_answers_again_reattaches_the_open_terminal_at_once,
 test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::a_host_back_with_the_session_interrupted_hands_focus_to_the_interrupted_card
 

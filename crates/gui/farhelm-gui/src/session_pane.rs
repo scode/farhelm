@@ -117,7 +117,8 @@
 //!   coordinator. For a suspended or stopped host the card offers Resume, and a session's own suspended environment
 //!   reads "Session suspended" in its provider's words (`unavailable.rs`, "A suspended or stopped host offers Resume").
 //!   When the host answers, retained terminals skip what is left of their reconnect wait (up to 30 seconds), as the
-//!   old app's did when the session's `unavailable` flag cleared (`terminal.js` `sync`).
+//!   old app's did when the session's `unavailable` flag cleared (`terminal.js` `sync`). A parked set does so when its
+//!   session is opened again, because nobody watches its host while it is parked (R-58N4A).
 //! - **The retired card.** A retired containerized session supports Delete only and has no terminal to attach to, so
 //!   the pane mounts none for it, ever, and draws the retired card ([`retired`]) where the terminals would be, with the
 //!   card as home, while its host is reachable; the unavailable card stands there alone while it is not. A set made
@@ -368,7 +369,10 @@ struct Mounted {
     /// changes, and `render` draws the key of the `Mounted` it holds), so the key only states that in the value, and
     /// `render` asserts it in debug builds.
     card_row: Option<(String, SessionRow)>,
-    /// The row's stale reading at the last `sync`, kept per open session so a session switch never reads as recovery.
+    /// The row's stale reading at the last `sync`, kept per open session so that opening another session never reads as
+    /// recovery. A set taken back from [`SessionPane::parked`] starts as stale whatever its row said last: its host can
+    /// have gone and come back while nobody watched, so its first `sync` on a reachable host has to count as the host
+    /// answering again (R-58N4A).
     stale: bool,
 }
 
@@ -418,6 +422,7 @@ impl Mounted {
         cx: &mut Context<SessionPane>,
     ) -> Option<Self> {
         let card_focus = cx.focus_handle().tab_stop(true);
+        let stale = parked.is_some();
         let set = match parked {
             Some(parked) => Some(parked.bring_back(&card_focus, cx)),
             None if terminal => {
@@ -437,7 +442,7 @@ impl Mounted {
             card_focus,
             scroll: ScrollHandle::new(),
             card_row: None,
-            stale: false, // The `sync` that mounts this sets it at once.
+            stale, // The `sync` that mounts this reads it and sets it at once.
         })
     }
 
@@ -744,8 +749,10 @@ impl SessionPane {
             }
             set.update(cx, |set, cx| set.set_inert(unavailable, cx));
         }
-        // The host answering again ends every reconnect wait (the module docs, "The unavailable card"). An attempt
-        // already dialing is not cut short, as in the old app: the helm refuses it, and the stream waits its next rung.
+        // The host answering again ends every reconnect wait (the module docs, "The unavailable card"), and so does a
+        // parked set's return, which starts out as stale. An attempt already dialing is not cut short, as in the old
+        // app: the helm refuses it, and the stream waits its next rung. A stream that is attached, or that waits for the
+        // user, ignores this.
         if let Some(mounted) = mounted.as_mut() {
             if mounted.stale
                 && !unavailable
