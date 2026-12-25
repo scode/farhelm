@@ -1702,10 +1702,6 @@ consequences.
   Maintainer drift test: outer `START_LIMIT` timeout in `drift/acp_base.rs:346-371` preempts inner `START_LIMIT` viewer
   waits, discarding startup diagnostics and `COULD NOT RUN` refusal classification.
 
-- [`trailing-cleanup-temporary-failure-drops-safe-refusal.md`](trailing-cleanup-temporary-failure-drops-safe-refusal.md)
-  — `cleanup_temporary_failure` (`provisioning/backend.rs:1756-1769`) constructs `BackendFailure::new` with
-  `safe_refusal: None`, dropping `SessionLimitRefusal` when temp cleanup also fails on a full SSH master.
-
 - [`trailing-recovery-card-omits-suspend-button.md`](trailing-recovery-card-omits-suspend-button.md) — Recovery card
   (`session_pane/card.rs:444`) renders `outcome::pane_line` without `outcome::recovery`, omitting the post-Stop Suspend
   recovery button when `header_lines` defers to the recovery card (`R-CCZG5`, `R-VFSWX`).
