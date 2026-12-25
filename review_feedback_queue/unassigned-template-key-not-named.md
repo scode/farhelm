@@ -10,8 +10,8 @@ Nothing says that key 4 has no template, so the user may think the shortcut alwa
 at all, the line points at buttons on rows that do not exist.
 
 In a sequence of several keys, one empty key refuses the whole sequence. In New the message is "A shortcut in this
-sequence isn't assigned or its template is missing", which names no key. Outside New the same general tip appears in
-Templates and does not even say that a sequence was refused.
+sequence isn't assigned", which names no key. Outside New the same general tip appears in Templates and does not even
+say that a sequence was refused.
 
 ## Details
 
@@ -25,9 +25,8 @@ Fix: say what happened first, then the instruction. For example "No template is 
 sequence has no template.", with a separate line when there are no templates at all. Verify with an unassigned number
 key pressed alone, and in a sequence of three, both with New open and closed.
 
-Partly covered: PR 4 of `plans/queue/templates-apply-what-they-show.md` makes a deleted template in a launcher sequence
-read "Template ... is no longer available". That plan does not change what is said about an unassigned key, and its PR 4
-edits the same functions, so do this after it.
+A deleted template in a launcher sequence already reads "Template ... is no longer available". Only an unassigned key is
+left unnamed.
 
 Confidence: confirmed from source, not run. Suggested bucket: other; easy to recover from. Possible cover: R-K4BPH asks
 for an explanation and R-DBAH9 for a binding hint, and R-KQ634 says where a refusal shows. None accepts these words.

@@ -561,10 +561,6 @@ consequences.
   so opening another session on the host redirects the launch into its folder; only host-resuming launches are
   protected.
 
-- [`completed-name-launches-longer-named-template.md`](completed-name-launches-longer-named-template.md) —
-  `Sequence::enter` (`templates/sequence.rs:223`) prefix-matches a Tab-completed name again, so if that template is
-  gone, a longer-named one launches unseen (`R-RJXBB` and a test may accept it; borderline `high`/`other`).
-
 - [`zshenv-path-breaks-proxyjump-sign-in.md`](zshenv-path-breaks-proxyjump-sign-in.md) — Interactive sign-in finds its
   jump helper only through PATH (`ssh_sign_in.rs:242`), so a `~/.zshenv` that sets PATH outright makes every ProxyJump
   host unreachable from Farhelm, though plain ssh works.

@@ -62,6 +62,11 @@ fn word(text: &str) -> Entry {
     Entry::Word(text.to_owned())
 }
 
+/// The entry Tab queues for the full name `name`.
+fn completed(name: &str) -> Entry {
+    Entry::Completed(name.to_owned())
+}
+
 fn number(key: &str) -> Entry {
     Entry::Number(key.to_owned())
 }
@@ -184,7 +189,7 @@ fn printable_admits_one_non_control_scalar() {
 // Tab
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// Tab is advisory: with the names unknown it does nothing (and nothing remembers the press to replay later). Once
+/// With the names unknown, Tab does nothing (and nothing remembers the press to replay later). Once
 /// names are known it queues the full name as one entry, spaces included (R-NRR41: "Tab can queue an existing name
 /// containing spaces as one entry"), and an empty word completes nothing even when only one template exists.
 #[test]
@@ -196,7 +201,7 @@ fn tab_needs_known_names_and_a_word() {
     assert!(sequence.entries().is_empty());
     let names = ["old project"];
     sequence.tab(Some(&names));
-    assert_eq!(sequence.entries(), [word("old project")]);
+    assert_eq!(sequence.entries(), [completed("old project")]);
     assert_eq!(sequence.word(), "");
     sequence.tab(Some(&names));
     assert_eq!(
@@ -222,37 +227,63 @@ fn tab_completes_only_a_unique_match() {
     );
     type_text(&mut sequence, "dex");
     sequence.tab(Some(&names));
-    assert_eq!(sequence.entries(), [word("codex")]);
+    assert_eq!(sequence.entries(), [completed("codex")]);
     type_text(&mut sequence, "zzz");
     sequence.tab(Some(&names));
     assert_eq!(sequence.word(), "zzz");
     assert_eq!(sequence.entries().len(), 1);
 }
 
-/// The names Tab saw never decide what Enter applies (R-RJXBB: "Candidates and Tab are advisory: they never gate Enter
-/// or decide what Enter launches"), and R-S2VJ4 says Tab's completed spelling still goes through the matching rules at
-/// Enter. So a completed name whose template is gone by Enter is refused as an unknown word rather than applying what
-/// Tab saw, and one that is now only a prefix of a single template resolves to that template.
+/// R-NRR41: a name Tab completed "matches only a template with exactly that name". The pill showed that name, so with
+/// its template gone Enter must not start whichever other template its text is now a prefix of, possibly with fewer
+/// permission prompts; and since the sequence applies all or nothing, the templates queued before it stay unapplied
+/// too. Specified: `old project`, completed after a typed `web`, applies both while it exists; once it is gone the
+/// sequence is refused naming it, also when `old project 2` or `Old Project` exists.
 #[test]
-fn a_completed_name_is_matched_again_at_enter() {
-    let completed = || {
+fn a_completed_name_is_exact_at_enter() {
+    let sequence = || {
         let mut sequence = armed();
+        type_text(&mut sequence, "web");
+        sequence.input(Input::Space);
         type_text(&mut sequence, "old");
-        sequence.tab(Some(&["old project"]));
+        sequence.tab(Some(&["web", "old project"]));
         assert_eq!(
             sequence.entries(),
-            [word("old project")],
+            [word("web"), completed("old project")],
             "premise: Tab completed the name"
         );
         sequence
     };
     assert_eq!(
-        completed().enter(&["replacement"]),
-        Outcome::Refused(Refusal::UnknownWord("old project".into()))
+        applied(sequence().enter(&["old project 2", "web", "old project"])),
+        ["web", "old project"]
     );
+    for left in [
+        &["web"][..],
+        &["web", "old project 2"],
+        &["web", "Old Project"],
+    ] {
+        assert_eq!(
+            sequence().enter(left),
+            Outcome::Refused(Refusal::Missing("old project".into())),
+            "{left:?}"
+        );
+    }
+}
+
+/// Typed words are resolved before any exact name (R-S2VJ4, R-G97KT), and a completed name is one: an unknown word is
+/// what the user can correct, wherever it sits in the queue. Specified: a completed `old project` that is gone,
+/// followed by an unknown `zzz`, is refused for `zzz`.
+#[test]
+fn an_unknown_word_wins_over_a_missing_completed_name() {
+    let mut sequence = armed();
+    type_text(&mut sequence, "old");
+    sequence.tab(Some(&["old project"]));
+    assert_eq!(sequence.entries(), [completed("old project")], "premise");
+    type_text(&mut sequence, "zzz");
     assert_eq!(
-        applied(completed().enter(&["old project 2"])),
-        ["old project 2"]
+        sequence.enter(&["web"]),
+        Outcome::Refused(Refusal::UnknownWord("zzz".into()))
     );
 }
 
@@ -562,10 +593,9 @@ fn refusals_use_the_old_words_with_names_as_host_parts() {
 
 /// Outside the launcher, only an unbound reference opens Templates, with the hint for the first unbound reference
 /// (the old app's own two hints are one here). Inside the launcher, an unbound key or ⚡ is named when the sequence was
-/// that one reference and gets a sentence about the sequence otherwise. A key or ⚡ whose captured template is gone
-/// always gets the sentence about the sequence, alone or not, as in the old app, where only unbound references reached
-/// the by-name wording; naming it would say "No template is marked ⚡" while ⚡ is still set. Word refusals read as they
-/// do outside the launcher.
+/// that one reference and gets a sentence about the sequence otherwise. A key, ⚡ or completed name whose template is
+/// gone names that template, as outside the launcher: the user has to know which of several is missing. Word refusals
+/// read as they do outside the launcher too.
 #[test]
 fn key_refusals_choose_a_hint_and_a_launcher_sentence() {
     let key = |alone| Binding {
@@ -594,17 +624,17 @@ fn key_refusals_choose_a_hint_and_a_launcher_sentence() {
         plain(&Refusal::Unbound(mark(true)).launcher_sentence()),
         "No template is marked ⚡ for quick launch"
     );
-    for refusal in [
-        Refusal::Unbound(key(false)),
-        Refusal::Unbound(mark(false)),
-        missing(),
-    ] {
+    for refusal in [Refusal::Unbound(key(false)), Refusal::Unbound(mark(false))] {
         assert_eq!(
             plain(&refusal.launcher_sentence()),
-            "A shortcut in this sequence isn't assigned or its template is missing",
+            "A shortcut in this sequence isn't assigned",
             "{refusal:?}"
         );
     }
+    assert_eq!(
+        plain(&missing().launcher_sentence()),
+        "Template gone is no longer available"
+    );
     let unknown = Refusal::UnknownWord("zz".into());
     assert_eq!(unknown.launcher_sentence(), unknown.sentence());
 }

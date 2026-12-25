@@ -304,7 +304,7 @@ naming (`templates::naming_tests::escape_and_cancel_on_a_changed_name_send_no_re
 - `templates::sequence_tests::a_word_refusal_wins_over_any_key_refusal` ("typed page refusals are atomic"; its pairing
   of later bindings after an empty Enter is superseded by "The old quick-launch dispatcher's fences")
 - `templates::sequence_tests::enter_queues_the_word_and_an_empty_sequence_is_nothing` (the same case)
-- `templates::sequence_tests::a_completed_name_is_matched_again_at_enter` ("a sequence naming a deleted template")
+- `templates::sequence_tests::a_completed_name_is_exact_at_enter` ("a sequence naming a deleted template")
 - `templates::sequence_tests::key_refusals_choose_a_hint_and_a_launcher_sentence` ("a bound Bolt and unbound number show
   only the number binding hint", with the deviation "One binding hint for a sequence's unbound keys")
 - `templates::sequence_tests::an_unbound_reference_refuses_naming_the_first` (the same case)

@@ -86,11 +86,12 @@ pub enum Entry {
     Number(String),
     /// The ⚡ mark, resolved through the sequence's copy of the mark.
     Mark,
-    /// A word as typed, queued by Space, a chord or Enter, or the full name Tab completed it to. The two are one entry
-    /// because Enter resolves both by the same matching rules (R-S2VJ4: "Typed references keep the entered word, or
-    /// Tab's full name, apart from exact-name references"), so a completed name is not an exact-name reference; the old
-    /// app queued both the same way.
+    /// A word as typed, queued by Space, a chord or Enter, and matched to a template only at Enter.
     Word(String),
+    /// The full name Tab completed a word to. The pill showed the user this name, so it names that template alone, as a
+    /// key's bound name does (R-S2VJ4). Matched again like a typed word, it would start a longer-named template once its
+    /// own is gone.
+    Completed(String),
 }
 
 impl Entry {
@@ -99,7 +100,7 @@ impl Entry {
     pub fn reads_bindings(&self) -> bool {
         match self {
             Entry::Number(_) | Entry::Mark => true,
-            Entry::Word(_) => false,
+            Entry::Word(_) | Entry::Completed(_) => false,
         }
     }
 }
@@ -163,13 +164,13 @@ impl Sequence {
 
     /// Tab: queue the full name when the unfinished word identifies one template in `names` (the store's template names
     /// in catalog order, or `None` while the store has none to offer), by the same precedence Enter uses, and otherwise
-    /// do nothing. Completion is advisory: a Tab pressed while the names were unknown did nothing, and names arriving
-    /// later do not replay it.
+    /// do nothing. The queued name is exact at Enter (R-NRR41). A Tab pressed while the names were unknown did nothing,
+    /// and names arriving later do not replay it.
     pub fn tab<S: AsRef<str>>(&mut self, names: Option<&[S]>) {
         if let Some(names) = names
             && let Ok(name) = match_word(&self.word, names)
         {
-            self.entries.push(Entry::Word(name.to_owned()));
+            self.entries.push(Entry::Completed(name.to_owned()));
             self.word.clear();
         }
     }
@@ -182,7 +183,7 @@ impl Sequence {
             .entries
             .iter()
             .map(|entry| match entry {
-                Entry::Word(text) => Chip::Name(text),
+                Entry::Word(text) | Entry::Completed(text) => Chip::Name(text),
                 Entry::Number(key) => match self.bindings.keys.get(key) {
                     Some(name) => Chip::Name(name),
                     None => Chip::Unbound(format!("Unbound key {key}")),
@@ -211,12 +212,11 @@ impl Sequence {
     /// End the sequence and resolve it against `templates`, the template names current at Enter, in catalog order.
     ///
     /// The unfinished word is queued first. Resolution is all or nothing, and its order decides which problem a mixed
-    /// sequence reports: every typed word is resolved first, so an unknown or ambiguous word wins over a key anywhere
-    /// in the sequence (R-G97KT); then the number keys and ⚡ are read from the sequence's own copy of the bindings,
-    /// where a bound name that is no longer a template refuses the sequence rather than letting anything else stand in
-    /// for it, as the old dispatcher did before it fell back to the binding hint; then a reference shown as unbound
-    /// refuses it, even if a binding has appeared since. Within each step the first problem in queue order is the one
-    /// reported.
+    /// sequence reports: every typed word is resolved first, so an unknown or ambiguous word wins over a completed name
+    /// or a key anywhere in the sequence (R-G97KT); then come the exact names, those Tab completed and those the number
+    /// keys and ⚡ hold in the sequence's own copy of the bindings, where a name that is no longer a template refuses the
+    /// sequence rather than letting anything else stand in for it (R-6TN6J); then a reference shown as unbound refuses
+    /// it, even if a binding has appeared since. Within each step the first problem in queue order is the one reported.
     pub fn enter<S: AsRef<str>>(mut self, templates: &[S]) -> Outcome {
         self.queue_word();
         if self.entries.is_empty() {
@@ -236,18 +236,23 @@ impl Sequence {
         }
         let mut unbound = None;
         for (entry, name) in self.entries.iter().zip(&mut names) {
-            let (bound, reference) = match entry {
-                Entry::Number(key) => (self.bindings.keys.get(key), Reference::Key(key.clone())),
-                Entry::Mark => (self.bindings.marked.as_ref(), Reference::Mark),
+            // The one name the entry stands for, or the reference that has none.
+            let exact = match entry {
+                Entry::Completed(name) => Ok(name),
+                Entry::Number(key) => {
+                    let bound = self.bindings.keys.get(key);
+                    bound.ok_or_else(|| Reference::Key(key.clone()))
+                }
+                Entry::Mark => self.bindings.marked.as_ref().ok_or(Reference::Mark),
                 Entry::Word(_) => continue,
             };
-            match bound {
-                // Exact names only: a binding names one template, never a case variant of it.
-                Some(bound) if templates.iter().any(|t| t.as_ref() == bound) => {
-                    *name = Some(bound.clone());
+            match exact {
+                // Never a case variant of the name, nor a longer one.
+                Ok(exact) if templates.iter().any(|t| t.as_ref() == exact) => {
+                    *name = Some(exact.clone());
                 }
-                Some(bound) => return Outcome::Refused(Refusal::Missing(bound.clone())),
-                None => {
+                Ok(exact) => return Outcome::Refused(Refusal::Missing(exact.clone())),
+                Err(reference) => {
                     unbound.get_or_insert(Binding { reference, alone });
                 }
             }
@@ -315,10 +320,10 @@ pub enum Outcome {
 ///
 /// Where it is shown depends on where the shortcut was pressed (R-S4VRW). Outside the launcher, [`Refusal::hint`] says
 /// whether it opens Templates with a binding hint, and otherwise New opens showing [`Refusal::sentence`]. Inside the
-/// launcher nothing opens and [`Refusal::launcher_sentence`] is shown above the search box.
+/// launcher nothing opens and [`Refusal::launcher_sentence`] is shown below the command field.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// A typed or completed word matched no template.
+    /// A typed word matched no template.
     UnknownWord(String),
     /// A typed word matched more than one template in its winning tier. `candidates` is every competitor in that tier,
     /// in catalog order, however many the candidate list had room for.
@@ -326,8 +331,8 @@ pub enum Refusal {
         word: String,
         candidates: Vec<String>,
     },
-    /// A number key or ⚡ was bound to this name in the sequence's copy, and no template has that name any more (it was
-    /// renamed or deleted after the prefix).
+    /// No template has this name any more, which a number key or ⚡ was bound to in the sequence's copy, or which Tab
+    /// completed (it was renamed or deleted since).
     Missing(String),
     /// A number key or ⚡ was shown unbound: the first such reference in the queue.
     Unbound(Binding),
@@ -437,29 +442,28 @@ impl Refusal {
         }
     }
 
-    /// The refusal the launcher shows above the search box, in the old launcher's words (`list/view.rs`). Word refusals
-    /// read as they do outside it. An unbound key or ⚡ is named when the sequence was that reference alone. A key or ⚡
-    /// whose captured template is gone always gets the sentence about the sequence, alone or not: the old app turned
-    /// every bound key in a sequence into its template's name before the launcher saw it, so only an unbound reference
-    /// ever reached the launcher's by-name wording, and saying "No template is marked ⚡" while ⚡ is still set would be
-    /// false. A failed template or binding read is the old launcher's "Couldn't load templates:" with its reason.
+    /// The refusal the launcher shows below the command field, in the old launcher's words (`list/view.rs`). Word
+    /// refusals and a missing name read as they do outside it, naming the word or the template that is gone. An unbound
+    /// key or ⚡ is named when the sequence was that reference alone. A failed template or binding read is the old
+    /// launcher's "Couldn't load templates:" with its reason.
     pub fn launcher_sentence(&self) -> Vec<Part> {
         match self {
             Refusal::Unbound(binding) => unbound_sentence(binding),
-            Refusal::Missing(_) => vec![words(SEQUENCE_UNBOUND_OR_MISSING)],
             Refusal::Unavailable(error) => vec![words("Couldn't load templates: "), host(error)],
             Refusal::BindingsNotArrived => vec![
                 words("Couldn't load templates: "),
                 words(Unread::NOT_ARRIVED),
             ],
-            Refusal::UnknownWord(_) | Refusal::AmbiguousWord { .. } => self.sentence(),
+            Refusal::UnknownWord(_) | Refusal::AmbiguousWord { .. } | Refusal::Missing(_) => {
+                self.sentence()
+            }
         }
     }
 }
 
-/// The old launcher's sentence for a sequence it could not resolve as a whole.
-const SEQUENCE_UNBOUND_OR_MISSING: &str =
-    "A shortcut in this sequence isn't assigned or its template is missing";
+/// What the launcher says of an unbound reference beside others. A bound one whose template is gone is named instead
+/// ([`Refusal::sentence`]).
+const SEQUENCE_UNBOUND: &str = "A shortcut in this sequence isn't assigned";
 
 /// The launcher's wording for an unbound reference: by name when the sequence was that reference alone.
 fn unbound_sentence(binding: &Binding) -> Vec<Part> {
@@ -472,7 +476,7 @@ fn unbound_sentence(binding: &Binding) -> Vec<Part> {
             reference: Reference::Key(key),
             alone: true,
         } => format!("No template is bound to key {key}"),
-        Binding { alone: false, .. } => SEQUENCE_UNBOUND_OR_MISSING.to_owned(),
+        Binding { alone: false, .. } => SEQUENCE_UNBOUND.to_owned(),
     };
     vec![Part::Words(text)]
 }

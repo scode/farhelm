@@ -70247,3 +70247,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `sksruvyolnsk`, bookmark
   `plan/templates-apply-what-they-show/03-base-name-number`,
   [#6294](https://github.com/scode/farhelm/pull/6294/changes).
+
+## completed-name-launches-longer-named-template.md
+
+- Outcome: `fix code`
+- Assessment: You type a quick-launch sequence and press Tab, so the full name of a template is shown. If something
+  deletes or renames that template before you press Enter, and exactly one other template's name starts with the same
+  text, Farhelm starts that other template instead of saying the first is gone. Confirmed. Checked on main (`230cbcdb1`)
+  by reading the code, not reproduced. Tab queues the full name as an ordinary typed word
+  (templates/sequence.rs:168-176), and Enter matches typed words against the current templates by exact name, then
+  unique prefix (sequence.rs:223-233, 531-550). a_completed_name_is_matched_again_at_enter
+  (templates/sequence_tests.rs:237) pins exactly this case on purpose, citing R-RJXBB and R-S2VJ4. A template reached by
+  number key is refused instead (R-6TN6J). Not verified: Not run. Bucket: `high`. `other` fits better: the route is very
+  unlikely and only starts an unwanted session.
+- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
+  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
+  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
+- Completion criteria: Make a name completed with Tab match exactly at Enter and refuse when it is gone. That overturns
+  a deliberate, tested choice. About 50 lines, tests included.
+- Execution: Fixed as decided. Change `nylkkrqxwlrn`, bookmark
+  `plan/templates-apply-what-they-show/04-completed-name`,
+  [#6295](https://github.com/scode/farhelm/pull/6295/changes).
