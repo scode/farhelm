@@ -22,7 +22,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight a421c2] `app-starts-and-explains.md` — Open the Mac app in cases where it refuses today, and make its startup and crash messages say what happened. (after `config-transfer-is-safe.md`)
 - [complete] `app-updates-keep-choices.md` — Stop a background update when automatic updates are turned off, and make update checks say what happened, also to screen readers.
 - [pending] `launcher-lists-stay-steady.md` — Keep clicks, Enter and highlights in the launcher's side column and the switcher on the row you chose, and explain refused rows. (after `launch-answers-tell-the-truth.md`)
-- [in-flight 6ed8b0] `tools-release-checks.md` — Make release tests report what really happened and stop getting stuck, and drop retired Cursor from the introduction's drawing.
+- [complete] `tools-release-checks.md` — Make release tests report what really happened and stop getting stuck, and drop retired Cursor from the introduction's drawing.
 - [in-flight aa29d0] `tools-spec-lookup.md` — Make the tool that lists the rules for a change stop missing or hiding some of them, with no change to the app.
 - [pending] `tests-restart-and-launch.md` — Repair eleven tests and test tools for restarts, launches and pastes, with no change to the app.
 - [pending] `tests-protocol-and-hosts.md` — Make the tests of typing, long agent messages, stopping agents and connection messages catch the mistakes they claim to.
