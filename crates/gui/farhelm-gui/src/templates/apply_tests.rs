@@ -2046,3 +2046,81 @@ fn a_template_folder_is_refused_in_a_new_environment() {
     assert!(refusal.contains("its folder"), "{refusal}");
     assert_eq!(draft, before, "nothing applied");
 }
+
+/// A template of a new container of `web` that also starts in its home folder.
+fn container_at_home() -> LaunchTemplate {
+    template(
+        "web-home",
+        TemplateFields {
+            target: Some(container("web", 1)),
+            destination: Some(TemplateDestination::Folder("~".into())),
+            ..TemplateFields::default()
+        },
+    )
+}
+
+/// A template whose destination is the repository `example/project`.
+fn repository_template() -> LaunchTemplate {
+    template(
+        "repo",
+        TemplateFields {
+            destination: Some(TemplateDestination::Github("example/project".into())),
+            ..TemplateFields::default()
+        },
+    )
+}
+
+/// R-GGHZ4 (where templates overlap, the later one wins) and R-VBXRE: a template that puts sessions in the home folder
+/// of a new environment replaces a repository chosen before it, as pressing Folder in the form does. The folder is fixed
+/// there, so its text cannot show the change; a repository left chosen would be cloned at Launch instead, in a quick
+/// sequence without the user ever seeing the form. Specified: with the repository chosen by hand, and with it chosen by
+/// an earlier template of the same batch, the draft ends in the container on Folder, with no checkout and folder `~`.
+#[test]
+fn a_new_environments_home_folder_replaces_a_chosen_repository() {
+    let fixture = Fixture::new();
+    let mut by_hand = new_draft();
+    by_hand.choose_repository(farhelm_proto::parse_github_repo("example/project").unwrap());
+    assert!(
+        by_hand.checkout.is_some(),
+        "the premise: a chosen repository"
+    );
+    fixture.apply(&mut by_hand, &[container_at_home()]).unwrap();
+
+    let mut in_one_batch = new_draft();
+    fixture
+        .apply(
+            &mut in_one_batch,
+            &[repository_template(), container_at_home()],
+        )
+        .unwrap();
+
+    for (what, draft) in [("by hand", by_hand), ("in one batch", in_one_batch)] {
+        assert_eq!(draft.target, Some(container("web", 1)), "{what}");
+        assert_eq!(draft.checkout, None, "{what}");
+        assert_eq!(draft.folder.value(), "~", "{what}");
+    }
+}
+
+/// The other half of the test above: a template that names only the environment says nothing about the destination, so
+/// a chosen repository stays and the environment launches as a checkout of it. Clearing it would drop a choice no
+/// template overlapped (R-GGHZ4).
+#[test]
+fn an_environment_alone_keeps_a_chosen_repository() {
+    let fixture = Fixture::new();
+    let mut draft = new_draft();
+    fixture
+        .apply(
+            &mut draft,
+            &[
+                repository_template(),
+                placed("web-box", container("web", 1)),
+            ],
+        )
+        .unwrap();
+    assert_eq!(draft.target, Some(container("web", 1)));
+    let repo = draft.checkout.and_then(|checkout| checkout.repo);
+    assert_eq!(
+        repo,
+        Some(farhelm_proto::parse_github_repo("example/project").unwrap())
+    );
+}

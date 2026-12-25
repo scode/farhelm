@@ -70174,3 +70174,29 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `mmpyxkspqqrl`, bookmark
   `plan/tab-closes-ask-and-report/08-tabs-beside-card`,
   [#6344](https://github.com/scode/farhelm/pull/6344/changes).
+
+## home-folder-template-keeps-old-repository.md
+
+- Outcome: `fix code`
+- Assessment: You have a GitHub repository chosen in New, then apply a template for a new sandbox or container that
+  starts in the home folder. Farhelm accepts the template but keeps the repository, so launching clones it instead of
+  starting in the home folder. In a quick sequence of templates this can happen without you seeing the form. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. The check accepts a home folder with a new
+  environment and records it as the destination (crates/farhelm-proto/src/launcher.rs:1346-1359). The replay then sets
+  the environment and calls edit_folder (templates/apply.rs:665-683), which returns at once when an environment is
+  chosen (launcher/draft.rs:1272-1278), so the repository survives. choose_destination clears it and has no such check
+  (draft.rs:1294-1309). A template that names only the environment rightly keeps the repository.
+  a_template_folder_is_refused_in_a_new_environment (templates/apply_tests.rs:1951) covers only another folder, so no
+  test sees this. Not verified: Not run. Bucket: `high`. `high` is defensible, since the wrong project can start unseen.
+  No work is lost. What settles it: CONTRACT/templates.md R-GGHZ4: "Applying `my-codex` and then `myproject-webbuilder`
+  applies both, the later one winning where they overlap." R-VBXRE: "Applying one is exactly the same as making its
+  edits by hand in the launcher, and nothing more."
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: When a template's folder applies in a new environment, switch the destination to Folder the way
+  the form's own control does. Add a test with a repository chosen first. About 40 lines, tests included. Size gate: if
+  the diff goes over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the
+  changelog fragment), execution blocks and brings the item back to the maintainer.
+- Execution: Fixed as decided. Change `qorsskzottrk`, bookmark
+  `plan/templates-apply-what-they-show/01-home-folder`,
+  [#6292](https://github.com/scode/farhelm/pull/6292/changes).
