@@ -7228,24 +7228,6 @@
   sees arrived, and draw the notice after it. About 50 lines, tests included.
 - Execution: planned in `plans/queue/direct-transcript-reads-right.md`
 
-## between-turns-call-runs-after-agent-end.md
-
-- Outcome: `fix code`
-- Assessment: If the agent starts a step after finishing its answer and then exits, the session shows the agent has
-  ended but that step still says it is running, until you restart. Partly correct. Checked on main (`230cbcdb1`) by
-  reading the code, not reproduced. crates/farhelm-supervisor/src/direct_agent/acp.rs `on_end` (5500) cancels unfinished
-  calls only through `end_turn` (3518), which runs only with a turn open; `cancel_running_calls` (4831) is not reached
-  otherwise. crates/gui/farhelm-gui/src/direct_agent/transcript.rs `tool_stat` (about 2499) then says running, without a
-  clock. A restart closes the call as cancelled. A comment at acp.rs:5414 allows for calls between turns, but no
-  captured session shows one. Not verified: Whether the shipped agent ever starts a call between turns. Bucket: `other`.
-  other is right: a wrong label on a dead session.
-- Decision: One question settled 22 findings: "Should what's on screen catch up once the situation it describes is
-  over?" The maintainer chose "Fix them all" on 2026-12-24: A message is tied to what it is about and goes away with it.
-  For this finding that means `fix code`.
-- Completion criteria: When the agent ends, cancel running calls whether or not a turn is open, with one test. About 20
-  lines, tests included. The same fix covers both. (With `tool-between-turns-stays-running-after-exit.md`.)
-- Execution: planned in `plans/queue/direct-approvals-show-the-action.md`
-
 ## double-backtick-code-loses-backticks.md
 
 - Outcome: `fix code`
@@ -13607,26 +13589,6 @@
 - Completion criteria: Cancel a request with more than 64 options or an over-long label, with a warning, as is done for
   an action that does not fit. Alternative: keep labels up to the larger limit the app accepts and cancel only beyond
   it. About 40 lines, tests included.
-- Execution: planned in `plans/queue/direct-approvals-show-the-action.md`
-
-## tool-between-turns-stays-running-after-exit.md
-
-- Outcome: `fix code`
-- Assessment: An agent starts a command after it has finished its answer, and then the session is stopped or crashes.
-  The ended session's chat keeps showing that command as running until you restart the session. Confirmed. Checked on
-  main (`230cbcdb1`) by reading the code, not reproduced. on_end reports running calls as cancelled only through
-  end_turn, which it calls only when a turn is open (direct_agent/acp.rs:5500-5523); fail (acp.rs:1826) does not report
-  them either. The app does not close open calls when the agent exits, only at a Restart separator
-  (crates/gui/farhelm-gui/src/direct_agent/transcript.rs:1303, 1337-1343). A test in that file (about line 4271) expects
-  "running" after an exit, so the app relies on the supervisor to close them. Not verified: No recorded session shows
-  the agent starting a command between turns; the vendor's release notes (1.5.10) describe activity after a turn.
-  Bucket: `other`. `other` is right: a wrong label, nothing lost.
-- Decision: One question settled 22 findings: "Should what's on screen catch up once the situation it describes is
-  over?" The maintainer chose "Fix them all" on 2026-12-24: A message is tied to what it is about and goes away with it.
-  For this finding that means `fix code`.
-- Completion criteria: Report every running call as cancelled when the agent ends or the run fails, whether or not a
-  turn is open. About 25 lines, tests included. The same fix covers both. (With
-  `between-turns-call-runs-after-agent-end.md`.)
 - Execution: planned in `plans/queue/direct-approvals-show-the-action.md`
 
 ## restart-adopts-different-conversation-silently.md

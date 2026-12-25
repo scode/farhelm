@@ -85,6 +85,7 @@ use crate::direct_agent::runtime::{
     CarriedRun, ClosingReading, HostRunUnread, KnownRun, Link, RuntimeConfig, Stopped,
     read_host_run,
 };
+use crate::direct_agent::transcript::open_call_endings;
 use crate::direct_agent::{DirectAgentHandle, DirectStatus};
 use crate::hosts::agent_client::AgentConnection;
 use crate::hosts::stop::{HostOutcome, StopLimits};
@@ -1047,40 +1048,16 @@ pub(super) fn unsaved_undo_error(
 /// A carried transcript from before this tidying (an older supervisor's
 /// Restart, or a frozen checkpoint golden, R-AE47K) still reaches viewers
 /// untidied; the desktop app closes such open calls at the separator too.
-fn tidy_carried(transcript: Vec<DirectAgentOutput>) -> Vec<DirectAgentOutput> {
-    use farhelm_proto::direct_agent::ToolOutcome;
-    // Started calls not yet finished, each with the place it first started
-    // at, so the closing events read in the order the calls started; a map
-    // keeps a transcript of thousands of calls linear.
-    let mut open: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    let mut kept = Vec::with_capacity(transcript.len());
-    for event in transcript {
-        match &event {
-            DirectAgentOutput::SessionMetaUpdated(_) | DirectAgentOutput::PlanUpdated { .. } => {
-                continue;
-            }
-            DirectAgentOutput::ToolCallStarted { id, .. } => {
-                open.entry(id.clone()).or_insert(kept.len());
-            }
-            DirectAgentOutput::ToolCallFinished { id, .. } => {
-                open.remove(id);
-            }
-            _ => {}
-        }
-        kept.push(event);
-    }
-    let mut open: Vec<(usize, String)> = open.into_iter().map(|(id, at)| (at, id)).collect();
-    open.sort_unstable();
-    kept.extend(
-        open.into_iter()
-            .map(|(_, id)| DirectAgentOutput::ToolCallFinished {
-                id,
-                outcome: ToolOutcome::Cancelled,
-                finished_at_ms: None,
-                body: None,
-            }),
-    );
-    kept
+fn tidy_carried(mut transcript: Vec<DirectAgentOutput>) -> Vec<DirectAgentOutput> {
+    transcript.retain(|event| {
+        !matches!(
+            event,
+            DirectAgentOutput::SessionMetaUpdated(_) | DirectAgentOutput::PlanUpdated { .. }
+        )
+    });
+    let endings = open_call_endings(&transcript);
+    transcript.extend(endings);
+    transcript
 }
 
 /// Whether a direct Restart's last check, made as the old run stops taking

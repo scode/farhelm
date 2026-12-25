@@ -1835,6 +1835,10 @@ impl AcpDriver {
     /// A `session/load` among them was replaying the conversation over the
     /// carried transcript, which goes back first ([`Self::abandon_load`]).
     ///
+    /// No turn runs, but a call can: an agent may start one between turns,
+    /// and one still running then is reported cancelled
+    /// ([`Self::settle_calls`]).
+    ///
     /// `detail` is held to [`MAX_FAILURE_DETAIL`] whoever built it, since
     /// it is the run's error for good.
     fn fail(&mut self, detail: String, out: &mut Effects) {
@@ -1854,6 +1858,7 @@ impl AcpDriver {
         self.state.phase = Phase::Failed { detail };
         self.state.startup.clear();
         self.state.requests.clear();
+        self.settle_calls(out);
         self.withdraw_permissions(true, out);
         self.withdraw_questions(true, out);
         self.drop_queued(why, out);
@@ -2172,17 +2177,19 @@ impl AcpDriver {
     /// established and it is not left for the user to approve. Forgotten,
     /// the calls leave the replay to mint its own IDs, so every call the
     /// load's end forgets is a replayed one
-    /// ([`AcpDriver::forget_replayed_calls`]). Their drawers need no ending:
-    /// they are in the transcript the load sets aside, which comes back only
-    /// for a run that failed.
+    /// ([`AcpDriver::forget_replayed_calls`]). Their drawers need no ending
+    /// from here: they are in the transcript the load sets aside, and the
+    /// runtime closes them if a failed load brings it back
+    /// ([`Rehydrate::Failed`]).
     ///
     /// The answers go to the agent before the load, as real protocol
     /// answers; viewers get each resolution and warning after the carried
     /// transcript is set aside, so they land ahead of the replay. A load
-    /// that fails puts that transcript back as it was when the load went
-    /// out, so the resolutions and warnings are gone from it and the request
-    /// shows there unanswered; nothing waits on it, though, since the
-    /// pending requests viewers attach with no longer hold it.
+    /// that fails puts that transcript back with its open calls closed and
+    /// otherwise as it was when the load went out, so the resolutions and
+    /// warnings are gone from it and the request shows there unanswered;
+    /// nothing waits on it, though, since the pending requests viewers
+    /// attach with no longer hold it.
     fn withdraw_before_load(&mut self, out: &mut Effects) {
         for wait in &self.state.permissions {
             out.notice(
@@ -4513,6 +4520,13 @@ impl AcpDriver {
                 } else {
                     self.update_tool(&key, fields, out);
                 }
+                // A failed run's process may live on and keep reporting, and
+                // nothing but its exit would then end a call opened here.
+                // Its session is over all the same, so no call of it may
+                // read as running (R-MG4R6).
+                if matches!(self.state.phase, Phase::Failed { .. }) {
+                    self.settle_calls(out);
+                }
             }
             "plan" => {
                 let entries = update
@@ -4834,9 +4848,30 @@ impl AcpDriver {
         call.unshowable = unshowable && call.running && call.action.is_none();
     }
 
+    /// Leave no call running once the run is over: the agent ended, its
+    /// protocol was lost, or the run failed ([`Self::on_end`],
+    /// [`Self::fail`]). A call an agent still reports after its run failed
+    /// is settled as it is reported ([`Self::on_update`]). Whether a turn is
+    /// open makes no difference, since an agent may start a call between
+    /// turns (R-MG4R6).
+    ///
+    /// Calls a `session/load` replayed are the exception. When the load is
+    /// given up in the same step ([`Self::abandon_load`]), the transcript
+    /// that comes back holds none of them, so they are forgotten without an
+    /// ending: one would name a call viewers don't have (R-A6JEC). What that
+    /// transcript itself left running, the runtime closes as it puts it back
+    /// ([`Rehydrate::Failed`]).
+    fn settle_calls(&mut self, out: &mut Effects) {
+        if out.rehydrate == Some(Rehydrate::Failed) {
+            self.state.calls.clear();
+        } else {
+            self.cancel_running_calls(out);
+        }
+    }
+
     /// Report every running call cancelled and stop treating it as running,
-    /// for calls whose ending was not seen: their turn ended, or output that
-    /// may have held it was lost.
+    /// for calls whose ending was not seen: their turn ended, the run is over
+    /// ([`Self::settle_calls`]), or output that may have held it was lost.
     ///
     /// The finish carries no time, since nobody observed one (R-MG4R6). The
     /// call stays remembered as ended, so an ending the agent reports later
@@ -5527,6 +5562,10 @@ impl DirectAgentDriver for AcpDriver {
             );
             self.end_turn(StopReason::Error, TurnEnd::AgentEnded, now_ms, out);
         }
+        // The turn's end settled the calls that ran with it. An agent may
+        // also start a call with no turn open, and nothing else would ever
+        // end that one's drawer.
+        self.settle_calls(out);
         // Each prompt still waiting for a turn is said to be lost, as the
         // runtime does for a message it could not write.
         self.drop_queued(why.words(), out);

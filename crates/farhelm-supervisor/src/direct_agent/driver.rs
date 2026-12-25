@@ -260,7 +260,8 @@ pub(crate) enum Rehydrate {
     /// The replay finished: drop what was set aside.
     Done,
     /// The replay failed: put back what was set aside, and drop whatever
-    /// the failed replay added.
+    /// the failed replay added. The calls still open in what comes back are
+    /// closed as cancelled, since the run is over.
     Failed,
 }
 

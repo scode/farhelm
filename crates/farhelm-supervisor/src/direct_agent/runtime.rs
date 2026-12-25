@@ -190,7 +190,7 @@ use super::driver::{
 };
 use super::transcript::{
     Transcript, clamp_text, current_run_checkout_notices, current_run_warnings, fit_event,
-    snapshot, without_current_run_warnings,
+    open_call_endings, snapshot, without_current_run_warnings,
 };
 use crate::hosts::HostProcess;
 use crate::hosts::agent_client::{AgentConnection, AgentEvent, CheckpointReply};
@@ -1881,7 +1881,7 @@ impl Core {
                 // shows them until the agent is ready, or for good if the
                 // start fails (R-20EX4). So they open the replacement, ahead
                 // of the replay. The set-aside transcript keeps them too, so
-                // a failed load puts back exactly what was there.
+                // a failed load loses none of them.
                 let carried = std::mem::take(&mut self.transcript);
                 for notice in current_run_checkout_notices(&carried) {
                     self.transcript.push(notice);
@@ -1911,7 +1911,15 @@ impl Core {
                 }
             }
             Some(Rehydrate::Failed) => {
-                if let Some(kept) = self.set_aside.take() {
+                if let Some(mut kept) = self.set_aside.take() {
+                    // A call the agent started while a `session/resume` was
+                    // out is still open in it: the driver forgot that call
+                    // when it went on to the load, and the run is over now,
+                    // so nothing else would end its drawer (R-MG4R6).
+                    let endings = open_call_endings(kept.events());
+                    for ending in endings {
+                        kept.push(ending);
+                    }
                     self.transcript = kept;
                 }
             }

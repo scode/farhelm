@@ -38,13 +38,13 @@
 //! thousands. A viewer renders a merged delta exactly as the deltas it
 //! replaced.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 use farhelm_proto::direct_agent::{
     DIRECT_AGENT_MAX_ID_BYTES, DIRECT_AGENT_MAX_LABEL_BYTES, DIRECT_AGENT_MAX_OUTPUT_MESSAGE,
     DIRECT_AGENT_MAX_PATH_BYTES, DIRECT_AGENT_MAX_SNAPSHOT_EVENTS, DirectAgentOutput,
     DirectAgentPhase, DirectAgentSnapshot, NoticeKind, PermissionRequest, PlanEntry,
-    RESTART_SEPARATOR, SessionMeta, ToolBody, ToolLocation,
+    RESTART_SEPARATOR, SessionMeta, ToolBody, ToolLocation, ToolOutcome,
 };
 use sha2::Digest as _;
 
@@ -1024,6 +1024,44 @@ fn is_warning(event: &DirectAgentOutput) -> bool {
             ..
         }
     )
+}
+
+/// The endings `events` lack: a cancelled finish for each tool call started
+/// in them and never finished, in the order the calls first started. For a
+/// transcript whose run is over, where nothing else will end those calls and
+/// a viewer would draw them as running for as long as it keeps them: a
+/// Restart's carried one (R-TK73X) and one a failed load brings back.
+///
+/// Nobody saw these calls end, so their endings carry no time (R-MG4R6). A
+/// call whose start the transcript's bound has dropped gets none, since
+/// nothing draws it.
+pub(crate) fn open_call_endings<'a>(
+    events: impl IntoIterator<Item = &'a DirectAgentOutput>,
+) -> Vec<DirectAgentOutput> {
+    // Each open call with the place it first started at. A map keeps a
+    // transcript of thousands of calls linear.
+    let mut open: HashMap<&str, usize> = HashMap::new();
+    for (at, event) in events.into_iter().enumerate() {
+        match event {
+            DirectAgentOutput::ToolCallStarted { id, .. } => {
+                open.entry(id).or_insert(at);
+            }
+            DirectAgentOutput::ToolCallFinished { id, .. } => {
+                open.remove(id.as_str());
+            }
+            _ => {}
+        }
+    }
+    let mut open: Vec<(usize, &str)> = open.into_iter().map(|(id, at)| (at, id)).collect();
+    open.sort_unstable();
+    open.into_iter()
+        .map(|(_, id)| DirectAgentOutput::ToolCallFinished {
+            id: id.to_string(),
+            outcome: ToolOutcome::Cancelled,
+            finished_at_ms: None,
+            body: None,
+        })
+        .collect()
 }
 
 /// Merge adjacent deltas of the same kind if the result fits, returning
