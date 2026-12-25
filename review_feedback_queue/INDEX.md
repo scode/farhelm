@@ -2886,14 +2886,6 @@ consequences.
   (`agent_launch.rs:92`) has no entry for `host` or `folder`, so a mistyped `--recipe` or a non-home `--cwd` is refused
   with a garbled 'a flag ...' message, against `R-64YSH`.
 
-- [`grok-restart-permission-test-cannot-fail.md`](grok-restart-permission-test-cannot-fail.md) — Test gap:
-  `grok_restart_with_permission_uses_replacement_resume_template` (`agent_kind/mod.rs:4730`) builds both snapshots by
-  hand and never runs the Restart with path, so it cannot catch a kept permission.
-
-- [`omp-offer-test-passes-on-version-gate.md`](omp-offer-test-passes-on-version-gate.md) — Test gap:
-  `locator_round_trips_hostile_paths_and_controls_the_offer` (`agent_kind/mod.rs:4876`) checks OMP offers at ownership
-  version 0, where every OMP token is refused, so three assertions are vacuous.
-
 - [`upload-tests-miss-their-property.md`](upload-tests-miss-their-property.md) — Test gap: three tests in
   `e2e/attachment_uploads.rs` (`:507`, `:1914`, `:2141`) do not observe that overrun bytes are never written, that a
   commit keeps its slot, or that Delete waits for every upload.
@@ -2909,14 +2901,6 @@ consequences.
 - [`oversized-wrapper-restart-test-skips-prefix-check.md`](oversized-wrapper-restart-test-skips-prefix-check.md) — Test
   gap: `a_stored_wrapper_prefix_over_the_limits_still_restarts` (`service/core.rs:20252`) publishes a plain unwrapped
   session in memory, so it would pass even if Restart applied the new wrapper limits.
-
-- [`unknown-ownership-version-test-cannot-fail.md`](unknown-ownership-version-test-cannot-fail.md) — Test gap:
-  `an_unknown_provenance_version_is_preserved_with_no_resume` (`service/core.rs:25170`) seeds a token that is not
-  resumable at any version, so removing the version gate `R-YNEAA` requires would still pass.
-
-- [`omp-missing-reporter-test-cannot-fail.md`](omp-missing-reporter-test-cannot-fail.md) — Test gap:
-  `omp_report_with_an_unverifiable_asset_file_fails_closed` (`service/core.rs:26489`) would still pass if a missing OMP
-  reporter file were accepted, because the next check refuses the test process with the same error kind.
 
 - [`mac-forwarder-test-checks-legacy-hooks-only.md`](mac-forwarder-test-checks-legacy-hooks-only.md) — Test gap:
   `a_supervisor_in_the_versioned_layout_hands_sessions_the_forwarder` (`service/core.rs:29049`) checks hook commands

@@ -73690,3 +73690,76 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `lpryqxvukrzy`, bookmark
   `plan/tests-protocol-and-hosts/07-snapshot-neighbor-input`,
   [#6439](https://github.com/scode/farhelm/pull/6439/changes).
+
+## grok-restart-permission-test-cannot-fail.md
+
+- Outcome: `fix code`
+- Assessment: Someone restarts a Grok session with a different permission mode. A test claims to make sure that the new
+  mode is used, but it would pass even if the restart kept the old one. The feature works through code shared with
+  Claude, which has a real test. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  agent_kind/mod.rs:4737 builds both commands by hand and never runs the restart code that picks one. It checks that the
+  id is filled into its own template, which `grok_resume_argv_fills_only_the_verified_uuid` (4686) already covers, and
+  its last assertion compares two literals of its own. e2e/restart_with_resume.rs has no Grok case. No spec file cites
+  the test. Not verified: The Claude end-to-end test was not re-read. Bucket: `other`. `other` is right: only a test is
+  weak.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Delete the test, since other tests cover what it really checks. Or build both snapshots from two
+  stored Grok launches that differ only in permission. About 45 lines, tests included.
+- Execution: Fixed as decided. Change `kwwowtqt`, bookmark `plan/tests-supervisor-store/01-agent-offers`,
+  [#6455](https://github.com/scode/farhelm/pull/6455/changes).
+
+## omp-offer-test-passes-on-version-gate.md
+
+- Outcome: `fix code`
+- Assessment: Farhelm must not offer to continue an OMP conversation when its saved record is missing, broken or another
+  agent's. The test for that passes because of a different check, so losing the real one would go unnoticed. Pi's half
+  of the test is sound, and the product works today. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. agent_kind/mod.rs `locator_round_trips_hostile_paths_and_controls_the_offer` calls `restart_offer(…, 0)`
+  for the fileless, foreign and malformed cases. `restart_offer` returns NotCaptured for OMP at version 0 before it
+  reads the record; the test's own `unproven_offer` shows that a valid OMP record gives the same answer. The
+  `filled_resume_argv` assertions beside them do read the record. R-G6Q9K and R-2RD14 cite this test. Not verified: Not
+  run. Bucket: `other`. `other` is right: only a test is weak.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Use the proven version for OMP in those three checks. About 10 lines, tests included.
+- Execution: Fixed as decided. Change `kwwowtqt`, bookmark `plan/tests-supervisor-store/01-agent-offers`,
+  [#6455](https://github.com/scode/farhelm/pull/6455/changes).
+
+## unknown-ownership-version-test-cannot-fail.md
+
+- Outcome: `fix code`
+- Assessment: Nothing is wrong today. Farhelm must not offer to resume a Codex conversation saved in a form it does not
+  recognize; a future change that did so could go unnoticed by this test. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. core.rs:25543-25645 seeds a conversation that is never resumable, so the expected
+  'nothing to resume' holds whatever the version number. R-YNEAA cites this test and a sibling as its enforcement. Not
+  verified: The finding says the offer decision itself is also tested in agent_kind/codex.rs:756-789; I did not read
+  that test. Bucket: `other`. other is right.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Seed a verified conversation, and first assert that the known version does offer Resume. About 20
+  lines, tests included.
+- Execution: Fixed as decided. Change `kwwowtqt`, bookmark `plan/tests-supervisor-store/01-agent-offers`,
+  [#6455](https://github.com/scode/farhelm/pull/6455/changes).
+
+## omp-missing-reporter-test-cannot-fail.md
+
+- Outcome: `fix code`
+- Assessment: Nothing is wrong today. If Farhelm stopped noticing that its add-on for the OMP agent is missing, the test
+  for it would still pass, because another refusal looks the same to it. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. core.rs:26859-26958 checks only the kind of the error. vendor/omp.rs:162-193 gives
+  that kind for the missing file, but the later refusal at vendor/omp.rs:209-225 has the same kind, so removing the
+  first check would not fail the test. Bucket: `other`. other is right.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Also assert the message that is specific to the missing file. About 4 lines, tests included.
+- Execution: Fixed as decided. Change `kwwowtqt`, bookmark `plan/tests-supervisor-store/01-agent-offers`,
+  [#6455](https://github.com/scode/farhelm/pull/6455/changes).

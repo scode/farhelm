@@ -25960,18 +25960,19 @@ pub(crate) mod tests {
         );
     }
 
-    /// An unknown ownership version is preserved byte for byte with no
-    /// Resume, even against a valid record: verification would acquire a
-    /// persistent thread for the binding and durably rewrite a provenance
-    /// contract this build cannot read. Version 0 keeps the deliberate
-    /// v1-token exception and 1 is what admission writes; anything else
-    /// returns before any verify or write, on both the snapshot and the
-    /// refresh paths.
+    /// A Codex conversation saved under an ownership version this build does
+    /// not know offers no Resume and no resume command, and its bytes and
+    /// version stay as they were through a snapshot and a capture pass
+    /// (R-YNEAA). Version 0 keeps the deliberate exception for `codex:`
+    /// tokens (R-ZFRHN) and 1 is what admission writes.
     ///
-    /// The record is genuinely valid — matching runtime, attributable
-    /// source, exact path — so that only the version gate can explain the
-    /// lack of promotion: a record that fails verification would leave
-    /// the bytes alone for an unrelated reason.
+    /// Two sessions store the same verified conversation, one at version 1
+    /// and one at version 2. The first offers Resume, so the version is the
+    /// only thing that can explain why the second does not: a conversation
+    /// that was never verified would offer nothing at any version.
+    ///
+    /// Not covered here: a `Stop` report confirms no pending conversation
+    /// saved under such a version either.
     #[farhelm_testtrace::test]
     async fn an_unknown_provenance_version_is_preserved_with_no_resume() {
         let state = StateDir::new();
@@ -25987,14 +25988,34 @@ pub(crate) mod tests {
              \"source\":\"cli\",\"cwd\":\"/tmp\",\"timestamp\":\"2026-01-01T00:00:00Z\"}}\n",
         )
         .unwrap();
-        let token = crate::agent_kind::codex::CodexLocator::reported(
+        let mut locator = crate::agent_kind::codex::CodexLocator::reported(
             "codex-runtime-9".to_string(),
             Some(serde_json::json!(file.to_str().unwrap())),
             Some(serde_json::json!("SessionStart")),
         )
-        .expect("pending codex fixture locator")
-        .encode()
-        .expect("encode the fixture locator");
+        .expect("pending codex fixture locator");
+        locator.verify().await.expect("verify the fixture record");
+        assert!(
+            locator.resume_id().is_some(),
+            "the fixture conversation must be one a known version resumes"
+        );
+        let token = locator.encode().expect("encode the fixture locator");
+        let known = uuid::Uuid::new_v4().to_string();
+        seed_codex_row(&sup, &known, Some(&token), Some("hook"), 1).await;
+        let control = sup
+            .session_snapshot(&known)
+            .await
+            .expect("load the known-version row")
+            .expect("known-version row exists");
+        assert_eq!(
+            control.restart_offer,
+            farhelm_proto::RestartOffer::Resume,
+            "the same conversation resumes at the version admission writes"
+        );
+        assert!(
+            control.resume_argv.is_some(),
+            "a known version has a resume command"
+        );
         seed_codex_row(&sup, &id, Some(&token), Some("hook"), 2).await;
 
         let snapshot = sup
@@ -26005,7 +26026,7 @@ pub(crate) mod tests {
         assert_eq!(
             snapshot.captured_conversation.as_deref(),
             Some(token.as_str()),
-            "refresh must not acquire a thread for an unknown version"
+            "a snapshot must not change what an unknown version saved"
         );
         assert_eq!(
             snapshot.capture_ownership_version, 2,
@@ -26018,7 +26039,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             snapshot.resume_argv, None,
-            "an unpromoted binding leaves no resume command behind"
+            "an unknown version leaves no resume command behind"
         );
 
         let integration = program_snapshot("codex");
@@ -26049,7 +26070,7 @@ pub(crate) mod tests {
         assert_eq!(
             mirrored,
             Some(token.clone()),
-            "the refresh mirror must carry the preserved bytes"
+            "the capture mirror must carry the preserved bytes"
         );
         assert_eq!(
             provenance,
@@ -26065,11 +26086,11 @@ pub(crate) mod tests {
         assert_eq!(
             row.captured_conversation,
             Some(token),
-            "neither snapshot nor refresh may rewrite unknown provenance"
+            "neither a snapshot nor a capture pass may rewrite an unknown version's bytes"
         );
         assert_eq!(
             row.capture_ownership_version, 2,
-            "neither path may normalize the version either"
+            "neither may normalize the version either"
         );
     }
 
@@ -27425,10 +27446,16 @@ await new Promise(() => {});
             error.kind == ErrorKind::Conflict,
             "unexpected refusal: {error:#}"
         );
+        // The process check after this one refuses with the same kind, so
+        // only the text says that the missing file was noticed.
+        assert!(
+            format!("{error:#}").contains("does not match this build"),
+            "the refusal is about the missing file: {error:#}"
+        );
         assert_eq!(fixture.binding(&id).await, (None, 0));
-        // A reporter that could not be read adds nothing: it may be a passing
-        // I/O problem. Judged on a second, fresh launch, so the once-per-launch
-        // rule cannot be what keeps it quiet.
+        // A missing reporter adds no notification: it may be between Farhelm
+        // removing and reinstalling it. Judged on a second, fresh launch, so
+        // the once-per-launch rule cannot be what keeps it quiet.
         let fresh = uuid::Uuid::new_v4().to_string();
         fixture
             .seed_omp_session(
@@ -27446,7 +27473,7 @@ await new Promise(() => {});
         fixture
             .admit_unanchored(
                 &fresh,
-                fixture.locator_token("omp-unreadable", None),
+                fixture.locator_token("omp-missing", None),
                 "session_start",
                 peer,
             )
@@ -27454,7 +27481,7 @@ await new Promise(() => {});
             .expect_err("a missing asset must fail closed");
         assert!(
             fixture.notification_texts(&fresh).await.is_empty(),
-            "an unreadable reporter tells the user nothing"
+            "a missing reporter tells the user nothing"
         );
     }
 
