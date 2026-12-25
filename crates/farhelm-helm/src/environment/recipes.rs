@@ -1455,6 +1455,47 @@ pub(crate) mod tests_support {
             "creating {name} must succeed"
         );
     }
+
+    /// Create the recipe `name` on the user's own snapshot `snapshot_id`.
+    pub(crate) async fn create_on_snapshot(store: &HelmStore, name: &str, snapshot_id: &str) {
+        let recipe = RecipeSave {
+            base: RecipeBase::TensorlakeSnapshot {
+                snapshot_id: snapshot_id.to_string(),
+            },
+            ..save()
+        };
+        assert!(
+            store
+                .create_tensorlake_recipe(name.to_string(), recipe)
+                .await
+                .expect("store the recipe")
+                .is_ok(),
+            "creating {name} on {snapshot_id} must succeed"
+        );
+    }
+
+    /// Put `spec` in the stored row of recipe `name` and return what was
+    /// there. A definition that doesn't decode (`{}`) stands for one that
+    /// another version of Farhelm wrote; putting the old one back repairs it.
+    pub(crate) async fn replace_spec(store: &HelmStore, name: &str, spec: &str) -> String {
+        let (name, spec) = (name.to_string(), spec.to_string());
+        store
+            .conn()
+            .call("replace a recipe's definition", move |conn| {
+                let old = conn.query_row(
+                    "SELECT spec_json FROM tensorlake_recipes WHERE name = ?1",
+                    [&name],
+                    |row| row.get(0),
+                )?;
+                conn.execute(
+                    "UPDATE tensorlake_recipes SET spec_json = ?2 WHERE name = ?1",
+                    [&name, &spec],
+                )?;
+                Ok(old)
+            })
+            .await
+            .expect("replace the stored definition")
+    }
 }
 
 #[cfg(test)]

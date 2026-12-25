@@ -300,12 +300,20 @@ impl Tensorlake {
         }
         super::hosts::wait_until_terminated(self.api(), key, &row.name, id).await?;
         let snapshots = super::hosts::bounded(self.api().list_snapshots(key)).await?;
-        for snapshot in snapshots
-            .snapshots
-            .into_iter()
-            .filter(|snapshot| snapshot.sandbox_id.as_deref() == Some(id))
-        {
-            match super::hosts::bounded(self.api().delete_snapshot(key, &snapshot.id)).await {
+        let doomed = self
+            .snapshots_to_delete(id, snapshots)
+            .await
+            .map_err(|error| {
+                // One line, not a context on top of the cause: Settings shows
+                // only an error's outermost line, and the cause names the
+                // recipe to repair.
+                anyhow::anyhow!(
+                    "Farhelm terminated this sandbox but didn't delete any of its snapshots because \
+                     it couldn't check whether a recipe uses one as its base ({error})"
+                )
+            })?;
+        for snapshot in doomed {
+            match super::hosts::bounded(self.api().delete_snapshot(key, &snapshot)).await {
                 Ok(()) | Err(TensorlakeError::NotFound { .. }) => {}
                 Err(error) => return Err(error.into()),
             }
@@ -340,9 +348,9 @@ pub(crate) async fn list(State(state): State<Arc<AppState>>) -> Response {
 ///
 /// A deletion makes several Tensorlake calls of up to 20 seconds each, waits
 /// up to 30 seconds for the termination, and deletes the sandbox's snapshots
-/// one call at a time, so it can take minutes, far longer than the GUI's
-/// one-at-a-time channel lets a command wait. Its work runs on a task of its
-/// own, which also keeps it going when the caller leaves, and carries on past
+/// (except a recipe's base) one call at a time, so it can take minutes, far
+/// longer than the GUI's one-at-a-time channel lets a command wait. Its work
+/// runs on a task of its own, which also keeps it going when the caller leaves, and carries on past
 /// a timeout reply. Its outcome shows in the listing: the sandbox stays
 /// "Cleanup in progress" until the work ends, and then is gone or offers a
 /// retry with its reason, and the feed bump at the end makes Settings read
@@ -373,6 +381,7 @@ pub(crate) async fn delete(State(state): State<Arc<AppState>>, Path(id): Path<St
 mod tests {
     use super::*;
     use crate::{
+        environment::recipes::tests_support,
         store::HelmStore,
         tensorlake::{
             api::{ApiKey, CreateSandbox, Resources, SandboxSource, SnapshotType, TensorlakeApi},
@@ -608,6 +617,72 @@ mod tests {
         assert_eq!(
             fake.get_sandbox(&key, &other).await.unwrap().status,
             SandboxStatus::Running
+        );
+    }
+
+    /// A leftover can be the sandbox a recipe's base snapshot was taken from,
+    /// and deleting it must not make that recipe impossible to build again.
+    /// While the recipes can't be read, any snapshot might be such a base: the
+    /// delete is then refused before the sandbox is touched, and a cleanup
+    /// that finds out later deletes no snapshot and names the recipe. Once
+    /// they can be read again, a retry finishes, leaving only the base.
+    #[farhelm_testtrace::test]
+    async fn deletion_keeps_a_recipes_base_and_waits_for_recipes_it_can_read() {
+        let (_dir, store, service, fake) = fixture().await;
+        let key = ApiKey::new("test-key".into());
+        let id = create(&fake, "farhelm-host-k7q2-orphan-abcd").await;
+        let base = fake
+            .create_snapshot(&key, &id, SnapshotType::Filesystem)
+            .await
+            .unwrap()
+            .snapshot_id;
+        fake.create_snapshot(&key, &id, SnapshotType::Filesystem)
+            .await
+            .unwrap();
+        let snapshots = async || -> Vec<String> {
+            let listed = fake.list_snapshots(&key).await.unwrap().snapshots;
+            listed.into_iter().map(|snapshot| snapshot.id).collect()
+        };
+        assert_eq!(snapshots().await.len(), 2, "premise: two snapshots");
+        tests_support::create_on_snapshot(&store, "from-leftover", &base).await;
+        let readable = tests_support::replace_spec(&store, "from-leftover", "{}").await;
+
+        let refused = service.delete_orphan(&id).await.unwrap_err().to_string();
+        assert!(refused.contains("from-leftover"), "{refused}");
+        assert_eq!(
+            fake.get_sandbox(&key, &id).await.unwrap().status,
+            SandboxStatus::Running
+        );
+
+        // The cleanup itself, as if the recipe had become unreadable after
+        // the ownership check above it.
+        let row = OrphanSandbox {
+            id: id.clone(),
+            name: "farhelm-host-k7q2-orphan-abcd".into(),
+            from_another_helm: true,
+            created_at: None,
+            state: "running".into(),
+            cleanup: None,
+        };
+        let failed = service.sweep_orphan(&key, &row).await.unwrap_err();
+        let failed = failed.to_string();
+        for part in ["didn't delete any of its snapshots", "from-leftover"] {
+            assert!(failed.contains(part), "{part:?} missing from {failed}");
+        }
+        assert_eq!(snapshots().await.len(), 2, "nothing was deleted");
+
+        tests_support::replace_spec(&store, "from-leftover", &readable).await;
+        service.delete_orphan(&id).await.unwrap();
+        assert_eq!(snapshots().await, [base]);
+        assert_eq!(
+            service.orphan_sandboxes().await,
+            OrphanSandboxList {
+                discovery: OrphanDiscovery::Ok {
+                    sandboxes: Vec::new()
+                },
+                cleanups: Vec::new()
+            },
+            "the kept snapshot does not keep the leftover listed"
         );
     }
 

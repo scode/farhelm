@@ -190,7 +190,8 @@ Tensorlake hosts in the tensorlake-hosts part.
   appear in the list.
 - R-PQ18N: Each unowned sandbox shows its creation time when available, its state, and "from another helm" when its name
   carries another helm's tag.
-- R-AGMPB: Delete asks plainly before terminating an unowned sandbox and deleting its snapshots.
+- R-AGMPB: Delete asks plainly before terminating an unowned sandbox and deleting its snapshots, except any that a
+  recipe on this helm uses as its base.
 - R-7JSJ7: Farhelm never cleans up an unowned sandbox automatically.
 - R-JGA4K: Unfinished cleanup stays listed with its error and Retry cleanup (even across reopening Settings) until it
   succeeds or the helm restarts; running cleanup shows Cleaning up….
@@ -880,7 +881,8 @@ test:crates/farhelm-helm/src/tensorlake/orphans.rs::list_excludes_local_owners_a
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::delete_asks_sends_the_sandbox_and_reads_the_list_again,
-test:crates/farhelm-helm/src/tensorlake/orphans.rs::deletion_sweeps_only_its_source_and_refuses_non_farhelm_names
+test:crates/farhelm-helm/src/tensorlake/orphans.rs::deletion_sweeps_only_its_source_and_refuses_non_farhelm_names,
+test:crates/farhelm-helm/src/tensorlake/orphans.rs::deletion_keeps_a_recipes_base_and_waits_for_recipes_it_can_read
 
 ### R-7JSJ7: Cleanup is only on request
 

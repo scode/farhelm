@@ -442,21 +442,6 @@
   their address edited. Covered by a test. The rule states the behavior.
 - Execution: planned in `plans/queue/trust-stays-with-its-machine.md`
 
-## sandbox-delete-removes-recipe-base-snapshot.md
-
-- Outcome: `fix spec+code`
-- Assessment: You made a snapshot of a sandbox and based a recipe on it. Deleting the sandbox deletes the snapshot, and
-  the recipe breaks at its next rebuild. Confirmed by reading. Reasonable use. The question mentions snapshots, not the
-  recipe. How Tensorlake labels your own snapshots wasn't checked. Checked on main (`c755f4a1f`) by source inspection,
-  not reproduced.
-- Decision: One question settled 17 findings: "Should Farhelm close the rare gaps that leave a secret or permission in
-  place, or destroy files and work?" The maintainer chose "Close them all" on 2026-12-24: Each gets its smallest fix.
-  Two credential gaps share one change, and so do the two checkout folder ones. About 14 changes, roughly 1,400 lines.
-  Rules to change: R-ZSN74 and R-AGMPB.
-- Completion criteria: Keep snapshots a recipe uses; about 60–90 lines. The kept snapshot still costs money. Covered by
-  a test. The rule states the behavior.
-- Execution: planned in `plans/queue/deletes-spare-what-you-use.md`
-
 ## startup-sweep-deletes-attachments-after-db-restore.md
 
 - Outcome: `fix code`

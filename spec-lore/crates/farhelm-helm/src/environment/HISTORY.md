@@ -10,6 +10,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   credentials. It narrows that confirmation in one case: the proxy host can be hidden when its URL has an `@` in the
   path, which the `paste-flags-and-proxy-secrets` plan accepts. Source: triage outcome
   `proxy-password-special-character-unmasked.md`.
+- 2026-12-24 (R-HMJBJ): the maintainer decided that deleting a Tensorlake sandbox keeps a snapshot that a recipe uses as
+  its base; destruction used to remove every snapshot of the sandbox. Source: triage outcome
+  `sandbox-delete-removes-recipe-base-snapshot.md` ("Keep snapshots a recipe uses"), plan `deletes-spare-what-you-use`.
 - 2026-12-21 (R-GR406, R-KHSX4, R-G6YCY) The `recipe-place-readiness` plan calls for identifying every provider with
   cleanup left. The shared catalog could report a Podman image as a Tensorlake resource, even when Tensorlake had
   nothing to clean up.

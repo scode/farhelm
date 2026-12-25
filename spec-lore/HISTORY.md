@@ -23,6 +23,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   nothing. That `/clear` discards at once and without a confirmation (2026-12-11) stays. Source: triage outcome
   `trailing-enter-clear-acts-on-unseen-reconnect.md` ("Ignore stray input everywhere"), plan
   `chat-answers-match-the-screen`.
+- 2026-12-24 (R-ZSN74, R-AGMPB, R-CGF1W, R-HE8FA): the maintainer decided that deleting a sandbox keeps a snapshot that
+  a recipe uses as its base. The rules used to take every snapshot of the sandbox, and the recipe then failed at its
+  next rebuild. The accepted price is that the kept snapshot still costs money. The questions state the exception
+  without naming the snapshot, the recipe or that cost. Source: triage outcome
+  `sandbox-delete-removes-recipe-base-snapshot.md` ("Keep snapshots a recipe uses"), plan `deletes-spare-what-you-use`.
 - 2026-12-24 (R-B9MTB): the maintainer decided that Farhelm refuses a checkout folder inside its own hidden folders, the
   trash and the ready checkouts. Before, a folder in the trash was refused only while its root had an active checkout or
   that folder was already being removed, so permanently deleting an old checkout, or cleaning up a ready one, could take

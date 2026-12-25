@@ -1499,8 +1499,9 @@ impl HostKind {
     }
 
     /// Whether removing this row deletes the machine behind it (D6:
-    /// terminate the sandbox and delete its snapshots) rather than merely
-    /// forgetting the entry. [`HelmStore::remove_host_row`] enforces it.
+    /// terminate the sandbox and delete the snapshots that go with it,
+    /// R-ZSN74) rather than merely forgetting the entry.
+    /// [`HelmStore::remove_host_row`] enforces it.
     pub fn removal_deletes_machine(self) -> bool {
         match self {
             HostKind::Tensorlake | HostKind::Podman => true,
@@ -8417,7 +8418,8 @@ impl HelmStore {
     /// Register an ordinary Tensorlake host whose sandbox does not exist yet: the row
     /// is the record of what Farhelm is about to create (P3), so it is
     /// written before anything billed happens. Forgetting the row later requires
-    /// proof that the sandbox and its snapshots are gone ([`Self::remove_host_row`]).
+    /// proof that the sandbox and the snapshots that go with it (R-ZSN74) are
+    /// gone ([`Self::remove_host_row`]).
     ///
     /// One transaction refuses a destination that is already an entry and a
     /// name another host displays as ([`new_entry_conflict`], the same
@@ -9950,7 +9952,7 @@ impl HelmStore {
     ///
     /// A Tensorlake host is forgotten only with `deleted`, the teardown's
     /// proof ([`crate::environment::Destroyed`]) that its sandbox
-    /// and snapshots are gone, for this very row;
+    /// and the snapshots that go with it (R-ZSN74) are gone, for this very row;
     /// without one it is refused with [`HostStoreError::SandboxNotDeleted`].
     /// The row is Farhelm's only record that the sandbox exists (D6, P3),
     /// so forgetting it first would leave the sandbox billing with nothing

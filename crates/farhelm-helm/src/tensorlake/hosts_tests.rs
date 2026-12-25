@@ -8,6 +8,7 @@
 
 use super::test_support::plant;
 use super::*;
+use crate::environment::recipes::tests_support;
 use crate::manager::HostState;
 use crate::store::{EnvironmentSuspension, HelmStore, HostStoreError};
 use crate::tensorlake::api::{
@@ -553,6 +554,120 @@ async fn removal_terminates_then_sweeps_the_sandboxes_snapshots() {
             .iter()
             .all(|r| r.id != host)
     );
+}
+
+/// Why: a user can take a snapshot of a sandbox and base a recipe on it.
+/// Deleting the sandbox used to delete that snapshot too, and the recipe
+/// could not be built again.
+///
+/// Spec: of a sandbox's snapshots, the one a recipe names as its base stays
+/// and every other goes. The removal still counts as finished, so the store
+/// forgets the row and the kept snapshot holds nothing back.
+#[farhelm_testtrace::test]
+async fn removal_keeps_the_snapshot_a_recipe_uses_as_its_base() {
+    let base = "userssnapshot00000001";
+    let api = FakeApi::default()
+        .with_sandbox(
+            "sbx-1",
+            "farhelm-host-k7q2-dev-m3x9",
+            SandboxStatus::Running,
+        )
+        .with_snapshot("snap-a", "sbx-1")
+        .with_snapshot(base, "sbx-1")
+        .with_snapshot("snap-b", "sbx-1");
+    let (_dir, store, tensorlake) = service(&api).await;
+    let host = plant(
+        &store,
+        "dev",
+        "farhelm-host-k7q2-dev-m3x9",
+        "rust",
+        Some("sbx-1"),
+    )
+    .await;
+    tests_support::create(&store, "ordinary").await;
+    tests_support::create_on_snapshot(&store, "from-dev", base).await;
+    let proof = tensorlake
+        .delete_sandbox(&row(&store, host).await)
+        .await
+        .expect("the sandbox is deleted");
+    assert_eq!(api.snapshot_ids(), [base]);
+    store
+        .remove_host_row(host, Some(&proof))
+        .await
+        .expect("the proof lets the store forget the row");
+}
+
+/// Why: while a recipe can't be read, any of the sandbox's snapshots might be
+/// its base, and a snapshot deleted on a guess is gone for good.
+///
+/// Spec: with one unreadable recipe, a removal terminates the sandbox but
+/// deletes none of its snapshots, and fails with a 503 refusal that names the
+/// recipe and says what to do. The store keeps the row. Once the recipe can
+/// be read, removing again deletes the snapshots, except that recipe's base.
+#[farhelm_testtrace::test]
+async fn a_removal_that_cannot_read_the_recipes_deletes_no_snapshot() {
+    let base = "userssnapshot00000001";
+    let api = FakeApi::default()
+        .with_sandbox(
+            "sbx-1",
+            "farhelm-host-k7q2-dev-m3x9",
+            SandboxStatus::Running,
+        )
+        .with_snapshot(base, "sbx-1")
+        .with_snapshot("snap-a", "sbx-1");
+    let (_dir, store, tensorlake) = service(&api).await;
+    let host = plant(
+        &store,
+        "dev",
+        "farhelm-host-k7q2-dev-m3x9",
+        "rust",
+        Some("sbx-1"),
+    )
+    .await;
+    tests_support::create_on_snapshot(&store, "from-dev", base).await;
+    let readable = tests_support::replace_spec(&store, "from-dev", "{}").await;
+
+    let error = tensorlake
+        .delete_sandbox(&row(&store, host).await)
+        .await
+        .expect_err("unreadable recipes fail the removal");
+    let refusal = error
+        .downcast_ref::<crate::SupervisorError>()
+        .expect("a helm refusal");
+    assert_eq!(refusal.kind(), ErrorKind::Unavailable);
+    let message = error.to_string();
+    for part in [
+        "didn't delete any of its snapshots",
+        "from-dev",
+        "Once Farhelm can read its recipes, delete the sandbox again to finish",
+    ] {
+        assert!(message.contains(part), "{part:?} missing from {message}");
+    }
+    assert_eq!(
+        api.calls(),
+        ["terminate sbx-1", "get sbx-1", "list-snapshots "],
+        "the sandbox is gone, the listing came first, and no delete was tried"
+    );
+    assert_eq!(api.snapshot_ids(), [base, "snap-a"]);
+    let refused = store
+        .remove_ssh_host(host)
+        .await
+        .expect_err("no proof, no forgetting");
+    assert!(matches!(
+        refused.downcast_ref::<HostStoreError>(),
+        Some(HostStoreError::SandboxNotDeleted(id)) if *id == host
+    ));
+
+    tests_support::replace_spec(&store, "from-dev", &readable).await;
+    let proof = tensorlake
+        .delete_sandbox(&row(&store, host).await)
+        .await
+        .expect("removing again finishes");
+    assert_eq!(api.snapshot_ids(), [base]);
+    store
+        .remove_host_row(host, Some(&proof))
+        .await
+        .expect("the proof lets the store forget the row");
 }
 
 /// Why: a removal that crashed or failed partway is finished by removing

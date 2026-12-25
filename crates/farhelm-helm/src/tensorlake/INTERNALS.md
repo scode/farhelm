@@ -87,8 +87,8 @@ their own records.
 - R-01QBK: Only after the hold does removal close the host's shared masters and terminate a recorded sandbox.
 - R-QPNYR: Without a saved sandbox id only an outstanding create allows recovery by name (the id saved before
   terminating); with neither, removal forgets the entry with no API calls.
-- R-PEHDG: Removing a recorded sandbox waits up to 30 seconds for termination, deletes its snapshots, then forgets the
-  row; each call is bounded at 20 seconds and every step is idempotent.
+- R-PEHDG: Removing a recorded sandbox waits up to 30 seconds for termination, deletes its snapshots that no recipe uses
+  as its base, then forgets the row; each call is bounded at 20 seconds and every step is idempotent.
 - R-YER9T: The `SandboxDeleted` proof does not show that the account has no legacy or power-loss leftover sandbox.
 - R-1R701: Bounded sandbox termination and snapshot cleanup finish before the actor and host-owned rows are forgotten; a
   failure keeps the resource and reason.
@@ -506,16 +506,23 @@ test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_recovered_id_is_saved_
 
 ### R-PEHDG: Removing a recorded sandbox
 
-Beyond R-ZSN74 (removal terminates the sandbox and deletes every snapshot taken from it, forgetting the entry only after
-both succeed): removal polls until Tensorlake reports the sandbox terminated, at most 30 seconds, so a snapshot a
-suspend was still writing exists before the sweep. It then lists the namespace's snapshots and deletes those whose
-`sandbox_id` is the sandbox's (a missing one counts as deleted). Every step accepts that its work was already done, so
-removing again after a failure finishes the job.
+Beyond R-ZSN74 (removal terminates the sandbox and deletes every snapshot taken from it, except a recipe's base,
+forgetting the entry only after both succeed): removal polls until Tensorlake reports the sandbox terminated, at most 30
+seconds, so a snapshot a suspend was still writing exists before the sweep. It then lists the namespace's snapshots and
+deletes those whose `sandbox_id` is the sandbox's (a missing one counts as deleted) and that no stored recipe names as
+its base. If the recipes cannot be read, no snapshot is deleted and the removal fails, although the sandbox is already
+terminated; the entry stays listed. Every step accepts that its work was already done, so removing again after a failure
+finishes the job.
+
+Accepted gap: the recipes are read once, after the snapshots are listed and just before the first is deleted. The base
+of a recipe saved after that read is not protected.
 
 enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::removal_waits_for_termination_before_sweeping,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::removal_terminates_then_sweeps_the_sandboxes_snapshots,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::removal_is_idempotent,
-test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::termination_deadline_cuts_off_a_late_status_poll
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::termination_deadline_cuts_off_a_late_status_poll,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::removal_keeps_the_snapshot_a_recipe_uses_as_its_base,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_removal_that_cannot_read_the_recipes_deletes_no_snapshot
 
 ### R-YER9T: What the proof does not show
 

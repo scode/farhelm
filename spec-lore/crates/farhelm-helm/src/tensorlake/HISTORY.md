@@ -20,6 +20,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-24 (R-PEHDG, R-BY75T): the maintainer decided that both deletes of a sandbox, a host's and a leftover's, keep
+  a snapshot that a recipe uses as its base; they used to delete every snapshot of the sandbox. Source: triage outcome
+  `sandbox-delete-removes-recipe-base-snapshot.md` ("Keep snapshots a recipe uses"), plan `deletes-spare-what-you-use`.
 - 2026-12-20 (R-43KJ4): The maintainer approved renaming `tensorlake-changing` to `environment-changing`. The rule moved
   to the environment contract since both providers use that phase.
 - 2026-12-19 (R-CMWQX, R-XYM7C): the maintainer confirmed showing sanitized transport causes and raising the

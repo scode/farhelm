@@ -156,8 +156,8 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
   sent Delete may still act.
 - R-ADJTZ: When the helm cannot confirm an outcome and answers within 20 s with the whole-sandbox option, the window
   offers it if the user has not moved on.
-- R-HE8FA: The whole-sandbox confirmation warns everything in the sandbox (incl. unlisted sessions) will be removed and
-  that resuming/updating avoids it.
+- R-HE8FA: The whole-sandbox confirmation warns everything in the sandbox (incl. unlisted sessions), except a recipe's
+  base snapshot, will be removed and that resuming/updating avoids it.
 - R-9953G: Delete sandbox in Hosts always destroys the whole sandbox after its own confirmation, whether or not its
   Farhelm answers.
 - R-XTYXT: Sandbox and snapshot cleanup finish before the host and its session entries are forgotten; a failure within
@@ -677,7 +677,8 @@ enforced_by: test:crates/farhelm-supervisor/src/service/handlers.rs::the_seal_ou
 
 The confirmation says that the session and its checkout are deleted, the checkout permanently and not to the trash
 unless another session uses it, and that if it is the last session in the sandbox, the sandbox, every process and file
-in it and its snapshots are deleted too. Its action is **Delete session**. Skip session confirmations does not skip it.
+in it and its snapshots, except any that a recipe uses as its base, are deleted too. Its action is **Delete session**.
+Skip session confirmations does not skip it.
 
 Why: it may destroy the sandbox.
 
@@ -765,10 +766,11 @@ test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::an_una
 
 ### R-HE8FA: The whole-sandbox Delete's warning
 
-The confirmation warns that every session, process, file, checkout, unpushed change and snapshot in the sandbox will be
-removed, including sessions Farhelm does not list because they were started while it was not connected, and that
-resuming or updating the sandbox first lets Farhelm delete just this session. **Delete session and sandbox** proceeds;
-it works while the sandbox is suspended or disconnected, through the ordinary Tensorlake deletion path.
+The confirmation warns that every session, process, file, checkout, unpushed change and snapshot in the sandbox, except
+any snapshot that a recipe uses as its base, will be removed, including sessions Farhelm does not list because they were
+started while it was not connected, and that resuming or updating the sandbox first lets Farhelm delete just this
+session. **Delete session and sandbox** proceeds; it works while the sandbox is suspended or disconnected, through the
+ordinary Tensorlake deletion path.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::a_suspended_sandboxs_delete_is_the_warned_whole_sandbox_delete,

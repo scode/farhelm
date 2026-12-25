@@ -385,8 +385,8 @@ impl CreationSummary {
                     // launch failed before the first session was created.
                     CreationOwnership::Session => (
                         "Tensorlake suspends the idle sandbox after 30 minutes without a Farhelm connection.",
-                        "Deleting its last session irreversibly removes the sandbox, every process, its files and snapshots. \
-                         If the sandbox has no sessions, delete it in Hosts.",
+                        "Deleting its last session irreversibly removes the sandbox, every process, its files and snapshots, \
+                         except any snapshot that a recipe uses as its base. If the sandbox has no sessions, delete it in Hosts.",
                     ),
                     CreationOwnership::Standalone => (
                         "On Usage Credits, Tensorlake suspends the idle sandbox after 24 hours without a Farhelm connection.",
@@ -697,7 +697,8 @@ impl ProviderUi {
         match self.0 {
             ProviderKind::Tensorlake => {
                 "Delete the whole sandbox? Every session, running process, file, checkout, unpushed change and \
-                 snapshot in it will be permanently removed. This cannot be undone."
+                 snapshot in it will be permanently removed, except any snapshot that a recipe uses as its base. \
+                 This cannot be undone."
             }
             ProviderKind::Podman => {
                 "Delete the whole container? Every session, running process, file, checkout and unpushed change in \
@@ -1159,9 +1160,10 @@ impl ProviderUi {
 // The session list's and the session view's words for a session that runs in a disposable environment of its own
 // (`session_list::environment`), including why its actions are unavailable while that environment is being deleted,
 // and the two Deletes of such a session with the band's "stays" result (`session_list::environment_delete`): the old
-// app's `ProviderUi` methods of the same names at the reference commit, word for word. The wordings that only
-// name the environment (`suspend_question` and the rest) are the same sentence for every provider around its noun, as
-// the old ones were, so they format [`ProviderUi::noun`] rather than matching.
+// app's `ProviderUi` methods of the same names at the reference commit, nearly word for word (the sandbox Deletes also
+// say that a recipe's base snapshot stays, R-ZSN74). The wordings that only name the environment (`suspend_question` and
+// the rest) are the same sentence for every provider around its noun, as the old ones were, so they format
+// [`ProviderUi::noun`] rather than matching.
 
 #[warn(clippy::wildcard_enum_match_arm)]
 impl ProviderUi {
@@ -1302,7 +1304,7 @@ impl ProviderUi {
                 "Delete this session and its checkout? The checkout is deleted permanently (not moved to Trash) \
                  unless another session uses it. Running processes will stop and terminal tabs will close. If this is \
                  the last session in the sandbox, the entire sandbox, its files, and its snapshots will be \
-                 permanently deleted."
+                 permanently deleted, except any snapshot that a recipe uses as its base."
             }
             ProviderKind::Podman => {
                 "Delete this session and its checkout? The checkout is deleted permanently (not moved to Trash) \
@@ -1336,14 +1338,14 @@ impl ProviderUi {
 
     /// The warning of the whole-environment Delete of one session, offered when Farhelm cannot ask the environment's
     /// own Farhelm. Its consent must cover sessions no list here shows, so it names them, and it says how to get the
-    /// narrower Delete instead. The old `whole_delete_warning`, word for word.
+    /// narrower Delete instead. The old `whole_delete_warning`, plus the sandbox's exception for a recipe's base.
     pub(crate) fn whole_delete_warning(self) -> &'static str {
         match self.0 {
             ProviderKind::Tensorlake => {
                 "Farhelm can't reach this sandbox to delete just this session, so deleting now will permanently \
                  remove the entire sandbox — all sessions (including any started while disconnected), processes, \
-                 files, unpushed changes, and snapshots. Resume or update the sandbox first if you only want to \
-                 delete this session."
+                 files, unpushed changes, and snapshots, except any snapshot that a recipe uses as its base. Resume \
+                 or update the sandbox first if you only want to delete this session."
             }
             ProviderKind::Podman => {
                 "Farhelm can't reach this container to delete just this session, so deleting now will permanently \

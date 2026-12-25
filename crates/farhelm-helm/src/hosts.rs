@@ -1724,11 +1724,11 @@ fn provision_lock_or_busy(
 /// A Tensorlake host's sandbox is deleted first (D6), in an order that
 /// keeps the host's own connection out of the way: the connection is held
 /// (no client is routable, no dial runs or starts), then its shared ssh
-/// connections are closed, then the sandbox is terminated and its snapshots
-/// are deleted, and only that proof lets the store forget the row. The hold
-/// lasts until the actor is stopped with the row. A failure leaves the host
-/// listed, releases the hold with a fresh retry, and answers with
-/// Tensorlake's reason; removing again picks up where it stopped.
+/// connections are closed, then the sandbox is terminated and the snapshots
+/// that go with it (R-ZSN74) are deleted, and only that proof lets the store
+/// forget the row. The hold lasts until the actor is stopped with the row. A
+/// failure leaves the host listed, releases the hold with a fresh retry, and
+/// answers with Tensorlake's reason; removing again picks up where it stopped.
 /// Fresh-launch cleanup lends its existing guard here and uses Detach:
 /// cancelling that provisioning task would abort its own cleanup midway.
 pub(crate) async fn forget_host_locked(
