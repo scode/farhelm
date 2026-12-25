@@ -11,7 +11,7 @@
 //! say, takes the seen item away and moves Delete over part of where Stop was. So the first draw records the items by
 //! what the user picks them by ([`MenuFace`]), and a draw that would show others closes the menu instead
 //! ([`RowMenu::unchanged`]; R-2805S). An update that leaves the items as they are, and where they are, leaves the menu
-//! open.
+//! open. A group's menu does the same, since Ungroup would take the place of a Move down that goes.
 //!
 //! **Where it opens.** The anchor asks for the layer manager's beside placement ([`Anchor::beside`]): the menu's left
 //! edge 10 pixels past the button's right edge and its top 4 pixels above the button's, the old flyout's
@@ -1092,7 +1092,7 @@ impl RowMenu {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         if let Some(id) = groups::header_id(&self.key) {
-            return self.group_contents(id, panel, cx);
+            return self.group_contents(id, panel, window, cx);
         }
         // Read before the row, which borrows the store from the context.
         let launcher_wait = launcher_wait(cx);
@@ -1383,7 +1383,16 @@ impl RowMenu {
 
     /// Group headers share the row menu's layer, keyboard navigation and
     /// focus return, but send writes under the group's operation key.
-    fn group_contents(&self, id: i64, panel: Stateful<Div>, cx: &App) -> Stateful<Div> {
+    /// They close on changed items the same way too ([`RowMenu::unchanged`]):
+    /// when the group below goes, Move down goes with it and Ungroup would
+    /// take its exact place.
+    fn group_contents(
+        &mut self,
+        id: i64,
+        panel: Stateful<Div>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let Some(store) = session::current_store(cx) else {
             return panel;
         };
@@ -1433,14 +1442,26 @@ impl RowMenu {
             }
         });
         let moves = super::pins::group_move_items(&self.list, &self.key, busy, cx);
+        let items: Vec<MenuEntry> = std::iter::once(rename)
+            .chain(moves)
+            .chain([ungroup])
+            .map(MenuEntry::from)
+            .collect();
+        let offered = [items];
+        if !self.unchanged(&offered, window, cx) {
+            return panel;
+        }
         panel
             .on_key_down(home_end_keys(
                 self.rename_focus.clone(),
                 self.delete_focus.clone(),
             ))
-            .child(MenuHeader::new(
-                &title,
-                HostSentence::new("group-menu-summary").text("Session group"),
+            .child(Self::header(
+                MenuHeader::new(
+                    &title,
+                    HostSentence::new("group-menu-summary").text("Session group"),
+                ),
+                cx,
             ))
             .child(
                 div()
@@ -1449,9 +1470,7 @@ impl RowMenu {
                     .aria_label("Group actions")
                     .flex()
                     .flex_col()
-                    .child(rename)
-                    .children(moves)
-                    .child(ungroup),
+                    .children(offered.into_iter().flatten().map(|entry| entry.element)),
             )
     }
 
