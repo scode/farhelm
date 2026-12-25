@@ -70702,3 +70702,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Completion criteria: Build both sentences from the field's existing per-agent name. About 30 lines, tests included.
 - Execution: Fixed as decided. Change `vuznstlworsn`, bookmark `plan/agents-start-behind-wrappers/10-restart-with-words`,
   [#6367](https://github.com/scode/farhelm/pull/6367/changes).
+
+## trailing-seen-dot-hardcodes-busy-on-delete-failure.md
+
+- Outcome: `fix code`
+- Assessment: Deleting a session's sandbox or container failed. Hovering over the session's status dot tells you to wait
+  for the current action to finish, although nothing is running and the deletion must be retried in Hosts. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. seen.rs:165-180: when the session is held, the dot
+  always uses the busy reason. The hold includes environment::held (environment.rs, 'held'), which is true for a
+  deletion that is running or has failed. environment::deleting_reason (environment.rs, about 290) already gives the
+  right sentence by key. The dot is shown only when the last-known status is live. On compact rows no other mark on the
+  row gives the right advice. Not verified: Not run. Bucket: `other`. 'other' is right: hover text only.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: Use the deletion's own reason when there is one, else the busy reason, and add a test with a
+  failed deletion. About 25 lines, tests included.
+- Execution: Fixed as decided. Change `upuzyyks`, bookmark `plan/status-follows-the-agent/01-failed-deletion-dot`,
+  [#6372](https://github.com/scode/farhelm/pull/6372/changes).
