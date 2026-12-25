@@ -802,10 +802,6 @@ consequences.
   session behind a home-remapping wrapper finds no transcript (`agent_kind/mod.rs:2811`), so it silently starts a blank
   conversation and forgets the real one (`R-JVJKA` names it a known gap without accepting it).
 
-- [`delete-waits-for-agent-environment-launch.md`](delete-waits-for-agent-environment-launch.md) — A user's Delete or
-  Replace waits without limit on the session's request fence (`service/handlers.rs:1371`), so an allowed sandbox or
-  container launch its agent asked for can hold it for 30 minutes while the agent keeps working.
-
 - [`claude-remapped-home-restart-starts-fresh.md`](claude-remapped-home-restart-starts-fresh.md) — If a wrapper gives
   Claude a different view of its home, Restart can't see the saved transcript, silently starts a new conversation and
   clears the saved link (`service/core.rs`, `R-JVJKA` calls it a known gap without a reason).

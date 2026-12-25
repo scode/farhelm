@@ -208,7 +208,9 @@ pub(super) async fn delete_environment_session(
             "this session no longer belongs to a disposable environment".into(),
         )));
     }
-    let _denied = state.approvals.deny_session(key);
+    // An agent inside an environment can't launch another one (R-53E06), so
+    // no launch wait can hold this Delete up.
+    let _denied = state.approvals.deny_session(key, LaunchWaits::Keep);
     let _turn = tokio::time::timeout(
         ENVIRONMENT_DELETE_TURN_WAIT,
         state.manager.environment_delete_turn(key.host),

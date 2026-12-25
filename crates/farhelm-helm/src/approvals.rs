@@ -64,7 +64,7 @@ use farhelm_proto::approvals::{
     PendingApproval, PendingApprovals,
 };
 use farhelm_proto::{ErrorKind, SessionInfo};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
 use crate::agent_requests::AgentOrigin;
 use crate::store::SessionKey;
@@ -148,6 +148,10 @@ pub(crate) struct Approvals {
     /// tests that observe the expiry (`rest_harness::FleetBuilder::approval_wait`).
     wait: Duration,
     inner: Mutex<Inner>,
+    /// Fires after a mark that ends launch waits is added to
+    /// [`Inner::deleting`]. It carries no value: a waiter reads the table
+    /// itself, which stays the one record of what is being deleted.
+    launch_waits_ended: watch::Sender<()>,
     /// Where a test parks an approved host change; see [`HostWriteGate`].
     #[cfg(test)]
     host_write_gate: Mutex<Option<std::sync::Arc<HostWriteGate>>>,
@@ -160,10 +164,34 @@ struct Inner {
     /// request of the new process; this only orders the listing.
     next_seq: u64,
     pending: BTreeMap<u64, Entry>,
-    /// Sessions with a delete in flight, counted because two deletes of one
-    /// session can overlap. A request from one of them is refused rather than
-    /// carded (see [`Approvals::deny_session`]).
-    deleting: HashMap<SessionKey, usize>,
+    /// Sessions with a delete in flight. A request from one of them is refused
+    /// rather than carded (see [`Approvals::deny_session`]).
+    deleting: HashMap<SessionKey, DeletesInFlight>,
+}
+
+/// The deletes of one session in flight, counted because two can overlap: the
+/// session stays marked until the last of them ends.
+#[derive(Default)]
+struct DeletesInFlight {
+    all: usize,
+    /// How many of them were marked with [`LaunchWaits::End`].
+    ending_launch_waits: usize,
+}
+
+/// What a delete does to the helm's wait for an environment launch that the
+/// session it deletes asked for ([`Approvals::launch_wait_ended`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LaunchWaits {
+    /// The user's delete, or a Replace's removal of its source. Its supervisor
+    /// request waits for the asking session's request fence, which the helm's
+    /// answer to the launch releases, so the helm answers at once (R-XMMNT).
+    End,
+    /// A delete that needs no such help. An agent's delete is refused while
+    /// the fence is held instead of waiting for it (R-3GFG3), so ending the
+    /// wait would only cost the asking agent its launch's result and make the
+    /// refusal a race. A session inside a disposable environment never has a
+    /// launch to wait for.
+    Keep,
 }
 
 impl Approvals {
@@ -171,6 +199,7 @@ impl Approvals {
         Approvals {
             wait,
             inner: Mutex::new(Inner::default()),
+            launch_waits_ended: watch::Sender::new(()),
             #[cfg(test)]
             host_write_gate: Mutex::new(None),
         }
@@ -273,10 +302,23 @@ impl Approvals {
     /// reading a clone's source), which would then put up a card and hold the
     /// delete for the whole wait; the mark is what makes that request refuse
     /// at once instead.
-    pub(crate) fn deny_session(&self, key: &SessionKey) -> DeleteMark<'_> {
+    ///
+    /// The same fence is held while an environment launch the session asked
+    /// for is being set up, long after its card was allowed. `launch_waits`
+    /// says whether this delete ends the helm's wait for that launch too
+    /// ([`Approvals::launch_wait_ended`]). The launch itself carries on.
+    pub(crate) fn deny_session(
+        &self,
+        key: &SessionKey,
+        launch_waits: LaunchWaits,
+    ) -> DeleteMark<'_> {
         let settled: Vec<Entry> = {
             let mut inner = self.lock();
-            *inner.deleting.entry(key.clone()).or_default() += 1;
+            let deletes = inner.deleting.entry(key.clone()).or_default();
+            deletes.all += 1;
+            if launch_waits == LaunchWaits::End {
+                deletes.ending_launch_waits += 1;
+            }
             let seqs: Vec<u64> = inner
                 .pending
                 .iter()
@@ -290,9 +332,40 @@ impl Approvals {
         for entry in settled {
             let _ = entry.answer.send(Verdict::SessionDeleted);
         }
+        if launch_waits == LaunchWaits::End {
+            self.launch_waits_ended.send_replace(());
+        }
         DeleteMark {
             approvals: self,
             key: key.clone(),
+            launch_waits,
+        }
+    }
+
+    /// Resolves once a delete marked [`LaunchWaits::End`] is in flight for
+    /// `key`, at once if one already is: the helm must then stop waiting for
+    /// an environment launch that session asked for and answer the request,
+    /// which releases the fence the delete waits behind (R-GX2TV).
+    ///
+    /// A delete that begins and ends before this is polled again can go
+    /// unseen. That costs nothing. Either no request was sent, or its supervisor
+    /// answered it, so nothing waits for the fence, or the host's connection
+    /// was lost, which releases the fence as well (R-XMMNT).
+    pub(crate) async fn launch_wait_ended(&self, key: &SessionKey) {
+        // Subscribed before the table is read, so a mark added between the
+        // read and the wait still wakes this.
+        let mut marks = self.launch_waits_ended.subscribe();
+        loop {
+            let ended = self
+                .lock()
+                .deleting
+                .get(key)
+                .is_some_and(|deletes| deletes.ending_launch_waits > 0);
+            if ended {
+                return;
+            }
+            // Never fails: `self` owns the sender.
+            let _ = marks.changed().await;
         }
     }
 
@@ -339,14 +412,20 @@ pub(crate) struct HostWriteGate {
 pub(crate) struct DeleteMark<'a> {
     approvals: &'a Approvals,
     key: SessionKey,
+    /// What this mark was counted under, so dropping it takes back exactly
+    /// what taking it added.
+    launch_waits: LaunchWaits,
 }
 
 impl Drop for DeleteMark<'_> {
     fn drop(&mut self) {
         let mut inner = self.approvals.lock();
-        if let Some(count) = inner.deleting.get_mut(&self.key) {
-            *count -= 1;
-            if *count == 0 {
+        if let Some(deletes) = inner.deleting.get_mut(&self.key) {
+            deletes.all -= 1;
+            if self.launch_waits == LaunchWaits::End {
+                deletes.ending_launch_waits -= 1;
+            }
+            if deletes.all == 0 {
                 inner.deleting.remove(&self.key);
             }
         }
@@ -2506,7 +2585,7 @@ pub(crate) mod tests {
         let mark = harness
             .state
             .approvals
-            .deny_session(&SessionKey::new(origin.host, "doomed"));
+            .deny_session(&SessionKey::new(origin.host, "doomed"), LaunchWaits::Keep);
         let refused = refusal_of(ended(doomed).await);
         assert_eq!(refused.message, DELETING_REFUSAL);
         let refused = refusal_of(ask(&harness.state, origin, "doomed", false, stop_action()).await);
@@ -2522,6 +2601,55 @@ pub(crate) mod tests {
         let (again, _) = waiting(&harness, origin, "doomed").await;
         again.abort();
         other.abort();
+    }
+
+    /// Why: this is what decides whether an environment launch goes on holding
+    /// the fence that a user's Delete waits behind. A mark that is missed
+    /// brings back a wait of half an hour, and a mark counted too long would
+    /// cost a session whose Delete was refused the result of its next launch.
+    ///
+    /// Spec: `launch_wait_ended` stays pending with no mark, under a
+    /// `LaunchWaits::Keep` mark, and under an `End` mark of another session. An
+    /// `End` mark ends a wait already running and one that starts after it.
+    /// Once every `End` mark is dropped, a new wait is pending again, even
+    /// while a `Keep` mark still denies the session's requests.
+    #[farhelm_testtrace::test]
+    async fn only_a_mark_that_ends_launch_waits_ends_one() {
+        /// Whether one poll of `wait` leaves it pending.
+        async fn pending(mut wait: std::pin::Pin<&mut impl Future<Output = ()>>) -> bool {
+            std::future::poll_fn(|cx| std::task::Poll::Ready(wait.as_mut().poll(cx).is_pending()))
+                .await
+        }
+
+        let approvals = Approvals::new(STEP);
+        let key = SessionKey::new(1, "doomed");
+        let mut running = std::pin::pin!(approvals.launch_wait_ended(&key));
+        assert!(pending(running.as_mut()).await, "nothing is being deleted");
+        let _kept = approvals.deny_session(&key, LaunchWaits::Keep);
+        let _elsewhere = approvals.deny_session(&SessionKey::new(2, "doomed"), LaunchWaits::End);
+        assert!(
+            pending(running.as_mut()).await,
+            "neither mark concerns this wait"
+        );
+
+        let first = approvals.deny_session(&key, LaunchWaits::End);
+        let second = approvals.deny_session(&key, LaunchWaits::End);
+        assert!(!pending(running.as_mut()).await, "the mark ends the wait");
+        assert!(
+            !pending(std::pin::pin!(approvals.launch_wait_ended(&key))).await,
+            "a wait that starts after the mark ends at once"
+        );
+        drop(first);
+        assert!(
+            !pending(std::pin::pin!(approvals.launch_wait_ended(&key))).await,
+            "the second delete still needs the fence"
+        );
+        drop(second);
+        assert!(
+            pending(std::pin::pin!(approvals.launch_wait_ended(&key))).await,
+            "no delete that ends launch waits is left"
+        );
+        assert!(approvals.session_is_being_deleted(&key));
     }
 
     /// Standing command, own-session and native link grants can bypass a
@@ -2541,7 +2669,8 @@ pub(crate) mod tests {
             .await
             .unwrap();
         let approvals = &harness.state.approvals;
-        let _mark = approvals.deny_session(&SessionKey::new(origin.host, "doomed"));
+        let _mark =
+            approvals.deny_session(&SessionKey::new(origin.host, "doomed"), LaunchWaits::Keep);
         let open = ApprovalAction::OpenUrl {
             url: "https://example.test/".into(),
             local_network: false,
@@ -2611,7 +2740,7 @@ pub(crate) mod tests {
         let _deleting = harness
             .state
             .approvals
-            .deny_session(&SessionKey::new(local, "shared"));
+            .deny_session(&SessionKey::new(local, "shared"), LaunchWaits::Keep);
         assert_eq!(
             refusal_of(ended(local_wait).await).message,
             DELETING_REFUSAL

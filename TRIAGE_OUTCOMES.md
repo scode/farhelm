@@ -2817,32 +2817,6 @@
   `claude-moved-transcript-restarts-fresh.md`.)
 - Execution: planned in `plans/queue/restart-finds-the-conversation.md`
 
-## delete-waits-for-agent-environment-launch.md
-
-- Outcome: `fix spec+code`
-- Assessment: An agent asks to launch a session in a new sandbox or container and the user allows it. If the user then
-  deletes the asking session, the delete can wait until that setup finishes, up to 30 minutes. The app only says the
-  host has not answered and that the delete is still running, not what it waits for. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. An ordinary Delete awaits the session's request fence with no bound
-  (crates/farhelm-supervisor/src/service/handlers.rs:1371-1379); an agent's own delete uses a non-waiting claim and
-  refuses. A mutating agent request holds that fence until the helm answers
-  (crates/farhelm-supervisor/src/service/agent_relay.rs, about 335-388). The helm answers an allowed environment launch
-  only when it finishes or after ENVIRONMENT_LAUNCH_WAIT, 30 minutes
-  (crates/farhelm-helm/src/agent_requests.rs:4945-4980; crates/farhelm-proto/src/approvals.rs:44). The launch already
-  runs on its own task and carries on after the wait, so the fence protects nothing further on the helm side.
-  Approvals::deny_session (crates/farhelm-helm/src/approvals.rs:276) removes only cards still waiting for an answer. The
-  user sees the text at crates/farhelm-helm/src/sessions.rs:4266. Corrected in the finding: R-YMBBX, which it cites, is
-  retired. Not verified: Not run; read from source. Bucket: `high`. high fits. No work is lost.
-- Decision: One question settled 29 findings: "Should one slow, failed or oversized thing be kept from breaking or
-  blocking everything around it?" The maintainer chose "Fix all" on 2026-12-24: Farhelm retries a failed check before
-  giving up, does slow work without holding up other actions, and refuses an oversized request instead of dropping the
-  connection. Whatever it does to be faster falls back to the slower way when it fails. For this finding that means
-  `fix spec+code`. Rules to change: R-XMMNT, R-MZC01, R-4TE2D.
-- Completion criteria: Two shapes. (a) Release the fence once an allowed environment launch has been handed to its own
-  task. (b) Keep the fence but bound the Delete's wait and say what it is waiting for. (a) removes the wait. About 130
-  lines, tests included. The rule states the behavior.
-- Execution: planned in `plans/queue/deletes-finish-or-say-why.md`
-
 ## claude-remapped-home-restart-starts-fresh.md
 
 - Outcome: `fix spec+code`

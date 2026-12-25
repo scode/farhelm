@@ -1371,9 +1371,10 @@ async fn handle_delete_session(
         // `AgentRequest` handler, and this delete may be racing a mutation
         // that credential already authorized — a rename, stop, or restart
         // still in flight up to the helm and back. Waiting here for that fence
-        // to clear means such a mutation always finishes against a session
-        // this delete has not yet torn down, rather than the delete
-        // invalidating the very credential mid-flight.
+        // to clear means such a mutation finishes against a session this
+        // delete has not yet torn down (an environment launch may still be
+        // running on the helm, R-XMMNT), rather than the delete invalidating
+        // the very credential mid-flight.
         // A relay already holds the asking session's fence. Waiting here
         // on an agent delete could cycle against the target deleting its
         // asker. Refuse the contender without releasing either request's
