@@ -55,8 +55,8 @@ desktop-chrome-and-ui and feedback-announcements-help parts.
   only names its version.
 - R-5B3R0: The check button's hover leads with its action before the updater's status, so a reinstall command still ends
   the text.
-- R-VCW6N: An idle installed app's hover also explains that the readout turns red once a newer version is installed and
-  then offers the restart menu.
+- R-VCW6N: An idle installed app's hover also explains that the readout highlights when a newer version is ready, so the
+  user can restart to update.
 - R-9C6M7: Opening the releases page from the update menu uses the same external-link path as the Documentation item.
 
 **Send feedback**

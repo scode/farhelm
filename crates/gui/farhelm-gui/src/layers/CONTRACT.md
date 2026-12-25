@@ -3,7 +3,7 @@ summary = "The layer manager and notices: the one owner of overlays (dialogs, po
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/session_list","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/voice"]
 wire_depends = ["crates/farhelm-helm/src/manager","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/ui_channel"]
 implements = ["keyboard-focus","desktop-chrome-and-ui","agent-cli-approvals","terminal-links","file-links","notifications-alerts","notifications-notices","hosts-ui","helm-connection","launcher-flow","templates-quick-launch","session-status-row","open-url-and-tunnels","direct-agents","session-list","session-view","checkouts-trash"]
-implements_rules = ["R-3J7J9","R-GP73S","R-6VHWT","R-E34JP","R-BBMQG","R-818J3","R-5YFKT","R-DYVZK","R-G7ACS","R-W9PAV","R-07RYQ","R-Q8HQG"]
+implements_rules = ["R-3J7J9","R-GP73S","R-6VHWT","R-E34JP","R-BBMQG","R-818J3","R-5YFKT","R-DYVZK","R-G7ACS","R-Q8HQG","R-W9PAV","R-ZQ22V","R-07RYQ"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/layers_tests.rs"
@@ -512,7 +512,9 @@ enforced_by: review
 Hover can replace a submenu only when its parent contains the hovered item and the submenu is the top layer the user can
 interact with.
 
-enforced_by: test:crates/gui/farhelm-gui/src/layers/beside_tests.rs::submenu_help_leaves_the_parent_menu_clear, review
+enforced_by: test:crates/gui/farhelm-gui/src/components/submenu.rs::a_menu_hover_does_not_replace_an_anchored_question,
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::hovering_switches_submenus_and_preserves_the_expanded_parent_highlight,
+review
 
 ### R-RC5MA: Keys act on a shown highlight
 

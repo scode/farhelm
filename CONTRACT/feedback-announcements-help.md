@@ -30,7 +30,7 @@ parts.
 - R-Y8HCE: Welcome opens a "Welcome to Farhelm" modal mirroring the empty main pane; focus starts on Start a session (or
   Add a remote host); Escape and × return focus as R-DK175 says (? if it held focus).
 - R-B54V2: Welcome's actions: Start a session opens the launcher; Add a remote host and Send feedback open their
-  dialogs; Read Get started opens the guide and keeps Welcome open.
+  dialogs; Get started guide opens the guide and keeps Welcome open.
 
 **What the helm queues**
 
@@ -65,7 +65,6 @@ parts.
   opens nothing.
 - R-MVTNR: A failed announcement read is logged silently and retried at a later window start or reset.
 - R-9NRGH: The automatic announcement check and recording a dismissed announcement batch fail silently (logged only).
-- R-QKS1Y: A ready announcement batch behind another modal waits for that modal to close.
 - R-E5TRM: A live announcement delivery raises a bell notice and does not open the dialog by itself.
 - R-DKAM9: The Announcements dialog is titled "Announcements" with "Updates and information from Farhelm."; pending
   entries show newest first with title, body and extras.
@@ -177,7 +176,7 @@ test:crates/gui/farhelm-gui/src/help_menu/tests.rs::welcome_dialog_focuses_add_h
 
 **Start a session** closes Welcome and opens the session launcher. **Add a remote host** and **Send feedback** close
 Welcome and open their dialogs, which return focus as R-DK175 says when closed, to the **?** button only if it held
-focus before Help opened. **Read Get started** opens the first-session guide in the browser and leaves Welcome open.
+focus before Help opened. **Get started guide** opens the first-session guide in the browser and leaves Welcome open.
 
 enforced_by: test:crates/gui/farhelm-gui/src/help_menu/tests.rs::welcome_dialog_start_hands_off_to_the_session_launcher,
 test:crates/gui/farhelm-gui/src/help_menu/tests.rs::welcome_dialog_and_pane_can_coexist_and_the_links_return_to_help
@@ -285,10 +284,6 @@ enforced_by: review
 Why: a failed read or save only postpones those announcements to a later window start or reset.
 
 enforced_by: test:crates/gui/farhelm-gui/src/announcements/tests.rs::a_failed_record_still_closes_the_batch, review
-
-### R-QKS1Y: A batch waits behind another modal
-
-enforced_by: review
 
 ### R-E5TRM: Live deliveries go to the bell
 

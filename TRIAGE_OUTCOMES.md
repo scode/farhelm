@@ -1054,26 +1054,6 @@
   R-2DFP2 for the general case. About 5 lines, tests included.
 - Execution: planned in `plans/queue/rules-sessions-and-launching.md`
 
-## trailing-r-dk175-omits-r-jv4t2-exception.md
-
-- Outcome: `fix spec`
-- Assessment: Nothing goes wrong in the app. Closing Rename opened by its shortcut always returns you to the terminal,
-  on purpose. The general rule says closing returns you to where you were and lists its exceptions, but not this one, so
-  someone could 'fix' it and send your typing elsewhere. Confirmed. Checked on main (`230cbcdb1`) by reading the code,
-  not reproduced. CONTRACT/keyboard-focus.md R-DK175 lists only R-M8STH and R-W310D as exceptions, and R-ZQNZD says
-  focus wording elsewhere 'yields to' this part. R-JV4T2: 'closing that dialog returns focus to the terminal'. rename.rs
-  `open_for_selected` uses `ReturnTo::Home`, and the test
-  `closing_a_shortcut_opened_editor_returns_focus_to_the_terminal` starts with focus on a sidebar button and explains
-  why. Not verified: Whether other dialogs that return to the terminal, such as quick-launch naming (R-GSGD4), need
-  listing too. Bucket: `other`. `other` is right: text only.
-- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
-  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
-  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
-  For this finding that means `fix spec`. Rules to change: R-DK175, R-JV4T2.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add the
-  Rename shortcut to the exceptions in R-DK175 and say in R-JV4T2 that it is one, as the other two do. No code change.
-- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
-
 ## trailing-r-ey4z6-stale-agent-clone-remedy.md
 
 - Outcome: `fix spec`
@@ -1191,26 +1171,6 @@
 - Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Change
   "Pick" to "Choose" in the rule's quotation. No code change.
 - Execution: planned in `plans/queue/rules-sessions-and-launching.md`
-
-## trailing-spec-rules-stale-after-5669-wording.md
-
-- Outcome: `fix spec`
-- Assessment: Nothing is wrong in the app. The rules still call the Welcome screen's link "Read Get started", while it
-  now reads "Get started guide". They also say that the version's hover text explains that the number turns red, while
-  it now says that it highlights so you can restart to update. A reader could restore the old texts by mistake.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  CONTRACT/feedback-announcements-help.md:33 and :180 (R-B54V2) and CONTRACT/session-view.md:51 (R-RGF7Y) say Read Get
-  started; welcome/content.rs:126 says "Get started guide" with an arrow. desktop/INTERNALS.md:57 (R-VCW6N) says that
-  the hover explains the red color and the restart menu; idle_tooltip in update_readout.rs says "When a newer version is
-  ready, this highlights so you can restart to update." Bucket: `other`. other is right.
-- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
-  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
-  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
-  For this finding that means `fix spec`. Rules to change: R-B54V2, R-RGF7Y, R-VCW6N.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Name the
-  link as it is now in both rules, and reword R-VCW6N to say that the hover explains that the version highlights when a
-  newer one is ready to restart into. No code change.
-- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## trailing-too-new-host-hover-drops-protocol-version.md
 
@@ -2207,25 +2167,6 @@
   dialog from assistive technology, which also stops it from being read out. About 60 lines, tests included.
 - Execution: planned in `plans/queue/screen-readers-reach-controls.md`
 
-## submenu-hover-rule-cites-placement-test.md
-
-- Outcome: `fix spec`
-- Assessment: Nobody using Farhelm sees this. Someone changing how submenus open on hover would trust a test that only
-  checks where the menu is drawn, so a hover mistake could look covered when that test says nothing about it. Confirmed.
-  Checked on main (`230cbcdb1`) by reading the code, not reproduced. R-PQ8Y1 (layers/CONTRACT.md, about 495) cites
-  submenu_help_leaves_the_parent_menu_clear, which is a pure placement test (layers/beside_tests.rs:80-103). The
-  behaviour is guarded by prepare_menu_hover (layers.rs, about 1311-1336). Paths under crates/gui/farhelm-gui/src/. Not
-  verified: The finding suggests two better tests, a_menu_hover_does_not_replace_an_anchored_question and
-  hovering_switches_submenus_and_preserves_the_expanded_parent_highlight. I did not open them to confirm they cover the
-  whole rule. Bucket: `other`. `other` is right: no user effect.
-- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
-  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
-  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
-  For this finding that means `fix spec`. Rules to change: R-PQ8Y1.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Cite the
-  hover tests instead, after checking that they cover the rule. No code change.
-- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
-
 ## recovery-preference-moved-on-test-cannot-fail.md
 
 - Outcome: `fix code`
@@ -2825,25 +2766,6 @@
   Limit R-ZF97Y to the app's own rows, citing the existing tests. The smaller shape is one exception sentence in
   R-ZF97Y. No code change.
 - Execution: planned in `plans/queue/rules-hosts-and-app.md`
-
-## announcement-wait-rules-contradict.md
-
-- Outcome: `fix spec`
-- Assessment: Nothing is wrong for users as far as anyone found. One rule says that an announcement that is ready while
-  another dialog is open waits for that dialog to close. Another says that it waits for the next start. A reader would
-  not know which one Farhelm promises; it does the second. Confirmed. Checked on main (`230cbcdb1`) by reading the code,
-  not reproduced. R-QKS1Y: a ready batch behind another modal "waits for that modal to close", enforced by review only.
-  R-6MZVY: a refused batch "stays pending for a later window start or reset". welcome.rs StartDialogs::decide runs once
-  per connection (sets `decided` first) and nothing retries when a dialog closes. The check runs before anything else
-  can open, since a reset closes every layer and the decision is deferred only to the end of the same update. Not
-  verified: That no other dialog can be open at that moment is from reading. Bucket: `other`. other is right.
-- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
-  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
-  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
-  For this finding that means `fix spec`. Rules to change: R-QKS1Y.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Remove
-  R-QKS1Y, or reword it to what R-6MZVY says. No code change.
-- Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
 ## changed-path-click-test-draws-first.md
 

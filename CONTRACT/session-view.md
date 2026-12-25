@@ -53,7 +53,7 @@ filters in the session-list part, and the terminal's own behavior in the termina
   experimental agent is left out.
 - R-07QD0: **Start a session** opens the same launcher as New and is disabled whenever New is unavailable.
 - R-RGF7Y: **Add a remote host** and **Send feedback** open their dialogs and return focus per R-DK175 when the dialog
-  closes (to the link only if it held focus); **Read Get started** opens the first-session guide.
+  closes (to the link only if it held focus); **Get started guide** opens the first-session guide.
 - R-D7RP7: Before the session listing is read, the main pane shows **Loading sessions…**.
 - R-17JBZ: The main pane stays blank while there are sessions but none is open, or while the listing cannot prove the
   fleet is empty.
