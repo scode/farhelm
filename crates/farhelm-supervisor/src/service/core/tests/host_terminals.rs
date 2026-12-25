@@ -5,7 +5,7 @@
 //! exit, the hook anchor, the hold wait, prompt delivery, Stop of a child
 //! whose host has not yet reported its exit, and grid viewers attached over
 //! the supervisor's own connection handling (takeover, pause and stall, and
-//! which attachment a pause, a detach or typed input may act on once a
+//! which attachment a pause, a detach, typed input or a resize may act on once a
 //! takeover replaced it). Re-adoption tests keep retry timing separate from the action: they
 //! assert the real due time, then force only the test-owned schedule due,
 //! so the reconnect window needs no minute-long test sleep.
@@ -5264,6 +5264,7 @@ impl TakenOverFrom {
 struct TakenOver {
     _state: StateDir,
     _sup: Arc<Supervisor>,
+    host: HostTerminal,
     test_host: TestHost,
     /// The loser's connection first; the winner's after it, when it has one
     /// of its own.
@@ -5275,7 +5276,7 @@ impl TakenOver {
     /// Attach `a` on channel 1, take it over as `b`, and wait until `a` was
     /// told so and `b` is caught up.
     async fn from(case: TakenOverFrom) -> TakenOver {
-        let (state, sup, _host, test_host) = grid_fixture(SupervisorTimeouts::default()).await;
+        let (state, sup, host, test_host) = grid_fixture(SupervisorTimeouts::default()).await;
         let mut peers = vec![GridPeer::connect(&sup).await];
         assert!(matches!(
             peers[0].attach(1, 1, "a").await,
@@ -5291,6 +5292,7 @@ impl TakenOver {
         let mut takeover = TakenOver {
             _state: state,
             _sup: sup,
+            host,
             test_host,
             peers,
             winner_channel,
@@ -5363,6 +5365,63 @@ async fn typing_from_a_client_that_lost_a_takeover_never_reaches_the_terminal() 
         takeover.loser().type_text(1, "too late ").await;
         takeover.loser().round_trip(3).await;
         takeover.winner_types_alone("marker", case).await;
+    }
+}
+
+/// A window size sent by a client after it lost the terminal to a takeover
+/// never resizes the terminal the winner now has.
+///
+/// Why: a resize rewraps the text the winner is reading, and nothing would
+/// correct it until the winner's own window changed. The attached client
+/// alone owns the size (R-0BN45). The helm's client answers a takeover by
+/// detaching, which drops the supervisor's route for the old channel, so the
+/// end-to-end tests of this never reach the ownership check; a raw peer that
+/// doesn't answer does.
+///
+/// Spec: for a loser on another connection and for one on the winner's
+/// connection ([`TakenOverFrom`]): the loser sends a size of its own, and a
+/// round trip on its connection shows the supervisor dealt with that; the
+/// winner types, which the host receives; the winner then asks for a third
+/// size, and when the terminal has it, its size has changed exactly once
+/// since before the loser's message.
+///
+/// NOTE: sizes asked for close together are merged to the latest one, so a
+/// loser's resize that was let through could in rare timing vanish behind
+/// the winner's. The typing in between makes that unlikely. It could only
+/// hide a regression, never fail a correct supervisor.
+#[farhelm_testtrace::test]
+async fn a_resize_from_a_client_that_lost_a_takeover_never_reaches_the_terminal() {
+    let resize = |channel, cols, rows| ControlMsg::Resize {
+        session_id: "s1".to_string(),
+        channel,
+        cols,
+        rows,
+    };
+    for case in TakenOverFrom::BOTH {
+        let mut takeover = TakenOver::from(case).await;
+        let host = takeover.host.clone();
+        let resizes = async || {
+            host.read(|emulator| emulator.resizes())
+                .await
+                .expect("the emulator")
+        };
+        let before = resizes().await;
+        takeover.loser().send(&resize(1, 111, 33)).await;
+        takeover.loser().round_trip(3).await;
+        takeover.winner_types_alone("marker", case).await;
+
+        let channel = takeover.winner_channel;
+        takeover.winner().send(&resize(channel, 100, 30)).await;
+        poll_until(&format!("{case:?}: the winner's size"), || {
+            let size = host.size();
+            (size.cols, size.rows) == (100, 30)
+        })
+        .await;
+        assert_eq!(
+            resizes().await - before,
+            1,
+            "{case:?}: only the winner's size may reach the terminal"
+        );
     }
 }
 

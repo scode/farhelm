@@ -408,7 +408,9 @@ test:crates/gui/farhelm-gui/src/session_pane/tests.rs::a_filter_that_hides_the_o
 ### R-0BN45: The attached client owns input and size
 
 enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::attach_replay_uses_the_requested_geometry,
-test:crates/farhelm/tests/e2e/session_lifecycle.rs::resize_from_a_kicked_connection_is_ignored, review
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_resize_from_a_client_that_lost_a_takeover_never_reaches_the_terminal,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::typing_from_a_client_that_lost_a_takeover_never_reaches_the_terminal,
+review
 
 ### R-RSRBF: Reconnecting replays the terminal
 

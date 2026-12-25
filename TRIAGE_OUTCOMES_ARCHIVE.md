@@ -74814,3 +74814,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   agent. Correct the three tests' docs. About 110 lines, tests included.
 - Execution: Fixed as decided. Change `mvwrlryn`, bookmark `plan/tests-end-to-end/03-displaced-input`,
   [#6463](https://github.com/scode/farhelm/pull/6463/changes).
+
+## displaced-client-resize-test-gap.md
+
+- Outcome: `fix spec+code`
+- Assessment: You open a session in a second Farhelm window. A late size change from the first one must not rearrange
+  the text in the second, and it does not. The two tests for this would still pass if that protection were removed.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. Both tests
+  (crates/farhelm/tests/e2e/session_lifecycle.rs:1643, :1693) say that deleting the check makes them fail. By the time
+  they send the late resize, the old client has answered the takeover with a detach
+  (crates/farhelm-helm/src/client.rs:2350-2378, release_upstream at 2594), the supervisor has dropped the channel's
+  route (service/handlers.rs:3315-3317), and handle_resize returns before the ownership check (handlers.rs:2298-2301;
+  check at 2343-2345). R-0BN45 cites the first test; its other cited test concerns the attaching client's own size. Not
+  verified: The order rests on a spawned task that the tests give a full round trip. Nothing was run. Bucket: `other`.
+  `other` is right: only a test is affected and the shipped code reads correct.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix spec+code`. Rules to change: R-0BN45.
+- Completion criteria: Send the late resize from the raw peer proposed in displaced-client-input-test-gap.md, which does
+  not answer the takeover, and cite that test in R-0BN45. About 45 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `vxxkwwxp`, bookmark `plan/tests-end-to-end/04-displaced-resize`,
+  [#6464](https://github.com/scode/farhelm/pull/6464/changes).
