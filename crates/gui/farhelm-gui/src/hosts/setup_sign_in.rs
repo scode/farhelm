@@ -21,9 +21,10 @@ use crate::{session, ticker};
 
 type Completion = Box<dyn FnOnce(Result<(), HostText>, Mark, &mut App)>;
 
-/// The helm grants each question two minutes. Also bound a wait after a missing completion, allowing time for
-/// the initial launch and final socket check. A new question renews this local inactivity bound.
-const ABANDON_AFTER: Duration = Duration::from_secs(150);
+/// The helm grants each question two minutes. Also bound a wait after a missing completion, allowing time for the initial
+/// launch, for SSH to finish after a late answer (R-CGPVE) and for the final socket check. A new question renews this
+/// local inactivity bound. Ending the wait too early would drop the helm's real result.
+pub(super) const ABANDON_AFTER: Duration = Duration::from_secs(165);
 
 /// Only planning routes and a container host's address change use this 202 shape. Accepted setup and update runs have
 /// a different reply.

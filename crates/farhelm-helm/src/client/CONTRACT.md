@@ -48,12 +48,12 @@ reason = "(from transport) host transports to local sockets and routed child pro
 [[allowance]]
 file = "CONTRACT.md"
 kind = "size"
-reason = "about 51 consumer rules across host-access routes, ssh, sign-in, Tailscale, Podman, diagnostics, tunnels and downloads; splitting the module into submodules is a redesign"
+reason = "about 52 consumer rules across host-access routes, ssh, sign-in, Tailscale, Podman, diagnostics, tunnels and downloads; splitting the module into submodules is a redesign"
 
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "53 rule summaries come to 9.9 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+reason = "54 rule summaries come to 10.1 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 
 [[allowance]]
 file = "INTERNALS.md"
@@ -122,6 +122,9 @@ starts "Beyond R-..." adds only what the client does past that product rule.
   unshared batch path with no sign-in, and a failure before reaching the host names the state-directory constraint.
 - R-MX1T3: The sessions actor shows the waiting stage while a sign-in question is open; cancellation, expiry or failure
   after a question ends the attempt and freezes it until an explicit retry, and a helm restart does not lift the freeze.
+- R-CGPVE: SSH preflight has its own deadline (20 seconds for sessions, 15 for setup), replaced by two minutes per SSH
+  question; after an answer, SSH has at least that ordinary time again. Expiry after a question ends the attempt and
+  stops automatic retries.
 
 **Tailscale**
 
@@ -407,6 +410,18 @@ test:/crates/farhelm-helm/src/manager.rs::a_retry_reaches_an_actor_a_registry_sy
 test:/crates/farhelm-helm/src/manager.rs::a_stale_persisted_freeze_is_cleared_on_the_next_pass,
 test:/crates/farhelm-helm/src/store.rs::a_persisted_sign_in_freeze_survives_reopen_and_lifts_on_retry_or_edit,
 test:/crates/farhelm-helm/src/store.rs::schema_106_adds_an_unfrozen_sign_in_freeze_column, review
+
+### R-CGPVE: SSH preflight deadlines
+
+An interactive SSH preflight's deadline is its own: 20 seconds for the sessions connection, 15 for the setup connection.
+Each SSH question or notice replaces it with two minutes. Once the answer is sent, or a notice ends while SSH goes on,
+SSH has at least that ordinary time again, or what is left of the two minutes if that is longer. Expiry before any
+question or notice is an ordinary connection failure.
+
+enforced_by:
+test:/crates/farhelm-helm/src/manager.rs::silent_ssh_preflight_keeps_the_retry_ladder_and_limits_startup_origin,
+test:/crates/farhelm-helm/src/ssh_sign_in/tests.rs::a_silent_peer_expires_without_a_sign_in_question,
+test:/crates/farhelm-helm/src/ssh_sign_in/tests.rs::a_late_answer_leaves_ssh_its_ordinary_time, review
 
 ### R-DZNEH: The Tailscale bit travels with the destination
 

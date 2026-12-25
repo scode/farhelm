@@ -71556,3 +71556,67 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `pqlksrzk`, bookmark
   `plan/direct-composer-keys/05-late-paste`,
   [#6376](https://github.com/scode/farhelm/pull/6376/changes).
+
+## trailing-setup-ssh-signin-drops-stdout-and-master-check.md
+
+- Outcome: `fix code`
+- Assessment: When signing in fails while adding or updating a computer, Farhelm can leave out text that SSH printed, or
+  not say that the login worked but left no usable connection. The same failure on an ordinary connection is explained.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-helm/src/ssh_sign_in.rs
+  ~250 keeps standard output only for session sign-ins, and ~306 makes the check for a missing shared connection only
+  for them. Both limits come from #5734, before #5758 extended the diagnostics to setup. The setup test
+  (ssh_sign_in/tests.rs ~409) covers only a lost client. R-9242Z asks for interactive SSH's error text and exit status
+  for setup as well, but names neither standard output nor this check. Not verified: Which real servers or proxy
+  commands print the useful text on standard output. Not executed. Bucket: `other`. 'other' fits: weaker diagnosis only.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
+  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
+  versus extreme complexity tradeoff."
+- Completion criteria: Remove the two session-only conditions and extend the setup test. About 25 lines, tests included.
+- Execution: Fixed as decided. Change `ywkkuzsl`, bookmark `plan/ssh-sign-in-completes/01-sign-in-failures-explained`,
+  [#6334](https://github.com/scode/farhelm/pull/6334/changes).
+
+## late-ssh-answer-cut-off-by-question-deadline.md
+
+- Outcome: `fix code`
+- Assessment: A user answers an SSH sign-in question shortly before it expires. If the login is not finished when the
+  question's time runs out, Farhelm ends it and says sign-in is needed, and the user must retry although the answer was
+  in time and correct. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/farhelm-helm/src/ssh_sign_in.rs, InteractiveChild::run, sets the deadline when a question opens and does not
+  renew it after an answer is sent. On expiry it returns sign-in needed, and the caller ends the process without
+  checking whether a connection was made. The computer then stays frozen until an explicit retry (R-MX1T3, R-K0SBY), so
+  the problem does not correct itself. Not verified: Read from the source, not executed. Bucket: `other`. 'other' fits:
+  a retry works.
+- Decision: One question settled 26 findings: "Should adding, updating, removing and resuming a host work from the
+  host's real state, and never leave you stuck?" The maintainer chose "Fix all, and let a container host's address
+  change" on 2026-12-24: Includes a clearly worded “Forget this host” for a machine that is gone, which also drops
+  Farhelm's record of the containers and images there. If the machine only got a new address, you can enter it, and
+  Farhelm accepts it once it has confirmed the same machine and account. Nobody has worked out the size of that last
+  part. For this finding that means `fix code`.
+- Completion criteria: After an answer is sent, extend the deadline to at least the ordinary connection timeout from
+  that moment. About 30 lines, tests included.
+- Execution: Fixed as decided. Change `ywkkuzsl`, bookmark `plan/ssh-sign-in-completes/01-sign-in-failures-explained`,
+  [#6334](https://github.com/scode/farhelm/pull/6334/changes).
+
+## second-ssh-spelling-times-out-behind-question.md
+
+- Outcome: `fix code`
+- Assessment: A sign-in question for a computer is open, and the user adds the same computer under another name. The
+  second attempt waits 15 seconds and fails with a vague message about waiting for a turn, not saying that the open
+  question must be answered first. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/farhelm-helm/src/ssh_sign_in.rs:202-206 waits for the shared sign-in lock and fails with 'waiting for an SSH
+  sign-in turn'. setup_sign_in.rs limits the wait to 15 s, and a draft from Add host never joins an existing attempt
+  because joining requires a registered entry. The app shows the raw error text. The lock is intended (R-TEF1W); the
+  message falls short of R-0GZCQ's concrete, actionable error. Not verified: That two given spellings resolve to the
+  same shared connection; it depends on the user's settings. Not executed. Bucket: `other`. 'other' fits: very rare, and
+  answering the first question resolves it.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: Say that another sign-in question for this computer is open and must be answered or cancelled
+  first. About 15 lines, tests included.
+- Execution: Fixed as decided. Change `ywkkuzsl`, bookmark `plan/ssh-sign-in-completes/01-sign-in-failures-explained`,
+  [#6334](https://github.com/scode/farhelm/pull/6334/changes).

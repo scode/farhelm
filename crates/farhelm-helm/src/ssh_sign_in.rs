@@ -24,6 +24,11 @@ use crate::transport::{SshExit, SshObservation, SshSnapshot};
 const QUESTION_LIFETIME: Duration = Duration::from_secs(120);
 /// A stopped client can leave a proxy holding stderr. Settle an immediate diagnostic without waiting on that proxy.
 const DIAGNOSTIC_SETTLE: Duration = Duration::from_millis(100);
+/// The first sign-in on a shared socket can outlast the second one's deadline, because a question has two minutes. It
+/// can also still be finishing after its answer, so this must not claim that a question is open. Nor may it say whose
+/// sign-in that is: another entry for the same machine can share the socket.
+const TURN_TAKEN: &str = "Another SSH sign-in to the same machine hasn't finished. If a sign-in prompt is open, \
+     finish or cancel it first, then try again.";
 
 /// Failure after the user has been asked ends the retry ladder. A new sign-in starts on explicit Retry or an edit of
 /// the host's connection settings; the wait survives a helm restart (R-MX1T3).
@@ -206,7 +211,6 @@ impl SignIn {
             return Ok(());
         };
         let args = ssh::ssh_base_args(destination, &self.state_dir, connection, &access)?;
-        let sessions = connection == SharedConnection::Supervisor;
         if matches!(
             check_master(program, &args, deadline, false).await?,
             Master::Live
@@ -215,9 +219,10 @@ impl SignIn {
         }
         let path = control_path(program, &args, deadline, connection).await?;
         let gate = self.gate(path);
+        // The timer's own error says nothing the user can act on, so it is not kept as a cause (R-0GZCQ).
         let _turn = timeout_at(deadline, gate.lock())
             .await
-            .context("waiting for an SSH sign-in turn")?;
+            .map_err(|_| anyhow::anyhow!(TURN_TAKEN))?;
         if matches!(
             check_master(program, &args, deadline, false).await?,
             Master::Live
@@ -265,11 +270,7 @@ impl SignIn {
             .env(askpass::ASKPASS_SSH_PROGRAM_ENV, program)
             .env("PATH", search)
             .stdin(Stdio::null())
-            .stdout(if sessions {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
+            .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
         // SAFETY: setsid is async-signal-safe. It drops the controlling terminal and puts ssh, the helper and any
@@ -289,7 +290,14 @@ impl SignIn {
             .map_err(|error| launch_failure(&command, "SSH sign-in", error))?;
         let mut process = InteractiveChild::new(child);
         let result = process
-            .run(listener, &self.questions, attempt, deadline, on_question)
+            .run(
+                listener,
+                &self.questions,
+                attempt,
+                deadline,
+                connect_timeout,
+                on_question,
+            )
             .await;
         if process.asked {
             on_question(false);
@@ -321,7 +329,7 @@ impl SignIn {
             program,
             &args,
             Instant::now() + connect_timeout,
-            sessions && status.success(),
+            status.success(),
         )
         .await;
         let (error, check_evidence) = match check {
@@ -704,12 +712,15 @@ impl InteractiveChild {
         self.child.wait().await
     }
 
+    /// Relay SSH's questions until it exits. `deadline` covers the time before the first question. A question replaces
+    /// it with the question's lifetime, and once that has ended SSH has at least `connect_timeout` to go on (R-CGPVE).
     async fn run(
         &mut self,
         listener: UnixListener,
         questions: &Questions,
         attempt: &Attempt,
         mut deadline: Instant,
+        connect_timeout: Duration,
         on_question: &mut (dyn FnMut(bool) + Send),
     ) -> anyhow::Result<ExitStatus> {
         loop {
@@ -783,6 +794,9 @@ impl InteractiveChild {
             }
             drop(question);
             self.helper.take();
+            // The two minutes are for the user. An answer given just before they end must still leave SSH the time a
+            // login ordinarily gets, or the host freezes although its question was answered.
+            deadline = deadline.max(Instant::now() + connect_timeout);
             on_question(false);
         }
     }

@@ -860,8 +860,9 @@ fn remove_starts_during_host_setup_sign_in_and_defers_ready_replay(cx: &mut Test
         remove: vec!["registered-check".into()],
     });
     // sleep-ok: cross the sign-in inactivity deadline while the fake helm still holds the Remove reply.
-    cx.executor()
-        .advance_clock(std::time::Duration::from_secs(151));
+    cx.executor().advance_clock(
+        crate::hosts::setup_sign_in::ABANDON_AFTER + std::time::Duration::from_secs(1),
+    );
     settle(cx);
     assert!(helm.commands().is_empty());
     assert_eq!(work(&key, cx), Some(Work::RemoveHost));
