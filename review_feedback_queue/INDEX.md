@@ -2435,17 +2435,13 @@ consequences.
   `a_recording_beside_reply_ages_shares_the_one_second_clock` (`direct_agent/tests.rs:30114`) counts only the view's
   clock handles, not a second one held by the recording.
 
-- [`overtaken-prompt-shows-turn-complete.md`](overtaken-prompt-shows-turn-complete.md) — A mid-turn prompt ends the open
-  turn as finished (`acp.rs:3315`), so a prompt overtaken before the agent reacted shows `Turn complete · 0s`
-  (`direct_agent/transcript.rs:1955`) though work on it goes on.
+- [`overtaken-prompt-shows-turn-complete.md`](overtaken-prompt-shows-turn-complete.md) — A prompt sent during a turn
+  ends that turn as finished (`send_prompt`), so the work done for the first prompt is headed `Worked for 12s` although
+  the agent hasn't answered it.
 
 - [`narrow-heading-test-skips-unfinished-count.md`](narrow-heading-test-skips-unfinished-count.md) — Test gap:
   `a_narrow_heading_keeps_its_failures_and_copies_everything` (`direct_agent/tests/work.rs:836`) skips the trailing
   text, so dropping `N unfinished` first would pass (`R-F20D9`).
-
-- [`notice-mid-thought-ends-thinking-label.md`](notice-mid-thought-ends-thinking-label.md) — `Transcript::work`
-  (`direct_agent/transcript/work.rs:359`) counts a notice as newer activity, so the heading says `Thinking details`
-  while the activity line still says `Thinking` (`R-F20D9`).
 
 - [`table-pan-wiring-untested.md`](table-pan-wiring-untested.md) — Test gap: no view-level test sends Shift, a touch
   phase or a pointer move to table panning (`direct_agent/view.rs:7677`, `:9244`), so that wiring could break unnoticed

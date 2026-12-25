@@ -357,8 +357,9 @@ that count when the bottom was last seen. Leave out a delimiter that is still ar
 completes a table (R-PW8TS). Count the change in visual rows across the whole affected stretch. A single finish can open
 a drawer or join two groups, and one item that arrives or goes can divide work or bring it together. A header that
 counts another call, settles on the turn's time or loses it is the same row. Include every drawer for that call
-(R-5B6V2), changes to group folds and body expansion, and startup notices hidden on ready (R-20EX4). None is new output.
-Count a change of default on live finish only once, never again when a snapshot replays it.
+(R-5B6V2), changes to group folds and body expansion, startup notices hidden on ready (R-20EX4), and a `Turn complete`
+that comes with a turn's end or goes because a prompt follows it (R-F20D9). None is new output. Count a change of
+default on live finish only once, never again when a snapshot replays it.
 
 Keep the last layout's row positions per item in `SinceDraw`, tracking the outer and the inner group heading separately
 from the member's own rows. These are row numbers. Where such a row was on screen comes from `Geometry`, for one that
@@ -402,6 +403,8 @@ test:tests/work.rs::output_in_sight_below_open_work_is_not_new,
 test:transcript/work.rs::a_closing_group_leaves_its_heading_in_the_readers_place,
 test:transcript/work.rs::neighbours_that_agree_become_one_group_with_one_exploration,
 test:transcript/work.rs::clicks_at_both_levels_never_count_as_output,
+test:transcript/work.rs::a_prompt_takes_the_row_of_an_empty_turn_right_before_it,
+test:transcript.rs::turn_boundaries_only_draw_an_empty_or_an_exceptional_end,
 test:tests.rs::a_reader_scrolled_up_stays_put_and_the_pill_counts_what_arrived,
 test:tests.rs::a_ready_frame_expansion_preserves_the_reader_and_count,
 test:tests.rs::ready_regrouping_and_a_partial_group_trim_keep_the_reader_in_place,

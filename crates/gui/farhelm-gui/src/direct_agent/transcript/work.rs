@@ -27,9 +27,8 @@ use super::{Item, ToolCall, Transcript, is_checkout_prep, is_work_at};
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Work {
     pub(super) groups: Vec<WorkGroup>,
-    /// The normal turn ends with neither work nor a reply to show, by item. Only these need a row of their own: any
-    /// other normal end shows in a group's heading or goes without saying. A turn that may have done something before
-    /// a cut or in lost output isn't among them. The line about what is missing speaks for it.
+    /// The normal turn ends with nothing to show ([`Transcript::ends_empty`]), by item. Only these need a row of their
+    /// own: any other normal end shows in a group's heading or goes without saying.
     pub(super) empty_ends: Vec<usize>,
 }
 
@@ -219,7 +218,6 @@ struct OpenTurn {
     turn: Option<u64>,
     /// Its first group, once it has one.
     first: usize,
-    replied: bool,
 }
 
 /// A call that counts, with the group it counts in and its latest report.
@@ -243,7 +241,6 @@ impl Transcript {
         let mut turn = self.earlier_omitted.then_some(OpenTurn {
             turn: None,
             first: 0,
-            replied: false,
         });
         // Startup notices are kept ahead of a cut, so the work right after them can have lost its start as well.
         let mut leading = self.earlier_omitted;
@@ -285,13 +282,7 @@ impl Transcript {
                     turn = Some(OpenTurn {
                         turn: Some(*number),
                         first: work.groups.len(),
-                        replied: false,
                     });
-                }
-                Item::Reply { .. } => {
-                    if let Some(turn) = &mut turn {
-                        turn.replied = true;
-                    }
                 }
                 Item::TurnFinished {
                     turn: number,
@@ -315,7 +306,7 @@ impl Transcript {
                         let segments = open.first..work.groups.len();
                         let whole = segments.len() == 1 && open.turn.is_some();
                         if segments.is_empty() {
-                            if open.turn.is_some() && !open.replied && !uncertain {
+                            if self.ends_empty(at) {
                                 work.empty_ends.push(at);
                             }
                         } else {
@@ -338,6 +329,7 @@ impl Transcript {
                     turn = None;
                 }
                 Item::Prompt { .. }
+                | Item::Reply { .. }
                 | Item::Permission { .. }
                 | Item::Question { .. }
                 | Item::Notice { .. }
@@ -361,14 +353,52 @@ impl Transcript {
                 .count(call.latest, missing[call.group]);
         }
         if let Some(group) = work.groups.last_mut() {
-            // A thought with no turn running (loaded history can end in one) is only the last thing that came.
-            group.summary.thinking = self.thinking
-                && self.turn.is_some()
-                && !self.closed()
-                && !group.summary.tools
-                && group.items.end == items.len();
+            // A thought with no turn running (loaded history can end in one) is only the last thing that came. Whether
+            // something came after the thought is for `thinking` to say, which passes over ordinary notices.
+            group.summary.thinking =
+                self.thinking && self.turn.is_some() && !self.closed() && !group.summary.tools;
         }
         work
+    }
+
+    /// Whether the item at `index` ends a turn normally that has neither work nor a reply to show, so that a row of its
+    /// own has to say that the turn is over.
+    ///
+    /// A turn that may have done something before a cut or in lost output isn't one. The line about what is missing
+    /// speaks for it. Nor is one that a prompt comes right after. An agent that takes prompts during a turn may still be
+    /// working on what the turn was about, and nothing in the stream says whether it is (R-P2FZ3).
+    ///
+    /// The new-lines count asks this for every end and prompt that arrives, so it reads only back to the turn's start or
+    /// to the first thing the turn has to show, and not the whole conversation.
+    pub(super) fn ends_empty(&self, index: usize) -> bool {
+        let Item::TurnFinished {
+            turn,
+            stop_reason: StopReason::EndTurn,
+            uncertain: false,
+            ..
+        } = &self.items[index]
+        else {
+            return false;
+        };
+        if matches!(self.after(index), Some(Item::Prompt { .. })) {
+            return false;
+        }
+        for item in self.items[..index].iter().rev() {
+            match item {
+                Item::TurnStarted { turn: started } => return started == turn,
+                Item::Reply { .. } => return false,
+                // The turn is over already, and this is a second end for it.
+                Item::TurnFinished { turn: finished, .. } if finished == turn => return false,
+                Item::Notice {
+                    kind: NoticeKind::Info,
+                    text,
+                } if text == RESTART_SEPARATOR => return false,
+                item if is_work(item) => return false,
+                _ => {}
+            }
+        }
+        // The start was cut.
+        false
     }
 }
 
@@ -819,6 +849,56 @@ mod tests {
         assert_eq!(cut.work().empty_ends, [0; 0]);
     }
 
+    /// Why: an agent that takes prompts during a turn gets the second one while it works on the first. The host then ends
+    /// the first turn as finished, and a `Turn complete` there said that nothing had come of a prompt the agent was still
+    /// working on (R-P2FZ3).
+    ///
+    /// Spec: an empty turn's end has no row once a prompt comes right after it, live and replayed, however long the row
+    /// was there. A refusal of this viewer's input between the two makes no difference. Anything else does, and an empty
+    /// turn that nothing follows keeps its row. In the reader's count of new lines the row neither comes nor goes: only
+    /// the prompt and the refusal are new, also for a viewer that got the end with a snapshot.
+    #[test]
+    fn a_prompt_takes_the_row_of_an_empty_turn_right_before_it() {
+        let refusal = || notice(NoticeKind::InputRefused, "no");
+        let opening = [prompt("first"), begin(1), end(1)];
+        for (between, stays) in [
+            (vec![], false),
+            (vec![refusal()], false),
+            (vec![refusal(), refusal()], false),
+            (vec![notice(NoticeKind::Info, "n")], true),
+        ] {
+            let mut viewer = Viewer::live(opening[..2].to_vec());
+            assert_eq!(viewer.appended(), 1, "the prompt");
+            viewer.apply(end(1));
+            assert_eq!(viewer.work().empty_ends, [2]);
+            assert_eq!(viewer.appended(), 1, "an end isn't new output");
+            for (rows, event) in between.iter().enumerate() {
+                viewer.apply(event.clone());
+                assert_eq!(viewer.work().empty_ends, [2], "{between:?}");
+                assert_eq!(viewer.appended(), 2 + rows.cast_signed(), "{between:?}");
+            }
+            viewer.apply(prompt("second"));
+            let ends: &[usize] = if stays { &[2] } else { &[] };
+            assert_eq!(viewer.work().empty_ends, ends, "{between:?}");
+            assert_eq!(viewer.appended(), 2 + between.len().cast_signed());
+            viewer.apply(begin(2));
+            assert_eq!(viewer.work().empty_ends, ends, "{between:?}");
+
+            // A snapshot holds no refusals.
+            let mut kept = [opening.to_vec(), between, vec![prompt("second"), begin(2)]].concat();
+            kept.retain(|event| *event != refusal());
+            let replayed = viewer.reattached(replay(&kept, 0, None));
+            assert_eq!(replayed.work().empty_ends, ends);
+        }
+
+        let mut attached = Viewer::live([replay(&opening, 0, None)]);
+        assert_eq!(attached.work().empty_ends, [2], "the premise");
+        let before = attached.appended();
+        attached.apply(prompt("second"));
+        assert_eq!(attached.work().empty_ends, [0; 0]);
+        assert_eq!(attached.appended(), before + 1);
+    }
+
     /// Why: the oldest history goes first, so a long turn loses its start while its end is still to come.
     ///
     /// Spec: work at the cut is marked partial and never claims to be all its turn did. A snapshot that names the
@@ -1002,6 +1082,9 @@ mod tests {
     /// Spec: a loss in the turn, with or without a notice, leaves its counts and no time, live and for a viewer that
     /// attaches before the turn's end. `Thinking` is only ever said of the newest group, and only while a turn runs:
     /// a thought that comes after the end, or ends a loaded history, is no sign that the agent is still at it.
+    ///
+    /// An ordinary notice below the thought, or a refusal of this viewer's input, says nothing about the agent and
+    /// leaves `Thinking`. A notice that output was lost and a Restart end it.
     #[test]
     fn lost_output_takes_the_turns_time_and_the_thinking_with_it() {
         let begun = vec![begin(1), think("hm")];
@@ -1025,6 +1108,16 @@ mod tests {
         assert_eq!(headings(later), ["Thinking details", "Thinking"]);
         let after = [begin(1), reply(), end(1), think("late")];
         assert_eq!(headings(after), ["Thinking details"]);
+        for (below, heading) in [
+            (notice(NoticeKind::Info, "n"), "Thinking"),
+            (notice(NoticeKind::Warning, "careful"), "Thinking"),
+            (notice(NoticeKind::InputRefused, "no"), "Thinking"),
+            (notice(NoticeKind::OutputLost, "lost"), "Thinking details"),
+            (restart(), "Thinking details"),
+        ] {
+            let events = [begin(1), think("hm"), below.clone()];
+            assert_eq!(headings(events), [heading], "{below:?}");
+        }
         let mut loaded = Viewer::default();
         loaded.apply(replay(&[prompt("before"), think("hm")], 0, None));
         assert_eq!(loaded.headings(), ["Thinking details"]);
@@ -1851,9 +1944,10 @@ mod tests {
     ///
     /// Spec: over a hundred short conversations with a fixed seed and a click on a random disclosure after most
     /// events, with calls reported again elsewhere, IDs used twice and calls the user refused among them, the counted
-    /// rows are the rows drawn, a click adds none and turns the drawer it hit, and an event never takes any away. Each
-    /// item's recorded rows are its own. A viewer that attaches with the same choices draws the same rows and reads the
-    /// same work, all of it.
+    /// rows are the rows drawn, a click adds none and turns the drawer it hit, and an event never takes any away. The one
+    /// row an event does take away, an empty turn's end when a prompt follows it, was never counted. Each item's
+    /// recorded rows are its own. A viewer that attaches with the same choices draws the same rows and reads the same
+    /// work, all of it.
     #[test]
     fn clicks_at_both_levels_never_count_as_output() {
         for seed in 1..=100u64 {

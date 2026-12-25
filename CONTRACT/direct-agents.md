@@ -43,8 +43,8 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   duration is known, a single uncut work group settles to `Worked for <compact duration>` and split or cut-start work
   shows `Turn <compact duration>` on the last group (otherwise counts or `Thinking details` remain); a plain reply with
   no work leaves no completion row, and a normal stop known to have had neither work nor reply leaves a quiet
-  `Turn complete` row (with compact duration when known, e.g. `Turn complete · 4s`). Other endings and a lost connection
-  say what happened.
+  `Turn complete` row (with compact duration when known, e.g. `Turn complete · 4s`) unless a prompt comes right after
+  it. Other endings and a lost connection say what happened.
 - R-MQKCY: A recording dictated into a prompt shows in the transcript as one line,
   `Voice prompt · <file name> · <m:ss>`. Opening it shows the instruction Farhelm inserted and the file's full path.
   Fold only an instruction Farhelm recorded inserting and the user left unedited. Everything else in the prompt stays
@@ -221,8 +221,11 @@ its edge and wraps in full once the row is open. A work group's row stays one li
 failure stays readable (R-F20D9). No row marks where a turn starts. After a normal end the work's own row carries the
 turn's duration (R-3WY57), so there is no second row to say it is over. An answer that took no work needs none either. A
 turn that ends normally with neither work nor a reply leaves a quiet `Turn complete`, unless output was lost or its
-start is cut away, since what is missing may be what it did. A cancelled, refused, limited or failed turn and a lost
-connection each say so in their own words.
+start is cut away, since what is missing may be what it did. It leaves none either when the next thing in the
+conversation, apart from a refusal of something the user sent, is another prompt. An agent that takes prompts during a
+turn may still be working on the first one then, and nothing says whether it is. So the row of a turn that really came
+to nothing goes as well once a prompt follows it. A cancelled, refused, limited or failed turn and a lost connection
+each say so in their own words.
 
 A short conversation sits at the bottom of the pane, right above the prompt area, so the newest answer, the work under
 way and the draft stay together in a tall window too. All the spare space is above it. New output takes from that space
@@ -279,6 +282,7 @@ test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::the_block_caret_
 test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::the_approved_examples_get_the_headings_they_were_approved_with,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::everything_but_work_divides_it,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::only_a_turn_with_neither_work_nor_reply_ends_empty,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript/work.rs::a_prompt_takes_the_row_of_an_empty_turn_right_before_it,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/work.rs::choices_made_during_the_retry_outlast_the_turn_a_reattach_and_the_outer_row,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_drawer_the_user_folded_stays_folded_when_its_call_finishes,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::recordings_keep_their_folds_and_scroll_anchors,
