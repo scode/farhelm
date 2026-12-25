@@ -647,6 +647,8 @@ class ReviewPage(unittest.TestCase):
             landing.review_page([{**base_plan, "slug": "effort:a"}], {"effort:a": "r"}, "o/n", "ok", "1", "", efforts={})
         with self.assertRaisesRegex(landing.Refusal, "per-plan 'recommendation' is no longer used"):
             landing.review_page([{**base_plan, "recommendation": "old"}], reports, "o/n", "ok", "1", "", efforts={})
+        with self.assertRaisesRegex(landing.Refusal, "unknown plan summary field"):
+            landing.review_page([{**base_plan, "leftover": []}], reports, "o/n", "ok", "1", "", efforts={})
         with self.assertRaisesRegex(landing.Refusal, "duplicate plan slug"):
             landing.review_page([base_plan, base_plan], reports, "o/n", "ok", "2", "", efforts={})
         with self.assertRaisesRegex(landing.Refusal, "positive integers"):
@@ -656,6 +658,12 @@ class ReviewPage(unittest.TestCase):
         with self.assertRaisesRegex(landing.Refusal, "decision_needed must be a boolean"):
             landing.review_page(
                 [{**base_plan, "leftovers": [{"text": "fyi", "decision_needed": "false"}]}],
+                reports, "o/n", "ok", "1", "", efforts={},
+            )
+        # A misspelled `decision_needed` would otherwise read as false and drop the note from the page's decisions.
+        with self.assertRaisesRegex(landing.Refusal, "leftover #1 has unknown field"):
+            landing.review_page(
+                [{**base_plan, "leftovers": [{"text": "fyi", "decision-needed": True}]}],
                 reports, "o/n", "ok", "1", "", efforts={},
             )
         with self.assertRaisesRegex(landing.Refusal, "leftover #1 must be a JSON object"):

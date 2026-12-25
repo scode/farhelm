@@ -1633,24 +1633,6 @@ consequences.
   deleted-row cleanup to match code without a recorded decision and cited `R-BQ832` for an exemption `R-BQ832` does not
   state.
 
-- [`trailing-todo-picker-read-efforts-unfenced-status.md`](trailing-todo-picker-read-efforts-unfenced-status.md) —
-  Maintainer tooling: `read_efforts` (`scripts/todo-picker.py:224`) scans whole effort briefs unfenced for `^Status: `,
-  failing on quoted `Status:` lines and accepting fenced `Status: open` for a missing header.
-
-- [`trailing-todo-picker-plan-links-ignores-open-fence.md`](trailing-todo-picker-plan-links-ignores-open-fence.md) —
-  Maintainer tooling: `plan_links` (`scripts/todo-picker.py:245-248`) discards `plans_queue._scan_fences`'s
-  `open_fence`, silently dropping `## Effort` links and bypassing review-page recommendation and `landing.py approve`
-  review-record guards.
-
-- [`trailing-todo-picker-bold-before-colon-links.md`](trailing-todo-picker-bold-before-colon-links.md) — Maintainer
-  tooling: `parse_bucket` (`scripts/todo-picker.py:156,160`) checks `[*]*` only after the colon, missing `**Plan**:` and
-  `**Effort**:` malformed-link labels.
-
-- [`trailing-todo-picker-indented-blank-line-plan.md`](trailing-todo-picker-indented-blank-line-plan.md) — Maintainer
-  tooling: `parse_bucket` (`scripts/todo-picker.py:157,179-185`) checks `line.startswith("  ")` before
-  `line.strip() == ""` and checks `text[plan.end():]` without `.strip()`, rejecting a valid `Plan:` assignment followed
-  by a whitespace-only indented line.
-
 - [`trailing-acp-drift-outer-timeout-preempts-inner.md`](trailing-acp-drift-outer-timeout-preempts-inner.md) —
   Maintainer drift test: outer `START_LIMIT` timeout in `drift/acp_base.rs:346-371` preempts inner `START_LIMIT` viewer
   waits, discarding startup diagnostics and `COULD NOT RUN` refusal classification.
@@ -1758,10 +1740,6 @@ consequences.
 - [`trailing-recipe-label-truncates-sandbox-size.md`](trailing-recipe-label-truncates-sandbox-size.md) — The launcher's
   closed Recipe control truncates "name (label) · size" from the end and keeps the general help, so a label of about 28
   characters can hide the billed sandbox's size (`R-X40DV`; character widths assumed, not rendered).
-
-- [`trailing-review-page-unknown-fields-untested.md`](trailing-review-page-unknown-fields-untested.md) — Maintainer
-  tooling: `test-landing.py` claims the review page's unknown-field refusals are covered but never passes an unknown
-  plan or leftover field.
 
 - [`trailing-consent-rules-misstate-replace-and-gaps.md`](trailing-consent-rules-misstate-replace-and-gaps.md) — Spec
   text: `R-SBZ3E` says every refused Replace has already created its new session (contradicting `R-2PHC8`), and

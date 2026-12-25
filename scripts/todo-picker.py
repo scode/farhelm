@@ -154,11 +154,13 @@ def parse_bucket(todo_text: str, bucket: str, *, require_keys: bool = True) -> l
         # A source can have one current assignment. A previous plan is provenance ("From plan `slug`.").
         # Never let a reference buried in an example or an old paragraph silently hide the rest of an entry.
         plan = PLAN_REF.search(text)
-        assignments = re.findall(r"\bPlan:[*]*\s*`?plans/queue/", text)
+        # Emphasis can close on either side of the colon (`**Plan:**`, `**Plan**:`). Both spellings have to be seen
+        # here, or the entry would be offered as unplanned work.
+        assignments = re.findall(r"\bPlan[*]*:[*]*\s*`?plans/queue/", text)
         if assignments and (not plan or text[plan.end():] or len(assignments) != 1):
             raise PickerError(f"{bucket}: {key}: expected one final Plan reference after all nested bullets")
         effort = EFFORT_REF.search(text)
-        links = re.findall(r"\bEffort:[*]*\s*`?efforts/", text)
+        links = re.findall(r"\bEffort[*]*:[*]*\s*`?efforts/", text)
         if links and (not effort or len(links) != 1
                       or text[effort.end():].strip() != (plan.group() if plan else "")):
             raise PickerError(f"{bucket}: {key}: expected one Effort reference before any Plan assignment")
@@ -180,10 +182,11 @@ def parse_bucket(todo_text: str, bucket: str, *, require_keys: bool = True) -> l
             flush()
             current = [line[2:]]
             current_group = group
+        elif current is not None and line.strip() == "":
+            # Before the indentation test: a line of only spaces is blank too, not text after a final Plan reference.
+            continue
         elif current is not None and line.startswith("  "):
             current.append(line)
-        elif current is not None and line.strip() == "":
-            continue
         else:
             # A non-indented, non-bullet line (an intro paragraph after the entries, say) ends the entry.
             flush()
@@ -215,14 +218,19 @@ class Effort:
 
 
 def read_efforts(root: Path, selected: set[str] | None = None) -> dict[str, Effort]:
-    """Discover even a paused effort with no incoming links. Never guess that a malformed brief is finished."""
+    """Discover even a paused effort with no incoming links. Never guess that a malformed brief is finished.
+
+    Only a `Status: ` line outside code blocks is the brief's own. A quoted log or example may contain one, and it
+    neither conflicts with the real status nor stands in for a missing one.
+    """
     efforts = {}
     for path in sorted((root / "efforts").glob("*.md")):
         if path.name == "AGENTS.md" or (selected is not None and path.stem not in selected):
             continue
         text = path.read_text(encoding="utf-8")
         title = re.match(r"# (.+)", text)
-        statuses = re.findall(r"^Status: (.*)$", text, re.MULTILINE)
+        statuses = [line.rstrip("\n").removeprefix("Status: ") for line, fenced in plans_queue._scan_fences(text)[0]
+                    if not fenced and line.startswith("Status: ")]
         if (not re.fullmatch(r"[a-z0-9][a-z0-9-]*", path.stem) or not title or not title[1].strip()
                 or len(statuses) != 1 or statuses[0] not in ("open", "paused", "finished")):
             raise PickerError(f"invalid effort {path.name}: check slug, title and Status per efforts/AGENTS.md")
@@ -238,12 +246,17 @@ def plan_links(queue: Path, selected: set[str] | None) -> dict[str, str]:
 
     A quoted TODO or example inside a goal is never an assignment. Read only the requested plans during
     review so problems with unrelated plans cannot strand a batch of otherwise reviewable reports.
+
+    A plan with a code block that is never closed is refused. Everything below the opening fence counts as quoted, so
+    its effort link would silently be missing, and review would approve the plan without the effort's record.
     """
     links = {}
     for path in sorted(queue.glob("*.md")):
         if path.name == "INDEX.md" or (selected is not None and path.stem not in selected):
             continue
         text = path.read_text(encoding="utf-8")
+        if plans_queue._scan_fences(text)[1]:
+            raise PickerError(f"{path.name}: unclosed code block")
         sections = [text[start:end].partition("\n")[2].strip()
                     for name, start, end in plans_queue._section_spans(text) if name == "Effort"]
         if not sections:
