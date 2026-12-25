@@ -77,6 +77,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   catalog answered was rejected, because it would take focus and typed text away from the user. It follows from the same
   decision (R-4VP47); source: triage outcome `waiting-template-overwrites-later-choices.md`, worked out by plan
   `launch-answers-tell-the-truth`.
+- 2026-12-24 (R-TZDNA): a launch press counts only from a frame that showed the last applied batch, in New and Clone as
+  already in Replace with and Restart with. For this one case it narrows R-5NHH8 (2026-10-10), which lets an action
+  taken before the screen updates act: a template can change the folder, the agent and the permissions of a real launch.
+  It follows from the maintainer's decision of the same date on ignoring stray input; source: triage outcome
+  `launch-sends-template-applied-after-frame.md`, worked out by plan `launch-answers-tell-the-truth`.
 
 ## Retired old-app rules
 

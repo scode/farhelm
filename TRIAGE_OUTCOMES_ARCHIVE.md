@@ -71187,3 +71187,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `kkmmqzsstums`, bookmark
   `plan/launch-answers-tell-the-truth/03-edit-drops-template`,
   [#6324](https://github.com/scode/farhelm/pull/6324/changes).
+
+## launch-sends-template-applied-after-frame.md
+
+- Outcome: `fix code`
+- Assessment: You press a template's shortcut while the launcher is still loading templates, then press Launch. If the
+  templates arrive just before your press, the session starts with the template's settings although the window still
+  showed the old ones. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  launcher/view.rs:511 applies the waiting template batches when the catalog read answers. apply_now (1189) raises the
+  shown-template count at 1223 only for Replace with and Restart with, and 1547 compares that count. The footer press
+  passes default consent, and submit builds from the live draft; only the default-folder and custom-chip checks look at
+  the frame. New and Clone therefore have no check for a batch that landed after the last frame. Not verified: Not
+  reproduced; the window between the answer and the next frame is well under a second. Bucket: `other`. `other` fits: a
+  narrow race the rules already allow for ordinary launches.
+- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
+  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
+  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
+- Completion criteria: Count applied template batches in every launcher mode and ignore a Launch press whose frame had
+  not shown the current count. About 50 lines, tests included.
+- Execution: Fixed as decided. Change `ollmkolvyopw`, bookmark
+  `plan/launch-answers-tell-the-truth/04-template-frame`,
+  [#6336](https://github.com/scode/farhelm/pull/6336/changes).

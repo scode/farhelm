@@ -2807,10 +2807,6 @@ consequences.
   `presses_during_a_preparation_wait_…` (`templates/dispatch_tests.rs:1125`) checks only that nothing is open yet, which
   holds whether or not a second preparation started.
 
-- [`launch-sends-template-applied-after-frame.md`](launch-sends-template-applied-after-frame.md) — `apply_now` raises
-  `template_revision` only in Restart with and Replace with (`launcher/view.rs:1208`), so in New and Clone a Launch
-  press can send a waiting template that applied after the drawn frame (`R-DT3YT`).
-
 - [`wrapper-refusal-test-matches-field-label.md`](wrapper-refusal-test-matches-field-label.md) — Test gap:
   `a_wrapper_prefix_that_does_not_parse_refuses_save` (`templates/editor_tests.rs:2324`) looks for "Wrapper prefix",
   which the field's label always paints, so any status text passes.

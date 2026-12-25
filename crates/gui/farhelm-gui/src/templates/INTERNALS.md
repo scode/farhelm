@@ -84,7 +84,8 @@ in the root parts `templates` and `templates-quick-launch`.
   and leaves Launch to the user; who holds the keyboard is decided by a weak slot, never a downcast.
 - R-TZDNA: Each press or sequence in the launcher is its own batch against the catalog it read; a batch arriving during
   the catalog read waits in order, and Launch and Save as template are refused with a reason while it waits. The user's
-  own edit drops the waiting batches and says so, and a press that makes such an edit launches nothing.
+  own edit drops the waiting batches and says so, and a press that makes such an edit launches nothing. A launch press
+  counts only from a frame that showed the last applied batch.
 - R-QWG1W: A taken `tl:` row in the composer search is one batch, keeping the launch kind unless the template sets one.
 - R-VYHXV: Applying a batch by shortcut leaves focus where it is; when the batch's edits remove the focused control,
   focus goes to the launcher's search unless the user moved on (R-8E0C9).
@@ -429,10 +430,23 @@ answers. Until then Launch and Save as template are refused with a reason (R-4VP
 drops every waiting batch, and the launcher says that the template was not applied. A press whose own edit dropped them
 launches nothing. Model text typed before the pick is resolved before the batch waits, so it is not such an edit.
 
+In every launcher mode, a press of Launch, Enter on a recent setup or a hook-setup answer made on a frame that did not
+yet show the last applied batch does nothing (narrower than R-5NHH8). Two things still happen: in Replace with and
+Restart with a press of Launch can show why the launch is refused, and Enter on a choice button makes its choice
+(R-YPHS5) without launching.
+
 enforced_by: test:dispatch_tests.rs::a_press_waits_for_the_open_launchers_catalog,
 test:dispatch_tests.rs::launch_waits_for_a_picked_template,
 test:dispatch_tests.rs::an_edit_drops_a_waiting_template_and_says_so,
-test:dispatch_tests.rs::templates_picked_one_after_the_other_both_apply
+test:dispatch_tests.rs::templates_picked_one_after_the_other_both_apply,
+test:dispatch_tests.rs::a_click_on_the_form_before_a_template_launches_nothing,
+test:dispatch_tests.rs::a_click_held_while_a_template_appears_launches_nothing,
+test:dispatch_tests.rs::enter_before_the_template_shows_launches_nothing,
+test:dispatch_tests.rs::enter_on_a_recent_setup_before_the_template_shows_does_nothing,
+test:dispatch_tests.rs::a_hook_setup_answer_before_the_template_shows_launches_nothing,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_ignores_a_click_on_codex_after_a_template_selected_bash,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_from_hook_setup_waits_for_the_applied_template,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_ignores_a_click_on_the_settings_before_a_template
 
 ### R-QWG1W: A taken `tl:` row is one batch
 

@@ -149,6 +149,11 @@ impl Launcher {
             self.take_search_row(row, window, cx);
             return;
         };
+        // This Enter launches too. Check before filling: the setup keeps the draft's initial prompt, which a template
+        // may have set just now, unseen.
+        if keyboard && !self.last_frame_shows_template() {
+            return;
+        }
         let mark = Mark::take(cx);
         match self.take_recent(&entry, RecentSurface::CommandPane, window, cx) {
             Ok(()) => {

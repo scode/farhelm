@@ -688,9 +688,11 @@ pub(crate) struct Launcher {
     /// This launcher's own entity, to tell its launch in the slot from another's (`launch::another_busy`).
     id: EntityId,
     source_frame: ActionFrame<SourceAction>,
-    /// Counts applied template batches in Replace with and Restart with so [`Self::shown_consent`] can reject
-    /// an older handler even if two batches ended with the same template.
+    /// Counts applied template batches, so that a press made on a frame older than the last one can be told apart
+    /// even if two batches ended with the same template ([`Self::shows_last_template`], [`Self::shown_consent`]).
     template_revision: u64,
+    /// The [`Self::template_revision`] each frame showed.
+    template_frame: ActionFrame<u64>,
     /// A keyboard event can redraw the launcher and recover focus from a removed chip before the user sees the
     /// new focus. An Enter in that gap cannot authorize a launch from the unseen frame.
     custom_chips_frame: ActionFrame<Vec<String>>,
@@ -1075,6 +1077,7 @@ impl Launcher {
             pressed: false,
             source_frame: ActionFrame::default(),
             template_revision: 0,
+            template_frame: ActionFrame::default(),
             default_folder_frame: ActionFrame::default(),
             template_dropped_frame: ActionFrame::default(),
             custom_chips_frame: ActionFrame::default(),
@@ -1322,21 +1325,14 @@ impl Launcher {
                 folder_set,
                 model_set,
             }) => {
-                // Go by the mode, not by what `source` permits. Permission to stop comes and goes with the
-                // agent's status, and an uncounted batch would leave an older button free to send these edits.
-                if matches!(
-                    self.draft.mode,
-                    Mode::RestartWith(_) | Mode::ReplaceWith { .. }
-                ) {
-                    self.template_revision += 1;
-                    // A hook answer can send the launch too. Withdraw it now, before a click can reach
-                    // the old answer. The next render offers the edited launch through the question's
-                    // usual presentation check, even if the destination didn't change. Restart with holds
-                    // the agent type, so it can't open that question today. It is covered so the two
-                    // modes stay alike.
-                    if let Some(state) = &self.hook_question {
-                        state.show_launch(self, source, false, cx);
-                    }
+                // An uncounted batch would leave an older button free to send these edits.
+                self.template_revision += 1;
+                // A hook answer can send the launch too. Withdraw it now, before a click can reach the old answer.
+                // The next render offers the edited launch through the question's usual presentation check, even if
+                // the destination didn't change. Restart with holds the agent type, so it can't open that question
+                // today. It is covered so the modes stay alike.
+                if let Some(state) = &self.hook_question {
+                    state.show_launch(self, source, false, cx);
                 }
                 if let Some(notice) = notice {
                     self.notice = notice;
@@ -1670,7 +1666,9 @@ impl Launcher {
     /// Enter on the dialog, a field, a picker or a choice uses the footer's current snapshots.
     /// Only the footer button itself carries its own frame's snapshots into the handler.
     fn press_current(&mut self, after_choice: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.accepts_default_folder(self.default_folder_frame.current().as_ref(), cx) {
+        if !self.accepts_default_folder(self.default_folder_frame.current().as_ref(), cx)
+            || (!self.ends_a_run() && !self.last_frame_shows_template())
+        {
             return;
         }
         let source = self
@@ -1689,6 +1687,30 @@ impl Launcher {
     fn shown_consent(&self, action: &SourceAction, after_choice: bool) -> Option<SourceConsent> {
         (action.template_revision == self.template_revision && (action.available || after_choice))
             .then_some(action.consent)
+    }
+
+    /// Whether a launch here ends the source's current run. These modes check the frame a press was made on in
+    /// [`Self::shown_consent`], which refuses the launch but still lets the press explain a live refusal.
+    fn ends_a_run(&self) -> bool {
+        matches!(
+            self.draft.mode,
+            Mode::RestartWith(_) | Mode::ReplaceWith { .. }
+        )
+    }
+
+    /// Whether the frame a press was made on showed the last applied template (R-TZDNA), given the
+    /// [`Self::template_revision`] that frame had shown, if any. A template can apply just before a press, when the
+    /// model list answers, and the press would then launch settings the user had not seen. With no template applied,
+    /// every press counts, also one made before the first frame was shown.
+    fn shows_last_template(&self, shown: Option<&u64>) -> bool {
+        self.template_revision == 0 || shown == Some(&self.template_revision)
+    }
+
+    /// [`Self::shows_last_template`] for a key, which acts as it goes down on whatever the launcher showed last. Drawn
+    /// is not enough: GPUI draws a changed window before it hands over a key (R-TS3VJ).
+    fn last_frame_shows_template(&self) -> bool {
+        let frame = self.template_frame.current();
+        self.shows_last_template(frame.as_ref().and_then(ShownAction::shown))
     }
 
     /// The only folder a history answer can change without a new user edit. Replace and Restart have their own guards.
@@ -2854,7 +2876,10 @@ impl Render for Launcher {
             state.show_launch(self, hook_source, refusal.is_none(), cx);
         }
         let launch_busy = holding || self.hook_answer_pending(cx);
-        let source_action = if restart || matches!(self.draft.mode, Mode::ReplaceWith { .. }) {
+        let template_action = self
+            .template_frame
+            .capture(self.template_revision, (), window);
+        let source_action = if self.ends_a_run() {
             let action = SourceAction {
                 consent: source,
                 available: refusal.is_none() && !launch_busy,
@@ -3486,15 +3511,22 @@ impl Render for Launcher {
                 if !launcher.accepts_default_folder(folder_action.as_ref(), cx) {
                     return;
                 }
+                // A click runs when the mouse button comes up, and a template can apply under a held button, so its
+                // frame must have been on screen when the button went down. Only the template is held to that: going
+                // down on Launch can itself apply the model typed in the field, which makes the action available.
+                let saw_template =
+                    launcher.shows_last_template(template_action.shown_before_press(cx));
                 // A click authorizes only the source warning shown with this button. Using its
                 // own snapshot lets `shown_consent` reject an unseen launch if the button was drawn
                 // as unavailable or a template has applied since.
                 if let Some(action) = &source_action {
                     if let Some(shown) = action.shown() {
-                        let source = launcher.shown_consent(shown, false);
+                        let source = launcher
+                            .shown_consent(shown, false)
+                            .filter(|_| saw_template);
                         launcher.press_at(source, Mark::take(cx), window, cx);
                     }
-                } else {
+                } else if saw_template {
                     launcher.press_at(None, Mark::take(cx), window, cx);
                 }
             })),
