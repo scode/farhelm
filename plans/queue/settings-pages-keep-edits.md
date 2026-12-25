@@ -578,3 +578,59 @@ function." and "A message is tied to what it is about and goes away with it." Th
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-25 (claim afbcc2).
+
+### What is done
+
+This plan corrects messages in Settings that are untrue or stay too long, and stops Settings from pulling you back to a
+page while you are doing something else. It settles eleven review findings. Everything is built, tested and reviewed, in
+eight draft pull requests: [#6540](https://github.com/scode/farhelm/pull/6540/changes),
+[#6542](https://github.com/scode/farhelm/pull/6542/changes),
+[#6544](https://github.com/scode/farhelm/pull/6544/changes),
+[#6546](https://github.com/scode/farhelm/pull/6546/changes),
+[#6547](https://github.com/scode/farhelm/pull/6547/changes),
+[#6548](https://github.com/scode/farhelm/pull/6548/changes), [#6549](https://github.com/scode/farhelm/pull/6549/changes)
+and [#6550](https://github.com/scode/farhelm/pull/6550/changes).
+
+One step is left that this run can't do itself: the review of the wording.
+
+For your information, not questions, two things about the fix that hides an outdated key result:
+
+- It has 106 changed lines, 84 added and 22 removed. Its triage entry says to stop if it goes over about 100. I read 106
+  as about 100 and carried on.
+- It adds one rare case where Settings stays open without a reason. You start a Tensorlake key Test, save a key on the
+  other page while it runs, and press Close. If the Test then fails and the save succeeds, Settings stays open, but the
+  Test's error is already hidden because the key has changed. A fix would go well past the size limit. The plan
+  `host-commands-do-not-wait`, which has not landed yet, makes the case impossible.
+
+### Question: how should the wording review be settled?
+
+Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
+reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed out
+on the machine this plan ran on, and signing in needs your account.
+
+These are the new or changed texts:
+
+- The footer of the Notifications page: "Sounds and announcements save right away. Blocked agents and ntfy alerts wait
+  for Save." It used to say "Switches save right away. Form changes wait for Save.", which isn't true for the switches
+  of Blocked agents and ntfy alerts.
+- "Deleting…" in a credential's form while the credential is being deleted. It used to say "Saving…".
+- A red "!" beside Checkouts in the list of Settings pages, when a folder or post-clone command could not be saved after
+  you had moved on, until you look at the page. Its help says "A save on this page failed. Open it to see why.", and a
+  screen reader hears "save failed" with the page's name.
+
+The Checkouts page also loses its remark that changes from the command line or an agent show there right away. That was
+untrue, and nothing replaces it.
+
+1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer** (recommended).
+   The range is `8387deba94bf161bece116c65ce1bf72042bfaaa..ea47813070e1538a094c086880588f67c1e29dc5`. Earlier plans that
+   stopped for this reason were settled this way, on the machine of the agent that lands the plans. The next agent to
+   take this plan applies the findings and delivers. It needs nothing from you while that machine is signed in, and one
+   sign-in to Antigravity otherwise.
+2. **Accept the texts as they are, for this plan only.** The next agent delivers without the review, and the report says
+   so. The risk is small: there are three short texts, and the code and rule reviews found nothing untrue in them.
+
+If no machine is signed in and that can't change soon, take the second.
