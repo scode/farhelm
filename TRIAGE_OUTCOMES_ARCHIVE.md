@@ -61764,3 +61764,23 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   consequence, block and bring it back.
 - Execution: Fixed as decided. Change `usqlrxnz`, bookmark `plan/questions-need-a-fresh-click/01-double-click-launch`,
   [#6120](https://github.com/scode/farhelm/pull/6120/changes).
+
+## double-click-delete-session-deletes-sandbox.md
+
+- Outcome: `fix spec+code`
+- Assessment: You double-click to confirm deleting one session. Its sandbox has just disconnected, so a bigger question
+  opens in the same place: delete the whole sandbox. The second click accepts it, and every session and unpushed change
+  there is lost. Confirmed that nothing prevents it. Needs a disconnect while the question is open. Timing not measured.
+  Checked on main (`c755f4a1f`) by source inspection, not reproduced.
+- Decision: One question settled 21 findings: "When a click or key lands on something other than what you aimed at,
+  should Farhelm ignore it?" The maintainer chose "Ignore stray input everywhere" on 2026-12-24: Fix all 21 with a
+  handful of small shared guards: a press counts only for what it began on, the second half of a double-click never
+  answers a question, a menu closes if its items change, and a held key counts only where it was first pressed. About 12
+  small changes, roughly 1,300 lines with tests. On the council's opinion they wrote: "As a principle, it is clearly
+  correct. The only reason we would not fix something like this is if the consequences are tiny and it's a ton of
+  complexity to actually make it completely correct." Rules to change: R-45WFZ.
+- Completion criteria: The same double-click guard. Covered by a test. The rule states the behavior. If this turns out
+  to need a lot of complexity for a tiny consequence, block and bring it back. Related fix: see
+  `double-click-launch-answers-its-warning.md` (here or in the archive).
+- Execution: Fixed as decided. Change `nxokzmow`, bookmark `plan/questions-need-a-fresh-click/02-double-click-delete`,
+  [#6121](https://github.com/scode/farhelm/pull/6121/changes).
