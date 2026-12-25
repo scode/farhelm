@@ -4,6 +4,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-24 (R-Q0BDK): the maintainer decided that a proxy password with a special character is hidden too ("Hide
+  everything before the @"). Until then the login was looked for only in the URL's host part, so a password containing
+  `/`, `?` or `#` was shown. This adds to the 2026-12-19 confirmation and keeps its accepted gap for transformed
+  credentials. It narrows that confirmation in one case: the proxy host can be hidden when its URL has an `@` in the
+  path, which the `paste-flags-and-proxy-secrets` plan accepts. Source: triage outcome
+  `proxy-password-special-character-unmasked.md`.
 - 2026-12-21 (R-GR406, R-KHSX4, R-G6YCY) The `recipe-place-readiness` plan calls for identifying every provider with
   cleanup left. The shared catalog could report a Podman image as a Tensorlake resource, even when Tensorlake had
   nothing to clean up.

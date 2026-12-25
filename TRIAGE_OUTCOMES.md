@@ -812,19 +812,6 @@
   their address edited. Covered by a test. The rule states the behavior.
 - Execution: planned in `plans/queue/trust-stays-with-its-machine.md`
 
-## proxy-password-special-character-unmasked.md
-
-- Outcome: `fix code`
-- Assessment: A container host's proxy password contains an unusual character. When setup fails, Farhelm shows and
-  stores the password it normally hides. Partly correct: the masking gap is real, but a full leak wasn't shown. Checked
-  on main (`c755f4a1f`) by source inspection, not reproduced. Bucket: Looks like `other`: it is your own password, in
-  your own settings.
-- Decision: One question settled 17 findings: "Should Farhelm close the rare gaps that leave a secret or permission in
-  place, or destroy files and work?" The maintainer chose "Close them all" on 2026-12-24: Each gets its smallest fix.
-  Two credential gaps share one change, and so do the two checkout folder ones. About 14 changes, roughly 1,400 lines.
-- Completion criteria: Hide everything before the @; about 40 lines. Covered by a test.
-- Execution: planned in `plans/queue/paste-flags-and-proxy-secrets.md`
-
 ## trash-delete-destroys-nested-archives.md
 
 - Outcome: `fix code`

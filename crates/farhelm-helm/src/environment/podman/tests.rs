@@ -1115,6 +1115,74 @@ fn a_failed_setup_script_shows_its_error_with_proxy_values_masked() {
     assert!(echoed.ends_with("@short.example abc"));
 }
 
+/// A password that holds `/`, `?` or `#` unencoded ends the URL's host part
+/// early, and a tool then quotes the whole malformed address back (curl
+/// does), so the password must be found although the address does not parse.
+/// The proxy host stays readable, since it explains where the tool tried to
+/// connect.
+#[test]
+fn proxy_passwords_with_url_delimiters_are_masked() {
+    for password in [
+        "hun#ter22",
+        "hun?ter22",
+        "hun/ter22",
+        "hun@ter22",
+        "hun://ter22",
+        "a/b?c#d@e",
+    ] {
+        for scheme in ["http://", ""] {
+            let url = format!("{scheme}builder:{password}@proxy.example:3128");
+            let proxies = BTreeMap::from([("https_proxy".to_string(), url.clone())]);
+            assert_eq!(
+                super::super::script_failure_output(
+                    &format!(
+                        "curl: (5) Unsupported proxy syntax in '{url}'\n\
+                         auth builder:{password} refused; password {password}\n"
+                    ),
+                    &proxies,
+                ),
+                format!(
+                    "curl: (5) Unsupported proxy syntax in \
+                     '{scheme}[proxy setting hidden]@proxy.example:3128'\n\
+                     auth [proxy setting hidden] refused; password [proxy setting hidden]"
+                ),
+                "{url}"
+            );
+        }
+    }
+}
+
+/// Looking past the URL's host part for a login must not hide more than it
+/// has to: an address without an `@` has no login, whatever characters
+/// follow its host, `no_proxy` is never a credential, and a login in an
+/// ordinary host part is still masked on its own, with the host readable,
+/// when there is another `@` later in the path.
+#[test]
+fn proxies_without_a_special_password_keep_their_hosts_readable() {
+    let proxies = BTreeMap::from([
+        (
+            "http_proxy".to_string(),
+            "http://plain.example:9090/path?query#part".to_string(),
+        ),
+        ("no_proxy".into(), "me:secret/x@internal,.example".into()),
+        (
+            "https_proxy".into(),
+            "http://builder:hunter22@proxy.example:3128/route@site".into(),
+        ),
+    ]);
+    assert_eq!(
+        super::super::script_failure_output(
+            "via http://plain.example:9090/path?query#part\n\
+             bypass me:secret/x@internal,.example\n\
+             proxy http://builder:hunter22@proxy.example:3128 refused\n",
+            &proxies,
+        ),
+        "via http://plain.example:9090/path?query#part\n\
+         bypass me:secret/x@internal,.example\n\
+         proxy http://[proxy setting hidden]@proxy.example:3128 refused"
+    );
+}
+
 /// A password containing a control must still match before escaping. The
 /// same control in a path must survive, even when build bookkeeping applies
 /// the display limit again to a setup error.
