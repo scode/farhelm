@@ -670,8 +670,8 @@ live, drawn and not inert surface is working with no request or form waiting or 
 holds its spinner instead, never both at once. Drop either while the window is inactive. Under reduced motion draw a
 static `●`.
 
-Why four: each step redraws the whole pane, whose transcript is not virtualized. Ten a second took another tenth of a
-CPU core even over a short transcript, and four took nothing measurable beyond the redraws of the sidebar's pulse.
+Why four: that is the step of the sidebar's running pulse, so the pane is not redrawn any more often for its own dots.
+It also bounds the cost of redrawing a pane that draws every row, as it does while assistive technology is active.
 
 The prompt strip (R-QHC43) is attached to the editor, below the draft's chips. Under an open form, on a closed surface
 and while the surface is inert, no editor is in view, and the strip stands once at the bottom of the pane, with no elbow

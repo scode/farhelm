@@ -1483,10 +1483,11 @@ fn distance_squared(a: gpui::Point<Pixels>, b: gpui::Point<Pixels>) -> f32 {
 /// container's scroll state (`track_scroll`); keep it across frames (in the view, or in keyed element state), or the
 /// scroll position resets on every draw.
 ///
-/// For a container that scrolls vertically and draws all its content, such as a dialog's body. Not for a virtualized
-/// list: it draws only the rows in view, so the row focus lands on next may have no position yet, and it keeps its own
-/// reveal. Regions may nest (a dialog's body inside its card): each one around the control scrolls as needed, innermost
-/// first. Style the container before wrapping it; the region adds no box of its own.
+/// For a container that scrolls vertically and draws every control in it at its place, such as a dialog's body. What it
+/// leaves out can't take focus and has space of its exact height instead (a direct agent's transcript). Not for a
+/// virtualized list: it draws only the rows in view, so the row focus lands on next may have no position yet, and it
+/// keeps its own reveal. Regions may nest (a dialog's body inside its card): each one around the control scrolls as
+/// needed, innermost first. Style the container before wrapping it; the region adds no box of its own.
 pub fn scroll_region<E>(container: E, handle: &ScrollHandle) -> ScrollRegion
 where
     E: StatefulInteractiveElement + IntoElement,

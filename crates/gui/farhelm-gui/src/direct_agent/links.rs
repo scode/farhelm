@@ -410,7 +410,8 @@ impl Disclosure {
 /// press, display and refusal they drive.
 pub(super) struct TranscriptLinks {
     files: Entity<FileLinks>,
-    /// The links of the rows that have any, by transcript row, with what tells the row from another at its index later.
+    /// The links of the rows last drawn that have any, by transcript row, with what tells the row from another at its
+    /// index later. A row that is left out has none here, so nothing goes on being hovered, pressed or held on it.
     /// Replaced on every draw and emptied when a shell tab hides the transcript.
     rows: BTreeMap<usize, (RowIdentity, RowLinks)>,
     /// The transcript was drawn and no shell tab has hidden it since ([`TranscriptLinks::is_drawn`]).

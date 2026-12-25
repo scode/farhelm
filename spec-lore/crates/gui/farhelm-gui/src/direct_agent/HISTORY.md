@@ -633,5 +633,14 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-25 (R-NFHM0): only rows and cells with a link get a text probe, and links are kept by row index and identity.
   Whether the transcript is drawn at all used to be read off its rows' probes, which rows without links no longer have,
   so it is said on its own. Source: plan `direct-agent-viewport-rendering`.
+- 2026-12-25 (R-9AFFA, R-Q76YA): table rows out of reach aren't drawn. Two ways to choose them after the layout were
+  dropped, laying rows out inside the prepaint and a second frame: everything that moves the transcript is known before
+  it is laid out, except for the pane's size, and for that enough rows are drawn at any size. Lighter rows for assistive
+  technology were dropped too. They would have to give the same roles, names, indices, actions and focus as the drawn
+  ones, and nothing but a second way of building every row could. Source: plan `direct-agent-viewport-rendering`.
+- 2026-12-25 (R-F20D9): the four steps a second were chosen on 2026-12-22, when each step laid out and drew the whole
+  transcript. Ten a second took another tenth of a CPU core even over a short transcript, and four took nothing
+  measurable beyond the redraws of the sidebar's pulse. The cadence stays, now for the pulse it shares. Source: plan
+  `direct-agent-viewport-rendering`.
 
 retired: R-89Q4W

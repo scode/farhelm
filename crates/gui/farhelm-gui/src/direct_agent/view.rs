@@ -46,10 +46,10 @@
 //! live stream, whose loss means nothing here is known to be current.
 //!
 //! The dots step with the shared running pulse ([`ticker::pulse`]), four times a second, instead of the ten a spinner
-//! may take (R-YHQG8). Each step redraws the pane, whose transcript is not virtualized, and at four the steps fall
-//! together with the redraws the sidebar's pulse already causes. Ten cost another tenth of a CPU core even over a short
-//! transcript. The handle is held only while the dots are drawn moving. A step changes no row, no scroll position and
-//! not the line's accessible name.
+//! may take (R-YHQG8). Each step redraws the pane, and at four the steps fall together with the redraws the sidebar's
+//! pulse already causes. That matters most while a screen reader has every row of the transcript drawn in each of them
+//! ([`DirectAgentView::reach`]). The handle is held only while the dots are drawn moving. A step changes no row, no
+//! scroll position and not the line's accessible name.
 //!
 //! A refusal of the prompt settles it, which ends `Sending` too (R-A70GF). Lost output (`OutputLost`) ends it for
 //! everything sent before the gap, since the line then claims only what new evidence shows (R-F20D9). It changes
@@ -328,7 +328,7 @@
 //! pane it stands at the bottom, right above the prompt area, so that the answer and the draft are next to each other
 //! (R-P2FZ3). The spare space above it is one blank element that grows and shrinks with the layout, not rows, so
 //! nothing in it can be selected, copied or counted. Every new line moves the earlier ones up with no scrolling to show
-//! for it, which matters to whoever keeps something under the pointer ([`RowPlaces::take_moved`]).
+//! for it, which matters to whoever keeps something under the pointer ([`Geometry::take_moved`]).
 //!
 //! The prompt area below it starts with the activity line (R-P2FZ3), which shows the agent's state with the open turn's
 //! elapsed time right beside it, then the current operation and plan. A tool call that has been open for a while shows
@@ -397,15 +397,15 @@
 //! change still makes every row again from the whole model, but a row equal to the row at the same index before keeps
 //! its sentence and link targets, so only the rows that differ (while a reply streams, the last one, and while the
 //! agent works, the heading that counts it) have their sentences built and their links found again. The elements
-//! themselves are still made every frame, one per row; the model's own bound keeps their number in check. The cache
-//! holds timestamps and finished spans. Formatting them at draw time lets the clock advance without changing which rows
-//! the reader selected.
+//! themselves are still made every frame, for the rows that are drawn. Where that is all of them, the model's own bound
+//! keeps their number in check. The cache holds timestamps and finished spans. Formatting them at draw time lets the
+//! clock advance without changing which rows the reader selected.
 //!
 //! A table's columns are not in it. They depend on the pane and the text size too, and [`super::grid`] keeps what it
 //! has measured by table instead, so neither a resize nor a pan rebuilds a row.
 //!
 //! How high the rows are and where that puts them isn't in it either, for the same reason. [`super::geometry`] keeps
-//! that, and what makes it forget a height.
+//! that, and what makes it forget a height. It also says which rows a frame can leave out.
 //!
 //! Every string a host or agent wrote is drawn through the host-text module, escaped (R-07RYQ, R-TVR0D): rows,
 //! answers, the ask's title and options, the mode name.
@@ -456,7 +456,9 @@ use gpui::{
 };
 
 use super::columns::{PADDING, SLACK};
-use super::geometry::{Cadence, Clocks, Geometry, Room, RowIdentity, ends_prompt};
+use super::geometry::{
+    Cadence, Clocks, Geometry, Look, Piece, Reach, Room, RowIdentity, ends_prompt,
+};
 use super::grid::{Face, Grid, PINNED, RAIL, TableBlock, Tables};
 use super::links::{self, LinkTarget, RowLinks, TranscriptLinks};
 use super::pan::{TableId, Wheel};
@@ -1691,152 +1693,18 @@ struct ReaderAnchor {
     heading: Option<(usize, Pixels)>,
 }
 
-/// Where the transcript's rows are, by index, measured from the top of the scrolled content.
-///
-/// The scroll handle knows this only for the scroller's own children, and a row can sit deeper than that. It is read
-/// between the layout and the scroller's own prepaint, which is the one moment when the new places are known and the
-/// scroll offset can still change for the same frame.
-///
-/// A short transcript stands at the bottom of the pane, so its rows' places include the spare space above them, once
-/// (R-Q76YA). Whatever changes that space moves every row on screen with no scroll to show for it, which is why this
-/// also notes when the first row moved ([`RowPlaces::take_moved`]).
-#[derive(Clone, Default)]
-struct RowPlaces {
-    /// This frame's layout ids. They mean nothing once the frame is over.
-    ids: Rc<RefCell<Vec<gpui::LayoutId>>>,
-    places: Rc<RefCell<Vec<Range<Pixels>>>>,
-    /// The first row has moved since [`RowPlaces::take_moved`] last asked.
-    moved: Rc<Cell<bool>>,
-}
-
-impl RowPlaces {
-    /// Start a frame. GPUI can lay out a view that it then doesn't place, which would leave that frame's ids behind.
-    fn begin(&self) {
-        self.ids.borrow_mut().clear();
-    }
-
-    /// Draw `child` as the next row. A row's index is its turn in the layout, not in the calls to this, so every row
-    /// has to be laid out, in order and from top to bottom.
-    fn row(&self, child: AnyElement) -> PlacedRow {
-        PlacedRow {
-            child,
-            ids: self.ids.clone(),
-        }
-    }
-
-    /// Take the rows' places from the layout just computed, given where in the window the scrolled content would start
-    /// at offset zero.
-    fn read(&self, origin: Pixels, window: &mut Window) {
-        let was = self.top(0);
-        *self.places.borrow_mut() = self
-            .ids
-            .take()
-            .into_iter()
-            .map(|id| {
-                let bounds = window.layout_bounds(id);
-                bounds.top() - origin..bounds.bottom() - origin
-            })
-            .collect();
-        // At a fractional display scale the same layout can come out a tiny bit different, which is no move. Taking it
-        // for one would keep every link from being clicked.
-        if let (Some(was), Some(now)) = (was, self.top(0))
-            && (now - was).abs() >= px(0.5)
-        {
-            self.moved.set(true);
-        }
-    }
-
-    /// Whether the first row has moved since this was last asked, as every row does when the space above a short
-    /// transcript grows or shrinks. Scrolling doesn't count: places are measured in the content, not on screen.
-    fn take_moved(&self) -> bool {
-        self.moved.take()
-    }
-
-    /// Whether `geometry` places every row where the layout did. It adds heights up where this takes each place from the
-    /// layout, so they can only agree if it knows of everything between the rows and forgot every height that changed.
-    ///
-    /// They are compared in the display's own pixels, of which there are `scale` to one of GPUI's. Its lengths have too
-    /// few digits for the parts of a pixel at the end of a very long transcript.
-    fn agree_with(&self, geometry: &Geometry, scale: f32) -> bool {
-        let dots = |length: Pixels| (f32::from(length) * scale).round();
-        let same = |a: Option<Pixels>, b: Pixels| a.map(dots) == Some(dots(b));
-        let places = self.places.borrow();
-        places.iter().enumerate().all(|(row, place)| {
-            let height = place.end - place.start;
-            // Not at the edges, where the two may round to different sides.
-            let inside = place.start + height / 2.;
-            same(geometry.top(row), place.start)
-                && same(geometry.height(row), height)
-                && geometry.first_below(inside) == self.first_below(inside)
-        }) && geometry.top(places.len()).is_none()
-    }
-
-    fn top(&self, row: usize) -> Option<Pixels> {
-        Some(self.places.borrow().get(row)?.start)
-    }
-
-    fn height(&self, row: usize) -> Option<Pixels> {
-        let places = self.places.borrow();
-        let row = places.get(row)?;
-        Some(row.end - row.start)
-    }
-
-    /// The first row that ends below `y`, or one past the last.
-    fn first_below(&self, y: Pixels) -> usize {
-        self.places.borrow().partition_point(|row| row.end <= y)
-    }
-}
-
-/// A row that reports its layout id to [`RowPlaces`].
-struct PlacedRow {
-    child: AnyElement,
-    ids: Rc<RefCell<Vec<gpui::LayoutId>>>,
-}
-
-impl gpui::Element for PlacedRow {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-    fn request_layout(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (gpui::LayoutId, ()) {
-        let id = self.child.request_layout(window, cx);
-        self.ids.borrow_mut().push(id);
-        (id, ())
-    }
-    fn prepaint(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        _: gpui::Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.child.prepaint(window, cx);
-    }
-    fn paint(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        _: gpui::Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.child.paint(window, cx);
-    }
+/// Which rows a frame draws. Only tests have a choice.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(not(test), expect(dead_code, reason = "the app always does the first"))]
+pub(super) enum Rendering {
+    /// Those in reach, but every one of them for as long as something other than the user's eyes may be reading: a
+    /// screen reader, or a driver that looks at the frame's elements.
+    #[default]
+    InReach,
+    /// Every row. What a frame with fewer has to look and act like.
+    Whole,
+    /// Those in reach for a driver too, which can then compare the two. A screen reader still gets all of them.
+    InReachForDriver,
 }
 
 /// Reopening the editor invalidates a refusal about the agent's state. It says nothing about a refused batch.
@@ -2310,11 +2178,10 @@ pub struct DirectAgentView {
     uncertain_before_clear: Option<HostSentence>,
     /// The rows as last laid out, for the model's generation then.
     cache: Option<RowCache>,
-    /// Where the rows were in the last frame that placed them. [`Self::follow_tail`] looks up rows here by the indexes
-    /// of the positions [`Transcript::mark_drawn`] kept, so both have to be of the same frame.
-    places: RowPlaces,
-    /// What `places` says too, but without having to lay every row out for it.
+    /// Where the rows were in the last frame that placed them, drawn or not. [`Self::follow_tail`] looks up rows here
+    /// by the indexes of the positions [`Transcript::mark_drawn`] kept, so both have to be of the same frame.
     geometry: Geometry,
+    rendering: Rendering,
     /// How the transcript's tables are laid out and panned.
     tables: Tables,
     /// Draws again once a table that was being panned, or whose pane was being resized, may move its columns.
@@ -2500,8 +2367,8 @@ impl DirectAgentView {
             clear_refusal: None,
             uncertain_before_clear: None,
             cache: None,
-            places: RowPlaces::default(),
             geometry: Geometry::default(),
+            rendering: Rendering::default(),
             tables: Tables::default(),
             table_wake: None,
             table_room: px(0.),
@@ -2676,6 +2543,13 @@ impl DirectAgentView {
     #[cfg(test)]
     pub(super) fn attachment(&self) -> Option<Attachment> {
         self.attachment
+    }
+
+    /// Choose the rows to draw from the next frame on.
+    #[cfg(test)]
+    pub(super) fn set_rendering(&mut self, rendering: Rendering, cx: &mut Context<Self>) {
+        self.rendering = rendering;
+        cx.notify();
     }
 
     /// Where the last frame's rows are, for tests of what is kept from frame to frame.
@@ -6021,7 +5895,7 @@ impl DirectAgentView {
     /// ([`TranscriptLinks::rows_moved`]).
     pub(super) fn transcript_painted(&mut self, pointer: Point<Pixels>, cx: &mut Context<Self>) {
         let shifted = self.tables.shown.take_shifted();
-        let moved = self.places.take_moved();
+        let moved = self.geometry.take_moved();
         // Under the veil the scrim covers the transcript, so a repaint under a still pointer must not find a link again
         // (`set_inert` dropped the hover). GPUI's own idea of whether the transcript is hovered is left alone: it
         // reports a change only when its hit test changes, so clearing it here could leave it stuck off if the veil
@@ -6091,14 +5965,15 @@ impl DirectAgentView {
         }
         let readable = self.tables.shown.readable_from();
         let on_heading = event.position.y < self.scroll.bounds().top() + readable;
-        let first = self.places.first_below(readable - self.scroll.offset().y);
+        let first = self.geometry.first_below(readable - self.scroll.offset().y);
         let Some(selection) = &mut self.selection else {
             return;
         };
         if !selection.dragging {
             return;
         }
-        let index = if on_heading && index != selection.anchor && self.places.top(first).is_some() {
+        let index = if on_heading && index != selection.anchor && self.geometry.top(first).is_some()
+        {
             first
         } else {
             index
@@ -7570,12 +7445,11 @@ impl DirectAgentView {
     /// table that has only just formed were ordinary lines there.
     fn on_rows(&self, rows: &Range<usize>, position: Point<Pixels>) -> bool {
         let top = self.scroll.bounds().top() + self.scroll.offset().y;
-        rows.contains(&self.places.first_below(position.y - top))
+        rows.contains(&self.geometry.first_below(position.y - top))
     }
 
     /// `child` as row `row`, reporting where it is.
     fn placed(&self, row: usize, child: AnyElement) -> AnyElement {
-        let child = self.places.row(child).into_any_element();
         self.geometry.row(row, child).into_any_element()
     }
 
@@ -7585,11 +7459,11 @@ impl DirectAgentView {
     ///
     /// The heading's `timing`, the reply's when the table leads it, goes on that line with the reply's mark. In the
     /// grid it would take room from every row. The rows' links are added to `links`. `nth` is the table's number in the
-    /// transcript.
+    /// transcript. Of its rows in `cache` those in `reach` are drawn.
     fn table(
         &self,
         (nth, grid): (usize, &Grid),
-        cache: &RowCache,
+        (cache, reach): (&RowCache, &Reach),
         timing: Option<(Pixels, AnyElement)>,
         links: &mut BTreeMap<usize, (RowIdentity, RowLinks)>,
         window: &mut Window,
@@ -7615,10 +7489,15 @@ impl DirectAgentView {
             .into_any_element();
         let tools = self.geometry.tools(nth, tools).into_any_element();
         let head = row(first, window, cx);
-        let body = (first + 1..grid.rows.end)
-            .map(|index| {
-                tally::count(Stage::BodyRowsBuilt, 1);
-                row(index, window, cx)
+        let body = self.geometry.run(first + 1..grid.rows.end, reach);
+        let body = body
+            .into_iter()
+            .map(|piece| match piece {
+                Piece::Row(index) => {
+                    tally::count(Stage::BodyRowsBuilt, 1);
+                    row(index, window, cx)
+                }
+                Piece::Gap(gap) => gap.into_any_element(),
             })
             .collect();
         let rail = grid
@@ -9345,7 +9224,7 @@ impl DirectAgentView {
             }
             // A row behind a pinned heading isn't the one being read.
             let covered = self.tables.shown.readable_from();
-            let top = self.places.first_below(covered - self.scroll.offset().y);
+            let top = self.geometry.first_below(covered - self.scroll.offset().y);
             let (old, row, stands_in) =
                 if !cache.tables.is_empty() && previous.same(&cache.positions) {
                     // The rows are the same ones, but a table's can still change height, as its columns do with the
@@ -9356,7 +9235,7 @@ impl DirectAgentView {
                     (place.old, place.new, place.stands_in)
                 };
             let table = cache.tables.iter().find(|table| table.rows.contains(&row));
-            let mut top = self.places.top(old)?;
+            let mut top = self.geometry.top(old)?;
             if stands_in {
                 // Not above the view, where most of the row it replaces may have been.
                 top = top.max(covered - self.scroll.offset().y);
@@ -9388,6 +9267,34 @@ impl DirectAgentView {
             anchor,
             unsettled: in_sight.then(|| self.appended(rows)),
         }
+    }
+
+    /// The rows this frame has to draw, given what of the reader's it holds in place.
+    ///
+    /// Assistive technology reads what is out of view too, and in GPUI only what is drawn can be read (R-PW8TS,
+    /// R-R6TZG). So every row is drawn from the frame on in which some connects, which GPUI draws the window for.
+    fn reach(&self, anchor: Option<&ReaderAnchor>, window: &Window) -> Reach {
+        let whole = match self.rendering {
+            Rendering::InReach => window.driver_enabled(),
+            Rendering::Whole => true,
+            Rendering::InReachForDriver => false,
+        };
+        let look = match anchor {
+            _ if whole || window.is_a11y_active() => Look::All,
+            _ if self.following => Look::End,
+            // GPUI takes back a scroll beyond the top.
+            Some(anchor) => Look::Row {
+                row: anchor.row,
+                at: anchor.top + self.scroll.offset().y.min(px(0.)),
+            },
+            // Among the prompts that wait below the transcript, with nothing of it in view.
+            None if self.geometry.end_above(-self.scroll.offset().y) => Look::End,
+            None => Look::All,
+        };
+        // The transcript's own height may not be what it was in the last frame, but it stays within the window's.
+        let view = self.scroll.bounds().size.height;
+        self.geometry
+            .reach(look, view, window.viewport_size().height)
     }
 
     /// The pill's count: the rows appended since the reader last saw the bottom, given that the model lays out as
@@ -9589,14 +9496,15 @@ impl Render for DirectAgentView {
             .pt(px(6.))
             .text_size(self.secondary_size())
         });
-        self.places.begin();
         let grids = self.table_grids(window, cx);
         let live = self.is_live();
         if let Some(cache) = &mut self.cache {
             let changed = cache.clocks.follow(self.drawn_at, live);
-            self.geometry.begin(&grids, &cache.clocks, &changed);
+            self.geometry
+                .begin(window, self.metrics, &grids, &cache.clocks, &changed);
             cadence = cadence.max(cache.clocks.cadence());
         }
+        let reach = self.reach(anchor.as_ref(), window);
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut row_links = BTreeMap::new();
         if let Some(cache) = &self.cache {
@@ -9622,7 +9530,14 @@ impl Render for DirectAgentView {
                 });
                 if let Some(table) = grids.next_if(|(_, grid)| grid.rows.start == index) {
                     next = table.1.rows.end;
-                    rows.push(self.table(table, cache, timing, &mut row_links, window, cx));
+                    rows.push(self.table(
+                        table,
+                        (cache, &reach),
+                        timing,
+                        &mut row_links,
+                        window,
+                        cx,
+                    ));
                 } else {
                     next += 1;
                     tally::count(Stage::RowsVisited, 1);
@@ -9794,30 +9709,29 @@ impl Render for DirectAgentView {
             // the scroller report themselves for this frame while they prepaint, so the last frame's go first.
             .child({
                 let scroll = self.scroll.clone();
-                let places = self.places.clone();
                 let geometry = self.geometry.clone();
                 let metrics = self.metrics;
                 let shown = self.tables.shown.clone();
+                let view = cx.weak_entity();
                 canvas(
-                    move |bounds, window, _| {
+                    move |bounds, window, cx| {
                         shown.clear();
-                        places.read(bounds.top(), window);
-                        let room = Room {
-                            width: bounds.size.width,
-                            metrics,
-                            scale: window.scale_factor(),
-                        };
-                        geometry.read(bounds.top(), room, window);
-                        debug_assert!(places.agree_with(&geometry, room.scale));
+                        let room = Room::of(window, bounds.size.width, metrics);
+                        // Tables ask for another frame below too, for their columns. Prose has only this.
+                        if geometry.read(bounds.top(), room, window) {
+                            window.defer(cx, move |_, cx| {
+                                let _ = view.update(cx, |_, cx| cx.notify());
+                            });
+                        }
                         if let Some(anchor) = anchor
-                            && let Some(top) = places.top(anchor.row)
+                            && let Some(top) = geometry.top(anchor.row)
                         {
                             // Move by the difference alone, so a row that stayed put can't creep by rounding.
                             let offset = scroll.offset();
                             // The scroll handle still has the last frame's bounds here.
                             let view = bounds.size.height;
                             let grown = anchor.heading.map_or(px(0.), |(row, was)| {
-                                places
+                                geometry
                                     .height(row)
                                     .filter(|height| *height <= view * PINNED)
                                     .unwrap_or(px(0.))

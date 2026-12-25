@@ -232,6 +232,8 @@ second clippy run on floating stable is needed.
   speed; the workspace batteries skip this ignored measurement too.
 - The transcript benchmarks from `.agents/validation.md`, in release. They assert that each conversation is what it is
   meant to be, not a speed; the workspace batteries skip these ignored measurements too.
+- The long comparison of a transcript drawn whole with one that leaves rows out, from `.agents/validation.md`, in
+  release. The workspace batteries skip it and run its short version.
 - The recorded portable brick-test helper suite from `.agents/validation.md`, including parallel boot and shutdown,
   per-guest inference forwarding, signed-out Codex configuration and relay teardown,
   quiet inventory checks, ASIF startup probe ordering, Skydive historical selection, disk reservations and headless

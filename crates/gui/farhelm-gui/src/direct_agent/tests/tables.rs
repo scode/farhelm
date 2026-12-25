@@ -52,7 +52,7 @@ impl Harness<'_> {
             .find(|node| node.label.as_deref() == Some(name))
     }
 
-    fn place(&mut self, name: &str) -> gpui::Bounds<gpui::Pixels> {
+    pub(super) fn place(&mut self, name: &str) -> gpui::Bounds<gpui::Pixels> {
         self.named(name)
             .unwrap_or_else(|| panic!("nothing is named {name:?}"))
             .bounds

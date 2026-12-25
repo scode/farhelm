@@ -60,6 +60,7 @@ mod bottom;
 mod geometry;
 mod pinned_time;
 pub(crate) mod questions;
+mod reach;
 mod rendering;
 pub(crate) mod strip;
 mod tables;

@@ -614,6 +614,11 @@ systemd or SSH substrate ran.
   prints a Markdown table with the median and 95th percentile of the CPU time, how much work each stage did, and its
   peak memory (Linux). They assert no time. Compare on the same machine. Run them when changing how the transcript is
   laid out or drawn; the counts that must hold on every machine are in ordinary tests of the same file.
+- `python3 scripts/record-test-run.py --kind development --selection 'transcript rows left out, long' --concurrency 'one test at a time' -- cargo nextest run -p farhelm-gui --lib --release --run-ignored only -E 'test(shows_in_nothing_for_long)' --no-capture`
+  — the ignored long version of the comparison in `src/direct_agent/tests/reach.rs`: random steps in a transcript drawn
+  whole and in one that leaves out the rows out of view, which must look the same. The short version is an ordinary
+  test. Run it when changing which of the transcript's rows are drawn or where. NOTE: nextest's five-minute limit
+  applies.
 - `python3 scripts/record-test-run.py --kind development --selection 'snapshot encoder benchmark' --concurrency 'one test; fixtures sequential' -- cargo nextest run -p farhelm-terminal-emulator --release --run-ignored only -E 'binary(encode_speed)' --no-capture`
   — the ignored snapshot encoder benchmark (`tests/encode_speed.rs`): typical, true-color and image-like output at 200
   columns, 60 screen rows and 12,000 history lines, measured in sequence. Each reports five encodes' median and spread,
