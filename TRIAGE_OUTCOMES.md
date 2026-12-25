@@ -2322,42 +2322,6 @@
   test-only change). No code change.
 - Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
-## busy-installer-retry-not-tested.md
-
-- Outcome: `fix code`
-- Assessment: When another install is in the way, Farhelm should quietly try its update again shortly after. No check
-  covers that second try, so a mistake that makes you wait a full day for the update could go unnoticed. Confirmed.
-  Checked on main (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-desktop/src/updater.rs about
-  2769-2810: after the changed-installation result the test asks for a check by hand before the second wake, so it does
-  not prove an automatic retry. About 2824-2875: the busy installer gets one wake and an idle assert. About 2695:
-  installed and latest are the same version, so the installer is never reached.
-  installer_statuses_keep_floor_refusal_distinct_from_retry_and_failure (2897-2919) tests only how exit codes are
-  decoded. Bucket: `other`. `other` is right: no shipped defect in this path.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: For both results, wake again without a manual check and assert that the installer runs a second
-  time before the daily interval. About 35 lines, tests included.
-- Execution: planned in `plans/queue/tests-installer-and-app.md`
-
-## waiting-update-test-cannot-fail.md
-
-- Outcome: `fix code`
-- Assessment: With one update waiting for a restart, Farhelm should not install another in the background. One of the
-  checks for this would pass even if it did, so it gives less protection than it seems to. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-desktop/src/updater.rs:3775-3787: after the
-  automatic wake only the number of probes is asserted; the list of installs is compared only after the user's own
-  check, and it would be the same had the automatic wake installed (fake installer at about 2494). Corrected: the
-  property is not unguarded, because waiting_updates_keep_the_daily_metadata_schedule (about 4175) does assert that
-  nothing is installed. Bucket: `other`. `other` is right: another test already covers the behavior.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Assert between the two wakes that nothing has been installed. About 5 lines, tests included.
-- Execution: planned in `plans/queue/tests-installer-and-app.md`
-
 ## slow-microphone-refused-after-five-seconds.md
 
 - Outcome: `fix spec`
@@ -2399,25 +2363,6 @@
   installer-recovery-order-rules-contradict.md. Optionally reword the log line to 'this update changed nothing'. No code
   change.
 - Execution: planned in `plans/queue/rules-hosts-and-app.md`
-
-## stale-update-answer-tests-cannot-fail.md
-
-- Outcome: `fix code`
-- Assessment: Farhelm should drop an old update message once a newer check makes it outdated. The checks for this would
-  still pass if that clean-up were removed, so an outdated message could come back unnoticed. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-desktop/src/updater.rs:955-958 is the clearing code.
-  In the test at about 3991-4017 the installed version changes before the wake, so record_installed (706-710) clears the
-  flag anyway. In an_old_outcome_clears… (about 3910-3922) the later check succeeds, and success clears at 995-998.
-  success_clears_automatic_notices_and_manual_failures_take_precedence (3301) covers success and retained failures, not
-  this line. Not verified: That removing 955-958 leaves the whole suite green; that needs a run. Bucket: `other`.
-  `other` is right: no shipped defect.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Make the later check fail or end busy, and leave the installed version alone, so that only the
-  clearing code can remove the old message. About 20 lines, tests included.
-- Execution: planned in `plans/queue/tests-installer-and-app.md`
 
 ## mouse-mode-forwarding-untested.md
 
