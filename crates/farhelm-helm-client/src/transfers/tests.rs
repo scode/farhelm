@@ -951,6 +951,41 @@ async fn a_failed_export_leaves_the_destination_alone() {
     .await;
 }
 
+/// Why: quitting runs no destructors, so without this a quit in the middle of an export could leave a hidden file with
+/// credentials in the clear in the folder the user chose (R-BX66A).
+/// Specifies: a quit cleanup that comes in the middle of an export's write removes the partial file and leaves a
+/// finished export and another registry's partial file alone. The rest of the write goes nowhere: the export fails at
+/// its rename, with its destination's older contents intact. A later export is refused and creates nothing.
+#[test]
+fn quitting_removes_a_partial_export_and_refuses_new_ones() {
+    use std::io::Write as _;
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name);
+    let (registry, other) = (ExportStaging::new(), ExportStaging::new());
+    let whole = |file: &mut std::fs::File| file.write_all(b"whole");
+    write_private_atomically(&path("finished"), &registry, whole).unwrap();
+    std::fs::write(path("interrupted"), b"older export").unwrap();
+    other.create(&path("foreign")).unwrap();
+
+    let error = write_private_atomically(&path("interrupted"), &registry, |file| {
+        file.write_all(b"sec")?;
+        assert_eq!(
+            entries(dir.path()).len(),
+            4,
+            "premise: the partial file is on disk beside the other three"
+        );
+        registry.cleanup();
+        assert_eq!(entries(dir.path()), ["finished", "foreign", "interrupted"]);
+        file.write_all(b"ret")
+    })
+    .unwrap_err();
+
+    assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "{error}");
+    assert_eq!(std::fs::read(path("interrupted")).unwrap(), b"older export");
+    write_private_atomically(&path("late"), &registry, whole).unwrap_err();
+    assert_eq!(entries(dir.path()), ["finished", "foreign", "interrupted"]);
+}
+
 /// Why: a full disk or a read-only folder used to read as "the file could not be read", which sent the user looking at
 /// the wrong thing.
 /// Specifies: an export that arrives whole but cannot be written there fails as not saved, in those words. The

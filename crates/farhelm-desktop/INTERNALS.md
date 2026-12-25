@@ -387,8 +387,9 @@ enforced_by: review
 
 ### R-BC6W2: Download staging is cleaned only on quit
 
-An instance of R-7NVTN (crash and force-quit leftovers stay uncovered by default). The quit handler removes only this
-process's own staging directories (`crates/farhelm-helm/src/downloads.rs`).
+An instance of R-7NVTN (crash and force-quit leftovers stay uncovered by default). For downloads, the quit handler
+removes only this process's own staging directories (`crates/farhelm-helm/src/downloads.rs`); it also removes the
+temporary file of a configuration export still being written (R-BX66A).
 
 Accepted: the process that is quitting knows exactly which directories are its own, while a sweep at a later start would
 have to tell a live owner's directories from abandoned ones, including those older builds wrote. Leaving these leftovers
