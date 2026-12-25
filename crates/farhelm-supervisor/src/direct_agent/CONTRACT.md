@@ -652,10 +652,11 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 - R-A6JEC: Apply mode, model and effort before the first turn and after `/clear`. Save the active pair on an accepted
   `/model` or `/effort`. When plain Restart carries it, its exact IDs replace both launch selectors (an absent ID leaves
   that setting to the agent), and a fallback at Restart or `/clear` updates it only when setup finishes normally. Warn
-  when any setting answer, the user's own included, reports another value or omits the requested choice. A named start
-  continues by resume or load or fails (uncontinuable runs capture nothing new and withdraw Restart of that launch;
-  unusable or >128 B opening IDs, a resume or load answered with another conversation, and a protocol version other than
-  1 fail; load replay, superseded changes and answer order in detail).
+  when any setting answer, the user's own included, reports another value or omits the requested choice, or, for the
+  user's own mode change, does not say which mode is active. A named start continues by resume or load or fails
+  (uncontinuable runs capture nothing new and withdraw Restart of that launch; unusable or >128 B opening IDs, a resume
+  or load answered with another conversation, and a protocol version other than 1 fail; load replay, superseded changes
+  and answer order in detail).
 - R-GB1W8: Unhandled agent updates show once as a dim notice, unhandled agent requests are refused (except under a
   waiting request's ID, R-FW5K0), and non-protocol output is noticed a few times then skipped, though a broken JSON line
   can make later permission requests be cancelled (R-2G0T3; detail).
@@ -1326,21 +1327,25 @@ A conversation clear (R-BWGME) opens a new conversation within the run. Guarded 
 and effort the cleared conversation had, which may be the user's later picks rather than the launch's, are set where the
 new conversation does not already have them, each judged against the configuration the agent reports when its turn
 comes, so an effort whose options the model's change replaced is set on the new ones; a value is sent although it looks
-current only while the agent has not yet reported the new conversation's options. A carried value is the choice ID the
-old conversation reported. For each setting missing from that conversation's current menu, carry its saved ID if any.
-Match by ID alone, never by a choice's label as a launch's selector may be. A launch's own effort waits the same way
-behind a model it changes: it is judged when its turn comes, against the configuration the model's answer reports. A
-launch's own selectors match by choice ID first, then by label ignoring ASCII case. Effort is sent although it looks
-current until that answer reports the options; one not offered then is a warning, leaving the agent's own. An answer to
-any setting change (a launch's or a clear's setup step, or the user's own) that reports the option at another value, or
-omits the option or the value, is a warning saying what the agent reports, and the session keeps what it reported. For
-settings other than the permission mode, an answer that lists the option without a current value but still offers the
-requested value counts as accepting it. Guarded needs explicit confirmation (R-3CZP5). A permission mode change never
-saves the model and effort or triggers a fallback for that pair, whatever category the agent gives it. A change
-superseded by a later pending change of the same option is not judged. Answers are assumed to come in request order
-(accepted gap): one answered after a later change can warn about the later value. The launch's other modes are not set
-again: the new conversation starts in the agent's own. The runtime reports the new conversation for capture by the rule
-above, so Restart continues it, and a run whose agent can continue no conversation still captures nothing.
+current only while the agent has not yet reported the new conversation's options, or, for an effort behind a model just
+sent, until the model's own answer reports them. A carried value is the choice ID the old conversation reported. For
+each setting missing from that conversation's current menu, carry its saved ID if any. Match by ID alone, never by a
+choice's label as a launch's selector may be. A launch's own effort waits the same way behind a model it changes: it is
+judged when its turn comes, against the configuration the model's answer reports. A launch's own selectors match by
+choice ID first, then by label ignoring ASCII case. Effort is sent although it looks current until that answer reports
+the options, whatever the agent reports before it; one not offered then is a warning, leaving the agent's own. An answer
+to any setting change (a launch's or a clear's setup step, or the user's own) that reports the option at another value,
+or omits the option or the value, is a warning saying what the agent reports, and the session keeps what it reported. A
+bare success to the user's own permission mode change made with `session/set_config_option` is a warning too, saying
+that the agent did not confirm the mode. R-3CZP5 says when such a switch still counts as made, and that a
+`session/set_mode` request saved by an earlier supervisor is confirmed by any success. For settings other than the
+permission mode, an answer that lists the option without a current value but still offers the requested value counts as
+accepting it. Guarded needs explicit confirmation (R-3CZP5). A permission mode change never saves the model and effort
+or triggers a fallback for that pair, whatever category the agent gives it. A change superseded by a later pending
+change of the same option is not judged. Answers are assumed to come in request order (accepted gap): one answered after
+a later change can warn about the later value. The launch's other modes are not set again: the new conversation starts
+in the agent's own. The runtime reports the new conversation for capture by the rule above, so Restart continues it, and
+a run whose agent can continue no conversation still captures nothing.
 
 While a form waits for the user (R-FW5K0), a mode or setting change is refused and saves nothing (R-HCKBW).
 
@@ -1393,6 +1398,8 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restored_convers
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_restored_conversation_past_the_id_bound_names_its_held_prompts_in_the_transcript,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clear_reapplies_guarded_and_the_model_and_effort_the_conversation_had,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_carried_effort_is_chosen_after_the_model_it_depends_on,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_clears_effort_is_sent_after_a_model_answer_that_lists_nothing,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::bare_user_mode_replies_do_not_guess_other_switches,
 test:crates/farhelm/tests/e2e/direct_agents.rs::a_clear_opens_a_fresh_conversation_on_the_running_agent,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::launch_settings_apply_one_at_a_time_before_the_initial_prompt,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_launch_effort_is_chosen_after_its_model,

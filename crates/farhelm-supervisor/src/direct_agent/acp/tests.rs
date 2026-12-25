@@ -2019,19 +2019,56 @@ fn losing_an_ordinary_mode_does_not_latch_on_adoption_or_settlement() {
     }
 }
 
-/// A bare success does not prove an asking mode. A delayed
-/// answer for a superseded request must not invent an unrestricted switch.
+/// Why: a bare success does not prove an asking mode, and a delayed answer
+/// for a superseded request must not invent an unrestricted switch. The
+/// mode shown then stays the old one, so without a warning the user cannot
+/// tell whether the switch worked (R-A6JEC).
+///
+/// Specified: of two switches answered without settings, the superseded one
+/// (to `yolo`) changes and says nothing, and the last one (to `auto`) keeps
+/// the mode shown and warns that the agent didn't confirm the mode. So do a
+/// switch back to the very mode shown, which the agent may have left, and
+/// one to `yolo`, which alone is taken as made.
 #[test]
 fn bare_user_mode_replies_do_not_guess_other_switches() {
     let mut agent = idle(plan());
     let first = switch(&mut agent, "mode", "yolo");
     let last = switch(&mut agent, "mode", "auto");
-    for id in [first, last] {
+    let answer = |agent: &mut Agent, id: Value| {
+        let from = agent.events.len();
         agent.line(json!({"jsonrpc":"2.0","id":id,"result":{}}));
         let view = agent.driver.view();
-        assert_eq!(view.meta.current_mode.as_deref(), Some("default"));
-        assert!(!view.yolo_latched);
-    }
+        let warned: Vec<_> = events_since(agent, from)
+            .iter()
+            .filter_map(|event| match event {
+                DirectAgentOutput::Notice { kind, text } => Some((*kind, text.clone())),
+                _ => None,
+            })
+            .collect();
+        (view.meta.current_mode, view.yolo_latched, warned)
+    };
+    let warning = |mode: &str| {
+        vec![(
+            NoticeKind::Warning,
+            format!(
+                "The agent accepted the request for mode {mode} but didn't confirm which mode is \
+                 active."
+            ),
+        )]
+    };
+    let shown = Some("default".to_string());
+    assert_eq!(answer(&mut agent, first), (shown.clone(), false, vec![]));
+    assert_eq!(
+        answer(&mut agent, last),
+        (shown.clone(), false, warning("auto"))
+    );
+    let id = switch(&mut agent, "mode", "default");
+    assert_eq!(answer(&mut agent, id), (shown, false, warning("default")));
+    let id = switch(&mut agent, "mode", "yolo");
+    assert_eq!(
+        answer(&mut agent, id),
+        (Some("yolo".to_string()), true, warning("yolo"))
+    );
 }
 
 /// Guarded's preference for auto is independent of the user's saved
@@ -2082,6 +2119,16 @@ fn guarded_mode_changes_leave_saved_choices_alone() {
                 json!({"sessionId":session,"configId":"model","value":"pro"})
             );
             agent.answer("session/set_config_option", json!({}));
+            if session == "s2" {
+                // A clear carries the effort the old conversation ran at,
+                // sent since the model's answer says nothing of it. Carrying
+                // it is no choice of the user's, so none is saved.
+                assert_eq!(
+                    agent.sent.last().unwrap()["params"],
+                    json!({"sessionId":session,"configId":"thinking","value":"low"})
+                );
+                agent.answer("session/set_config_option", json!({}));
+            }
             assert_eq!(agent.driver.state.phase, Phase::Ready);
             assert_eq!(
                 agent.driver.settled_config_overrides(),
@@ -6051,6 +6098,79 @@ fn a_carried_effort_is_chosen_after_the_model_it_depends_on() {
     assert_eq!(agent.driver.state.phase, Phase::Ready);
 }
 
+/// Why: a clear used to skip an effort that looked current in the new
+/// conversation, although the model it had just set may have reset it and
+/// the agent's answer said nothing of that. The conversation then ran at
+/// another effort than the user's, without a word (R-A6JEC).
+///
+/// Specified: the old conversation ran `pro` and `high`, and the new one
+/// opens on `flash` with the effort at `high`. When the agent answers the
+/// model change without listing its settings, also after an update that
+/// listed them while the change was out, the effort is sent before the
+/// session is ready; when the answer lists the effort as `high`, nothing
+/// more is sent.
+#[test]
+fn a_clears_effort_is_sent_after_a_model_answer_that_lists_nothing() {
+    for (updated, listed) in [(false, false), (true, false), (false, true)] {
+        let case = format!("updated {updated}, listed {listed}");
+        let mut agent = idle(LaunchPlan {
+            model: Some("pro".to_string()),
+            ..plan()
+        });
+        agent
+            .input(DirectAgentInput::SetConfigOption {
+                option_id: "thinking".to_string(),
+                value: "high".to_string(),
+            })
+            .expect("the user's effort change");
+        agent.answer("session/set_config_option", json!({}));
+        agent
+            .input(DirectAgentInput::NewConversation)
+            .expect("an idle session clears");
+        agent.answer(
+            "session/new",
+            json!({ "sessionId": "s2",
+                    "configOptions": with_mode(config_at("flash", "high"), mode_option("default")) }),
+        );
+        assert_eq!(
+            agent.sent.last().expect("model")["params"],
+            json!({ "sessionId": "s2", "configId": "model", "value": "pro" }),
+            "premise: {case}"
+        );
+        if updated {
+            agent.line(json!({ "jsonrpc": "2.0", "method": "session/update",
+                               "params": { "sessionId": "s2", "update": {
+                                   "sessionUpdate": "config_option_update",
+                                   "configOptions": with_mode(config_at("flash", "high"),
+                                                              mode_option("auto")) } } }));
+            assert_eq!(
+                agent.driver.view().meta.current_mode.as_deref(),
+                Some("auto"),
+                "premise: {case}, the update was taken"
+            );
+        }
+        let sent = agent.sent.len();
+        if listed {
+            agent.answer(
+                "session/set_config_option",
+                json!({ "configOptions": with_mode(config_at("pro", "high"),
+                                                   mode_option("default")) }),
+            );
+            assert_eq!(agent.sent.len(), sent, "{case}: the effort is current");
+        } else {
+            agent.answer("session/set_config_option", json!({}));
+            assert_eq!(
+                agent.sent.last().expect("effort")["params"],
+                json!({ "sessionId": "s2", "configId": "thinking", "value": "high" }),
+                "{case}"
+            );
+            assert_eq!(agent.driver.state.phase, Phase::Clearing, "{case}");
+            agent.answer("session/set_config_option", json!({}));
+        }
+        assert_eq!(agent.driver.state.phase, Phase::Ready, "{case}");
+    }
+}
+
 /// Why: R-3CZP5: a Guarded run never goes on unguarded, and a fresh
 /// conversation is no exception; it must fail as a launch that cannot be
 /// guarded does, rather than take the prompt the user sends next.
@@ -9671,7 +9791,11 @@ fn a_request_restored_without_its_action_takes_only_a_refusal() {
 /// reports for it, renamed `reasoning`, and only then is ready; when the
 /// model's answer reports the effort already `high`, nothing more is sent;
 /// when that answer reports no options at all, the effort is sent although
-/// it looked current before the change. An effort that only the model's
+/// it looked current before the change. That holds too when the agent lists
+/// its settings before that answer, in the answer to a Guarded launch's mode
+/// step or in an update sent while the model change is out, and when it
+/// refuses the model; and for a Restart that carries both choices, whose
+/// effort is not in doubt until the model is sent. An effort that only the model's
 /// answer offers is still found, by its ID or by its label, and one it
 /// does not offer is warned about then.
 #[test]
@@ -9746,6 +9870,69 @@ fn a_launch_effort_is_chosen_after_its_model() {
         json!({ "sessionId": "s1", "configId": "thinking", "value": "high" }),
         "the model's answer says nothing of the effort it may have reset"
     );
+
+    // A report from before the model's answer shows the effort the model
+    // change may then reset, so it settles nothing.
+    let looks_set = || with_mode(config_at("flash", "high"), mode_option("auto"));
+    for (guarded, refused, exact) in [
+        (true, false, false),
+        (false, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        let case = format!("guarded {guarded}, model refused {refused}, exact {exact}");
+        let mut early = Agent::new(LaunchPlan {
+            guarded,
+            exact_config_overrides: exact,
+            model: Some("pro".to_string()),
+            effort: Some("high".to_string()),
+            ..plan()
+        });
+        early.begin();
+        early.answer("initialize", json!({ "agentCapabilities": {} }));
+        early.answer(
+            "session/new",
+            json!({ "sessionId": "s1",
+                    "configOptions": with_mode(config_at("flash", "high"), mode_option("default")) }),
+        );
+        if guarded {
+            assert_eq!(
+                early.sent.last().expect("mode")["params"]["configId"],
+                json!("mode"),
+                "premise: {case}"
+            );
+            early.answer(
+                "session/set_config_option",
+                json!({ "configOptions": looks_set() }),
+            );
+        } else {
+            early.update(json!({ "sessionUpdate": "config_option_update",
+                                 "configOptions": looks_set() }));
+        }
+        assert_eq!(
+            early.driver.view().meta.current_mode.as_deref(),
+            Some("auto"),
+            "premise: {case}, the report was taken"
+        );
+        assert_eq!(
+            early.sent.last().expect("model")["params"],
+            json!({ "sessionId": "s1", "configId": "model", "value": "pro" }),
+            "premise: {case}, the model's answer is due"
+        );
+        if refused {
+            early.fail("session/set_config_option", "not now");
+        } else {
+            early.answer("session/set_config_option", json!({}));
+        }
+        assert_eq!(
+            early.sent.last().expect("effort")["params"],
+            json!({ "sessionId": "s1", "configId": "thinking", "value": "high" }),
+            "{case}"
+        );
+        assert_eq!(early.driver.state.phase, Phase::Configuring, "{case}");
+        early.answer("session/set_config_option", json!({}));
+        assert_eq!(early.driver.state.phase, Phase::Ready, "{case}");
+    }
 
     // The selector names the effort only the new model offers by its
     // label, as a user may type it.

@@ -516,3 +516,12 @@ cited rule; nothing here is a current rule.
   wording of the rule. Source: triage outcomes `restart-adopts-different-conversation-silently.md`,
   `agent-protocol-version-not-checked.md` and `trailing-load-resume-skip-session-result.md`, plan
   `direct-approvals-show-the-action`.
+- 2026-12-25 (R-A6JEC): after a model change during a launch, Restart or `/clear`, the effort is sent unless the model's
+  own answer lists the settings. A report before that answer (a Guarded launch's mode answer, or an unasked update) used
+  to settle the effort, and a `/clear` skipped one that looked current. The rule's text for `/clear` differed from its
+  text for a launch without giving a reason. The maintainer decided on 2026-12-24 that a session runs with the settings
+  it was given or says why it can't. A bare success to the user's own permission mode change now warns that the mode was
+  not confirmed, also when the mode asked for is the one already shown, since that is only the last one the agent
+  confirmed; the maintainer decided on 2026-12-24 that whatever was dropped or refused is reported. Source: triage
+  outcomes `trailing-config-update-clears-deferred-effort-unknown.md`, `trailing-clear-bare-model-skips-effort.md` and
+  `trailing-acp-bare-mode-reply-omits-warning.md`, plan `direct-approvals-show-the-action`.

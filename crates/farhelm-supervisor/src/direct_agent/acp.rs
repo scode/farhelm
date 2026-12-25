@@ -841,10 +841,12 @@ enum StartupStep {
     /// configuration as the agent last reported it: an earlier step (the
     /// model) can change the options a later one (the effort) picks from,
     /// or reset its value. `unknown` says the configuration this driver
-    /// holds predates the change (the old conversation's, or the launch's
-    /// before its model step), so the value is sent even where it looks
-    /// current; it is cleared once the agent reports its options in full
-    /// (`reported_config_options`). Added in checkpoint format 2.
+    /// holds may not be what the agent has now, so the value is sent even
+    /// where it looks current. That is so while the agent has not reported
+    /// the conversation's options in full (`reported_config_options` clears
+    /// it), and again for an effort whose turn comes right after a model
+    /// change the agent answered without listing them (`on_response`).
+    /// Added in checkpoint format 2.
     Carry {
         setting: Carried,
         value: String,
@@ -2350,8 +2352,9 @@ impl AcpDriver {
             // A model change can change the efforts offered or reset the
             // current one (R-A6JEC), so the effort is resolved only once the
             // model step is answered, by ID or label like any selector
-            // (`launch_choice`), and sent even where it looks current until
-            // that answer reports the options it left (`unknown`).
+            // (`launch_choice`), and sent even where it looks current unless
+            // that answer reports the options it left (`unknown`, which
+            // `on_response` sets again if it doesn't).
             //
             // The step keeps the selector as typed when the stream can carry
             // it (a checkpoint holds it), and otherwise the choice ID it
@@ -2599,16 +2602,6 @@ impl AcpDriver {
                 } {
                     CarriedChoice::Current => continue,
                     CarriedChoice::Set(option_id, choice) => {
-                        // As with a launch selector, an effort that looked
-                        // current before Restart changed the model may have
-                        // been reset. Only a new report can confirm it.
-                        if self.state.phase == Phase::Configuring
-                            && setting == Carried::Model
-                            && let Some(StartupStep::Carry { unknown, .. }) =
-                                self.state.startup.front_mut()
-                        {
-                            *unknown = true;
-                        }
                         self.send_set_config(option_id, choice, true, out);
                     }
                     CarriedChoice::NotOffered => {
@@ -2735,7 +2728,9 @@ impl AcpDriver {
     /// longer `unknown` once this happens: the configuration held is now
     /// the new conversation's own, so a value it reports as current needs
     /// nothing sent, even when the conversation's opening answer left the
-    /// options out.
+    /// options out. Such a report can precede a model change still to be
+    /// answered, so an effort waiting behind that change is judged again by
+    /// the change's own answer (`on_response`).
     ///
     /// Only the answer to the user's own unsuperseded mode change can
     /// supply `requested_mode`. An incomplete answer can count as a
@@ -3226,9 +3221,11 @@ impl AcpDriver {
     /// replaced, so a change the user made during the run carries over),
     /// each resolved only when it is due ([`StartupStep::Carry`]), since
     /// the model's change can replace the effort's options. A choice the
-    /// agent reports as already current is not sent again; when the answer
-    /// reports no configuration options, the new conversation's values are
-    /// unknown and the old ones are sent anyway.
+    /// agent reports as already current is not sent again, except an effort
+    /// behind a model change whose answer lists no settings, which may have
+    /// reset it (`on_response`). When the opening's answer reports no
+    /// configuration options, the new conversation's values are unknown and
+    /// the old ones are sent anyway.
     /// The initial prompt is never among the steps: it was the launch's
     /// first turn, not this conversation's. The YOLO latch is the run's,
     /// not the conversation's, and stays as it is.
@@ -3877,7 +3874,15 @@ impl AcpDriver {
                                     // earlier report of an asking mode.
                                     self.state.meta.current_mode = None;
                                 } else if let Some(switch) = requested_mode {
+                                    // Warned about whatever mode is shown:
+                                    // that is the last one the agent
+                                    // confirmed, which need not be the one
+                                    // it runs in now (R-A6JEC).
                                     self.assume_unrestricted_switch(switch);
+                                    out.notice(
+                                        NoticeKind::Warning,
+                                        Self::missing_mode_warning(&value),
+                                    );
                                 }
                             }
                             None => {
@@ -3925,6 +3930,23 @@ impl AcpDriver {
                         }
                     } else if !accepted && self.state.persisted_overrides.is_some() {
                         self.state.config_fallback = true;
+                    }
+                    // A model change can reset the effort, and this answer
+                    // doesn't say whether it did, so the effort waiting next
+                    // is sent even where it looks current. Marked here, when
+                    // its turn comes, because any report before this answer
+                    // (Guarded's own, or an unasked one) clears the mark. A
+                    // refusal says as little. A permission mode change is no
+                    // reason to doubt the effort (R-A6JEC).
+                    if !is_mode
+                        && (bare || refused)
+                        && let Some(StartupStep::Carry {
+                            setting: Carried::Effort,
+                            unknown,
+                            ..
+                        }) = self.state.startup.front_mut()
+                    {
+                        *unknown = true;
                     }
                     self.next_startup_step(plan, now_ms, out);
                 } else if accepted && let Some(setting) = explicit {
@@ -6821,11 +6843,12 @@ fn consistency_refusal(state: &AcpState) -> Option<String> {
 /// here could pick a different choice that happens to be called the same.
 /// A value an option reports as current needs nothing sent even when its
 /// choice list does not hold it, unless `unknown` says the configuration
-/// held is the old conversation's. Then an option that has the value as its
+/// held is the old conversation's or predates the model change
+/// ([`StartupStep::Carry`]). Then an option that has the value as its
 /// current one is set to it whether or not it lists it: the old
 /// conversation reported it there, and its choice list is no evidence of
-/// what the new conversation offers, so calling it not offered would warn
-/// about a conversation that has reported nothing yet. Still an ID match,
+/// what the agent offers now, so calling it not offered would warn
+/// about a configuration the agent has not reported yet. Still an ID match,
 /// never a label one. The first option of the category that lists the
 /// value or has it current wins; since the carried value was captured as
 /// the current value of the category's first option, that is the option
@@ -6862,7 +6885,8 @@ fn carried_choice(
 /// Where a launch's deferred `selector` stands (`opened`), matched as any
 /// launch selector is ([`find_choice`]: by ID, then by label), unlike a
 /// carried value. A choice that is current needs nothing sent unless
-/// `unknown` says the configuration held predates the model change.
+/// `unknown` says the configuration held predates the model change
+/// ([`StartupStep::Carry`]).
 fn launch_choice(
     meta: &SessionMeta,
     category: ConfigCategory,
