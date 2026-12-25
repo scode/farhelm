@@ -896,6 +896,12 @@ pub(crate) fn remember_shown(key: &str, id: &str, cx: &mut App) {
         .insert(key.to_owned(), id.to_owned());
 }
 
+/// Forget which shell tab session `key` last showed, so that it opens on the main tab next time, whether its set is new
+/// or was parked ([`TerminalSet::returned`]). For opening a session to show something that is only there.
+pub(crate) fn forget_shown(key: &str, cx: &mut App) {
+    cx.default_global::<ShownTerminals>().0.remove(key);
+}
+
 /// Which boundary an automatic restore is waiting for. Carried upload notices wait too so they go to the final
 /// visible terminal, or to the notice center if the user leaves while the restore is pending.
 enum Restore {
@@ -1511,6 +1517,22 @@ impl TerminalSet {
             .filter(|mark| crate::focus::is_first_input_since(mark, cx))
             .map(|_| Mark::take(cx));
         self.main_took_over.is_some()
+    }
+
+    /// The pane is showing this set again after keeping it out of view. It normally returns on the tab it left on. If
+    /// that choice has been forgotten since ([`forget_shown`]), return on the main tab. No focus moves here: the
+    /// pane gives the opened session's terminal focus itself.
+    pub(crate) fn returned(&mut self, cx: &mut Context<Self>) {
+        let on_shell = self.chosen.is_some() || self.restore.is_some();
+        let remembered = cx
+            .default_global::<ShownTerminals>()
+            .0
+            .contains_key(&self.key);
+        if on_shell && !remembered {
+            self.set_choice(None, cx);
+            self.take_carried(cx);
+            cx.notify();
+        }
     }
 
     /// Switch the drawn surface, including during automatic restoration. The hidden one stays mounted and live, but

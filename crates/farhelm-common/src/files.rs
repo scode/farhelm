@@ -43,7 +43,7 @@
 //! temp file, `fsync` it, `rename` it over the destination; no fsync of
 //! the parent directory. Launch profiles and persistent agent hooks use
 //! it, and so does the description beside each dictated recording
-//! (`farhelm_gui`'s `voice::files`): a power loss may cost dictated
+//! (`farhelm_gui`'s `voice::files`, R-3J7J9): a power loss may cost dictated
 //! speech, and the description that was there before is still a valid
 //! one. The Running record uses it too
 //! (`farhelm_supervisor::app_bundle::publish_running_record`). Losing a

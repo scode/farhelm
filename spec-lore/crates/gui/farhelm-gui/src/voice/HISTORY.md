@@ -9,3 +9,6 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   discard audio, and a local file is needed after all. One holder for every recording, rather than one copy of the
   handover in each view and queue, is the planner's design. Source: triage outcome
   `lost-microphone-discards-dictation.md`, executed by the `keep-dictated-speech` plan.
+- 2026-12-24 (R-22S1P): the same decision covers interruptions. A lost target, a suspended host and a reset used to
+  discard the audio like a cancellation. Source: triage outcome `dictation-lost-when-agent-exits.md`, executed by the
+  `keep-dictated-speech` plan.

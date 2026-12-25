@@ -1,7 +1,7 @@
 +++
 summary = "Local-machine plumbing the helm and the supervisor share without linking each other: the state directory, private-file atomicity, SQLite opens and journal policy, the credential and token files, the supervisor socket's name and dial, terminal-host names; depends on no other Farhelm crate."
 implements = ["durability-and-upgrades","security","environments-credentials","hosts-provisioning"]
-implements_rules = ["R-QRTWV","R-TJCEE","R-06JRG"]
+implements_rules = ["R-QRTWV","R-TJCEE","R-06JRG","R-3J7J9"]
 +++
 
 # farhelm-common: contract

@@ -29,8 +29,16 @@ use crate::ticker;
 const NOT_DELETED: &str = "Farhelm couldn't delete a voice recording from this computer. It will be offered again the next time Farhelm starts.";
 
 /// Names a recording across switches, continuations and restarts. Random, so it can also name its files.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct RecordingId(Uuid);
+
+#[cfg(test)]
+impl RecordingId {
+    /// For notices drawn without a recording behind them.
+    pub(super) fn sample(number: u128) -> Self {
+        Self(Uuid::from_u128(number))
+    }
+}
 
 /// For element IDs. Never shown.
 impl fmt::Display for RecordingId {
@@ -53,6 +61,21 @@ struct Recording {
     samples: Vec<i16>,
     /// Whether everything recorded so far is on disk, or on its way there without a reported problem.
     saved: bool,
+    /// The user doesn't want the window notice for this stop. In memory only, so the next start shows it again.
+    dismissed: bool,
+}
+
+/// A kept recording as the window notice needs it, copied so that working out the notices borrows nothing.
+pub(crate) struct Waiting {
+    pub id: RecordingId,
+    pub session: String,
+    pub title: String,
+    pub reason: Stopped,
+    pub length: Duration,
+    pub saved: bool,
+    pub dismissed: bool,
+    /// See [`Description::gone`].
+    pub gone: bool,
 }
 
 /// What a kept recording's bar shows, copied so that drawing borrows nothing.
@@ -105,8 +128,16 @@ pub(crate) fn open(folder: PathBuf, cx: &mut App) {
 /// Redraw `view` whenever a recording is kept, continued, delivered or thrown away. The view decides by session key
 /// whether that's any of its business.
 pub(crate) fn watch<T: 'static>(cx: &mut Context<T>) -> Option<Subscription> {
+    observe(cx, |_, cx| cx.notify())
+}
+
+/// Call `changed` whenever a recording is kept, continued, delivered or thrown away.
+pub(crate) fn observe<T: 'static>(
+    cx: &mut Context<T>,
+    mut changed: impl FnMut(&mut T, &mut Context<T>) + 'static,
+) -> Option<Subscription> {
     let recordings = holder(cx)?;
-    Some(cx.observe(&recordings, |_, _, cx| cx.notify()))
+    Some(cx.observe(&recordings, move |view, _, cx| changed(view, cx)))
 }
 
 /// The first audio of a new prompt. There is no recording before this, so a microphone that never delivered anything
@@ -130,6 +161,7 @@ pub(crate) fn begin(subject: Subject, samples: Vec<i16>, cx: &mut App) -> Option
             description,
             samples: Vec::new(),
             saved,
+            dismissed: false,
         });
         recordings.append(id, samples);
     });
@@ -152,26 +184,47 @@ pub(crate) fn recorded(id: RecordingId, cx: &App) -> usize {
 
 /// The recording stopped without being sent. Offer it at its session, with the reason.
 pub(crate) fn keep(id: RecordingId, reason: Stopped, cx: &mut App) {
-    set_stopped(id, Some(reason), cx);
+    change(id, cx, |recording| {
+        recording.description.stopped = Some(reason);
+        recording.dismissed = false;
+    });
 }
 
 /// The microphone is about to open for it again, so its bar gives way to the recording pill.
 pub(crate) fn resume(id: RecordingId, cx: &mut App) {
-    set_stopped(id, None, cx);
+    change(id, cx, |recording| recording.description.stopped = None);
 }
 
-fn set_stopped(id: RecordingId, stopped: Option<Stopped>, cx: &mut App) {
-    if let Some(recordings) = holder(cx) {
-        recordings.update(cx, |recordings, cx| {
-            let Some(recording) = recordings.get_mut(id.0) else {
-                return;
-            };
-            recording.description.stopped = stopped;
-            let description = recording.description.clone();
-            recordings.write(id.0, Change::Describe(description));
-            cx.notify();
+fn change<R>(id: RecordingId, cx: &mut App, change: impl FnOnce(&mut Recording) -> R) -> Option<R> {
+    holder(cx)?.update(cx, |recordings, cx| recordings.change(id.0, cx, change))
+}
+
+/// The session of a recording that was cut off turned out to be on a suspended host. Say so instead of only that it
+/// disconnected, without bringing back a notice the user has dismissed.
+pub(crate) fn explain_suspension(id: RecordingId, cx: &mut App) {
+    if stopped(id, cx) == Some(Stopped::Disconnected) {
+        change(id, cx, |recording| {
+            recording.description.stopped = Some(Stopped::Suspended);
         });
     }
+}
+
+/// The session list has a row for the recording's session. Remember the title, for a notice after the session is gone.
+pub(crate) fn session_listed(id: RecordingId, title: &str, cx: &mut App) {
+    change(id, cx, |recording| {
+        recording.description.title = title.to_owned();
+        recording.description.gone = false;
+    });
+}
+
+/// The session list proved that the recording's session is gone.
+pub(crate) fn session_gone(id: RecordingId, cx: &mut App) {
+    change(id, cx, |recording| recording.description.gone = true);
+}
+
+/// Hide the window notice of a recording until it stops again or Farhelm restarts. The recording stays.
+pub(crate) fn dismiss(id: RecordingId, cx: &mut App) {
+    change(id, cx, |recording| recording.dismissed = true);
 }
 
 /// Take a recording out, from memory and from disk: the user threw it away, or something else owns it now.
@@ -205,6 +258,30 @@ pub(crate) fn kept(session: &str, cx: &App) -> Option<Kept> {
     })
 }
 
+/// Every kept recording, whatever its session, oldest first.
+pub(crate) fn waiting(cx: &App) -> Vec<Waiting> {
+    let Some(holder) = holder(cx) else {
+        return Vec::new();
+    };
+    holder
+        .read(cx)
+        .all
+        .iter()
+        .filter_map(|recording| {
+            Some(Waiting {
+                id: RecordingId(recording.id),
+                session: recording.description.session.clone(),
+                title: recording.description.title.clone(),
+                reason: recording.description.stopped.clone()?,
+                length: length(recording.samples.len()),
+                saved: recording.saved,
+                dismissed: recording.dismissed,
+                gone: recording.description.gone,
+            })
+        })
+        .collect()
+}
+
 /// The subject of a kept recording, to continue it as the same prompt.
 pub(crate) fn subject(id: RecordingId, cx: &App) -> Option<Subject> {
     let holder = holder(cx)?;
@@ -222,6 +299,12 @@ pub(crate) fn stopped(id: RecordingId, cx: &App) -> Option<Stopped> {
     holder(cx)?.read(cx).get(id.0)?.description.stopped.clone()
 }
 
+/// A length as the bar and the notice give it, such as `0:42`.
+pub(crate) fn clock(length: Duration) -> String {
+    let seconds = length.as_secs();
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
 /// The time a number of samples takes to say.
 pub(crate) fn length(samples: usize) -> Duration {
     Duration::from_secs_f64(samples as f64 / f64::from(SAMPLE_RATE))
@@ -234,6 +317,24 @@ impl Recordings {
 
     fn get_mut(&mut self, id: Uuid) -> Option<&mut Recording> {
         self.all.iter_mut().find(|recording| recording.id == id)
+    }
+
+    /// Change a recording other than by adding audio, on disk too where the description differs.
+    fn change<R>(
+        &mut self,
+        id: Uuid,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Recording) -> R,
+    ) -> Option<R> {
+        let recording = self.get_mut(id)?;
+        let before = recording.description.clone();
+        let result = change(recording);
+        let after = recording.description.clone();
+        if after != before {
+            self.write(id, Change::Describe(after));
+        }
+        cx.notify();
+        Some(result)
     }
 
     fn append(&mut self, id: Uuid, samples: Vec<i16>) {
@@ -311,6 +412,7 @@ impl Recordings {
                 description: found.description,
                 samples: found.samples,
                 saved: true,
+                dismissed: false,
             })
             .chain(new)
             .collect();

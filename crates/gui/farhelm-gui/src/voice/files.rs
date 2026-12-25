@@ -34,6 +34,14 @@ pub(crate) enum Stopped {
     Microphone(String),
     /// Opening a microphone took ten minutes. A permission prompt nobody answered is the likely cause.
     NotReady,
+    /// Another session or tab was opened.
+    Switched,
+    /// The window lost focus during a hold, so its release might never have arrived.
+    Left,
+    AgentEnded,
+    /// Also when the window was rebuilt. The user can't tell the two apart.
+    Disconnected,
+    Suspended,
     /// Farhelm quit or crashed. Nothing writes this at quit; a start infers it from a description without a reason.
     Closed,
 }
@@ -44,6 +52,11 @@ impl Stopped {
         match self {
             Self::Microphone(reason) => reason,
             Self::NotReady => "The microphone wasn't ready after 10 minutes.",
+            Self::Switched => "Recording stopped when you switched away.",
+            Self::Left => "Recording stopped when you left Farhelm.",
+            Self::AgentEnded => "Recording stopped because the agent ended.",
+            Self::Disconnected => "Recording stopped because the session disconnected.",
+            Self::Suspended => "Recording stopped because the host was suspended.",
             Self::Closed => "Farhelm closed while you were recording.",
         }
     }
@@ -53,7 +66,12 @@ impl Stopped {
     pub(crate) fn microphone(&self) -> bool {
         match self {
             Self::Microphone(_) | Self::NotReady => true,
-            Self::Closed => false,
+            Self::Switched
+            | Self::Left
+            | Self::AgentEnded
+            | Self::Disconnected
+            | Self::Suspended
+            | Self::Closed => false,
         }
     }
 }
@@ -72,6 +90,10 @@ pub(crate) struct Description {
     pub started_at: u64,
     /// `None` while recording, which after a quit or crash is all that is left to say so.
     pub stopped: Option<Stopped>,
+    /// The session list once proved that the session is gone (R-3J7J9). Later lists can be filtered, cut or unreadable
+    /// and prove nothing, so only a row for the session clears this.
+    #[serde(default)]
+    pub gone: bool,
 }
 
 impl Description {
@@ -83,6 +105,7 @@ impl Description {
             preamble,
             started_at,
             stopped: None,
+            gone: false,
         }
     }
 }

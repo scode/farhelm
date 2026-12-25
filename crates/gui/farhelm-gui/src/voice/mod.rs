@@ -7,6 +7,7 @@
 
 pub(crate) mod controller;
 pub(crate) mod files;
+pub(crate) mod notice;
 pub(crate) mod overlay;
 pub(crate) mod recordings;
 

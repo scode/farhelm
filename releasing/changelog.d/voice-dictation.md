@@ -22,13 +22,15 @@ the recording, or if you were composing text with an input method when you sent 
 finished. Farhelm can miss a permission question, in which case the automatic Enter can still approve an action you
 didn't intend to allow. For a directly integrated agent, a pending permission request leaves the prompt in your draft.
 
-If your microphone disconnects or fails, or Farhelm quits or crashes while you're recording, what you said is kept. It
-waits in its session with the reason. You can send it, record more or discard it, and Farhelm never sends it by itself.
-Until then the recording is saved on your computer, readable only by you. A crash can cost about the last second.
+If something interrupts a recording, what you said is kept: the microphone fails, the agent exits, you switch to another
+session, the host disconnects or suspends, or Farhelm quits or crashes. It waits in its session with the reason. You can
+send it, record more or discard it, and Farhelm never sends it by itself. While you're looking at something else, a
+notice says where it is. If the session has been deleted, you can send the recording to the open one. Until then the
+recording is saved on your computer, readable only by you. A crash can cost about the last second.
 
 An open recording keeps the session's Tensorlake sandbox awake, even while the microphone opens. If the microphone
 takes 10 minutes to open, Farhelm stops, keeps what you had already recorded and shows a notice. A kept recording
 doesn't keep the sandbox awake. Ending or cancelling a recording restarts the full idle interval, which can add to your
 bill.
 The recording stops counting as activity if the app disconnects or quits. If you suspend the host yourself or it
-suspends outside Farhelm, Farhelm discards the recording and tells you why.
+suspends outside Farhelm, Farhelm stops recording and keeps what you said.

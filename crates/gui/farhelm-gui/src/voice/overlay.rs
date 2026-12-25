@@ -427,7 +427,6 @@ pub(crate) fn kept_bar(
         &theme::DARK
     };
     let reason = kept.reason.line().to_owned();
-    let seconds = kept.length.as_secs();
     let which = if kept.count > 1 {
         format!("1 of {} recordings", kept.count)
     } else {
@@ -439,9 +438,8 @@ pub(crate) fn kept_bar(
         ("Not saved: it will be lost if Farhelm quits", palette.warn)
     };
     let detail = format!(
-        "{which} · {}:{:02} · {place_saved}",
-        seconds / 60,
-        seconds % 60
+        "{which} · {} · {place_saved}",
+        recordings::clock(kept.length)
     );
     let words = format!("{reason} {detail}");
     let text = div()

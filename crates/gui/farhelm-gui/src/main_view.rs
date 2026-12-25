@@ -146,6 +146,8 @@ pub struct MainView {
     /// The pane beside the list, kept for the window's life like the list: it remakes the selected session's terminal
     /// by itself on every change of selection or UI session.
     session_pane: Entity<SessionPane>,
+    /// Posts a notice for every dictated recording that waits out of sight, for the window's life.
+    _kept_recordings: Entity<crate::voice::notice::Presenter>,
     /// The owner of the window-start dialogs (announcements and upgrade highlights), kept for the
     /// window's life; it starts over by itself with each UI session.
     _start_dialogs: Entity<welcome::StartDialogs>,
@@ -189,6 +191,7 @@ impl MainView {
         let rows = &mut cx.default_global::<MainRows>().0;
         rows.retain(|_, row| row.upgrade().is_some());
         rows.insert(window.window_handle().window_id(), main_row.downgrade());
+        let session_pane = cx.new(|cx| SessionPane::new(window, cx));
         MainView {
             _appearance: theme::observe_window(window),
             _decorations: linux_title_bar::follow_decorations(window),
@@ -200,7 +203,8 @@ impl MainView {
             drawn_banner_sequence: None,
             sidebar: cx.new(|cx| Sidebar::new(session_list.clone(), cx)),
             session_list,
-            session_pane: cx.new(|cx| SessionPane::new(window, cx)),
+            _kept_recordings: cx.new(|cx| crate::voice::notice::Presenter::new(&session_pane, cx)),
+            session_pane,
             // After the session pane, whose first sync is deferred the same way and so runs first.
             _start_dialogs: cx.new(|cx| welcome::StartDialogs::new(window, cx)),
             _sign_in: crate::sign_in::SignIn::attach(window, cx),
@@ -574,6 +578,7 @@ fn is_banner(notice: &Notice) -> bool {
         | Notice::EnvironmentLaunchUnknown
         | Notice::UpgradeHighlightsOptOutFailed
         | Notice::VoiceInputFailed(_)
+        | Notice::KeptRecording(_)
         | Notice::InterruptedUpload(_) => true,
         Notice::LateAnswer { .. } => false,
     }
@@ -696,6 +701,10 @@ pub(crate) fn banner(notice: Notice) -> AnyElement {
             "Reopen the session launcher with your settings to see what happened",
         ),
         Notice::InterruptedUpload(upload) => Banner::new(upload.sentence()).flush_wrapped_actions(),
+        // Not always dismissable, and its Dismiss has to be remembered with the recording.
+        Notice::KeptRecording(kept) => {
+            return crate::voice::notice::banner(kept).into_any_element();
+        }
     };
     let dismiss = match &notice {
         Notice::InterruptedUpload(upload) => {

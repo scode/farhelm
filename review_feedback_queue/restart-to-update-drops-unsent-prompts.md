@@ -36,9 +36,8 @@ Confidence: confirmed from source; not observed running.
 Suggested bucket: `highest`, uncertain. A routine action that the app itself prompts for discards typed work behind a
 reassuring label. The bucket rules leave out what the user can recreate in a moment, such as unsaved form input. Long
 prompts half written in several sessions, with attached files and partly answered forms, are more than that, and the
-queue keeps comparable losses in `highest` (`set-aside-draft-lost-on-session-switch.md`,
-`dictation-lost-when-agent-exits.md`). If triage decides that unsent prompts do not count as user-owned work, this is
-`high`. It affects only sessions with Farhelm's own prompt box.
+queue keeps comparable losses in `highest` (`set-aside-draft-lost-on-session-switch.md`). If triage decides that unsent
+prompts do not count as user-owned work, this is `high`. It affects only sessions with Farhelm's own prompt box.
 
 Possible cover: R-R5MY8 specifies the menu and promises only that sessions keep running. R-WP6AH accepts that quitting
 interrupts uploads and requests. `CONTRACT/direct-agents.md:536-537` says that a form's unsent answers are gone when the

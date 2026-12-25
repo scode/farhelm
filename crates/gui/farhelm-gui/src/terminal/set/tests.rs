@@ -6498,6 +6498,43 @@ fn an_answer_on_its_way_settles_while_another_session_is_open(cx: &mut TestAppCo
     assert_eq!(sent_inputs(&agents, 0), [], "never resent");
 }
 
+/// Why: a kept recording's window notice opens its session to show the bar, which is only on the main tab (R-3J7J9). A set
+/// built anew follows the remembered tab, but a parked one comes back with its own choice.
+///
+/// Spec: with a prompt on its way that keeps a's surface parked, leave a on shell tab t1. A return as usual shows t1
+/// again. After [`forget_shown`], a returns on its main tab, with the same surface, and typing goes to
+/// its prompt.
+#[gpui::test]
+fn a_parked_set_returns_on_the_main_tab_once_its_choice_is_forgotten(cx: &mut TestAppContext) {
+    let (mut window, _agents, view) = sent_while_starting(cx);
+    window.helm.push(CollectionChanges {
+        collection: Collection::Sessions,
+        meta: listing_meta(&["a", "b"], 2, false),
+        upsert: vec![direct_snapshot(&["t1"])[0].entries[0].clone()],
+        remove: Vec::new(),
+    });
+    settle(window.cx);
+    click(window.cx, T1_TAB);
+    settle(window.cx);
+    for forget in [false, true] {
+        click(window.cx, "session-row-b");
+        settle(window.cx);
+        assert!(still_holds(&mut window, &view), "the premise: a is parked");
+        if forget {
+            window.cx.update(|_, cx| super::forget_shown("a", cx));
+        }
+        click(window.cx, "session-row-a");
+        settle(window.cx);
+        let set = window.set();
+        let main = window.cx.update(|_, cx| set.read(cx).shows_main());
+        assert_eq!(main, forget);
+    }
+    let view = view.upgrade().expect("the same surface came back");
+    keys(window.cx, "n e x t");
+    let draft = window.cx.update(|_, cx| view.read(cx).draft(cx));
+    assert_eq!(draft.as_deref(), Some("next"));
+}
+
 /// Why: a parked surface stays attached with its waiting request, so nothing about the request changes while the user
 /// looks at another session. Its guard used to run out there, and an Enter on return could approve a request before the
 /// bar was back on screen (R-N40W8, R-K1HWE).

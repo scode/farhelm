@@ -15,21 +15,6 @@
   the host keeping undelivered prompts is the same work: schedule them as one plan and remove both.
 - Execution: planned in `plans/queue/keep-typed-messages.md`
 
-## dictation-lost-when-agent-exits.md
-
-- Outcome: `fix spec+code`
-- Assessment: The agent crashes, or the session is deleted elsewhere, while you dictate. The recording vanishes with no
-  message. Confirmed for an exit; one related route is unproven. Checked on main (`c755f4a1f`) by source inspection, not
-  reproduced.
-- Decision: One question settled 4 findings: "What should happen to dictated speech when something interrupts it?" The
-  maintainer chose "Keep it, even if you switch away or quit" on 2026-12-24: Only Escape, Cancel or Discard throws
-  speech away. Switching sessions while talking stops the microphone but keeps what you said. The recording is saved
-  privately on your computer until it's delivered, so quitting or a crash doesn't lose it. More than 600 lines, not
-  estimated further; it would go through a plan. Rules to change: R-2P4J5.
-- Completion criteria: Stop the microphone but keep the speech, to send after a restart. Covered by a test. The rule
-  states the behavior.
-- Execution: planned in `plans/queue/keep-dictated-speech.md`
-
 ## sent-dictation-lost-on-quick-switch.md
 
 - Outcome: `fix spec+code`
@@ -9811,27 +9796,6 @@
   sentence to R-7KJS4 giving the reason for the after-the-question case too: the user cannot type into a tab while the
   question holds the keyboard. No code change.
 - Execution: planned in `plans/queue/rules-sessions-and-launching.md`
-
-## voice-blur-and-tab-switch-untested.md
-
-- Outcome: `fix code`
-- Assessment: When you dictate, switching to another app while holding the key, or switching to a shell tab, must stop
-  the recording at once. Both work today, but if a later change broke either, the microphone could stay on after you
-  left and no test would fail. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  focus.rs:608-616 calls voice_blur when the window loses focus. The tests that claim that case call controller::blur
-  directly (session_pane/tests.rs:2808, 3238, 4304), and the three voice tests that deactivate the window (2626,
-  2653, 2682) use hands-free recordings that must continue, by the finding's reading. terminal/attached.rs, tab_hidden,
-  reaches cancel_target through leave_voice_target (1817); no search hit shows a test of it with a running recording.
-  Not verified: Tests 2626-2682 and the tab-switch upload test were not read in full. Bucket: `other`. 'other' is right
-  for a gap over working code. A real regression here would rank higher.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Leave it to that queued plan, which rewrites this behavior and its tests. Otherwise add two tests
-  that go through the real window and tab events. About 60 lines, tests included. Do this after the plan
-  `keep-dictated-speech`, which changes the same code. (With `voice-send-waits-forever-for-microphone.md`.)
-- Execution: planned in `plans/queue/tests-gui-sessions.md`
 
 ## spare-help-overstates-discard.md
 
