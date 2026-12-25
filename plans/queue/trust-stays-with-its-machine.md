@@ -526,70 +526,114 @@ says that renaming the machine in Tailscale to the name saved in Farhelm makes i
 - In the report, under things the maintainer should know, say that a container host which can't be renamed stays
   unreachable, and that this answer accepted it.
 
-## Blocked
+### 2026-12-25: answer to a blocked question
 
-Blocked on 2026-12-25 (claim 318939).
+The question, as the executor put it:
 
-### In short
+> Blocked on 2026-12-25 (claim 318939).
+>
+> ### In short
+>
+> Farhelm now finds a Tailscale host only by the name Tailscale gave it, so a host saved under another name can become
+> unreachable. If it still holds containers, Farhelm also refuses to change its address, and the user is stuck. The
+> landing monitor decided on your behalf on 2026-12-25 to keep that refusal and have it name the way out: renaming the
+> machine in Tailscale. That is built, tested and reviewed, and all four draft pull requests are up to date.
+>
+> One required step is left: the review of that one new sentence. It has to run on Gemini 4 Neon through Antigravity,
+> and the repository's rules allow no other model. Antigravity is signed out on the machine this plan runs on. The
+> answer said to block again in that case and quote the sentence.
+>
+> ### The new sentence
+>
+> When Farhelm refuses to change the address of a Tailscale host because of its containers or recipe images, the refusal
+> now ends with this. `dev` stands for the machine name in the saved address, without any login or network name:
+>
+> - "If Farhelm can't reach this host because its machine has a different name in Tailscale, renaming the machine there
+>   to "dev" makes it reachable again, once no other machine has that name."
+>
+> It follows the existing refusal, which is one of these two and hasn't changed:
+>
+> - "this host runs environments that must be deleted first: farhelm-sess-1a2b, farhelm-sess-3c4d"
+> - "this host holds recipe images or helpers for my-recipe; clean up those recipes on this host before removing or
+>   retargeting it"
+>
+> The user sees it when they save a new address in the host's settings. Farhelm doesn't check at that moment whether the
+> host can be reached, which is why the sentence starts with "If". It doesn't say that the user is allowed to rename the
+> machine. It is left out for a host saved by IP address, and when the user removes the host or changes its Tailscale
+> setting.
+>
+> One known limit: on a network where Tailscale gives no machine a name, Farhelm goes by the name each machine reports
+> for itself. Renaming the machine in Tailscale may not help there, but the sentence still appears, because Farhelm
+> can't recognize such a network at that point.
+>
+> ### The question
+>
+> How should the sentence get its review? The options:
+>
+> 1. **The landing monitor runs the review on its own machine and sends the findings back as the answer** (recommended).
+>    It did this today for the `warn-sessions-end-at-logout` plan, because it is signed in there. The range is
+>    `4492ad95..a12928ba`. The sentence is the only text in the app that this plan changes. Nobody has to sign in, and
+>    nothing is waived. The cost is one more pass through the queue. It also depends on the monitor's machine still
+>    being signed in; if it isn't, option 2 is left.
+> 2. **Sign in to Antigravity on the machine that ran this plan, and send the plan back.** Start `agy` there without
+>    arguments and follow the sign-in. Any executor can pick the plan up again, so if you run them on several machines,
+>    each needs the sign-in. The executor that takes it then runs the review. This takes your time now, but later plans
+>    that change text in the app won't stop for this reason while the sign-in lasts.
+> 3. **Judge the sentence yourself, and waive the review for this plan.** This is the quickest, but the sentence then
+>    skips the check you require for all text in the app. The risk is small: a clumsy sentence that a later change can
+>    fix. Name any change you want in your answer.
+>
+> ### Where the work stands
+>
+> - #6147: Replace as guarded instead no longer changes your defaults.
+> - #6156: container templates are disabled when a host becomes a new machine.
+> - #6157: short Tailscale names match only the names Tailscale assigned. It holds the new sentence, its tests, the
+>   known gap in the rule that protects container hosts (`R-S6JK2`), and the changelog draft, which also says that the
+>   rename takes permission and that another machine holding the name has to give it up first.
+> - #6160: turning off folder trust survives a power loss.
+>
+> What remains after the review is to apply its findings to #6157, update the two tests that quote the sentence (and the
+> changelog draft if the meaning shifts), and deliver the report. A draft of that report is in the plan's record
+> (`plan/trust-stays-with-its-machine`).
 
-Farhelm now finds a Tailscale host only by the name Tailscale gave it, so a host saved under another name can become
-unreachable. If it still holds containers, Farhelm also refuses to change its address, and the user is stuck. The
-landing monitor decided on your behalf on 2026-12-25 to keep that refusal and have it name the way out: renaming the
-machine in Tailscale. That is built, tested and reviewed, and all four draft pull requests are up to date.
+The maintainer's answer:
 
-One required step is left: the review of that one new sentence. It has to run on Gemini 4 Neon through Antigravity, and
-the repository's rules allow no other model. Antigravity is signed out on the machine this plan runs on. The answer said
-to block again in that case and quote the sentence.
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". If the maintainer later decides differently, that is a follow-up, not a reason to stop this plan.
 
-### The new sentence
+**The wording review is done (option 1), so nobody has to sign in for this plan, and nothing is waived.** The landing
+monitor's machine is signed in to Antigravity. The monitor ran the review there as `.agents/user-facing-text-review.md`
+requires: on `gemini-4-neon` at `high` effort, over the whole stack as pushed (`4492ad95..a12928ba`). Its findings
+follow. Treat them like the findings of a review you ran yourself: take what is right, keep the meaning, and say in the
+report which ones you took and who ran the review.
 
-When Farhelm refuses to change the address of a Tailscale host because of its containers or recipe images, the refusal
-now ends with this. `dev` stands for the machine name in the saved address, without any login or network name:
+- Don't run the review again, unless you change user-visible wording beyond these findings. If you have to and
+  Antigravity is signed out where you are, block again and quote the changed sentences.
+- Findings 2 and 3 are about the two older refusals that the new sentence follows. They are part of this work, because
+  the user now reads the two sentences together. Change their words only. If one of the new wordings isn't true
+  somewhere the refusal is shown (removing the host, or changing its Tailscale setting), keep the old meaning there and
+  say so in the report.
+- Where a test, a rule or a changelog draft quotes a sentence you change, change it too. The rules' meaning stays as it
+  is.
 
-- "If Farhelm can't reach this host because its machine has a different name in Tailscale, renaming the machine there to
-  "dev" makes it reachable again, once no other machine has that name."
+### Findings, all in `crates/farhelm-helm/src/store/podman.rs`
 
-It follows the existing refusal, which is one of these two and hasn't changed:
-
-- "this host runs environments that must be deleted first: farhelm-sess-1a2b, farhelm-sess-3c4d"
-- "this host holds recipe images or helpers for my-recipe; clean up those recipes on this host before removing or
-  retargeting it"
-
-The user sees it when they save a new address in the host's settings. Farhelm doesn't check at that moment whether the
-host can be reached, which is why the sentence starts with "If". It doesn't say that the user is allowed to rename the
-machine. It is left out for a host saved by IP address, and when the user removes the host or changes its Tailscale
-setting.
-
-One known limit: on a network where Tailscale gives no machine a name, Farhelm goes by the name each machine reports for
-itself. Renaming the machine in Tailscale may not help there, but the sentence still appears, because Farhelm can't
-recognize such a network at that point.
-
-### The question
-
-How should the sentence get its review? The options:
-
-1. **The landing monitor runs the review on its own machine and sends the findings back as the answer** (recommended).
-   It did this today for the `warn-sessions-end-at-logout` plan, because it is signed in there. The range is
-   `4492ad95..a12928ba`. The sentence is the only text in the app that this plan changes. Nobody has to sign in, and
-   nothing is waived. The cost is one more pass through the queue. It also depends on the monitor's machine still being
-   signed in; if it isn't, option 2 is left.
-2. **Sign in to Antigravity on the machine that ran this plan, and send the plan back.** Start `agy` there without
-   arguments and follow the sign-in. Any executor can pick the plan up again, so if you run them on several machines,
-   each needs the sign-in. The executor that takes it then runs the review. This takes your time now, but later plans
-   that change text in the app won't stop for this reason while the sign-in lasts.
-3. **Judge the sentence yourself, and waive the review for this plan.** This is the quickest, but the sentence then
-   skips the check you require for all text in the app. The risk is small: a clumsy sentence that a later change can
-   fix. Name any change you want in your answer.
-
-### Where the work stands
-
-- #6147: Replace as guarded instead no longer changes your defaults.
-- #6156: container templates are disabled when a host becomes a new machine.
-- #6157: short Tailscale names match only the names Tailscale assigned. It holds the new sentence, its tests, the known
-  gap in the rule that protects container hosts (`R-S6JK2`), and the changelog draft, which also says that the rename
-  takes permission and that another machine holding the name has to give it up first.
-- #6160: turning off folder trust survives a power loss.
-
-What remains after the review is to apply its findings to #6157, update the two tests that quote the sentence (and the
-changelog draft if the meaning shifts), and deliver the report. A draft of that report is in the plan's record
-(`plan/trust-stays-with-its-machine`).
+1. The new sentence, on a host's settings when its address can't be changed.
+   - Before: "{reason}. If Farhelm can't reach this host because its machine has a different name in Tailscale, renaming
+     the machine there to "{name}" makes it reachable again, once no other machine has that name."
+   - After: "{reason} If Farhelm can't reach this host because it has a different name in Tailscale, renaming it there
+     to "{name}" makes it reachable again once no other machine uses that name."
+   - Why: "this host because its machine" splits one thing in two, and "machine" comes three times. The full stop after
+     the reason goes away only if the reasons get their own, as in findings 2 and 3.
+2. The refusal because of containers. It is also shown when the user removes the host or changes its Tailscale setting.
+   - Before: "this host runs environments that must be deleted first: {}"
+   - After, for one container: "This host still has a container to delete first: {}." For more: "This host still has
+     containers to delete first: {}."
+   - Why: users know these as containers, a stopped one isn't running, and the sentence before a capitalized one should
+     itself start with a capital and end with a full stop.
+3. The refusal because of recipe images, shown in the same places.
+   - Before: "this host holds recipe images or helpers for {}; clean up those recipes on this host before removing or
+     retargeting it"
+   - After: "This host still has recipe images or helpers for {}. Clean them up on this host first."
+   - Why: "retargeting" is an internal word and doesn't fit the Tailscale setting, and "those recipes" is wrong for one
+     recipe.
