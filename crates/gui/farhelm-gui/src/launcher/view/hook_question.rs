@@ -385,6 +385,9 @@ fn continue_launch(
             launcher.press_at(Some(shown.source), mark, window, cx);
         } else if setting_saved {
             launcher.hook_setup_saved = Some(shown_launch.is_some() || ready);
+        } else if !ready {
+            // Launch without is a press of Launch, so what refuses it shows beside the action, as for any press.
+            launcher.pressed = true;
         }
         cx.notify();
     });

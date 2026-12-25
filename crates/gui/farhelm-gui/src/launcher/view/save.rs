@@ -24,6 +24,9 @@ use crate::templates::save::Candidate;
 use crate::templates::save_panel::SavePanel;
 use crate::theme::{self, metrics};
 
+/// Why the panel does not open while a picked template waits for the model catalog.
+const WAIT_FOR_MODELS_TO_SAVE: &str = "Wait for the model list to load before saving a template";
+
 impl Launcher {
     /// Whether Save as template's save is in flight, when Cancel, Close and Escape hold still.
     pub(super) fn template_saving(&self, cx: &App) -> bool {
@@ -35,9 +38,17 @@ impl Launcher {
     /// Save as template: open the inline panel on what the draft holds now, with focus in its name field (R-MRGZF). Not
     /// while the panel is open or the YOLO question's host write is out. A draft whose Agent tab holds a retired
     /// container choice or a wrapper prefix that does not parse cannot be saved as it stands, and the launcher says why
-    /// on a plain line instead, as the old one did.
+    /// on a plain line instead, as the old one did. It says so too while a picked template still waits for the model
+    /// list: the panel would capture the draft without it, and the template could not apply under the open panel
+    /// (R-4VP47, R-B589R).
     fn open_save_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.save_panel.is_some() || self.yolo_in_flight(cx) {
+            return;
+        }
+        if !self.waiting_batches.is_empty() {
+            self.save_refusal = Some(WAIT_FOR_MODELS_TO_SAVE.into());
+            self.pressed = false;
+            cx.notify();
             return;
         }
         let mark = Mark::take(cx);
@@ -84,14 +95,18 @@ impl Launcher {
         });
         let name = panel.read(cx).name_focus(cx);
         self.save_panel = Some(panel);
-        // Template presses still waiting for the catalog read would edit the draft under the panel once it answers;
-        // while the panel is open a press changes nothing (R-Y78T9), so they are dropped, as a press
-        // of Launch drops them.
-        self.waiting_batches.clear();
         self.save_refusal = None;
         self.pressed = false;
         crate::focus::focus_in_layer(&name, &mark, window, cx);
         cx.notify();
+    }
+
+    /// The model list has settled, so its wait no longer keeps the panel closed. An applied template clears the line
+    /// with every other edit; this is for a waiting template that was then refused.
+    pub(super) fn save_wait_over(&mut self) {
+        if self.save_refusal.as_deref() == Some(WAIT_FOR_MODELS_TO_SAVE) {
+            self.save_refusal = None;
+        }
     }
 
     /// Close the panel without saving (its Cancel, or Escape), and put focus back where the launcher starts it, as the

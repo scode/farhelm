@@ -479,8 +479,8 @@ impl Owner {
     ///
     /// When nothing was written, there are two kinds of reason. A changed installation or a changed launch is
     /// something the answer found out, and stays as a note until the next edit or launch. The launcher's own refusal
-    /// (Save as template open, a host change, the source session busy) is drawn the way a refused press draws it,
-    /// recomputed every frame, so it goes as soon as its cause does.
+    /// (Save as template open, a template waiting for the model list, a host change, the source session busy) is drawn
+    /// the way a refused press draws it, recomputed every frame, so it goes as soon as its cause does.
     fn stale_permanent_answer(&self, ask: &YoloAsk, setting_saved: bool, cx: &mut App) {
         let Some(launcher) = &self.launcher else {
             return;
@@ -503,9 +503,10 @@ impl Owner {
                 launcher.note =
                     Some(super::Note::WakeRefusal(yolo_installation_refusal().into()));
             } else if launcher.refusal(cx).is_some() {
-                // The launcher's own refusal (Save as template open, a host change or the source busy) is often
-                // transient. Show it the way a refused press does, recomputed every frame, so it goes as soon as its
-                // cause does; a frozen note would keep telling the user to close a panel they already closed.
+                // The launcher's own refusal (Save as template open, a template waiting, a host change or the source
+                // busy) is often transient. Show it the way a refused press does, recomputed every frame, so it goes as
+                // soon as its cause does; a frozen note would keep telling the user to close a panel they already
+                // closed.
                 launcher.pressed = true;
                 launcher.note = None;
             } else {

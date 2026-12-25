@@ -855,6 +855,29 @@ fn restart_with_waits_for_the_template_repair_to_be_shown(cx: &mut TestAppContex
     assert_stops_for(&restarts(&mut helm, cx), "low");
 }
 
+/// Restart with waits for a picked template as New does, and says so in its own words: without the wait it would stop a
+/// working agent and start it again without the settings just picked (R-4VP47).
+///
+/// Specified: with an edit that could restart, and the template picked while the catalog read is out, a press sends no
+/// restart and says to wait for the model list. Once the read ends, a press restarts with the template's effort.
+#[gpui::test]
+fn restart_with_waits_for_a_picked_template(cx: &mut TestAppContext) {
+    let (mut helm, cx) = restarting_with_low_effort_template(cx);
+    edit_effort(cx);
+    assert_eq!(shown_refusal(cx), None, "the premise: Medium could restart");
+    keys(cx, crate::actions::QUICK_LAUNCH_CHORD);
+    test_support::click(cx, "launcher-launch");
+    assert!(any_open(cx), "the launcher stays");
+    assert_eq!(
+        shown_refusal(cx).as_deref(),
+        Some("Restart error. Wait for the model list to load before restarting")
+    );
+    // Its answer to the catalog read ends the wait.
+    assert!(restarts(&mut helm, cx).is_empty());
+    assert_eq!(draft(cx).agent.effort, Some(LaunchEffort::Low));
+    assert_stops_for(&[pressed(&mut helm, cx)], "low");
+}
+
 /// The action can be ready both before and after a template, with the same warning. Only the template itself tells
 /// the launch on screen from the one a click would send, so an old button must not send the new settings.
 ///

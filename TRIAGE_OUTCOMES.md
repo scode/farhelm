@@ -1002,29 +1002,6 @@
   included. The rule states the behavior.
 - Execution: planned in `plans/queue/launch-answers-tell-the-truth.md`
 
-## waiting-template-dropped-by-launch.md
-
-- Outcome: `fix spec+code`
-- Assessment: You open the launcher, apply a template while its list of agents and models is still loading, and press
-  Launch straight away. The session starts without the template's settings, and nothing says they were dropped.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  crates/gui/farhelm-gui/src/launcher/view.rs:~1165 (apply_batch) queues the template until the catalog arrives; submit
-  discards the queue after starting (~1770); Save as template discards it too (view/save.rs:~86). refusal never looks at
-  the queue, so no message appears. The catalog is read on the ordered lane (launcher.rs:131), so a slow earlier request
-  can stretch the wait. R-TZDNA, R-B589R and R-NBMCM specify the drop but give no reason.
-  launcher/templates/dispatch_tests.rs (launch_drops_the_batches_waiting_for_the_catalog) pins it; view_tests.rs
-  (a_clone_launches_while_the_catalog_read_is_out) requires that launching with no template waiting keeps working. The
-  form does show the settings that are really used. Not verified: How long the catalog read takes in practice. Bucket:
-  `high`. High is acceptable. If the lost template asked for guarded permissions the session could start in YOLO, but
-  the form shows that and hosts set to ask still ask, so not highest.
-- Decision: One question settled 21 findings: "Should Farhelm always use what you typed or chose last, and never take it
-  away?" The maintainer chose "Fix them all" on 2026-12-24: Your last choice wins, Launch waits for or includes what you
-  see being filled in, and focus and typed text stay where they are. For this finding that means `fix spec+code`. Rules
-  to change: R-TZDNA, R-NBMCM, R-B589R.
-- Completion criteria: Refuse Launch and Save as template, with a reason, while a template is waiting. Alternative: hold
-  the launch and send it once the template is applied. About 80 lines, tests included. The rule states the behavior.
-- Execution: planned in `plans/queue/launch-answers-tell-the-truth.md`
-
 ## waiting-template-overwrites-later-choices.md
 
 - Outcome: `fix spec+code`

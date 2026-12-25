@@ -348,8 +348,8 @@ Tests: 8. Covers: back-to-back bolt and number chords stack on New without submi
 
 replaced: back-to-back ⚡ presses applying in order to the open launcher's draft, each its own refusal unit, with Launch
 left to the user (`templates::dispatch_tests::presses_apply_to_the_open_launcher_in_order`), a press waiting for the
-launcher's catalog read (`a_press_waits_for_the_open_launchers_catalog`), a Launch press dropping presses still waiting
-for it (`launch_drops_the_batches_waiting_for_the_catalog`), a missing mark or failed read refused there without opening
+launcher's catalog read (`a_press_waits_for_the_open_launchers_catalog`), a Launch press refused while a press still
+waits for it (`launch_waits_for_a_picked_template`), a missing mark or failed read refused there without opening
 Templates (`a_missing_mark_or_failed_read_refuses_in_the_launcher`), a shortcut's refusal shown over a press's reason
 and a later press's reason shown over it (`a_shortcut_refusal_shows_over_a_press_reason`,
 `a_press_after_a_shortcut_refusal_shows_its_own_reason`), and a sequence in the launcher applying, or refusing a word or
@@ -879,8 +879,7 @@ orchestrator.
   template inputs were ready; it now records the missing loading state as an accepted gap. The GPUI launcher has no
   loading state: a pick opens New on its prefill at once, as the old switcher did, and applies the template once New's
   catalog read answers, helm-local and usually a frame or two. In that frame or two New takes edits, which the template
-  then applies over, and a press of Launch starts New's plain prefill and drops the pick, since a launch drops the
-  batches still waiting for the catalog.
+  then applies over; a press of Launch is refused with a reason until the template has applied (R-4VP47).
 
 - **A switcher pick shows the needs-more-choices banner.** The templates goal asks for the banner on an incomplete pick,
   so the GPUI app shows it once the template applies. The old app cleared it for the switcher's New (its `open_new` set

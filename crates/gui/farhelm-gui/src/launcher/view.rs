@@ -165,6 +165,13 @@ const SOURCE_BUSY: &str = "Wait for the current action on this session to finish
 /// a launch beside it would start a session the user had not finished choosing to keep.
 const TEMPLATE_PANEL_OPEN: &str = "Finish or cancel saving the template before launching.";
 
+/// Why Launch waits while something the user chose can only be applied once the model catalog is read: a template
+/// (R-4VP47) or a typed family word (R-BFTM7). The words name the list rather than a template, because a shortcut that
+/// will be refused waits in the same queue.
+const WAIT_FOR_MODELS: &str = "Wait for the model list to load before launching";
+/// [`WAIT_FOR_MODELS`] in Restart with.
+const WAIT_FOR_MODELS_TO_RESTART: &str = "Wait for the model list to load before restarting";
+
 /// Open the launcher on `draft`, on top of everything in `window`. `mark` is the [`Mark`] taken in the handler of the
 /// user's action that asked for it; nothing opens if the user moved on since (the layer manager's rule) or no UI
 /// session is connected. Returns the launcher's layer.
@@ -527,6 +534,7 @@ fn read_catalog(launcher: WeakEntity<Launcher>, window: AnyWindowHandle, cx: &mu
                 // The new model rows affect preselection. An explicit keyboard target in the model list follows its
                 // row, since the model field keeps it by what the row stands for, not by position.
                 cx.notify();
+                launcher.save_wait_over();
                 std::mem::take(&mut launcher.waiting_batches)
             })
             .unwrap_or_default();
@@ -798,9 +806,9 @@ pub(crate) struct Launcher {
     banner_expiry: Option<ticker::Deadline>,
     /// Template batches that arrived while the catalog read was out, with the window each was pressed in and the mark
     /// taken as it was pressed, applied in order once it answers ([`Launcher::apply_batch`]). A plain queue, with no
-    /// fence: the read answers once, and a reset drops the launcher with it. A press of Launch that sends its create
-    /// drops what is still waiting, since those batches spoke of the draft just launched and must not edit it while its
-    /// create is out.
+    /// fence: the read answers once, and a reset drops the launcher with it. While it holds anything, Launch and Save
+    /// as template are refused ([`Launcher::refusal`], R-4VP47), so nothing is sent or saved without a template the
+    /// user picked, and a launch that is out never has a batch waiting to edit its draft.
     waiting_batches: Vec<(AnyWindowHandle, Batch, Mark)>,
     /// A quick launch's second half, set by [`prepare_unseen`] and run once both reads have answered ([`after_reads`],
     /// `prepared`): kept here rather than in a callback so the launch slot stays the hidden launcher's only owner.
@@ -1210,6 +1218,8 @@ impl Launcher {
         if self.catalog.is_none() && self.catalog_error.is_none() {
             self.waiting_batches
                 .push((window.window_handle(), Box::new(edit), chosen));
+            // Launch is refused from here on (`refusal`), and nothing else redraws for a shortcut.
+            cx.notify();
             return;
         }
         self.apply_now(Box::new(edit), chosen, RetryAfter::UserAction, window, cx);
@@ -1426,6 +1436,10 @@ impl Launcher {
     /// still pending comes next for the same reason. Only a form opened from its notice can meet that one, since
     /// nothing else opens the launcher meanwhile.
     ///
+    /// A template still waiting for the model list refuses every launch (R-4VP47), before the draft's own reasons:
+    /// those speak of a draft the template is about to change. The wait always ends, since a failed read applies the
+    /// waiting templates too ([`read_catalog`]).
+    ///
     /// Every mode also refuses while the model field holds a model not yet applied, after the place's own reasons and
     /// before the draft's others: launching then would quietly use the old model while the field shows another
     /// (R-BFTM7). A checkout's wait for its folder is one of the others, so a launch can't start waiting for that
@@ -1442,6 +1456,15 @@ impl Launcher {
         }
         if self.save_panel.is_some() {
             return Some(TEMPLATE_PANEL_OPEN.into());
+        }
+        let restart = matches!(self.draft.mode, Mode::RestartWith(_));
+        let wait_for_models = if restart {
+            WAIT_FOR_MODELS_TO_RESTART
+        } else {
+            WAIT_FOR_MODELS
+        };
+        if !self.waiting_batches.is_empty() {
+            return Some(wait_for_models.into());
         }
         let hosts = self.hosts(cx);
         if let Some((id, registration)) = self.restart_registration(cx)
@@ -1461,12 +1484,12 @@ impl Launcher {
             account: &self.account,
         };
         if self.model_pending() {
-            let restart = matches!(self.draft.mode, Mode::RestartWith(_));
-            let reason = match (self.model_waits_for_catalog(cx), restart) {
-                (true, true) => "Wait for the model list to load before restarting",
-                (true, false) => "Wait for the model list to load before launching",
-                (false, true) => "Choose a model before restarting",
-                (false, false) => "Choose a model before launching",
+            let reason = if self.model_waits_for_catalog(cx) {
+                wait_for_models
+            } else if restart {
+                "Choose a model before restarting"
+            } else {
+                "Choose a model before launching"
             };
             return self
                 .draft
@@ -1815,12 +1838,10 @@ impl Launcher {
         }
         // Taken only here, where the launch goes out: a press that wakes the host launches on a later connection.
         self.launched_folder = self.check_key(cx);
-        if launch::start(cx.entity(), request, host, target, mark, window, cx) {
-            // Template batches still waiting for the catalog spoke of the draft just sent.
-            self.waiting_batches.clear();
-            if let Some(layer) = self.layer.take() {
-                layers::close(layer, window, cx);
-            }
+        if launch::start(cx.entity(), request, host, target, mark, window, cx)
+            && let Some(layer) = self.layer.take()
+        {
+            layers::close(layer, window, cx);
         }
     }
 
@@ -3580,7 +3601,6 @@ impl Launcher {
                 Install::of(&host),
             );
         }
-        self.waiting_batches.clear();
         if let Some(layer) = self.layer.take() {
             layers::close(layer, window, cx);
         }

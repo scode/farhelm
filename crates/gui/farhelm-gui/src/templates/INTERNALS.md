@@ -68,7 +68,7 @@ in the root parts `templates` and `templates-quick-launch`.
 - R-N1B4X: Cmd+J rows also draw the ⚡, the number key and a tag when `stacked_quick_launch_eligible` says New must
   complete the template, the same synchronous rule dispatch uses.
 - R-NBMCM: A pick from the switcher's templates section opens New on its prefill at once and applies the template as a
-  launcher press, never launching; a Launch press before it applies drops the pick.
+  launcher press, never launching; a Launch press before it applies is refused (R-TZDNA).
 - R-SETXJ: Switcher section picks, the Quick launch row and Cmd+J picks act only once the switcher has closed, and do
   nothing while the launcher is not free (R-QC80N).
 - R-9356G: A quick launch that starts from the page or shows New there also returns the sidebar from its Hosts panel to
@@ -83,16 +83,16 @@ in the root parts `templates` and `templates-quick-launch`.
 - R-0QTCA: While the session launcher holds the keyboard, a template press or completed sequence applies to its draft
   and leaves Launch to the user; who holds the keyboard is decided by a weak slot, never a downcast.
 - R-TZDNA: Each press or sequence in the launcher is its own batch against the catalog it read; a batch arriving during
-  the catalog read waits in order, or is dropped if Launch sends first.
+  the catalog read waits in order, and Launch and Save as template are refused with a reason while it waits.
 - R-QWG1W: A taken `tl:` row in the composer search is one batch, keeping the launch kind unless the template sets one.
 - R-VYHXV: Applying a batch by shortcut leaves focus where it is; when the batch's edits remove the focused control,
   focus goes to the launcher's search unless the user moved on (R-8E0C9).
 - R-MC5FK: While the launcher's open YOLO question's host write is out, a template press changes nothing; once an edit
   retires the question, presses apply again, since a retired question's write launches nothing (the launcher itself
   stays held until the write settles, R-JGR7C, R-Y0FQK).
-- R-B589R: While Save as template is open, shortcuts and template picks change nothing, waiting presses are dropped and
-  the prefix arms nothing; during a launch the launcher sent, a press on the page is taken without effect (details in
-  detail).
+- R-B589R: While Save as template is open, shortcuts and template picks change nothing and the prefix arms nothing; the
+  panel does not open while a press waits for the catalog (R-TZDNA); during a launch the launcher sent, a press on the
+  page is taken without effect (details in detail).
 
 **Application**
 
@@ -371,10 +371,11 @@ enforced_by: review
 
 A pick from the switcher's section (`dispatch::pick_from_switcher`) opens New on its prefill at once and applies the
 template to it as a press in the open launcher does, so it waits for New's catalog read. It never launches, and a press
-of Launch in that frame or two starts New's plain prefill and drops the pick, as it drops any batch still waiting.
+of Launch before it has applied is refused, as for any waiting batch (R-TZDNA).
 
 enforced_by: test:rows_tests.rs::a_switcher_pick_opens_new_with_the_template_and_never_launches,
-test:rows_tests.rs::a_pick_applies_its_template_once_the_catalog_is_read
+test:rows_tests.rs::a_pick_applies_its_template_once_the_catalog_is_read,
+test:rows_tests.rs::a_launch_right_after_a_pick_keeps_the_pick
 
 ### R-SETXJ: Switcher picks act once the switcher has closed
 
@@ -423,10 +424,10 @@ test:launcher_modes_tests.rs::a_number_key_does_nothing_while_a_dialog_is_open_o
 Beyond R-Y78T9: Each press or completed sequence is its own batch through the template application path, applied against
 the catalog the launcher has read; afterwards the launcher puts its text fields back in step with the draft. A batch
 that arrives while the launcher's catalog read is out waits in a plain ordered list and is applied when the read
-answers, or is dropped if a press of Launch sends the draft first.
+answers. Until then Launch and Save as template are refused with a reason (R-4VP47).
 
 enforced_by: test:dispatch_tests.rs::a_press_waits_for_the_open_launchers_catalog,
-test:dispatch_tests.rs::launch_drops_the_batches_waiting_for_the_catalog
+test:dispatch_tests.rs::launch_waits_for_a_picked_template
 
 ### R-QWG1W: A taken `tl:` row is one batch
 
@@ -455,14 +456,14 @@ review
 
 ### R-B589R: Shortcuts are inert while Save as template is open
 
-Beyond R-Y78T9: While Save as template's panel is open: a shortcut or template row pick changes nothing; presses still
-waiting for the catalog read are dropped; the sequence prefix arms nothing; and the launcher's text fields keep the
-prefix chord, as every other field does. A launch in flight hides its own launcher, so a press during it lands on the
-page and is taken without effect, unless the user opened a waiting form from its notice meanwhile (R-G2CDR): the press
-then applies to that form's draft (R-0QTCA).
+Beyond R-Y78T9: While Save as template's panel is open: a shortcut or template row pick changes nothing; the sequence
+prefix arms nothing; and the launcher's text fields keep the prefix chord, as every other field does. The panel does not
+open while a press still waits for the catalog read; the launcher says why. A launch in flight hides its own launcher,
+so a press during it lands on the page and is taken without effect, unless the user opened a waiting form from its
+notice meanwhile (R-G2CDR): the press then applies to that form's draft (R-0QTCA).
 
 enforced_by: test:dispatch_tests.rs::template_shortcuts_change_nothing_while_save_as_template_is_open,
-test:dispatch_tests.rs::a_press_waiting_for_the_catalog_is_dropped_when_save_as_template_opens
+test:dispatch_tests.rs::save_as_template_waits_for_a_picked_template
 
 ### R-P14BV: A batch applies all or nothing through hand edits
 
