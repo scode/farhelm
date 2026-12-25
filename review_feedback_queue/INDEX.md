@@ -1594,14 +1594,6 @@ consequences.
   (`farhelm-grid-model/src/paths.rs:503`) joins two long paths on consecutive rows into one that does not exist, so
   neither links; exactly two rows of `git diff --name-only` output can hit it (`R-1TGWM`).
 
-- [`parenthesis-cuts-printed-address.md`](parenthesis-cuts-printed-address.md) — `URLS`
-  (`farhelm-grid-model/src/links.rs:21`) ends a printed address at `(`, `)`, `!`, `*` or `'`, so clicking a Wikipedia
-  address such as `.../Rust_(programming_language)` opens `.../Rust_` instead.
-
-- [`bold-markdown-address-keeps-asterisk.md`](bold-markdown-address-keeps-asterisk.md) — The last character class of
-  `URLS` (`farhelm-grid-model/src/links.rs:23`) allows `*`, so clicking `**https://example.test/a**` opens `.../a*`, and
-  a bold `http://localhost:5173` is not a link.
-
 - [`suspended-card-golden-readiness-check-inert.md`](suspended-card-golden-readiness-check-inert.md) — Test harness:
   `session_pane_unready` waits for an enabled Resume by reading a `disabled` field nothing ever sets, so an early frame
   passes (`goldens/session_pane.rs:308`).

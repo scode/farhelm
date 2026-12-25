@@ -338,6 +338,112 @@ fn cjk_marks_end_printed_urls_on_and_off_the_grid() {
     }
 }
 
+/// The web addresses offered in `text`, checked to be the same printed on a terminal row and as a line of plain text,
+/// with the row's cells covering exactly the address.
+fn addresses(text: &str) -> Vec<&str> {
+    let plain: Vec<_> = farhelm_grid_model::text_links(text)
+        .into_iter()
+        .filter(|(kind, _)| *kind == LinkKind::Text)
+        .map(|(_, range)| range)
+        .collect();
+    let grid = model(
+        text.len() as u16,
+        vec![ascii(text, false, None)],
+        Vec::new(),
+    );
+    let cells: Vec<_> = grid
+        .row_links(0)
+        .iter()
+        .map(|link| {
+            let [range] = link.ranges.as_slice() else {
+                panic!("{text}: one row, one range: {link:?}");
+            };
+            let cells = range.start.col as usize..range.end.col as usize;
+            assert_eq!(link.uri, text[cells.clone()], "{text}");
+            cells
+        })
+        .collect();
+    assert_eq!(cells, plain, "{text}");
+    plain.into_iter().map(|range| &text[range]).collect()
+}
+
+/// Parentheses, quotes, `!` and `*` are legal in an address and also surround one in prose and Markdown. Ending at the
+/// first of them cut a Wikipedia address short, and the click opened another page; keeping one that belongs to the
+/// text opened a wrong address, or left a bold localhost address no link at all (R-D3RVW). Specified: what stands in
+/// pairs inside the address stays, and what belongs to the text around it does not.
+#[test]
+fn printed_urls_keep_their_parentheses_and_drop_the_texts() {
+    const WIKI: &str = "https://en.wikipedia.org/wiki/Rust_(programming_language)";
+    for around in [
+        "{}",
+        "({})",
+        "see {}.",
+        "(see {}), or",
+        "({}).",
+        "**{}**",
+        "'{}'",
+    ] {
+        assert_eq!(addresses(&around.replace("{}", WIKI)), [WIKI], "{around}");
+    }
+    for (text, expected) in [
+        // Emphasis, with the mark closing right behind the address or further along.
+        ("**https://a.test/x**", &["https://a.test/x"][..]),
+        ("*https://a.test/x*", &["https://a.test/x"]),
+        ("**see https://a.test/x**.", &["https://a.test/x"]),
+        ("**https://a.test/x**text", &["https://a.test/x"]),
+        ("**https://a.test**", &["https://a.test"]),
+        ("**http://localhost:5173**", &["http://localhost:5173"]),
+        ("**http://localhost:5173/**", &["http://localhost:5173/"]),
+        // A quoted address with more text behind it, and `'`, `!` and `*` that are the address's own.
+        ("'https://a.test/x'and", &["https://a.test/x"]),
+        (
+            "https://a.test/it's!here*too?q=(1)&r='2'",
+            &["https://a.test/it's!here*too?q=(1)&r='2"],
+        ),
+        ("https://a.test/x!*'", &["https://a.test/x"]),
+        // A quote or emphasis that opened further back, so only what follows the closing mark tells.
+        (
+            "const help = 'See https://a.test/x';",
+            &["https://a.test/x"],
+        ),
+        (
+            "['GET https://a.test/x','GET https://b.test/y']",
+            &["https://a.test/x", "https://b.test/y"],
+        ),
+        ("**Docs: https://a.test/x**;", &["https://a.test/x"]),
+        // Accepted limits: a `;` stays, and a mark that opened further back with text directly behind it is taken along.
+        ("see https://a.test/x; then", &["https://a.test/x;"]),
+        ("'See https://a.test/x'and", &["https://a.test/x'and"]),
+        // The text's own parentheses, directly after a host as well.
+        ("https://example.test/x)", &["https://example.test/x"]),
+        ("(https://a.test)", &["https://a.test"]),
+        ("https://a.test/x(see the docs)", &["https://a.test/x"]),
+        // Two addresses without a space between them.
+        (
+            "[a](https://a.test/x)(https://b.test/y)",
+            &["https://a.test/x", "https://b.test/y"],
+        ),
+        (
+            "[https://a.test/x](https://b.test/y)",
+            &["https://a.test/x", "https://b.test/y"],
+        ),
+        (
+            "['https://a.test/x','https://b.test/y']",
+            &["https://a.test/x", "https://b.test/y"],
+        ),
+        (
+            "([Rust](https://a.test/Rust_(p)),[C](https://c.test/))",
+            &["https://a.test/Rust_(p)", "https://c.test/"],
+        ),
+        // A doubled scheme reads as a host named `https`, as it always has.
+        ("https://https://a.test/x", &["https://https://a.test/x"]),
+        // A scheme with no host is no address, and the search goes on behind it.
+        ("https://)https://a.test/x", &["https://a.test/x"]),
+    ] {
+        assert_eq!(addresses(text), expected, "{text}");
+    }
+}
+
 /// A URL can continue over soft wraps; underlining follows cell ranges, while
 /// evidence includes the neighboring boundary whose edit could extend it.
 #[test]

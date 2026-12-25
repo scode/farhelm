@@ -6,7 +6,7 @@ implements = ["terminal-core","terminal-links","file-links","direct-agents","ope
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "what ends a printed address or path (R-D3RVW, R-E1B0S) takes the summary to 2.55 KB, over the 2.5 KB cap; left for summary maintenance"
+reason = "what ends a printed address or path (R-D3RVW, R-E1B0S) takes the summary to 2.64 KB, over the 2.5 KB cap; left for summary maintenance"
 +++
 
 # Grid model: contract
@@ -39,7 +39,8 @@ in the crate's `README.md` and has no rules here yet.
 - R-V6974: A run is unseen when it has something to draw and its WCAG contrast against its background is below 1.35:1
   (dim text modeled as a half-alpha blend of encoded sRGB): printed URL detection blanks it and hyperlink identity
   leaves it out.
-- R-D3RVW: U+2500–U+259F and the marks R-N67K8 lists delimit printed URLs on the grid and in `text_links`.
+- R-D3RVW: U+2500–U+259F and the marks R-N67K8 lists delimit printed URLs on the grid and in `text_links`; of the
+  punctuation and `*` emphasis around a URL, only what the detail lists is left out of it.
 - R-53NPC: One OSC 8 resolver gives all visible ranges and one disclosure per link (R-CS2FZ). Over budget (R-6JPXJ),
   return only the hovered range and warn incomplete with no label on every row.
 - R-WESKB: Within budget, changes to visible text or unseen target ink on any row change the link, prompting a fresh
@@ -142,8 +143,16 @@ test:tests/links.rs::a_printed_link_ends_before_hidden_text
 Box Drawing and Block Elements often frame table cells. A border against a host name can make the URL unparseable.
 Against a path it can silently include the next column.
 
+`'`, `!`, `*`, `(` and `)` may stand inside a URL after its host. The URL ends before the first `)` that closes no `(`
+in the URL, before a `(` that nothing in the URL closes, before the `](` of a Markdown link, before `';`, `*;` or `','`,
+and before the next `'` or `*` when the same character stands directly before the URL. Trailing `'`, `:`, `,`, `.`, `!`,
+`?`, `~`, `[`, `]` and `*` are dropped; a balanced `)` stays, and so does a `;`. A quote or `*` that opened further back
+ends the URL only in the cases above. With other text directly behind it, as in `'See https://a.test/x'and`, it and that
+text become part of the URL (accepted).
+
 enforced_by: test:tests/links.rs::table_borders_end_printed_urls_on_and_off_the_grid,
-test:tests/links.rs::cjk_marks_end_printed_urls_on_and_off_the_grid
+test:tests/links.rs::cjk_marks_end_printed_urls_on_and_off_the_grid,
+test:tests/links.rs::printed_urls_keep_their_parentheses_and_drop_the_texts
 
 ### R-53NPC: One extent for the link and its warning
 
