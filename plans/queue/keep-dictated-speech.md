@@ -660,105 +660,256 @@ confirmation or a choice this replaces, the entry says so (R-SMCM7, R-4DGJ9).
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-25 (claim e5111c).
+### 2026-12-25: answer to a blocked question
 
-### In short
+The question, as the executor put it:
 
-The work is finished: four draft pull requests, with passing tests and every other review done. One required step is
-left, the review of the new wording in the app. It has to run on Gemini 4 Neon through Antigravity, and Antigravity is
-signed out on the machine this plan ran on. The repository's rules allow no other model for it.
+> Blocked on 2026-12-25 (claim e5111c).
+>
+> ### In short
+>
+> The work is finished: four draft pull requests, with passing tests and every other review done. One required step is
+> left, the review of the new wording in the app. It has to run on Gemini 4 Neon through Antigravity, and Antigravity is
+> signed out on the machine this plan ran on. The repository's rules allow no other model for it.
+>
+> ### What the plan is about
+>
+> When something interrupted a dictated prompt, Farhelm threw the recording away: the microphone failed, the agent
+> exited, the host disconnected or was suspended, the upload failed, you switched to another session, or Farhelm quit.
+> You decided during triage on 2026-12-24 that dictated speech is kept in all these cases. With this plan, the recording
+> stays on the computer you dictated on. A bar in its session offers it, or a notice when that bar isn't on screen, and
+> you can send it, continue it or discard it.
+>
+> ### The question
+>
+> How should the wording get its review? The options:
+>
+> 1. **The landing monitor runs the review on its own machine and puts the findings in the answer** (recommended). It
+>    did this for earlier plans, because it is signed in there. The range is
+>    `1a402be56e265c74ad0798a265ec33cce83dec99..8f3bdd0cb4d2359c11dbeee9b580f41ec62381af`. Nobody has to sign in and
+>    nothing is waived. The cost is one more pass through the queue.
+> 2. **Sign in to Antigravity on the machine that ran this plan, and send the plan back.** Start `agy` there without
+>    arguments and follow the sign-in. Any executor can pick the plan up again, so each machine that runs one needs it.
+>    Later plans that change app text then won't stop there for this reason.
+> 3. **Judge the wording yourself, from the list below, and waive the review for this plan.** The risk is clumsy or
+>    misleading wording around buttons that send or discard a recording. The review doesn't check whether recordings are
+>    kept; the tests cover that. Name any change you want in your answer.
+>
+> ### The new wording
+>
+> "(reason)" and "(session)" are placeholders. The brackets around a time, as in "(0:42)", do appear on screen. Titles,
+> times and counts vary.
+>
+> The bar's first line says why the recording is waiting. It is one of these, or the microphone's own error, or
+> "Uploading the recording…":
+>
+> - "The microphone wasn't ready after 10 minutes."
+> - "Recording stopped when you switched away."
+> - "Recording stopped when you left Farhelm."
+> - "Recording stopped because the agent ended."
+> - "Recording stopped because the session disconnected."
+> - "Recording stopped because the host was suspended."
+> - "Farhelm closed while you were recording."
+> - "Couldn't upload the recording: (reason)". When the recording may have arrived anyway, this follows: "It may have
+>   arrived anyway. Sending again may add a second copy." The reason is an existing upload error, from the host or from
+>   Farhelm, or one of two new ones: "Farhelm closed before it was sent." or "Farhelm disconnected before it was sent."
+> - "The upload was cut off and may have arrived. Sending again may add a second copy."
+> - "Not sent to the agent, because you switched away." The same sentence can end in "because it was waiting for an
+>   answer", "because it ended", "because the session disconnected" or "because all attachment slots are in use".
+>
+> The bar's second line, for example: "Voice recording · 0:42 · Saved on this computer". With several recordings it
+> starts with "1 of 2 recordings". It can say "Not saved: it will be lost if Farhelm quits" instead, and end with "· 1
+> more uploading".
+>
+> The bar's buttons and their hover text:
+>
+> - "Send": "Send this recording as a voice prompt"
+> - "Continue": "Record more and add it to this recording"
+> - "Discard": "Discard this recording"
+> - A microphone button, with the existing hover text "Choose microphone"
+> - When a button can't work: "Restart the agent first" or "Wait for Farhelm to reconnect, or resume the host". On
+>   Continue and the microphone button, also "Wait for the last recording to finish". In chat view, also "All 32
+>   attachment slots are in use. Remove an attachment first.", which you see too when you start dictating with every
+>   slot taken.
+>
+> The notice while the session exists:
+>
+> - "Voice recording for "fix login" (0:42) is saved on this computer.", followed by the bar's first line
+> - "Open session", unless the agent's tab is already open: "Open the session this recording belongs to"
+> - "Discard": "Discard this recording"
+> - "Dismiss": "Hide this notice and keep the recording in its session"
+>
+> The notice once the session is gone:
+>
+> - "The session "fix login" is gone. Its voice recording (0:42) is still saved on this computer."
+> - "Send to "(session)"": "Send to "(session)" as a voice prompt". When no session can take it, this is a disabled
+>   "Send to the open session": "Open a session with a running agent first".
+> - "Discard": "Discard this recording"
+>
+> In either notice, a recording that couldn't be saved "is not saved and will be lost if Farhelm quits."
+>
+> Other messages:
+>
+> - "The microphone wasn't ready after 10 minutes. What you had already recorded is kept in its session. Check
+>   microphone access in macOS or choose another input."
+> - "Farhelm couldn't delete a voice recording from this computer. It will be offered again the next time Farhelm
+>   starts."
+>
+> ### Where the work stands
+>
+> - [#6180](https://github.com/scode/farhelm/pull/6180/changes): a lost microphone keeps the recording.
+> - [#6187](https://github.com/scode/farhelm/pull/6187/changes): an agent that exits or a lost connection keeps it.
+> - [#6217](https://github.com/scode/farhelm/pull/6217/changes): a failed upload keeps it.
+> - [#6244](https://github.com/scode/farhelm/pull/6244/changes): a recording you sent still uploads after you switch
+>   away, then waits in its session until you press Send again.
+>
+> After the review, the next executor applies its findings, updates the tests and pictures that quote the wording, and
+> delivers. A draft of the report is in the plan's record (`plan/keep-dictated-speech`).
 
-### What the plan is about
+The maintainer's answer:
 
-When something interrupted a dictated prompt, Farhelm threw the recording away: the microphone failed, the agent exited,
-the host disconnected or was suspended, the upload failed, you switched to another session, or Farhelm quit. You decided
-during triage on 2026-12-24 that dictated speech is kept in all these cases. With this plan, the recording stays on the
-computer you dictated on. A bar in its session offers it, or a notice when that bar isn't on screen, and you can send
-it, continue it or discard it.
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". If the maintainer later decides differently, that is a follow-up, not a reason to stop this plan.
 
-### The question
+**The answer is the first option. The wording review is done, so nobody has to sign in for this plan, and nothing is
+waived.** The landing monitor's machine is signed in to Antigravity. The monitor ran the review there as
+`.agents/user-facing-text-review.md` requires: on `gemini-4-neon` at `high` effort, over the whole stack as pushed
+(`1a402be5..8f3bdd0c`, #6180 to #6244). Its findings follow in full. Treat them like the findings of a review you ran
+yourself: take what is right, keep the meaning, and say in the report which ones you took and who ran the review.
 
-How should the wording get its review? The options:
+- Don't run the review again, unless you change user-visible wording beyond these findings. If you have to and
+  Antigravity is signed out where you are, block again and name the changed sentences.
+- Some findings need a little code beside the words, such as a tooltip or a count that depends on the bar's state. Take
+  those where the reviewer's reading of the code is right and the change stays small. Give them the ordinary code
+  review, and leave a larger one out with the reason in the report.
+- Every text about an upload that may have gone through must keep saying that sending again may add a second copy. Check
+  in the code that "on the host" is true of what may be duplicated before you write it.
+- Where a rule, a test, a changelog draft or a reference picture quotes a sentence you change, change it too. The rules'
+  meaning stays as it is.
+- Then rerun the tests that quote the messages and deliver.
 
-1. **The landing monitor runs the review on its own machine and puts the findings in the answer** (recommended). It did
-   this for earlier plans, because it is signed in there. The range is
-   `1a402be56e265c74ad0798a265ec33cce83dec99..8f3bdd0cb4d2359c11dbeee9b580f41ec62381af`. Nobody has to sign in and
-   nothing is waived. The cost is one more pass through the queue.
-2. **Sign in to Antigravity on the machine that ran this plan, and send the plan back.** Start `agy` there without
-   arguments and follow the sign-in. Any executor can pick the plan up again, so each machine that runs one needs it.
-   Later plans that change app text then won't stop there for this reason.
-3. **Judge the wording yourself, from the list below, and waive the review for this plan.** The risk is clumsy or
-   misleading wording around buttons that send or discard a recording. The review doesn't check whether recordings are
-   kept; the tests cover that. Name any change you want in your answer.
+### Findings
 
-### The new wording
+1. **Location**: `crates/gui/farhelm-gui/src/voice/files.rs:109-112` — Kept voice recording bar (terminal and
+   Antigravity (Farhelm)) and window notice (`Stopped::UploadUnclear`)
+   - **Before**:
+     `"Couldn't upload the recording: {reason} It may have arrived anyway. Sending again may add a second copy."`
+   - **After**:
+     `"Couldn't confirm the upload: {reason}{period_if_missing} The recording may already be on the host, so sending again may add a second copy."`
+     (append `.` outside the isolated host-text span when `{reason}` does not end with `.`, `!`, or `?`)
+   - **Why**: Composed-string hygiene and accuracy — most host/helm reasons (such as `HTTP 502 with no error details` or
+     `Upload succeeded, but the server didn't return a file path`) omit a trailing period so they run straight into
+     `It`, leading with `"Couldn't upload"` contradicts `Upload succeeded` and `"may have arrived anyway"`, and naming
+     the host clarifies that only the uploaded file (not the agent prompt) may be duplicated.
 
-"(reason)" and "(session)" are placeholders. The brackets around a time, as in "(0:42)", do appear on screen. Titles,
-times and counts vary.
+2. **Location**: `crates/gui/farhelm-gui/src/voice/files.rs:113-114` — Kept voice recording bar and window notice
+   (`Stopped::UploadUnknown`)
+   - **Before**: `"The upload was cut off and may have arrived. Sending again may add a second copy."`
+   - **After**:
+     `"The upload was cut off, so the recording may already be on the host. Sending again may add a second copy."`
+   - **Why**: Clarity and accuracy — an upload does not "arrive", and naming the host makes clear that only the file
+     upload (not a prompt to the agent) may have gone through and be duplicated.
 
-The bar's first line says why the recording is waiting. It is one of these, or the microphone's own error, or "Uploading
-the recording…":
+3. **Location**: `crates/gui/farhelm-gui/src/voice/files.rs:101-108` — Kept voice recording bar, bar tooltip/accessible
+   label (`overlay.rs:456`), and window notice (`Stopped::UploadRefused`)
+   - **Before**: `"Couldn't upload the recording: {reason}"` (composed directly with `" {detail}"` in `overlay.rs:456`
+     and with `TransferError::NotSent`'s `"the request did not reach the helm: ..."` or `accepts_kept`'s
+     `"Restart the agent first"`)
+   - **After**: `"Couldn't upload the recording: {reason}{period_if_missing}"` (append `.` outside the isolated
+     host-text span when `{reason}` does not end with `.`, `!`, or `?`, and avoid passing `accepts_kept` imperative
+     button tooltips like `"Restart the agent first"` or `TransferError::NotSent`'s extra colon verbatim after
+     `"Couldn't upload the recording: "`)
+   - **Why**: Composed-string hygiene — reasons without terminal punctuation run directly into `Voice recording · …` in
+     the hover tooltip and screen-reader status label, and `TransferError::NotSent` produces a double colon
+     (`Couldn't upload the recording: the request did not reach the helm: …`).
 
-- "The microphone wasn't ready after 10 minutes."
-- "Recording stopped when you switched away."
-- "Recording stopped when you left Farhelm."
-- "Recording stopped because the agent ended."
-- "Recording stopped because the session disconnected."
-- "Recording stopped because the host was suspended."
-- "Farhelm closed while you were recording."
-- "Couldn't upload the recording: (reason)". When the recording may have arrived anyway, this follows: "It may have
-  arrived anyway. Sending again may add a second copy." The reason is an existing upload error, from the host or from
-  Farhelm, or one of two new ones: "Farhelm closed before it was sent." or "Farhelm disconnected before it was sent."
-- "The upload was cut off and may have arrived. Sending again may add a second copy."
-- "Not sent to the agent, because you switched away." The same sentence can end in "because it was waiting for an
-  answer", "because it ended", "because the session disconnected" or "because all attachment slots are in use".
+4. **Location**: `crates/gui/farhelm-gui/src/voice/recordings.rs:38-40` — Kept voice recording bar and window notice for
+   queued uploads interrupted before starting (`CLOSED_FIRST`, `DISCONNECTED_FIRST`)
+   - **Before**: `"Farhelm closed before it was sent."` / `"Farhelm disconnected before it was sent."` (rendered as
+     `"Couldn't upload the recording: Farhelm closed before it was sent."` /
+     `"Couldn't upload the recording: Farhelm disconnected before it was sent."`)
+   - **After**: `"Farhelm closed before the upload started."` / `"Farhelm disconnected before the upload started."`
+   - **Why**: Clarity — the user already pressed Send, so `"before it was sent"` reads as contradictory and leaves
+     unclear that nothing was uploaded yet (so sending again won't add a second copy).
 
-The bar's second line, for example: "Voice recording · 0:42 · Saved on this computer". With several recordings it starts
-with "1 of 2 recordings". It can say "Not saved: it will be lost if Farhelm quits" instead, and end with "· 1 more
-uploading".
+5. **Location**: `crates/gui/farhelm-gui/src/voice/files.rs:115-127` — Kept voice recording bar and window notice
+   (`Stopped::NotSent`)
+   - **Before**:
+     - `"Not sent to the agent, because you switched away."`
+     - `"Not sent to the agent, because it was waiting for an answer."`
+     - `"Not sent to the agent, because it ended."`
+     - `"Not sent to the agent, because the session disconnected."`
+     - `"Not sent to the agent, because all attachment slots are in use."`
+   - **After**:
+     - `"Not sent to the agent because you switched away."`
+     - `"Not sent because the agent was waiting for an answer."`
+     - `"Not sent because the agent ended."`
+     - `"Not sent to the agent because the session disconnected."`
+     - `"Not sent to the agent because all attachment slots are in use."`
+   - **Why**: Natural phrasing and clarity — drops the stilted comma before `because` (inconsistent with
+     `"Recording stopped because…"` right below) and removes the ambiguous `"it"` that follows `"Voice recording…"` in
+     the window notice.
 
-The bar's buttons and their hover text:
+6. **Location**: `crates/gui/farhelm-gui/src/voice/overlay.rs:451-454` — Kept voice recording bar subtitle (`kept_bar`)
+   - **Before**: `" · {kept.uploading} more uploading"` (shown unconditionally whenever `kept.uploading > 0`)
+   - **After**: `" · {kept.uploading} more uploading"` only when `uploading` is `true` (`kept.reason.is_none()`); when
+     `uploading` is `false`, `" · 1 other recording uploading"` (for `1`) or
+     `" · {kept.uploading} other recordings uploading"` (for `> 1`)
+   - **Why**: Surface/state accuracy — when the bar shows a waiting recording (not an uploading one),
+     `"1 more uploading"` falsely implies the recording currently shown is uploading too.
 
-- "Send": "Send this recording as a voice prompt"
-- "Continue": "Record more and add it to this recording"
-- "Discard": "Discard this recording"
-- A microphone button, with the existing hover text "Choose microphone"
-- When a button can't work: "Restart the agent first" or "Wait for Farhelm to reconnect, or resume the host". On
-  Continue and the microphone button, also "Wait for the last recording to finish". In chat view, also "All 32
-  attachment slots are in use. Remove an attachment first.", which you see too when you start dictating with every slot
-  taken.
+7. **Location**: `crates/gui/farhelm-gui/src/voice/overlay.rs:536-542` and
+   `crates/gui/farhelm-gui/src/voice/notice.rs:144` — `Discard` button tooltip on the kept voice recording bar and
+   window notice
+   - **Before**: `"Discard this recording"`
+   - **After**: `"Delete this recording permanently"`
+   - **Why**: Tooltip hygiene and data-loss clarity — avoids repeating the `Discard` button's own label and makes the
+     irreversible consequence clear alongside `Dismiss` (`"Hide this notice and keep the recording in its session"`).
 
-The notice while the session exists:
+8. **Location**: `crates/gui/farhelm-gui/src/voice/overlay.rs:562-569` — `Send` button tooltip on the kept voice
+   recording bar (`kept_bar`)
+   - **Before**: `"Send this recording as a voice prompt"` (in all states, including `Stopped::UploadUnknown` and
+     `Stopped::UploadUnclear`)
+   - **After**: `"Send again (may add a second copy on the host)"` when `kept.reason` is
+     `Some(Stopped::UploadUnknown | Stopped::UploadUnclear(_))`; keep `"Send this recording as a voice prompt"`
+     otherwise
+   - **Why**: Safety/clarity — in compact mode (`KEPT_TEXT_COMPACT`, 2 lines), a long `UploadUnclear` error can push the
+     second-copy warning below the scroll fold, so repeating it on the `Send` button tooltip keeps the warning visible
+     right where the user clicks.
 
-- "Voice recording for "fix login" (0:42) is saved on this computer.", followed by the bar's first line
-- "Open session", unless the agent's tab is already open: "Open the session this recording belongs to"
-- "Discard": "Discard this recording"
-- "Dismiss": "Hide this notice and keep the recording in its session"
+9. **Location**: `crates/gui/farhelm-gui/src/voice/overlay.rs:547-550` and `608-617` — Microphone picker tooltip on the
+   kept voice recording bar (`Picker::Kept`)
+   - **Before**: `"Choose microphone"` (even when `kept.reason` is a microphone failure)
+   - **After**: `"Choose a microphone and continue recording"` when `kept.reason` is `Some(reason)` with
+     `reason.microphone()`; keep `"Choose microphone"` otherwise
+   - **Why**: Action clarity — when a microphone problem stopped the recording (`R-PPJJJ`, `R-3J7J9`), picking a
+     microphone immediately opens it and resumes recording hands-free, which `"Choose microphone"` does not tell the
+     user.
 
-The notice once the session is gone:
+10. **Location**: `crates/gui/farhelm-gui/src/voice/overlay.rs:497` — Disabled `Continue` and microphone picker tooltip
+    on the kept voice recording bar (`kept_bar`)
+    - **Before**: `"Wait for the last recording to finish"`
+    - **After**: `"Wait for the previous recording to finish"`
+    - **Why**: Clarity — `"the last recording"` can be misread as the final recording in a multi-recording queue rather
+      than the recording that was just sent and is still draining.
 
-- "The session "fix login" is gone. Its voice recording (0:42) is still saved on this computer."
-- "Send to "(session)"": "Send to "(session)" as a voice prompt". When no session can take it, this is a disabled "Send
-  to the open session": "Open a session with a running agent first".
-- "Discard": "Discard this recording"
+11. **Location**: `crates/gui/farhelm-gui/src/voice/notice.rs:121-128` — Window notice when a recording's session is
+    gone and has no title (`Place::Gone`, `self.title.is_none()`)
+    - **Before**: `"The session is gone. Its voice recording ({length}) is still saved on this computer."` /
+      `"The session is gone. Its voice recording ({length}) is not saved and will be lost if Farhelm quits."`
+    - **After**:
+      `"The session for a voice recording ({length}) is gone. The recording is still saved on this computer."` /
+      `"The session for a voice recording ({length}) is gone. The recording is not saved and will be lost if Farhelm quits."`
+      (keep `"The session \"{title}\" is gone. Its voice recording ({length}) …"` when `self.title` is `Some`)
+    - **Why**: Clarity — without a session name, `"The session is gone."` reads as if the user's currently open session
+      vanished.
 
-In either notice, a recording that couldn't be saved "is not saved and will be lost if Farhelm quits."
-
-Other messages:
-
-- "The microphone wasn't ready after 10 minutes. What you had already recorded is kept in its session. Check microphone
-  access in macOS or choose another input."
-- "Farhelm couldn't delete a voice recording from this computer. It will be offered again the next time Farhelm starts."
-
-### Where the work stands
-
-- [#6180](https://github.com/scode/farhelm/pull/6180/changes): a lost microphone keeps the recording.
-- [#6187](https://github.com/scode/farhelm/pull/6187/changes): an agent that exits or a lost connection keeps it.
-- [#6217](https://github.com/scode/farhelm/pull/6217/changes): a failed upload keeps it.
-- [#6244](https://github.com/scode/farhelm/pull/6244/changes): a recording you sent still uploads after you switch away,
-  then waits in its session until you press Send again.
-
-After the review, the next executor applies its findings, updates the tests and pictures that quote the wording, and
-delivers. A draft of the report is in the plan's record (`plan/keep-dictated-speech`).
+12. **Location**: `crates/gui/farhelm-gui/src/voice/notice.rs:176-184` — `Send to` button label and tooltip on the
+    gone-session window notice (`Place::Gone`, `send_to: Some(Destination { title, .. })`)
+    - **Before**: `"Send to \"{title}\""` and `"Send to \"{title}\" as a voice prompt"` (even when `title` is empty)
+    - **After**: When `title.raw().is_empty()`, use `"Send to the open session"` and
+      `"Send to the open session as a voice prompt"`; keep the quoted form when `title` is nonempty
+    - **Why**: Composed-string hygiene — `open_agent` does not filter out empty session titles, so an untitled open
+      session renders empty quotes (`Send to ""`).
