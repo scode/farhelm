@@ -3025,26 +3025,6 @@
   needs a new hook in production code. About 75 lines, tests included.
 - Execution: planned in `plans/queue/tests-supervisor-sessions.md`
 
-## delete-unreadable-host-record-untested.md
-
-- Outcome: `fix code`
-- Assessment: When the file that says which processes belong to a session is damaged, deleting that session must refuse
-  instead of leaving a running agent behind with nothing listing it. It does refuse today, but a later change could
-  break that without any test noticing. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  crates/farhelm-supervisor/src/service/session_hosts.rs:430-445 reads each launch record with `?`, so an undecodable
-  one fails the Delete, as R-M9NRD asks. The only test with an undecodable terminal record is
-  an_unreadable_launch_record_leaves_its_session_unavailable (service/core/tests/host_terminals.rs:2360), which never
-  deletes. The other users of tab_host_record_path there (2778, 3440, 3599, 5103) work with valid records. R-M9NRD names
-  review as part of its enforcement. Not verified: No mutation was run to show that the suite stays green. Bucket:
-  `other`. `other` is right: test only, the product is correct today.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Add a test that corrupts the agent's record, deletes, and checks that the Delete is refused and
-  the session row stays; repeat for a shell tab's record. About 50 lines, tests included.
-- Execution: planned in `plans/queue/tests-supervisor-sessions.md`
-
 ## omp-permission-test-checks-helper.md
 
 - Outcome: `fix spec+code`

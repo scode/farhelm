@@ -1743,10 +1743,6 @@ consequences.
   (`host_relaunches.rs:1786` and a direct `history_seed` call), but neither depends on the wait in `restart_seed`, nor
   on its five-second bound.
 
-- [`delete-unreadable-host-record-untested.md`](delete-unreadable-host-record-untested.md) — Test gap: `R-M9NRD` says
-  Delete must refuse on an unreadable launch record, but its tests cover only decoding and direct agents, not the
-  terminal and tab branch (`session_hosts.rs:437`).
-
 - [`omp-permission-test-checks-helper.md`](omp-permission-test-checks-helper.md) — Test evidence:
   `omp_approval_mode_witness_rejects_wrong_shapes` (`structured_launches.rs:2908`), cited by `R-Z7D9B`, never runs
   launch code and expects `yolo` as the default where the product uses `write`.
