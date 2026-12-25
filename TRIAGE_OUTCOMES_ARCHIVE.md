@@ -72027,3 +72027,53 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   alike. About 45 lines, tests included.
 - Execution: Fixed as decided. Change `yynzwqvr`, bookmark `plan/host-uninstall-is-complete/06-close-tunnels`,
   [#6390](https://github.com/scode/farhelm/pull/6390/changes).
+
+## direct-reconnect-backoff-never-resets.md
+
+- Outcome: `fix code`
+- Assessment: A session in the Farhelm interface has been running for days and lost its connection to the agent a few
+  times, or once for a quarter of a minute. From then on even a tiny interruption can leave the session showing as
+  unknown for up to ten seconds, and messages you send in that time are refused. Nothing is lost and it recovers by
+  itself. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. runtime.rs:3657 sets the delay
+  once, 3755 waits it and 3758 doubles it after every lost or refused connection up to 10 s (269-271). Nothing resets it
+  after a successful adoption. shared.wake cuts the wait short only on a close. Terminal sessions limit reconnects
+  within a time window instead, so they recover (hosts/terminal.rs, reconnect: reconnects.retain by RECONNECT_WINDOW).
+  The finding's figures are right: 200 ms doubling reaches the cap after six losses. Not verified: How often a healthy
+  local connection drops, for example on a loaded machine or after sleep. Bucket: `other`. other is right: at most ten
+  seconds of delay and nothing lost.
+- Decision: One question settled 29 findings: "Should one slow, failed or oversized thing be kept from breaking or
+  blocking everything around it?" The maintainer chose "Fix all" on 2026-12-24: Farhelm retries a failed check before
+  giving up, does slow work without holding up other actions, and refuses an oversized request instead of dropping the
+  connection. Whatever it does to be faster falls back to the slower way when it fails. For this finding that means
+  `fix code`.
+- Completion criteria: Reset the delay to its first value once a connection was adopted, or only after it stayed up for
+  some seconds, so that a host failing right after adoption still backs off. About 45 lines, tests included.
+- Execution: Fixed as decided. Change `svnsynzv`, bookmark
+  `plan/hosts-reconnect-with-reasons/01-direct-delay-and-error-line`,
+  [#6404](https://github.com/scode/farhelm/pull/6404/changes).
+
+## long-stderr-line-dropped-from-error.md
+
+- Outcome: `fix code`
+- Assessment: You start an agent in the Farhelm interface and it fails, printing its reason as one very long line.
+  Farhelm drops that line, so the session's error shows an older, unrelated line or no reason at all, and nothing says
+  that output is missing. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  runtime.rs:1013-1020 feeds stderr with a 4 KiB bound and ignores what was dropped; Lines::feed drops the whole line
+  (runtime.rs:470-472, 484-488) and finish returns nothing while skipping (525-529). So on_stderr_line never sees it: no
+  startup notice, no count, nothing in the kept last lines. The cut at 1127 therefore never cuts anything. excerpt()'s
+  doc (1480-1482) says the newest line is always there, cut to fit. The existing test
+  an_overlong_last_stderr_line_is_cut_into_the_excerpt (runtime/tests.rs:1043) uses a line of about 1000 bytes, below
+  the bound. R-8SQ2T asks for the last few nonblank lines, at most 500 bytes, and names no exception. Not verified:
+  Whether a shipped agent ever prints one line over 4 KiB. Bucket: `other`. other is right: a lost diagnostic in one
+  unusual case.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
+  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
+  versus extreme complexity tradeoff."
+- Completion criteria: Use the beginning of a dropped stderr line, which the line splitter already returns (512 bytes,
+  as much as is kept anyway), as the line, with a mark that it was cut. About 35 lines, tests included.
+- Execution: Fixed as decided. Change `svnsynzv`, bookmark
+  `plan/hosts-reconnect-with-reasons/01-direct-delay-and-error-line`,
+  [#6404](https://github.com/scode/farhelm/pull/6404/changes).

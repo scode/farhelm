@@ -1067,6 +1067,86 @@ fn an_overlong_last_stderr_line_is_cut_into_the_excerpt() {
     assert!(detail.ends_with(&exact), "{detail}");
 }
 
+/// Why: an agent can print its whole reason for failing as one very long
+/// line. Farhelm dropped such a line without a word, so the session's error
+/// quoted an older, unrelated line, or none (R-8SQ2T, R-XSS0B).
+///
+/// Specified: a 5 KiB stderr line followed by a short one, printed while the
+/// agent starts, gives two notices in that order: the long line's beginning
+/// marked as cut, then the short line whole. The error of the failed start
+/// quotes both in that order, and its mark names no length. The same holds
+/// when the long line arrives split over two records, where it still counts
+/// as one line. A beginning of multi-byte text is never cut inside a
+/// character. A 3 KiB line, which is a notice whole, is in the error with the
+/// short line too, cut once with its own length named. A line that begins
+/// with 5 KiB of spaces is a blank line: it gives no notice, and the error
+/// quotes the reason before it.
+#[test]
+fn a_stderr_line_past_the_line_bound_is_kept_as_its_marked_beginning() {
+    let started = |records: &[&str]| {
+        let mut core = core();
+        core.begin(1);
+        for record in records {
+            let at = core.offset();
+            core.on_output(at, Stream::Stderr, record.as_bytes(), 2);
+        }
+        let notices: Vec<String> = core
+            .take_fresh()
+            .into_iter()
+            .filter_map(|event| match event {
+                DirectAgentOutput::Notice {
+                    kind: NoticeKind::CheckoutPrep,
+                    text,
+                } => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(core.stderr_notices as usize, notices.len());
+        core.on_exited(ChildExit::Code(1), 3);
+        let status = DirectStatus {
+            link: Link::Connected,
+            core: Some(core.status()),
+            refused_before: false,
+        };
+        match status.session_status() {
+            SessionStatus::Error { detail, .. } => (notices, detail),
+            other => panic!("expected an error, got {other:?}"),
+        }
+    };
+
+    let long = format!("fatal: {}", "e".repeat(5 * 1024));
+    let whole = format!("{long}\nbye\n");
+    let (first, second) = whole.split_at(4500);
+    for records in [vec![whole.as_str()], vec![first, second]] {
+        let (notices, detail) = started(&records);
+        let [cut, short] = notices.as_slice() else {
+            panic!("two lines, two notices: {notices:?}");
+        };
+        assert!(cut.starts_with("fatal: eeee"), "{cut}");
+        assert!(cut.ends_with("e … [cut]"), "{cut}");
+        assert_eq!(short, "bye");
+        assert!(detail.ends_with(&format!(": {cut}\nbye")), "{detail}");
+        assert!(!detail.contains("bytes cut"), "{detail}");
+    }
+
+    let (notices, _) = started(&[&format!("{}\n", "é".repeat(3 * 1024))]);
+    assert!(notices[0].ends_with("é … [cut]"), "{}", notices[0]);
+    assert!(!notices[0].contains('\u{fffd}'), "{}", notices[0]);
+
+    let line = format!("fatal: {}", "e".repeat(3 * 1024));
+    let (notices, detail) = started(&[&format!("{line}\nbye\n")]);
+    assert_eq!(notices, [line.clone(), "bye".to_owned()]);
+    let cut = format!("e … [{} bytes cut]\nbye", line.len());
+    assert!(
+        detail.contains(": fatal: eeee") && detail.ends_with(&cut),
+        "{detail}"
+    );
+
+    let (notices, detail) = started(&[&format!("the reason\n{}\n", " ".repeat(5 * 1024))]);
+    assert_eq!(notices, ["the reason"]);
+    assert!(detail.ends_with(": the reason"), "{detail}");
+}
+
 /// Why: R-8SQ2T, R-20EX4. Startup output shows as at most 40 notices, but a
 /// managed checkout's post-clone command can print far more before it
 /// fails, and its last lines are what say why. Without them the surface
@@ -8922,6 +9002,149 @@ async fn reading_deferred_output_again_checks_the_socket_folder_first() {
     assert_eq!(count, "answered 6000 distinct 6000 twice 0");
     handle.close();
     drop(host.dir);
+}
+
+/// Serve one connection as an agent host whose agent runs and says nothing:
+/// the welcome, `launch(None)`'s checkpoint, and an acceptance for whatever
+/// the runtime sends. It returns when the client hangs up, and a test ends
+/// the connection from the host's side by aborting it.
+///
+/// A stand-in and not a real host, because the test that uses it runs on
+/// paused time, which would jump over every wait for another process.
+async fn serve_as_silent_host(mut stream: tokio::net::UnixStream, tag: Vec<u8>) {
+    use agent_host::protocol::{
+        ClientMessage, HostMessage, InputOutcome, MAX_FRAME, StdinState, decode_client,
+        encode_host, split_frame,
+    };
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    let (mut seq, mut input) = (1, 0);
+    let mut buf = Vec::new();
+    loop {
+        let Some(frame) = split_frame(&buf, MAX_FRAME).expect("a well-formed frame") else {
+            match stream.read_buf(&mut buf).await {
+                Ok(0) | Err(_) => return,
+                Ok(_) => continue,
+            }
+        };
+        let consumed = frame.consumed;
+        let message = decode_client(frame, 1).expect("a well-formed message");
+        buf.drain(..consumed);
+        let reply = match message {
+            ClientMessage::Hello { .. } => HostMessage::Welcome { version: 1 },
+            ClientMessage::Info => HostMessage::InfoReply(Info {
+                host_pid: std::process::id(),
+                // This process stands in for the agent: adoption pins a
+                // child it can read, and nothing here ends it.
+                child_pid: std::process::id(),
+                child_exit: None,
+                checkpoint_seq: seq,
+                checkpoint_offset: 0,
+                tail_start: 0,
+                end: 0,
+                input_accepted: input,
+                input_written: input,
+                stdin: StdinState::Open,
+                tag: tag.clone(),
+            }),
+            ClientMessage::Read(_) => HostMessage::CheckpointRecord {
+                seq,
+                offset: 0,
+                blob: launch(None),
+            },
+            ClientMessage::Checkpoint { offset, .. } => {
+                seq += 1;
+                HostMessage::CheckpointAccepted { seq, offset }
+            }
+            ClientMessage::Input(bytes) => {
+                input += bytes.len() as u64;
+                HostMessage::InputAck {
+                    end: input,
+                    outcome: InputOutcome::Written,
+                }
+            }
+            ClientMessage::Shutdown => return,
+        };
+        if stream.write_all(&encode_host(&reply)).await.is_err() {
+            return;
+        }
+    }
+}
+
+/// Why: the delay between attempts to reach an agent's host doubled at every
+/// lost connection and never came back down, so a session that had lost a
+/// few over days read Unknown and refused messages for up to ten seconds at
+/// every tiny interruption. Coming back down at every adoption would be
+/// wrong too: a host that fails right after each one must still be backed
+/// off from.
+///
+/// Specified: with a host that is adopted and then hangs up at once, four
+/// times, the attempts come 200, 400, 800 and 1600 ms after the hang-ups. A
+/// connection that lasts ten seconds, the longest delay, is followed by an
+/// attempt after 200 ms again, and a quick failure after that by one after
+/// 400 ms.
+#[farhelm_testtrace::test(start_paused = true)]
+async fn a_connection_that_lasted_brings_the_reconnect_delay_back_to_its_start() {
+    let dir = farhelm_teststate::tempdir().expect("state directory");
+    let socket = crate::hosts::dir::ensure_agents_dir(dir.path())
+        .expect("the agent socket directory")
+        .join(crate::hosts::HostName::random().unwrap().to_string());
+    let listener = tokio::net::UnixListener::bind(&socket).expect("bind the stand-in");
+    let tag = HostTag {
+        session_id: "session-1".to_string(),
+        created_ns: crate::hosts::tag::creation_stamp(),
+        role: HostRole::Agent { generation: 1 },
+    };
+    let handle = DirectAgentHandle::start(RuntimeConfig {
+        socket,
+        tag: tag.clone(),
+        kind: AgentKind::AntigravityAcp,
+        deadlines: ClientDeadlines::default(),
+        after_supervisor_start: false,
+        checkpoint_interval: CHECKPOINT_INTERVAL,
+        wire_tap: None,
+        adoption_gate: None,
+        known: KnownRun::default(),
+    });
+
+    let ms = Duration::from_millis;
+    let lasting = RECONNECT_MAX;
+    // How long each connection is held once adopted, and the delay before
+    // the next one.
+    let connections = [
+        (ms(0), ms(200)),
+        (ms(0), ms(400)),
+        (ms(0), ms(800)),
+        (ms(0), ms(1600)),
+        (lasting, ms(200)),
+        (ms(0), ms(400)),
+    ];
+    let accept = async || listener.accept().await.expect("the runtime connects").0;
+    let mut stream = accept().await;
+    for (index, (held, delay)) in connections.into_iter().enumerate() {
+        let host = tokio::spawn(serve_as_silent_host(stream, tag.encode().expect("a tag")));
+        until(&handle, "the stand-in's adoption", |status| {
+            status.link == Link::Connected
+        })
+        .await;
+        // sleep-ok: how long the connection lasts is what the delay depends on; the clock is paused
+        tokio::time::sleep(held).await;
+        assert_eq!(
+            handle.status().link,
+            Link::Connected,
+            "premise: connection {index} is still served"
+        );
+        host.abort();
+        let _ = host.await;
+        let hung_up = tokio::time::Instant::now();
+        stream = accept().await;
+        let waited = hung_up.elapsed();
+        assert!(
+            (delay..delay + ms(50)).contains(&waited),
+            "after connection {index}: {waited:?}, expected {delay:?}"
+        );
+    }
+    handle.close();
 }
 
 // ---- Golden checkpoint adoption (R-AE47K) ----------------------------------------------
