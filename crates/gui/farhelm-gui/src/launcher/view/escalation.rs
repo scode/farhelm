@@ -36,7 +36,7 @@ use gpui::{
 use super::{Launcher, on_launcher, search::SetupSource};
 use crate::components::{Button, HoverHelp, Role, Tier, outline_fade, slide_down};
 use crate::focus::{self, Mark};
-use crate::launcher::draft::{Edit, Escalation};
+use crate::launcher::draft::{Edit, Escalation, LaunchDraft};
 use crate::theme::{self, metrics};
 use crate::ticker;
 
@@ -175,7 +175,14 @@ impl Launcher {
             return;
         };
         let mark = Mark::take(cx);
+        // Behind a new environment `~` shows either way, and the host's folder is the one set aside.
+        let folders = |draft: &LaunchDraft| (draft.folder.clone(), draft.folder_aside.clone());
+        let before = folders(&self.draft);
         self.draft = *banner.escalation.undo;
+        if folders(&self.draft) != before {
+            self.drop_folder_highlight();
+            self.folder_picked();
+        }
         self.notice = banner.notice_before;
         self.search_box.source = banner.source_before;
         self.sync_fields(window, cx);

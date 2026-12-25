@@ -2836,10 +2836,6 @@ consequences.
   replace_with_of_an_unmanaged_source_has_no_checkout_hint (launcher/replace_with_tests.rs:221) uses a fixture whose
   canonical folder differs, so the hint is absent for a managed source too.
 
-- [`permission-undo-leaves-folder-list-filtered.md`](permission-undo-leaves-folder-list-filtered.md) — undo_escalation
-  (launcher/view/escalation.rs:171) restores the folder but not the dropdown's filtering flag, so the recent folders
-  stay filtered by the untouched prefill (R-ZW3TV); a template's folder has the same effect.
-
 - [`neon-search-agent-choice-untested.md`](neon-search-agent-choice-untested.md) — Test gap: R-5N5HH cites
   launcher/search_tests.rs:167 for `neon` picking Antigravity (TUI) with no agent chosen, but no test there searches a
   borrowed catalog.

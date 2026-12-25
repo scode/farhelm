@@ -7,6 +7,7 @@
 //! the oracle for the pure rules; the view cases port the composer cases of `sidebar.spec.ts` that need no Browse.
 
 use farhelm_helm_client::fake::FakeHelm;
+use farhelm_proto::ui_channel::{Collection, CollectionState, KeyedEntry};
 use gpui::{
     Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext,
 };
@@ -243,6 +244,7 @@ fn a_template_batch_cannot_turn_folder_enter_into_a_different_action(cx: &mut Te
                         template: None,
                         switched_agent: false,
                         escalation: None,
+                        folder_set: true,
                     })
                 },
                 window,
@@ -703,6 +705,74 @@ fn a_path_from_search_does_not_filter_the_next_list(cx: &mut TestAppContext) {
         name_of(cx, "launcher-folder-1").as_deref(),
         Some("/src/old")
     );
+}
+
+/// A folder nobody typed filters nothing: after a permission Undo puts the folder back, or a template sets one, even the
+/// very path the user had typed, the next list shows every recent folder. That includes an Undo pressed with a new
+/// container chosen, which shows `~` before and after. A template that sets no folder leaves a typed filter alone. Why:
+/// R-ZW3TV filters by typing only, and a list filtered by a path nobody typed looks empty.
+#[gpui::test]
+fn a_folder_nobody_typed_does_not_filter_the_next_list(cx: &mut TestAppContext) {
+    let template = |name: &str, fields| KeyedEntry {
+        key: name.into(),
+        value: json!({"name": name, "fields": fields}),
+    };
+    let templates = CollectionState {
+        collection: Collection::Templates,
+        meta: test_support::meta(&["app", "named"]),
+        entries: vec![
+            template("app", json!({"destination": {"folder": "/srv/app"}})),
+            template("named", json!({"name": "review"})),
+        ],
+    };
+    let preferences = crate::session_list::tests::preferences(&[], None);
+    let start = LaunchDraft::new(Some(1), "~".into(), None);
+    let state = vec![fixture_hosts(&[0, 1]), preferences, templates];
+    let (mut helm, cx) = super::view_tests::launcher_over(cx, start, state);
+    let recents = history(&["/src/new", "/src/old"]);
+    super::recents_view_tests::answer_history(&mut helm, cx, &recents);
+    let filtered = |cx: &mut VisualTestContext| {
+        focus_folder(cx);
+        assert!(list_shown(cx));
+        name_of(cx, "launcher-folder-1").as_deref() != Some("/src/old")
+    };
+    let search = |cx: &mut VisualTestContext, word: &str| {
+        test_support::click(cx, "launcher-search-row");
+        cx.simulate_input(word);
+        settle(cx);
+        keys(cx, "enter");
+    };
+    let contain = |cx: &mut VisualTestContext, contained: bool| {
+        let target = contained.then(|| super::environment_tests::container("web", 1));
+        let open = cx.update(|_, cx| layers::last_opened::<super::view::Launcher>(cx).unwrap());
+        open.update(cx, |launcher, _| launcher.draft.choose_placement(target));
+    };
+    search(cx, "perms:guarded");
+    for (contained, typed, edit, folder, still_filtered) in [
+        (false, "new", "undo", "~", false),
+        (true, "new", "undo", "~", false),
+        (false, "new", "tl:app", "/srv/app", false),
+        (false, "/srv/app", "tl:app", "/srv/app", false),
+        (false, "new", "tl:named", "new", true),
+    ] {
+        contain(cx, contained);
+        search(cx, "opencode");
+        contain(cx, false);
+        focus_folder(cx);
+        test_support::select_all_text(cx);
+        cx.simulate_input(typed);
+        settle(cx);
+        assert!(filtered(cx), "the premise: typing {typed} filters");
+        contain(cx, contained);
+        match edit {
+            "undo" => test_support::click(cx, "launcher-escalation-undo"),
+            template => search(cx, template),
+        }
+        contain(cx, false);
+        assert_eq!(draft(cx).folder.value(), folder, "{edit}");
+        assert_eq!(filtered(cx), still_filtered, "{edit} over {typed}");
+    }
+    assert_eq!(draft(cx).name.value(), "review", "the last one applied");
 }
 
 /// A history answer that arrives while a row is highlighted drops the highlight, so Enter launches instead of taking

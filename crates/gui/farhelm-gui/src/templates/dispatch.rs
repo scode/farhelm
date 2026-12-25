@@ -283,6 +283,7 @@ fn apply_in_launcher(
             template: applied.template,
             switched_agent: applied.switched_agent,
             escalation: applied.escalation,
+            folder_set: applied.folder_set,
         })
         .map_err(|refusal| sentence(LAUNCHER_REFUSAL, &[Part::Host(refusal)]))
 }
@@ -346,6 +347,7 @@ pub fn pick_from_switcher(name: &str, window: &mut Window, cx: &mut App) {
                         template: applied.template,
                         switched_agent: applied.switched_agent,
                         escalation: applied.escalation,
+                        folder_set: applied.folder_set,
                     })
                     .map_err(|refusal| sentence(PAGE_REFUSAL, &[Part::Host(refusal)]))
             },

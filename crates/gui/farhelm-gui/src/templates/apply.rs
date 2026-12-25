@@ -182,6 +182,8 @@ pub struct Applied {
     pub switched_agent: bool,
     /// The permission-escalation banner's content, if the batch raised one.
     pub escalation: Option<Escalation>,
+    /// Some template of the batch set the folder, even to the very text the user had typed, which the draft can't show.
+    pub folder_set: bool,
 }
 
 /// Apply `templates` to `draft` in order, later ones winning where they overlap, all or nothing.
@@ -251,6 +253,12 @@ pub fn apply(
             .map(|entry| entry.template.name.clone()),
         switched_agent,
         escalation,
+        folder_set: cleaned.iter().any(|entry| {
+            matches!(
+                entry.template.fields.destination,
+                Some(TemplateDestination::Folder(_))
+            )
+        }),
     })
 }
 

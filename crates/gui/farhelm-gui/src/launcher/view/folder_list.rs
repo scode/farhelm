@@ -9,7 +9,8 @@
 //!   it, and so does Escape, which closes the list before the launcher.
 //! - **Recent**: up to eight folders from the chosen host's launch history ([`super::history`]), newest first. A folder
 //!   seeded or picked (the open session's, `~`, a Clone's, a row taken) shows them all; once the user types in the
-//!   field, only those holding what is typed, ignoring case, until the next pick. With none: "No recent folders".
+//!   field, only those holding what is typed, ignoring case, until the next pick, or until a template or a permission
+//!   Undo sets the folder. With none: "No recent folders".
 //! - **Reset**: Home (`~` on the chosen host) and Local home (`~` on this machine, which also makes the local host the
 //!   target). Local home is left out where the launcher keeps its host fixed. No mode that holds the host shows this
 //!   list today (Replace with and Restart with hold the folder too), so that rule only guards a future one.
@@ -67,7 +68,7 @@ pub(super) struct FolderList {
     pub(super) list: FieldList,
     /// Enter can submit only after a frame has shown the field without a highlighted folder pick.
     enter_can_submit: ActionFrame<bool>,
-    /// Whether the user has typed in the field since the folder was last seeded or picked: only then do the recent
+    /// Whether the user has typed in the field since something else last set the folder: only then do the recent
     /// folders filter by its text (R-ZW3TV: "an untouched prefilled field shows the newest eight; typing filters"). A
     /// picked folder is the user's own choice for a later host change, but picking is not typing, so it does not
     /// filter.
@@ -157,8 +158,9 @@ impl Launcher {
         cx.notify();
     }
 
-    /// The folder was set by a pick, not typed (a dropdown row, or a folder taken from the composer search): the next list
-    /// shows every recent folder again, and no highlight survives the change.
+    /// The folder was set by something other than typing (a dropdown row, the composer search, a template, a permission
+    /// Undo): the next list shows every recent folder again, and no highlight survives the change. Where a highlight
+    /// can be up at that moment, call [`Self::drop_folder_highlight`] first, which also withdraws what Enter meant.
     pub(super) fn folder_picked(&mut self) {
         self.folder_list.filtering = false;
         self.folder_list.list.highlighted = None;

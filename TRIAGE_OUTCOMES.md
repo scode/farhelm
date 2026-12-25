@@ -8737,24 +8737,6 @@
   explains the absent hint. About 15 lines, tests included.
 - Execution: planned in `plans/queue/tests-launcher-and-templates.md`
 
-## permission-undo-leaves-folder-list-filtered.md
-
-- Outcome: `fix code`
-- Assessment: You type in the folder field, apply a template and then undo it. The folder returns, but opening the list
-  shows only folders matching that text instead of your recent folders. Confirmed. Checked on main (`230cbcdb1`) by
-  reading the code, not reproduced. launcher/view/folder_list.rs:195 turns filtering on while typing, and only
-  folder_picked (161-162) turns it off. undo_escalation (launcher/view/escalation.rs:173) restores the folder without
-  calling it. apply_now (launcher/view.rs:1189) only drops the highlight, so a folder set by a template has the same
-  problem. Bucket: `other`. `other` fits: typing or clearing the field works around it. What settles it: R-ZW3TV: "An
-  untouched prefilled field shows the newest eight; typing filters by case-insensitive substring."
-- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
-  item": the text quoted above states the required behavior, and main contradicts it.
-- Completion criteria: Turn the folder list's filtering off whenever a template or its undo sets the folder. About 25
-  lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting
-  `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item back to the
-  maintainer.
-- Execution: planned in `plans/queue/folders-stay-with-their-machine.md`
-
 ## neon-search-agent-choice-untested.md
 
 - Outcome: `fix code`

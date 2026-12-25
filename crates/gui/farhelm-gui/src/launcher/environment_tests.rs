@@ -72,7 +72,7 @@ fn catalog() -> Recipes {
 }
 
 /// A new container of `recipe` on host `host`.
-fn container(recipe: &str, host: i64) -> LaunchTarget {
+pub(super) fn container(recipe: &str, host: i64) -> LaunchTarget {
     LaunchTarget::Environment {
         recipe: recipe.into(),
         place: Place::PodmanHost(host),

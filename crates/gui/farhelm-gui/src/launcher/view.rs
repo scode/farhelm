@@ -581,6 +581,8 @@ pub(crate) struct BatchApplied {
     pub(crate) switched_agent: bool,
     /// The permission escalation the whole batch made, if any: the banner it puts up.
     pub(crate) escalation: Option<super::draft::Escalation>,
+    /// Whether the batch set the folder, even to the text it already held: the folder list then stops filtering by it.
+    pub(crate) folder_set: bool,
 }
 
 /// What the shown source warning permits each mode to stop. A create has no source.
@@ -1217,7 +1219,7 @@ impl Launcher {
             .is_some()
             .then(|| self.request(false, source, cx))
             .flatten();
-        let folder_before = self.draft.folder.value().clone();
+        let folder_before = self.draft.folder.clone();
         match edit(&mut self.draft, self.catalog.as_deref(), cx) {
             Ok(BatchApplied {
                 notice,
@@ -1225,6 +1227,7 @@ impl Launcher {
                 template,
                 switched_agent,
                 escalation,
+                folder_set,
             }) => {
                 // Go by the mode, not by what `source` permits. Permission to stop comes and goes with the
                 // agent's status, and an uncounted batch would leave an older button free to send these edits.
@@ -1245,8 +1248,9 @@ impl Launcher {
                 if let Some(notice) = notice {
                     self.notice = notice;
                 }
-                if *self.draft.folder.value() != folder_before {
+                if folder_set || self.draft.folder != folder_before {
                     self.drop_folder_highlight();
+                    self.folder_picked();
                 }
                 self.sync_fields(window, cx);
                 let unchanged = asked.is_some() && asked == self.request(false, source, cx);
