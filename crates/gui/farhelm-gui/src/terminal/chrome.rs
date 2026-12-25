@@ -9,7 +9,8 @@
 //! - **The red status band** ([`status_line`], [`status_banner`]): why the stream is stopped, with Reconnect where it
 //!   waits for the user.
 //! - **The reconnect card** ([`reconnect_card`], [`reconnect_line`]): the calm card over the kept screen while the
-//!   stream comes back by itself (R-48MNQ), with its phase line (R-X2Z4P) and Reconnect now.
+//!   stream comes back by itself (R-48MNQ), with its phase line (R-X2Z4P), the last refusal's reason and Reconnect
+//!   now, drawn from the surface's [`Recovery`].
 //! - **The hold** ([`Hold`], [`NoticeHold`]): how much of those notices the owner holds back while its own Restart or
 //!   Delete explains what is happening.
 //! - **The fault ladder** ([`fault_restart`], [`FAULTS_FORGOTTEN_AFTER`]): the six rungs a surface waits before
@@ -62,6 +63,13 @@ const RECONNECT_LINE_GAP: f32 = 7.;
 
 /// The phase line's selector (the old `.terminal-reconnect-status`), for tests and the bridge.
 pub(crate) const RECONNECT_LINE_ID: &str = "terminal-reconnect-status";
+
+/// The reason line's id and selector, for tests and the bridge.
+pub(crate) const RECONNECT_REASON_ID: &str = "terminal-reconnect-reason";
+
+/// The app's words before the reason on the card's reason line. They name nobody, because the reason can be the host's
+/// or the helm's own (a host that isn't connected is refused by the helm), and the notice does not say which.
+const RECONNECT_REASON_LEAD: &str = "Last attempt failed: ";
 
 /// Reconnect now's hover help, the old button's tooltip word for word.
 const RECONNECT_NOW_HELP: &str = "Try reconnecting right away";
@@ -158,7 +166,9 @@ pub(crate) fn status_line(
     match stream {
         // A drop the stream recovers from by itself is the reconnect card's, never the red band's (R-48MNQ:
         // "recoverable drops show no red detach banner").
-        StreamState::Attaching | StreamState::Attached(_) | StreamState::Reconnecting(_) => None,
+        StreamState::Attaching | StreamState::Attached(_) | StreamState::Reconnecting { .. } => {
+            None
+        }
         // The helm client stops a stalled viewer and a refused attach until the user asks again, and nothing else can
         // ask it to (R-QT6HH: a viewer detached for stalling keeps its last screen and the reason, and "comes back only
         // when the user asks"), so every stopping detach and every refusal offers Reconnect. A closed tab is gone, so
@@ -208,6 +218,34 @@ pub(crate) fn status_banner(
 
 // ---- The reconnect card --------------------------------------------------------------------------------------------
 
+/// Where a surface that is coming back by itself stands, as its reconnect card shows it. Every report replaces it whole,
+/// and an attachment clears the reason, so the reason stays until the next attempt's result and no longer (R-48MNQ).
+#[derive(Clone, Debug)]
+pub(crate) struct Recovery {
+    /// What the phase line says.
+    pub(crate) status: ReconnectStatus,
+    /// Why the last attempt was refused, when it was refused with a reason; `None` draws no reason line. A host can
+    /// have written it, so it is host text (R-07RYQ).
+    pub(crate) reason: Option<HostText>,
+}
+
+impl Recovery {
+    /// The stream's own report of a reconnect.
+    pub(crate) fn reported(status: ReconnectStatus, reason: Option<&str>) -> Recovery {
+        Recovery {
+            status,
+            reason: reason.map(HostText::from_host),
+        }
+    }
+}
+
+/// A restart the surface makes itself after a protocol fault: no peer refused anything, so there is no reason.
+impl From<ReconnectStatus> for Recovery {
+    fn from(status: ReconnectStatus) -> Recovery {
+        Recovery::reported(status, None)
+    }
+}
+
 /// The reconnect card's phase line for `status`, in the old card's templates word for word (see "The phase line" in
 /// the attached terminal's module docs): an attempt in flight or a wait for one, while retrying or while probing.
 /// Only the retrying lines carry the attempt, and only the waits carry the seconds.
@@ -240,7 +278,8 @@ fn rounded_seconds(wait: Duration) -> u128 {
 
 /// The reconnect card over its scrim, its spinner at `step` (see "The reconnect card" in the attached terminal's
 /// module docs): the old `.terminal-connecting.terminal-reconnecting` overlay and its `.session-unavailable-card`,
-/// with the heading, the explanation, the phase line for `status` and Reconnect now, which calls `reconnect_now`.
+/// with the heading, the explanation, the phase line for `recovery`, its reason if it has one, and Reconnect now, which
+/// calls `reconnect_now`.
 /// `scroll` is the card's own scroll position, which the owner keeps across frames and makes anew per outage.
 ///
 /// The card takes the pointer, so it hides the surface's own drop target under it; `dropped` is the surface's drop
@@ -251,7 +290,7 @@ fn rounded_seconds(wait: Duration) -> u128 {
 /// 2-pixel padding.
 pub(crate) fn reconnect_card(
     step: u8,
-    status: ReconnectStatus,
+    recovery: &Recovery,
     scroll: &ScrollHandle,
     reconnect_now: impl Fn(&mut App) + 'static,
     dropped: impl Fn(&ExternalPaths, &mut Window, &mut App) + 'static,
@@ -294,8 +333,23 @@ pub(crate) fn reconnect_card(
                 .mt(px(RECONNECT_LINE_GAP))
                 .text_size(px(RECONNECT_LINE_TEXT))
                 .text_color(theme::color(palette.fg_2))
-                .child(reconnect_line(status)),
+                .child(reconnect_line(recovery.status)),
         )
+        // Right under the phase line, in its type, because it says how the attempt before that one ended.
+        .when_some(recovery.reason.as_ref(), |card, reason| {
+            card.child(
+                div()
+                    .debug_selector(|| RECONNECT_REASON_ID.into())
+                    .mt(px(RECONNECT_LINE_GAP))
+                    .text_size(px(RECONNECT_LINE_TEXT))
+                    .text_color(theme::color(palette.fg_2))
+                    .child(
+                        HostSentence::new(RECONNECT_REASON_ID)
+                            .text(RECONNECT_REASON_LEAD)
+                            .host(reason),
+                    ),
+            )
+        })
         .child(div().mt(px(10.)).flex().child(button));
     // Tab onto Reconnect now scrolls the button into view, which in a short pane scrolls the heading and the
     // explanation above it out of view. Page Up, Page Down, Home and End from the button scroll the card, so the

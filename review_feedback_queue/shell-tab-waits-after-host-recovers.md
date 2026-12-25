@@ -33,6 +33,6 @@ that will not pass. The helm's notice needs to tell the two apart for that, sinc
 Possible cover: R-2VD3M (`crates/farhelm-proto/src/gui_api/CONTRACT.md`) and R-NVPBC say that a tab refused as
 `Unavailable` waits for Reconnect. They give no reason and do not distinguish the passing case. R-F6GJV says that a
 terminal which loses its connection recovers by itself. The queue item `reconnect-card-hides-host-refusal-reason.md` is
-about the agent's terminal, which retries but hides the reason.
+about the agent's terminal, which keeps retrying even when the reason won't pass.
 
 This came from the whole-product user-experience review, by source reading only.

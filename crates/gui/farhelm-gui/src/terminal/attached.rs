@@ -59,12 +59,13 @@
 //!   the user, a refusal, a close, or a protocol fault past the restarts' bound ends it, and their band takes over.
 //! - **What it draws.** The component layer's accent card ([`crate::components::status_card`], which the session pane's
 //!   Delete scrim shares) on the terminal scrim, with the heading and its spinner, the old explanation line, the phase
-//!   and attempt line ("The phase line" below) and Reconnect now, which asks the stream to skip its backoff
-//!   ([`AttachedTerminal::reconnect_now`]). The last complete screen stays up beneath it. A pane too short for the card
-//!   scrolls the card, as the old one scrolled: the wheel over it scrolls it, and so do Page Up, Page Down, Home and
-//!   End while Reconnect now holds focus ([`crate::components::scroll_from_controls`]), as WebKit scrolled the old card
-//!   around its focused button. Without the keys, Tab onto the button would scroll the explanation above it out of
-//!   view with no way back from the keyboard.
+//!   and attempt line ("The phase line" below), why the last attempt was refused when it was refused with a reason, and
+//!   Reconnect now, which asks the stream to skip its backoff ([`AttachedTerminal::reconnect_now`]). The reason goes
+//!   with the next attempt's result, an attachment included, since it may no longer be true. The last complete screen
+//!   stays up beneath it. A pane too short for the card scrolls the card, as the old one scrolled: the wheel over it
+//!   scrolls it, and so do Page Up, Page Down, Home and End while Reconnect now holds focus
+//!   ([`crate::components::scroll_from_controls`]), as WebKit scrolled the old card around its focused button. Without
+//!   the keys, Tab onto the button would scroll the explanation above it out of view with no way back from the keyboard.
 //! - **The pointer.** The scrim around the card draws no hitbox, like the Delete scrim's: a press there still reaches
 //!   the terminal, which takes focus as usual, and the wheel still scrolls its history, so the kept screen stays
 //!   readable and nothing on its way out eats a click. The card itself takes the pointer, because it holds a button: a
@@ -89,7 +90,7 @@
 //!
 //! R-X2Z4P: "The recovery phase shows in the terminal with a way to retry at once". The
 //! card's third line says it, in the old card's four templates word for word (`reconnect.rs` in `farhelm-ui` at the
-//! reference commit), picked by the stream's latest [`ReconnectStatus`] ([`reconnect_line`]):
+//! reference commit), picked by the status in the stream's latest report ([`Recovery`]) ([`reconnect_line`]):
 //!
 //! - an active retry in flight: "Reconnecting (attempt 2 of 6)…";
 //! - waiting for one: "Reconnecting in 1s (attempt 2 of 6)…";
@@ -246,8 +247,8 @@ use farhelm_grid_model::{
     ExitState, GridOutput, LinkKind, Position, Selection, SelectionMode, TerminalLink, web_target,
 };
 use farhelm_helm_client::terminal::{
-    Attachment, AttachmentLease, ReconnectStatus, StreamState, TerminalAttach, TerminalEvent,
-    TerminalEvents, TerminalHandle,
+    Attachment, AttachmentLease, StreamState, TerminalAttach, TerminalEvent, TerminalEvents,
+    TerminalHandle,
 };
 use farhelm_input_mapping::pointer::{
     Geometry, MouseDeduper, WheelAccumulator, WheelUnit, mode_reports, wheel_goes_to_program,
@@ -328,12 +329,14 @@ const PLACEHOLDER_PADDING: f32 = 28.;
 pub(crate) use super::chrome::{FAULTS_FORGOTTEN_AFTER, STATUS_BANNER_ID};
 pub use super::chrome::{Hold, NoticeHold, StatusLine};
 // The ids and words the terminal's tests (and the session view's) find its notices by.
-use super::chrome::{self, host_frame, inert_scrim};
+use super::chrome::{self, Recovery, host_frame, inert_scrim};
 #[cfg(test)]
 pub(crate) use super::chrome::{
     HOST_FRAME_ID, INERT_SCRIM_ID, RECONNECT_CARD_ID, RECONNECT_EXPLANATION, RECONNECT_LINE_ID,
-    RECONNECT_NOW_ID, RECONNECTING_TEXT, STATUS_RECONNECT_ID, reconnect_line,
+    RECONNECT_NOW_ID, RECONNECT_REASON_ID, RECONNECTING_TEXT, STATUS_RECONNECT_ID, reconnect_line,
 };
+#[cfg(test)]
+use farhelm_helm_client::terminal::ReconnectStatus;
 
 /// Which terminal an owner attaches: the session's agent terminal or one of its tabs, under the session view's lease.
 #[derive(Clone, Debug)]
@@ -417,9 +420,9 @@ pub struct AttachedTerminal {
     /// `Reconnecting`, kept through the catch-up of the attachment it comes back on, and cleared once that attachment
     /// goes live or the stream moves to any state but those two. Whether it is `Some` decides the reconnect card
     /// ([`AttachedTerminal::reconnecting`]); `stream` alone cannot, because it reads `Attached` during that catch-up
-    /// exactly as during a first attach's. What it holds is what the card's phase line says ([`reconnect_line`]), which
-    /// is why it is kept rather than read from `stream`.
-    recovery: Option<ReconnectStatus>,
+    /// exactly as during a first attach's. What it holds is what the card's phase and reason lines say, which is why it
+    /// is kept rather than read from `stream`.
+    recovery: Option<Recovery>,
     /// Whether the current recovery began while the owner held the reconnect card back for its own request (a
     /// Restart), and so stays held after that request is answered. The helm answers a Restart while the stream is
     /// still waiting to reattach, so holding the card only until the answer would show it on nearly every Restart.
@@ -836,7 +839,7 @@ impl AttachedTerminal {
             return InitialTabAttach::Settled;
         }
         match self.stream {
-            StreamState::Attaching | StreamState::Reconnecting(_) => InitialTabAttach::Pending,
+            StreamState::Attaching | StreamState::Reconnecting { .. } => InitialTabAttach::Pending,
             StreamState::Detached {
                 code: Some(DetachCode::TabClosed),
                 ..
@@ -928,7 +931,10 @@ impl AttachedTerminal {
     /// that check the attempt the probing lines do not name (the old card kept it in `data-reconnect-attempt`).
     #[cfg(test)]
     pub(crate) fn reconnect_status(&self) -> Option<ReconnectStatus> {
-        self.recovery.filter(|_| self.reconnecting())
+        self.recovery
+            .as_ref()
+            .filter(|_| self.reconnecting())
+            .map(|recovery| recovery.status)
     }
 
     /// The user's Reconnect now: skip what is left of the backoff and attach at once. During a restart's wait after a
@@ -1287,7 +1293,7 @@ impl AttachedTerminal {
         // resize sent while the new attach is opening from being forgotten; the first attach starts with none.
         if matches!(
             state,
-            StreamState::Reconnecting(_)
+            StreamState::Reconnecting { .. }
                 | StreamState::Detached { .. }
                 | StreamState::Refused { .. }
         ) {
@@ -1296,15 +1302,21 @@ impl AttachedTerminal {
         // An attachment announced during a recovery is the one the stream comes back on, still catching up; every
         // other state but the drop itself ends the recovery (a detach that waits for the user, a refusal, a close).
         match &state {
-            StreamState::Reconnecting(status) => {
+            StreamState::Reconnecting { status, reason } => {
                 // The reattach attached and then dropped before it went live. The ladder starts over at attempt 1
                 // after any attachment, so the attempt number alone would never show this failure.
                 let reattach_dropped =
                     self.recovery.is_some() && matches!(self.stream, StreamState::Attached(_));
-                self.recovering(*status, reattach_dropped, cx);
+                let recovery = Recovery::reported(*status, reason.as_deref());
+                self.recovering(recovery, reattach_dropped, cx);
             }
-            // Keeps the report of the attempt that attached, which the line still shows as in flight.
-            StreamState::Attached(_) => {}
+            // Keeps the report of the attempt that attached, which the line still shows as in flight, but not why the
+            // attempt before it was refused: this one was not.
+            StreamState::Attached(_) => {
+                if let Some(recovery) = &mut self.recovery {
+                    recovery.reason = None;
+                }
+            }
             // A stream opened to restart after a protocol fault begins here: that is the restart's attempt under way,
             // which the card goes on showing, not the end of the recovery. No other `Attaching` arrives during a
             // recovery: a stream's own reconnect reports `Reconnecting`, and a take-control's follows a detach or a
@@ -1322,20 +1334,21 @@ impl AttachedTerminal {
         cx.notify();
     }
 
-    /// The terminal is coming back by itself, and `status` is where its recovery stands now: the stream's own report
+    /// The terminal is coming back by itself, and `recovery` is where that stands now: the stream's own report
     /// of a reconnect, or a restart's after a protocol fault. `failed` says the attempt before this report failed in a
     /// way its number cannot show (a reattach that attached, then dropped or faulted before it went live).
-    fn recovering(&mut self, status: ReconnectStatus, failed: bool, cx: &mut Context<Self>) {
+    fn recovering(&mut self, recovery: Recovery, failed: bool, cx: &mut Context<Self>) {
         if self.recovery.is_none() {
             self.card_scroll = ScrollHandle::new();
             self.recovery_held = self.held(cx) == Hold::ReconnectCard;
         }
         // An attempt failed: past the owner's request, this outage is the user's to see.
-        if status.attempt > 1 || failed {
+        if recovery.status.attempt > 1 || failed {
             self.recovery_held = false;
         }
-        // Each report replaces the last: the phase line shows the wait or the attempt the terminal is on now.
-        self.recovery = Some(status);
+        // Each report replaces the last: the phase line shows the wait or the attempt the terminal is on now, and the
+        // reason is the last attempt's or none.
+        self.recovery = Some(recovery);
     }
 
     /// A message the grid model refused, or one the helm client could not decode (R-6TMK4): the peer broke the format,
@@ -1369,7 +1382,7 @@ impl AttachedTerminal {
         );
         match restart {
             Some(status) => {
-                self.recovering(status, failed, cx);
+                self.recovering(status.into(), failed, cx);
                 let owner = cx.weak_entity();
                 let wait = status.next_attempt_in.unwrap_or_default();
                 self.restart = Some(ticker::after(wait, cx, move |cx| {
@@ -1390,8 +1403,8 @@ impl AttachedTerminal {
     fn restart_stream(&mut self, cx: &mut Context<Self>) {
         // No retired check: retiring cancels the wait and drops the opener, and Reconnect now is not offered then.
         self.restart = None;
-        if let Some(status) = &mut self.recovery {
-            status.next_attempt_in = None;
+        if let Some(recovery) = &mut self.recovery {
+            recovery.status.next_attempt_in = None;
         }
         if let Some(fit) = self.fit {
             self.open(fit, cx);
@@ -2294,17 +2307,12 @@ impl AttachedTerminal {
 
     /// The reconnect card over its scrim, its spinner at `step` (see "The reconnect card" in the module docs), drawn by
     /// [`chrome::reconnect_card`] with this terminal's Reconnect now and drop handler.
-    fn reconnect_card(
-        &self,
-        step: u8,
-        status: ReconnectStatus,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn reconnect_card(&self, step: u8, recovery: &Recovery, cx: &mut Context<Self>) -> AnyElement {
         let owner = cx.weak_entity();
         let dropped = cx.weak_entity();
         chrome::reconnect_card(
             step,
-            status,
+            recovery,
             &self.card_scroll,
             move |cx| {
                 let _ = owner.update(cx, |owner, cx| owner.reconnect_now(cx));
@@ -2430,9 +2438,9 @@ impl Render for AttachedTerminal {
             self.spinner = spins.then(|| Spinner::start(window, cx));
         }
         // `reconnecting` holds only while there is a report, so a drawn card always has its phase line.
-        let card = self.recovery.filter(|_| card).map(|status| {
+        let card = self.recovery.clone().filter(|_| card).map(|recovery| {
             let step = self.spinner.as_ref().map_or(0, |spinner| spinner.step(cx));
-            self.reconnect_card(step, status, cx)
+            self.reconnect_card(step, &recovery, cx)
         });
         let owner = cx.weak_entity();
         // Measures the room the screen has, below the status line and inside the padding, handed over after the frame

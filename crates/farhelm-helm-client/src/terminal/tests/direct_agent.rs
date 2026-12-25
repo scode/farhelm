@@ -91,12 +91,15 @@ fn agent_reconnecting(
     phase: ReconnectPhase,
     ms: Option<u64>,
 ) -> DirectAgentEvent {
-    DirectAgentEvent::State(StreamState::Reconnecting(ReconnectStatus {
-        attempt,
-        of,
-        phase,
-        next_attempt_in: ms.map(Duration::from_millis),
-    }))
+    DirectAgentEvent::State(StreamState::Reconnecting {
+        status: ReconnectStatus {
+            attempt,
+            of,
+            phase,
+            next_attempt_in: ms.map(Duration::from_millis),
+        },
+        reason: None,
+    })
 }
 
 /// Read the next binary frame the client sent, skipping its pings and other control messages, as a direct-agent input.

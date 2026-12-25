@@ -28,14 +28,31 @@ fn ladder(retries: &[u64], probe: u64) -> TerminalLadder {
     }
 }
 
-/// The `Reconnecting` event for `attempt` on a ladder of `of` retries, waiting `ms` milliseconds (`None`: in flight).
+/// The `Reconnecting` event for `attempt` on a ladder of `of` retries, waiting `ms` milliseconds (`None`: in flight),
+/// after an attempt that was not refused with a reason.
 fn reconnecting(attempt: u32, of: u32, phase: ReconnectPhase, ms: Option<u64>) -> TerminalEvent {
-    TerminalEvent::State(StreamState::Reconnecting(ReconnectStatus {
-        attempt,
-        of,
-        phase,
-        next_attempt_in: ms.map(Duration::from_millis),
-    }))
+    TerminalEvent::State(StreamState::Reconnecting {
+        status: ReconnectStatus {
+            attempt,
+            of,
+            phase,
+            next_attempt_in: ms.map(Duration::from_millis),
+        },
+        reason: None,
+    })
+}
+
+/// [`reconnecting`], in the ladder's active retries, after an attempt refused with `why`.
+fn refused_reconnecting(attempt: u32, of: u32, ms: Option<u64>, why: &str) -> TerminalEvent {
+    match reconnecting(attempt, of, ReconnectPhase::Retrying, ms) {
+        TerminalEvent::State(StreamState::Reconnecting { status, .. }) => {
+            TerminalEvent::State(StreamState::Reconnecting {
+                status,
+                reason: Some(why.to_owned()),
+            })
+        }
+        other => unreachable!("not a reconnect: {other:?}"),
+    }
 }
 
 /// One accepted socket and the path-and-query it was opened with.
@@ -513,6 +530,93 @@ async fn each_detach_code_stops_or_reattaches_as_the_policy_says() {
                 assert_eq!(again.uri, first.uri, "{code}: the reattach's query");
             }
         }
+    })
+    .await
+    .expect("the stream test finished in time");
+}
+
+/// A stream says why its last attempt was refused for as long as that is the last attempt, and climbs its ladder as
+/// after any failed one (R-GRV1B).
+///
+/// Why: a host that is off, or a session it no longer has, refuses every attach with an explanation. The reason used to
+/// reach only the log, so the card kept promising a reconnect without saying what stood in the way. A reason kept past
+/// the next attempt could be untrue by then.
+///
+/// Specified: an attach answered with an `other` detach before anything attached is reported with the notice's reason,
+/// in its wait and its attempt. A second refusal, with a blank reason, is reported without one, a rung up. An attempt
+/// whose connection is dropped after a further refusal replaces that reason with nothing, again a rung up. Once an
+/// attempt has attached, a detach that recovers starts the ladder over and carries no reason: the attach was not
+/// refused.
+#[tokio::test]
+async fn a_refused_attach_gives_its_reason_until_the_next_attempt_ends() {
+    tokio::time::timeout(Duration::from_secs(60), async {
+        let (addr, mut connections) = listen().await;
+        let config = ChannelConfig {
+            terminal_ladder: ladder(&[10, 20, 30, 40], 50),
+            ..ChannelConfig::default()
+        };
+        let (_handle, mut events) =
+            open_terminal(HelmEndpoint::new(addr, "test-secret"), attach("s1"), config);
+        assert_eq!(
+            next_event(&mut events).await,
+            TerminalEvent::State(StreamState::Attaching)
+        );
+        let refusal = |why: &str| {
+            let notice = TerminalServerMessage::Detached {
+                reason: why.to_owned(),
+                code: Some(DetachCode::Other),
+                tab_unavailable: false,
+            };
+            Message::text(notice.to_text())
+        };
+
+        let mut refused = accept_upgrade(connections.recv().await.unwrap()).await;
+        let off = "host is disconnected";
+        refused.socket.send(refusal(off)).await.unwrap();
+        for ms in [Some(10), None] {
+            assert_eq!(
+                next_event(&mut events).await,
+                refused_reconnecting(1, 4, ms, off)
+            );
+        }
+
+        let mut refused = accept_upgrade(connections.recv().await.unwrap()).await;
+        refused.socket.send(refusal(" ")).await.unwrap();
+        for ms in [Some(20), None] {
+            assert_eq!(
+                next_event(&mut events).await,
+                reconnecting(2, 4, ReconnectPhase::Retrying, ms)
+            );
+        }
+
+        let mut refused = accept_upgrade(connections.recv().await.unwrap()).await;
+        let gone = "no such session";
+        refused.socket.send(refusal(gone)).await.unwrap();
+        for ms in [Some(30), None] {
+            assert_eq!(
+                next_event(&mut events).await,
+                refused_reconnecting(3, 4, ms, gone)
+            );
+        }
+
+        drop(connections.recv().await.unwrap());
+        for ms in [Some(40), None] {
+            assert_eq!(
+                next_event(&mut events).await,
+                reconnecting(4, 4, ReconnectPhase::Retrying, ms),
+                "an attempt that never reached the helm has no reason"
+            );
+        }
+
+        let mut live = accept_upgrade(connections.recv().await.unwrap()).await;
+        replay(&mut live.socket).await;
+        until_event(&mut events, TerminalEvent::ReplayComplete).await;
+        live.socket.send(refusal(off)).await.unwrap();
+        assert_eq!(
+            next_event(&mut events).await,
+            reconnecting(1, 4, ReconnectPhase::Retrying, Some(10)),
+            "an attachment that ended was not refused"
+        );
     })
     .await
     .expect("the stream test finished in time");

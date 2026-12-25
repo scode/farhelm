@@ -322,9 +322,9 @@ async fn attach_from_query(
 ///
 /// Tab attaches only. The agent terminal's `NotFound` carries the
 /// supervisor's account of what happened to the session (a reboot, a
-/// restart gap, what restart would do), and the client keeps retrying it
-/// (that account reaches only its log) rather than stopping as it does for
-/// a closed tab.
+/// restart gap, what restart would do), and the client keeps retrying it,
+/// with that account on its reconnect card (R-48MNQ), rather than stopping
+/// as it does for a closed tab.
 fn refused_as_missing_tab(error: &anyhow::Error, q: &TermQuery) -> bool {
     q.tab.is_some()
         && error
@@ -2603,7 +2603,8 @@ mod tests {
 
     /// A supervisor's explicit unavailable reply and a dropped link while attaching can have similar user-facing
     /// reasons. The tab marker distinguishes their sources so a temporary outage keeps retrying. Main terminal
-    /// errors retain the ordinary retry policy, since there is no other terminal to restore in their place.
+    /// errors retain the ordinary retry policy, since there is no other terminal to restore in their place. The
+    /// helm's own refusal gives its words as they are, which the app's reconnect card shows (R-48MNQ).
     #[farhelm_testtrace::test]
     async fn only_an_explicit_unavailable_tab_reply_is_marked() {
         let main = "/api/sessions/sess-1/term";
@@ -2651,8 +2652,8 @@ mod tests {
             TerminalServerMessage::Detached {
                 code: Some(farhelm_proto::DetachCode::Other),
                 tab_unavailable: false,
-                ..
-            }
+                reason,
+            } if reason == "host is disconnected"
         ));
     }
 

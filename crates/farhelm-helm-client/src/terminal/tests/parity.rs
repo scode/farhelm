@@ -136,10 +136,13 @@ fn script() -> Vec<Step> {
         ReplayComplete,
         Input("after the refusal"),
         // An outage that runs past the two retries into probing, one attempt refused with a 5xx and retried like any
-        // failed one, and ended by an attachment.
+        // failed one, one refused with a reason, which the wait and the attempt after it carry and the next failure
+        // takes away, and ended by an attachment.
         DropLink,
         Fail,
         Refuse(503),
+        Accept,
+        Detach(Some(DetachCode::Other)),
         Fail,
         Accept,
         ReplayComplete,
@@ -272,7 +275,8 @@ fn run_fake(steps: &[Step]) -> (Vec<Observed>, Vec<FakePhase>) {
             seen.events.push(event);
         }
         // A wait the step started ends within it on the real side, which then shows its attempt starting.
-        if let Some(TerminalEvent::State(StreamState::Reconnecting(status))) = seen.events.last()
+        if let Some(TerminalEvent::State(StreamState::Reconnecting { status, .. })) =
+            seen.events.last()
             && status.next_attempt_in.is_some()
         {
             fake.end_wait();
@@ -523,11 +527,12 @@ fn attach_of(uri: &str) -> FakeAttach {
 /// tests built on it pass against rules the app does not follow. One script covers most of the rules the fake restates:
 /// the state sequence (`Attached` on the first output rather than on open, `Reconnecting` at each wait and each attempt
 /// with the ladder starting over after an attachment and a take-control and running on into probing, a 5xx refusal
-/// retried, `Closed` last), which detaches stop the stream including an explicit initial tab refusal, that only a
-/// stopped or refused stream acts on take-control, the size each attach asks for (including a resize made
-/// while live), the resize that follows an attach whose query a resize overtook while it connected, input dropped
-/// while no attachment is live (with a socket open or not), input stamped for an earlier attachment dropped while
-/// a later one is live, and a live group with a part that does not encode dropped whole. Each step's observations must
+/// retried, a refused attach's reason shown until the next attempt ends, `Closed` last), which detaches stop the stream
+/// including an explicit initial tab refusal, that only a stopped or refused stream acts on take-control, the size each
+/// attach asks for (including a resize made while live), the resize that follows an attach whose query a resize
+/// overtook while it connected, input dropped while no attachment is live (with a socket open or not), input stamped for
+/// an earlier attachment dropped while a later one is live, and a live group with a part that does not encode dropped
+/// whole. Each step's observations must
 /// be equal on both sides. Three short scripts after it pin an undecodable message as a protocol fault that ends the
 /// stream (R-6TMK4), before an attachment, on a live one and in a replay: each ends its stream, so none can go on to
 /// another step.

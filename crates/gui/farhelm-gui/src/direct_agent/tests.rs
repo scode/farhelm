@@ -5540,6 +5540,68 @@ fn an_event_before_the_snapshot_restarts_the_stream(cx: &mut TestAppContext) {
     assert_eq!(h.opened.count.get(), 2, "the restart opened a new stream");
 }
 
+/// Why: the Farhelm interface shows the terminal's reconnect card and keeps its own copy of what the card says, so it
+/// could drop the reason a refused attach gave, or keep it past the attempt it was for (R-48MNQ). The words can be a
+/// host's, so what is invisible in them must show (R-07RYQ).
+///
+/// Spec: after a dropped link, an attach refused with a text that holds a right-to-left override puts a line on the card
+/// with the override spelled out, drawn and in its accessible name, and an attempt that cannot reach the helm takes the
+/// line away. So does an attachment, before its snapshot has arrived.
+#[gpui::test]
+fn the_reconnect_card_gives_the_last_refusals_reason(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    let reason = |h: &mut Harness<'_>| {
+        let (texts, labels) = h.painted();
+        assert!(
+            !texts.iter().any(|text| text.contains('\u{202e}')),
+            "no override is drawn raw: {texts:?}"
+        );
+        let label = labels
+            .into_iter()
+            .find(|label| label.starts_with("Last attempt failed: "));
+        assert_eq!(
+            texts.iter().any(|text| {
+                crate::host_text::tests::painted_words(text).contains("Last attempt failed: ")
+            }),
+            label.is_some(),
+            "the line and its name go together: {texts:?}"
+        );
+        label
+    };
+    let refuse = |h: &mut Harness<'_>| {
+        h.fake().attach();
+        h.fake()
+            .detach(Some(farhelm_proto::DetachCode::Other), "no session\u{202e}");
+        settle(h.cx);
+    };
+    let line = Some("Last attempt failed: no session<U+202E>");
+
+    h.fake().drop_link();
+    settle(h.cx);
+    assert!(
+        h.read(|view, _| view.reconnecting()),
+        "the premise: the card shows"
+    );
+    assert_eq!(reason(&mut h), None, "a lost link has no reason");
+    refuse(&mut h);
+    assert_eq!(reason(&mut h).as_deref(), line);
+    h.fake().drop_link();
+    settle(h.cx);
+    assert_eq!(reason(&mut h), None, "the next attempt gave none");
+
+    refuse(&mut h);
+    assert_eq!(reason(&mut h).as_deref(), line, "the premise: a reason");
+    h.fake().attach();
+    h.fake().announce();
+    settle(h.cx);
+    assert!(
+        h.read(|view, _| view.reconnecting()),
+        "the premise: the snapshot is still coming"
+    );
+    assert_eq!(reason(&mut h), None, "this attempt was not refused");
+}
+
 impl Harness<'_> {
     /// The open socket sends a binary message the helm client cannot decode: the stream reports a protocol fault and
     /// ends itself (R-6TMK4).

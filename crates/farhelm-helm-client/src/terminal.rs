@@ -32,7 +32,7 @@
 //!   answered a ping, which shows the link worked; otherwise it waits its rung, so a path that attaches, replays and
 //!   drops again cannot loop on full replays. A successful attachment starts the ladder over, so a terminal that
 //!   recovered retries promptly the next time. Each wait and each attempt is a [`StreamState::Reconnecting`] carrying
-//!   the card's facts ([`ReconnectStatus`]).
+//!   the card's facts ([`ReconnectStatus`], and the reason of the attempt before when it was refused with one).
 //! - A 5xx answer is retried because a helm restarting usually gives one for a moment (the migration's orchestrator
 //!   decided this on 2026-11-15). Any other status the helm answers the upgrade with (401 credential, 404 session or
 //!   tab gone, 400, 403, 409, a 3xx) cannot fix itself and stops the stream in [`StreamState::Refused`].
@@ -227,7 +227,13 @@ pub enum StreamState {
     Attached(Attachment),
     /// The stream dropped and is coming back by itself: shown when each wait begins and again when its attempt starts,
     /// so the status is always the current one. The outage ends at the next `Attached`, or when the stream stops.
-    Reconnecting(ReconnectStatus),
+    Reconnecting {
+        status: ReconnectStatus,
+        /// Why the last attempt was refused, in the words of the helm or the host, when it was refused with any
+        /// ([`refusal_reason`]). Every ended attempt replaces it, one that never reached the helm with nothing: an
+        /// older reason could be untrue by then (R-GRV1B). Peer text, so it needs escaping before it is shown.
+        reason: Option<String>,
+    },
     /// Stopped by a detach that needs user action. Waits for [`TerminalHandle::take_control`].
     Detached {
         code: Option<DetachCode>,
@@ -591,10 +597,11 @@ enum Ended {
     /// message within the catch-up's idle bound. Two separate facts decide what happens next: `attached` (the socket
     /// got as far as an attachment, so the ladder starts over) and `skip_wait` (the attachment answered a ping and then
     /// lost its socket, so the link was working and an immediate reconnect is earned). A detach notice never skips the
-    /// wait.
+    /// wait. `reason` is what the user is told of it while the stream retries ([`refusal_reason`]).
     Dropped {
         attached: bool,
         skip_wait: bool,
+        reason: Option<String>,
     },
     /// A detach that waits for the user, including an explicit shell-tab attach refusal.
     Detached {
@@ -622,6 +629,14 @@ pub(crate) fn detach_stops(code: Option<DetachCode>, tab_unavailable: bool) -> b
             Some(DetachCode::TabClosed | DetachCode::Stalled) => true,
             Some(DetachCode::Replaced | DetachCode::TakenOver | DetachCode::Other) | None => false,
         }
+}
+
+/// What a detach the stream recovers from says about the attempt it ended: the notice's reason when the attempt was
+/// refused before anything attached, and nothing otherwise. A live attachment that the helm detaches was not refused,
+/// and its notice says why an attachment ended, not why the terminal cannot be reached. A blank reason would say
+/// nothing, so it is none.
+pub(crate) fn refusal_reason(attached: bool, reason: &str) -> Option<String> {
+    (!attached && !reason.trim().is_empty()).then(|| reason.to_owned())
 }
 
 /// One control message as the text frame that carries it ([`TerminalClientMessage::to_text`] is the one spelling).
@@ -678,6 +693,7 @@ impl<C: Codec> Stream<C> {
                     Ended::Dropped {
                         attached: false,
                         skip_wait: false,
+                        reason: None,
                     }
                 }
             };
@@ -694,6 +710,7 @@ impl<C: Codec> Stream<C> {
                 Ended::Dropped {
                     attached,
                     skip_wait,
+                    reason,
                 } => {
                     if attached {
                         self.ladder.reset();
@@ -701,7 +718,10 @@ impl<C: Codec> Stream<C> {
                     let status = self.ladder.schedule(skip_wait);
                     if let Some(wait) = status.next_attempt_in {
                         if !self
-                            .emit(StreamEvent::State(StreamState::Reconnecting(status)))
+                            .emit(StreamEvent::State(StreamState::Reconnecting {
+                                status,
+                                reason: reason.clone(),
+                            }))
                             .await
                         {
                             return;
@@ -715,7 +735,10 @@ impl<C: Codec> Stream<C> {
                         ..status
                     };
                     if !self
-                        .emit(StreamEvent::State(StreamState::Reconnecting(in_flight)))
+                        .emit(StreamEvent::State(StreamState::Reconnecting {
+                            status: in_flight,
+                            reason,
+                        }))
                         .await
                     {
                         return;
@@ -896,12 +919,16 @@ impl<C: Codec> Stream<C> {
                         }
                         Ok(TerminalServerMessage::Detached { reason, code, .. }) => {
                             tracing::debug!(?code, %reason, "terminal detached; backing off and reattaching");
-                            break Ended::Dropped { attached, skip_wait: false };
+                            break Ended::Dropped {
+                                attached,
+                                skip_wait: false,
+                                reason: refusal_reason(attached, &reason),
+                            };
                         }
                         Ok(TerminalServerMessage::Unknown) | Err(_) => {}
                     },
                     Some(Ok(_)) => {}
-                    Some(Err(_)) | None => break Ended::Dropped { attached, skip_wait: answered },
+                    Some(Err(_)) | None => break Ended::Dropped { attached, skip_wait: answered, reason: None },
                 },
                 request = self.requests.recv() => {
                     let messages = match request {
@@ -935,12 +962,12 @@ impl<C: Codec> Stream<C> {
                         }
                     }
                     if !sent {
-                        break Ended::Dropped { attached, skip_wait: answered };
+                        break Ended::Dropped { attached, skip_wait: answered, reason: None };
                     }
                 },
                 _ = watchdog => {
                     tracing::info!("a terminal stream's watchdog fired");
-                    break Ended::Dropped { attached, skip_wait: answered };
+                    break Ended::Dropped { attached, skip_wait: answered, reason: None };
                 }
                 _ = catch_up_idle => {
                     catch_up = None;
@@ -948,7 +975,7 @@ impl<C: Codec> Stream<C> {
                     // start over) and earns no immediate retry. Otherwise the catch-up ends on what did arrive.
                     if !attached {
                         tracing::info!("a terminal attach sent no grid message within its catch-up bound");
-                        break Ended::Dropped { attached, skip_wait: false };
+                        break Ended::Dropped { attached, skip_wait: false, reason: None };
                     }
                     tracing::info!("a terminal replay went quiet before its end; ending its catch-up");
                     pending.push_back(StreamEvent::ReplayIdle);
@@ -959,7 +986,7 @@ impl<C: Codec> Stream<C> {
                         ping_sent = Some(Instant::now());
                         let ping = sink.send(control_frame(&TerminalClientMessage::Ping));
                         if !matches!(timeout(watchdog_period, ping).await, Ok(Ok(()))) {
-                            break Ended::Dropped { attached, skip_wait: answered };
+                            break Ended::Dropped { attached, skip_wait: answered, reason: None };
                         }
                     }
                 }
