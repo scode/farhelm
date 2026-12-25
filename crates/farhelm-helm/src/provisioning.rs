@@ -54,6 +54,11 @@ pub(crate) use backend::{
     CommandLauncher, CommandResult, ProvisioningBackend, SystemLauncher, capture_child,
     isolate_process_group,
 };
+// Container hosts turn lingering on with setup's own command and words, but
+// only when the user asks (`environment::podman_probe`).
+pub(crate) use backend::{
+    ENABLE_LINGER_SCRIPT, linger_admin_command, linger_failure_reason, linger_log_stderr,
+};
 pub(crate) use http::{
     probe_host, provision_host, provisioning_error, provisioning_runs, provisioning_state,
     take_over_discovered_host, uninstall_host, update_host,

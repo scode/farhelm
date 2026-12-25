@@ -438,8 +438,9 @@ test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::a_click_held_while_a_pe
 
 Closing, from Escape or either Close control, first waits for a save, Test, Clear or Delete still out, a switch's save
 included, and for a configuration export or the helm's inspection of a file to import (R-5YFKT). Recipe builds and
-deletes, leftover cleanup and Create SSH key carry on by themselves and do not hold it. A refusal among the awaited
-operations keeps Settings open on its page, and any input in the meantime cancels that close.
+deletes, leftover cleanup, Create SSH key and turning on lingering for a container host (R-8A4M7) carry on by themselves
+and do not hold it. A refusal among the awaited operations keeps Settings open on its page, and any input in the
+meantime cancels that close.
 
 enforced_by: test:crates/gui/farhelm-gui/src/settings/tests.rs::escape_waits_for_a_switch_save_then_closes,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_switch_save_keeps_a_waiting_close_open_on_its_page,

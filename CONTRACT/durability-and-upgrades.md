@@ -172,7 +172,7 @@ sandboxes and 24 hours on Usage Credits for standalone hosts.
 
 On a Linux host whose account does not linger, the system may end the account's processes, sessions and containers
 included, when its last login ends, and Farhelm's own SSH connection can be that login. Host setup turns lingering on
-where it is allowed and says so where it is not (R-QS055).
+where it is allowed and says so where it is not (R-QS055); the container check warns about it (R-8A4M7).
 
 enforced_by: review
 

@@ -1147,12 +1147,23 @@ pub(super) fn settings_terminal_setup(state: &SceneState, window: &mut Window, c
 /// no containers left behind, as in the reference. Focus starts on the dialog itself (`Section::first`), so no ring
 /// shows.
 pub(super) fn settings_containers_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
-    containers_scene(state, false, window, cx);
+    containers_scene(state, false, false, window, cx);
+}
+
+/// [`settings_containers_setup`] with one more finding: the second host's account does not linger, so its row warns that
+/// sessions there may end, between two rows that do not.
+pub(super) fn settings_containers_lingering_setup(
+    state: &SceneState,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    containers_scene(state, false, true, window, cx);
 }
 
 fn containers_scene(
     state: &SceneState,
     container_leftover: bool,
+    second_host_warns: bool,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -1169,7 +1180,15 @@ fn containers_scene(
             refreshing: false,
             usable: true,
             reason: None,
+            lingering_command: None,
         });
+    }
+    if second_host_warns {
+        hosts[1]
+            .container_check
+            .as_mut()
+            .expect("every scene host was given a check")
+            .lingering_command = Some("sudo loginctl enable-linger dev".into());
     }
     let fixture = SettingsFixture {
         hosts,
@@ -1193,7 +1212,7 @@ pub(super) fn settings_containers_question_setup(
     window: &mut Window,
     cx: &mut App,
 ) {
-    containers_scene(state, true, window, cx);
+    containers_scene(state, true, false, window, cx);
     state
         .keep
         .borrow_mut()

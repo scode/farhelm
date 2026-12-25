@@ -1981,6 +1981,39 @@ pub(crate) async fn refresh_podman_probe(
     }
 }
 
+/// Turn lingering on for a container host's account: the button beside the
+/// warning that sessions there may end at logout (R-8A4M7).
+///
+/// It waits on the host, so it answers within the host reply bound
+/// (R-JC44E, R-A7P8K). Past that the work carries on: a late success still starts the
+/// check that clears the warning, and a late refusal goes to the helm's log
+/// while the warning stays. The reply can say no more than "may", since by
+/// then nobody knows which it will be.
+pub(crate) async fn enable_lingering(
+    State(state): State<Arc<AppState>>,
+    AxPath(host): AxPath<HostId>,
+) -> axum::response::Response {
+    let work = async move {
+        match state
+            .podman_places
+            .enable_lingering(&state.store, host)
+            .await
+        {
+            Ok(()) => axum::http::StatusCode::NO_CONTENT.into_response(),
+            Err(error) => http_error(error),
+        }
+    };
+    crate::sessions::within_host_reply_bound_saying(
+        work,
+        format!(
+            "The host did not answer within {} seconds. It may still turn lingering on. If it \
+             does, this warning will disappear.",
+            crate::sessions::HOST_REPLY_BOUND.as_secs()
+        ),
+    )
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::{HostStateView, RefreshView, registry_row};

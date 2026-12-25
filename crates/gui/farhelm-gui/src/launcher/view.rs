@@ -2866,6 +2866,7 @@ impl Render for Launcher {
                         palette,
                     ))
                     .children(self.place_note(target, palette, cx))
+                    .children(self.lingering_warning(target, cx))
             });
             let rows = div()
                 .flex()

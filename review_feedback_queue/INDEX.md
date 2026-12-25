@@ -184,10 +184,6 @@ consequences.
   off partway leaves a temporary copy of the token on the host, and withdrawal deletes only the final file
   (`credential_delivery.rs:1983`, `credential_files.rs:277`).
 
-- [`container-host-without-lingering-loses-sessions.md`](container-host-without-lingering-loses-sessions.md) — The
-  container host check (`podman_probe.rs:1777`) ignores lingering, so on an account without it the containers and their
-  agents are expected to stop when Farhelm's last SSH login ends; no warning is given.
-
 - [`mac-uninstall-deletes-oddly-named-mount.md`](mac-uninstall-deletes-oddly-named-mount.md) — On a remote Mac,
   Uninstall's mount check (`provisioning/macos.rs:407`) silently skips a volume whose mount line has a second `on` or
   ` (`, so `rm -rf` deletes the files on it when it sits in Farhelm's folder (`R-KKKEH`).
@@ -864,10 +860,6 @@ consequences.
 - [`trailing-r-p529b-and-r-kfy26-dropped-obligations.md`](trailing-r-p529b-and-r-kfy26-dropped-obligations.md) — Spec
   text: tightening `R-P529B` (`session_list/CONTRACT.md:149`) and `R-KFY26` (`CONTRACT/sessions-restart.md`) in `#5463`
   dropped 504 carry-on and Restart-with obligations without moving them to detail.
-
-- [`trailing-gui-split-children-omit-store-depends.md`](trailing-gui-split-children-omit-store-depends.md) — Spec
-  manifest: `settings/containers` uses the store's operations and session but omits `crates/gui/farhelm-gui/src/store`
-  from `depends`.
 
 - [`trailing-hosts-terminal-split-omits-depends-and-implements.md`](trailing-hosts-terminal-split-omits-depends-and-implements.md)
   — Spec manifests: the `hosts` -> `hosts/terminal` split (`#5461`) omits the `hosts` -> `hosts/terminal` `depends`

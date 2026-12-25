@@ -101,8 +101,8 @@ impl EnvironmentPreparer for InstallerSnapshotPreparer {
             // Attachment would register a host and release credential/tunnel
             // hooks. Linger was already enabled with passwordless sudo by
             // sandbox preparation; repeating the ordinary unprivileged action
-            // can fail through polkit even while boot linger is enabled. The
-            // final guard verifies actual linger and persistent enablement.
+            // would add nothing, and polkit can refuse it. The final guard
+            // verifies actual linger and persistent enablement.
             if matches!(
                 action,
                 ProvisioningAction::AttachSupervisor | ProvisioningAction::EnableLinger { .. }

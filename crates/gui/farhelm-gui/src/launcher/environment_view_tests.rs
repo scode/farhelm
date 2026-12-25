@@ -1,7 +1,8 @@
 //! Tests of the launcher's Host menu and a new container's rows in the real main view over the helm client's
 //! fake: which offers show, what New container chooses and shows (its note on the recipe's build there included), the
-//! folder field on the way back to Existing host, the composer search rows New container refuses, and the Podman checks
-//! the launcher asks for as it opens. R-W2PMD, R-2D97P and `CONTRACT/environments-containers.md`.
+//! folder field on the way back to Existing host, the composer search rows New container refuses, the Podman checks the
+//! launcher asks for as it opens, and the warning on a host that may end sessions at logout. R-W2PMD, R-2D97P and
+//! `CONTRACT/environments-containers.md`.
 //!
 //! The fleet is the helm's pinned fixture's first three hosts: host1 (connected, Podman usable), host2 (Podman not
 //! installed) and host3 (an SSH host with no Podman check yet); the catalog holds `web`, on managed Ubuntu. The window
@@ -17,7 +18,8 @@ use gpui::TestAppContext;
 use serde_json::json;
 
 use super::environment_launch_tests::{
-    answer_except, answer_with, hold_account_read, plain_preferences, window_with, window_with_more,
+    answer_except, answer_with, container_draft, hold_account_read, plain_preferences, window_with,
+    window_with_more,
 };
 use super::environment_tests::{account, ready_key};
 use super::folder_default_tests::edit_draft;
@@ -636,4 +638,218 @@ fn new_container_refuses_folder_rows_and_takes_recent_setups_back_to_their_host(
     let taken = draft(cx);
     assert_eq!(taken.target, None, "the setup went back to Existing host");
     assert_eq!(taken.folder.value(), "/tmp", "with the setup's folder");
+}
+
+// ---- A container host that may end sessions at logout --------------------------------------------------------------
+
+/// Push host1 as the fixture has it, usable, with `command` as the lingering command of its check.
+fn push_host1_lingering(
+    helm: &mut FakeHelm,
+    cx: &mut gpui::VisualTestContext,
+    command: Option<&str>,
+) {
+    let mut hosts = fixture_hosts(&[0, 1, 2]);
+    let check = &mut hosts.entries[0].value["container_check"];
+    assert_eq!(check["usable"], json!(true), "premise: host1 is usable");
+    check["lingering_command"] = json!(command);
+    helm.push(CollectionChanges {
+        collection: hosts.collection,
+        meta: hosts.meta,
+        upsert: hosts.entries,
+        remove: Vec::new(),
+    });
+    test_support::settle(cx);
+}
+
+/// Whether the button under `id` takes a press; `None` when it is not drawn. A busy button is drawn and takes none.
+fn takes_press(cx: &mut gpui::VisualTestContext, id: &str) -> Option<bool> {
+    test_support::frame(cx)
+        .into_iter()
+        .find(|node| node.element_id.as_deref() == Some(id))
+        .map(|node| node.flags.click)
+}
+
+/// R-8A4M7: the launcher says before launch when sessions on the chosen container host may end at logout, and never
+/// stands in the way of launching there. Specified: nothing shows while host1's check carries no command; pushed with
+/// one, the warning, its button, what the button covers and the administrator's command show, and Launch still takes a
+/// press; host2, which cannot be used, shows none when chosen; back on host1, a press sends one `POST
+/// /api/hosts/1/enable-lingering` and nothing else, and with that request out Launch sends its create all the same.
+#[gpui::test]
+fn the_launcher_warns_about_a_host_that_may_end_sessions_and_still_launches(
+    cx: &mut TestAppContext,
+) {
+    const WARNING: &str = "launcher-lingering-1-warning";
+    const ENABLE: &str = "launcher-lingering-1-enable";
+    let (mut helm, cx) = window_with(
+        cx,
+        container_draft(),
+        fixture_hosts(&[0, 1, 2]),
+        plain_preferences(),
+    );
+    answer_except(&mut helm, cx, |_| false);
+    assert!(
+        name_of(cx, "launcher-place-note").is_some(),
+        "premise: host1 is the chosen container host"
+    );
+    assert_eq!(name_of(cx, WARNING), None);
+
+    push_host1_lingering(&mut helm, cx, Some("sudo loginctl enable-linger dev"));
+    let warning = name_of(cx, WARNING).expect("host1 warns");
+    assert!(warning.contains("may end"), "{warning}");
+    let scope = name_of(cx, "launcher-lingering-1-scope").expect("the scope is spoken");
+    assert!(scope.contains("everything this account runs"), "{scope}");
+    let remedy = name_of(cx, "launcher-lingering-1-remedy").expect("the command is spoken");
+    assert!(
+        remedy.contains("sudo loginctl enable-linger dev"),
+        "{remedy}"
+    );
+    assert_eq!(takes_press(cx, "launcher-launch"), Some(true));
+    let unasked = answer_except(&mut helm, cx, |command| {
+        command.path.ends_with("/enable-lingering")
+    });
+    assert_eq!(unasked, [], "showing the warning asks for nothing");
+
+    click_in_body(cx, ENABLE);
+    let mut pressed = helm.commands();
+    assert_eq!(pressed.len(), 1, "{pressed:?}");
+    let enable = pressed.remove(0);
+    assert_eq!(enable.method, farhelm_helm_client::Method::Post);
+    assert_eq!(enable.path, "/api/hosts/1/enable-lingering");
+    assert_eq!(takes_press(cx, ENABLE), Some(false), "busy while it is out");
+
+    test_support::click(cx, "launcher-launch");
+    let launched = helm.commands();
+    assert!(
+        launched
+            .iter()
+            .any(|command| command.path == "/api/environment-sessions"),
+        "Launch did not wait for the button: {launched:?}"
+    );
+}
+
+/// The button goes a moment after it worked, often with focus still on it. Focus must then stay in the launcher
+/// (R-KR9GC), and must not land on Launch itself, where Space would launch too. Specified: with the button focused and
+/// pressed with Enter, answered 204, and the warning pushed away, another control of the launcher has focus, it is not
+/// Launch, and nothing was launched.
+///
+/// The closest control is one of the launcher's choices, and Enter on those presses Launch, as it does all over the
+/// launcher. Unlike a finished snapshot build (R-X40DV), nothing here sends focus somewhere else to prevent that.
+#[gpui::test]
+fn the_lingering_button_leaves_focus_in_the_launcher_when_it_goes(cx: &mut TestAppContext) {
+    const ENABLE: &str = "launcher-lingering-1-enable";
+    let (mut helm, cx) = window_with(
+        cx,
+        container_draft(),
+        fixture_hosts(&[0, 1, 2]),
+        plain_preferences(),
+    );
+    answer_except(&mut helm, cx, |_| false);
+    push_host1_lingering(&mut helm, cx, Some("sudo loginctl enable-linger dev"));
+    let focusable = test_support::frame(cx)
+        .iter()
+        .filter(|node| node.flags.focusable)
+        .count();
+    for _ in 0..=focusable {
+        if test_support::focused_id(cx).as_deref() == Some(ENABLE) {
+            break;
+        }
+        keys(cx, "tab");
+    }
+    assert_eq!(
+        test_support::focused_id(cx).as_deref(),
+        Some(ENABLE),
+        "premise: Tab reaches the button"
+    );
+    keys(cx, "enter");
+    let pressed = answer_except(&mut helm, cx, |command| {
+        command.path == "/api/hosts/1/enable-lingering"
+    });
+    assert_eq!(pressed.len(), 1, "premise: Enter presses it: {pressed:?}");
+    helm.reply(pressed[0].id, 204, None);
+    test_support::settle(cx);
+
+    push_host1_lingering(&mut helm, cx, None);
+    assert_eq!(takes_press(cx, ENABLE), None, "premise: the button went");
+    let focused = test_support::focused_id(cx).expect("focus stays in the launcher");
+    assert!(
+        focused.starts_with("launcher-") && focused != "launcher-launch",
+        "{focused}"
+    );
+    let launches = answer_except(&mut helm, cx, |command| {
+        command.path == "/api/environment-sessions"
+    });
+    assert_eq!(launches, []);
+}
+
+/// Both buttons for a host are one operation (R-KJ5VF). Settings can open over the launcher, and a second request, or a
+/// refusal only the other place shows, would leave the user guessing which of the two is true. Specified, for each of
+/// the two places as the one pressed: with Settings → Containers open over a launcher on host1, a press sends one
+/// request and makes the button in both places busy; a press of Settings' button, the one in front, then sends nothing;
+/// a refusal shows in both places; and a push of host1 without the command takes the warning and the refusal away in both.
+#[gpui::test]
+fn the_launcher_and_settings_share_one_lingering_button(cx: &mut TestAppContext) {
+    const PLACES: [&str; 2] = [
+        "launcher-lingering-1-enable",
+        "containers-lingering-1-enable",
+    ];
+    for pressed_in_settings in [false, true] {
+        let mut app = cx.new_app();
+        let (mut helm, cx) = window_with(
+            &mut app,
+            container_draft(),
+            fixture_hosts(&[0, 1, 2]),
+            plain_preferences(),
+        );
+        answer_except(&mut helm, cx, |_| false);
+        push_host1_lingering(&mut helm, cx, Some("sudo loginctl enable-linger dev"));
+        // The launcher lies under Settings, so its button is pressed before Settings opens.
+        if !pressed_in_settings {
+            click_in_body(cx, PLACES[0]);
+        }
+        cx.update(|window, cx| {
+            let mark = crate::focus::Mark::take(cx);
+            let opener = cx.focus_handle();
+            let section = crate::settings::Section::Containers;
+            assert!(crate::settings::open_at(section, &opener, &mark, window, cx).is_some());
+        });
+        test_support::settle(cx);
+        if pressed_in_settings {
+            test_support::click(cx, PLACES[1]);
+        }
+        let enabling = |command: &farhelm_helm_client::fake::FakeCommand| {
+            command.path == "/api/hosts/1/enable-lingering"
+        };
+        let mut out = answer_except(&mut helm, cx, enabling);
+        assert_eq!(out.len(), 1, "{out:?}");
+        let enable = out.remove(0);
+        for id in PLACES {
+            assert_eq!(takes_press(cx, id), Some(false), "{id} is busy");
+        }
+        test_support::click(cx, PLACES[1]);
+        assert_eq!(answer_except(&mut helm, cx, enabling), []);
+
+        helm.reply(enable.id, 500, Some(json!("Lingering was refused.")));
+        test_support::settle(cx);
+        for id in [
+            "launcher-lingering-1-refused",
+            "containers-lingering-1-refused",
+        ] {
+            let refused = name_of(cx, id).unwrap_or_else(|| panic!("{id} shows the refusal"));
+            assert!(
+                refused.contains("Lingering was refused."),
+                "{id}: {refused}"
+            );
+        }
+        for id in PLACES {
+            assert_eq!(takes_press(cx, id), Some(true), "{id} can be tried again");
+        }
+
+        push_host1_lingering(&mut helm, cx, None);
+        for place in ["launcher", "containers"] {
+            for part in ["warning", "enable", "refused"] {
+                let id = format!("{place}-lingering-1-{part}");
+                assert_eq!(takes_press(cx, &id), None, "{id} is gone");
+            }
+        }
+    }
 }

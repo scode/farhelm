@@ -287,8 +287,9 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
   fleet feed.
 - R-25TBR: Adopting a new installation releases the unused claim in the same transaction and invalidates cached and
   in-flight checks before publishing.
-- R-A7P8K: Settings → Containers' leftover listing and Delete, and removing a host whose removal deletes its machine,
-  answer within the host reply bound; late outcomes show in the next list read or the hosts list (in detail).
+- R-A7P8K: Settings → Containers' leftover listing and Delete, turning lingering on, and removing a host whose removal
+  deletes its machine, answer within the host reply bound; late outcomes show in the next list read, the container check
+  or the hosts list (in detail).
 - R-9W3V3: A leftover that has a host row is removed through the ordinary confirmed whole-host Delete, with its actor
   hold and provisioning lock.
 - R-FXS85: An unanswered Podman capture keeps its ownership tag even when Podman reports it absent; a confirmed recipe
@@ -1164,7 +1165,8 @@ test:crates/farhelm-helm/src/environment/podman_probe.rs::refresh_is_background_
 ### R-PD32Z: The container check on the hosts list
 
 `container_check` carries the cached check's readiness: the time it was checked, whether a check is running, whether the
-host is usable, and the reason. The fleet feed bumps bring a check's start and end to a connected GUI through the hosts
+host is usable, the reason, and, when a usable host's account does not linger, the command an administrator can run to
+turn that on (R-8A4M7). The fleet feed bumps bring a check's start and end to a connected GUI through the hosts
 collection.
 
 enforced_by:
@@ -1188,12 +1190,15 @@ according to whether the container was known sealed):
 - Removing a host whose removal deletes its machine replies the same way: the host leaves the hosts list once its
   removal finishes, or stays listed with the reason only in the helm's log if it fails. A container whose seal the helm
   already knew keeps its failure in the seal record instead (R-3575J).
+- Turning lingering on for a container host replies the same way. A late success shows when the check it starts clears
+  the warning. A late refusal is only in the helm's log, and the warning stays.
 
 Why: every host-waiting route the GUI sends is bounded.
 
 enforced_by: test:podman/tests.rs::a_leftover_listing_answers_at_the_reply_bound_when_its_host_stalls,
 test:podman/tests.rs::a_leftover_delete_answers_at_the_reply_bound_and_its_removal_finishes_after,
 test:podman/tests.rs::the_listing_asks_its_container_hosts_concurrently,
+test:crates/farhelm-helm/src/environment/podman_probe/lingering_tests.rs::a_silent_host_is_answered_at_the_bound_and_a_late_success_clears_the_warning,
 test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::a_container_host_removal_answers_at_the_reply_bound_and_finishes_after
 
 ### R-9W3V3: Row-backed leftovers use host Delete

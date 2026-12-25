@@ -569,6 +569,11 @@ retired: R-CVE73
   system may end the sessions at the account's last logout. R-RGH57's wording follows. The loss itself comes from
   systemd's documentation and a project script and was not observed, hence "may"; source: triage outcome
   `refused-linger-setup-hides-session-loss.md`, "Always show it or say so".
+- 2026-12-24 (R-8A4M7, R-X1JQC): the maintainer chose "Warn, and offer a button that keeps sessions running after
+  logout" for a container host whose account does not linger. The requirements confirmed on 2026-09-07 stay as they are:
+  requiring lingering too, one of the finding's proposals, would have refused hosts that work today. The check never
+  turns it on by itself because it runs whenever New session opens; source: triage outcome
+  `container-host-without-lingering-loses-sessions.md`, "Always show it or say so".
 
 ## Cleanup on quit
 

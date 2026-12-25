@@ -737,6 +737,10 @@ fn api_router(state: Arc<AppState>) -> Router {
             get(hosts::podman_probe).post(hosts::refresh_podman_probe),
         )
         .route(
+            "/api/hosts/{id}/enable-lingering",
+            axum::routing::post(hosts::enable_lingering),
+        )
+        .route(
             "/api/hosts/{id}/uninstall",
             axum::routing::post(provisioning::uninstall_host),
         )

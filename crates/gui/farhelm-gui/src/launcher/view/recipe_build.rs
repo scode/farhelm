@@ -66,8 +66,9 @@ pub(super) struct RecipeBuilds {
 }
 
 impl RecipeBuilds {
-    /// Nothing followed yet. From here on the launcher settles refusals whenever it sees a build start, and catches up
-    /// whenever Settings closes ([`Launcher::settings_closed`]).
+    /// Nothing followed yet. From here on the launcher settles refusals whenever it sees a build start (and a container
+    /// host's refused lingering once that host stops warning), and catches up whenever Settings closes
+    /// ([`Launcher::settings_closed`]).
     pub(super) fn new(window: &Window, cx: &mut Context<Launcher>) -> Self {
         let window = window.window_handle();
         RecipeBuilds {
@@ -79,6 +80,7 @@ impl RecipeBuilds {
             open_settings: cx.focus_handle().tab_stop(true),
             _pushed: session::observe_current(cx, move |launcher: &mut Launcher, cx| {
                 settings::settle_recipe_refusals(&mut launcher.recipe_builds.building, cx);
+                settings::lingering::settle_refusals(cx);
                 launcher.a_build_row_went(window, cx);
             }),
             _settings_closed: cx

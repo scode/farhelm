@@ -9,9 +9,9 @@
 //!
 //! What work acts on is named by an [`OpKey`]: a session or a session group, a host, a template, the preferences, a
 //! launch or a host being added (numbered, since neither has its id yet), and work that must not make a session or a
-//! host busy under its own key: a session's tunnels, one terminal tab, a host's trash. Approvals, feedback,
-//! credentials, custom agents and recipes have keys of their own too. Keys of different kinds never collide, so a
-//! host and a session with the same id string are independent.
+//! host busy under its own key: a session's tunnels, one terminal tab, a host's trash, a container host's lingering.
+//! Approvals, feedback, credentials, custom agents and recipes have keys of their own too. Keys of different kinds never
+//! collide, so a host and a session with the same id string are independent.
 //!
 //! Here's the TLDR of the rules:
 //!
@@ -164,6 +164,12 @@ pub enum Work {
     /// key ([`OpKey::trash`]): the Trash dialog's own Delete or Retry of one checkout (`crate::trash`). Not supersedable:
     /// the trash control prevents overlapping deletes of its own (R-1BFZ9).
     TrashDelete,
+    /// Turning lingering on for a container host's account (`POST /api/hosts/{id}/enable-lingering`), under the host's
+    /// lingering key ([`OpKey::lingering`]): the button beside the warning that sessions there may end at logout
+    /// (`settings/containers/lingering.rs`). Not supersedable: both places that draw the button share the one request.
+    /// It waits on the host, so it is unordered: an ordered one would hold up every later command, other hosts'
+    /// included (R-AHFM9).
+    EnableLingering,
     /// Removing Farhelm from a remote host (`POST /api/hosts/{id}/uninstall`), under the host's key: first the plan
     /// request without a body, which answers 200 with the one-use plan the user confirms, then the confirming request
     /// naming that plan, which the helm accepts (202) once it has started the run whose progress it pushes
@@ -278,6 +284,7 @@ impl Work {
             Work::UpdateHost => Lane::Ordered,
             Work::SendFeedback => Lane::Ordered,
             Work::TrashDelete => Lane::Unordered,
+            Work::EnableLingering => Lane::Unordered,
             Work::UninstallHost => Lane::Ordered,
             Work::TabOpen => Lane::Ordered,
             Work::TabClose => Lane::Ordered,
@@ -321,6 +328,7 @@ impl Work {
             Work::UpdateHost => false,
             Work::SendFeedback => false,
             Work::TrashDelete => false,
+            Work::EnableLingering => false,
             Work::UninstallHost => false,
             Work::TabOpen => false,
             Work::TabClose => false,
@@ -364,6 +372,7 @@ impl Work {
             Work::UpdateHost => true,
             Work::SendFeedback => false,
             Work::TrashDelete => false,
+            Work::EnableLingering => false,
             Work::UninstallHost => true,
             Work::TabOpen => false,
             Work::TabClose => false,
@@ -412,6 +421,9 @@ enum Key {
     /// A host's trash, by the host's registry id: apart from the host's own key, so a trash delete never blocks the
     /// host's other operations (R-1BFZ9: "Trash deletes do not block other actions").
     Trash(String),
+    /// A container host's lingering, by the host's registry id: apart from the host's own key, so turning it on never
+    /// makes anything else about the host busy (R-RY5HT).
+    Lingering(String),
     /// A named credential of the helm's catalog, by its name, which the helm never changes after creation.
     Credential(String),
     /// Serializes register, edit and delete on the same custom-agent ID.
@@ -494,6 +506,14 @@ impl OpKey {
     pub fn trash(host: &str) -> OpKey {
         OpKey(Key::Trash(host.to_owned()))
     }
+
+    /// The lingering of a container host's account, by the host's registry id: one key per host, so the buttons in
+    /// Settings and the launcher are one operation with one busy state and one refusal ([`Work::EnableLingering`]).
+    /// Distinct from [`OpKey::host`], whose busy state is the host's registry operations'.
+    pub(crate) fn lingering(host: &str) -> OpKey {
+        OpKey(Key::Lingering(host.to_owned()))
+    }
+
     /// A named credential of the helm's catalog, by its name: the key names the resource a save acts on (its creation,
     /// the replacement of its secret, its deletion), one at a time, as a host's or a template's key does. A credential
     /// not created yet takes the key of the name it is being created under, which the helm keeps unique across kinds.

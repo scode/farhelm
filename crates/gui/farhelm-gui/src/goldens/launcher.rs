@@ -507,7 +507,10 @@ enum LauncherScene {
     ManagedCheckout,
     RepositoryHistoryFailure,
     HostMenu,
-    Container,
+    /// New container on a ready host. With `warns`, sessions there may end at logout, and the launcher says so.
+    Container {
+        warns: bool,
+    },
     ContainerCheckoutRefusal,
     SandboxCheckout,
     SandboxBuilds,
@@ -635,7 +638,17 @@ pub(super) fn launcher_host_menu_setup(state: &SceneState, window: &mut Window, 
 
 /// Take New container through the host menu. Capture after the selected recipe's build status reaches the view.
 pub(super) fn launcher_container_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
-    setup(state, LauncherScene::Container, window, cx);
+    setup(state, LauncherScene::Container { warns: false }, window, cx);
+}
+
+/// [`launcher_container_setup`] on a host whose account does not linger: the warning, its button and the
+/// administrator's command under the build status, with Launch available.
+pub(super) fn launcher_container_lingering_setup(
+    state: &SceneState,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    setup(state, LauncherScene::Container { warns: true }, window, cx);
 }
 
 /// Keep the invalid name and selected container checkout available to correct after the helm's refusal.
@@ -1049,7 +1062,7 @@ fn setup(state: &SceneState, scene: LauncherScene, window: &mut Window, cx: &mut
     if matches!(
         scene,
         LauncherScene::HostMenu
-            | LauncherScene::Container
+            | LauncherScene::Container { .. }
             | LauncherScene::ContainerCheckoutRefusal
             | LauncherScene::SandboxCheckout
             | LauncherScene::SandboxBuilds
@@ -1098,8 +1111,8 @@ fn setup(state: &SceneState, scene: LauncherScene, window: &mut Window, cx: &mut
                 .collect(),
         });
     }
-    if scene == LauncherScene::Container {
-        extra.extend(ready_container_place());
+    if let LauncherScene::Container { warns } = scene {
+        extra.extend(ready_container_place(warns));
     }
     session_list_scene_preferring(state, &rows, preferences_state(preferences), extra, cx);
     state.after.set(Some(open_new_with_claude));
@@ -1140,8 +1153,9 @@ fn unbuilt_recipes() -> [KeyedEntry; 3] {
 }
 
 /// The fleet's current local host has passed its Podman check and already built Development. Push both records
-/// together because the host's own readiness takes precedence over the recipe's state in the launcher note.
-fn ready_container_place() -> [CollectionState; 2] {
+/// together because the host's own readiness takes precedence over the recipe's state in the launcher note. With
+/// `warns`, the check also found that the host's account does not linger.
+fn ready_container_place(warns: bool) -> [CollectionState; 2] {
     const HOST: i64 = 1;
     let mut registry = super::scene_host_registry();
     let local = registry
@@ -1154,6 +1168,7 @@ fn ready_container_place() -> [CollectionState; 2] {
         refreshing: false,
         usable: true,
         reason: None,
+        lingering_command: warns.then(|| "sudo loginctl enable-linger dev".into()),
     });
     let build = RecipePlaceView {
         creation: vec![crate::launcher::environment_tests::container_proposal(
@@ -1532,7 +1547,10 @@ fn answer_new_reads(
     cx: &mut App,
 ) {
     let scene = launcher_scene(state);
-    let environment = matches!(scene, LauncherScene::HostMenu | LauncherScene::Container);
+    let environment = matches!(
+        scene,
+        LauncherScene::HostMenu | LauncherScene::Container { .. }
+    );
     let mut keep = state.keep.borrow_mut();
     let helm = keep
         .iter_mut()
@@ -2879,7 +2897,7 @@ fn wait_for_environment_rows(
         .any(|node| node.element_id.as_deref() == Some("launcher-host-option-New container"));
     if !sandbox_shown || !container_shown {
         state.after.set(Some(wait_for_environment_rows));
-    } else if launcher_scene(state) == LauncherScene::Container {
+    } else if matches!(launcher_scene(state), LauncherScene::Container { .. }) {
         assert!(click_control(
             window,
             cx,
@@ -2938,12 +2956,12 @@ fn wait_for_container(
 /// On staging exhaustion, show whether the chosen host and recipe reached their ready status and whether its
 /// painted text was clipped. The same staging budget still governs the menu and launcher interactions.
 pub(super) fn container_staging_status(state: &SceneState, window: &Window) -> Option<String> {
-    if !state
-        .keep
-        .borrow()
-        .iter()
-        .any(|item| item.downcast_ref::<LauncherScene>() == Some(&LauncherScene::Container))
-    {
+    if !state.keep.borrow().iter().any(|item| {
+        matches!(
+            item.downcast_ref::<LauncherScene>(),
+            Some(LauncherScene::Container { .. })
+        )
+    }) {
         return None;
     }
     let nodes = window.driver_nodes();

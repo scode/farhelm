@@ -1998,6 +1998,12 @@ static SCENES: &[Scene] = &[
         setup: launcher_container_setup,
     },
     Scene {
+        name: "launcher-container-lingering",
+        size: (1080., 1160.),
+        draw: session_lists_then,
+        setup: launcher_container_lingering_setup,
+    },
+    Scene {
         name: "launcher-container-checkout-refusal",
         size: (1080., 1160.),
         draw: session_lists_then,
@@ -2543,6 +2549,12 @@ static SCENES: &[Scene] = &[
         size: (800., 830.),
         draw: empty,
         setup: settings_containers_setup,
+    },
+    Scene {
+        name: "settings-containers-lingering",
+        size: (800., 830.),
+        draw: empty,
+        setup: settings_containers_lingering_setup,
     },
     Scene {
         name: "settings-containers-question",
