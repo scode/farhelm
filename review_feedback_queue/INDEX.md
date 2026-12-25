@@ -446,10 +446,6 @@ consequences.
   host frees space, the open Trash dialog disables every Delete and Retry about every 3 seconds and throws keyboard
   focus off them (`trash/dialog.rs:398`, `R-1AA63`; borderline `high`/`other`).
 
-- [`take-over-question-loses-cancel-focus.md`](take-over-question-loses-cancel-focus.md) — In the Take over host and
-  host settings discard questions, a click on empty space moves focus off Cancel, and Enter then presses the risky
-  answer (`hosts/add.rs:653`, `hosts/settings.rs:1211`; `R-K8WN2`).
-
 - [`connection-screens-silent-to-screen-readers.md`](connection-screens-silent-to-screen-readers.md) — The Reconnecting,
   taken-over and refused screens and the lost-connection and launch notices reach no assistive technology
   (`main_view.rs:501`), so a screen reader finds an empty window or a bare Retry (`R-R6TZG`).
@@ -1717,14 +1713,6 @@ consequences.
 - [`always-update-rule-describes-missing-save.md`](always-update-rule-describes-missing-save.md) — Spec text: `R-4NQ49`
   (`CONTRACT/hosts-ui.md:785`) says Always update uses Settings' optimistic save, newest-choice rollback and corrective
   read; none of these exists, and `R-898GY` rules them out.
-
-- [`add-host-hides-take-over-remedy.md`](add-host-hides-take-over-remedy.md) — If the user presses anything while Add
-  host checks a host owned by another Farhelm, the dialog says only that it is managed elsewhere (`hosts/add.rs:1258`),
-  not that pressing Add again offers Take over (`R-0GZCQ`).
-
-- [`setup-question-outlives-removed-host.md`](setup-question-outlives-removed-host.md) — The setup question for an
-  existing host passes no subject (`hosts/setup.rs:341`), so it stays after the host is removed, and pressing Set up
-  closes it with nothing done and no message anywhere (`R-2805S`).
 
 - [`step-explanation-rules-contradict.md`](step-explanation-rules-contradict.md) — Spec text: `R-CM77P` wants every
   step's explanation on the progress card, while `R-EZSBF` and `R-38S1R` say only the snapshot step's enters live

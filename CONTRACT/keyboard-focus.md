@@ -264,7 +264,8 @@ enforced_by: test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_launch_
 test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_launch_that_does_not_open_reports_started,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_replace_after_the_user_moved_on_opens_its_replacement_without_focus,
 test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_yolo_question_after_the_user_moved_on_waits_without_focus,
-test:crates/gui/farhelm-gui/src/layers_tests.rs::a_layer_does_not_open_once_the_user_moved_on
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_layer_does_not_open_once_the_user_moved_on,
+test:crates/gui/farhelm-gui/src/hosts/add/tests.rs::an_owner_found_after_the_user_moved_on_says_how_to_take_over
 
 ### R-JEQ5E: A launch failure the user moved on from is a notice
 
@@ -569,7 +570,8 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/layers_tests.rs::the_page_behind_a_dialog_takes_no_clicks_and_empty_space_keeps_focus,
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_that_opts_in_keeps_focus_on_an_empty_space_click,
 test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::delete_then_enter_asks_about_a_live_session_and_enter_deletes_it,
-review
+test:crates/gui/farhelm-gui/src/hosts/add/tests.rs::a_discovered_owner_requires_takeover_confirmation,
+test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::an_unsaved_folder_asks_before_a_close_discards_it, review
 
 ### R-JM7S7: Enter on a dialog container presses its main action
 
@@ -641,6 +643,8 @@ test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::a_finished_request_c
 test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::a_closing_menu_takes_its_open_submenu_with_it,
 test:crates/gui/farhelm-gui/src/session_list/groups_tests.rs::the_group_below_going_closes_the_menu_before_ungroup_takes_move_downs_place,
 test:crates/gui/farhelm-gui/src/session_list/groups_tests.rs::a_group_menu_stays_open_while_its_items_stay_the_same,
+test:crates/gui/farhelm-gui/src/hosts/setup/tests.rs::a_reruns_question_closes_when_its_host_is_gone,
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_sandboxs_rerun_question_closes_when_the_sandbox_is_gone,
 test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::the_delete_all_question_goes_once_every_host_has_lost_its_targets,
 review
 

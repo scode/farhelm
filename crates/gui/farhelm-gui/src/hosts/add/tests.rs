@@ -627,7 +627,8 @@ fn add_probes_while_work_that_creates_no_session_is_in_flight(cx: &mut TestAppCo
 
 /// Finding another owner always asks, even when ordinary setup skips its
 /// question. A queued key can reach Take over before GPUI presents the question, so the answer must wait for the
-/// first visible frame. Cancel sends nothing, and Take over sends the displayed probe's one-use id on a separate route.
+/// first visible frame. A click on the question's text keeps focus on Cancel (R-K8WN2), so the Enter after it takes
+/// nothing over, and Take over sends the displayed probe's one-use id on a separate route.
 #[gpui::test]
 fn a_discovered_owner_requires_takeover_confirmation(cx: &mut TestAppContext) {
     use farhelm_proto::ui_channel::{Collection, KeyedEntry, PREFERENCES_KEY};
@@ -678,7 +679,14 @@ fn a_discovered_owner_requires_takeover_confirmation(cx: &mut TestAppContext) {
             "the question alone cannot register a host"
         );
         if probe_id == "cancelled" {
-            click(cx, "prompt-cancel");
+            click(cx, "prompt-body");
+            assert_eq!(
+                focused_id(cx).as_deref(),
+                Some("prompt-cancel"),
+                "the click on the text kept focus on Cancel"
+            );
+            keys(cx, "enter");
+            assert_eq!(label(cx, "prompt"), None, "Enter cancelled the question");
             assert!(helm.commands().is_empty(), "Cancel leaves the host alone");
             assert_eq!(destination(cx), "dev@newbox");
         }
@@ -709,6 +717,42 @@ fn a_discovered_owner_requires_takeover_confirmation(cx: &mut TestAppContext) {
     settle(cx);
     assert!(!any_open(cx));
     assert!(focused(cx, &add));
+}
+
+/// Once the user moved on, the take-over question must not open (R-V4P1S), but the line in its place has to name the way
+/// on (R-0GZCQ): "Another Farhelm manages this host" alone reads as the end of it, although Add would ask.
+///
+/// Specified: Shift+Tab during the probe, then a report of another owner, opens no question and says to press Add again;
+/// pressing Add again probes, and the same report then asks.
+#[gpui::test]
+fn an_owner_found_after_the_user_moved_on_says_how_to_take_over(cx: &mut TestAppContext) {
+    let (mut helm, cx, _add) = open_rail(cx);
+    open_dialog(cx);
+    type_text(cx, "dev@newbox");
+    let report = json!({
+        "result": "owned-elsewhere",
+        "probe_id": "p-1",
+        "owner": {
+            "tag": "ab12", "owner_revision": "owner-1", "connected": true, "last_connected_at": 42,
+        }
+    });
+    click(cx, "add-host-submit");
+    let (id, _) = one_probe(&mut helm);
+    keys(cx, "shift-tab");
+    helm.reply(id, 200, Some(report.clone()));
+    settle(cx);
+    assert_eq!(label(cx, "prompt"), None, "no question opened");
+    assert_eq!(
+        error_line(cx).as_deref(),
+        Some("Another Farhelm (ab12) manages this host. Press Add again to take it over.")
+    );
+
+    click(cx, "add-host-submit");
+    let (id, _) = one_probe(&mut helm);
+    helm.reply(id, 200, Some(report));
+    settle(cx);
+    assert_eq!(label(cx, "prompt-confirm").as_deref(), Some("Take over"));
+    assert!(helm.commands().is_empty(), "nothing is sent unasked");
 }
 
 /// R-5JEKM: a running supervisor is registered as it is. The dialog has nothing more to ask, and the new

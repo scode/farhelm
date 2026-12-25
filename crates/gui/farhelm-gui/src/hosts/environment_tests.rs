@@ -819,6 +819,36 @@ fn a_sandboxs_rerun_asks_its_creation_question_without_back(cx: &mut TestAppCont
     assert_eq!(work(cx, "4"), Some(Work::Setup));
 }
 
+/// The creation question names a sandbox in the list and bills for it, so it must go when the sandbox does (R-2805S)
+/// rather than offer to create a host that is no longer there.
+///
+/// Specified: with the question of `gpubox`'s Re-run open, a pushed hosts list without `gpubox` closes it and nothing is
+/// sent.
+#[gpui::test]
+fn a_sandboxs_rerun_question_closes_when_the_sandbox_is_gone(cx: &mut TestAppContext) {
+    let (mut helm, cx) = failed_setup(cx, Vec::new());
+    let probe = rerun_probe(cx, &mut helm, false);
+    helm.reply(probe, 200, Some(plan("probe-1")));
+    settle(cx);
+    let (read, _) = one_command(&mut helm, Method::Get, "/api/tensorlake");
+    helm.reply(read, 200, Some(account(false)));
+    settle(cx);
+    assert_eq!(
+        label(cx, "prompt").as_deref(),
+        Some("Create Tensorlake sandbox · gpubox"),
+        "the premise: the question opened"
+    );
+    helm.push(farhelm_proto::ui_channel::CollectionChanges {
+        collection: Collection::Hosts,
+        meta: meta(&["1", "2", "3", "5"]),
+        upsert: Vec::new(),
+        remove: vec![HostView::key(4)],
+    });
+    settle(cx);
+    assert!(!any_open(cx), "the question went with its sandbox");
+    assert!(helm.commands().is_empty(), "and created nothing");
+}
+
 /// R-RHMWC, R-XJC7V: after a restart the helm retains no run, and the menu has to offer the setup rerun from the host
 /// alone. The probe can still create Farhelm's SSH key, so the menu has to say so here too, with every question skipped.
 ///
