@@ -1739,31 +1739,6 @@
   `spare-checkout-dirty-file-fails-launch.md`, `spare-checkout-signature-setting-fails-launch.md`.)
 - Execution: planned in `plans/queue/checkout-spares-never-block.md`
 
-## unscoped-stop-misses-sudo-processes.md
-
-- Outcome: `fix code`
-- Assessment: On a Mac, you run something with sudo in a session's terminal and then delete the session. Farhelm says
-  everything was stopped, but the sudo command and whatever it started can keep running unnoticed. Confirmed. Checked on
-  main (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-supervisor/src/procs.rs: the macOS snapshot
-  (about 1524-1541) and the Linux one (about 985-1015) leave out other users' processes, while read_process has no such
-  filter. service/sweep.rs:1647-1698 accepts a root that enumerate_tree (about 625-690) then drops silently, because it
-  must appear in the filtered snapshot. New Linux sessions require systemd scopes since #6104 (d448a7cae), so this
-  concerns macOS and older Linux sessions. R-A2RY0 says the stop "fails visibly instead of reporting success", and
-  R-TMNM3 that "an unexaminable process counts as unconfirmed". R-VWAAM, R-MMTRR, R-EWWP0 and R-M2CHK accept only
-  detached or unidentifiable processes. Not verified: Outside-program behavior was not run: that bash replaces itself
-  with a single simple command, and that sudo stays resident as root and clears the environment marker. Bucket: `high`.
-  `high` is right: a false claim of success with a privileged process left running, on a limited set of platforms.
-- Decision: One question settled 16 findings: "Should Farhelm close the remaining gaps where something of yours is lost,
-  exposed, left running or left billing?" The maintainer chose "Close them all, and remember which key each sandbox
-  belongs to" on 2026-12-24: “Not found” counts as deleted only under a key that is known to reach the sandbox, build or
-  snapshot. Existing ones are checked once with the saved key. Saving a key that can't see some of them names those and
-  asks first. If the old key is gone for good, you can choose to forget an entry, after a warning that it may still cost
-  money. The size is a rough guess. For this finding that means `fix code`.
-- Completion criteria: Narrow: after each listing, look again at accepted roots that are missing from it and report them
-  as not confirmed stopped. Wide: keep other users' processes in the listing, both to follow their children and as
-  evidence. About 70 lines, tests included.
-- Execution: planned in `plans/queue/agents-start-behind-wrappers.md`
-
 ## torn-pi-omp-extension-never-repaired.md
 
 - Outcome: `fix code`

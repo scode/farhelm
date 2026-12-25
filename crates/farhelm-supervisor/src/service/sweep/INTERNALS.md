@@ -118,9 +118,15 @@ enforced_by: test:crates/farhelm-supervisor/src/hosts/process.rs::a_stuck_walk_f
 
 Beyond R-6EZDQ (a session owns its whole process tree): a terminal's hangup reaches only its foreground processes, and
 daemonized descendants escape it. The portable sweep therefore combines the descendant tree of the terminal's root
-process (its terminal host's child) with environment-marker selection through the platform process API.
+process (its terminal host's child) with environment-marker selection through the platform process API. The tree
+includes processes of other users that the host lets Farhelm see, such as `sudo`, and is followed through them. Farhelm
+may not be able to signal them, so one that still runs at the end leaves the cleanup unconfirmed (R-TMNM3).
 
-enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::stop_kills_the_whole_process_tree,
+enforced_by:
+test:crates/farhelm-supervisor/src/service/sweep.rs::the_walk_reaches_this_users_processes_below_another_users,
+test:crates/farhelm-supervisor/src/service/sweep.rs::a_validated_root_of_another_user_stays_in_the_tree,
+test:crates/farhelm-supervisor/src/procs.rs::a_listing_keeps_other_users_rows_and_excuses_the_unreadable_ones,
+test:crates/farhelm/tests/e2e/session_lifecycle.rs::stop_kills_the_whole_process_tree,
 test:crates/farhelm/tests/e2e/session_lifecycle.rs::stop_kills_a_reparented_marked_daemon
 
 ### R-2YZEB: Marker selection per operation

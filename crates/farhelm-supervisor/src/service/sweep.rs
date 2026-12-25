@@ -22,7 +22,7 @@ use super::launch_artifacts::stopped_before_start;
 use crate::hosts::terminal::ProcessRoot;
 use crate::procs::{self, ProcessState};
 use crate::store::Transition;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 use tracing::{debug, info, warn};
 
@@ -78,6 +78,85 @@ impl std::fmt::Display for Reaped {
     }
 }
 
+/// The error of a sweep whose only fault is that processes of other users
+/// are still running: `sudo`, say, and what runs as root below it.
+///
+/// This user may not signal them, so trying again changes nothing until
+/// somebody ends them on the host, which is what the message says. Every
+/// caller treats it as the unconfirmed cleanup it is (R-A2RY0), except
+/// Delete: the end of the session's terminal, which comes after its sweep,
+/// normally ends such a program too, so Delete goes on and asks
+/// [`Self::confirm_gone`] afterwards. A sweep with any other fault never
+/// returns this type, so finding it in an error's chain means that nothing
+/// else went wrong.
+#[derive(Debug)]
+pub(crate) struct OutOfReach {
+    /// The survivors, pid to start time; never empty. Ordered, so that the
+    /// message reads the same each time.
+    survivors: BTreeMap<u32, u64>,
+}
+
+impl OutOfReach {
+    /// `None` when nothing survived.
+    pub(crate) fn new(survivors: impl IntoIterator<Item = (u32, u64)>) -> Option<Self> {
+        let survivors: BTreeMap<_, _> = survivors.into_iter().collect();
+        (!survivors.is_empty()).then_some(Self { survivors })
+    }
+
+    /// Wait for these processes to end after the session's terminals have,
+    /// for at most [`KILL_GRACE`]. Those that still run are the error again,
+    /// and one that cannot be read counts as unconfirmed, never as gone
+    /// (R-TMNM3).
+    ///
+    /// The bound is the polite grace, not the shorter wait after a SIGKILL:
+    /// the kernel refused every signal of the sweep, so the hangup from the
+    /// ending terminal is the first one that reaches such a program.
+    pub(crate) async fn confirm_gone(&self) -> anyhow::Result<()> {
+        let found = self.survivors.iter().map(|(&pid, &start)| (pid, start));
+        let (remaining, errors) = poll_until_gone(&found.collect(), KILL_GRACE).await;
+        if !errors.is_empty() {
+            anyhow::bail!(
+                "checking other users' processes hit {}",
+                summarize_errors(&errors)
+            );
+        }
+        match Self::new(remaining) {
+            Some(still_running) => Err(still_running.into()),
+            None => Ok(()),
+        }
+    }
+}
+
+impl std::fmt::Display for OutOfReach {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let pids: Vec<String> = self
+            .survivors
+            .keys()
+            .take(MAX_REPORTED_ERRORS)
+            .map(u32::to_string)
+            .collect();
+        match (pids.as_slice(), self.survivors.len() - pids.len()) {
+            ([only], 0) => write!(
+                output,
+                "process {only} runs as another user, for example through sudo, so Farhelm can't \
+                 stop it. End it in a terminal on that host, then try again."
+            ),
+            (_, omitted) => {
+                write!(output, "processes {}", pids.join(", "))?;
+                if omitted > 0 {
+                    write!(output, " and {omitted} more")?;
+                }
+                output.write_str(
+                    " run as another user, for example through sudo, so Farhelm can't stop them. \
+                     End them in a terminal on that host, then try again.",
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for OutOfReach {}
+
 /// Upper bound on the wait between `SIGTERM` and the SIGSTOP-quiesce step
 /// in [`kill_process_tree`], and between `SIGTERM` and `SIGKILL` in
 /// [`kill_scope`]. An upper bound, not a duration: both waits poll their
@@ -109,6 +188,10 @@ const KILL_GRACE: Duration = Duration::from_secs(5);
 /// backstop against a pathological fork storm rather than an expected
 /// ceiling — exhausting it without converging is itself a reported sweep
 /// failure (see that function's docs), not a silent "close enough".
+///
+/// Other users' processes refuse the SIGSTOP and may go on forking: a build
+/// or a package installation under `sudo` can show new ones in every round.
+/// [`Quiesce::OthersGrowing`] is that case.
 const MAX_QUIESCE_PASSES: usize = 5;
 
 /// Maximum number of newly found process identities retained from one
@@ -312,8 +395,8 @@ impl SweepTarget {
 /// unreadable on both platforms — that failure is silently treated as "no
 /// marker", which is exactly the "same-user" scoping this scan is
 /// supposed to have; no separate uid check is needed because the kernel
-/// already enforces it (the enumeration additionally restricts itself to
-/// same-euid pids before this is ever called — see [`crate::procs`] — so
+/// already enforces it ([`marked_in`] additionally never asks about another
+/// user's process, so
 /// this scoping is belt and braces, not the only place it happens). A
 /// SAME-uid process escapes this scan too if it has called
 /// `prctl(PR_SET_DUMPABLE, 0)` (directly, or via a setuid/setgid exec,
@@ -389,7 +472,8 @@ pub(crate) enum TabReapAnchor {
 struct ProcSnapshot {
     /// pid → (ppid, starttime). Absent means this process's row could not
     /// be read because it exited mid-scan — the ordinary, tolerated case
-    /// ([`procs::snapshot`] simply omits it). Omitted rows only
+    /// ([`procs::listing`] simply omits it) — or because the host hides it,
+    /// being another user's. Omitted rows only
     /// UNDER-collect candidates. Rows that were both read can still span
     /// different moments, however: an old parent row and a later child row
     /// can share a recycled PID number without describing one real edge.
@@ -410,6 +494,8 @@ struct ProcSnapshot {
     /// shell ignores SIGTERM and honours SIGHUP — the signal a terminal
     /// closing would have sent it.
     hangup: HashSet<u32>,
+    /// pids of other users' processes ([`procs::ProcessListing`]).
+    others: HashSet<u32>,
 }
 
 /// One enumeration's admitted identities and the PPIDs observed with them.
@@ -433,12 +519,15 @@ struct ProcessTree {
     /// re-derived. A tab-marked process reached only through the PPID
     /// closure, never claimed by the marker scan, is not in here.
     hangup: HashSet<u32>,
+    /// The identities that are other users' processes. They cannot be
+    /// frozen, so [`Quiesce`] judges their growth apart from the rest.
+    others: HashSet<u32>,
 }
 
 /// Walk the process table once, in full, for `session_id`, and decide
 /// which of the processes found carry this sweep's markers.
 ///
-/// Fails closed, and that propagates straight out of [`procs::snapshot`]:
+/// Fails closed, and that propagates straight out of [`procs::listing`]:
 /// a problem that stops the walk from happening at all is an `Err`, never
 /// an empty and falsely-clean snapshot — silently reporting "found
 /// nothing" when the walk never actually ran is exactly the failure mode
@@ -459,16 +548,40 @@ fn snapshot_proc(
     session_id: &str,
     target: &SweepTarget,
 ) -> Result<(ProcSnapshot, Vec<String>), String> {
-    let (stats, soft_errors) = procs::snapshot()?;
+    let mut listing = procs::listing()?;
+    let soft_errors = std::mem::take(&mut listing.soft_errors);
+    let snapshot = marked_in(listing, target, |pid| {
+        environ_markers_of(pid, session_id, target)
+    });
+    Ok((snapshot, soft_errors))
+}
+
+/// Decide which of `listing`'s processes carry this sweep's markers, asking
+/// `markers_of` about each process of this user.
+///
+/// Another user's process is never asked about its environment: reading it
+/// is not this user's business (and is refused anyway). It keeps its row,
+/// and so gets into the sweep only as a root its caller validated or as a
+/// descendant of a process already claimed.
+fn marked_in(
+    listing: procs::ProcessListing,
+    target: &SweepTarget,
+    mut markers_of: impl FnMut(u32) -> Option<EnvironMarkers>,
+) -> ProcSnapshot {
+    let procs::ProcessListing {
+        table: stats,
+        others,
+        ..
+    } = listing;
     // Only pids the walk actually read are asked about their environment.
     // That read is the expensive half — one syscall and a kilobyte or so
     // per process, host-wide, on every round of every sweep — and a marked
-    // pid the walk has no start-time for is discarded by `enumerate_tree`
+    // pid the walk has no start-time for is discarded by `tree_in`
     // anyway, for want of an identity to re-validate before signaling.
     let mut marked = HashSet::new();
     let mut hangup = HashSet::new();
-    for &pid in stats.keys() {
-        let Some(markers) = environ_markers_of(pid, session_id, target) else {
+    for &pid in stats.keys().filter(|pid| !others.contains(pid)) {
+        let Some(markers) = markers_of(pid) else {
             continue;
         };
         if !target.claims(&markers) {
@@ -479,14 +592,12 @@ fn snapshot_proc(
             hangup.insert(pid);
         }
     }
-    Ok((
-        ProcSnapshot {
-            stats,
-            marked,
-            hangup,
-        },
-        soft_errors,
-    ))
+    ProcSnapshot {
+        stats,
+        marked,
+        hangup,
+        others,
+    }
 }
 
 /// Read one process identity at most once for a PPID-closure expansion.
@@ -628,6 +739,23 @@ fn enumerate_tree(
     target: &SweepTarget,
 ) -> Result<(ProcessTree, Vec<String>), String> {
     let (snapshot, mut soft_errors) = snapshot_proc(session_id, target)?;
+    let tree = tree_in(&snapshot, root_pid, seeds, &mut soft_errors, |pid| {
+        procs::read_process(pid)
+            .map(|process| process.map(|(ppid, starttime, _state)| (ppid, starttime)))
+    });
+    Ok((tree, soft_errors))
+}
+
+/// [`enumerate_tree`]'s decision over one snapshot: its roots, and the
+/// closure over them. `read_process` is the later read of one identity that
+/// [`expand_ppid_closure`] needs.
+fn tree_in(
+    snapshot: &ProcSnapshot,
+    root_pid: Option<u32>,
+    seeds: &HashMap<u32, u64>,
+    soft_errors: &mut Vec<String>,
+    read_process: impl FnMut(u32) -> Result<Option<(u32, u64)>, String>,
+) -> ProcessTree {
     let mut found: HashMap<u32, u64> = HashMap::new();
 
     // Marker pids first: roots the closure expands FROM.
@@ -651,10 +779,7 @@ fn enumerate_tree(
         }
     }
 
-    expand_ppid_closure(&snapshot.stats, &mut found, &mut soft_errors, |pid| {
-        procs::read_process(pid)
-            .map(|process| process.map(|(ppid, starttime, _state)| (ppid, starttime)))
-    });
+    expand_ppid_closure(&snapshot.stats, &mut found, soft_errors, read_process);
     // Every admission path above begins with an entry in this snapshot,
     // including closure expansion. Keep that invariant explicit here: a new
     // off-snapshot path should not silently lose the parent used for diagnostics.
@@ -667,14 +792,38 @@ fn enumerate_tree(
         .copied()
         .filter(|pid| snapshot.hangup.contains(pid))
         .collect();
-    Ok((
-        ProcessTree {
-            identities: found,
-            parents,
-            hangup,
-        },
-        soft_errors,
-    ))
+    let others = found
+        .keys()
+        .copied()
+        .filter(|pid| snapshot.others.contains(pid))
+        .collect();
+    ProcessTree {
+        identities: found,
+        parents,
+        hangup,
+        others,
+    }
+}
+
+/// Ask the kernel to deliver `signal` to `pid`, or with signal 0 whether
+/// this user may.
+///
+/// The one place the sweep signals from. The functions around it take it as
+/// an argument, because a process that refuses this user's signals is
+/// another user's, and no test can start one.
+fn send_signal(pid: u32, signal: i32) -> std::io::Result<()> {
+    // SAFETY: `libc::kill` validates both arguments itself, and an answer it
+    // gives for a process this one may not signal is an errno like any
+    // other. No memory safety concern either way.
+    match unsafe { libc::kill(pid as libc::pid_t, signal) } {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
+/// Whether a refused signal means that the process is another user's.
+fn is_out_of_reach(error: &std::io::Error) -> bool {
+    error.raw_os_error() == Some(libc::EPERM)
 }
 
 /// Re-read `pid`'s start-time and signal it only if that read still
@@ -688,30 +837,33 @@ fn enumerate_tree(
 /// Returns whether the signal syscall succeeded. A false result means no
 /// recipient was confirmed; it is not a failure worth
 /// reporting: the pid being gone entirely, its start-time no longer
-/// matching (pid reused), and `ESRCH` from the signal call itself (a
+/// matching (pid reused), `ESRCH` from the signal call itself (a
 /// benign race against the process's own concurrent exit — a DIFFERENT
 /// check from the "gone" [`procs::read_process`] reports, since `ESRCH`
 /// here is `kill`'s own "no such process" errno for a pid that was still
-/// listed a moment ago). Any other read failure, or a signal errno other
-/// than `ESRCH` (`EPERM`, chiefly), comes back as `Err`: both mean a
+/// listed a moment ago), and `EPERM`, for a process of another user. The
+/// last one may well end by itself, as `sudo` does once its program or its
+/// terminal is gone, so the refusal is no verdict: [`confirm_gone`] gives
+/// one at the end, and a process that still runs then fails the sweep. Any
+/// other read failure or signal errno comes back as `Err`: both mean a
 /// process this sweep was supposed to reach could not be confirmed
 /// reachable, which the caller must learn about rather than silently
 /// treat as handled.
-fn signal_validated(pid: u32, expected_starttime: u64, signal: i32) -> Result<bool, String> {
+fn signal_validated(
+    pid: u32,
+    expected_starttime: u64,
+    signal: i32,
+    send: &impl Fn(u32, i32) -> std::io::Result<()>,
+) -> Result<bool, String> {
     match procs::read_process(pid) {
         Ok(Some((_, starttime, _state))) if starttime == expected_starttime => {
-            // SAFETY: `libc::kill` validates `pid` itself; passing a pid
-            // this process does not own simply yields EPERM, handled
-            // below like any other non-ESRCH errno. No memory safety
-            // concern either way.
-            let ret = unsafe { libc::kill(pid as libc::pid_t, signal) };
-            if ret != 0 {
-                let err = std::io::Error::last_os_error();
-                if err.raw_os_error() != Some(libc::ESRCH) {
-                    return Err(format!("signaling pid {pid} with signal {signal}: {err}"));
+            match send(pid, signal) {
+                Ok(()) => Ok(true),
+                Err(err) if err.raw_os_error() == Some(libc::ESRCH) || is_out_of_reach(&err) => {
+                    Ok(false)
                 }
+                Err(err) => Err(format!("signaling pid {pid} with signal {signal}: {err}")),
             }
-            Ok(ret == 0)
         }
         // Gone, or a different process now wears this number: neither is
         // ours to signal, and neither is an error.
@@ -721,14 +873,14 @@ fn signal_validated(pid: u32, expected_starttime: u64, signal: i32) -> Result<bo
 }
 
 /// Validate-and-signal every `(pid, starttime)` pair, continuing through
-/// the whole set even when some fail — a single unsignalable process
-/// (`EPERM`, say) must not stop the rest of the sweep from at least being
+/// the whole set even when some fail — a single process that cannot be read
+/// must not stop the rest of the sweep from at least being
 /// attempted — and returning every failure message collected along the
 /// way for the caller to aggregate.
 fn signal_all(pids: &HashMap<u32, u64>, signal: i32) -> Vec<String> {
     let mut errors = Vec::new();
     for (&pid, &starttime) in pids {
-        if let Err(e) = signal_validated(pid, starttime, signal) {
+        if let Err(e) = signal_validated(pid, starttime, signal, &send_signal) {
             errors.push(e);
         }
     }
@@ -743,11 +895,12 @@ fn signal_sweep(
     signal: i32,
     session_id: &str,
     target: &SweepTarget,
+    send: &impl Fn(u32, i32) -> std::io::Result<()>,
 ) -> Vec<String> {
     let mut errors = Vec::new();
     let mut signalled = Vec::new();
     for (&pid, &starttime) in pids {
-        match signal_validated(pid, starttime, signal) {
+        match signal_validated(pid, starttime, signal, send) {
             Ok(true) => signalled.push(pid),
             Ok(false) => {}
             Err(error) => errors.push(error),
@@ -802,8 +955,8 @@ impl StoppedProcessGuard {
     /// The final SIGKILL and its confirmation cover this whole set rather
     /// than `last` alone. A process frozen in an earlier pass can be missing
     /// from the last enumeration while still alive (an unreadable process
-    /// row, or a setuid exec that moved it out of the owner filter); killing
-    /// only `last` and then disarming would leave it stopped forever, with
+    /// row); killing only `last` and then disarming would leave it stopped
+    /// forever, with
     /// neither SIGKILL nor this guard's SIGCONT. Signalling a recorded
     /// identity that has since exited is harmless: `signal_validated`
     /// re-checks its start time first.
@@ -928,6 +1081,51 @@ fn record_quiesce_pass(
     newly_found
 }
 
+/// What the last quiesce pass of [`kill_process_tree`] leaves to say about
+/// how far the tree was frozen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Quiesce {
+    /// The pass found nothing new.
+    Settled,
+    /// Everything new belongs to other users. This user's processes are
+    /// frozen; those could not be, so more of them may have started since.
+    OthersGrowing,
+    /// Something new belongs to this user.
+    Growing,
+}
+
+impl Quiesce {
+    /// Judge the pass that found `newly_found` in `next`.
+    fn after_pass(newly_found: &HashMap<u32, u64>, next: &ProcessTree) -> Self {
+        if newly_found.is_empty() {
+            Quiesce::Settled
+        } else if newly_found.keys().all(|pid| next.others.contains(pid)) {
+            Quiesce::OthersGrowing
+        } else {
+            Quiesce::Growing
+        }
+    }
+
+    /// Whether a sweep whose passes ran out in this state failed to freeze
+    /// the tree, as a fault of its own.
+    ///
+    /// Growth among other users' processes is one only when none of them is
+    /// reported as a survivor (`others_survived`). A reported survivor
+    /// already fails the sweep, and a second fault would turn that into an
+    /// ordinary sweep error: Delete would refuse before it ends the
+    /// terminal, for as long as the program under `sudo` is busy
+    /// (R-VWAAM). With no survivor to report, the ones that started after
+    /// the last pass are unknown, and success would claim that they are
+    /// gone.
+    fn is_fault(self, others_survived: bool) -> bool {
+        match self {
+            Quiesce::Settled => false,
+            Quiesce::OthersGrowing => !others_survived,
+            Quiesce::Growing => true,
+        }
+    }
+}
+
 /// Build the bounded evidence that must lead an aggregated quiesce failure.
 fn format_quiesce_failure(quiesce_growth: &[String]) -> String {
     format!(
@@ -971,14 +1169,27 @@ fn prioritize_quiesce_failure(errors: &mut Vec<String>, quiesce_growth: &[String
 /// itself aborts this function with a reported error rather than treating
 /// the unexamined remainder as gone by default (the bug a bare
 /// `.unwrap_or_default()` on the task join would otherwise hide).
-async fn confirm_gone(found: &HashMap<u32, u64>, timeout: Duration) -> Vec<String> {
+///
+/// Survivors this user may not signal come back on their own, beside the
+/// errors, because SIGKILL never reached them and the caller has other words
+/// (and Delete another plan) for them: see [`OutOfReach`]. The question
+/// whether this user may signal one is asked after the last poll, so one that
+/// ended in between is gone too: that is what `ESRCH` says.
+async fn confirm_gone(
+    found: &HashMap<u32, u64>,
+    timeout: Duration,
+    send: &impl Fn(u32, i32) -> std::io::Result<()>,
+) -> (Option<OutOfReach>, Vec<String>) {
     let (remaining, mut errors) = poll_until_gone(found, timeout).await;
-    errors.extend(
-        remaining
-            .keys()
-            .map(|&pid| format!("pid {pid} still alive {timeout:?} after SIGKILL")),
-    );
-    errors
+    let mut foreign = Vec::new();
+    for (pid, start) in remaining {
+        match send(pid, 0) {
+            Err(error) if is_out_of_reach(&error) => foreign.push((pid, start)),
+            Err(error) if error.raw_os_error() == Some(libc::ESRCH) => {}
+            _ => errors.push(format!("pid {pid} still alive {timeout:?} after SIGKILL")),
+        }
+    }
+    (OutOfReach::new(foreign), errors)
 }
 
 /// The polling core of [`confirm_gone`], also used as the bounded SIGTERM
@@ -1086,7 +1297,9 @@ async fn poll_until_gone(
 ///    gets SIGSTOPped too, so nothing sneaks past quiescence. Exhausting
 ///    [`MAX_QUIESCE_PASSES`] while a pass STILL found something new is
 ///    itself a reported failure — a sweep that never converged cannot
-///    honestly claim to have frozen the whole tree.
+///    honestly claim to have frozen the whole tree. Other users' processes
+///    cannot be stopped and so may keep growing; [`Quiesce::is_fault`] says
+///    when that is a failure of its own.
 /// 4. SIGKILL everyone found, stopped or not (`SIGKILL` terminates a
 ///    stopped process unconditionally, so no `SIGCONT` step is needed
 ///    first), then poll until every one of them has actually disappeared
@@ -1116,12 +1329,16 @@ async fn poll_until_gone(
 /// process table still agrees it is the same process this sweep found.
 ///
 /// Errors accumulate rather than short-circuit: enumeration failures,
-/// non-`ESRCH` signal errors, non-convergence, and post-SIGKILL survivors
+/// failed signals, non-convergence, and post-SIGKILL survivors
 /// are all collected while the sweep otherwise runs to completion
 /// (signaling everyone it can), and only then does this return the
 /// aggregated failure — a caller must not conclude "half the tree died so
 /// the rest can wait" from an early return. `Ok(())` is the caller's only
-/// license to treat the sweep as complete.
+/// license to treat the sweep as complete. When the only fault is that
+/// processes of other users survived, the error is an [`OutOfReach`]. It
+/// names those the passes found. One that such a program starts after the
+/// last pass is in nobody's list, and once its parent has ended nothing finds
+/// it again, like any detached program (R-EWWP0).
 ///
 /// Residual, and the reason [`reap_process_tree`] exists on top of this:
 /// a descendant that `exec`'d with a scrubbed environment after
@@ -1138,22 +1355,34 @@ async fn kill_process_tree(
     target: &SweepTarget,
     hangup_main: bool,
 ) -> anyhow::Result<()> {
-    kill_process_tree_with_grace(roots, session_id, target, KILL_GRACE, hangup_main).await
+    kill_process_tree_with_grace(
+        roots,
+        session_id,
+        target,
+        KILL_GRACE,
+        hangup_main,
+        &send_signal,
+    )
+    .await
 }
 
-/// [`kill_process_tree`] with the SIGTERM grace bound as a parameter.
+/// [`kill_process_tree`] with the SIGTERM grace bound and the signalling
+/// call as parameters.
 ///
 /// Production always passes [`KILL_GRACE`]; the parameter exists so a test
 /// can hand in a bound long enough that "the wait ended early" is a
 /// margin of seconds rather than a race against scheduler noise, and one
 /// short enough that "the wait ran its full length" does not slow the
-/// suite. Nothing else about the escalation varies with it.
+/// suite. Nothing else about the escalation varies with it. `send` is
+/// [`send_signal`] in production; a test passes one that refuses, to stand
+/// for a process of another user.
 async fn kill_process_tree_with_grace(
     roots: impl IntoIterator<Item = (u32, u64)>,
     session_id: &str,
     target: &SweepTarget,
     grace: Duration,
     hangup_main: bool,
+    send: &(impl Fn(u32, i32) -> std::io::Result<()> + Sync),
 ) -> anyhow::Result<()> {
     let mut errors: Vec<String> = Vec::new();
 
@@ -1170,6 +1399,7 @@ async fn kill_process_tree_with_grace(
         identities: roots.into_iter().collect(),
         parents: HashMap::new(),
         hangup: HashSet::new(),
+        others: HashSet::new(),
     };
     let mut found = enumerate_or_reuse(None, session_id, &seed, target, &mut errors).await;
     errors.extend(signal_sweep(
@@ -1177,6 +1407,7 @@ async fn kill_process_tree_with_grace(
         libc::SIGTERM,
         session_id,
         target,
+        send,
     ));
     // Hang up the shell processes too. An interactive shell ignores SIGTERM
     // (bash does, absent a trap) but exits on SIGHUP, which is the signal
@@ -1196,7 +1427,13 @@ async fn kill_process_tree_with_grace(
             .map(|(&pid, &starttime)| (pid, starttime))
             .collect(),
     };
-    errors.extend(signal_sweep(&to_hang_up, libc::SIGHUP, session_id, target));
+    errors.extend(signal_sweep(
+        &to_hang_up,
+        libc::SIGHUP,
+        session_id,
+        target,
+        send,
+    ));
 
     // The grace is a bounded wait on everything just signalled, not a
     // fixed sleep: it ends as soon as every one of those pids is confirmed
@@ -1212,11 +1449,12 @@ async fn kill_process_tree_with_grace(
         libc::SIGSTOP,
         session_id,
         target,
+        send,
     ));
     let mut stopped = StoppedProcessGuard::new();
     stopped.record(&found.identities);
 
-    let mut converged = false;
+    let mut quiesce = Quiesce::Settled;
     let mut quiesce_growth = Vec::new();
     for pass in 1..=MAX_QUIESCE_PASSES {
         let next = enumerate_or_reuse(None, session_id, &found, target, &mut errors).await;
@@ -1227,9 +1465,9 @@ async fn kill_process_tree_with_grace(
         // other survivor, rather than being silently treated as already
         // handled because its number happened to repeat.
         let newly_found = record_quiesce_pass(pass, &found, &next, &mut quiesce_growth);
+        quiesce = Quiesce::after_pass(&newly_found, &next);
         found = next;
-        if newly_found.is_empty() {
-            converged = true;
+        if quiesce == Quiesce::Settled {
             break;
         }
         stopped.record(&newly_found);
@@ -1238,20 +1476,34 @@ async fn kill_process_tree_with_grace(
             libc::SIGSTOP,
             session_id,
             target,
+            send,
         ));
     }
-    if !converged {
+    let kill_set = stopped.kill_set(&found.identities);
+    errors.extend(signal_sweep(
+        &kill_set,
+        libc::SIGKILL,
+        session_id,
+        target,
+        send,
+    ));
+    stopped.disarm();
+    let (out_of_reach, unconfirmed) = confirm_gone(&kill_set, KILL_CONFIRM_TIMEOUT, send).await;
+    errors.extend(unconfirmed);
+    if quiesce.is_fault(out_of_reach.is_some()) {
         // This diagnostic explains why the bounded fixpoint failed. It leads
         // the list so earlier per-process failures cannot push it beyond
         // `summarize_errors`' detail cap on the noisy hosts that need it most.
         prioritize_quiesce_failure(&mut errors, &quiesce_growth);
     }
 
-    let kill_set = stopped.kill_set(&found.identities);
-    errors.extend(signal_sweep(&kill_set, libc::SIGKILL, session_id, target));
-    stopped.disarm();
-    errors.extend(confirm_gone(&kill_set, KILL_CONFIRM_TIMEOUT).await);
-
+    match out_of_reach {
+        Some(survivors) if errors.is_empty() => return Err(survivors.into()),
+        // Beside another fault this is one more line of the report, first
+        // because it is the one the user can act on.
+        Some(survivors) => errors.insert(0, survivors.to_string()),
+        None => {}
+    }
     if errors.is_empty() {
         Ok(())
     } else {
@@ -1612,9 +1864,11 @@ where
              scope(s) could not be confirmed gone ({e})"
         )),
         (Ok(()), None) => Ok(()),
-        (Err(sweep), Some(e)) => Err(sweep.context(format!(
-            "a cgroup scope also could not be fully torn down ({e})"
-        ))),
+        // Flattened to text rather than kept as the source: an `OutOfReach`
+        // in the chain tells Delete that nothing else went wrong.
+        (Err(sweep), Some(e)) => Err(anyhow::anyhow!(
+            "a cgroup scope also could not be fully torn down ({e}): {sweep:#}"
+        )),
         (Err(sweep), None) => Err(sweep),
     };
     match swept {
@@ -2358,6 +2612,284 @@ mod tests {
         assert!(errors.is_empty(), "ordinary process exit is not an error");
     }
 
+    /// One sweep round over a made-up table in which processes 20 and 21 are
+    /// another user's: `sudo` below the agent's shell 10, and the program it
+    /// runs. Process 30 below them is this user's again, and 40 is a
+    /// stranger. Nothing wears a marker, and asking another user's process
+    /// for one fails the test.
+    fn tree_through_another_user(seeds: &[(u32, u64)]) -> HashMap<u32, u64> {
+        let listing = procs::ProcessListing {
+            table: HashMap::from([
+                (10, (1, 100)),
+                (20, (10, 200)),
+                (21, (20, 210)),
+                (30, (21, 300)),
+                (40, (1, 400)),
+            ]),
+            others: HashSet::from([20, 21]),
+            soft_errors: Vec::new(),
+        };
+        let snapshot = marked_in(listing, &SweepTarget::AgentOnly, |pid| {
+            assert!(
+                pid != 20 && pid != 21,
+                "another user's environment is not this user's to read"
+            );
+            None
+        });
+        let mut errors = Vec::new();
+        let seeds = seeds.iter().copied().collect();
+        let tree = tree_in(&snapshot, None, &seeds, &mut errors, |pid| {
+            Ok(snapshot.stats.get(&pid).copied())
+        });
+        assert!(errors.is_empty(), "{errors:?}");
+        tree.identities
+    }
+
+    /// The walk follows a session's tree through another user's processes.
+    ///
+    /// Why: leaving `sudo` out of the listing also hid everything below it,
+    /// so Stop ended the agent, reported success, and left a program the user
+    /// had started through `sudo` running, with whatever it had started.
+    /// Specified: from the agent's shell the round reaches `sudo`, its root
+    /// child and this user's process below that, and nothing else.
+    #[farhelm_testtrace::test]
+    fn the_walk_reaches_this_users_processes_below_another_users() {
+        assert_eq!(
+            tree_through_another_user(&[(10, 100)]),
+            HashMap::from([(10, 100), (20, 200), (21, 210), (30, 300)])
+        );
+    }
+
+    /// A root its caller validated stays in the result when it is another
+    /// user's process.
+    ///
+    /// Why: that is an agent started through `sudo`. Dropping it left the
+    /// sweep with nothing to stop and nothing to report.
+    #[farhelm_testtrace::test]
+    fn a_validated_root_of_another_user_stays_in_the_tree() {
+        assert_eq!(
+            tree_through_another_user(&[(20, 200)]),
+            HashMap::from([(20, 200), (21, 210), (30, 300)])
+        );
+    }
+
+    /// What the kernel answers for a signal to another user's process.
+    fn refused() -> std::io::Result<()> {
+        Err(std::io::Error::from_raw_os_error(libc::EPERM))
+    }
+
+    /// Sweep the processes marked for `session_id` with a short grace,
+    /// signalling through `send`.
+    async fn sweep_marked(
+        session_id: &str,
+        send: &(impl Fn(u32, i32) -> std::io::Result<()> + Sync),
+    ) -> anyhow::Result<()> {
+        let grace = Duration::from_millis(100);
+        kill_process_tree_with_grace(
+            None,
+            session_id,
+            &SweepTarget::AgentOnly,
+            grace,
+            false,
+            send,
+        )
+        .await
+    }
+
+    /// A process that refuses this user's signals and still runs at the end
+    /// fails the sweep, with words that name it and say what to do.
+    ///
+    /// Why: nothing Farhelm does ends such a process, so "try again" alone
+    /// would send the user in circles, and success would be false
+    /// (R-A2RY0). Specified: the error is an [`OutOfReach`], and a second
+    /// look gives the same error while the process runs and none once it is
+    /// gone, which is what Delete decides on.
+    #[farhelm_testtrace::test]
+    async fn a_survivor_that_refuses_signals_fails_the_sweep_and_says_so() {
+        let session_id = uuid::Uuid::new_v4().to_string();
+        let mut child = FixtureChild(spawn_marked_process(&session_id));
+        let pid = child.0.id();
+
+        let error = sweep_marked(&session_id, &|_, _| refused())
+            .await
+            .expect_err("the process still runs");
+        assert!(
+            !marked_process_gone(pid),
+            "premise: no signal reached the process"
+        );
+        let words = format!(
+            "process {pid} runs as another user, for example through sudo, so Farhelm can't stop \
+             it. End it in a terminal on that host, then try again."
+        );
+        assert_eq!(format!("{error:#}"), words);
+
+        let survivors = error
+            .downcast::<OutOfReach>()
+            .expect("the error says that nothing else failed");
+        let again = survivors.confirm_gone().await;
+        assert_eq!(again.expect_err("it still runs").to_string(), words);
+        child.0.kill().expect("end the fixture");
+        child.0.wait().expect("reap the fixture");
+        survivors.confirm_gone().await.expect("it is gone now");
+    }
+
+    /// A process that refuses the signals and then ends by itself does not
+    /// fail the sweep.
+    ///
+    /// Why: that is what `sudo` normally does once its program or its
+    /// terminal is gone. A refusal counted as a failure would then fail a
+    /// Stop that left nothing running.
+    #[farhelm_testtrace::test]
+    async fn a_process_that_refuses_signals_and_then_ends_does_not_fail_the_sweep() {
+        let session_id = uuid::Uuid::new_v4().to_string();
+        let child = FixtureChild(spawn_marked_process(&session_id));
+        let pid = child.0.id();
+
+        sweep_marked(&session_id, &|pid, signal| {
+            if signal == libc::SIGTERM {
+                send_signal(pid, libc::SIGKILL).expect("the fixture ends");
+            }
+            refused()
+        })
+        .await
+        .expect("nothing is left running");
+        assert!(marked_process_gone(pid));
+    }
+
+    /// Next to any other fault, a survivor of another user is only one more
+    /// line of an ordinary sweep error.
+    ///
+    /// Why: Delete goes on past an [`OutOfReach`] and ends the session's
+    /// hosts. It may do that only when nothing else went wrong. Specified: a
+    /// signal that failed for another reason, and a scope that could not be
+    /// confirmed gone, each give an error that is no [`OutOfReach`] and
+    /// still names both faults.
+    #[farhelm_testtrace::test]
+    async fn another_fault_beside_a_foreign_survivor_is_an_ordinary_sweep_error() {
+        let session_id = uuid::Uuid::new_v4().to_string();
+        let foreign = FixtureChild(spawn_marked_process(&session_id));
+        let odd = FixtureChild(spawn_marked_process(&session_id));
+        let (foreign_pid, odd_pid) = (foreign.0.id(), odd.0.id());
+        let error = sweep_marked(&session_id, &|pid, signal| {
+            if pid == foreign_pid {
+                refused()
+            } else if signal == libc::SIGTERM {
+                Err(std::io::Error::from_raw_os_error(libc::EINVAL))
+            } else {
+                send_signal(pid, signal)
+            }
+        })
+        .await
+        .expect_err("two faults");
+        assert!(error.downcast_ref::<OutOfReach>().is_none(), "{error:#}");
+        let error = format!("{error:#}");
+        assert!(
+            error.contains(&format!("process {foreign_pid} runs as another user"))
+                && error.contains(&format!("signaling pid {odd_pid}")),
+            "{error}"
+        );
+
+        let unit = crate::scope::unit_name(&session_id, 0).expect("a UUID names a unit");
+        let error = reap_process_tree_with_sweep(
+            &crate::scope::ScopeManager::fake_failing_kills(Arc::new(|_| {})),
+            ScopeUnits::recorded(Some(unit.clone())),
+            None,
+            &session_id,
+            None,
+            |_| async { Err(OutOfReach::new([(4242, 1)]).expect("a survivor").into()) },
+        )
+        .await
+        .expect_err("two faults");
+        assert!(error.downcast_ref::<OutOfReach>().is_none(), "{error:#}");
+        let error = format!("{error:#}");
+        assert!(
+            error.contains(&unit) && error.contains("process 4242 runs as another user"),
+            "{error}"
+        );
+    }
+
+    /// A process that ends between the last look and the question whether
+    /// this user may signal it counts as gone.
+    ///
+    /// Why: `sudo` ending late is the ordinary case here, and "still alive
+    /// after SIGKILL" about a process that just ended would be false and
+    /// would stop a Delete before the session's hosts.
+    #[farhelm_testtrace::test]
+    async fn a_process_that_ends_right_after_the_last_look_is_gone() {
+        let child = FixtureChild(spawn_marked_process(&uuid::Uuid::new_v4().to_string()));
+        let (pid, start) = capture_process_identity(child.0.id())
+            .expect("read the fixture")
+            .expect("the fixture runs");
+        let answers = |errno| move |_, _| Err(std::io::Error::from_raw_os_error(errno));
+        let found = HashMap::from([(pid, start)]);
+
+        let (survivors, errors) = confirm_gone(&found, Duration::ZERO, &answers(libc::ESRCH)).await;
+        assert!(survivors.is_none() && errors.is_empty(), "{errors:?}");
+
+        let (survivors, _) = confirm_gone(&found, Duration::ZERO, &answers(libc::EPERM)).await;
+        assert!(
+            survivors.is_some(),
+            "premise: the last look still found the process"
+        );
+    }
+
+    /// A busy program of another user does not turn its survivor report into
+    /// an ordinary sweep error.
+    ///
+    /// Why: `sudo make -j8` starts processes faster than the passes can
+    /// settle, and none of them can be frozen. If that counted as a fault
+    /// beside the survivor, Delete would refuse before it ends the terminal,
+    /// and a session whose agent runs through `sudo` could not be deleted
+    /// while it is busy (R-VWAAM). Specified: growth among other users'
+    /// processes alone is a fault only when no survivor is reported, because
+    /// then nothing else says that some may still run; growth that includes a
+    /// process of this user always is one.
+    #[farhelm_testtrace::test]
+    fn growth_among_other_users_processes_is_a_fault_only_without_a_survivor() {
+        let tree = |others: &[u32]| ProcessTree {
+            identities: HashMap::from([(20, 200), (21, 210)]),
+            parents: HashMap::new(),
+            hangup: HashSet::new(),
+            others: others.iter().copied().collect(),
+        };
+        let after = |grown: &[(u32, u64)], others| {
+            Quiesce::after_pass(&grown.iter().copied().collect(), &tree(others))
+        };
+        let both = [(20, 200), (21, 210)];
+
+        let foreign = after(&both, &[20, 21]);
+        assert_eq!(foreign, Quiesce::OthersGrowing);
+        assert!(!foreign.is_fault(true));
+        assert!(foreign.is_fault(false));
+
+        let mixed = after(&both, &[20]);
+        assert_eq!(mixed, Quiesce::Growing);
+        assert!(mixed.is_fault(true) && mixed.is_fault(false));
+
+        let settled = after(&[], &[20, 21]);
+        assert_eq!(settled, Quiesce::Settled);
+        assert!(!settled.is_fault(true) && !settled.is_fault(false));
+    }
+
+    /// Several survivors are named together, in order, and a flood of them is
+    /// cut to a count.
+    #[farhelm_testtrace::test]
+    fn several_foreign_survivors_are_named_together() {
+        let words = |pids: std::ops::RangeInclusive<u32>| {
+            OutOfReach::new(pids.map(|pid| (pid, 1)))
+                .expect("survivors")
+                .to_string()
+        };
+        assert_eq!(
+            words(7..=8),
+            "processes 7, 8 run as another user, for example through sudo, so Farhelm can't stop \
+             them. End them in a terminal on that host, then try again."
+        );
+        let many = words(1..=25);
+        assert!(many.contains("19, 20 and 5 more run as"), "{many}");
+        assert!(OutOfReach::new([]).is_none());
+    }
+
     /// Non-convergence errors retain stable identity evidence without letting
     /// a fork storm create an unbounded control reply.
     #[farhelm_testtrace::test]
@@ -2397,11 +2929,13 @@ mod tests {
             identities: HashMap::from([(42, 100)]),
             parents: HashMap::from([(42, 1)]),
             hangup: HashSet::new(),
+            others: HashSet::new(),
         };
         let next = ProcessTree {
             identities: HashMap::from([(42, 999)]),
             parents: HashMap::from([(42, 7)]),
             hangup: HashSet::new(),
+            others: HashSet::new(),
         };
         let mut growth = Vec::new();
 
@@ -2423,6 +2957,7 @@ mod tests {
             identities: HashMap::new(),
             parents: HashMap::new(),
             hangup: HashSet::new(),
+            others: HashSet::new(),
         };
         let mut growth = Vec::new();
         for pass in 1..=MAX_QUIESCE_PASSES {
@@ -2438,6 +2973,7 @@ mod tests {
                 identities,
                 parents,
                 hangup: HashSet::new(),
+                others: HashSet::new(),
             };
             let newly_found = record_quiesce_pass(pass, &previous, &next, &mut growth);
             assert_eq!(newly_found.len(), MAX_QUIESCE_IDENTITIES_PER_PASS + 2);
@@ -3305,9 +3841,16 @@ mod tests {
         let mut child = spawn_marked_process(&session_id);
         let grace = Duration::from_secs(5);
         let started = tokio::time::Instant::now();
-        kill_process_tree_with_grace(None, &session_id, &SweepTarget::AgentOnly, grace, false)
-            .await
-            .expect("the sweep must confirm the marked process gone");
+        kill_process_tree_with_grace(
+            None,
+            &session_id,
+            &SweepTarget::AgentOnly,
+            grace,
+            false,
+            &send_signal,
+        )
+        .await
+        .expect("the sweep must confirm the marked process gone");
         let elapsed = started.elapsed();
         assert!(
             marked_process_gone(child.id()),
@@ -3415,7 +3958,7 @@ mod tests {
             ]);
             let mut agent = spawn_marked_process(&session_id);
             let started = tokio::time::Instant::now();
-            kill_process_tree_with_grace(None, &session_id, &target, grace, false)
+            kill_process_tree_with_grace(None, &session_id, &target, grace, false, &send_signal)
                 .await
                 .unwrap_or_else(|e| {
                     panic!("the sweep must confirm both gone under {target:?}: {e:#}")
@@ -3779,7 +4322,7 @@ mod tests {
     ///
     /// Why it matters: a stopped process that the last enumeration could not
     /// see (an unreadable process row, or a setuid exec that changed its
-    /// owner) used to receive neither SIGKILL nor the guard's SIGCONT, and
+    /// owner on a host that hides other users' processes) used to receive neither SIGKILL nor the guard's SIGCONT, and
     /// stayed frozen holding its ports and files after stop or delete.
     #[test]
     fn the_final_kill_set_includes_identities_frozen_in_earlier_passes() {
@@ -3819,7 +4362,7 @@ mod tests {
         // a large offset makes collision with the real value effectively
         // impossible without needing to reason about clock/jiffy units.
         let bogus_starttime = real_starttime.wrapping_add(999_999_999);
-        signal_validated(pid, bogus_starttime, libc::SIGKILL)
+        signal_validated(pid, bogus_starttime, libc::SIGKILL, &send_signal)
             .expect("a starttime mismatch is a skip, not an error");
 
         // sleep-ok: preserve the survival observation window; a wrongly delivered SIGKILL need not be visible to try_wait immediately.
@@ -3831,7 +4374,7 @@ mod tests {
 
         // Clean up for real, with the correct identity this time —
         // otherwise this test leaks a `sleep 5` process.
-        signal_validated(pid, real_starttime, libc::SIGKILL)
+        signal_validated(pid, real_starttime, libc::SIGKILL, &send_signal)
             .expect("signaling with the correct starttime must succeed");
         let _ = child.wait();
     }
@@ -3851,13 +4394,16 @@ mod tests {
             .expect("owned child is live");
         let target = SweepTarget::Tab("sample-tab".into());
         let stale = HashMap::from([(pid, identity.wrapping_add(1))]);
-        assert!(signal_sweep(&stale, libc::SIGKILL, "sample-session", &target).is_empty());
+        let sweep = |pids: &HashMap<u32, u64>| {
+            signal_sweep(pids, libc::SIGKILL, "sample-session", &target, &send_signal)
+        };
+        assert!(sweep(&stale).is_empty());
         assert!(
             child.try_wait().unwrap().is_none(),
             "stale identity must not signal the child"
         );
         let live = HashMap::from([(pid, identity)]);
-        assert!(signal_sweep(&live, libc::SIGKILL, "sample-session", &target).is_empty());
+        assert!(sweep(&live).is_empty());
         child.wait().unwrap();
         let lines = farhelm_testtrace::current_capture()
             .unwrap()

@@ -13,7 +13,10 @@
 //! launch records and their children rooted with the other preflights, and
 //! ended right after the
 //! sweep, outside the attachment lock, because a host outlives its program
-//! and a wedged one can take seconds to end (`session_hosts`); the
+//! and a wedged one can take seconds to end (`session_hosts`); a sweep that
+//! left only processes of other users running (`sweep::OutOfReach`) is
+//! decided after the hosts, since their end normally takes such a process
+//! with it, while any other sweep failure stops the Delete before them; the
 //! removable artifacts go before the DB row because
 //! a leftover launch spec holds credentials and this is the last moment
 //! anything comes back for it; and the row goes last because a crash that
@@ -61,7 +64,7 @@ use super::connection::notify_detached;
 use super::core::{SessionEntry, Supervisor};
 use super::launch_artifacts::remove_launch_artifacts_for_session;
 use super::session_hosts::{HostSweepRoots, SessionHosts, UnreadTabs};
-use super::sweep::{ScopeUnits, SweepTarget, reap_process_tree};
+use super::sweep::{OutOfReach, Reaped, ScopeUnits, SweepTarget, reap_process_tree};
 use super::terminals::{ActiveAttach, AttachmentKey, join_forwarder};
 use super::uploads::abort_session_uploads;
 use crate::scope::NoManager;
@@ -82,6 +85,9 @@ pub(crate) enum TeardownError {
     /// A user manager believed usable failed to answer about the session's
     /// scopes. Nothing was touched.
     TabScopeEnumeration(anyhow::Error),
+    /// The session's processes could not be confirmed gone. When only
+    /// processes of other users were left, its hosts were ended first and
+    /// such a process survived that too.
     Sweep(anyhow::Error),
     /// The session's recorded hosts could not be settled, or one's program
     /// could not be rooted: a launch record that cannot be read or decoded,
@@ -540,7 +546,7 @@ impl Supervisor {
         //
         // Without a manager, two cases go ahead on the process sweep alone:
         // a platform that has no scopes, and a definite "no" for a session
-        // that nothing says ran in one (the accepted gap in R-TMNM3). A
+        // that nothing says ran in one (an accepted gap in R-TMNM3). A
         // manager that was merely slow may still know such a scope, so that
         // refuses for every session until the minute is over (R-EJ80N).
         //
@@ -666,8 +672,33 @@ impl Supervisor {
             session_id,
             &target,
         )
-        .await
-        .map_err(TeardownError::Sweep)?;
+        .await;
+        let reaped = match self.seams.faults.delete_sweep_survivors() {
+            Some(survivors) => reaped.and_then(|report| match OutOfReach::new(survivors()) {
+                Some(survivors) => Err(survivors.into()),
+                None => Ok(report),
+            }),
+            None => reaped,
+        };
+        let podman_notice = Reaped::from_result(&reaped).and_then(Reaped::podman_notice);
+        // A process of another user that the sweep could not end, such as an
+        // agent started through `sudo`, does not stop the Delete here: the
+        // end of its terminal below normally ends it, and refusing first
+        // would keep the session undeletable for as long as its agent runs.
+        // It is looked at again after the hosts. Any other failure refuses
+        // now, with the hosts still there for a retry to root its sweep at.
+        let out_of_reach = match reaped {
+            Ok(_) => None,
+            Err(error) => {
+                let survivors = error
+                    .downcast::<OutOfReach>()
+                    .map_err(TeardownError::Sweep)?;
+                warn!(session = %session_id, %survivors,
+                    "the Delete's sweep left another user's processes; ending the session's hosts \
+                     before deciding");
+                Some(survivors)
+            }
+        };
 
         // Now end the hosts themselves, which no sweep does: a host carries
         // no session marker and sits outside the launch's scope, and keeps
@@ -708,6 +739,15 @@ impl Supervisor {
             .end(self, self.timeouts.delete_host_end, unguarded)
             .await
             .map_err(TeardownError::HostShutdown)?;
+        // Another user's process that outlived even its terminal fails the
+        // Delete with the words the sweep had for it. The row and its launch
+        // records stay for a retry, as after any failure.
+        if let Some(survivors) = out_of_reach {
+            survivors
+                .confirm_gone()
+                .await
+                .map_err(TeardownError::Sweep)?;
+        }
 
         // Everything from here to the row's removal is fast (joining the
         // session's output tasks, a few fail-closed removals, one sqlite
@@ -776,7 +816,7 @@ impl Supervisor {
         // Podman's advisory failure rides the Delete reply because the
         // session's notification history goes with its row. The archive
         // decisions below add their own notices and checkout releases.
-        let mut notices: Vec<String> = reaped.podman_notice().into_iter().collect();
+        let mut notices: Vec<String> = podman_notice.into_iter().collect();
         let mut archived = false;
         let mut released: Vec<String> = Vec::new();
         // Archives a `Discard` Delete moved into the trash: the final
@@ -1491,6 +1531,9 @@ mod tests {
     use super::super::core::tests::{StateDir, dummy_exe, entry_with, host_seams, test_admission};
     use super::super::core::{CreateInputs, SupervisorSeams, SupervisorTimeouts};
     use super::*;
+    use crate::direct_agent::runtime::tests::{
+        agent_host_answers, agent_host_ended, tagged_agent_host,
+    };
     use crate::store::{LastOutcome, StoredSession};
     use farhelm_proto::SessionLaunch;
 
@@ -2586,11 +2629,6 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[farhelm_testtrace::test(flavor = "multi_thread")]
     async fn deleting_ends_a_failed_direct_restarts_host_and_sweeps_its_scope() {
-        use crate::direct_agent::runtime::tests::{
-            agent_host_answers, agent_host_ended, tagged_agent_host,
-        };
-        use crate::service::core::AgentLaunchRecord;
-
         let state = StateDir::new();
         let id = uuid::Uuid::new_v4().to_string();
         let failed_unit = crate::scope::unit_name(&id, 2).expect("a UUID names a launch scope");
@@ -2657,30 +2695,7 @@ mod tests {
             )
             .await
             .expect("seed the session being deleted");
-        let failed = tagged_agent_host(state.path(), &id, 2).await;
-        let record = crate::launch::LaunchArtifacts::for_launch(state.path(), &id, 2)
-            .host()
-            .to_path_buf();
-        std::fs::create_dir_all(record.parent().unwrap()).unwrap();
-        let name = failed.file_name().and_then(|name| name.to_str()).unwrap();
-        std::fs::write(
-            &record,
-            AgentLaunchRecord {
-                socket: crate::hosts::HostName::parse(name).unwrap(),
-                // This process's pid with a start time it never had: a first
-                // stage the fence reads as ended.
-                starter: crate::hosts::HostProcess {
-                    pid: std::process::id(),
-                    start: 0,
-                },
-            }
-            .encode(),
-        )
-        .unwrap();
-        assert!(
-            agent_host_answers(&failed).await,
-            "premise: the failed restart's host answers"
-        );
+        let (failed, record) = recorded_agent_host(state.path(), &id, 2).await;
         let mut entry = entry_with(None, LastOutcome::Running);
         entry.info.id = id.clone();
 
@@ -2707,6 +2722,162 @@ mod tests {
             )),
             "Delete signalled the failed launch's scope: {observed:?}"
         );
+    }
+
+    /// Start an agent host of session `id` that only a launch record names:
+    /// its socket and that record. It answers when this returns.
+    async fn recorded_agent_host(
+        state_dir: &std::path::Path,
+        id: &str,
+        generation: i64,
+    ) -> (PathBuf, PathBuf) {
+        let socket = tagged_agent_host(state_dir, id, generation).await;
+        let record = crate::launch::LaunchArtifacts::for_launch(state_dir, id, generation)
+            .host()
+            .to_path_buf();
+        std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+        let name = socket.file_name().and_then(|name| name.to_str()).unwrap();
+        std::fs::write(
+            &record,
+            crate::service::core::AgentLaunchRecord {
+                socket: crate::hosts::HostName::parse(name).unwrap(),
+                // This process's pid with a start time it never had: a first
+                // stage the fence reads as ended.
+                starter: crate::hosts::HostProcess {
+                    pid: std::process::id(),
+                    start: 0,
+                },
+            }
+            .encode(),
+        )
+        .unwrap();
+        assert!(
+            agent_host_answers(&socket).await,
+            "premise: the recorded host answers"
+        );
+        (socket, record)
+    }
+
+    /// A supervisor whose Deletes find `survivors` left running by their
+    /// sweep, as another user's processes that the sweep may not signal.
+    /// They are filled in later, since the process to name may need the
+    /// state directory first.
+    async fn deleting_with_survivors(
+        id: &str,
+        survivors: Arc<std::sync::Mutex<Vec<(u32, u64)>>>,
+    ) -> (StateDir, Arc<Supervisor>, Arc<SessionEntry>) {
+        let seams = SupervisorSeams {
+            scopes: Arc::new(crate::scope::ScopeManager::disabled()),
+            faults: super::super::core::FaultHooks {
+                delete_sweep_survivors: Some(Arc::new(move || survivors.lock().unwrap().clone())),
+                ..Default::default()
+            },
+            ..SupervisorSeams::default()
+        };
+        session_recording_scope(seams, SupervisorTimeouts::default(), id, false).await
+    }
+
+    /// Delete goes on past another user's process its sweep could not end,
+    /// and succeeds when the end of the session's hosts took it along.
+    ///
+    /// Why: that is an agent started through `sudo`. Refusing at the sweep
+    /// would leave its session undeletable for as long as the agent runs,
+    /// although the end of its terminal ends it. Specified: with a survivor
+    /// that ends exactly when the host does (the host's own process), Delete
+    /// ends the host, looks again, and removes the session.
+    #[farhelm_testtrace::test]
+    async fn delete_succeeds_when_ending_the_hosts_ends_a_foreign_survivor() {
+        let id = uuid::Uuid::new_v4().to_string();
+        let survivors = Arc::default();
+        let (state, sup, entry) = deleting_with_survivors(&id, Arc::clone(&survivors)).await;
+        let (socket, _) = recorded_agent_host(state.path(), &id, 0).await;
+        let host = crate::hosts::process::socket_process(&socket)
+            .expect("the process table is readable")
+            .expect("premise: the host's process is running");
+        survivors.lock().unwrap().push((host.pid, host.start));
+
+        if let Err(error) = sup
+            .teardown_session(&entry, &id, test_admission(&sup).await)
+            .await
+        {
+            panic!(
+                "the survivor ended with its host: {}",
+                crate::service::handlers::teardown_failure_message(error)
+            );
+        }
+        assert!(agent_host_ended(&socket).await);
+        assert!(sup.store.session(&id).await.expect("read").is_none());
+    }
+
+    /// Delete fails, and keeps the session, when another user's process
+    /// outlives even the session's hosts.
+    ///
+    /// Why: the program still runs, so "deleted" would be false and would
+    /// drop the last thing that points to it (R-A2RY0). Specified: the hosts
+    /// are ended all the same, the answer carries the sweep's words for the
+    /// survivor, and the row stays.
+    #[farhelm_testtrace::test]
+    async fn delete_keeps_the_session_when_a_foreign_survivor_outlives_its_hosts() {
+        let id = uuid::Uuid::new_v4().to_string();
+        let survivors = Arc::default();
+        let (state, sup, entry) = deleting_with_survivors(&id, Arc::clone(&survivors)).await;
+        let (socket, _) = recorded_agent_host(state.path(), &id, 0).await;
+        // Marked for a session nobody deletes, so that no sweep ends it.
+        let outsider = MarkedChild::spawn(&uuid::Uuid::new_v4().to_string(), &[]);
+        let pid = outsider.0.id();
+        let (_, start, _) = crate::procs::read_process(pid)
+            .expect("readable")
+            .expect("running");
+        survivors.lock().unwrap().push((pid, start));
+
+        let Err(error) = sup
+            .teardown_session(&entry, &id, test_admission(&sup).await)
+            .await
+        else {
+            panic!("a Delete cannot succeed while the process runs");
+        };
+        assert!(matches!(error, TeardownError::Sweep(_)));
+        let message = crate::service::handlers::teardown_failure_message(error);
+        assert!(
+            message.contains(&format!("process {pid} runs as another user")),
+            "{message}"
+        );
+        assert!(!outsider.ended(), "premise: the survivor still runs");
+        assert!(
+            agent_host_ended(&socket).await,
+            "the hosts are ended before Delete decides"
+        );
+        assert!(sup.store.session(&id).await.expect("read").is_some());
+    }
+
+    /// Any other sweep failure still stops Delete before the session's hosts.
+    ///
+    /// Why: a kept session whose host was ended for nothing has lost its
+    /// terminal, and a retry has lost the root that host gives its sweep. So
+    /// going on is for another user's survivors alone. Specified: with a scope
+    /// that cannot be confirmed gone, the recorded host still answers.
+    #[farhelm_testtrace::test]
+    async fn delete_leaves_the_hosts_alone_when_its_sweep_fails_otherwise() {
+        let id = uuid::Uuid::new_v4().to_string();
+        let scopes = crate::scope::ScopeManager::fake_failing_kills(Arc::new(|_| {}));
+        let (state, sup, entry) = scoped_session(scopes, &id).await;
+        let (socket, record) = recorded_agent_host(state.path(), &id, 0).await;
+
+        let result = sup
+            .teardown_session(&entry, &id, test_admission(&sup).await)
+            .await;
+        // The unit's name shows that the sweep ran: the checks before it refuse
+        // with the same kind of error, and say nothing about a unit.
+        let unit = crate::scope::unit_name(&id, 0).expect("a UUID names a unit");
+        let Err(TeardownError::Sweep(error)) = result else {
+            panic!("expected the sweep to fail");
+        };
+        assert!(format!("{error:#}").contains(&unit), "{error:#}");
+        assert!(
+            agent_host_answers(&socket).await,
+            "the failed sweep must leave the host running"
+        );
+        assert!(record.exists());
     }
 
     /// A seeded terminal-less session row + in-memory entry with the given

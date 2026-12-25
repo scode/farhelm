@@ -619,10 +619,6 @@ consequences.
   `fetch --prune --prune-tags` (`spare_take.rs:88`) does not force tags, so a moved `nightly` or `v1` tag likely fails
   the launch with no fallback clone (Git behavior read, not run).
 
-- [`unscoped-stop-misses-sudo-processes.md`](unscoped-stop-misses-sudo-processes.md) — Without systemd scopes, cleanup
-  drops processes owned by other users (`procs.rs:1536`, `sweep.rs:661`), so Stop, Restart and Delete report success
-  while an agent or program run through sudo keeps running.
-
 - [`torn-pi-omp-extension-never-repaired.md`](torn-pi-omp-extension-never-repaired.md) — `materialize_asset`
   (`pi_extension.rs:100`) publishes the shared Pi/OMP extension without fsync and refuses a mismatch forever, so a crash
   after the first launch can end conversation capture and Restart on that host.

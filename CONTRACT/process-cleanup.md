@@ -23,7 +23,8 @@ directory has vanished (R-2S528).
   processes deliberately escaping it.
 - R-690V3: Session teardown covers ordinary agent descendants, background servers included (limits in detail).
 - R-TC54G: Teardown need not reach shell-startup services, programs that left the session's groups, tmux jobs moved out,
-  or unscoped detached descendants whose environment cannot be read (list in detail).
+  unscoped detached descendants whose environment cannot be read, or unscoped programs of other users that the host
+  hides (list in detail).
 - R-91B8Y: Whatever tears down an agent or a tab as the user sees it, by any button or flow, ends the programs that
   agent or tab started first, within the same limits.
 - R-2S528: If the working directory vanished since creation, Restart and opening a tab fail with an error naming it; the
@@ -79,8 +80,8 @@ directory has vanished (R-2S528).
 - R-A2RY0: An operation whose cleanup Farhelm cannot confirm fails visibly: Restart does not relaunch, a create keeps
   its session so Delete can retry, and Stop, Delete and tab close say so (exceptions in detail).
 - R-TMNM3: Cleanup counts as confirmed only under every mechanism used: a scoped launch or tab needs its scope confirmed
-  gone even if the sweep found nothing (accepted gap in detail: some sessions from earlier releases), and an
-  unexaminable process counts as unconfirmed.
+  gone even if the sweep found nothing, and an unexaminable process counts as unconfirmed (accepted gaps in detail: some
+  sessions from earlier releases).
 - R-M2CHK: Processes Farhelm has no way to identify from an unscoped launch or tab do not make an operation fail.
 - R-WJ1HG: If Podman cannot confirm a container stopped, process cleanup decides; Stop, Restart and tab close notify,
   and Delete warns in its reply unless it destroys the environment.
@@ -133,7 +134,9 @@ Outside the teardown guarantee:
 - under scope-only cleanup, programs that deliberately moved to a separate group or merely carry a session marker
   (R-YQ043);
 - jobs a user-run tmux moves outside those groups, while its server inside the scope ends (R-WYGMZ);
-- under unscoped cleanup, detached descendants whose environment cannot be read or has been overwritten (R-EWWP0).
+- under unscoped cleanup, detached descendants whose environment cannot be read or has been overwritten (R-EWWP0);
+- under unscoped cleanup on a Linux host that hides other users' processes, programs running as another user, such as
+  `sudo`, and what they started (R-TMNM3).
 
 enforced_by: review
 
@@ -238,11 +241,21 @@ to contain a detached descendant there. A server that stays in the foreground un
 process tree and is still reaped. The same limit applies to a terminal tab's processes when the tab is closed, reaped or
 deleted. A directly integrated agent has no terminal; its agent host's child plays that part, and its tree is reached
 from that child as the supervisor pinned it (`crates/farhelm-supervisor/src/hosts/CONTRACT.md`, R-KQHJK), with or
-without markers. A host never read to pin its child gives no root, so then only markers reach the tree.
+without markers. A host never read to pin its child gives no root, so then only markers reach the tree. Processes of
+other users in that tree, such as a program started through `sudo`, are followed too, where the host lets Farhelm see
+them (R-TMNM3). Farhelm may not be able to end them. One that still runs makes the operation fail (R-A2RY0), for Delete
+only if it also survives the end of its terminal, and the user ends it on the host. A later attempt no longer finds one
+whose parent has ended meanwhile, as with any detached process (R-EWWP0), unless it is the root process this supervisor
+pinned (R-KQHJK).
 
 Accepted gap: detached descendants Farhelm cannot identify escape cleanup on unscoped launches and tabs.
 
-enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::stop_kills_a_reparented_marked_daemon,
+enforced_by:
+test:crates/farhelm-supervisor/src/service/sweep.rs::the_walk_reaches_this_users_processes_below_another_users,
+test:crates/farhelm-supervisor/src/service/sweep.rs::a_survivor_that_refuses_signals_fails_the_sweep_and_says_so,
+test:crates/farhelm-supervisor/src/service/sweep.rs::a_process_that_refuses_signals_and_then_ends_does_not_fail_the_sweep,
+test:crates/farhelm-supervisor/src/service/teardown.rs::delete_succeeds_when_ending_the_hosts_ends_a_foreign_survivor,
+test:crates/farhelm/tests/e2e/session_lifecycle.rs::stop_kills_a_reparented_marked_daemon,
 test:crates/farhelm/tests/e2e/session_lifecycle.rs::stop_kills_a_reparented_daemon_with_no_live_root_to_walk_from,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::stop_reaps_a_direct_agents_unmarked_tree_from_its_pinned_child,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::delete_reaps_the_unmarked_trees_of_the_runtimes_and_recorded_hosts,
@@ -362,10 +375,12 @@ A create that lost to a Delete has no session to keep; its error names what was 
 was the first in a new sandbox or container, the helm may still discard that environment, and the kept session with it
 (R-DS5H8, R-RQ73C).
 
-Exceptions: the accepted limits of unscoped launches and tabs (R-M2CHK), the accepted gap in R-TMNM3, and coinciding
+Exceptions: the accepted limits of unscoped launches and tabs (R-M2CHK), the accepted gaps in R-TMNM3, and coinciding
 rare faults and exactly timed crashes (R-XJFA6, in the durability part).
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/sweep.rs::a_survivor_that_refuses_signals_fails_the_sweep_and_says_so,
+test:crates/farhelm-supervisor/src/service/teardown.rs::delete_keeps_the_session_when_a_foreign_survivor_outlives_its_hosts,
 test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_create_whose_host_never_started_keeps_its_session_when_its_sweep_cannot_confirm,
 test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_failed_confirmation_with_an_unconfirmed_scope_keeps_its_session_until_its_delete,
 test:crates/farhelm-supervisor/src/service/core/tests/failed_creates.rs::a_create_lost_to_a_delete_names_the_scope_it_could_not_confirm,
@@ -386,6 +401,10 @@ Accepted gap: when neither the session's launch nor any tab Delete still finds h
 for this Delete finds definitely no user manager, Delete goes ahead with the sweep alone. A scope left by an earlier
 launch of the session, or by a tab whose host no longer says it had one, is then not looked for. Only a session an
 earlier release started without a scope can be in this state.
+
+Accepted gap: on a Linux host that hides other users' processes (`hidepid`), a program running as another user, such as
+`sudo`, reads as gone. For a session or tab an earlier release started without a scope, cleanup can then count as
+confirmed while that program and what it started still run.
 
 Why: the scope can hold processes the sweep cannot see.
 
