@@ -19,11 +19,11 @@
 //!
 //! ## The rows in reach
 //!
-//! What the heights are for: a table's row that is far from what the reader sees isn't drawn at all, and blank space of
-//! its exact height stands in for it ([`Geometry::run`]). One rule carries this: a row is left out only if its height
-//! is known. So a transcript that is drawn for the first time, or at another text size, is drawn whole, once. Only a
-//! pane that got another width goes by the old heights for one frame, and only for rows out of view
-//! ([`Geometry::read`]).
+//! What the heights are for: a row that is far from what the reader sees isn't drawn at all, and blank space of its
+//! exact height stands in for it ([`Geometry::run`]). Only the heading of a table always is. One rule carries this: a
+//! row is left out only if its height is known. So a transcript that is drawn for the first time, or at another text
+//! size, is drawn whole, once. Only a pane that got another width goes by the old heights for one frame, and only for
+//! rows out of view ([`Geometry::read`]).
 //!
 //! Which rows are in reach is decided before the layout, from the place that the frame is going to hold still
 //! ([`Look`]). Around it goes one more height of the view in both directions ([`Geometry::reach`]). A pane that got

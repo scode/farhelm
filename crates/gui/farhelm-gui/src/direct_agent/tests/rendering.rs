@@ -373,17 +373,18 @@ fn drawing_an_unchanged_transcript_reads_none_of_it(cx: &mut TestAppContext) {
     }
 }
 
-/// Why: every reply of a long conversation shows how old it is, so each of them has a time to work out in every frame,
-/// also while the seconds of the agent's work go by (R-3WY57).
+/// Why: every reply of a long conversation shows how old it is, so a frame that draws all of them, as it does for a
+/// screen reader, has a time to work out for each, also while the seconds of the agent's work go by (R-3WY57).
 ///
-/// Spec: with twenty prompts and replies and the agent at work, a pulse works out the time of every reply but the last,
-/// which has none until something comes after it. The view follows the newest rows, so the pulse sets the scroll position
-/// once.
+/// Spec: with twenty prompts and replies, every row drawn and the agent at work, a pulse works out the time of every
+/// reply but the last, which has none until something comes after it. The view follows the newest rows, so the pulse
+/// sets the scroll position once.
 #[gpui::test]
 fn a_pulse_works_out_every_replys_age(cx: &mut TestAppContext) {
     let mut h = harness(cx);
     let transcript = Fixture::Plain(40).transcript();
     h.attach(snapshot(transcript, turn_one(), Vec::new()));
+    h.draw(Rendering::Whole);
     let work = h.work_of(|h| h.pulse());
     assert_eq!(work.passes.len(), 1, "{work:?}");
     assert_eq!(work.total(Stage::TimesShown), 19);

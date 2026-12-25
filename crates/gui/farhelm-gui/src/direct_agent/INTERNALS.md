@@ -31,10 +31,10 @@ links are found and followed.
   regrouping, work-group label changes and turn settlement (gaps in detail). Opening a work group suspends following,
   keeps a short transcript bottom-aligned, holds its header in place through overflow as far as the scroll bounds allow,
   and keeps a clamp or a short transcript from resuming it, until the user closes the group or goes to the newest rows.
-  Through table reflow keep the first surviving readable logical row below any pinned heading at its pixel inset where
-  possible. Count logical rows within a reply separately. Reclassification, delimiter removal, wrapping and sticking are
-  not new output. Panning never sets following. Leaving out the call a settled form came from (R-YC4WY) is not new
-  output either.
+  When rows get another height, because the pane's width, the text size or a table's columns changed, keep the first
+  surviving readable logical row below any pinned heading at its pixel inset where possible. Count logical rows within a
+  reply separately. Reclassification, delimiter removal, wrapping and sticking are not new output. Panning never sets
+  following. Leaving out the call a settled form came from (R-YC4WY) is not new output either.
 - R-9AFFA: Trim oldest items to three-quarters past 8192 items or 2 MiB (keeping newest and shown startup notices,
   excluding waiting permission requests). Count rows lost from the two-level grouped layout, never a header that
   survives, and prune both group folds with the members they are on. A closed work group is one row whose contents are
@@ -42,13 +42,14 @@ links are found and followed.
   only while everything it says is the same. Clock ticks leave generation, row identity and selection alone (detail).
   Keep each row's exact height from frame to frame, apart from its content and from what is drawn, and measure it again
   only once something it depends on may have changed (detail). While assistive technology is not active
-  (`!window.is_a11y_active()`) and no test driver looks (`!window.driver_enabled()`), leave out a table's rows that are
-  out of reach and whose height is known, with blank space of exactly that height in their place. Within reach are one
-  view's height beyond the view and whatever a pane that gets higher or wider could show in the same frame, so that no
-  frame shows that space (detail). Panning redraws without rebuilding row content. Keep sparse rows sparse, bound
-  per-table adaptive sizing evidence and live rescoring (retaining no `ShapedLine` per cell, zero rescoring on
-  clock/spinner ticks), and retire horizontal and sizing state with its table occurrence (dropping stale evidence on
-  replacement, eviction or metric change). A waiting form is held apart from the items too, and a trim never touches it.
+  (`!window.is_a11y_active()`) and no test driver looks (`!window.driver_enabled()`), leave out the rows, except a
+  table's heading, that are out of reach and whose height is known, with blank space of exactly that height in their
+  place. Within reach are one view's height beyond the view and whatever a pane that gets higher or wider could show in
+  the same frame, so that no frame shows that space (detail). Panning redraws without rebuilding row content. Keep
+  sparse rows sparse, bound per-table adaptive sizing evidence and live rescoring (retaining no `ShapedLine` per cell,
+  zero rescoring on clock/spinner ticks), and retire horizontal and sizing state with its table occurrence (dropping
+  stale evidence on replacement, eviction or metric change). A waiting form is held apart from the items too, and a trim
+  never touches it.
 
 **Focus**
 
@@ -349,9 +350,10 @@ its place, no higher than the top of the view. Keep the first surviving row at o
 previous pixel offset, allowing for a new trim marker. A trim, fold, regrouping, full-body toggle or change in a tool's
 row count must preserve that row even in the frame that hides startup notices above it.
 
-Through table reflow keep the first surviving readable logical row below any pinned heading at its pixel inset where
-possible. Count logical rows within a reply separately. Reclassification, delimiter removal, wrapping and sticking are
-not new output. Panning never sets following.
+When rows get another height, because the pane's width, the text size or a table's columns changed, keep the first
+surviving readable logical row below any pinned heading at its pixel inset where possible. Count logical rows within a
+reply separately. Reclassification, delimiter removal, wrapping and sticking are not new output. Panning never sets
+following.
 
 Accepted gap on the move to ready: a snapshot rebuild has no matching layout to adjust, so a reattach whose snapshot
 first reports ready can move the reader's rows by the hidden notices' height.
@@ -487,12 +489,12 @@ as it was, except that the line saying that earlier transcript isn't shown can k
 rows that stayed. A view that is made again starts without any height. A height never passes to another row with the
 same text, index or length.
 
-A row of a table's body is left out of a frame when it is out of reach. The table's tools, heading and scrollbar are
-always drawn, so every Tab stop is there in its place (R-7Q1B1). One element with the exact height of the rows it stands
-for takes their place. It draws nothing, has no meaning to a screen reader and takes no pointer event. Leave a row out
-only if its height is known. That makes the first frame of a snapshot, and one after a new text size, display scale or
-column width, draw every row it has no height for. Only the first frame of a pane with another width goes by the old
-width's heights, and only for rows out of view (below).
+A row is left out of a frame when it is out of reach, prose and a table's body alike. A table's tools, heading and
+scrollbar are always drawn, and no other row has a Tab stop, so every one is there in its place (R-7Q1B1). One element
+with the exact height of the rows it stands for takes their place. It draws nothing, has no meaning to a screen reader
+and takes no pointer event. Leave a row out only if its height is known. That makes the first frame of a snapshot, and
+one after a new text size, display scale or column width, draw every row it has no height for. Only the first frame of a
+pane with another width goes by the old width's heights, and only for rows out of view (below).
 
 Choose the rows before the layout, from the one place the frame holds still: the end while following, else the reader's
 row and its inset (R-Q76YA). Everything that moves the transcript (the wheel, the scroll keys, End, a focus reveal) sets
@@ -546,7 +548,8 @@ test:tests/geometry.rs::nothing_is_left_of_rows_that_were_replaced,
 test:crates/gui/farhelm-gui/src/session_list/age.rs::an_age_keeps_its_width_until_it_is_said_to_change,
 test:crates/gui/farhelm-gui/src/components/tests/clock.rs::a_clock_keeps_its_width_until_it_is_said_to_change,
 test:tests/reach.rs::a_frame_builds_the_table_rows_in_reach, test:tests/reach.rs::leaving_out_rows_shows_in_nothing,
-test:tests/reach.rs::a_jump_draws_what_it_goes_to_at_once, review
+test:tests/reach.rs::a_jump_draws_what_it_goes_to_at_once, test:tests/reach.rs::a_frame_builds_the_prose_rows_in_reach,
+review
 
 ### R-40VYY: Focus goes on to the editor
 
@@ -639,7 +642,7 @@ test:tests.rs::tab_completes_the_open_menus_row_and_shift_tab_still_reaches_the_
 test:tests/tables.rs::the_keyboard_reaches_and_pans_a_wide_table,
 test:tests/tables.rs::reaching_a_table_from_the_editor_keeps_the_readers_place,
 test:tests/tables.rs::focus_returns_to_the_transcript_when_a_table_fits,
-test:tests/tables.rs::an_inert_table_has_no_controls
+test:tests/tables.rs::an_inert_table_has_no_controls, test:tests/reach.rs::leaving_out_rows_shows_in_nothing
 
 ### R-51AQN: The slash-command menu's lifecycle
 
@@ -1314,7 +1317,8 @@ test:tests.rs::a_selection_goes_when_the_rows_above_it_change,
 test:tests.rs::the_edit_menus_copy_copies_selected_rows_from_the_transcripts_stop,
 test:tests.rs::a_selection_left_in_a_hidden_editor_does_not_block_copying_the_rows,
 test:tests.rs::a_selection_left_in_an_unfocused_editor_does_not_block_copying_the_rows,
-test:tests/tables.rs::copy_table_copies_what_every_cell_shows, test:tests/tables.rs::a_selection_copies_whole_table_rows
+test:tests/tables.rs::copy_table_copies_what_every_cell_shows,
+test:tests/tables.rs::a_selection_copies_whole_table_rows, test:tests/reach.rs::leaving_out_rows_shows_in_nothing
 
 ### R-NFHM0: How a row's links are found and followed
 
