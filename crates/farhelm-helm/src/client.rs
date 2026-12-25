@@ -1793,8 +1793,8 @@ impl SupervisorClient {
         Self::start_for_host_with_heartbeat(r, w, handler, host, helm, false, None).await
     }
 
-    /// Enable `heartbeat` when the proxy has an input deadline (environments
-    /// and ordinary SSH hosts with outbound tunnels). The writer emits an
+    /// Enable `heartbeat` when the proxy has an input deadline (R-D7275 says
+    /// which connections have one). The writer emits an
     /// empty channel-zero data frame every 30 seconds, independently of requests
     /// or cache work. See R-GFD8X for compatibility with older peers.
     pub(crate) async fn start_for_host_with_heartbeat<R, W>(

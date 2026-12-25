@@ -57,6 +57,12 @@ where a later entry describes one of those decisions at more length, it repeats 
   the same user may have written the files. The maintainer accepted that a Grok hook file under a custom `GROK_HOME`
   that uninstall can't see is not mentioned. Source: triage outcome `uninstall-leaves-grok-and-antigravity-hooks.md` and
   question `custom-grok-folder`, planning of `host-uninstall-is-complete`.
+- 2026-12-24 (R-D7275, R-RXATZ): the maintainer decided to give every ordinary SSH supervisor connection the heartbeat
+  and the two-minute deadline that hosts with tunnels already had. An agent's request on a connection whose helm
+  vanished could hang for up to about 40 minutes, and deleting its session with it. This supersedes the choice of
+  2026-12-19 to leave the limit off SSH hosts without tunnels; how a host too old for the option still reaches the hello
+  is in the helm client's history (R-6E396). Source: the triage outcome of `agent-command-hangs-on-dead-link.md`, plan
+  `hosts-reconnect-with-reasons`.
 - 2026-12-24 (R-58N4A): the maintainer decided to fix a session kept in the background waiting out its reconnect delay
   after its host returned, and the outcome asks only for a retry when the session is shown again. The rule promised a
   prompt retry for every retained terminal, so it was narrowed. Watching the hosts of hidden sessions, which would send

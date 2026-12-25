@@ -445,11 +445,11 @@ async fn save_tunnels(
 }
 
 /// A new install must never inherit access to local services. Once granted
-/// afresh, that access belongs to the watchdog-protected supervisor connection.
+/// afresh, that access belongs to the supervisor connection.
 /// A no-op save keeps even an accepted stream alive, and clearing the list
 /// closes both the stream and listener. The stdio process tests exercise
-/// expiry itself with a shorter budget. Here the production dial must
-/// select 120 seconds only while there are mappings.
+/// expiry itself with a shorter budget. Here every production dial must
+/// select 120 seconds, with and without mappings (R-D7275).
 #[farhelm_testtrace::test]
 async fn ssh_host_tunnels_follow_identity_and_the_live_connection() {
     use reqwest::StatusCode;
@@ -468,10 +468,16 @@ async fn ssh_host_tunnels_follow_identity_and_the_live_connection() {
     let id = register_old_install(state.path(), remote.state.path()).await;
     let helm = start_helm(state.path()).await;
     let dials = || std::fs::read_to_string(state.path().join("proxy.log")).unwrap();
-    let plain = format!(
-        "internal stdio --state-dir {}\n",
+    let command = format!(
+        "internal stdio --state-dir {} --stdin-idle-limit-secs 120",
         remote.state.path().display()
     );
+    // A dial that leaves the deadline out would show as another line.
+    let count_dials = || {
+        let log = dials();
+        assert!(log.lines().all(|line| line == command), "{log}");
+        log.lines().count()
+    };
     let mismatch = wait_for_ssh_host(&helm, id, "install mismatch", |row| {
         row["state"]["phase"] == "identity-mismatch"
     })
@@ -479,8 +485,7 @@ async fn ssh_host_tunnels_follow_identity_and_the_live_connection() {
     assert_eq!(mismatch["identity"], "old-install");
     let identity = mismatch["state"]["reported"].as_str().unwrap();
     assert_ne!(identity, "old-install");
-    let initial = dials();
-    assert!(initial.ends_with(&plain), "{initial}");
+    assert!(count_dials() > 0);
 
     // Keep the port reserved through adoption. Only the fresh grant is
     // supposed to need it, and an early claim would show up as a failure.
@@ -517,7 +522,7 @@ async fn ssh_host_tunnels_follow_identity_and_the_live_connection() {
     .await;
     assert_eq!(adopted["outbound_tunnels"], json!([]));
     assert!(adopted["tunnels"].is_null());
-    assert!(dials().ends_with(&plain));
+    let without_tunnels = count_dials();
     save_tunnels(&helm, id, "old-install", &mappings, StatusCode::CONFLICT).await;
     let unchanged = wait_for_ssh_host(&helm, id, "host after refused save", |_| true).await;
     assert_eq!(unchanged["outbound_tunnels"], json!([]));
@@ -530,10 +535,10 @@ async fn ssh_host_tunnels_follow_identity_and_the_live_connection() {
     .await;
     assert_eq!(active["outbound_tunnels"], json!(mappings));
     assert_eq!(active["tunnels"]["tunnels"], json!(mappings));
-    let protected = dials();
+    let with_tunnels = count_dials();
     assert!(
-        protected.ends_with("--stdin-idle-limit-secs 120\n"),
-        "{protected}"
+        with_tunnels > without_tunnels,
+        "a changed list reconnects the host"
     );
 
     // A fresh connect after the second save could hide a reconnect. Use
@@ -558,11 +563,11 @@ async fn ssh_host_tunnels_follow_identity_and_the_live_connection() {
     })
     .await
     .expect("accepted stream stalled after a no-op save");
-    assert_eq!(dials(), protected);
+    assert_eq!(count_dials(), with_tunnels);
 
     save_tunnels(&helm, id, identity, &[], StatusCode::OK).await;
-    let cleared = wait_for_ssh_host(&helm, id, "reconnected without watchdog", |row| {
-        row["state"]["phase"] == "connected" && dials().ends_with(&plain)
+    let cleared = wait_for_ssh_host(&helm, id, "reconnected without tunnels", |row| {
+        row["state"]["phase"] == "connected" && count_dials() > with_tunnels
     })
     .await;
     assert_eq!(cleared["outbound_tunnels"], json!([]));

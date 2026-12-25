@@ -868,8 +868,9 @@ async fn an_export_round_trips_through_inspect_and_import() {
 /// really sends (R-5CAC5). A field the helm starts adding to an entry would otherwise eat into the app's limit unseen.
 /// Specifies: for a configuration with every kind of pushed entry (plain and aliased hosts, tunnels, templates with
 /// control characters, recipes of each base, custom agents, wrappers), each collection's measured size is at least its
-/// size in the snapshot the app gets on connecting, and, its fixed allowances aside, less than twice that. Tunnels,
-/// wrappers and commands are longer than those allowances, so a measurement that forgot one of them would fail.
+/// size in the snapshot the app gets on connecting (without the state of the hosts' open tunnels, which is not part of a
+/// configuration), and, its fixed allowances aside, less than twice that. Tunnels, wrappers and commands are longer than
+/// those allowances, so a measurement that forgot one of them would fail.
 #[farhelm_testtrace::test]
 async fn the_measured_configuration_size_covers_the_real_snapshot() {
     use farhelm_proto::ui_channel::{Collection, ServerMessage};
@@ -974,7 +975,16 @@ async fn the_measured_configuration_size_covers_the_real_snapshot() {
             .find(|state| state.collection == collection)
             .expect("a pushed collection");
         assert_eq!(state.entries.len(), entries, "premise: {collection:?}");
-        let sent = serde_json::to_vec(state).unwrap().len() as u64;
+        let mut state = serde_json::to_value(state).unwrap();
+        if collection == Collection::Hosts {
+            // The state of a connected host's open tunnels is text a running helm adds, which the measurement leaves to
+            // the other half of the app's limit on purpose (`pushed_bytes`). Whether it is in the first snapshot
+            // depends only on how fast the hosts connect, so it is taken out here.
+            for host in state["entries"].as_array_mut().expect("entries") {
+                host["value"]["tunnels"] = serde_json::Value::Null;
+            }
+        }
+        let sent = serde_json::to_vec(&state).unwrap().len() as u64;
         assert!(
             measured >= sent,
             "{collection:?}: measured {measured} bytes for {sent} sent"

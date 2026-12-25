@@ -30,6 +30,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   environments carry a prepared helper, so every supported environment helper has the option; that is why passing it
   unconditionally on environment routes is safe; source: I0677.2.
 
+- 2026-12-24 (R-4KHFN, R-RXATZ): the maintainer decided to use the watchdog on every ordinary SSH supervisor connection,
+  which supersedes the choice of 2026-12-19 to use it only with outbound tunnels. Source: the triage outcome of
+  `agent-command-hangs-on-dead-link.md`, plan `hosts-reconnect-with-reasons`.
 - 2026-12-19 (R-4KHFN, R-RXATZ): In the `ssh-host-outbound-tunnels` plan the maintainer approved using the same stdio
   watchdog on ordinary SSH supervisor connections with outbound tunnels. Its expiry closes the claiming connection even
   when the remote side sees no EOF.

@@ -3098,9 +3098,9 @@ async fn run_checkout_config(command: CheckoutConfigCmd) -> anyhow::Result<Strin
 /// terminates the otherwise read-only proxy.
 /// An opted-in caller's silence also ends the proxy after `stdin_idle_limit`:
 /// a gateway may retain its TCP peer after a sleeping helm stops sending,
-/// so EOF alone is not a reliable liveness signal. Legacy callers have no
-/// deadline. The Tensorlake transport opts in only after a capability check,
-/// and its connection writer sends independent heartbeats every 30 seconds.
+/// so EOF alone is not a reliable liveness signal. R-D7275 says which callers
+/// set the limit. Their connection writer sends independent heartbeats every
+/// 30 seconds, and any other caller is waited for without end.
 /// Refresh/cache/database work is not a liveness signal and may take longer.
 ///
 /// Failure to make the initial local socket connection exits 75 only for

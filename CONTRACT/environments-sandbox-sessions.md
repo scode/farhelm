@@ -93,8 +93,9 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
   timeout still applies (30 minutes for session sandboxes, 24 hours for standalone on Usage Credits).
 - R-G76VW: If the helm vanishes while the gateway keeps the connection open, the environment's remote helper exits so a
   leaked SSH session cannot keep the sandbox running.
-- R-D7275: Ordinary SSH hosts without configured outbound tunnels have no input-silence deadline. Older helms that omit
-  the deadline also leave the helper waiting (known gap).
+- R-D7275: Every supervisor connection a current helm makes to an environment or ordinary SSH host ends after about two
+  minutes without input from the helm, tunnels or not. Checks for setup, Update and uninstall on ordinary SSH hosts, and
+  connections from older helms that omit the deadline, have no such limit (known gap).
 - R-ZCW1J: Named sandboxes keep files on suspension, and snapshot storage still bills.
 - R-4TF9J: A helm restart reconnects a running sandbox and leaves a suspended one suspended; Farhelm never resumes one
   automatically.
@@ -529,13 +530,22 @@ Why: a leaked SSH session must not keep the sandbox running, and billing, indefi
 
 enforced_by: test:crates/farhelm/tests/stdio_exit.rs::silent_open_stdin_exits_at_the_idle_limit
 
-### R-D7275: Where the deadline does not apply
+### R-D7275: Where the deadline applies
 
-Current helms set the deadline on every environment supervisor connection and on ordinary SSH supervisor connections
-when the host has outbound tunnels configured (R-GFD8X). Older helms that omit the deadline leave the helper waiting.
+Current helms set the deadline on every environment supervisor connection and on every ordinary SSH supervisor
+connection, with or without outbound tunnels (R-GFD8X). Until it passes, an agent's request can still wait on a
+connection whose helm is gone (R-96PYD). When the helm's computer sleeps for longer, the connection ends and is made
+again after it wakes. An agent's request that was waiting for the user's approval ends with it; one that would change
+something reports its outcome as unknown (R-66SF7).
+
+Provisioning checks on ordinary SSH hosts set no deadline (R-6E396). Older helms that omit the deadline leave the helper
+waiting. Farhelm older than 0.36.0 refuses the option before the hello, so the helm then asks such a host once more
+without it, only to learn its version (R-6E396); the host shows that it needs an update (R-HECB1).
 
 enforced_by: test:crates/farhelm-helm/src/ssh.rs::tensorlake_stdio_always_passes_the_idle_option,
-test:crates/farhelm/tests/e2e/tcp_relays.rs::ssh_host_tunnels_follow_identity_and_the_live_connection, review
+test:crates/farhelm-helm/src/access.rs::environment_stdio_is_unconditional_and_inner_exec_is_quoted,
+test:crates/farhelm/tests/e2e/tcp_relays.rs::ssh_host_tunnels_follow_identity_and_the_live_connection,
+test:crates/farhelm-helm/src/manager.rs::a_host_too_old_for_the_input_deadline_still_shows_its_version, review
 
 ### R-ZCW1J: Suspension keeps files
 

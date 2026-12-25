@@ -40,5 +40,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-23 (R-8GDN4, R-ES0QW): the maintainer found 64 connections very low and asked for the same limit, at least
   256, on localhost tunnels, which had none; source: the `localhost-tunnel-cap` plan. Counting the two kinds separately
   was the planner's choice.
+- 2026-12-24 (R-6E396): the maintainer decided that every ordinary SSH supervisor connection gets the heartbeat and the
+  deadline, within this rule's version limits. This supersedes the choice of 2026-12-19 to leave the limit off SSH hosts
+  without tunnels. The reason given then still holds: a host that refuses the option still reaches the hello, now
+  through a second dial without it, and provisioning probes keep the default. Source: the triage outcome of
+  `agent-command-hangs-on-dead-link.md`, plan `hosts-reconnect-with-reasons`.
 - 2026-12-24 (R-9242Z): the maintainer extended the two 2026-12-19 decisions on SSH's error after a question to the
   sign-in for a container host's new address; source: maintainer decision 2026-12-24.

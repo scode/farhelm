@@ -3171,10 +3171,6 @@ consequences.
   `locator_round_trips_hostile_paths_and_controls_the_offer` (`agent_kind/mod.rs:4876`) checks OMP offers at ownership
   version 0, where every OMP token is refused, so three assertions are vacuous.
 
-- [`agent-command-hangs-on-dead-link.md`](agent-command-hangs-on-dead-link.md) — `owning_helm_link`
-  (`service/agent_relay.rs:683`) falls back to a dead older connection once the newest one ends, so `farhelm agent`
-  commands hang for up to 39.5 minutes instead of being refused as not connected.
-
 - [`upload-tests-miss-their-property.md`](upload-tests-miss-their-property.md) — Test gap: three tests in
   `e2e/attachment_uploads.rs` (`:507`, `:1914`, `:2141`) do not observe that overrun bytes are never written, that a
   commit keeps its slot, or that Delete waits for every upload.

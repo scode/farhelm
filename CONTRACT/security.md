@@ -302,8 +302,8 @@ test:crates/gui/farhelm-gui/src/session_list/host_rail/tests.rs::failed_forwards
 
 ### R-RXATZ: Outbound tunnels die with the helm
 
-The two-minute stdin watchdog covers environments and ordinary SSH hosts with outbound tunnels (R-GFD8X, R-6E396). Held
-connections close with the listeners.
+The two-minute stdin watchdog covers environments and ordinary SSH hosts (R-GFD8X, R-6E396). Held connections close with
+the listeners.
 
 enforced_by: review
 
