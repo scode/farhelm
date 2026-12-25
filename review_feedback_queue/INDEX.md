@@ -2143,10 +2143,6 @@ consequences.
   35 preferences by position (`store/config_bundle.rs` near 3248), and the grant test only sums the five permissions, so
   a swap would pass.
 
-- [`import-removed-host-case-masked.md`](import-removed-host-case-masked.md) — Test gap: the removed-host case in
-  `store/config_bundle.rs:5642` also has an unexpected added host, so it would pass if the check no longer noticed a
-  missing host.
-
 - [`podman-claim-images-helpers-untested.md`](podman-claim-images-helpers-untested.md) — Test gap: the test cited by
   `R-H69T6` pins a container host's claim with a session container only (`store/podman.rs:888`), so the images and
   helpers half of the guard is untested.
@@ -2154,10 +2150,6 @@ consequences.
 - [`podman-prepared-create-wrong-claim-untested.md`](podman-prepared-create-wrong-claim-untested.md) — Test gap:
   `pending_login_and_selected_facts_are_admitted_atomically_before_send` (`store/podman.rs:1140`) tries only a host with
   no claim, so accepting a claim for the wrong account would pass.
-
-- [`import-digest-order-untested.md`](import-digest-order-untested.md) — Test gap:
-  `an_import_refuses_a_bundle_other_than_the_confirmed_one` (`store/config_bundle.rs:5659`) uses a valid file, so it
-  would also pass if the digest were compared only after unpacking (`R-XQSR9`).
 
 - [`container-second-create-test-cannot-fail.md`](container-second-create-test-cannot-fail.md) — Test gap:
   `lost_session_create_records_login_and_refuses_an_automatic_second_run` (`podman/tests.rs:530`) retries with `None`,
