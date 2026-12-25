@@ -200,8 +200,8 @@ pub(in crate::hosts) fn push_removed(helm: &mut FakeHelm, cx: &mut VisualTestCon
 /// the host again undoes it; a machine's deletion, which cannot be undone, starts on Cancel instead (R-4PAGG,
 /// `hosts/environment_tests.rs`, `a_machines_deletion_starts_on_cancel_and_enter_keeps_it`). Specified:
 /// the menu's Remove opens "Remove host · build-box", summarized "Connected · Farhelm 0.0.0-unreleased", with
-/// `dev@build-box`, the explanation and the footer note naming the gear; the answers read Cancel, "Remove, don't ask
-/// again" and Remove in that order; focus is on Remove; nothing was sent.
+/// `dev@build-box`, which a screen reader can read (R-R6TZG), the explanation and the footer note naming the gear; the
+/// answers read Cancel, "Remove, don't ask again" and Remove in that order; focus is on Remove; nothing was sent.
 #[gpui::test]
 fn remove_asks_naming_the_host_its_destination_and_what_removal_keeps(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_hosts(cx, vec![preferences(false)]);
@@ -220,6 +220,8 @@ fn remove_asks_naming_the_host_its_destination_and_what_removal_keeps(cx: &mut T
     ] {
         assert!(text.contains(shown), "{shown:?} is drawn: {text}");
     }
+    let address = label(cx, "host-remove-destination");
+    assert_eq!(address.as_deref(), Some("dev@build-box"));
     let answers: Vec<String> = frame(cx)
         .into_iter()
         .filter(|node| {

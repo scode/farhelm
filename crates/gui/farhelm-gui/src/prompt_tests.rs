@@ -1432,36 +1432,60 @@ fn an_anchored_question_quoting_a_huge_title_keeps_its_answers_in_the_window(
 /// plain text it had no accessible node, so someone using a screen reader heard the title and the answers and agreed to
 /// a loss nobody told them about (R-R6TZG).
 ///
-/// Specification, for the same question centered, below a control and inline: its line of plain words is one label,
-/// read as those words, drawn inside the question.
+/// Specification, for the same question centered, below a control and inline: its summary, its line and, where an
+/// answer can fail (not below a control), the reason once one has, all plain words, are one label each, read as those
+/// words, drawn inside the question.
 #[gpui::test]
 fn a_questions_own_words_reach_a_screen_reader_however_it_is_asked(cx: &mut TestAppContext) {
+    const SUMMARY: &str = "The sandbox stops now.";
     const WARNING: &str = "Its files, sessions and snapshots will be deleted.";
+    const REASON: &str = "The helm is not connected.";
+    let attempts = Attempts::default();
     let assert_read = |cx: &mut VisualTestContext, asked: &str| {
-        let nodes = frame(cx);
-        let read: Vec<_> = nodes
-            .iter()
-            .filter(|node| crate::test_support::spoken(node) == Some(WARNING))
-            .collect();
-        assert_eq!(read.len(), 1, "{asked}: read once");
-        assert_eq!(read[0].role, Some(Role::Label), "{asked}");
-        assert!(
-            painted_in_question(cx).iter().any(|text| text == WARNING),
-            "{asked}: drawn in the question as well"
-        );
+        let mut all = vec![SUMMARY, WARNING];
+        if asked != "anchored" {
+            click(cx, "prompt-alternative-0");
+            let attempt = attempts.borrow_mut().remove(0);
+            cx.update(|_, cx| attempt.failed(REASON, cx));
+            settle(cx);
+            all.push(REASON);
+        }
+        for words in all {
+            let nodes = frame(cx);
+            let read: Vec<_> = nodes
+                .iter()
+                .filter(|node| crate::test_support::spoken(node) == Some(words))
+                .collect();
+            assert_eq!(read.len(), 1, "{asked}: {words} read once");
+            assert_eq!(read[0].role, Some(Role::Label), "{asked}: {words}");
+            assert!(
+                painted_in_question(cx).iter().any(|text| text == words),
+                "{asked}: {words} drawn in the question as well"
+            );
+        }
     };
-    let asked = || question("alpha").line(WARNING);
+    let asked = |name: &str| {
+        let fails = attempting("always", &Ran::default(), &attempts);
+        let asked = question("alpha").summary(SUMMARY).line(WARNING);
+        // Which questions may carry an answer that can fail: `Question::may_fail_when`.
+        let asked = match name {
+            "anchored" => return asked,
+            "centered" => asked.keeps_focus_on_empty_click(),
+            _ => asked,
+        };
+        asked.fallible_alternative(keep_it_answer(), fails)
+    };
     {
         let (cx, row) = open_row(cx);
         for (name, presentation) in row.presentations() {
-            let (question, _) = ask_and_record_as(cx, presentation, asked());
+            let (question, _) = ask_and_record_as(cx, presentation, asked(name));
             assert_read(cx, name);
             cx.update(|window, cx| question.cancel(window, cx));
             settle(cx);
         }
     }
     let (cx, launcher) = open_launcher(cx);
-    let _inline = ask_inline_in(cx, &launcher, asked(), &Ran::default());
+    let _inline = ask_inline_in(cx, &launcher, asked("inline"), &Ran::default());
     assert_read(cx, "inline");
 }
 

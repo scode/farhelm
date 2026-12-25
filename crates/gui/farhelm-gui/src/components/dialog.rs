@@ -89,10 +89,10 @@ const COMPACT_BODY_PAD: (Pixels, Pixels) = (px(12.), px(14.));
 const COMPACT_FOOTER_PAD: (Pixels, Pixels) = (px(8.), px(14.));
 
 /// A dialog's frame. The title is the accessible name. The title and the summary are each a [`Line`]: the app's own
-/// words, or a [`HostSentence`](crate::host_text::HostSentence) when they name a host value, which then is a labelled
-/// node of its own inside the dialog. The answers are drawn right-aligned in the order given, the old footer's order
-/// (Cancel first, the main action last). A frame with no answers, note, lead or notices draws no footer at all, and one
-/// with notices alone draws them without an answers row.
+/// words, or a [`HostSentence`](crate::host_text::HostSentence) when they name a host value. The summary is always a
+/// labelled node of its own inside the dialog, and the title only as such a sentence. The answers are drawn
+/// right-aligned in the order given, the old footer's order (Cancel first, the main action last). A frame with no
+/// answers, note, lead or notices draws no footer at all, and one with notices alone draws them without an answers row.
 #[derive(IntoElement)]
 pub struct DialogFrame {
     id: SharedString,
@@ -451,7 +451,7 @@ impl RenderOnce for DialogFrame {
                     .mt(px(6.))
                     .text_size(metrics::TEXT_SM)
                     .text_color(theme::color(palette.fg_1))
-                    .child(summary),
+                    .child(summary.sentence(format!("{}-frame-summary", self.id))),
             );
         }
         let tile = self.tile.map(|tile| {

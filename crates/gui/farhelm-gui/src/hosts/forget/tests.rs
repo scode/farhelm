@@ -130,7 +130,7 @@ fn a_refused_remove_checks_the_machine_and_then_asks(cx: &mut TestAppContext) {
 /// Specified: focus starts on Cancel. The question shows the destination in full though it is longer than a line
 /// (R-E05H7), the finding with SSH's words, each container by its exact resource name and by what the hosts list calls
 /// it where that differs, each recipe, and the lines about sessions, agents still running and credentials. A screen
-/// reader finds the two lists by name, and Shift-Tab from Cancel reaches the text.
+/// reader can read the destination and finds the two lists by name, and Shift-Tab from Cancel reaches the text.
 #[gpui::test]
 fn the_question_names_everything_and_starts_on_cancel(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_hosts(cx, vec![preferences(false)]);
@@ -161,6 +161,8 @@ fn the_question_names_everything_and_starts_on_cancel(cx: &mut TestAppContext) {
         (address.bounds.top(), address.bounds.bottom()),
         "every line of it shows"
     );
+    let read = top_label(cx, "host-forget-destination");
+    assert_eq!(read.as_deref(), Some(destination.as_str()));
     let text = painted(cx);
     for shown in [
         "This host did not answer (No route to host). The machine may only be switched off.",

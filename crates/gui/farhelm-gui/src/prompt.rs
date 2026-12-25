@@ -162,9 +162,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, AnyView, AnyWindowHandle, App, AppContext as _, Context, Div, ElementId, Entity,
+    AnyElement, AnyView, AnyWindowHandle, App, AppContext as _, Context, ElementId, Entity,
     FocusHandle, FontWeight, InteractiveElement as _, IntoElement, ParentElement, Pixels, Render,
-    ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _, Styled, WeakEntity,
+    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled, WeakEntity,
     WeakFocusHandle, Window, canvas, div, prelude::FluentBuilder as _, px,
 };
 
@@ -173,7 +173,7 @@ use crate::components::{
     self, Button, DialogFrame, HoverHelp, Role, Tier, scroll_from_controls, unavailable_name,
 };
 use crate::focus::{self, Mark, ReturnTo};
-use crate::host_text::Line;
+use crate::host_text::{HostSentence, Line};
 use crate::layers::{self, Anchor, AnchoredDialog, Dialog, Dismissal, LayerId, Subject};
 use crate::theme::{self, metrics};
 
@@ -953,7 +953,7 @@ impl<T: Clone + 'static> Prompt<T> {
                 .debug_selector(|| "prompt-refusal".into())
                 .text_size(metrics::TEXT_SM)
                 .text_color(theme::color(palette.warn_bright))
-                .child(reason)
+                .child(reason.sentence("prompt-reason"))
         })
     }
 
@@ -1192,7 +1192,7 @@ impl<T: Clone + 'static> Render for Prompt<T> {
                 .max_h(px(ANCHORED_TEXT_MAX_HEIGHT))
                 .children(lines.into_iter().enumerate().map(|(index, line)| {
                     match line {
-                        Line::App(words) => own_words(words).flex_none().into_any_element(),
+                        Line::App(_) => div().flex_none().child(own_line(line)).into_any_element(),
                         Line::Sentence(_) => div()
                             .id(("prompt-line", index))
                             .min_h_0()
@@ -1353,16 +1353,12 @@ impl<T: PartialEq + 'static, Offer: PartialEq> ActionFrame<T, Offer> {
     }
 }
 
-/// One of a question's lines in the app's own words, drawn so that a screen reader gets it too (R-R6TZG): it is often
-/// the warning about what the answer destroys, and GPUI gives plain text without an id no accessible node. The id is made
-/// of the words, never of the line's place (R-SAMRN), so one question must not say the same line twice. A line naming a
-/// host value needs none of this: its [`HostSentence`](crate::host_text::HostSentence) is a labelled node already.
-fn own_words(words: SharedString) -> Stateful<Div> {
-    div()
-        .id((ElementId::from("prompt-line"), words.clone()))
-        .role(Role::Label)
-        .aria_label(words.clone())
-        .child(words)
+/// One of a question's lines, drawn so that a screen reader gets it too (R-R6TZG): it is often the warning about what
+/// the answer destroys. The id of a line in the app's own words is made of the words, never of the line's place
+/// (R-SAMRN), so one question must not say the same line twice.
+fn own_line(line: Line) -> HostSentence {
+    let id = (ElementId::from("prompt-line"), line.accessible_text());
+    line.sentence(id)
 }
 
 /// The lines of a centered or an inline question. An anchored one draws its own, since there some of them scroll.
@@ -1370,10 +1366,7 @@ fn body_lines(lines: &[Line]) -> Vec<AnyElement> {
     lines
         .iter()
         .cloned()
-        .map(|line| match line {
-            Line::App(words) => own_words(words).into_any_element(),
-            Line::Sentence(_) => div().child(line).into_any_element(),
-        })
+        .map(|line| div().child(own_line(line)).into_any_element())
         .collect()
 }
 
@@ -1439,7 +1432,7 @@ fn inline<T: Clone + 'static>(
         .children(question.summary.clone().map(|summary| {
             div()
                 .when(loud, |summary| summary.font_weight(FontWeight::SEMIBOLD))
-                .child(summary)
+                .child(summary.sentence("prompt-summary"))
         }))
         .children(body_lines(&question.lines))
         .children(prompt.link())

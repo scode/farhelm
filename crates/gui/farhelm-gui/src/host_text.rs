@@ -1738,6 +1738,15 @@ impl Line {
         }
     }
 
+    /// The line as a sentence, so that a screen reader can read it (R-R6TZG): the app's words become one under `id`,
+    /// and a sentence keeps its own id. Drawn as a line, the app's words are plain text, which has no accessible node.
+    pub(crate) fn sentence(self, id: impl Into<ElementId>) -> HostSentence {
+        match self {
+            Line::App(words) => HostSentence::new(id).text(words),
+            Line::Sentence(sentence) => sentence,
+        }
+    }
+
     /// The line to draw inside a control that already announces it, under `id` ([`HostSentence::label_element`]).
     pub(crate) fn label_element(self, id: impl Into<ElementId>) -> gpui::AnyElement {
         match self {
