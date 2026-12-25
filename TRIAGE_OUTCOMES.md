@@ -1213,25 +1213,6 @@
   About 15 lines, tests included.
 - Execution: planned in `plans/queue/slash-menu-keeps-the-pick.md`
 
-## trailing-screenshot-scenes-stale-5669-waits.md
-
-- Outcome: `fix code`
-- Assessment: A developer captures pictures of the app's screens to compare them. Many scenes wait for old wording the
-  app no longer shows, so they time out and their pictures are missing. Confirmed. Checked on main (`230cbcdb1`) by
-  reading the code, not reproduced. docs/gpui/screenshot-scenes.json still has old text at lines 132, 149, 158, 361,
-  382, 391, 1118, 1140, 1194, 1476, 1841, 2237-2238, 2342, 2373, 2384, 2386, 2391, 2419, 2425, 2426, 2437 and 2439.
-  Current wording: hosts/menu.rs:68, hosts/settings.rs:1886, hosts/add.rs:1582, order.rs:91, menu.rs:1043,
-  containers.rs:507 and 530, save_panel.rs:441, dispatch.rs:385, draft.rs:364, remove.rs:114 and 119. The wording
-  changed in #5669 (6add9ae0f). Corrected: the finding's line numbers have shifted; line 2263 is stale from an earlier
-  change. Not verified: The batch was not run. Bucket: `other`. The bucket fits, development tooling only.
-- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
-  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
-  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
-  that means `fix code`.
-- Completion criteria: Update the waits to the current wording. Alternative: wait on element ids where they exist, so
-  wording changes stop breaking scenes. About 25 lines, tests included.
-- Execution: planned in `plans/queue/menus-and-help-stay-clear.md`
-
 ## trailing-r-ejqpf-pick-vs-choose.md
 
 - Outcome: `fix spec`
