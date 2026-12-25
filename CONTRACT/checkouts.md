@@ -52,8 +52,9 @@ checkouts-trash part.
 
 - R-KEN4X: Clone of a managed-checkout session starts on a new checkout of that repository, preferring current
   association over launch provenance; subdirectory sources clone to the top level.
-- R-ZBF54: Clone of other sessions and plain Replace start from the source's actual directory; such a Clone needs an
-  explicit repository, saved setup or template to use a checkout.
+- R-ZBF54: Clone of other sessions and plain Replace start from the source's actual directory, except that a Clone that
+  opens on a new environment starts in its home; a Clone of a session without a managed checkout needs an explicit
+  repository, saved setup or template to use a checkout.
 - R-J31VM: Replace with keeps the source's directory and cannot choose a managed checkout; when the directory is in one,
   the launcher marks and names it and says the replacement keeps working in it.
 - R-06X43: For a session on an ordinary host, `farhelm agent clone` keeps its existing-directory behavior; a clone of a
@@ -125,8 +126,9 @@ checkouts-trash part.
 - R-42FHY: Clone into a different repository, or of a source with no repository, ignores an untouched copied title, and
   an empty source title stays unnamed: the session gets the lowest free `repo-N`.
 - R-W6DDZ: Whenever a checkout launch is unnamed, the name field shows the `repo-N` it will get as placeholder text.
-- R-6F4CH: In Clone, choosing an existing folder again restores the source's directory and title; choosing the source
-  repository again restores the default name unless edited.
+- R-6F4CH: In Clone, choosing an existing folder again restores the source's directory and title, except that a new
+  environment gives its home, and an existing host gives its default folder when the host was changed or the Clone
+  opened on a new environment; choosing the source repository again restores the default name unless edited.
 
 **The repository and the clone**
 
@@ -364,8 +366,13 @@ review
 
 ### R-ZBF54: Clone of other sessions
 
+A sandbox or container session is cloned into a fresh environment (R-QFTN1, R-AZ03K), which does not hold the source's
+directory. A Clone whose environment cannot be identified opens on an existing host and keeps the directory (R-QNDMB).
+
 enforced_by:
-test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::clone_prefills_the_sources_host_folder_title_and_launch, review
+test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::clone_prefills_the_sources_host_folder_title_and_launch,
+test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::clone_of_an_environment_session_starts_a_fresh_one_from_its_recipe,
+review
 
 ### R-J31VM: Replace with and a checkout
 
@@ -638,9 +645,15 @@ enforced_by: review
 
 ### R-6F4CH: Switching back in Clone
 
-Clone's default name is `<source title>-clone` (R-YVWZJ).
+Clone's default name is `<source title>-clone` (R-YVWZJ). A changed host re-seeds the folder as anywhere else, and a
+folder the user typed or picked stays (R-QNDMB). A sandbox or container session's directory is inside its own
+environment, so a Clone that opened on a new environment never offers that path on an existing host. A Clone whose
+environment cannot be identified opens on an existing host and does restore it (R-QNDMB).
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_checkout_clones_folder_follows_where_it_launches,
+test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::a_clone_of_a_sandbox_session_takes_the_hosts_default_on_a_host,
+review
 
 ### R-V4HG8: The repository grammar
 

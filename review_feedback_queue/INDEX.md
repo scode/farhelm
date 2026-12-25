@@ -2808,10 +2808,6 @@ consequences.
   typing (launcher/view/model_field.rs:143), so after a pick or Escape a click, Down or Up in the still focused field
   does nothing.
 
-- [`leaving-new-environment-leaves-folder-at-home.md`](leaving-new-environment-leaves-folder-at-home.md) — choose_host
-  returns early for the host the draft still holds (launcher/draft.rs:1147), so leaving New sandbox or New container
-  keeps '\~' instead of the prefilled, typed or cloned folder (R-FB2G4, R-QNDMB).
-
 - [`new-folder-field-shows-hidden-characters-raw.md`](new-folder-field-shows-hidden-characters-raw.md) — Input::spelling
   (launcher/view/shown_text.rs:164) escapes Folder and Name only in Clone, so New's host-supplied folder and Replace
   with's copied name show invisible or reordering characters raw (R-07RYQ).

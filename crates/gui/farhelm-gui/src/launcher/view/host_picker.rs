@@ -44,7 +44,7 @@ use crate::environment_ui::{LaunchAvailability, ProviderUi};
 use crate::focus::{self, Mark};
 use crate::host_text::HostSentence;
 use crate::hosts::identity::{display_name, host_mark};
-use crate::launcher::draft::{Field, RunsOn};
+use crate::launcher::draft::Field;
 use crate::launcher::entry::default_folder;
 use crate::layers::{self, Anchor, LayerId, Popover};
 use crate::local_state;
@@ -316,13 +316,11 @@ impl Launcher {
     /// Choose `host` as the target. Picking the host already shown is still a pick: it makes the host the user's own
     /// choice ([`LaunchDraft::host_chosen`](crate::launcher::draft::LaunchDraft::host_chosen), which Save as template
     /// reads), as the old picker did, while [`LaunchDraft::choose_host`](crate::launcher::draft::LaunchDraft::choose_host)
-    /// leaves the folder alone for the same host.
+    /// leaves the folder alone for the same host. That also leaves a new environment, which brings the host's folder
+    /// back.
     pub(super) fn pick_host(&mut self, host: i64, window: &mut Window, cx: &mut Context<Self>) {
         let selected = local_state::selected(cx);
         let folder = default_folder(self.store.read(cx).collections(), selected.as_deref(), host);
-        // Leaving an environment also resets the checkout's default-name sequence even when we return to the
-        // same host. `choose_host` alone would see that host's old id and return early.
-        self.draft.choose_runs_on(RunsOn::ExistingHost, None);
         self.draft.choose_host(host, folder);
         self.host_picker.note = None;
         self.sync_fields(window, cx);

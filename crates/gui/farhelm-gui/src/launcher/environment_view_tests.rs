@@ -365,10 +365,9 @@ fn a_new_container_keeps_the_where_row(cx: &mut TestAppContext) {
 }
 
 /// The folder field is its own text input, which follows the draft only when an edit syncs it; a Runs on edit that did
-/// not sync it left Existing host showing the folder typed before New container while the footer and the launch used
-/// `~`, so the user saw one folder and launched in another. Specified: with a folder typed on Existing host, entering
-/// New container and leaving it again for Existing host leaves the folder field showing the draft's folder, `~` (the
-/// Runs on edit leaves the folder at the environment's home, `LaunchDraft::choose_runs_on`).
+/// not sync it once left the field and the launch on two different folders, so the user saw one and launched in the
+/// other. Specified: with a folder typed on Existing host, New container shows its home, and leaving it again for the
+/// same host brings the typed folder back, in the draft and in the field (R-QNDMB).
 #[gpui::test]
 fn leaving_new_container_shows_the_drafts_folder_in_the_field(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx);
@@ -386,11 +385,16 @@ fn leaving_new_container_shows_the_drafts_folder_in_the_field(cx: &mut TestAppCo
         draft(cx).target.is_some(),
         "the premise: New container is chosen"
     );
+    assert_eq!(
+        name_of(cx, "launcher-folder-held").as_deref(),
+        Some("~"),
+        "the container's home, meanwhile"
+    );
     pick_host_menu_row(cx, "launcher-host-option-1");
     let left = draft(cx);
     assert_eq!(left.target, None, "the premise: back on Existing host");
-    assert_eq!(left.folder.value(), "~");
-    assert_eq!(folder_field(cx), "~", "the field shows the draft's folder");
+    assert_eq!(left.folder.value(), &typed, "the typed folder is back");
+    assert_eq!(folder_field(cx), typed, "and the field shows it");
 }
 
 /// The text the folder field holds.

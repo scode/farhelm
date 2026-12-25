@@ -32,8 +32,9 @@ in the templates INTERNALS.
 
 - R-BE3BQ: A host's default folder is the `cwd` of its newest launch row with neither a GitHub repository nor a
   disposable environment target.
-- R-6F4V1: An untouched folder is seeded once per opening or host change, from the first reply for that target; a later
-  re-read never reseeds it.
+- R-6F4V1: An untouched folder is seeded once per opening or host change, from the first reply for that target available
+  while the form shows the host's folder, not a new environment's home or a managed checkout; a later re-read never
+  reseeds it.
 - R-XH3G1: Launch waits for an untouched folder's default, except a Launch press that wakes a host uses the default
   shown at the press; a hidden quick launch waits for history on the current connection.
 - R-P46SB: An unreadable recent-setups reply makes the default folder `~`, and a hidden quick launch then opens New with
@@ -151,7 +152,9 @@ enforced_by: test:recents_tests.rs::the_remembered_folder_is_the_newest_plain_fo
 
 A later re-read happens after a reconnect, for example.
 
-enforced_by: test:draft_tests.rs::new_waits_for_its_folder_default_once
+enforced_by: test:draft_tests.rs::new_waits_for_its_folder_default_once,
+test:folder_default_tests.rs::a_default_behind_a_new_container_is_decided_on_the_way_back,
+test:folder_default_tests.rs::a_default_behind_a_managed_checkout_is_decided_on_the_way_back
 
 ### R-XH3G1: Launch waits for the default
 

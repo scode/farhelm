@@ -1184,8 +1184,8 @@ fn a_host_change_rearms_the_folder_default_where_the_destination_is_free() {
     );
 }
 
-/// A managed checkout does not wait for the folder default, and a default that settles meanwhile leaves the folder
-/// kept aside behind it as it was. Why: the default is a folder's; the old launcher spent it without seeding a folder
+/// A managed checkout does not wait for the folder default, and a default settled on the draft meanwhile leaves the
+/// folder kept aside behind it as it was. Why: the default is a folder's; the old launcher spent it without seeding a folder
 /// the managed checkout had put aside.
 #[test]
 fn a_managed_checkout_neither_waits_nor_is_seeded() {

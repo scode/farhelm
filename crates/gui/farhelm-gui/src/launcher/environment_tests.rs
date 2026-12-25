@@ -152,6 +152,73 @@ fn entering_a_container_sets_the_home_folder() {
     );
 }
 
+/// Leaving a new environment brings back the folder the draft held for its host. Why: a look at New container must not
+/// cost the user the folder they typed, nor launch in `~` where the form showed another folder before (R-QNDMB).
+/// Specified, for a folder the user typed and one still untouched, going through one environment and through two: the
+/// environment's folder is its home meanwhile; Existing host, and choosing the host the draft held, give the folder
+/// back with its edit mark; another host keeps the typed folder and re-seeds the untouched one.
+#[test]
+fn leaving_an_environment_brings_back_the_hosts_folder() {
+    for typed in [true, false] {
+        for environments in [1, 2] {
+            let mut start = LaunchDraft::new(Some(1), "/srv/seeded".into(), None);
+            if typed {
+                start.edit_folder("/srv/typed".into());
+            }
+            let folder = start.folder.clone();
+            start.choose_runs_on(RunsOn::New(ProviderKind::Podman), Some(container("web", 1)));
+            if environments == 2 {
+                start.choose_runs_on(RunsOn::New(ProviderKind::Tensorlake), Some(sandbox("web")));
+            }
+            let case = format!("typed: {typed}, environments: {environments}");
+            assert_eq!(start.folder.value(), ENVIRONMENT_HOME, "{case}");
+            assert!(!start.folder.is_touched(), "{case}");
+
+            let mut left = start.clone();
+            left.choose_runs_on(RunsOn::ExistingHost, None);
+            assert_eq!((left.host, &left.folder), (Some(1), &folder), "{case}");
+            let mut same = start.clone();
+            same.choose_host(1, "/srv/default".into());
+            assert_eq!(same.target, None, "{case}");
+            assert_eq!(same.folder, folder, "the same host, {case}");
+            let mut other = start;
+            other.choose_host(2, "/srv/default".into());
+            let expected = if typed { "/srv/typed" } else { "/srv/default" };
+            assert_eq!(other.folder.value(), expected, "another host, {case}");
+            assert_eq!(other.folder.is_touched(), typed, "{case}");
+        }
+    }
+}
+
+/// A folder taken from a host's history keeps its tie to that installation through a new environment, so Launch still
+/// refuses it once the host row names another. Why: coming back to a folder is not choosing it again (R-EJQPF), and the
+/// launcher is the only guard against the other machine's folder of the same name (R-YX48Z). Picking the host again is
+/// such a choice, and ends the tie.
+#[test]
+fn a_history_folder_keeps_its_installation_through_an_environment() {
+    let hosts = fixture_hosts();
+    let mut draft = complete();
+    draft.take_history_folder("/srv/app".into(), Install::of(&hosts[0]));
+    draft.choose_runs_on(RunsOn::New(ProviderKind::Podman), Some(container("web", 1)));
+    let mut moved = hosts.clone();
+    moved[0].identity = Some("another-install".into());
+    assert!(
+        !draft.folder_installation_moved(&moved),
+        "the environment's home belongs to no installation"
+    );
+    let mut picked = draft.clone();
+    draft.choose_runs_on(RunsOn::ExistingHost, None);
+    assert_eq!(draft.folder.value(), "/srv/app");
+    assert!(!draft.folder_installation_moved(&hosts), "same install");
+    assert!(draft.folder_installation_moved(&moved), "retargeted");
+    picked.choose_host(1, "~".into());
+    assert_eq!(picked.folder.value(), "/srv/app");
+    assert!(
+        !picked.folder_installation_moved(&moved),
+        "the host was chosen again"
+    );
+}
+
 /// R-GMYWK: a container's "managed checkout is cloned inside it", and R-G5A4N: a new sandbox's managed checkout works
 /// too. The old launcher kept "repository intent" across placement changes, so a repository chosen before or after
 /// entering a new environment must survive both ways. Specified: a managed checkout of `owner/repo` stays chosen
@@ -291,11 +358,15 @@ fn fixture_session() -> SessionInfo {
 }
 
 /// R-QFTN1: Clone "targets the recipe for a fresh sandbox", and R-9Y3T0: New beside a sandbox session uses "that
-/// sandbox's home Folder default, never the old host or folder". Both come in through one seed, which must leave
-/// exactly what entering the segment by hand leaves, or the two ways into an environment would launch differently.
+/// sandbox's home Folder default, never the old host or folder". Both come in through one seed. While the
+/// environment is chosen it must have the effects of entering the segment by hand, or the two ways in would launch
+/// differently; it differs in the folder Existing host gives back.
 /// Specified: a Clone seeded with `web` on host1 holds that target and the folder `~` in place of the source's,
-/// untouched and bound to no installation, with no host marked chosen, and Existing host then gives back the host it
-/// held; a New seeded while its folder default is pending no longer waits for it; Replace with's seed changes nothing.
+/// untouched and bound to no installation, with no host marked chosen. Existing host then gives back the host it held.
+/// The source's managed checkout is still chosen there; Folder instead of it gives `~`, waiting for that host's
+/// default: the source's folder is a path inside its own environment, and would name another place on host1 (R-QNDMB).
+/// A New seeded while its folder default is pending stops waiting for it until it is moved to Existing host; Replace
+/// with's seed changes nothing.
 #[test]
 fn a_seeded_environment_has_the_segments_effects_and_chooses_nothing() {
     let session = fixture_session();
@@ -310,7 +381,21 @@ fn a_seeded_environment_has_the_segments_effects_and_chooses_nothing() {
     assert_eq!(clone.folder.value(), ENVIRONMENT_HOME);
     assert!(!clone.folder.is_touched() && clone.folder_install.is_none());
     assert!(!clone.host_chosen, "a seed is no hand pick");
+    assert!(
+        !clone.folder_default_waiting(),
+        "the home waits for nothing"
+    );
     clone.choose_runs_on(RunsOn::ExistingHost, None);
+    assert!(
+        clone.checkout.is_some() && !clone.folder_default_waiting(),
+        "the source's managed checkout shows no folder that could wait"
+    );
+    clone.choose_destination(DestinationKind::Folder);
+    assert!(
+        clone.folder_default_waiting(),
+        "host1's default is still to be decided"
+    );
+    assert_eq!(clone.folder.value(), "~", "never the source's folder");
     assert_eq!((clone.target, clone.host), (None, Some(1)));
 
     let mut new = LaunchDraft::new(Some(1), "~".into(), None);
@@ -321,6 +406,8 @@ fn a_seeded_environment_has_the_segments_effects_and_chooses_nothing() {
         !new.folder_default_waiting(),
         "a new environment's home waits for no host's history"
     );
+    new.choose_runs_on(RunsOn::ExistingHost, None);
+    assert!(new.folder_default_waiting(), "Existing host's folder does");
 
     let mut replace = LaunchDraft::replace_with("a", &session, Some(1));
     let before = replace.clone();
@@ -329,6 +416,35 @@ fn a_seeded_environment_has_the_segments_effects_and_chooses_nothing() {
         replace, before,
         "Replace with keeps the existing environment"
     );
+}
+
+/// Where a Clone of a session in a plain folder starts once it leaves a new environment for the source's host. Why: the
+/// directory of an ordinary session is a folder on that host and must come back, while the directory of a sandbox or
+/// container session is a path inside its own environment, which on the host would be missing or name other work
+/// (R-QNDMB, R-6F4CH). Specified: with the environment chosen by hand, the source's directory, with nothing to wait
+/// for; with the Clone opened on the environment, `~` until the host's default is known.
+#[test]
+fn a_plain_clones_folder_comes_back_only_when_it_was_on_a_host() {
+    let mut session = fixture_session();
+    session.working_copy = None;
+    session.github_repo = None;
+    let clone = LaunchDraft::clone_of(&session, Some(1));
+    assert!(clone.checkout.is_none(), "the premise: a plain folder");
+    assert_ne!(clone.folder.value(), "~", "the premise: the source's own");
+
+    let mut entered = clone.clone();
+    entered.choose_runs_on(RunsOn::New(ProviderKind::Podman), Some(container("web", 1)));
+    assert_eq!(entered.folder.value(), ENVIRONMENT_HOME);
+    entered.choose_host(1, "~".into());
+    assert_eq!(entered.folder.value(), &session.cwd);
+    assert!(!entered.folder_default_waiting());
+
+    let mut opened = clone;
+    opened.seed_target(container("web", 1));
+    opened.choose_host(1, "~".into());
+    assert_eq!(opened.target, None);
+    assert_eq!(opened.folder.value(), "~");
+    assert!(opened.folder_default_waiting(), "host1's default is due");
 }
 
 /// A host is Existing host's choice: a host picked from the search or a template's host must leave a new environment,
@@ -362,8 +478,8 @@ fn the_home_folder_is_fixed_while_a_recipe_is_chosen() {
 /// A recipe target must neither wait for a host's folder default nor be refused for a folder's installation (the
 /// launcher's handoff, after New's folder default and a folder's installation binding landed): the environment's home
 /// is no host's folder. Specified: New's pending default with a container chosen does not wait; its later settling
-/// seeds nothing into the home folder, and the draft launches. (No folder taken from an installation survives entering,
-/// so the installation check has nothing to refuse.)
+/// seeds nothing into the home folder, and the draft launches. (A folder taken from an installation is set aside with
+/// its tie, so the installation check has nothing to refuse.)
 #[test]
 fn a_recipe_target_skips_the_folder_default_and_installation() {
     let mut draft = complete();

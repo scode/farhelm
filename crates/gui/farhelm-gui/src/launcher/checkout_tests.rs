@@ -13,11 +13,13 @@ use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
 use farhelm_proto::ui_channel::{
     Collection, CollectionChanges, HostStateView, HostView, KeyedEntry,
 };
-use farhelm_proto::{AcceptedGithubPreview, CheckoutPreviewBinding, GithubRepo};
+use farhelm_proto::{
+    AcceptedGithubPreview, CheckoutPreviewBinding, GithubRepo, LaunchTarget, Place, ProviderKind,
+};
 use gpui::{TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
-use super::draft::{DestinationKind, LaunchDraft, Tab};
+use super::draft::{DestinationKind, LaunchDraft, RunsOn, Tab};
 use super::request::{
     Account, CONVERSATION_IN_CHECKOUT, Preview, Recipes, SELECT_REPOSITORY, Target,
     UNVERIFIED_HOST, WAIT_FOR_PREVIEW,
@@ -1359,7 +1361,7 @@ fn checkout_session(
 
 /// R-KEN4X: "Clone of a managed-checkout session starts on a new checkout of that repository, preferring current
 /// association over launch provenance", named `<title>-clone`; R-YVWZJ: "The name field shows the effective name";
-/// R-6F4CH: "choosing an existing folder again restores the source's directory and title; choosing the source
+/// R-6F4CH: "choosing an existing folder again restores the source's directory and title" and "choosing the source
 /// repository again restores the default name unless edited"; Clone into a different repository is unnamed; editing the
 /// name makes it explicit. Specified: each of those on one Clone, and that a session with only launch provenance still
 /// clones onto its repository.
@@ -1404,6 +1406,36 @@ fn a_clone_of_a_managed_checkout_starts_on_its_repository_named_clone() {
     );
     let plain = checkout_session(None, None);
     assert_eq!(LaunchDraft::clone_of(&plain, Some(1)).checkout, None);
+}
+
+/// R-6F4CH: in a Clone of a managed-checkout session, what choosing Folder gives depends on where the launch now goes:
+/// "a new environment gives its home, and an existing host gives its default folder when the host was changed". The
+/// source's directory exists on the source's host alone, so offering it anywhere else would name another place, and
+/// losing it on the way back would cost the user the folder they cloned from. Specified: in New container, Folder is the
+/// container's home; back on the source's host it is the source's directory; and on another host it is `~`, waiting for
+/// that host's default.
+#[test]
+fn a_checkout_clones_folder_follows_where_it_launches() {
+    let session = checkout_session(Some(repo("acme", "bar")), None);
+    let mut draft = LaunchDraft::clone_of(&session, Some(1));
+    draft.choose_runs_on(
+        RunsOn::New(ProviderKind::Podman),
+        Some(LaunchTarget::Environment {
+            recipe: "web".into(),
+            place: Place::PodmanHost(1),
+        }),
+    );
+    let mut moved = draft.clone();
+    draft.choose_destination(DestinationKind::Folder);
+    assert_eq!(draft.folder.value(), "~", "the container's home");
+    draft.choose_host(1, "~".into());
+    assert_eq!(draft.folder.value(), "/src/project", "the source's host");
+    assert!(!draft.folder_default_waiting());
+
+    moved.choose_host(2, "~".into());
+    moved.choose_destination(DestinationKind::Folder);
+    assert_eq!(moved.folder.value(), "~");
+    assert!(moved.folder_default_waiting(), "host2's default is decided");
 }
 
 /// A repository identity the shared parser would not produce (a capital, an invisible character) did not come from the

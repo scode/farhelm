@@ -39,7 +39,8 @@ launcher-composer part, launch templates and quick launch in the templates-quick
 - R-4S0VS: `~` is expanded once, at creation, and the session stores the expanded absolute path.
 - R-FB2G4: The create form prefills the folder: the selected session's directory on that installation, else the newest
   plain-folder recent setup there, else `~`.
-- R-QNDMB: Changing the host re-seeds a folder the user has not typed or picked in that draft; a recent-setups refresh
+- R-QNDMB: Changing the host re-seeds a folder the user has not typed or picked in that draft; leaving a new environment
+  first brings back the folder held before it, or loads the host's default when there was none; a recent-setups refresh
   never rewrites an open draft's folder.
 - R-YE8RH: A remembered folder that does not exist is still prefilled, and the create is refused as for any missing
   folder.
@@ -251,7 +252,16 @@ test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::a_failed_histo
 
 ### R-QNDMB: Re-seeding the folder
 
+Choosing New container or New sandbox sets the folder aside, and choosing an existing host brings it back. If that is a
+different host, a folder the user has not typed or picked is then re-seeded, as on any host change. A form that opened
+on a new environment (New beside an environment session, or Clone of one) has no folder to bring back until an existing
+host has been chosen once. It gets the host's default folder (R-FB2G4), never the path inside the source's environment.
+A Clone whose environment cannot be identified does not open on one, and keeps the session's directory.
+
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::a_host_change_reseeds_only_an_untouched_folder,
+test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::leaving_an_environment_brings_back_the_hosts_folder,
+test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::new_beside_a_sandbox_session_keeps_a_folder_typed_on_a_host,
+test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::a_clone_of_a_sandbox_session_takes_the_hosts_default_on_a_host,
 review
 
 ### R-YE8RH: A remembered folder that is gone
@@ -273,6 +283,7 @@ test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::a_recent_setup
 test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::a_saved_folder_from_search_refuses_launch_on_a_retargeted_host,
 test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::a_default_is_decided_again_on_a_retargeted_host,
 test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::a_history_folder_stays_on_its_installation,
+test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::a_history_folder_keeps_its_installation_through_an_environment,
 test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_templates_folder_is_bound_to_the_host_it_names
 
 ### R-YX48Z: Why folders are bound to installations

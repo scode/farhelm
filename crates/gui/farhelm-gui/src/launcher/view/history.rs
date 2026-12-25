@@ -22,7 +22,9 @@
 //! - **New's folder default** (`LaunchDraft::folder_default`): New without the open session's folder starts in `~` and
 //!   waits for the first answer for its host, which seeds the folder the newest plain-folder launch started in
 //!   ([`remembered_folder`]); a failed read settles it on `~`. It is settled while drawing, and from the answer itself
-//!   for a quick launch prepared out of sight, which is never drawn. A re-read (a reconnect) never moves it again.
+//!   for a quick launch prepared out of sight, which is never drawn. A re-read (a reconnect) never moves it again. While
+//!   a new environment or a managed checkout is chosen there is no host folder to seed, so the default stays undecided
+//!   and takes the history there is when the folder shows again.
 //! - **The checkout configuration's revision** comes with every answer and goes to the managed-checkout destination
 //!   ([`Launcher::observe_checkout_config_revision`]), which asks for a new preview when it rises.
 //! - **Launches into new environments** are the helm's own history, not a host's (`GET
@@ -42,7 +44,7 @@ use farhelm_proto::session_requests::{LaunchHistoryEntry, LaunchHistoryReply};
 use farhelm_proto::ui_channel::HostStateView;
 use gpui::{App, Context};
 
-use super::super::draft::{FolderDefault, Install};
+use super::super::draft::Install;
 use super::super::entry::session_folder;
 use super::super::recents::{merged, remembered_folder};
 use super::Launcher;
@@ -350,13 +352,17 @@ impl Launcher {
     /// selected session's folder when it is on that host's installation, at once; else the folder the host's history
     /// names ([`remembered_folder`]); else `~` when the read failed. Returns whether it settled now, so the caller
     /// shows the seeded folder in its field. Called while drawing, after the history is followed, so it also covers a
-    /// host change and a permission Undo that put back a pending draft.
+    /// host change, a permission Undo that put back a pending draft, and a host's folder that shows again after a new
+    /// environment or a managed checkout, until which its default waits.
     pub(super) fn settle_folder_default(&mut self, cx: &App) -> bool {
         // The registry's rows by value, so the draft can be changed while they are read; a launcher sees a handful.
         let hosts = self.hosts(cx);
         // A default decided for an installation the host row no longer names is decided again for the new one.
         self.draft.redecide_moved_default(&hosts);
-        if self.draft.folder_default != FolderDefault::Pending {
+        // While a new environment or a managed checkout is chosen, a pending default stays pending instead of being
+        // spent on a folder that does not show: it is decided once the host's folder shows again, from the history
+        // there is then (R-6F4V1). A folder the user typed never takes it.
+        if !self.draft.folder_default_waiting() {
             return false;
         }
         let Some(view) = self.chosen_host(cx) else {
@@ -401,7 +407,7 @@ impl Launcher {
     }
 
     /// The chosen host's history, while the last answer is about it on its current connection.
-    pub(super) fn launch_history(&self, cx: &App) -> Option<&LaunchHistoryReply> {
+    pub(in crate::launcher) fn launch_history(&self, cx: &App) -> Option<&LaunchHistoryReply> {
         let key = self.history_key(cx)?;
         self.history
             .answered

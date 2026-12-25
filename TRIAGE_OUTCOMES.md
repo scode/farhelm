@@ -8604,25 +8604,6 @@
   the folder field does for the arrows. About 45 lines, tests included.
 - Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
 
-## leaving-new-environment-leaves-folder-at-home.md
-
-- Outcome: `fix code`
-- Assessment: You try New container or New sandbox in the launcher, then go back to an existing host. The folder is now
-  your home directory instead of the folder you had or the host's usual one, and a launch starts there if you don't
-  notice. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. Choosing a new environment sets
-  the folder to home (launcher/draft.rs, place_on, about 1511), and the host's default folder is used up while the
-  environment is chosen. Going back through pick_host (launcher/view/host_picker.rs:320) reaches choose_host (draft.rs,
-  about 1134-1157), which returns early for the same host and restores nothing. Opening New beside a session already in
-  an environment reaches it directly (entry.rs, about 114-124). launcher/environment_view_tests.rs:371 pins home as the
-  result, including after a typed folder. Bucket: `other`. `other` is acceptable because the field shows the folder, but
-  it is one of the more consequential items here.
-- Decision: One question settled 21 findings: "Should Farhelm always use what you typed or chose last, and never take it
-  away?" The maintainer chose "Fix them all" on 2026-12-24: Your last choice wins, Launch waits for or includes what you
-  see being filled in, and focus and typed text stay where they are. For this finding that means `fix code`.
-- Completion criteria: Either restore the folder the form had before the new environment was chosen, or treat the folder
-  as untouched and load the host's usual default again. Update the test that pins home. About 90 lines, tests included.
-- Execution: planned in `plans/queue/folders-stay-with-their-machine.md`
-
 ## new-folder-field-shows-hidden-characters-raw.md
 
 - Outcome: `fix code`
