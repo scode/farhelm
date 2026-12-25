@@ -447,9 +447,9 @@ test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_refused_save_is_rep
 The answers read Keep editing, Discard, Save, in that order, and the question asks only when the draft has edits since
 opening or saving that Save would store. It is centered over the dialog. Choosing Keep editing or pressing Escape
 returns focus to where it was before the question opened (R-DK175) when that control is inside the editor, and otherwise
-moves focus to the Name field (for example, after clicking another template row, New, Duplicate, or Close when that
-click gave focus to a control outside the editor; a press that focused no control, as a macOS click, is judged by where
-focus was as the press began).
+moves focus to the Name field (for example, after clicking another template row, New or Close when that click gave focus
+to a control outside the editor; a press that focused no control, as a macOS click, is judged by where focus was as the
+press began).
 
 Exceptions: an inferred launch-kind switch or a removed legacy workspace-trust field enables Save but never makes
 leaving ask.
