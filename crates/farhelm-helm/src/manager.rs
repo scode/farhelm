@@ -11743,6 +11743,19 @@ mod tests {
         }
     }
 
+    /// Let `window` of paused-clock time pass in which a wrong dial would happen and be counted, before the caller
+    /// asserts that none did.
+    ///
+    /// An actor's timed attempt first reads its row on a blocking thread and dials after that. Moving the clock with
+    /// `advance` and yielding once looks before the read is back, so it finds no dial whether or not one is on its way.
+    /// A paused clock moves by itself only when every task waits, and not while a blocking read runs, so this sleep
+    /// ends after every attempt that was due before the window's end has dialed. Give it at least two of the intervals
+    /// that a wrong attempt would run on. Only for tests with a paused clock.
+    async fn observe_dials_for(window: Duration) {
+        // sleep-ok: an observation window on the paused clock, in which no dial may happen
+        tokio::time::sleep(window).await;
+    }
+
     /// Wait until the store's copy of `host`'s sign-in freeze reads `frozen`. The actor writes
     /// it right after publishing the state, with nothing observable in between, so this polls
     /// the row on a bounded budget.
@@ -12652,8 +12665,9 @@ mod tests {
     /// The column is only a mirror of the running actor's freeze, so a set column the actor is
     /// not frozen in means a lift that never reached the store, and would freeze the host at the
     /// next helm start although the user already retried. Specified: a connected host whose row
-    /// is marked frozen behind the actor's back has the mark cleared on the actor's next pass
-    /// (here, the one a retry starts), and that pass dials as usual.
+    /// is marked frozen behind the actor's back has the mark cleared on the actor's next pass,
+    /// and that pass dials as usual. The pass here follows a lost connection and not a Retry,
+    /// because Retry clears the mark itself.
     #[farhelm_testtrace::test(start_paused = true)]
     async fn a_stale_persisted_freeze_is_cleared_on_the_next_pass() {
         let fixture = fixture(Cadence::default(), |store, _transport| async move {
@@ -12683,13 +12697,13 @@ mod tests {
         );
         let dials = fixture.transport.attempts(host).len();
 
-        assert!(fixture.manager.retry_now(host).await.unwrap());
+        fixture.transport.kill_connections();
         tokio::time::timeout(
             Duration::from_secs(600),
             fixture.transport.wait_for_attempts(host, dials + 1),
         )
         .await
-        .expect("the retry's pass dials rather than freezing");
+        .expect("the pass after the lost connection dials rather than freezing");
         wait_for_persisted_freeze(&fixture.store, host, false).await;
     }
 
@@ -13207,8 +13221,7 @@ mod tests {
 
         // Frozen means frozen: well past several re-probe intervals, the
         // dial count has not moved.
-        tokio::time::advance(REPROBE_INTERVAL * 5).await;
-        tokio::task::yield_now().await;
+        observe_dials_for(REPROBE_INTERVAL * 5).await;
         assert_eq!(
             fixture.transport.attempts(host).len(),
             1,
@@ -15229,8 +15242,7 @@ mod tests {
             "the early ladder step must do the connecting, not a later re-probe"
         );
         let settled = attempts.len();
-        tokio::time::advance(Duration::from_secs(120)).await;
-        tokio::task::yield_now().await;
+        observe_dials_for(Duration::from_secs(120)).await;
         assert_eq!(
             fixture.transport.attempts(host).len(),
             settled,
@@ -15587,8 +15599,7 @@ mod tests {
             "learning the identity costs exactly one connection"
         );
 
-        tokio::time::advance(REPROBE_INTERVAL * 5).await;
-        tokio::task::yield_now().await;
+        observe_dials_for(REPROBE_INTERVAL * 5).await;
 
         assert_eq!(
             fixture.transport.attempts(second).len(),
@@ -17059,8 +17070,7 @@ mod tests {
         fixture.transport.wait_for_closures(added, 1).await;
         assert!(fixture.manager.state(added).is_none());
         // Well past several re-probe intervals, nothing further is dialed.
-        tokio::time::advance(REPROBE_INTERVAL * 3).await;
-        tokio::task::yield_now().await;
+        observe_dials_for(REPROBE_INTERVAL * 3).await;
         assert_eq!(
             fixture.transport.attempts(added).len(),
             dials_while_registered,
@@ -17401,8 +17411,7 @@ mod tests {
         drop(manager);
 
         transport.wait_for_closures(host, 1).await;
-        tokio::time::advance(REPROBE_INTERVAL * 3).await;
-        tokio::task::yield_now().await;
+        observe_dials_for(REPROBE_INTERVAL * 3).await;
         assert_eq!(
             transport.attempts(host).len(),
             dials_while_running,
@@ -17462,9 +17471,13 @@ mod tests {
         // Nothing restarts it on a timer: an actor is not something a
         // re-probe can bring back.
         let dials = fixture.transport.attempts(host).len();
-        tokio::time::advance(REPROBE_INTERVAL * 4).await;
-        tokio::task::yield_now().await;
+        observe_dials_for(REPROBE_INTERVAL * 4).await;
         assert_eq!(fixture.transport.attempts(host).len(), dials);
+        assert_eq!(
+            fixture.manager.state(host),
+            Some(state),
+            "the host stays in that state for the whole window"
+        );
     }
 
     /// Discarding a gated replacement produces no actor lifecycle event,
@@ -17548,17 +17561,14 @@ mod tests {
         );
     }
 
-    /// The status pair — state and client — must be coherent at EVERY
-    /// instant, including the instants inside a transition.
+    /// The status pair, state and client, stays coherent across a
+    /// connection loss and a reconnection (R-VDBMV). Session routing relies on
+    /// it.
     ///
-    /// The pairing is the contract session routing is built on: `Some`
-    /// client exactly while `Connected`. Read from two separate borrows it
-    /// would hold only between transitions, and a caller sampling across
-    /// one could see a `Connected` state beside a `None` client (refusing
-    /// an operation against a live host) or a live client beside a
-    /// non-connected state (routing onto a corpse). This samples hard
-    /// across a real connection loss and a real reconnection and asserts
-    /// the invariant on every sample.
+    /// The sampler and the actor share one thread, so a sample falls only
+    /// where the actor waits. A wrong pair is caught here when the actor
+    /// leaves it published across an await, and not when it is corrected
+    /// before the next one.
     #[farhelm_testtrace::test(start_paused = true)]
     async fn the_status_pair_is_coherent_across_a_transition() {
         let fixture = fixture(Cadence::default(), |store, transport| async move {
@@ -17762,8 +17772,7 @@ mod tests {
         // And a plain call afterwards is a no-op too, for the same reason.
         fixture.manager.sync_registry().await.unwrap();
         assert!(fixture.manager.snapshots().is_empty());
-        tokio::time::advance(REPROBE_INTERVAL * 3).await;
-        tokio::task::yield_now().await;
+        observe_dials_for(REPROBE_INTERVAL * 3).await;
         assert_eq!(
             fixture.transport.attempts(host).len(),
             dials,
@@ -18760,6 +18769,9 @@ mod tests {
         assert!(manager.retry_now(host).await.unwrap());
         let refusal = unreachable_error(manager, host).await;
         assert!(refusal.contains("hasn't finished"), "{refusal}");
+        // The host is looked at again on every re-probe, and a wrong start would only run after the state it follows
+        // was published, so counting now would miss it.
+        observe_dials_for(REPROBE_INTERVAL * 3).await;
         assert!(source.checks().is_empty());
         assert_eq!(*source.starts.borrow(), 0);
         assert!(fixture.transport.attempts(host).is_empty());
@@ -18889,6 +18901,10 @@ mod tests {
         assert!(
             matches!(state, HostState::Stopped { start_failed: Some(reason), .. } if reason.contains("use Resume"))
         );
+        // Every Stopped answer is a chance for a wrong start, which runs only after the state above was published. The
+        // second check from here starts only after everything the first one's answer led to has run.
+        let observations = source.checks().len();
+        source.wait_for_checks(observations + 2).await;
         assert_eq!(
             *source.starts.borrow(),
             1,
@@ -19929,8 +19945,7 @@ mod tests {
         let dials = fixture.transport.attempts(host).len();
 
         fixture.manager.retry_now(host).await.unwrap();
-        // sleep-ok: an observation window, many retry and re-probe intervals long, in which no dial may happen
-        tokio::time::sleep(REPROBE_INTERVAL * 4).await;
+        observe_dials_for(REPROBE_INTERVAL * 4).await;
         assert_eq!(
             fixture.transport.attempts(host).len(),
             dials,
