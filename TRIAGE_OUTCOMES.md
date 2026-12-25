@@ -460,28 +460,6 @@
 - Completion criteria: Clear the error when Enter on an empty field closes the list. About 10 lines, tests included.
 - Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
 
-## trailing-tunnel-consent-refusal-missing-aria-value.md
-
-- Outcome: `fix code`
-- Assessment: You use a screen reader and press Allow in the tunnel warning, and saving that choice fails. The reason
-  appears inside the question and can be read there, but nothing speaks it when it appears, so you may not notice that
-  Allow did not work. Partly correct. Checked on main (`230cbcdb1`) by reading the code, not reproduced. Prompt::reason
-  (prompt.rs:929-937) draws the reason in a plain div; the line itself is a label, so its words are exposed. Correction:
-  the finding calls this a loss because the old places had an alert role. In the accessibility libraries in use an alert
-  role alone announces nothing: live is off unless set (accesskit_consumer 0.38.0 node.rs:889-893), and both the Mac
-  adapter (event.rs:236, 299) and the Linux one (adapter.rs:72-78) announce only live nodes. So the old notice was
-  probably just as silent, and the suggested fix would not speak either. Every question that can fail shares this line.
-  Not verified: Whether VoiceOver reacts by itself to the Mac alert subrole that the adapter sets for an alert role
-  (node.rs:238). No screen reader run. Bucket: `other`. other is right: the text is readable, only not announced.
-- Decision: One question settled 20 findings: "Should everything work with only the keyboard, and be read out by a
-  screen reader?" The maintainer chose "Fix them all" on 2026-12-24: Includes telling screen readers which controls are
-  unavailable, everywhere (about 120 lines and an addition to the interface toolkit). For this finding that means
-  `fix code`.
-- Completion criteria: Mark the reason inside a question as a live label (as the trust hint does,
-  session_pane/trust_band.rs:447). That covers every question that can fail. An alert role alone is not enough. About 35
-  lines, tests included.
-- Execution: planned in `plans/queue/screen-readers-hear-changes.md`
-
 ## trailing-closed-run-cutoff-retraction-maybe-sent.md
 
 - Outcome: `fix spec+code`

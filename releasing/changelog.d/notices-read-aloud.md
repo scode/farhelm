@@ -14,6 +14,7 @@ While you dictate, "Opening microphone…", "Listening — speak now", a microph
 read out as they come.
 
 Several other messages were visible but never read out, and now are: the warning that switching agents changed the
-permissions, the reason Launch was refused, each step of a slow launch, and a file that couldn't be attached.
+permissions, the reason Launch was refused, each step of a slow launch, a file that couldn't be attached, and why an
+answer to one of Farhelm's questions failed.
 
 Not tried with a real screen reader. Checked in the information that Farhelm gives to the system for one.

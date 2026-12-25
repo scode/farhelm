@@ -18,8 +18,10 @@ the test in R-8E0C9.
   detail).
 - R-R6TZG: Consent, warning and status text in the desktop app is available to assistive technology (known gap: some
   approval text, R-R42A3).
-- R-AMCX3: The banners across the top of the window and the screens shown without a helm connection are announced
-  politely to a screen reader each time they appear, also when a notice is reported again (limits in detail).
+- R-AMCX3: The banners across the top of the window, the screens shown without a helm connection and the reason shown
+  inside one of Farhelm's own questions (R-2JEE1) after an answer fails are announced politely to a screen reader each
+  time they appear, also when a notice is reported again or an answer fails again with the same words (limits in
+  detail).
 
 **Who may move focus**
 
@@ -220,14 +222,16 @@ Announced means that the user is told without going there. Only the words are an
 counters, and a redraw does not repeat them. A status or alert role alone is not enough. Words already on screen when a
 screen reader connects, such as the first screen of a starting app, may only be readable. A banner still posted when the
 window reconnects to the helm appears again, so it is announced again. So is a notice reported again while its banner is
-still up. A session's reconnect card is not announced, because each attempt would interrupt. Neither is a failure
-reported somewhere other than those banners because its question had closed, nor the reason an answer on an approval
-card was refused. Other announcements have their own rules.
+still up, and the reason of an answer that fails again, even in the same words. A session's reconnect card is not
+announced, because each attempt would interrupt. Neither is a failure reported somewhere other than those banners
+because its question had closed, nor the reason an answer on an approval card was refused. Other announcements have
+their own rules.
 
 enforced_by: test:crates/gui/farhelm-gui/src/main_view_tests.rs::every_window_notice_is_announced_in_its_own_words,
 test:crates/gui/farhelm-gui/src/main_view_tests.rs::a_notice_reported_again_is_announced_again_and_nothing_else_is,
 test:crates/gui/farhelm-gui/src/main_view_tests.rs::a_notice_still_posted_after_a_reconnection_is_announced,
-test:crates/gui/farhelm-gui/src/main_view_tests.rs::every_connection_screen_is_announced
+test:crates/gui/farhelm-gui/src/main_view_tests.rs::every_connection_screen_is_announced,
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::every_failed_answer_is_announced
 
 ### R-1AA63: Only the user moves focus
 
