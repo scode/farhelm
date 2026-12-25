@@ -3002,10 +3002,6 @@ consequences.
   `a_resize_drag_resets_history_once_it_settles` (`grid_stream/tests.rs:638`), cited by R-7MX1P, can finish its eight
   resizes within one or two sender cycles, so it likely passes without the settle rule.
 
-- [`half-paste-tests-cancel-before-pump.md`](half-paste-tests-cancel-before-pump.md) — Test gap: both tests R-FV73M
-  cites for unfinished pastes (`grid_stream/tests.rs:1091`) cancel the input pump before it first runs, so they would
-  pass even if paste parts were written one by one.
-
 - [`process-reader-tests-cannot-fail.md`](process-reader-tests-cannot-fail.md) — Test gap: `procs.rs:2362` accepts any
   non-empty argv, `procs.rs:2159` asserts something always true, and Linux's over-budget and unterminated argv refusals
   (`procs.rs:1113`) have no test in that module.

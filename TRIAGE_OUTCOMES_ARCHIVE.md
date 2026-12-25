@@ -73449,3 +73449,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `xspunqmsllon`, bookmark
   `plan/tests-restart-and-launch/03-restart-and-reboot-tests`,
   [#6452](https://github.com/scode/farhelm/pull/6452/changes).
+
+## half-paste-tests-cancel-before-pump.md
+
+- Outcome: `fix code`
+- Assessment: If your connection drops halfway through a paste, the program must not receive half of it. Three tests for
+  this end the connection before the paste is even looked at, so they would pass if that protection broke in those
+  situations. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The tests at
+  crates/farhelm-supervisor/src/service/grid_stream/tests.rs:1090, 1254 and 1346 queue a part and then cancel at once.
+  Pump::run (grid_stream.rs ~1213-1246) checks cancellation first, so the part is never read. The tests run on a single
+  thread by default (farhelm-testtrace-macros/src/lib.rs ~247). Correction: a_paste_past_the_backlog_writes_nothing
+  (1303) does wait, so the property has partial cover. grid/CONTRACT.md:255-262 (R-FV73M) cites two of the weak tests
+  and R-JK0YV cites the takeover one. Not verified: Not run with the protection removed. Bucket: `other`. `other` is
+  right: a test gap; reading the code shows correct behavior.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Wait until the queued part has been taken before cancelling, using the wait the neighboring test
+  already has. About 20 lines, tests included.
+- Execution: Fixed as decided. Change `ruolvsqkqywv`, bookmark
+  `plan/tests-restart-and-launch/04-unfinished-paste-tests`,
+  [#6453](https://github.com/scode/farhelm/pull/6453/changes).

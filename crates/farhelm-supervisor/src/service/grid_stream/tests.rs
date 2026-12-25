@@ -1240,6 +1240,22 @@ async fn received(test_host: &TestHost, expected: &[u8]) {
     );
 }
 
+/// Send the one-off `marker` through `input`'s pump and wait until the host
+/// has received exactly `so_far` and then `marker`.
+///
+/// For a test that says a paste writes nothing. Handing over a part does not
+/// wait for the pump, so a test that ends the attachment right away can cancel
+/// a wrongly queued part before the pump takes it, and pass. The pump writes in
+/// order: had the parts been queued one by one, their bytes would reach the
+/// host before the marker, and this wait would fail.
+async fn pump_passes(input: &HostAttach, test_host: &TestHost, so_far: &[u8], marker: u8) {
+    input.reserve(1).unwrap();
+    input
+        .queue_for_pump(QueuedInput::OneOff(vec![marker]))
+        .unwrap();
+    received(test_host, &[so_far, &[marker]].concat()).await;
+}
+
 /// A host with bracketed paste on, as a program sets it.
 async fn bracketed_host() -> (HostTerminal, TestHost) {
     let (host, test_host) = host_with(1000).await;
@@ -1336,8 +1352,9 @@ async fn a_bracketed_paste_is_wrapped_once() {
 /// its parts, and one cut short would leave the program reading everything
 /// after it as pasted text; collecting it whole avoids both (module docs,
 /// "Input"). Spec: with mode 2004 set, the parts `one` and `two`, neither
-/// last, are taken; the attachment then ends, and `after`, sent by another
-/// caller, is all the program reads.
+/// last, are taken; a marker sent through the pump after them reaches the
+/// program first. The attachment then ends, and that marker and `after`, sent
+/// by another caller, are all the program reads.
 #[farhelm_testtrace::test]
 async fn a_paste_whose_last_part_never_arrives_writes_nothing() {
     let (host, test_host) = bracketed_host().await;
@@ -1348,9 +1365,10 @@ async fn a_paste_whose_last_part_never_arrives_writes_nothing() {
     input
         .send_input(GridInput::decode(&paste("two", false)))
         .expect("a part");
+    pump_passes(&input, &test_host, b"", b'f').await;
     drop(input);
     host.send_input(b"after").await.expect("taken");
-    received(&test_host, b"after").await;
+    received(&test_host, b"fafter").await;
 }
 
 /// Empty paste parts add nothing, and a paste of nothing but empty parts
@@ -1498,23 +1516,25 @@ async fn a_paste_cut_short_by_a_lost_connection_is_closed_first() {
 /// Why: the takeover's exclusive-input boundary: the new viewer's keys must
 /// not land inside, or after half of, the old viewer's paste, and repeated
 /// takeovers must not pile up pumps waiting on a program. Spec: with mode
-/// 2004 set, an attachment sends the part `old` (not last) and ends as a new
-/// attachment types `a`; the program reads `a` alone, and the old pump has
-/// finished. With the host holding its input, five attachments that each
-/// hand it a key all have their pumps finished once they end.
+/// 2004 set, an attachment sends the part `old` (not last) and a marker
+/// through its pump, and ends as a new attachment types `a`; the program
+/// reads the marker and `a` alone, and the old pump has finished. With the
+/// host holding its input, five attachments that each hand it a key all have
+/// their pumps finished once they end.
 #[farhelm_testtrace::test]
 async fn a_takeover_writes_nothing_of_a_half_collected_paste() {
     let (host, test_host) = bracketed_host().await;
     let (mut old, _old_failure) = HostAttach::new(host.clone());
     old.send_input(GridInput::decode(&paste("old", false)))
         .expect("a part");
+    pump_passes(&old, &test_host, b"", b'f').await;
     let (mut new, _new_failure) = HostAttach::new(host.clone());
     let old_pump = {
         drop(old.cancel.take());
         old
     };
     new.send_input(GridInput::decode(KEY_A)).expect("a key");
-    received(&test_host, b"a").await;
+    received(&test_host, b"fa").await;
     assert!(pump_finished(&old_pump, WAIT).await, "the old pump stopped");
 
     test_host.hold_input().await;
@@ -1547,10 +1567,10 @@ async fn a_takeover_writes_nothing_of_a_half_collected_paste() {
 /// bounds how large a paste can be; past the bound it must give the paste
 /// up whole, never write the part it had. Spec: 32 KiB parts are taken
 /// until adding one would exceed the backlog, including the opening marker. The
-/// attachment ends, and `after` from another caller is all the program
-/// reads after teardown. A marker through the pump before overflow proves
-/// the pump has run while the first paste part was still unfinished. A
-/// second marker checks the rest of the queue before cancelling it.
+/// attachment ends, and two markers sent through its pump and `after` from
+/// another caller are all the program reads. The first marker, sent before the
+/// overflow, proves the pump has run while the first paste part was still
+/// unfinished; the second checks the rest of the queue before it is cancelled.
 #[farhelm_testtrace::test]
 async fn a_paste_past_the_backlog_writes_nothing() {
     let (host, test_host) = bracketed_host().await;
@@ -1561,12 +1581,7 @@ async fn a_paste_past_the_backlog_writes_nothing() {
     input
         .send_input(GridInput::decode(&part))
         .expect("the first part fits");
-    // Send the fence behind anything the first part might have queued.
-    input.reserve(1).unwrap();
-    input
-        .queue_for_pump(QueuedInput::OneOff(vec![b'f']))
-        .unwrap();
-    received(&test_host, b"f").await;
+    pump_passes(&input, &test_host, b"", b'f').await;
     let mut taken = 1;
     while input.send_input(GridInput::decode(&part)).is_ok() {
         taken += 1;
@@ -1576,11 +1591,7 @@ async fn a_paste_past_the_backlog_writes_nothing() {
         taken, fitting_parts,
         "the paste was refused before the backlog filled"
     );
-    input.reserve(1).unwrap();
-    input
-        .queue_for_pump(QueuedInput::OneOff(vec![b'g']))
-        .unwrap();
-    received(&test_host, b"fg").await;
+    pump_passes(&input, &test_host, b"f", b'g').await;
     drop(input);
     host.send_input(b"after").await.expect("taken");
     received(&test_host, b"fgafter").await;
@@ -1592,8 +1603,10 @@ async fn a_paste_past_the_backlog_writes_nothing() {
 /// breaks it, and the caller ends it on this refusal; typing into the
 /// middle of a paste would land inside the pasted text. Spec: `not json` is
 /// refused; after a first paste part, a key is refused as interrupting the
-/// paste; the attachment ends, and `after` from another caller is all the
-/// program reads.
+/// paste. A refusal leaves the pump running until the caller ends the
+/// attachment, so a marker sent through it then still arrives; the attachment
+/// ends, and the marker and `after` from another caller are all the program
+/// reads.
 #[farhelm_testtrace::test]
 async fn broken_input_is_refused() {
     let (host, test_host) = host_with(1000).await;
@@ -1609,9 +1622,10 @@ async fn broken_input_is_refused() {
         format!("{refused:#}").contains("middle of a paste"),
         "{refused:#}"
     );
+    pump_passes(&input, &test_host, b"", b'f').await;
     drop(input);
     host.send_input(b"after").await.expect("taken");
-    received(&test_host, b"after").await;
+    received(&test_host, b"fafter").await;
 }
 
 /// Input is taken while the emulator is held.
