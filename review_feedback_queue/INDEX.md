@@ -2020,10 +2020,6 @@ consequences.
   counts and resends checkouts already being removed (`trash/listing.rs:457`); one that finishes before the user
   confirms is then reported as 'could not be deleted', and the message stays (`R-3N7MJ`).
 
-- [`delete-all-question-outlives-trash.md`](delete-all-question-outlives-trash.md) — The Trash's global Delete all
-  question stays open after its checkouts are gone (`trash/dialog.rs:551`), and confirming it leaves false 'could not be
-  deleted' messages (`R-2805S`).
-
 - [`trash-help-cuts-off-failure-sentence.md`](trash-help-cuts-off-failure-sentence.md) — With several hosts freeing
   space, the Trash button's help is cut at 8 lines before its last sentence, that some checkouts could not be deleted
   (`trash/listing.rs:623`; widths estimated).

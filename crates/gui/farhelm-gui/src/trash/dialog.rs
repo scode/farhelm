@@ -115,8 +115,9 @@ pub(crate) struct TrashDialog {
     /// Each entry's Delete, Retry or Removing… button, by registry id and checkout id, kept while the entry is drawn.
     /// Held here rather than by the button itself so drawing can tell which entry [`TrashDialog::return_focus`] names.
     entry_deletes: HashMap<(i64, String), FocusHandle>,
-    /// The question asked last while it is open. Dropped as the dialog draws once the question has closed, its host has
-    /// left, or a settled listing proves its trash empty. A newer question replaces it.
+    /// The question asked last while it is open. Dropped as the dialog draws once the question has closed or its subject
+    /// is gone: a host's once the host has left or a settled listing proves its trash empty, the footer's once nothing
+    /// it named is listed any more ([`Snapshot::all_gone`]). A newer question replaces it.
     asked: Option<Asked>,
     /// The control the latest question returns focus to. If it is an entry's Delete or a host's "Delete all on", it is
     /// drawn busy rather than disabled while unavailable, because a disabled button cannot take focus: the move would
@@ -150,6 +151,8 @@ pub(crate) struct TrashDialog {
 struct Asked {
     /// The host it is about: `Some` for a host's "Delete all on", `None` for the footer's Delete all.
     host: Option<i64>,
+    /// What it asks to delete, frozen as it opened: the dialog's copy of what a confirmation sends.
+    targets: Vec<Target>,
     question: Inline<Vec<Target>>,
     /// Where focus was before the question opened ([`TrashDialog::prior_focus`]), which its answers return focus to
     /// (the prompt keeps its own copy) and so does [`TrashDialog::dismissed`]. Weak, as the prompt's is: a control
@@ -249,6 +252,7 @@ impl TrashDialog {
         self.return_focus = prior.clone();
         self.asked = Some(Asked {
             host,
+            targets: batches.into_iter().map(|batch| batch.target).collect(),
             question: inline,
             prior,
         });
@@ -548,16 +552,13 @@ impl Render for TrashDialog {
             .filter(|host| shows_host_section(host, &snapshot))
             .collect();
         let is_shown = |id| shown.iter().any(|host| host.id == id);
-        let subject_gone = self
-            .asked
-            .as_ref()
-            .and_then(|asked| asked.host)
-            .is_some_and(|id| {
-                shown
-                    .iter()
-                    .find(|host| host.id == id)
-                    .is_none_or(|host| snapshot.hosts_known && has_settled_empty_listing(host))
-            });
+        let subject_gone = self.asked.as_ref().is_some_and(|asked| match asked.host {
+            Some(id) => shown
+                .iter()
+                .find(|host| host.id == id)
+                .is_none_or(|host| snapshot.hosts_known && has_settled_empty_listing(host)),
+            None => snapshot.all_gone(&asked.targets),
+        });
         // A card can stay visible to show a notice after the last cleanup target is gone. Its old question still
         // has to release other Deletes and stop consuming Close.
         if subject_gone {

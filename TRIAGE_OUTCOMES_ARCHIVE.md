@@ -76900,3 +76900,30 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `kusysrruwpox`, bookmark
   `plan/tests-gui-hosts-and-settings/01-trash-try-to-delete`,
   [#6507](https://github.com/scode/farhelm/pull/6507/changes).
+
+## delete-all-question-outlives-trash.md
+
+- Outcome: `fix code`
+- Assessment: The Delete all question is open in Trash when everything it names disappears, because an earlier deletion
+  finishes or another Farhelm window empties it. The question still asks to delete checkouts that no longer exist. If
+  you confirm, Trash then says that they could not be deleted, and that message stays until you restart the app.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. dialog.rs render works out
+  `subject_gone` from the host that asked, which is empty for the global question, so only a host's own question closes.
+  delete_batches (trash.rs:571-603) checks only busy work and connections. The host answers each unknown id with 'no
+  recorded archive with this id; nothing was touched' (checkout_trash.rs:678-689), which record_outcome keeps as a
+  refusal that no later delete can name. The host-question test is
+  a_host_question_releases_trash_when_its_targets_are_gone (dialog/tests.rs:861); nothing covers the global one. Not
+  verified: Not run. Bucket: `other`. other is right: the checkouts were already gone. What settles it: R-2805S: "Each
+  dialog, menu, popup list or confirmation goes away ... when the thing it is about is gone", and the maintainer's
+  2026-11-24 decision on the same dialog, whose criteria read "A confirmation or kept state whose subject is gone (host
+  removed, listing emptied, account key changed) closes or is invalidated." R-HYK37 and R-3Q9K1 freeze the ids but do
+  not keep the question open.
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Also close the global question once none of its frozen checkouts is listed any more on hosts
+  whose listing has settled. About 55 lines, tests included. Size gate: if the diff goes over about 100 lines (code,
+  tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and
+  brings the item back to the maintainer.
+- Execution: Fixed as decided. Change `tonyukzruvys`, bookmark
+  `plan/tests-gui-hosts-and-settings/02-trash-question-closes`,
+  [#6508](https://github.com/scode/farhelm/pull/6508/changes).

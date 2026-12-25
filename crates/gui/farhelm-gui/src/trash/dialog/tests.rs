@@ -897,6 +897,29 @@ fn a_host_question_releases_trash_when_its_targets_are_gone(cx: &mut TestAppCont
     }
 }
 
+/// The footer's question must go too once another client has removed everything it named (R-2805S), but not while that
+/// is unknown. Specified: with both reachable hosts read again, Delete all's question stays while the reads are out and
+/// after the local host alone answers without its checkouts; it goes when build-box lists only a checkout the question
+/// never named. Nothing is deleted.
+#[gpui::test]
+fn the_delete_all_question_goes_once_every_host_has_lost_its_targets(cx: &mut TestAppContext) {
+    let (mut helm, _, cx) = opened(cx);
+    test_support::click(cx, "trash-delete-all");
+    push_hosts(&mut helm, &[epoch(local(), 1), epoch(remote(), 1), down()]);
+    test_support::settle(cx);
+    let asking = |cx: &mut VisualTestContext| test_support::drawn(cx, "prompt-confirm");
+    assert!(asking(cx), "both reads are out");
+    let out = reads(&take(&mut helm));
+    assert_eq!(out.iter().map(|read| read.1).collect::<Vec<_>>(), [1, 2]);
+    helm.reply(out[0].0, 200, Some(listing(&[], false)));
+    test_support::settle(cx);
+    assert!(asking(cx), "build-box has not answered");
+    helm.reply(out[1].0, 200, Some(listing(&[checkout("d", None)], false)));
+    test_support::settle(cx);
+    assert!(!asking(cx), "nothing it named is left");
+    assert!(deletes(&take(&mut helm)).is_empty());
+}
+
 /// Why this matters: a host's question can go away by itself, when another client empties that host's trash or removes
 /// the host. Focus then moves to another control without the user asking, and an entry's Delete asks nothing, so an
 /// Enter meant for the question must not find focus there (R-1AA63). Specified, under the macOS click rule with focus

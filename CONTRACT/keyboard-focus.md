@@ -641,6 +641,7 @@ test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::a_finished_request_c
 test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::a_closing_menu_takes_its_open_submenu_with_it,
 test:crates/gui/farhelm-gui/src/session_list/groups_tests.rs::the_group_below_going_closes_the_menu_before_ungroup_takes_move_downs_place,
 test:crates/gui/farhelm-gui/src/session_list/groups_tests.rs::a_group_menu_stays_open_while_its_items_stay_the_same,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::the_delete_all_question_goes_once_every_host_has_lost_its_targets,
 review
 
 ### R-ZQ9X6: Focus follows the thing

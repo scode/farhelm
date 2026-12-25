@@ -258,6 +258,46 @@ fn delete_all_batches_every_reachable_host_and_waits_on_any_unsettled_one() {
     }
 }
 
+/// Why this matters: Delete all's question closes by itself on this answer, so anything short of proof that its targets
+/// are gone must keep it open (R-2805S). Specified, for a question about `a` on one host: `a` unchecked or being
+/// removed, a failed read, an unread host and an unreadable registry prove nothing; a host no longer registered does.
+#[test]
+fn targets_are_gone_only_on_proof() {
+    let gone = |hosts_known, hosts| {
+        let snapshot = Snapshot {
+            hosts_known,
+            hosts,
+            ..Snapshot::default()
+        };
+        snapshot.all_gone(&[Target {
+            host: 1,
+            incarnation: 1,
+            ids: vec!["a".into()],
+        }])
+    };
+    let empty = shown(1, "build-box", CheckoutTrashListing::default());
+    assert!(gone(true, vec![empty.clone()]), "an empty listing");
+    assert!(gone(true, Vec::new()), "the host left");
+    assert!(!gone(false, Vec::new()), "the registry is unreadable");
+    let mut issue = CheckoutTrashListing::default();
+    issue.issues.push(unchecked("a"));
+    assert!(!gone(true, vec![shown(1, "build-box", issue)]), "unchecked");
+    let mut busy = CheckoutTrashListing::default();
+    busy.checkouts.push(archive("a", None));
+    busy.checkouts[0].removing = true;
+    assert!(!gone(true, vec![shown(1, "build-box", busy)]), "removing");
+    let failed = Some(Err(HostText::from_host("timed out")));
+    // A failed read; a read out over the last answer; disconnected.
+    for (at, listing) in [failed, empty.listing.clone(), None]
+        .into_iter()
+        .enumerate()
+    {
+        let mut host = empty.clone();
+        (host.connected, host.listing, host.pending) = (at < 2, listing, at > 0);
+        assert!(!gone(true, vec![host]), "case {at}");
+    }
+}
+
 /// Why this matters: the question is the user's last look before work is lost for good, so it must name what goes,
 /// where, and how much, and warn about unchecked entries as the old band did (R-ADFJ2: "The question names the
 /// confirmed hosts, the checkout count and size, and warns that uncommitted or unpushed work is permanently lost").
