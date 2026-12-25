@@ -31,7 +31,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 250e81] `session-pane-cards-offer-help.md` — Show the action that helps on session cards and questions, and make small sidebar controls do what they say.
 - [in-flight 8be8ad] `menus-and-help-stay-clear.md` — Keep hover help off open menus, open links near the window's edge at fractional scaling, and correct small texts.
 - [pending] `tests-gui-sessions.md` — Repair or add seven checks of the session list, the unreachable-host card, dictation, focus and file links. (after `keep-dictated-speech.md`, `host-settings-keep-edits.md`, `session-pane-cards-offer-help.md`)
-- [pending] `tests-direct-agent.md` — Refuse a late permission request whose command Farhelm no longer knows, count cut bytes correctly, and repair six tests. (after `direct-approvals-show-the-action.md`)
+- [in-flight d6c05b] `tests-direct-agent.md` — Refuse a late permission request whose command Farhelm no longer knows, count cut bytes correctly, and repair six tests. (after `direct-approvals-show-the-action.md`)
 - [pending] `screen-readers-hear-changes.md` — Announce warnings, failures and progress to screen readers, make questions readable, and say why Sign in has to wait.
 - [pending] `rules-terminal-and-agents.md` — Correct thirty wrong or contradicting rule texts about terminals, uploads, Settings and agents; the app doesn't change.
 - [pending] `screen-readers-reach-controls.md` — Make long messages, notification lists, menus and unavailable controls work by keyboard and screen reader.
