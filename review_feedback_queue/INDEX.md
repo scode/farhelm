@@ -2623,10 +2623,6 @@ consequences.
   `create_environment_has_its_own_tag_and_the_launch_wait` (`farhelm-proto/src/lib.rs:7299`) never checks
   `AgentVerb::Create`, and no test covers the relay adding the wait (`agent_relay.rs:725`).
 
-- [`voice-shortcut-can-take-undo.md`](voice-shortcut-can-take-undo.md) — `RESERVED_VOICE_SHORTCUTS`
-  (`farhelm-proto/src/voice.rs:15`) leaves out Undo and Redo, so Cmd+Z can be saved for dictation and then starts the
-  microphone in the prompt editor, against `R-AM5N4`.
-
 - [`agent-create-recipe-refusal-names-no-flag.md`](agent-create-recipe-refusal-names-no-flag.md) — `flag_for`
   (`agent_launch.rs:92`) has no entry for `host` or `folder`, so a mistyped `--recipe` or a non-home `--cwd` is refused
   with a garbled 'a flag ...' message, against `R-64YSH`.

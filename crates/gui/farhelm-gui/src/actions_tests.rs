@@ -61,6 +61,11 @@ fn voice_reservations_cover_fixed_shortcuts_on_both_platforms() {
         "ctrl-enter",
         "cmd-enter",
         "ctrl-v",
+        // Undo and Redo, which the text field toolkit binds by itself.
+        "cmd-z",
+        "cmd-shift-z",
+        "ctrl-z",
+        "ctrl-y",
     ]
     .into_iter()
     .map(String::from)
