@@ -14704,27 +14704,6 @@
   that it survives the sweep. About 20 lines, tests included.
 - Execution: planned in `plans/queue/tests-supervisor-stops.md`
 
-## direct-agent-restart-drops-podman-warning.md
-
-- Outcome: `fix code`
-- Assessment: You restart an agent that Farhelm runs without a terminal, and Podman fails to stop the containers it had
-  started. The restart cleans up another way, but you never see the warning that the same restart shows for a terminal
-  agent. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. Read on main 230cbcdb1.
-  `sweep_before_direct_restart` (crates/farhelm-supervisor/src/service/core/direct_agents.rs:2603-2638) awaits the
-  cleanup and drops its report; the caller at 3616-3622 never notifies, and `notify_podman_cleanup` is not used in that
-  file. The terminal route does notify (service/core.rs:13895-13907; sweep.rs:2106, 2131). The existing Podman restart
-  test uses a terminal agent only. Not verified: Not run; read from source only. Bucket: `other`. `other` fits: a
-  missing warning, with cleanup itself still done by the fallback. What settles it: R-WJ1HG: "Stop, Restart and tab
-  close tell the user about the Podman failure in the session's notifications." R-RZNNN says the same. The code drops
-  the report on this one route, and the terminal route shows the fix.
-- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
-  item": the text quoted above states the required behavior, and main contradicts it.
-- Completion criteria: Return the cleanup report from the direct agent's restart sweep and send the same notification
-  the terminal route sends, before the new launch is claimed. Add a test with a direct agent. About 60 lines, tests
-  included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`,
-  the queue removal or the changelog fragment), execution blocks and brings the item back to the maintainer.
-- Execution: planned in `plans/queue/direct-history-survives-restart.md`
-
 ## wide-character-over-erased-half-vanishes.md
 
 - Outcome: `fix spec`

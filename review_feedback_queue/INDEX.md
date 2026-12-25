@@ -4041,10 +4041,6 @@ consequences.
   `a_dead_root_pid_is_never_seeded_into_the_sweep` (`service/sweep.rs:3820`), cited by R-E9QT5, uses a pid no process
   holds, so it would pass without the start-time check it is meant to prove.
 
-- [`direct-agent-restart-drops-podman-warning.md`](direct-agent-restart-drops-podman-warning.md) —
-  `sweep_before_direct_restart` (`service/core/direct_agents.rs:2559`) drops the Podman failures of a successful sweep,
-  so a direct agent's Restart never gives the container warning R-WJ1HG promises.
-
 - [`wide-character-over-erased-half-vanishes.md`](wide-character-over-erased-half-vanishes.md) — `write_at_cursor`
   (`vendor/alacritty_terminal/src/term/mod.rs:1303`) blanks a wide character or widened emoji just written over the
   orphaned right half of an erased one (`R-CAP7W`, not on `R-PT2FR`'s list).
