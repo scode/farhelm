@@ -12,8 +12,9 @@
 //! The region is the layer manager's approval slot ([`layers::install_approval_region`]), installed once per window at
 //! window start ([`install`]) and never shown or hidden: it draws from the store on every frame, and nothing with a
 //! size or a listener while no request waits and no late-answer notice shows. Its own state is only what the user did
-//! there: which request they chose to read, the answer bar's pause ([`Arming`]), which it starts again whenever what
-//! it shows changes or the bar is drawn somewhere else ([`BarWatch`]), and why the card's last action opened nothing.
+//! there: which request they chose to read, what belongs to the card that is open ([`OpenCard`]), the answer bar's
+//! pause ([`Arming`]), which it starts again whenever what it shows changes or the bar is drawn somewhere else
+//! ([`BarWatch`]), and why the card's last action opened nothing.
 //!
 //! Placement follows the old layout script, from two elements other views draw ([`Anchors`]): the main pane, and the
 //! open session's terminal area, below its tabs and top lines. The region is as wide as the card and centered in the
@@ -43,7 +44,7 @@ use super::host_add::AgentRequest;
 use super::model::{self, Card, TunnelOffer};
 use super::tunnel;
 use crate::components::{Button, HoverHelp, Role, Tier};
-use crate::focus::Mark;
+use crate::focus::{self, Mark};
 use crate::host_text::{self, HostSentence, HostText};
 use crate::hosts::add::NotOpened;
 use crate::layers::{self, Anchor};
@@ -318,6 +319,31 @@ struct Refused {
     about_open_warning: bool,
 }
 
+/// What belongs to the card that is open and to no other. Opening another request's card starts all of it afresh, so
+/// it is kept together and replaced as a whole ([`Region::opened`]).
+struct OpenCard {
+    /// The request the card is for.
+    id: String,
+    /// The body's scroll state: a different card starts at its top.
+    body_scroll: gpui::ScrollHandle,
+    /// Copy ID's focus handle, where focus goes when the user opens the card from its focused header. One per card: a
+    /// handle shared by all of them would pass focus silently from a card that went away to the next one.
+    copy_id: FocusHandle,
+    /// Focus has just moved to Copy ID, which no frame had drawn yet, so it still has to be brought into view.
+    reveal_copy_id: bool,
+}
+
+impl OpenCard {
+    fn new(id: &str, cx: &App) -> Self {
+        OpenCard {
+            id: id.to_owned(),
+            body_scroll: gpui::ScrollHandle::new(),
+            copy_id: cx.focus_handle().tab_stop(true),
+            reveal_copy_id: false,
+        }
+    }
+}
+
 /// The region's view: what the user did there; everything else is read from the store as it draws.
 pub struct Region {
     /// The request the user chose to read, kept by id while it waits ([`model::selected`]).
@@ -343,8 +369,8 @@ pub struct Region {
     pinned: Pinned,
     /// Where the expanded card's answer bar was last drawn ([`BarWatch::last`]).
     bar: Rc<RefCell<Option<BarPlace>>>,
-    /// The expanded card's body scroll state, and the request it belongs to: a different card starts at its top.
-    body_scroll: (Option<String>, gpui::ScrollHandle),
+    /// What belongs to the expanded card, `None` before the first ([`Self::opened`]).
+    open: Option<OpenCard>,
     /// Restarts the pause whenever what the region shows changes, and redraws.
     _store: session::ObservingCurrent,
     /// Redraws when the late-answer notice comes or goes, and when the pause ends.
@@ -369,7 +395,7 @@ impl Region {
             region_scroll: gpui::ScrollHandle::new(),
             pinned: Pinned::default(),
             bar: Rc::default(),
-            body_scroll: (None, gpui::ScrollHandle::new()),
+            open: None,
             _store: store,
             _observed: observed,
         }
@@ -417,10 +443,30 @@ impl Region {
     }
 
     /// A header was pressed: its request opens, and the answers pause as for any change of the expanded request.
-    fn choose(&mut self, id: String, cx: &mut Context<Self>) {
-        self.chosen = Some(id);
+    ///
+    /// `header_focused` says that the header held focus, which a click never gives it (R-EN4P4); a click on a header that
+    /// already holds focus counts too. The header goes away as its card opens, so focus moves to the card's Copy ID
+    /// (R-613A0). Left to recovery, focus would go home to a
+    /// terminal, which would take the user's next key. With a dialog or menu open, [`focus::focus_control`] moves
+    /// nothing, and recovery goes there.
+    fn choose(
+        &mut self,
+        id: String,
+        header_focused: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.chosen = Some(id.clone());
         self.refused = None;
         self.observe(cx);
+        // `observe` forgets the choice again when the request has just ended. No card of its own opens then.
+        if !header_focused || self.chosen.as_ref() != Some(&id) {
+            return;
+        }
+        // Opened here and not only when the card is drawn: until then this would be the previous card's Copy ID.
+        let open = self.opened(&id, cx);
+        focus::focus_control(&open.copy_id, &Mark::take(cx), window, cx);
+        open.reveal_copy_id = open.copy_id.is_focused(window);
     }
 
     /// Drop "Another tunnel action is already in progress" once no tunnel warning is open: it is about that warning and
@@ -472,6 +518,8 @@ impl Region {
                         .map(|failure| failure.message.clone())
                 })
             });
+        let opened = self.opened(&approval.id, cx);
+        let (body_scroll, copy_id) = (opened.body_scroll.clone(), opened.copy_id.clone());
         let state = CardState {
             width: place.width,
             waiting,
@@ -483,7 +531,8 @@ impl Region {
                 last: self.bar.clone(),
                 region_scroll: place.scrolls.then(|| self.region_scroll.clone()),
             }),
-            body_scroll: Some(self.body_scroll(&approval.id)),
+            body_scroll: Some(body_scroll),
+            copy_id: Some(copy_id),
         };
         let region = cx.weak_entity();
         let pressed = approval.clone();
@@ -493,12 +542,27 @@ impl Region {
         card::card(&model, &state, on_answer, cx)
     }
 
-    /// The body scroll state for the card of request `id`: kept while that card stays expanded, new for another.
-    fn body_scroll(&mut self, id: &str) -> gpui::ScrollHandle {
-        if self.body_scroll.0.as_deref() != Some(id) {
-            self.body_scroll = (Some(id.to_owned()), gpui::ScrollHandle::new());
+    /// What belongs to the card of request `id`: kept while that card stays expanded, new for another.
+    fn opened(&mut self, id: &str, cx: &App) -> &mut OpenCard {
+        if self.open.as_ref().is_some_and(|open| open.id != id) {
+            self.open = None;
         }
-        self.body_scroll.1.clone()
+        self.open.get_or_insert_with(|| OpenCard::new(id, cx))
+    }
+
+    /// Bring the opened card's Copy ID into view once this frame is drawn, if focus moved there before any frame had
+    /// drawn it. [`focus::focus_control`] scrolls only to a control that has a position (R-RQADB), and in a window so
+    /// short that the region scrolls as a whole, the header the user pressed may lie well below the top of the card.
+    fn reveal_copy_id(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = self.open.as_mut() else {
+            return;
+        };
+        if std::mem::take(&mut open.reveal_copy_id) {
+            let copy_id = open.copy_id.clone();
+            window.defer(cx, move |window, cx| {
+                focus::reveal_control(&copy_id, window, cx)
+            });
+        }
     }
 
     /// An answer button was pressed on `approval`'s card. A host add's Allow opens the Add host dialog instead
@@ -581,10 +645,16 @@ impl Region {
             .children(others.iter().map(|approval| {
                 let region = region.clone();
                 let id = approval.id.clone();
-                waiting_header(approval, cx).on_click(move |_, _, cx| {
-                    let id = id.clone();
-                    let _ = region.update(cx, |region, cx| region.choose(id, cx));
-                })
+                let handle =
+                    focus::control_handle(format!("approval-{id}-waiting-focus"), window, cx);
+                waiting_header(approval, cx)
+                    .focus(&handle)
+                    .on_click(move |_, window, cx| {
+                        let id = id.clone();
+                        let focused = handle.is_focused(window);
+                        let _ =
+                            region.update(cx, |region, cx| region.choose(id, focused, window, cx));
+                    })
             }))
             .child(height_tracker(self.pinned.list.clone()));
         // The help edge sits on a wrapper that does not scroll. GPUI moves a scrolling element's children by its
@@ -598,7 +668,7 @@ impl Region {
                 window,
                 cx,
             ))
-            .child(crate::focus::scroll_region(list, &self.list_scroll))
+            .child(focus::scroll_region(list, &self.list_scroll))
             .into_any_element()
     }
 }
@@ -656,8 +726,14 @@ impl Render for Region {
             window.viewport_size().height,
             self.pinned.total(occupants),
         );
+        if !place.scrolls {
+            // GPUI leaves the offset of a region that doesn't scroll alone. Kept, it would come back when the region has
+            // to scroll again, with the top of the card out of view and Copy ID, which may just have taken focus, in it.
+            self.region_scroll.set_offset(gpui::Point::default());
+        }
         let notice = late.map(|notice| late_notice(notice, self.pinned.notice.clone(), cx));
         let card = expanded.map(|approval| self.card(&approval, waiting.len(), place, cx));
+        self.reveal_copy_id(window, cx);
         let list = (!others.is_empty()).then(|| self.waiting_list(&others, window, cx));
         let region = div()
             .id("approval-region")
@@ -689,7 +765,7 @@ impl Render for Region {
             }))
             .children(list);
         if place.scrolls {
-            crate::focus::scroll_region(region, &self.region_scroll).into_any_element()
+            focus::scroll_region(region, &self.region_scroll).into_any_element()
         } else {
             region.into_any_element()
         }
@@ -700,7 +776,7 @@ impl Render for Region {
 
 /// One waiting request's header (`.approval-waiting`): what it asks, bold, then "From host" and the host as host text.
 /// Its accessible name says both, the host escaped as everywhere. Choosing it takes it out of the list, so a press must
-/// not leave focus on it (R-EN4P4).
+/// not leave focus on it (R-EN4P4); chosen from the keyboard, it hands focus to the card it opens ([`Region::choose`]).
 fn waiting_header(approval: &PendingApproval, cx: &App) -> Button {
     let palette = theme::palette(cx);
     let summary = model::sentence_case(&model::summary(&approval.action));

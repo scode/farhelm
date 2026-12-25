@@ -94,3 +94,6 @@ retired: R-3EVZS
   dialog's last control was not chosen: it is larger, and the keyboard would still be on the card while it is up. The
   card's scrolling text follows the same rule because a click there led to Delete the same way; source: the triage
   outcome `linux-card-answer-moves-focus-to-delete.md` and the `card-presses-hit-their-target` plan.
+- 2026-12-24 (R-EN4P4): choosing a waiting request whose header holds focus became an exception to "a focused card
+  control going away sends focus into the topmost dialog, or home" (R-613A0); source: the triage outcome
+  `choosing-waiting-request-sends-focus-to-terminal.md`.

@@ -635,14 +635,16 @@ since it is drawn above the veil and occludes, and a press anywhere on it, its b
 leaves focus where it was on every platform, so a question under it keeps focus on the answer that had it; a dialog
 closing, or its subject going, leaves focus on a card; the dialog's late focus moves refuse while focus is on a card;
 Tab from a card goes back into the dialog, while the dialog's own Tab never reaches it; and a focused card control going
-away sends focus into the topmost dialog, or home.
+away sends focus into the topmost dialog, or home, except that with no dialog or menu open, choosing a waiting request
+whose header holds focus moves focus to the card that opens (R-613A0).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/layers_tests.rs::a_press_on_an_approval_card_answers_it_and_leaves_the_quick_switcher_open,
 test:crates/gui/farhelm-gui/src/layers_tests.rs::focus_on_an_approval_card_outlives_the_dialog_and_goes_home_with_the_card,
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_clicked_approval_card_leaves_a_machines_deletion_on_cancel,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_press_on_a_card_leaves_the_keyboard_where_it_was,
-test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::add_host_opened_with_a_click_returns_focus_to_where_it_was
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::add_host_opened_with_a_click_returns_focus_to_where_it_was,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_header_chosen_over_a_dialog_leaves_the_keyboard_in_the_dialog
 
 ### R-P1QYF: Escape on a card
 

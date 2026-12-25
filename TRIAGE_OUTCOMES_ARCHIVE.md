@@ -69547,3 +69547,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   lines, tests included.
 - Execution: Fixed as decided. Change `tqyoltvt`, bookmark `plan/approval-cards-tell-everything/01-card-words`,
   [#6280](https://github.com/scode/farhelm/pull/6280/changes).
+
+## choosing-waiting-request-sends-focus-to-terminal.md
+
+- Outcome: `fix code`
+- Assessment: Several agent requests wait and the user reaches another one with Tab and presses Enter to open it. The
+  request opens, but the keyboard goes back to the terminal, so the next Tab or Enter goes to the agent instead of the
+  request. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. choose() in
+  crates/gui/farhelm-gui/src/approvals/region.rs:292-296 takes no window and moves no focus. The chosen header stops
+  being drawn, so the focused control disappears and focus recovery sends focus home to the terminal, which keeps Tab
+  and Enter for itself (R-Y35VV). The test a_header_chosen_from_the_keyboard_opens_its_card_and_pauses_the_answers
+  (region_tests.rs:1077) checks only that the card opens and its answers pause, then continues with the mouse. Not
+  verified: Where focus lands was read from the focus recovery code, not run. Bucket: `high`. high fits because the next
+  key can reach a running agent.
+- Decision: One question settled 20 findings: "Should everything work with only the keyboard, and be read out by a
+  screen reader?" The maintainer chose "Fix them all" on 2026-12-24: Includes telling screen readers which controls are
+  unavailable, everywhere (about 120 lines and an addition to the interface toolkit). For this finding that means
+  `fix code`.
+- Completion criteria: When the chosen header held focus, move focus to the opened card, and extend the existing test.
+  About 60 lines, tests included.
+- Execution: Fixed as decided. Change `mpzyskkn`, bookmark `plan/approval-cards-tell-everything/02-focus-opened-card`,
+  [#6291](https://github.com/scode/farhelm/pull/6291/changes).

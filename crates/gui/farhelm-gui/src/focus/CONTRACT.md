@@ -55,19 +55,21 @@ stack's trap and restore, and the record of who opened what. Actions and keymap
 - R-57V6P: On the page, a result that arrives later moves focus only through `focus::focus_control`.
 - R-V4D20: Inside the open dialog, a move to another control goes through `focus::focus_in_layer`.
 - R-895Y0: Both do nothing once the user has moved on; `focus_in_layer` also refuses once focus left the dialog.
-- R-FZ5CF: A move to a control not drawn yet waits as the window's one pending move until a frame draws it.
+- R-FZ5CF: In the open dialog or menu, a move to a control not drawn yet waits as the window's one pending move until a
+  frame draws it; on the page, `focus::focus_control` moves focus at once.
 - R-RW94D: Any other focus move drops the pending move, and area code never schedules a focus move on a frame itself
   (exception in detail); an action, or an update that takes a control away (pushed, or an answer from the helm), may
   name where recovery goes for one frame, via `focus::recover_in_layer_to`. For a control under another layer, the
   update instead uses `layers::return_instead_to`, which holds until that layer closes.
-- R-MGT79: Area code never defers a focus move with `window.defer`; it calls `focus::focus_in_layer` from the action,
-  which waits for the frame.
+- R-MGT79: Area code never defers a focus move with `window.defer`. From the action it calls `focus::focus_in_layer` in
+  the open dialog or menu, which waits for the frame, or `focus::focus_control` on the page, which moves focus at once.
 - R-60DWB: A dialog or menu opened from a button does not focus that button first; closing returns focus to where it was
   before the layer opened, the button only if it held focus then.
 - R-BW0PR: `focus::move_within_control` scrolls nothing.
 - R-4XB1H: A keyboard or app focus move scrolls opted-in containers around the control by the least distance.
 - R-7XZJY: Virtualized lists keep their own reveal.
-- R-RQADB: The coordinator does not scroll to a layer's start, a control focused before it is first drawn (known gap).
+- R-RQADB: The coordinator does not scroll to a control focused before it is first drawn: a layer's start (known gap),
+  or a page control focused in the update that shows it.
 - R-WXCAY: Tabbing to a control below the fold can leave its help hidden (accepted gap).
 - R-8GH0R: After every in-process test step exactly one drawn element holds focus; while a modal is open it is in the
   topmost modal, a layer opened above it, or an agent approval card.
@@ -158,8 +160,8 @@ test:crates/gui/farhelm-gui/src/focus_tests.rs::focus_in_layer_from_the_action_m
 ### R-895Y0: Late moves respect the user
 
 Both `focus::focus_control` and `focus::focus_in_layer` do nothing once the user has moved on since the action, and both
-scroll the control into view. `focus_in_layer` also does nothing once focus has left that dialog, or for a control drawn
-outside it.
+scroll the control into view, `focus_control` only if it is already drawn (R-RQADB). `focus_in_layer` also does nothing
+once focus has left that dialog, or for a control drawn outside it.
 
 enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::focus_in_layer_does_nothing_after_the_user_moved_on,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::focus_in_layer_refuses_a_target_outside_the_topmost_dialog,
@@ -167,10 +169,12 @@ test:crates/gui/farhelm-gui/src/focus_tests.rs::a_waiting_focus_in_layer_is_drop
 
 ### R-FZ5CF: The one move waiting for a frame
 
-A control that is not drawn yet (one the action itself makes appear, or any control of a dialog opened in the same
-update) becomes the window's one pending move. The coordinator makes it, with the same checks, once a frame has drawn
-the control: the position record every control draws while a frame is prepared tells it the target was drawn, and the
-move runs once that frame is drawn.
+In the open dialog or menu, a control that is not drawn yet (one the action itself makes appear, or any control of a
+dialog opened in the same update) becomes the window's one pending move (`focus::focus_in_layer`). The coordinator makes
+it, with the same checks, once a frame has drawn the control: the position record every control draws while a frame is
+prepared tells it the target was drawn, and the move runs once that frame is drawn. On the page `focus::focus_control`
+keeps no pending move: it moves focus at once, also to a control that the same update makes appear, and doesn't scroll
+to one that isn't drawn yet (R-RQADB).
 
 enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::focus_in_layer_waits_for_the_frame_that_draws_its_target,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::focus_in_layer_asked_as_its_dialog_opens_moves_after_the_first_frame
@@ -215,7 +219,9 @@ test:crates/gui/farhelm-gui/src/focus_tests.rs::a_recovery_preference_is_dropped
 Review refuses a `window.defer` around a coordinator call that moves focus.
 
 Why: a control an action shows is not drawn while the action runs, nor when a deferred callback queued there runs
-(before the next frame), so a move then has no position to scroll to and no layer to check against.
+(before the next frame), so a move then has no position to scroll to and, in a dialog, no layer to check against. On the
+page there is no layer to check. Code that needs such a control in view may defer `focus::reveal_control` from the
+render that draws it, which moves no focus.
 
 enforced_by: review
 
@@ -263,7 +269,8 @@ enforced_by: review
 
 ### R-RQADB: Not-yet-drawn controls are not revealed
 
-A control focused before it is first drawn (a layer's start) has no position, and the coordinator does not scroll to it.
+A control focused before it is first drawn (a layer's start, or a control `focus::focus_control` focuses in the update
+that shows it) has no position, and the coordinator does not scroll to it.
 
 Known gap: the product's archive global confirmation, whose actions are brought into view when it opens, still needs a
 way to scroll a layer's start into view.

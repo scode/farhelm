@@ -26,9 +26,9 @@ use farhelm_proto::{
     CommandLaunch, DeleteGuard, LaunchHarness, LaunchPermission, LaunchSelection, SessionLaunch,
 };
 use gpui::{
-    Bounds, Context, DriverNode, FocusHandle, Global, IntoElement, Modifiers, ParentElement as _,
-    Pixels, Render, ScrollDelta, ScrollEvent, Styled as _, TestAppContext, VisualTestContext,
-    Window, div, point, px, size,
+    Bounds, Context, DriverNode, FocusHandle, Global, InteractiveElement as _, IntoElement,
+    Modifiers, ParentElement as _, Pixels, Render, ScrollDelta, ScrollEvent, Styled as _,
+    TestAppContext, VisualTestContext, Window, div, point, px, size,
 };
 use serde_json::json;
 
@@ -37,6 +37,7 @@ use super::card::BOX_MIN_HEIGHT;
 use super::card_tests::{assert_fact_label, texts_within};
 use super::model::{OWN_HOST_HELP, TunnelOffer};
 use super::region::{self, Place, place};
+use crate::focus;
 use crate::host_text::tests::paints_isolated;
 use crate::layers::{self, Anchor};
 use crate::notices::{self, Notice};
@@ -166,6 +167,30 @@ struct BandAbove(Pixels);
 
 impl Global for BandAbove {}
 
+/// How many keys the [`Shell`]'s stand-in terminal received, standing in for what would be typed into the agent.
+#[derive(Default)]
+struct TerminalKeys(usize);
+
+impl Global for TerminalKeys {}
+
+/// How many keys the stand-in terminal has received ([`TerminalKeys`]).
+fn terminal_keys(cx: &mut VisualTestContext) -> usize {
+    cx.update(|_, cx| cx.default_global::<TerminalKeys>().0)
+}
+
+/// Make the stand-in `terminal` the window's home, as the selected session's terminal is, and show that a letter typed
+/// there counts: without both, "nothing reached the terminal" would hold for any behavior.
+fn terminal_at_home(cx: &mut VisualTestContext, terminal: &FocusHandle) {
+    cx.update(|window, cx| crate::focus::set_home(Some(terminal), window, cx));
+    let before = terminal_keys(cx);
+    keys(cx, "x");
+    assert_eq!(
+        terminal_keys(cx),
+        before + 1,
+        "premise: a key typed in the terminal counts"
+    );
+}
+
 /// Give the band above the pane `height`, which moves the pane and the card in it, and settle.
 fn band(cx: &mut VisualTestContext, height: Pixels) {
     cx.update(|window, cx| {
@@ -197,7 +222,11 @@ impl Render for Shell {
                     .flex_1()
                     .min_h_0()
                     .relative()
-                    .child(button("terminal", &self.terminal))
+                    .child(
+                        div()
+                            .on_key_down(|_, _, cx| cx.default_global::<TerminalKeys>().0 += 1)
+                            .child(button("terminal", &self.terminal)),
+                    )
                     .child(pane.track()),
             );
         root::wrap(content, &self.root, window, cx)
@@ -1108,11 +1137,16 @@ fn answers_presses(cx: &mut VisualTestContext, id: &str) -> bool {
 /// the card shown before could answer the one that replaced it. Specified: with first, second and third waiting and
 /// first's answers armed, Tab reaches second's header; Enter there opens second's card; a press on its Deny right away
 /// sends nothing; once the pause has run out, the same press sends second's Deny.
+///
+/// R-613A0: the chosen header goes away, and focus would go home to the terminal, where the next key is typed into the
+/// agent. Specified, after that Enter: focus is on second's Copy ID; Enter held on repeats there and copies nothing
+/// (R-9K1CK); a letter typed then doesn't reach the stand-in terminal; and Tab moves on to another control of the same
+/// card.
 #[gpui::test]
 fn a_header_chosen_from_the_keyboard_opens_its_card_and_pauses_the_answers(
     cx: &mut TestAppContext,
 ) {
-    let (mut helm, cx, _terminal) = open(
+    let (mut helm, cx, terminal) = open(
         cx,
         &[
             stop("first", "box"),
@@ -1120,6 +1154,7 @@ fn a_header_chosen_from_the_keyboard_opens_its_card_and_pauses_the_answers(
             stop("third", "box"),
         ],
     );
+    terminal_at_home(cx, &terminal);
     assert_eq!(
         expanded(cx).as_deref(),
         Some("first"),
@@ -1141,13 +1176,28 @@ fn a_header_chosen_from_the_keyboard_opens_its_card_and_pauses_the_answers(
         Some("approval-second-waiting"),
         "premise: Tab reaches the waiting header"
     );
-    keys(cx, "enter");
-    settle(cx);
+    let typed = terminal_keys(cx);
+    test_support::show_next_frame(cx);
+    press(cx, "enter", false);
     assert_eq!(
         expanded(cx).as_deref(),
         Some("second"),
         "Enter on the header opened its card"
     );
+    let copy_id = "approval-second-from-copy";
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some(copy_id),
+        "focus moved to the card that opened"
+    );
+    press(cx, "enter", true);
+    release(cx, "enter");
+    assert!(
+        cx.update(|_, cx| cx.read_from_clipboard()).is_none(),
+        "the held Enter pressed nothing on the card"
+    );
+    keys(cx, "x");
+    assert_eq!(terminal_keys(cx), typed, "nothing reached the terminal");
     click(cx, "approval-second-answer-deny");
     assert!(
         helm.commands().is_empty(),
@@ -1158,6 +1208,201 @@ fn a_header_chosen_from_the_keyboard_opens_its_card_and_pauses_the_answers(
     click(cx, "approval-second-answer-deny");
     let (_, body) = one_command(&mut helm, Method::Post, "/api/approvals/second");
     assert_eq!(body, json!({ "answer": "deny" }));
+
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some(copy_id),
+        "premise: the clicks moved no focus"
+    );
+    keys(cx, "tab");
+    let next = focused_id(cx).expect("Tab moved focus to a control");
+    assert!(
+        next.starts_with("approval-second-") && next != copy_id,
+        "Tab moved on inside the card, to {next}"
+    );
+}
+
+/// Focus stays inside an open dialog, except where it is on a card already (R-EN4P4, R-1Q5TH). A header that holds focus
+/// over a dialog goes away once chosen like any other, and moving focus to the card that opens would then leave the user
+/// typing at a card while a question waits (R-613A0). Specified: with a dialog open and focus on a waiting header, Enter
+/// opens the header's card and focus goes to the dialog's control; the stand-in terminal receives neither that Enter nor
+/// a letter typed after it.
+///
+/// The test puts focus on the header itself. Tab doesn't go from a dialog to a card, but assistive technology can focus
+/// any control.
+#[gpui::test]
+fn a_header_chosen_over_a_dialog_leaves_the_keyboard_in_the_dialog(cx: &mut TestAppContext) {
+    let (_helm, cx, terminal) = open(cx, &[stop("first", "box"), stop("second", "laptop")]);
+    terminal_at_home(cx, &terminal);
+    tab_to(cx, "approval-second-waiting");
+    let header = cx
+        .update(|window, cx| window.focused(cx))
+        .expect("premise: the header holds focus");
+    let answer = test_support::handle(cx);
+    test_support::open_dialog(cx, vec![("dialog-control", answer.clone())], &answer);
+    assert!(
+        focused(cx, &answer),
+        "premise: the dialog took focus as it opened"
+    );
+    // Stands in for assistive technology, which focuses a control without the coordinator's checks.
+    cx.update(|window, cx| focus::force_focus(&header, window, cx));
+    settle(cx);
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("approval-second-waiting"),
+        "premise: focus is on the header, over the dialog"
+    );
+    let typed = terminal_keys(cx);
+    keys(cx, "enter");
+    settle(cx);
+    assert_eq!(
+        expanded(cx).as_deref(),
+        Some("second"),
+        "the header opened its card"
+    );
+    assert!(any_open(cx), "premise: the dialog is still open");
+    assert!(
+        focused(cx, &answer),
+        "focus went to the dialog and not to {:?}",
+        focused_id(cx)
+    );
+    keys(cx, "x");
+    assert_eq!(terminal_keys(cx), typed, "nothing reached the terminal");
+}
+
+/// The other side of R-613A0: only the user's own choice moves focus. When the open request goes and the next one opens in
+/// its place, focus must not pass to the new card (R-GF2M4). The region keeps Copy ID's focus handle, and one kept for the
+/// next card too would do exactly that without a word. Specified: with focus on first's Copy ID, first is withdrawn;
+/// second's card opens and focus goes home to the stand-in terminal.
+#[gpui::test]
+fn a_card_that_opens_by_itself_takes_no_focus(cx: &mut TestAppContext) {
+    let (mut helm, cx, terminal) = open(cx, &[stop("first", "box"), stop("second", "laptop")]);
+    terminal_at_home(cx, &terminal);
+    tab_to(cx, "approval-first-from-copy");
+    push(&mut helm, &[stop("second", "laptop")], &["first"]);
+    settle(cx);
+    assert_eq!(
+        expanded(cx).as_deref(),
+        Some("second"),
+        "premise: the next request opened"
+    );
+    assert!(
+        focused(cx, &terminal),
+        "focus went home and not to {:?}",
+        focused_id(cx)
+    );
+}
+
+/// A region that scrolls as a whole (R-AVDHZ) starts at its top, whatever the user scrolled when it last had to. A card
+/// that opens can be the one that makes it scroll, and with the old place kept, the top of the card and the Copy ID that
+/// has just taken focus would be out of view (R-613A0). Specified: in a 48 pixel high window a wheel moves the heading
+/// up; after the window was tall for a while, the same short window shows the heading where it was at first.
+#[gpui::test]
+fn a_region_that_scrolls_again_starts_at_its_top(cx: &mut TestAppContext) {
+    let (_helm, cx, _terminal) = open(cx, &[stop("a", "box")]);
+    let resize = |cx: &mut VisualTestContext, height: f32| {
+        cx.simulate_resize(size(px(1200.), px(height)));
+        settle(cx);
+    };
+    let heading = |cx: &mut VisualTestContext| drawn_at(&frame(cx), "approval-a-heading");
+    resize(cx, 48.);
+    let first = heading(cx);
+    let region = drawn_at(&frame(cx), "approval-region");
+    wheel(cx, region, px(2000.));
+    assert!(
+        heading(cx).top() < first.top() - px(1.),
+        "premise: the wheel scrolled the region"
+    );
+    resize(cx, 900.);
+    resize(cx, 48.);
+    assert!(
+        same_place(heading(cx), first),
+        "the region starts at its top again"
+    );
+}
+
+/// In a window so short that the region scrolls as a whole (R-AVDHZ), the headers lie below the card, so the control
+/// that takes focus when one is chosen can be above what shows, and a keyboard user would not see where they are
+/// (R-613A0, R-4XB1H). The focus module can't scroll to it at once, because no frame has drawn it yet (R-RQADB).
+///
+/// Specified, with three stop requests waiting, in a 1200 by 48 window: Tab to the last header scrolls the first card's
+/// Copy ID out of view; Enter opens the header's card and its Copy ID holds focus and is inside the region.
+#[gpui::test]
+fn in_a_tiny_window_a_chosen_header_scrolls_to_the_focused_control(cx: &mut TestAppContext) {
+    let (_helm, cx, _terminal) = open(
+        cx,
+        &[
+            stop("first", "box"),
+            stop("second", "laptop"),
+            stop("third", "box"),
+        ],
+    );
+    cx.simulate_resize(size(px(1200.), px(48.)));
+    settle(cx);
+    tab_to(cx, "approval-third-waiting");
+    let nodes = frame(cx);
+    let region = drawn_at(&nodes, "approval-region");
+    assert!(
+        drawn_at(&nodes, "approval-first-from-copy").bottom() < region.top(),
+        "premise: the open card's Copy ID is scrolled out of view"
+    );
+    keys(cx, "enter");
+    settle(cx);
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("approval-third-from-copy"),
+        "premise: focus moved to the card that opened"
+    );
+    let nodes = frame(cx);
+    let copy_id = drawn_at(&nodes, "approval-third-from-copy");
+    let region = drawn_at(&nodes, "approval-region");
+    assert!(
+        inside(region, copy_id),
+        "the focused control is in view: {copy_id:?} in {region:?}"
+    );
+}
+
+/// The other half of the test above: a card that jumps for no reason loses the user's place, and moving focus scrolls
+/// by the least distance, so not at all when the control already shows (R-4XB1H).
+///
+/// Specified, in a window short enough that the region scrolls as a whole but tall enough for a card and one header,
+/// with the late-answer notice up and several requests waiting: with the region scrolled a little and both the first
+/// header and Copy ID in view, Enter on that header leaves the new card's Copy ID where the old one's was.
+#[gpui::test]
+fn a_chosen_header_scrolls_nothing_when_the_focused_control_shows(cx: &mut TestAppContext) {
+    let queue: Vec<_> = ["a", "b", "c", "d", "e"]
+        .into_iter()
+        .map(|id| stop(id, "box"))
+        .collect();
+    let (_helm, cx, window) = queued_with_the_late_notice(cx, &queue, 1200., 268.);
+    let unscrolled = drawn_at(&frame(cx), "approval-a-from-copy");
+    tab_to(cx, "approval-b-waiting");
+    let nodes = frame(cx);
+    let region = drawn_at(&nodes, "approval-region");
+    let before = drawn_at(&nodes, "approval-a-from-copy");
+    assert!(
+        overflow_below(&nodes, "approval-region") > px(0.) && inside(window, region),
+        "premise: the region scrolls as a whole: {region:?}, {:?}",
+        overflow_below(&nodes, "approval-region")
+    );
+    assert!(
+        before.top() < unscrolled.top() - px(1.)
+            && before.top() >= region.top() + crate::focus::REVEAL_MARGIN
+            && inside(region, before),
+        "premise: Tab scrolled the region a little and left Copy ID in view: {unscrolled:?}, then {before:?} in {region:?}"
+    );
+    keys(cx, "enter");
+    settle(cx);
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("approval-b-from-copy"),
+        "premise: focus moved to the card that opened"
+    );
+    let after = drawn_at(&frame(cx), "approval-b-from-copy");
+    assert!(
+        same_place(before, after),
+        "nothing scrolled: {before:?}, then {after:?}"
+    );
 }
 
 // ---- Presses and focus -----------------------------------------------------------------------------------------------

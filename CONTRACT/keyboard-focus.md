@@ -71,6 +71,8 @@ the test in R-8E0C9.
 - R-RVVD7: While the selected session's host cannot be reached, focus rests on its Session unavailable card, whose text
   the keys scroll.
 - R-CAC7H: Choosing a session, including the one already selected, focuses its terminal.
+- R-613A0: Choosing another waiting approval request while its header holds focus moves focus to the card that opens, on
+  a control that answers nothing; with a dialog or menu open, focus goes there instead (R-EN4P4).
 
 **Opening and closing**
 
@@ -430,6 +432,20 @@ test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::the_card_is_a
 Choosing means clicking its row, for example.
 
 enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::choosing_a_session_focuses_its_terminal_and_makes_it_home
+
+### R-613A0: Choosing a waiting request keeps the keyboard on it
+
+The control is the card's Copy ID button, which every card has, so another Enter answers nothing, and it is in view. A
+request that opens because another one was answered or withdrawn takes no focus (R-GF2M4). Why: the chosen header goes
+away, and focus would otherwise go home to a terminal, which takes the next Tab or Enter (R-S0XCJ, R-Y35VV).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_header_chosen_from_the_keyboard_opens_its_card_and_pauses_the_answers,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_header_chosen_over_a_dialog_leaves_the_keyboard_in_the_dialog,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::in_a_tiny_window_a_chosen_header_scrolls_to_the_focused_control,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_chosen_header_scrolls_nothing_when_the_focused_control_shows,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_card_that_opens_by_itself_takes_no_focus,
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_region_that_scrolls_again_starts_at_its_top
 
 ### R-YNKQ8: Confirmations the user asked for start on the confirming button
 
