@@ -5317,7 +5317,8 @@ pub(crate) fn notification_cell()
 ///   `sessions` before taking it; and by `serve`'s startup reclaim
 ///   (`host_reclaim`), around its scan for orphaned hosts and its removal
 ///   of the sockets that scan found gone, after the same reading of
-///   `sessions` and before the reclaim ends any host.
+///   `sessions` and before the reclaim ends any host, and around each removal
+///   of the launch records whose hosts it found gone, with their sockets.
 ///   Re-adoption does not take it: it contacts only the one socket a launch
 ///   recorded, which no spawn can be starting. A lifecycle claim comes
 ///   first when one is needed. Host startup and adoption run under the

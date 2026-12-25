@@ -1393,3 +1393,85 @@ async fn an_existing_sessions_dead_tabs_are_cleaned_up_after_a_restart() {
     serving.stop().await;
     retire(state, sup, client).await;
 }
+
+/// Many terminal tabs whose hosts were killed while no supervisor ran are
+/// cleaned up together at the next start, not one after another.
+///
+/// Why: a crash or a power loss leaves a record and a socket file for every
+/// open tab, and removing one takes about three seconds, because the removal
+/// first makes sure nothing listens there any more. One after another, the
+/// tabs of a few busy sessions kept the supervisor from answering for longer
+/// than the app waits for it. Spec: a session with twelve host tabs; its
+/// supervisor is dropped, and every tab's host is killed with SIGKILL, which
+/// leaves its socket file. The next supervisor serves in less than what
+/// twelve removals in turn would take, no tab's record or socket is left by
+/// then, and the agent's host still runs. The bound is the least that serial
+/// removals could need, and about three times the waits of the shared ones,
+/// so a loaded machine does not decide the result.
+#[farhelm_testtrace::test]
+async fn many_dead_tabs_are_cleaned_up_together_at_startup() {
+    const TABS: u32 = 12;
+    let stack = Stack::new().await;
+    let state = stack.state.path();
+    let home = farhelm_teststate::tempdir().expect("home");
+    let (sup, client) = stack.supervisor(tab_seams(home.path())).await;
+    let session = create(&client, stack.work.path()).await;
+    let mut dead = Vec::new();
+    for _ in 0..TABS {
+        let tab = client.open_tab(&session.id).await.expect("open a tab");
+        let socket = tab_host(&sup, &session.id, &tab.id)
+            .await
+            .socket()
+            .to_path_buf();
+        let host = host_process(&socket).expect("the tab's host runs");
+        dead.push((tab_record(state, &session.id, &tab.id), socket, host));
+    }
+    let agent_socket = agent_host(&sup, &session.id).await.socket().to_path_buf();
+    retire(state, sup, client).await;
+    for (_, _, host) in &dead {
+        // SAFETY: ending processes this test's supervisor started, found by
+        // each host's socket.
+        assert_eq!(unsafe { libc::kill(*host as i32, libc::SIGKILL) }, 0);
+    }
+    for (_, _, host) in &dead {
+        wait_until_pid_gone(*host, WAIT_SECS).await;
+    }
+
+    let (sup, client) = stack.supervisor(tab_seams(home.path())).await;
+    // Checked after the constructor, whose reload already looks at these
+    // records: had it cleaned them up, the time below would measure nothing.
+    let left = host_socket_names(state);
+    for (record, socket, _) in &dead {
+        assert!(
+            record.exists() && left.contains(&socket_name(socket)),
+            "premise: the killed host's record and socket file are left for the reclaim"
+        );
+    }
+    let started = std::time::Instant::now();
+    let serving = crate::hook_identity::ServeTask::spawn(&sup, state).await;
+    let took = started.elapsed();
+    let sockets = host_socket_names(state);
+    for (record, socket, _) in &dead {
+        assert!(!record.exists(), "{} is left", record.display());
+        assert!(
+            !sockets.contains(&socket_name(socket)),
+            "{} is left",
+            socket.display()
+        );
+    }
+    // Each removal waits at least this long before it believes that nothing
+    // listens at the socket.
+    let one_removal = farhelm_supervisor::hosts::ClientDeadlines::default().refusal_window;
+    let in_turn = one_removal * TABS;
+    assert!(
+        took < in_turn,
+        "the start took {took:?}; the removals in turn would take {in_turn:?}"
+    );
+    assert!(
+        host_process(&agent_socket).is_some(),
+        "the agent's host still runs"
+    );
+    client.delete_session(&session.id).await.expect("delete");
+    serving.stop().await;
+    retire(state, sup, client).await;
+}

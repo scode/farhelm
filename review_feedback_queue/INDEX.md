@@ -611,10 +611,6 @@ consequences.
   (`direct_agent/runtime.rs:3218`) shows a prompt as sent or queued before any checkpoint holds it, so one sent just
   before the supervisor stops vanishes unnamed (`R-4TAK1` may accept it).
 
-- [`stale-tab-sockets-delay-startup.md`](stale-tab-sockets-delay-startup.md) — After a power loss, `remove_ended_socket`
-  (`host_reclaim.rs:748`) clears dead tabs' sockets one at a time, 3 s each, before the supervisor serves, so with about
-  seven tabs the desktop app gives up at 35 s.
-
 - [`wide-keycap-past-cap-breaks-terminal-view.md`](wide-keycap-past-cap-breaks-terminal-view.md) — Past the 64 MiB
   cell-extras cap, a widened keycap base becomes a wide ASCII cell that `row_from_cells` (`grid_output.rs:210`) cannot
   encode, so every attach fails and the app reattaches twice a second.

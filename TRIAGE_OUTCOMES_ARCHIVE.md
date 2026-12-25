@@ -70440,3 +70440,29 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   itself triggers. About 130 lines, tests included. The rule states the behavior.
 - Execution: Fixed as decided. Change `pzzsqxuu`, bookmark `plan/agents-start-behind-wrappers/01-reports-settle`,
   [#6358](https://github.com/scode/farhelm/pull/6358/changes).
+
+## stale-tab-sockets-delay-startup.md
+
+- Outcome: `fix code`
+- Assessment: After a crash or reboot leaves many terminals behind, you open Farhelm. It cleans them up one at a time,
+  which can take longer than the app is willing to wait, so the app reports that it could not start. Opening it again
+  works. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/farhelm-supervisor/src/service/core/host_launch.rs:866-869 holds the exclusive launch lock for a whole socket
+  removal, and service/core/host_reclaim.rs:748 does this once per record, so removals queue behind each other. Each can
+  wait out the 3 s refusal window (hosts/client.rs:158). The cleanup runs before the service accepts connections
+  (service/core.rs:9015-9031) with a 60 s budget whose comment (host_reclaim.rs:170-187) says "everything runs at once,
+  so this bounds the slowest item, not their sum". R-S9BVK likewise says the work runs at once. The app waits 35 s: 20 s
+  (core.rs:18058, 18023) plus 15 s (crates/farhelm-desktop/src/lib.rs:1488), then fails (692-698). The orphan scan
+  already removes many sockets under one hold (host_reclaim.rs:786-835). Not verified: The totals are sums of named
+  waits, not measurements. How many leftovers a real crash or reboot produces is not known. Bucket: `high`. `other` is
+  arguable: opening the app again recovers and nothing is lost.
+- Decision: One question settled 29 findings: "Should one slow, failed or oversized thing be kept from breaking or
+  blocking everything around it?" The maintainer chose "Fix all" on 2026-12-24: Farhelm retries a failed check before
+  giving up, does slow work without holding up other actions, and refuses an oversized request instead of dropping the
+  connection. Whatever it does to be faster falls back to the slower way when it fails. For this finding that means
+  `fix code`.
+- Completion criteria: Settle the records at once, then remove their sockets together under one hold of the lock, as the
+  orphan scan already does. The alternative is a cleanup budget shorter than the app's wait. About 70 lines, tests
+  included.
+- Execution: Fixed as decided. Change `pptpwuko`, bookmark `plan/agents-start-behind-wrappers/02-reclaim-together`,
+  [#6359](https://github.com/scode/farhelm/pull/6359/changes).
