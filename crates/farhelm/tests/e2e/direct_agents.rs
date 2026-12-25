@@ -61,14 +61,14 @@ const WAIT_SECS: u64 = 60;
 /// every received message to, and a marker unique to this test that names
 /// the agent's protocol session (`--session-id`) and so appears on its
 /// command line, where the process checks find it.
-struct FakeAcp {
+pub(crate) struct FakeAcp {
     work: farhelm_teststate::TestDir,
     log: PathBuf,
     marker: String,
 }
 
 impl FakeAcp {
-    fn new() -> FakeAcp {
+    pub(crate) fn new() -> FakeAcp {
         let work = farhelm_teststate::tempdir().expect("agent working directory");
         let log = work.path().join("fake-acp.log");
         FakeAcp {
@@ -83,7 +83,7 @@ impl FakeAcp {
     }
 
     /// The fake agent's own command, with `extra` flags after the fixed ones.
-    fn agent_argv(&self, extra: &[&str]) -> Vec<String> {
+    pub(crate) fn agent_argv(&self, extra: &[&str]) -> Vec<String> {
         let mut argv = vec![
             fixtures_bin().to_string(),
             "fake-acp".to_string(),
@@ -99,7 +99,7 @@ impl FakeAcp {
     /// An Antigravity (Farhelm) agent launch, Guarded, running `start` where
     /// the helm would run `agy acp`: the shape the helm's compiler gives a
     /// direct agent (no `{farhelm_args}`, no resume command).
-    fn launch_of(start: Vec<String>) -> SessionLaunch {
+    pub(crate) fn launch_of(start: Vec<String>) -> SessionLaunch {
         SessionLaunch::Agent {
             custom_reporting: None,
             selection: LaunchSelection {
@@ -185,7 +185,12 @@ impl FakeAcp {
 
 /// Create a direct agent session for `launch` in `fake`'s directory, with
 /// `prompt` as its initial prompt.
-async fn create(h: &Harness, fake: &FakeAcp, launch: SessionLaunch, prompt: &str) -> SessionInfo {
+pub(crate) async fn create(
+    h: &Harness,
+    fake: &FakeAcp,
+    launch: SessionLaunch,
+    prompt: &str,
+) -> SessionInfo {
     let session = h
         .client
         .create_session_with_extras(
@@ -206,7 +211,7 @@ async fn create(h: &Harness, fake: &FakeAcp, launch: SessionLaunch, prompt: &str
 }
 
 /// Wait until session `id` lists with `status`, returning its row.
-async fn wait_for_status(h: &Harness, id: &str, status: SessionStatus) -> SessionInfo {
+pub(crate) async fn wait_for_status(h: &Harness, id: &str, status: SessionStatus) -> SessionInfo {
     let what = format!("session {id} listing as {status:?}");
     let rows = wait_for_listing(&h.client, WAIT_SECS, &what, |rows| {
         rows.iter().any(|row| row.id == id && row.status == status)

@@ -295,7 +295,8 @@ R-WJ1HG (the process-cleanup part) says when this happens. A container that stop
 warning (R-S3YVB).
 
 enforced_by: test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_podman_stop_warns_without_failing_stop_or_tab_close,
-test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_podman_stop_warns_on_restart_and_in_the_delete_reply
+test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_podman_stop_warns_on_restart_and_in_the_delete_reply,
+test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_podman_stop_warns_on_a_direct_agents_restart
 
 ### R-0NRH2: A later Podman cleanup failure updates the warning
 

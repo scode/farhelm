@@ -1,6 +1,7 @@
 //! Scope attribution and signal ordering through the supervisor's public
 //! lifecycle actions, with stand-ins for conmon and Podman.
 
+use crate::direct_agents::{self, FakeAcp};
 use crate::harness::*;
 use crate::terminal_tabs::wait_for_shell;
 use farhelm_proto::text::shell_quote;
@@ -372,4 +373,66 @@ async fn failed_podman_stop_warns_on_restart_and_in_the_delete_reply() {
             .iter()
             .any(|listed| listed.id == session.id)
     );
+}
+
+/// Why: Restart cleans up after a directly integrated agent on a path of its
+/// own, which dropped what Podman reported. The container could run on with
+/// nothing said (R-WJ1HG, R-RZNNN).
+///
+/// Specified: Podman cannot confirm that it stopped the container of a
+/// directly integrated agent that is restarted. The Restart succeeds, and the
+/// session shows one warning naming the container, recorded against the
+/// launch that started it and not the new one.
+#[farhelm_testtrace::test]
+async fn failed_podman_stop_warns_on_a_direct_agents_restart() {
+    let fixture = PodmanFixture::new(true);
+    let Some(h) = fixture
+        .harness("failed_podman_stop_warns_on_a_direct_agents_restart")
+        .await
+    else {
+        return;
+    };
+    let id = "a".repeat(64);
+    let fake = FakeAcp::new();
+    // Only the first launch starts the container. The monitor must not hold
+    // the agent's stdout, which carries its protocol.
+    let script = format!(
+        "if [ ! -s {} ]; then {} > /dev/null & fi\nexec \"$@\"\n",
+        shell_quote(
+            fixture
+                .work
+                .path()
+                .join(format!("{id}.pid"))
+                .to_str()
+                .unwrap()
+        ),
+        fixture.monitor_command(&id, false),
+    );
+    let mut argv = ["sh", "-c", &script, "sh"].map(String::from).to_vec();
+    argv.extend(fake.agent_argv(&[]));
+    let session = direct_agents::create(&h, &fake, FakeAcp::launch_of(argv), "text hello").await;
+    let (pid, _guard) = fixture
+        .monitor_in_scope(&id, &unit_name(&session.id, 0).unwrap())
+        .await;
+    direct_agents::wait_for_status(&h, &session.id, SessionStatus::Idle).await;
+    assert!(podman_notices(&h, &session.id).await.is_empty(), "premise");
+
+    h.client.restart_session(&session.id, true).await.unwrap();
+    wait_until_pid_gone(pid, 10).await;
+    let notices = podman_notices(&h, &session.id).await;
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].text.contains(&id));
+    let store = SessionStore::open(&h.state.path().join("supervisor.db"), false)
+        .await
+        .unwrap();
+    for (generation, warned) in [(0, true), (1, false)] {
+        assert_eq!(
+            store
+                .has_session_notification(&session.id, generation, "podman_stop_failed")
+                .await
+                .unwrap(),
+            warned,
+            "launch {generation}"
+        );
+    }
 }

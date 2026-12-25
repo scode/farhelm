@@ -408,7 +408,8 @@ Farhelm falls back to process cleanup and judges whether it completed by R-A2RY0
 tab close tell the user about the Podman failure in the session's notifications.
 
 enforced_by: test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_podman_stop_warns_without_failing_stop_or_tab_close,
-test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_podman_stop_warns_on_restart_and_in_the_delete_reply
+test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_podman_stop_warns_on_restart_and_in_the_delete_reply,
+test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_podman_stop_warns_on_a_direct_agents_restart
 
 ### R-XEDC6: Shared per-user programs belong to whoever started them first
 

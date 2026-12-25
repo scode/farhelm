@@ -2939,6 +2939,10 @@ impl Supervisor {
     /// marker can still be read, and the agent's unmarked foreground tree
     /// would run on beside the new agent resuming the same conversation
     /// (R-VWAAM).
+    ///
+    /// A container that Podman could not confirm stopped gives the session's
+    /// notification here, against the launch the new one has yet to replace,
+    /// also when the sweep is refused (R-WJ1HG, R-RZNNN).
     pub(super) async fn sweep_before_direct_restart(
         &self,
         entry: &SessionEntry,
@@ -2961,7 +2965,7 @@ impl Supervisor {
                 .filter_map(|generation| crate::scope::unit_name(id, generation)),
         );
         units.normalize();
-        super::reap_process_tree(
+        let reaped = super::reap_process_tree(
             &self.seams.scopes,
             units,
             running
@@ -2971,8 +2975,10 @@ impl Supervisor {
             id,
             &super::SweepTarget::AgentOnly,
         )
-        .await?;
-        Ok(())
+        .await;
+        self.notify_podman_cleanup(entry, super::Reaped::from_result(&reaped))
+            .await;
+        reaped.map(drop)
     }
 
     /// End the settled launches' hosts a Restart kept running through its
