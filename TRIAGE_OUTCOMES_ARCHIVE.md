@@ -75947,3 +75947,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   lines, tests included.
 - Execution: Fixed as decided. Change `zsqzupwlplyv`, bookmark `plan/terminal-scrolls-and-draws/02-hidden-tabs`,
   [#6513](https://github.com/scode/farhelm/pull/6513/changes).
+
+## text-size-step-garbles-kept-screen.md
+
+- Outcome: `fix code`
+- Assessment: Your terminal has lost its connection and still shows its last screen. You make the text larger or
+  smaller, and the letters keep their old size inside the newly sized grid, so they overlap or spread apart until the
+  terminal reconnects. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. set_metrics in
+  crates/gui/farhelm-gui/src/terminal.rs:396-401 replaces the metrics and redraws without dropping shaped rows.
+  invalidate_shapes (~1018-1023) is called only for a color change, and rows are shaped only when nothing is cached
+  (~1235-1237). A connected terminal is resized and gets fresh rows; with no stream, fitted
+  (terminal/attached.rs:979-1010) only stores the size. follow_text_size (attached.rs ~3110-3137) goes through
+  set_metrics. Not verified: Not seen on screen; read from source. A live terminal probably shows the same for the
+  moment before its resized screen arrives. Bucket: `other`. Other fits: rare and recovers on reconnect. What settles
+  it: R-KG94Z (crates/gui/farhelm-gui/src/terminal/CONTRACT.md): "A step ... writes `terminal_text_size` to the helm and
+  every terminal shows the new size at once."
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Drop the cached shapes in set_metrics when the metrics change, plus a test. About 40 lines, tests
+  included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`,
+  the queue removal or the changelog fragment), execution blocks and brings the item back to the maintainer.
+- Execution: Fixed as decided. Change `lstyunzurovz`, bookmark `plan/terminal-scrolls-and-draws/03-text-size`,
+  [#6514](https://github.com/scode/farhelm/pull/6514/changes).
