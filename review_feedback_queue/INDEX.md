@@ -1656,10 +1656,6 @@ consequences.
 - [`trailing-custom-agent-discard-while-busy.md`](trailing-custom-agent-discard-while-busy.md) — Custom agent footer
   Discard runs restore() while a save or delete is in flight.
 
-- [`trailing-direct-agent-second-click-refused-file-silent.md`](trailing-direct-agent-second-click-refused-file-silent.md)
-  — A second stationary click on a covered or clipped file link in a direct-agent transcript clears the refusal and
-  stays silent instead of refusing again.
-
 - [`trailing-drift-codex-home-login-shell-escape.md`](trailing-drift-codex-home-login-shell-escape.md) — Private-home
   Codex drift cases regress CODEX_HOME isolation when login-shell startup files export CODEX_HOME.
 
@@ -1931,10 +1927,6 @@ consequences.
   Spec manifest: `crates/farhelm-proto/src/direct_agent/CONTRACT.md` omits `implements_rules = ["R-MC1DX"]` despite
   enforcing the 10-minute (`600_000` ms) voice recording cap (`DIRECT_AGENT_MAX_RECORDING_MS`).
 
-- [`trailing-links-linked-adjacent-label-touching-skips-path.md`](trailing-links-linked-adjacent-label-touching-skips-path.md)
-  — `links::linked` (`direct_agent/links.rs:176-192`) checks containment only on the first touching Markdown label,
-  skipping path shortening inside a second adjacent label when the first ends in a delimiter.
-
 - [`trailing-ensure-snapshot-passes-build-intent-always.md`](trailing-ensure-snapshot-passes-build-intent-always.md) —
   `RecipeBuilds::ensure_snapshot` (`tensorlake/build.rs:559-574`) passes `BuildIntent::Always` with `Some(frozen)` after
   checking `is_building` and `state.snapshot` outside the registry lock, allowing a concurrent finished build or rebuild
@@ -1993,10 +1985,6 @@ consequences.
   When an agent withdraws the highlighted slash command just before Enter and nothing else matches
   (`direct_agent/view.rs:4871`), the unfinished text and attached files are sent as a prompt (`R-51AQN` is unclear,
   `R-5NHH8` may accept it).
-
-- [`trailing-wider-pane-moves-panned-table-links.md`](trailing-wider-pane-moves-panned-table-links.md) —
-  `Tables::columns_moved` (`direct_agent/grid.rs:368`) compares column widths but not the pan, so a link that a wider
-  pane slides under a still pointer can be clicked at once, against `R-NFHM0` and `R-Z6HX9`.
 
 - [`trailing-sideways-swipe-test-cannot-scroll.md`](trailing-sideways-swipe-test-cannot-scroll.md) — Test gap:
   `a_sideways_swipe_pans_one_table` (`direct_agent/tests/tables.rs:168`) asserts that the transcript stays put, but its

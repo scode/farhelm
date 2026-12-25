@@ -3056,8 +3056,7 @@ impl AttachedTerminal {
         if press.link.file_path().is_some() {
             let refusal = if press.file_held_back {
                 self.files.update(cx, |files, cx| files.clear_status(cx));
-                let action = ClickAction::of(event.modifiers, self.platform);
-                Hidden::NotVisible.file_words(action)
+                Some(Hidden::NotVisible)
             } else {
                 // A normal press closes the layer but keeps its disclosure record until release. Replacing the hover
                 // replaces that record, even if the same printed path comes back before mouse-up.
@@ -3075,8 +3074,9 @@ impl AttachedTerminal {
                     files.clicked(&link, press.visibility, released, modifiers, cx)
                 })
             };
-            if let Some(refusal) = refusal {
-                self.refuse(refusal, press.link, press.visibility, cx);
+            let action = ClickAction::of(event.modifiers, self.platform);
+            if let Some(words) = refusal.and_then(|reason| reason.file_words(action)) {
+                self.refuse(words, press.link, press.visibility, cx);
             }
             return;
         }

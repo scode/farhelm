@@ -7616,7 +7616,7 @@ impl DirectAgentView {
             focus::focus_control(&self.transcript_stop, &mark, window, cx);
         }
         tally::count(Stage::TablesVisited, grids.len());
-        let moved = self.tables.columns_moved(&grids);
+        let moved = self.tables.moved_sideways(&grids);
         if !moved.is_empty() {
             let pointer = window.mouse_position();
             let over = moved.iter().any(|rows| self.on_rows(rows, pointer));
@@ -10634,6 +10634,22 @@ mod path_tests {
         });
         let (shown, hits) = sentence("closed".into(), 2, &transcript.rows()[2]);
         assert_eq!(shown.shown_text(), "/workspace/inbox/…/voice-1.wav notes");
+        assert_eq!(hits, [LinkTarget::Label, LinkTarget::Label]);
+    }
+
+    /// Labels written side by side are separate links, and a long path in the second must be as readable as one in the
+    /// first (R-Z6HX9). Both are drawn short, and each label is still one link, with none made of its path.
+    #[test]
+    fn a_label_right_after_another_shortens_its_path() {
+        let path = "/workspace/inbox/recordings/voice-1.wav";
+        let mut transcript = Transcript::default();
+        transcript.apply(DirectAgentOutput::AssistantTextDelta {
+            observed_at_ms: None,
+            text: format!("[{path} ](/a)[{path}](/b)"),
+        });
+        let (shown, hits) = sentence("touching".into(), 0, &transcript.rows()[0]);
+        let short = "/workspace/inbox/…/voice-1.wav";
+        assert_eq!(shown.shown_text(), format!("{short} {short}"));
         assert_eq!(hits, [LinkTarget::Label, LinkTarget::Label]);
     }
 

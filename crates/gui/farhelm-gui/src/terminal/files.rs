@@ -341,8 +341,9 @@ impl FileLinks {
     /// ([`download`]), and with Shift added copies its contents into the clipboard instead ([`copy`]); see
     /// [`ClickAction`]. The owner calls this only when the press and release refer to the same painted disclosure and
     /// the press was about it ([`disclosure::file_press_counts`]).
-    /// At release an observed cover still refuses the click, though a hidden panel is normal after a press closes it,
-    /// and the refusal names what the click asked for. If the host check no longer applies to these cells and path, or
+    /// At release an observed cover still refuses the click, though a hidden panel is normal after a press closes it.
+    /// A refusal comes back as its reason, which the owner words for what the click asked for ([`Hidden::file_words`])
+    /// and may have to give again for another click. If the host check no longer applies to these cells and path, or
     /// found no downloadable file (a file over the limit included), the click stays silent: no transfer and no refusal,
     /// since a refusal's advice to hover again could not lead anywhere.
     pub(crate) fn clicked(
@@ -352,7 +353,7 @@ impl FileLinks {
         released: Result<(), Hidden>,
         modifiers: Modifiers,
         cx: &mut Context<Self>,
-    ) -> Option<&'static str> {
+    ) -> Option<Hidden> {
         if !self.ready_for(link) {
             return None;
         }
@@ -391,7 +392,7 @@ impl FileLinks {
             }
         };
         self.clear_status(cx);
-        refusal.file_words(action)
+        Some(refusal)
     }
 }
 
