@@ -54,12 +54,16 @@
 //! over it to name it ([`open_naming`]; R-29D8Z: the naming dialog is the rename editor in naming mode, "without
 //! holding up agent startup"). Only that mode starts with the whole name selected, so typing replaces it, and treats a
 //! save of the name the session has now as keeping it, closing with no request: the user who presses Enter on the
-//! created name accepted it, and ordinary Rename sends even an unchanged title so the supervisor judges it. A changed
-//! name is an ordinary rename. However it closes, focus goes to the new session's terminal ([`ReturnTo::Home`], as for
-//! the shortcut), which takes no input while the editor is up, since the editor is a modal dialog over it.
+//! created name accepted it, and ordinary Rename sends even an unchanged title so the supervisor judges it. The new
+//! session's agent may already be renaming it by then, so a title pushed while the whole name is selected is selected
+//! whole again: the user who starts typing still replaces the name, whichever one is shown (R-GSGD4). A user who
+//! has moved the caret means to change the name rather than replace it, so the field still takes the new title but does
+//! not select it. A changed name is an ordinary rename. However it closes, focus goes to the new session's terminal
+//! ([`ReturnTo::Home`], as for the shortcut), which takes no input while the editor is up, since the editor is a modal
+//! dialog over it.
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::rc::Rc;
 
@@ -440,14 +444,23 @@ impl RenameEditor {
     }
 
     /// The store changed: follow the session's title where the draft allows, and recompute whether the listing proves
-    /// the session gone. A listing that proves nothing leaves the last known title available for naming mode.
+    /// the session gone. A listing that proves nothing leaves the last known title available for naming mode, which
+    /// also keeps the whole name selected if it was.
     fn pushed(&mut self, store: &Entity<HelmStore>, window: &mut Window, cx: &mut Context<Self>) {
         let collections = store.read(cx).collections();
         let title = self.subject.title(collections);
         self.unavailable = self.subject.unavailable(collections, title.is_some());
         if let Some(title) = title {
             self.current = HostText::from_host(title.as_str());
+            // Following a new title replaces the field's text, which drops its selection. While the whole name is still
+            // selected, typing has to replace whatever name is shown, not join it (the module docs' "Naming mode").
+            let input = self.title.input();
+            let all_selected = self.subject.naming_session()
+                && input.selected_range(cx) == (0..input.text(cx).len());
             self.title.follow(&title, window, cx);
+            if all_selected {
+                self.title.input().select_all(window, cx);
+            }
         }
         cx.notify();
     }
