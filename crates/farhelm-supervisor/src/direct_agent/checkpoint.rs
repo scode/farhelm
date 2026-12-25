@@ -73,6 +73,14 @@
 //! exactly that. A resolved question in either transcript is an ordinary
 //! event.
 //!
+//! Format 9 has format 8's body, field for field. Its number is what tells
+//! its permission requests apart from those of earlier builds, which could
+//! misread, shorten or lose part of what a request or a tool call message
+//! said. Nothing in an older state shows whether that happened, so a restore
+//! from one trusts none of it: a waiting request can only be refused, and a
+//! running call's kept action is forgotten
+//! ([`super::driver::DirectAgentDriver::on_restored`]).
+//!
 //! All formats decode through the same reader. The
 //! parts that hold the stream's own types (transcript events, the driver's
 //! session meta and plan) are kept as JSON values and decoded tolerantly:
@@ -133,8 +141,13 @@ pub(crate) const FORMAT_V6: u16 = 6;
 /// Format 7 introduced the lost-tool-state guard and waiting prompts' IDs.
 pub(crate) const FORMAT_V7: u16 = 7;
 
-/// This build writes format 8 even when the agent never asked a question.
+/// Format 8 introduced the forms an agent asked the user to fill in.
 pub(crate) const FORMAT_V8: u16 = 8;
+
+/// The format this build writes. It has format 8's fields; the number says
+/// that any details saved with a request were read whole by the build that
+/// wrote them (module docs).
+pub(crate) const FORMAT_V9: u16 = 9;
 
 /// The most a checkpoint this build writes may hold. Well under the agent
 /// host's `MAX_CHECKPOINT` (16 MiB): the budgets below keep a checkpoint
@@ -168,12 +181,12 @@ pub(crate) const MAX_INTENT_BYTES: usize = 2 * 1024 * 1024;
 /// The most stderr lines kept for an error excerpt.
 pub(crate) const MAX_STDERR_TAIL: usize = 5;
 
-// ---- Formats 1 to 8 ---------------------------------------------------------------
+// ---- Formats 1 to 9 ---------------------------------------------------------------
 //
 // Frozen: R-AE47K. Fields are never renamed, retyped or removed, and none
 // is added without a new format. The outer body keeps format 1's shape.
 
-/// The common body, as this build writes it (in format 8).
+/// The common body, as this build writes it (in format 9).
 #[derive(Debug, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CheckpointV1Out {
@@ -272,6 +285,10 @@ pub(crate) struct ExitV1 {
 /// in: checked, bounded and fitted.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Restored {
+    /// The format the checkpoint was written in. The driver needs it because
+    /// some of what older builds saved can't be trusted, and the state
+    /// itself doesn't say which (R-AE47K).
+    pub(crate) format: u16,
     pub(crate) plan: LaunchPlan,
     pub(crate) protocol: String,
     pub(crate) driver: Value,
@@ -332,12 +349,12 @@ impl Unreadable {
     /// newer build that writes a format this one knows keeps its frozen
     /// fields as they were (R-AE47K), so this build still reads it.
     pub(crate) fn is_newer_format(&self) -> bool {
-        matches!(self, Self::Format(format) if *format > FORMAT_V8)
+        matches!(self, Self::Format(format) if *format > FORMAT_V9)
     }
 }
 
 /// Encode a body as a checkpoint of the format this build writes,
-/// [`FORMAT_V8`]. A body over [`CHECKPOINT_BUDGET`] is shed from the oldest
+/// [`FORMAT_V9`]. A body over [`CHECKPOINT_BUDGET`] is shed from the oldest
 /// transcript until it fits, with the drop marked; the set-aside transcript
 /// of an interrupted history load goes first.
 ///
@@ -346,7 +363,7 @@ pub(crate) fn encode(mut body: CheckpointV1Out) -> Vec<u8> {
     loop {
         let mut blob = Vec::with_capacity(64 * 1024);
         blob.extend_from_slice(&MAGIC);
-        blob.extend_from_slice(&FORMAT_V8.to_be_bytes());
+        blob.extend_from_slice(&FORMAT_V9.to_be_bytes());
         serde_json::to_writer(&mut blob, &body).expect("a checkpoint body always encodes");
         if blob.len() <= CHECKPOINT_BUDGET {
             return blob;
@@ -394,7 +411,7 @@ pub(crate) fn decode(blob: &[u8]) -> Result<Restored, Unreadable> {
             .and_then(only_format_one)
             .and_then(|restored| intents_fit(FORMAT_V1, restored))
             .and_then(|restored| driver_fits(FORMAT_V1, restored)),
-        FORMAT_V2..=FORMAT_V8 => decode_body(version, &blob[6..])
+        FORMAT_V2..=FORMAT_V9 => decode_body(version, &blob[6..])
             .and_then(|restored| intents_fit(version, restored))
             .and_then(|restored| driver_fits(version, restored)),
         other => Err(Unreadable::Format(other)),
@@ -566,6 +583,7 @@ fn decode_body(format: u16, body: &[u8]) -> Result<Restored, Unreadable> {
         .collect();
     let transcript = restore_events(format, runtime.transcript);
     Ok(Restored {
+        format,
         plan,
         protocol: body.protocol,
         driver: body.driver,

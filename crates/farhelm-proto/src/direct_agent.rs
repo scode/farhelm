@@ -566,8 +566,8 @@ pub enum PlanStatus {
 /// the call: what the user approves is what this request says, and nothing the request names changes while it waits. A
 /// request that gives its call a title other than the call's own can have the call's own title as its body's first part
 /// (R-2G0T3), so the ask bar shows a command the request's summary title would hide; a viewer draws it as any body. A
-/// request the supervisor holds from a checkpoint written before requests carried their action has empty `locations`
-/// and `body`, and is answered only as a refusal (R-6A50T, R-2G0T3).
+/// request the supervisor holds from a checkpoint whose saved action is missing, or is no longer trusted because an
+/// older build wrote it, has empty `locations` and `body`, and is answered only as a refusal (R-6A50T, R-2G0T3).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PermissionRequest {
     /// Supervisor-assigned, unique among the session's requests while it waits; echoed back in the answer.

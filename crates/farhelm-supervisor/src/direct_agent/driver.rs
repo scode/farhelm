@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// Stored in every checkpoint, the host's initial one included, so a
 /// supervisor that adopts the host learns what it runs from the host alone.
-/// Part of checkpoint formats 1 to 8, so frozen like them: a field is
+/// Part of checkpoint formats 1 to 9, so frozen like them: a field is
 /// never changed or removed (`CONTRACT.md`, R-AE47K).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -513,10 +513,14 @@ pub(crate) trait DirectAgentDriver: Send {
     /// it leaves repeats as nothing. Events only: nothing is sent from a
     /// restore, which no admission check covers.
     ///
+    /// `format` is the checkpoint's. A driver that no longer trusts what
+    /// older builds saved needs it, since the state doesn't say which build
+    /// wrote it.
+    ///
     /// `unrecorded_loss` says that the run may have lost output that the
     /// saved state does not account for, since its format could not
     /// (`Restored::unrecorded_loss`).
-    fn on_restored(&mut self, unrecorded_loss: bool, out: &mut Effects);
+    fn on_restored(&mut self, format: u16, unrecorded_loss: bool, out: &mut Effects);
     /// Where the protocol session stands: [`DriverView::phase`] without
     /// building the rest of the view, for the runtime's per-line checks.
     fn phase(&self) -> DriverPhase;

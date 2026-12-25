@@ -4635,30 +4635,6 @@
   condition to the rule, or point it at the rule that has it. No code change.
 - Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
-## trailing-upgraded-checkpoint-keeps-misread-approval-details.md
-
-- Outcome: `fix code`
-- Assessment: An agent asked for permission in a form an older Farhelm could not fully read, and the question was still
-  open when you updated Farhelm. The new version would refuse such a request, but it keeps this old one with Allow
-  available, although part of what it asks may not be shown. Confirmed. Checked on main (`230cbcdb1`) by reading the
-  code, not reproduced. 4533e73dd (#5959) and d2c39c26e (#5963), both first in v0.48.0-rc.11, made Farhelm cancel
-  requests with unreadable details. They act when a message arrives; state saved by an older version holds only the
-  already reduced details, and restore (direct_agent/acp.rs:1495 onward) cannot tell that anything was missing. The
-  latest stable release, v0.47.0, does not have the fixes, so the next stable update is where it could happen.
-  Correction: saved-state formats now go up to 8, not the number in the finding. Not verified: No agent is known to send
-  such malformed details. Bucket: `other`. `other` fits what is established. It would be `highest` if an agent were
-  shown sending such requests.
-- Decision: One question settled 25 findings: "Can these very rare cases stay as they are, although the result would
-  matter?" The maintainer chose "Fix the 13 where Farhelm would act wrongly or leave you stuck, leave the rest" on
-  2026-12-24: Fixes the cases where Farhelm acts on a machine or service it didn't check, weakens an approval, leaves an
-  agent running unseen, or loses your words or a control you need. Leaves lost notices after a double failure, very
-  narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
-  harmless twice in November. For this finding that means `fix code`.
-- Completion criteria: Withhold Allow on every permission request carried over from a saved format older than the fix,
-  with the existing "may be outdated" warning; the agent can ask again. It fits in PR 6 of
-  chat-answers-match-the-screen. Cost: honest waiting requests lose Allow once too. About 40 lines, tests included.
-- Execution: planned in `plans/queue/direct-approvals-show-the-action.md`
-
 ## trailing-enter-sends-fragment-when-default-withdrawn.md
 
 - Outcome: `fix spec+code`
