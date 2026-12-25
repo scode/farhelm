@@ -172,6 +172,7 @@ class OperatorImport(unittest.TestCase):
                     steps = self.operate(task, groups, message)
                     if pair == 'fresh':
                         self.check_window_import(run, steps)
+                    self.check_desktop_import(run, pair, steps)
                     rows = {}
                     for key in task['checks']:
                         visual = {field: f'{key} showed {field}' for field in states(pair, key)}
@@ -222,6 +223,49 @@ class OperatorImport(unittest.TestCase):
         self.assertEqual([s['source'] for s in steps[1:] if s['source'] != 'automatic'],
                          ['terminal'] + ['control'] * (len(offered) - 1))
         return steps
+
+    def check_desktop_import(self, run, pair, steps):
+        """The app may change its process only at an assigned relaunch, and has to change it there.
+
+        An unexpected restart is a crash the later checks would miss. A relaunch that kept the process never happened,
+        so whatever it was meant to show is unproved.
+        """
+        entry = run.selected(pair)
+        by_action = {step['action']: step for step in steps}
+        completed, failures, problem = skydive.reconcile(run, pair, steps)
+        self.assertEqual((list(completed), failures, problem), (list(by_action), {}, None))
+        stored = entry['trial_desktop']
+        self.assertEqual(skydive.reconcile(run, pair, steps), (completed, failures, problem))
+        self.assertEqual(entry['trial_desktop'], stored)
+
+        other = dict(pid=99, start='99')
+        before = {action: by_action[previous]['facts'].get('desktop')
+                  for previous, action in zip(by_action, list(by_action)[1:])}
+        cases = {key: other for key in ('feed', 'before-remove', 'peer', 'terminal', 'preserved', 'before-quit',
+                                        'reopen', 'frame1', 'frame5', 'frame19')}
+        cases.update({key: before.get(key) for key in ('bell', 'normal', 'launch-again')})
+        for action in cases.keys() & by_action.keys():
+            with self.subTest(pair=pair, action=action):
+                changed = json.loads(json.dumps(steps))
+                facts = changed[list(by_action).index(action)]['facts']
+                facts['desktop'] = cases[action]
+                facts['versions']['desktop_pids'] = [cases[action]['pid']]
+                for sample in facts.get('samples', []):
+                    sample['frame']['pid'] = 99
+                if 'frame' in facts:
+                    facts['frame']['pid'] = 99
+                if 'frames' in facts:
+                    # The last marker repeats its frame here. A mismatch
+                    # would be refused before the process is compared.
+                    facts['frames'][-1]['pid'] = 99
+                prefix, failures, problem = skydive.reconcile(run, pair, changed)
+                self.assertNotIn(action, prefix)
+                self.assertFalse(failures)
+                self.assertIn('unexpected desktop identity', problem)
+        if 'reopen' in by_action:
+            changed = json.loads(json.dumps(steps))
+            changed[list(by_action).index('reopen')]['facts']['transition']['launched_desktop_pids'] = [99]
+            self.assertIn('another desktop process', skydive.reconcile(run, pair, changed)[2])
 
     def check_window_import(self, run, steps):
         """F9 still matters if F10 and F19 both show exactly the expected restored window."""
@@ -336,6 +380,11 @@ class OperatorImport(unittest.TestCase):
                                                      'override', 'seed-old', 'seed-state', 'continuity-before')
         version = (previous if old else candidate)[1:]
         pid = 1 if old or action == 'pending' else 2
+        # P2 and the historical pairs relaunch the candidate once more.
+        if action in ('bell', 'launch-again', 'reopen') or (action == 'extra' and pair not in FRESH_PAIRS):
+            pid = 3
+        elif action == 'normal':
+            pid = 4
         live = dict(installed=version, bundle=version, cli={'stdout': 'farhelm ' + version},
                     desktop_pids=[] if action == 'installed' else [pid],
                     running_versions=[previous[1:] if action == 'pending' else version])
