@@ -1452,6 +1452,137 @@ async fn a_gap_keeps_the_emulator_and_asks_for_a_redraw() {
     );
 }
 
+/// Lost output that cut a control sequence short does not take the text
+/// after it along.
+///
+/// Why: the terminal kept waiting for the end of a title the loss had cut,
+/// and took everything after the gap for the rest of it, so a session showed
+/// nothing new until some later sequence happened to end the title. Specified:
+/// after `ab` and the beginning of a title, a gap, and `def`, the screen shows
+/// `abdef` and the title set before the loss is unchanged. When the gap ends
+/// inside a title, the part after it cannot be told from output, so it shows
+/// as text, and what follows it shows too.
+#[farhelm_testtrace::test]
+async fn a_control_sequence_cut_by_a_gap_does_not_swallow_the_output_after_it() {
+    let stand_in = StandIn::new();
+    let (terminal, mut server, _) = adopt(&stand_in, Adoption::Fresh, &info(0), options()).await;
+    let before = b"\x1b]2;kept\x07ab\x1b]2;cut";
+    let start = before.len() as u64;
+    server.output(0, before).await;
+    server
+        .send(&HostMessage::Gap {
+            from: start,
+            to: 100,
+            resizes: 0,
+            size: Size { cols: 80, rows: 24 },
+        })
+        .await;
+    server.output(100, b"def").await;
+    wait_until(&terminal, "the output after the gap", screen_has("abdef")).await;
+    assert_eq!(terminal.title(), "kept", "the cut title is not set");
+
+    server.output(103, b"\r\n\x1b]2;cut").await;
+    server
+        .send(&HostMessage::Gap {
+            from: 112,
+            to: 200,
+            resizes: 0,
+            size: Size { cols: 80, rows: 24 },
+        })
+        .await;
+    server.output(200, b"rest\x07 and on").await;
+    wait_until(
+        &terminal,
+        "the rest of the title and the output after it",
+        screen_has("rest and on"),
+    )
+    .await;
+    assert_eq!(terminal.title(), "kept");
+}
+
+/// A gap in which only resizes were lost leaves an unfinished control
+/// sequence alone.
+///
+/// Why: a host short of room can drop a resize record and keep all the
+/// output around it. The output after such a gap is the rest of what came
+/// before it, and dropping the unfinished sequence there would break one
+/// that arrived whole. Specified: the first half of a title, a gap at the
+/// same offset with one more resize, then the title's second half and `on`
+/// set the whole title and show only `on`.
+#[farhelm_testtrace::test]
+async fn a_gap_of_resizes_alone_cuts_no_control_sequence() {
+    let stand_in = StandIn::new();
+    let (terminal, mut server, _) = adopt(&stand_in, Adoption::Fresh, &info(0), options()).await;
+    let before = b"\x1b]2;whole ";
+    let start = before.len() as u64;
+    server.output(0, before).await;
+    server
+        .send(&HostMessage::Gap {
+            from: start,
+            to: start,
+            resizes: 1,
+            size: Size { cols: 80, rows: 24 },
+        })
+        .await;
+    server.output(start, b"title\x07on").await;
+    wait_until(&terminal, "the output after the gap", screen_has("on")).await;
+    assert_eq!(
+        terminal.status().position.resizes,
+        1,
+        "premise: the gap was applied"
+    );
+    assert_eq!(terminal.title(), "whole title");
+    assert_eq!(terminal.screen_tail(4096).trim(), "on");
+}
+
+/// An update that a gap draws in the middle of a replay answers nothing an
+/// earlier supervisor was sent.
+///
+/// Why: a gap ends the wait for an open update's end, and draws it with the
+/// effects the runtime gives it. The update's bytes were sent to an earlier
+/// supervisor, which answered the query in them, so an answer now would be
+/// typed into the program (effects follow the bytes, R-0M7ZV). Specified:
+/// with 60 bytes journaled and sent, an update start and DA1, a gap to 50 at
+/// the same size, the rest of the replay and a live status request, the
+/// first input the program gets is the status answer.
+#[farhelm_testtrace::test]
+async fn an_update_drawn_at_a_gap_answers_nothing_seen() {
+    let stand_in = StandIn::new();
+    let seen = Info {
+        delivered_end: 60,
+        ..info(60)
+    };
+    let (terminal, mut server, _) = adopt(&stand_in, Adoption::Recovered, &seen, options()).await;
+    server.output(0, b"\x1b[?2026h\x1b[c").await;
+    server
+        .send(&HostMessage::Gap {
+            from: 11,
+            to: 50,
+            resizes: 0,
+            size: Size { cols: 80, rows: 24 },
+        })
+        .await;
+    server.output(50, b"after it\r\n").await;
+    wait_until(&terminal, "the replay", |terminal| {
+        terminal.status().caught_up
+    })
+    .await;
+    assert!(
+        terminal.screen_tail(4096).contains("after it"),
+        "premise: the update no longer holds output back"
+    );
+    server.output(60, b"\x1b[5n").await;
+    // The redraw the gap asks for resizes the terminal first.
+    let answer = loop {
+        match server.next().await {
+            ClientMessage::Input(data) => break data,
+            ClientMessage::Resize(_) => {}
+            other => panic!("expected Input or Resize, got {other:?}"),
+        }
+    };
+    assert_eq!(answer, STATUS_ANSWER);
+}
+
 /// A recovery across a gap rebuilds from the snapshot and the retained
 /// tail, and asks for the redraw only once the replay is over.
 ///

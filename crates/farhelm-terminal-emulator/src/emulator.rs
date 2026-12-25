@@ -206,6 +206,25 @@ impl Emulator {
         effects::route(self.listener.take(), mode, effects);
     }
 
+    /// Output was lost here: make sure that what comes next is read as new
+    /// output and not as the rest of whatever the loss cut short.
+    ///
+    /// Draws an open synchronized update as [`Emulator::flush_sync`] does,
+    /// then drops an unfinished control sequence or character without acting
+    /// on it. The update goes first because its held bytes were received
+    /// whole and can themselves end inside a sequence. The screen, the
+    /// history, the modes and the character REP repeats all stay.
+    ///
+    /// The parser is replaced rather than fed something that ends a
+    /// sequence, because nothing ends every kind without acting on it: CAN
+    /// (0x18) ends a title by setting it to the part that arrived.
+    pub fn skip_lost_output(&mut self, mode: FeedMode, effects: &mut impl Effects) {
+        self.flush_sync(mode, effects);
+        let preceding = self.parser.preceding_char();
+        self.parser = Processor::new();
+        self.parser.set_preceding_char(preceding);
+    }
+
     /// Change the terminal's size, reflowing as alacritty does, after
     /// flushing an open synchronized update (delivering its effects to
     /// `effects` as `mode` allows).

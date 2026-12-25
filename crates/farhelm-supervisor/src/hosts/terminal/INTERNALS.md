@@ -50,8 +50,10 @@ scheduling, and encode tasks.
   `Info` does not report the cap.
 - R-0FVFV: Accepted: a connected terminal can still gap under heavy output (peak tail about
   `8 MiB + rate * (encode + catch-up)`); the 1 MiB/s case is improved, not guaranteed gap-free.
-- R-KWAS6: A gap never resets a healthy emulator: the runtime carries on, marks history trimmed for this runtime's life,
-  and after any replay asks the program to redraw with a one-row resize and back.
+- R-KWAS6: A gap never resets a healthy emulator's screen, history or modes: where output was lost, the runtime draws an
+  open synchronized update and drops a control sequence or character the gap cut short without acting on it; it carries
+  on, marks history trimmed for this runtime's life, and after any replay asks the program to redraw with a one-row
+  resize and back.
 - R-A0SMK: Snapshot encodes and restores run on tokio's blocking pool, never on an async worker.
 - R-41QPH: The runtime waits for an encode before doing anything else, so input, resizes and requests wait; letting
   input through was decided against.
@@ -152,6 +154,7 @@ enforced_by:
 test:crates/farhelm-supervisor/src/hosts/terminal/tests.rs::a_replay_ending_inside_an_update_answers_nothing_of_it,
 test:crates/farhelm-supervisor/src/hosts/terminal/tests.rs::a_replay_ending_inside_an_unseen_update_answers_it_once,
 test:crates/farhelm-supervisor/src/hosts/terminal/tests.rs::an_update_straddling_delivered_end_answers_its_seen_part_never,
+test:crates/farhelm-supervisor/src/hosts/terminal/tests.rs::an_update_drawn_at_a_gap_answers_nothing_seen,
 test:crates/farhelm-supervisor/src/hosts/terminal/tests.rs::a_resize_at_delivered_end_answers_nothing_seen
 
 ### R-ED8NV: The delivery ambiguity
@@ -247,15 +250,26 @@ enforced_by: review
 
 ### R-KWAS6: A gap keeps the emulator
 
-Beyond R-RVW58: a gap never resets a healthy emulator. The runtime carries on after it, marks the history trimmed for
-the viewer for as long as that runtime runs (a snapshot cannot carry the mark), and, once any replay is over, asks the
-program to redraw by resizing the terminal one row smaller and back. It asks the same after restoring a snapshot that
-left out the screens or was drawn with another character width table.
+Beyond R-RVW58: a gap never resets a healthy emulator's screen, history or modes. Where output was lost, the runtime
+first draws a synchronized update left open, whose held bytes can themselves end in a cut sequence. It then drops an
+unfinished control sequence or character without acting on it, so that the text after the gap is not read as the rest of
+it. A gap that lost only resizes cuts nothing short, so it does neither (a changed size still draws the update,
+R-K1786). The runtime carries on after the gap, marks the history trimmed for the viewer for as long as that runtime
+runs (a snapshot cannot carry the mark), and, once any replay is over, asks the program to redraw by resizing the
+terminal one row smaller and back. It asks the same after restoring a snapshot that left out the screens or was drawn
+with another character width table.
+
+Accepted: when the gap ends inside the sequence it cut, the rest of that sequence is read as ordinary output and can
+show as text, because the runtime can't tell where the sequence ended.
 
 Why: Linux sends no `SIGWINCH` for a resize to the size in force (checked on Linux 6.8; the BSD tty code macOS uses
 compares the same way, read from its source, not tested).
 
 enforced_by: test:crates/farhelm-supervisor/src/hosts/terminal/tests.rs::a_gap_keeps_the_emulator_and_asks_for_a_redraw,
+test:crates/farhelm-supervisor/src/hosts/terminal/tests.rs::a_control_sequence_cut_by_a_gap_does_not_swallow_the_output_after_it,
+test:crates/farhelm-supervisor/src/hosts/terminal/tests.rs::a_gap_of_resizes_alone_cuts_no_control_sequence,
+test:crates/farhelm-terminal-emulator/tests/lost_output.rs::a_sequence_cut_by_a_loss_does_not_swallow_what_follows,
+test:crates/farhelm-terminal-emulator/tests/lost_output.rs::a_loss_keeps_colors_modes_and_the_repeated_character,
 test:crates/farhelm-supervisor/src/hosts/terminal/tests.rs::a_recovery_across_a_gap_rebuilds_and_then_asks_for_a_redraw,
 test:crates/farhelm/tests/terminal_host_runtime.rs::an_overflow_while_away_is_marked_and_redrawn
 
