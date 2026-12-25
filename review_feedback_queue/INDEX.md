@@ -1897,10 +1897,6 @@ consequences.
   (`session_list/rename.rs:358`) keeps sending its original list, so one session deleted while the dialog is open makes
   every Create fail without naming it, and the marks are already cleared.
 
-- [`naming-dialog-loses-selection-on-rename.md`](naming-dialog-loses-selection-on-rename.md) — `RenameEditor::pushed`
-  (`session_list/rename.rs:445`) puts a pushed title into the untouched quick-launch naming dialog without selecting it
-  again, so typing adds to the name instead of replacing it (`R-GSGD4`).
-
 - [`required-update-consequence-not-accessible.md`](required-update-consequence-not-accessible.md) — `identity_line`
   (`session_list/attention.rs:1070`) draws 'Sessions stay unreachable until this host is updated.' with no role or name,
   so screen readers never get it (`R-R6TZG`).

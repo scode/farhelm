@@ -12,6 +12,7 @@ use serde_json::json;
 
 use super::dispatch_tests::{chord, creates, push, window};
 use crate::local_state;
+use crate::session_list::rename::tests::field;
 use crate::session_list::tests::{listing, preferences_state, session};
 use crate::test_support::{self, any_open, keys, settle, terminal_focused};
 
@@ -319,11 +320,12 @@ fn naming_opens_for_a_session_the_listing_leaves_out(cx: &mut TestAppContext) {
     );
 }
 
-/// R-GSGD4: "The actual created name is focused and fully selected". A quick-launched session keeps
-/// changing right after naming opens (its agent starts, so its status moves), and the editor follows the helm's pushes
-/// of the row; a follow that put the name back or moved the caret would leave the user typing after the name instead of
-/// replacing it. Specified: `n` launched and naming open, the helm pushes `n` again with a changed status; typing
-/// `fix` and Enter still sends one rename of `n` to exactly `fix`.
+/// R-GSGD4: "The actual created name is focused and fully selected", and a title pushed before the user edits it is
+/// "fully selected if the old one still was". A quick-launched session keeps changing right after naming opens (its
+/// agent starts, so its status moves, and may rename it), and the editor follows the helm's pushes of the row; a follow
+/// that dropped the selection would join what the user types to the name instead of replacing it. Specified: `n` launched
+/// and naming open, the helm pushes `n` again with a changed status and then with a changed title, which the field
+/// shows; typing `fix` and Enter still sends one rename of `n` to exactly `fix`.
 #[gpui::test]
 fn the_created_name_stays_selected_through_pushes_of_its_row(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, Some("go"));
@@ -333,6 +335,15 @@ fn the_created_name_stays_selected_through_pushes_of_its_row(cx: &mut TestAppCon
     let idle = session("n").status(json!({"state": "idle"}));
     push(&mut helm, cx, listing(&["n"], &[idle]));
     assert!(any_open(cx), "the push left the editor open");
+    let renamed = session("n")
+        .title("agent picked")
+        .status(json!({"state": "idle"}));
+    push(&mut helm, cx, listing(&["n"], &[renamed]));
+    assert_eq!(
+        field(cx),
+        "agent picked",
+        "the premise: the untouched field followed the title"
+    );
 
     keys(cx, "f i x enter");
     let sent = renames(&mut helm);
@@ -343,6 +354,42 @@ fn the_created_name_stays_selected_through_pushes_of_its_row(cx: &mut TestAppCon
     assert_eq!(
         rename.body.clone().unwrap_or_default(),
         json!({ "title": "fix" }),
-        "the typed text replaced the whole name after the push"
+        "the typed text replaced the whole name after the pushes"
+    );
+}
+
+/// The other half of R-GSGD4's "fully selected if the old one still was": a user who moved the caret is about to edit
+/// the name, and selecting it again under them would make their next key delete it. Specified: naming open and End
+/// pressed, the helm pushes `n` with a changed title, which the field shows; a typed `x` and Enter send one rename to
+/// that title with the `x` added. Where the caret lands is not specified: replacing the field's text moves it.
+#[gpui::test]
+fn a_pushed_title_is_not_selected_once_the_caret_moved(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, Some("go"));
+    launch(&mut helm, cx, "n", &["n"]);
+    assert!(any_open(cx), "the premise: naming opened");
+    keys(cx, "end");
+
+    let pushed = "agent picked";
+    push(
+        &mut helm,
+        cx,
+        listing(&["n"], &[session("n").title(pushed)]),
+    );
+    assert_eq!(
+        field(cx),
+        pushed,
+        "the premise: the untouched field followed the title"
+    );
+
+    keys(cx, "x enter");
+    let sent = renames(&mut helm);
+    let [rename] = &sent[..] else {
+        panic!("one rename, not {sent:?}");
+    };
+    let body = rename.body.clone().unwrap_or_default();
+    let title = body["title"].as_str().unwrap_or_default();
+    assert!(
+        title.contains('x') && title.replacen('x', "", 1) == pushed,
+        "the letter joined the pushed title: {title:?}"
     );
 }

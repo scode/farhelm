@@ -77124,3 +77124,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `vxrnotoxokmv`, bookmark
   `plan/tests-gui-hosts-and-settings/05-settings-switches-and-keys`,
   [#6511](https://github.com/scode/farhelm/pull/6511/changes).
+
+## naming-dialog-loses-selection-on-rename.md
+
+- Outcome: `fix code`
+- Assessment: After a quick launch, Farhelm asks for a name with the suggested one selected, so typing replaces it. If
+  the agent renames its own session before you type, the new title appears unselected, and your text is added to it
+  instead of replacing it. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. rename.rs:
+  `new` selects all text once in naming mode; `pushed` calls `title.follow`, which sets the field's text whenever an
+  untouched draft gets a different title (drafts.rs), and nothing selects it again. R-GSGD4: 'The actual created name is
+  focused and fully selected'; R-W077Z says the editor's 'draft, selection, composition and source identity survive
+  listing updates'. The test `the_created_name_stays_selected_through_pushes_of_its_row`, cited by R-GSGD4, pushes only
+  a status change with the same title (templates/naming_tests.rs:328-348). Not verified: Where the cursor lands after
+  the text is replaced (the finding expects the start), and how soon agents rename themselves after a start. Bucket:
+  `other`. `other` is right: visible and easily corrected with another rename.
+- Decision: One question settled 21 findings: "Should Farhelm always use what you typed or chose last, and never take it
+  away?" The maintainer chose "Fix them all" on 2026-12-24: Your last choice wins, Launch waits for or includes what you
+  see being filled in, and focus and typed text stay where they are. For this finding that means `fix code`.
+- Completion criteria: After a pushed title replaces untouched text in the naming dialog, select it all again if
+  everything was selected before. Add a title change to the existing test. About 35 lines, tests included.
+- Execution: Fixed as decided. Change `vmmslmrl`, bookmark `plan/tests-launcher-and-templates/01-name-stays-selected`,
+  [#6529](https://github.com/scode/farhelm/pull/6529/changes).

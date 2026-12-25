@@ -113,8 +113,8 @@ fn editor(cx: &mut VisualTestContext) -> Entity<RenameEditor> {
     editor.expect("the premise: an editor is open")
 }
 
-/// The editor's field text.
-fn field(cx: &mut VisualTestContext) -> String {
+/// The editor's field text, without the shortcut hint drawn beside the input. The naming dialog's tests read it too.
+pub(crate) fn field(cx: &mut VisualTestContext) -> String {
     let editor = editor(cx);
     cx.update(|_, cx| editor.read(cx).title.input().text(cx).to_string())
 }
