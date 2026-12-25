@@ -2834,10 +2834,6 @@ consequences.
   `terminal-host/tests/protocol_codec.rs:579,670` claim every refusal, but no test covers the tag, snapshot, dimension
   and host-field limits or the edges of the journal cap.
 
-- [`agent-input-budget-across-takeover-untested.md`](agent-input-budget-across-takeover-untested.md) — Test gap:
-  `accepted_input_outlives_its_connection` (`agent-host/src/host.rs:2784`) says a new client "sees its room under the
-  bound", but no test reaches the input budget across two connections (`R-2EFTN`).
-
 - [`agent-host-group-hangup-untested.md`](agent-host-group-hangup-untested.md) — Test gap:
   `ending_the_host_hangs_up_the_child` (`agent-host/tests/host_lifecycle.rs:996`) has a lone child, so neither the
   process-group signal nor the guard for a reaped child is tested (`R-QKWRB`).

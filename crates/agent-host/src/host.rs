@@ -2781,7 +2781,7 @@ mod tests {
 
     /// Input accepted from a connection that is then taken over stays
     /// pending and is written, while the newcomer gets no acknowledgement
-    /// for it and sees its room under the bound.
+    /// for it.
     ///
     /// Why: accepted input is a commitment of the host, not of the
     /// connection that sent it (CONTRACT.md, "Input"); dropping it on a
@@ -4592,6 +4592,62 @@ mod tests {
                 end: accepted + 5,
                 outcome: InputOutcome::Written
             }
+        );
+    }
+
+    /// A client that takes over shares the pending-input budget with the
+    /// input its predecessor left queued: its own is accepted up to what is
+    /// left of the budget, and no further.
+    ///
+    /// Why: accepted input outlives its connection (R-2EFTN), so a budget
+    /// counted per connection would let every reconnect during a stuck
+    /// program queue another budget's worth, and nothing would bound the
+    /// host's memory (R-44FSA). That the budget is shared is contract; the
+    /// exact edge is this build's accounting (INTERNALS.md, R-1V0H3).
+    /// Spec: with the stdin pipe full, a first
+    /// client brings the pending cost to `MAX_PENDING_INPUT - INPUT_COST -
+    /// 1`; a second takes over, which leaves that cost as it was (the
+    /// premise), and sends a 1-byte `Input` (which fits exactly) and a 4-byte
+    /// one in one write. After the iteration that reads them the first is
+    /// accepted, the pending cost is exactly `MAX_PENDING_INPUT`, and the
+    /// host's buffer holds exactly the second. When the second client then
+    /// closes, that held `Input` is still not accepted: what a closed
+    /// connection left behind meets a check of its own.
+    #[test]
+    fn a_newcomers_input_shares_the_budget_with_its_predecessors() {
+        assert!(
+            MAX_INPUT + 3 * INPUT_COST + 1 < MAX_PENDING_INPUT,
+            "premise: the target cost lies more than one INPUT_COST above what a filling Input leaves"
+        );
+        let mut host = Stepped::new();
+        let mut first = host.connect(false);
+        fill_the_pipe(&mut host, &mut first);
+        let inherited = MAX_PENDING_INPUT - INPUT_COST - 1;
+        top_up(&mut host, &mut first, inherited);
+        let mut second = host.connect(true);
+        assert_eq!(
+            host.host.input_cost, inherited,
+            "premise: the take-over left the first client's input pending"
+        );
+        let accepted = host.host.input_accepted;
+        let held = encode_client(&ClientMessage::Input(b"tail".to_vec()));
+        let mut bytes = encode_client(&ClientMessage::Input(b"x".to_vec()));
+        bytes.extend(&held);
+        second.stream.write_all(&bytes).unwrap();
+        host.wait_for_client(libc::POLLIN);
+        host.step();
+        assert_eq!(
+            host.host.input_accepted,
+            accepted + 1,
+            "only the Input that fits beside the inherited input is accepted"
+        );
+        assert_eq!(host.host.input_cost, MAX_PENDING_INPUT);
+        assert_eq!(host.client().buf, held, "the Input that does not fit waits");
+        host.host.close_client();
+        assert_eq!(
+            host.host.input_accepted,
+            accepted + 1,
+            "nor is it accepted once the newcomer has closed"
         );
     }
 

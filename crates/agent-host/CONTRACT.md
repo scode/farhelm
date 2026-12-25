@@ -734,7 +734,8 @@ test:tests/host_lifecycle.rs::input_to_a_closed_stdin_is_discarded_and_the_outpu
 test:tests/host_lifecycle.rs::stuck_input_does_not_block_control_messages,
 test:tests/host_process.rs::input_after_the_child_exited_is_acknowledged_as_discarded,
 test:src/host.rs::a_held_input_released_by_a_broken_stdin_is_resolved_at_once,
-test:src/host.rs::shutdown_cuts_off_input_not_yet_written, review
+test:src/host.rs::shutdown_cuts_off_input_not_yet_written,
+test:src/host.rs::a_newcomers_input_shares_the_budget_with_its_predecessors, review
 
 ### R-44FSA: Resource bounds
 
