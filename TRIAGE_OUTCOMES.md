@@ -10114,23 +10114,6 @@
   tests included.
 - Execution: planned in `plans/queue/tests-gui-sessions.md`
 
-## attachment-message-click-opens-link.md
-
-- Outcome: `fix code`
-- Assessment: An upload failure message covers part of the terminal. You click the message, and a web address hidden
-  underneath opens in your browser. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The
-  strip in crates/gui/farhelm-gui/src/terminal/attachments.rs:317-341 has no listener and does not block the pointer, on
-  purpose so that selection drags pass. click_visibility (attached.rs ~3451) accepts any printed address and
-  web_link_was_painted (terminal.rs ~805) compares only grid positions, so a covered link counts as visible and
-  link_released opens it. R-2VP7A: what is shown is what opens; R-FQ0R9 covers only the status pills. Bucket: `other`.
-  Other fits: it needs a link exactly under the message.
-- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
-  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
-  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
-- Completion criteria: Ignore plain clicks inside the strip while still letting drags through. Do it with
-  top-message-click-acts-underneath.md. About 40 lines, tests included.
-- Execution: planned in `plans/queue/files-arrive-whole.md`
-
 ## top-message-click-acts-underneath.md
 
 - Outcome: `fix code`

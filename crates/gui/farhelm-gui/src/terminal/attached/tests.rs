@@ -11420,3 +11420,330 @@ fn a_wheel_turn_over_a_strip_that_fits_is_the_terminals(cx: &mut TestAppContext)
     h.wheel_at(over, 1.);
     assert!(!h.following());
 }
+
+impl Harness<'_> {
+    /// Attach with a web address filling the first 60 columns of every row, put one line on the attachment strip and
+    /// give the terminal focus. Returns a point on the strip and one on the same row just left of it, both over the
+    /// row's address.
+    fn attach_strip_over_links(&mut self) -> (Point<Pixels>, Point<Pixels>) {
+        let asked = self.fake().attach();
+        let mut replay = screen(asked.cols, asked.rows, "", serde_json::Value::Null);
+        let rows: Vec<_> = (0..asked.rows)
+            .map(|row| {
+                serde_json::json!([row,{"w":false,"r":[[0,COVERED_URL.len(),COVERED_URL,[0,-1,-1]]]}])
+            })
+            .collect();
+        replay[2] = serde_json::from_value(serde_json::json!({"t":"rows","rows":rows})).unwrap();
+        for message in replay {
+            self.fake().output(message);
+        }
+        self.fake().replay_complete();
+        settle(self.cx);
+        let (over, beside) = self.strip_and_beside();
+        let address = self.at_cell(COVERED_URL.len() as u16, 0).x;
+        assert!(
+            over.x < address,
+            "the premise: an address lies under the strip"
+        );
+        (over, beside)
+    }
+
+    /// Put one line on the attachment strip and give the terminal focus. Returns a point on the strip and one just left
+    /// of it, both on the terminal's last row, which the strip covers part of. Not at the strip's own middle: that can
+    /// lie in the padding below the last row, where there is no text to tell the two points apart by.
+    fn strip_and_beside(&mut self) -> (Point<Pixels>, Point<Pixels>) {
+        self.fill_strip(1);
+        let owner = self.owner.clone();
+        self.choose(&owner);
+        let strip = test_support::bounds(self.cx, attachments::STRIP_ID);
+        let last = self.read(|owner, cx| owner.cell_at(strip.bottom_right(), cx).unwrap().1);
+        let y = self.at_cell(0, last).y;
+        let (over, beside) = (
+            point(strip.left() + px(40.), y),
+            point(strip.left() - px(40.), y),
+        );
+        assert!(
+            strip.contains(&over) && beside.x > self.at_cell(0, 0).x,
+            "the premise: the strip covers part of the last row"
+        );
+        (over, beside)
+    }
+
+    /// Two points on the attachment strip 2 px apart with a cell's edge between them, near `over`.
+    fn across_an_edge(&mut self, over: Point<Pixels>) -> (Point<Pixels>, Point<Pixels>) {
+        self.read(|owner, cx| {
+            let cell = owner.cell_at(over, cx);
+            let past = (1..40)
+                .map(|dx| over + point(px(dx as f32), px(0.)))
+                .find(|at| owner.cell_at(*at, cx) != cell)
+                .expect("the premise: a cell is narrower than 40 px");
+            let points = (past - point(px(2.), px(0.)), past);
+            assert!(
+                owner.cell_at(points.0, cx) == cell
+                    && owner.attachments.read(cx).covers(points.0)
+                    && owner.attachments.read(cx).covers(points.1),
+                "the premise: both points are on the strip, in neighboring cells"
+            );
+            points
+        })
+    }
+
+    /// A press and release at `at` that the platform counts as the `count`th in a row.
+    fn nth_click_at(&mut self, at: Point<Pixels>, count: usize, modifiers: Modifiers) {
+        self.cx.simulate_event(MouseDownEvent {
+            position: at,
+            modifiers,
+            button: MouseButton::Left,
+            click_count: count,
+            first_mouse: false,
+        });
+        self.cx.simulate_mouse_up(at, MouseButton::Left, modifiers);
+        settle(self.cx);
+    }
+}
+
+/// An address long enough to reach under a one-line attachment strip, which takes up to 80% of the pane's width.
+const COVERED_URL: &str = "https://example.com/0123456789012345678901234567890123456789";
+
+/// Why this matters: the attachment messages lie over the terminal, and a click on one used to open an address hidden
+/// under it, which the user never saw and didn't mean to visit (R-2VP7A, R-QGTVP).
+///
+/// Specified: with an address printed right across the strip's edge, the pointer over the strip rests on no link and a
+/// click there opens nothing; a click on the same address just beside the strip opens it.
+#[gpui::test]
+fn a_click_on_an_attachment_message_opens_no_link_under_it(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let (over, beside) = h.attach_strip_over_links();
+    h.rest_on(over);
+    assert_eq!(h.hovered(), None, "no hand over the messages");
+    h.click_at(over);
+    assert_eq!(h.cx.opened_url(), None);
+
+    h.rest_on(beside);
+    assert_eq!(h.hovered().as_deref(), Some(COVERED_URL));
+    h.click_at(beside);
+    assert_eq!(h.cx.opened_url().as_deref(), Some(COVERED_URL));
+}
+
+/// Why this matters: a click on a message means the message, but it lands on terminal text the user can't see. A double
+/// click there used to replace the clipboard with that text, and an Alt-click to type arrow keys into the program
+/// (R-QGTVP).
+///
+/// Specified: on the strip a double, triple or Alt-click selects nothing, leaves the clipboard alone and sends nothing,
+/// while each does its work just beside the strip. An Alt-press there that moves away and comes back was a drag, so it
+/// moves no cursor either. With text selected, a Shift-click there leaves the selection and the clipboard as they were,
+/// and so does a click whose pointer slips across a cell's edge.
+#[gpui::test]
+fn a_click_on_an_attachment_message_selects_and_types_nothing(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let (over, beside) = h.attach_strip_over_links();
+    let none = Modifiers::none();
+    h.set_clipboard("someone else's");
+    for count in [2, 3] {
+        h.nth_click_at(over, count, none);
+        assert_eq!(h.selection(), None, "{count} clicks");
+    }
+    h.nth_click_at(over, 1, Modifiers::alt());
+    assert_eq!(h.sent(), [], "an Alt-click");
+    assert_eq!(h.clipboard().as_deref(), Some("someone else's"));
+
+    let alt = Modifiers::alt();
+    h.cx.simulate_mouse_down(over, MouseButton::Left, alt);
+    h.cx.simulate_mouse_move(beside, MouseButton::Left, alt);
+    h.cx.simulate_mouse_move(over, MouseButton::Left, alt);
+    h.cx.simulate_mouse_up(over, MouseButton::Left, alt);
+    settle(h.cx);
+    assert_eq!(h.sent(), [], "an Alt-drag that came back");
+
+    h.nth_click_at(beside, 1, Modifiers::alt());
+    assert!(
+        !h.sent().is_empty(),
+        "beside the strip an Alt-click moves the cursor"
+    );
+    h.nth_click_at(beside, 3, none);
+    assert_eq!(h.clipboard().as_deref(), Some(COVERED_URL), "beside it");
+
+    let (from, to) = (h.at_cell(0, 0), h.at_cell(5, 0));
+    h.drag(from, to, none);
+    let selected = h.selection();
+    assert!(selected.is_some(), "the premise: text is selected");
+    h.set_clipboard("someone else's");
+    h.nth_click_at(over, 1, Modifiers::shift());
+    assert_eq!(h.selection(), selected, "a Shift-click extends nothing");
+    assert_eq!(h.clipboard().as_deref(), Some("someone else's"));
+    let (pressed, released) = h.across_an_edge(over);
+    h.drag(pressed, released, none);
+    assert_eq!(h.selection(), selected, "a click that slipped 2 px");
+    assert_eq!(h.clipboard().as_deref(), Some("someone else's"));
+}
+
+/// The other half of that rule: the strip covers rows the user may want to copy from, so a drag passes through it
+/// (R-QGTVP). Specified: a drag from the strip to a cell beside it selects and copies the text between, also when the
+/// platform counts its press as the second of a double click; so does one that ends on the strip; and a Shift-drag from
+/// the strip extends what is selected.
+#[gpui::test]
+fn a_drag_from_or_to_an_attachment_message_selects(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let (over, beside) = h.attach_strip_over_links();
+    let none = Modifiers::none();
+    let columns = h.read(|owner, cx| [beside, over].map(|at| owner.cell_at(at, cx).unwrap().0));
+    let boundaries = usize::from(columns[0])..=usize::from(columns[1]) + 1;
+    // Which side of its cell each point falls on decides the boundary it selects to, so only the text's extent is fixed
+    // to a cell.
+    let between = |text: Option<String>, case: &str| {
+        let text = text.unwrap_or_default();
+        assert!(
+            COVERED_URL[boundaries.clone()].contains(&text)
+                && text.len() + 2 >= boundaries.clone().count(),
+            "{case}: copied {text:?}"
+        );
+    };
+
+    h.drag(over, beside, none);
+    between(h.clipboard(), "from the strip");
+    h.set_clipboard("someone else's");
+    h.drag(beside, over, none);
+    between(h.clipboard(), "onto the strip");
+
+    h.set_clipboard("someone else's");
+    h.cx.simulate_event(MouseDownEvent {
+        position: over,
+        modifiers: none,
+        button: MouseButton::Left,
+        click_count: 2,
+        first_mouse: false,
+    });
+    h.cx.simulate_mouse_move(beside, MouseButton::Left, none);
+    h.cx.simulate_mouse_up(beside, MouseButton::Left, none);
+    settle(h.cx);
+    between(h.clipboard(), "as a second press");
+
+    let (from, to) = (h.at_cell(0, 0), h.at_cell(5, 0));
+    h.drag(from, to, none);
+    assert_eq!(h.clipboard().as_deref(), Some(&COVERED_URL[..5]));
+    h.drag(over, beside, Modifiers::shift());
+    let extended = h.clipboard().unwrap();
+    assert!(
+        extended.starts_with(&format!("{COVERED_URL}\n")),
+        "extended from the first cell, over whole rows: {extended:?}"
+    );
+}
+
+/// Why this matters: a full-screen program that asked for the mouse would take a click on a message for one on whatever
+/// it drew there, such as a button (R-QGTVP).
+///
+/// Specified, with the program tracking drags: a click of any button on the strip reports nothing, even when the pointer
+/// slips across a cell's edge, and neither does a
+/// press whose window lost the release, whose next move without a button would otherwise look like a drag. A drag from
+/// the strip is reported from the cell it began in, press, move and release. With text selected, a click there with the
+/// modifier that selects locally leaves the selection and the clipboard alone.
+#[gpui::test]
+fn a_program_with_the_mouse_hears_drags_on_an_attachment_message_and_no_clicks(
+    cx: &mut TestAppContext,
+) {
+    use MouseEventKind::{Down, Move, Up};
+    let mut h = harness(cx);
+    h.attach_showing("hello world");
+    let (over, beside) = h.strip_and_beside();
+    let none = Modifiers::none();
+    let (from, to) = (h.at_cell(0, 0), h.at_cell(5, 0));
+    h.fake().output(mouse_mode("drag"));
+    settle(h.cx);
+    for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
+        h.cx.simulate_mouse_down(over, button, none);
+        h.cx.simulate_mouse_up(over, button, none);
+        settle(h.cx);
+        assert_eq!(h.sent(), [], "a click of {button:?}");
+    }
+    let (pressed, released) = h.across_an_edge(over);
+    h.drag(pressed, released, none);
+    assert_eq!(h.sent(), [], "a click that slipped 2 px");
+    h.cx.simulate_mouse_down(over, MouseButton::Left, none);
+    h.cx.simulate_mouse_move(beside, None, none);
+    h.cx.simulate_mouse_move(from, MouseButton::Left, none);
+    settle(h.cx);
+    assert_eq!(h.sent(), [], "after a release the window never got");
+    h.cx.simulate_mouse_up(from, MouseButton::Left, none);
+    settle(h.cx);
+    assert_eq!(h.sent(), [], "nor for the late release");
+
+    let [began, ended] =
+        h.read(|owner, cx| [over, beside].map(|at| owner.cell_at(at, cx).unwrap()));
+    for (button, code) in [(MouseButton::Left, 0), (MouseButton::Right, 2)] {
+        h.cx.simulate_mouse_down(over, button, none);
+        h.cx.simulate_mouse_move(beside, button, none);
+        h.cx.simulate_mouse_up(beside, button, none);
+        settle(h.cx);
+        assert_eq!(
+            h.sent(),
+            [
+                report(Down, code, began),
+                report(Move, code, ended),
+                report(Up, code, ended)
+            ],
+            "a drag with {button:?}"
+        );
+    }
+
+    h.drag(from, to, forcing());
+    let selected = h.selection();
+    assert!(
+        selected.is_some(),
+        "the premise: text is selected despite the program's mouse"
+    );
+    h.set_clipboard("someone else's");
+    h.nth_click_at(over, 1, forcing());
+    assert_eq!(h.selection(), selected);
+    assert_eq!(h.clipboard().as_deref(), Some("someone else's"));
+    assert_eq!(h.sent(), []);
+}
+
+/// Why this matters: a press on the messages is held until it turns out to be a click or a drag. If something else ends
+/// the gesture first, replaying the press later would send the program a button nobody is pressing for it (R-DVRZ1,
+/// R-QGTVP).
+///
+/// Specified, with the program tracking drags: after a left press on the strip, a right press elsewhere in the window, or
+/// the terminal turning inert and back, ends it, and a move to another cell with the left button still down and its
+/// release report nothing. Select All ends it too, so the next move keeps everything selected.
+#[gpui::test]
+fn a_press_held_over_the_messages_ends_with_the_gesture(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach_showing("hello world");
+    let (over, beside) = h.strip_and_beside();
+    let outside = h.outside();
+    let none = Modifiers::none();
+    h.fake().output(mouse_mode("drag"));
+    settle(h.cx);
+    for inert in [false, true] {
+        h.cx.simulate_mouse_down(over, MouseButton::Left, none);
+        if inert {
+            let owner = h.owner.clone();
+            for inert in [true, false] {
+                h.cx.update(|_, cx| owner.update(cx, |owner, cx| owner.set_inert(inert, cx)));
+            }
+        } else {
+            h.cx.simulate_mouse_down(outside, MouseButton::Right, none);
+            h.cx.simulate_mouse_up(outside, MouseButton::Right, none);
+        }
+        h.cx.simulate_mouse_move(beside, MouseButton::Left, none);
+        h.cx.simulate_mouse_up(beside, MouseButton::Left, none);
+        settle(h.cx);
+        assert_eq!(h.sent(), [], "turned inert: {inert}");
+    }
+
+    h.fake().output(mouse_mode("off"));
+    settle(h.cx);
+    h.cx.simulate_mouse_down(over, MouseButton::Left, none);
+    let owner = h.owner.clone();
+    h.cx.update(|window, cx| {
+        owner.update(cx, |owner, cx| {
+            owner.select_all(&actions::SelectAllInTerminal, window, cx);
+        });
+    });
+    let all = h.selection();
+    assert!(all.is_some(), "the premise: everything is selected");
+    h.cx.simulate_mouse_move(beside, MouseButton::Left, none);
+    h.cx.simulate_mouse_up(beside, MouseButton::Left, none);
+    settle(h.cx);
+    assert_eq!(h.selection(), all);
+}
