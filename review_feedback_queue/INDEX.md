@@ -1675,10 +1675,6 @@ consequences.
   for Farhelm's Grok and Antigravity hooks (`farhelm-gui/src/hook_setup.rs`, `consent()`) says that they quietly do
   nothing outside Farhelm, which stops being true once Farhelm is uninstalled.
 
-- [`launch-test-helpers-leave-trace-slots.md`](launch-test-helpers-leave-trace-slots.md) — Maintainer tooling: helper
-  copies re-executed by supervisor launch tests (`launch.rs:5435`, `:5661`) never finish their trace session, using
-  about 79 of 128 trace slots in every passing recorded run.
-
 - [`unfitting-frame-reopens-maximized.md`](unfitting-frame-reopens-maximized.md) — `FrameKeeper::placement`
   (`window_state.rs:347`) keeps the maximized flag when it falls back to a safe size, against `R-PQG7D`'s summary, and
   the test that claims otherwise never saves a maximized frame.

@@ -2667,26 +2667,6 @@
   to the maintainer.
 - Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
 
-## launch-test-helpers-leave-trace-slots.md
-
-- Outcome: `fix code`
-- Assessment: No effect on users. When a test run fails, its saved evidence has room for a fixed number of tests; some
-  helper processes leave folders behind even when they pass, so the evidence of the real failure may be left out.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The child tests at launch.rs:3647, 3823,
-  3877 and 5663 use the tracing test attribute but end by replacing or ending the process, so they never clean up their
-  slot. Their launchers (launch.rs:3790, 3851, 5431-5463, 5523) do not remove the trace directory variable, while the
-  established pattern does (farhelm-common files.rs:1258 and 1614). procs.rs:1890-1900 avoids tracing for exactly this
-  reason. docs/test-run-evidence.md:339 confirms that only slot-000 to slot-127 are exported. Not verified: That these
-  account for all the leftover slots the finding counts; the helm's tunnel test site named there was not checked. Not
-  run. Bucket: `other`. other is right: maintainer tooling only.
-- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
-  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
-  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
-  that means `fix code`.
-- Completion criteria: Remove the trace directory variable in the launchers, or use the plain test attribute for the
-  child tests. About 15 lines, tests included.
-- Execution: planned in `plans/queue/tests-end-to-end.md`
-
 ## unfitting-frame-reopens-maximized.md
 
 - Outcome: `fix spec`

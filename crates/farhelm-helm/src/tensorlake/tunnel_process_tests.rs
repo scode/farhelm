@@ -192,6 +192,11 @@ async fn tunnel_and_listener_end_when_the_owning_helm_exits() {
         std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", TEST, "--nocapture"])
             .env(CHILD_CONFIG, serde_json::to_string(&config).unwrap())
+            // The child is this traced test again, and it ends by SIGKILL. It
+            // would never reach the teardown that frees its trace slot, and a
+            // recorded run has a fixed number of them. The parent owns the
+            // verdict and keeps its own trace.
+            .env_remove("FARHELM_TEST_TRACE_DIR")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::inherit())
