@@ -1506,24 +1506,6 @@
   same change as the card's wording fixes. About 80 lines, tests included.
 - Execution: planned in `plans/queue/tests-gui-sessions.md`
 
-## leftover-cleanup-message-never-clears.md
-
-- Outcome: `fix code`
-- Assessment: You delete a leftover container or sandbox and Farhelm says the cleanup is taking long or failed. You
-  press Refresh, the item has gone from the list, but the old message is still there, so you can't tell whether
-  something is still wrong. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  settings/containers.rs clears its failure only when a new Delete question is asked (:299), not when a round of reading
-  starts or answers. settings/tensorlake_sandboxes.rs clears its delete failure only on a new question or a changed key,
-  not on refresh or answer (:252, :285). The helm's own message (podman.rs:1265) sends the user to the list to see
-  whether the container is gone. The finding holds for both lists. Bucket: `other`. other is right: misleading text that
-  goes when Settings is reopened.
-- Decision: One question settled 22 findings: "Should what's on screen catch up once the situation it describes is
-  over?" The maintainer chose "Fix them all" on 2026-12-24: A message is tied to what it is about and goes away with it.
-  For this finding that means `fix code`.
-- Completion criteria: Remember which item the message is about and drop it once a later successful read no longer lists
-  that item. Simpler shape: drop it whenever the user presses Refresh. About 80 lines, tests included.
-- Execution: planned in `plans/queue/recipes-and-containers-settings.md`
-
 ## notices-window-not-keyboard-scrollable.md
 
 - Outcome: `fix code`

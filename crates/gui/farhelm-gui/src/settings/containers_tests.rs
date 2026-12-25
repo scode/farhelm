@@ -42,8 +42,13 @@ fn leftover(name: &str, host: Option<i64>) -> Value {
             "host": host })
 }
 
-/// A whole listing as `GET /api/container-orphans` answers it: the leftovers, and the hosts the helm did not ask.
-fn listed(containers: Value, not_asked: &[&str]) -> Value {
+/// A whole listing as `GET /api/container-orphans` answers it: the leftovers, and the hosts the helm did not ask, by id
+/// and name.
+fn listed(containers: Value, not_asked: &[(i64, &str)]) -> Value {
+    let not_asked: Vec<Value> = not_asked
+        .iter()
+        .map(|(id, name)| json!({ "id": id, "name": name }))
+        .collect();
     json!({ "containers": containers, "not_asked": not_asked })
 }
 
@@ -220,7 +225,7 @@ fn hosts_the_listing_did_not_ask_show_instead_of_none_found(cx: &mut TestAppCont
         &mut helm,
         cx,
         &[7],
-        listed(json!([]), &["build-box", "gpu\u{202e}1"]),
+        listed(json!([]), &[(7, "build-box"), (8, "gpu\u{202e}1")]),
     );
     let shown = painted_words(cx);
     assert!(
@@ -237,7 +242,7 @@ fn hosts_the_listing_did_not_ask_show_instead_of_none_found(cx: &mut TestAppCont
 
     click(cx, "containers-refresh");
     let next = round(&mut helm, &[7]);
-    let found = listed(json!([leftover("build-check", None)]), &["gpu-1"]);
+    let found = listed(json!([leftover("build-check", None)]), &[(8, "gpu-1")]);
     helm.reply(next.leftovers, 200, Some(found));
     answer_checks(&mut helm, &next.checks, cx);
     let both = |cx: &mut VisualTestContext| {
@@ -301,6 +306,24 @@ fn a_host_the_listing_could_not_know_is_not_covered_by_none_found(cx: &mut TestA
     let shown = painted_words(cx);
     assert!(
         shown.contains("None found") && !shown.contains("Not checked"),
+        "{shown}"
+    );
+}
+
+/// Two container hosts can have the same name, so the section tells them apart by ID: matched by name, a host that
+/// joined after the listing would pass for the one the listing did not ask. Specified: the listing did not ask
+/// build-box, and a second host named build-box is pushed in; both show as "Not checked".
+#[gpui::test]
+fn two_unchecked_hosts_with_one_name_both_show(cx: &mut TestAppContext) {
+    let first = container_host(7, "build-box", false, Some((100, None)));
+    let (mut helm, cx, _gear) = open_rail_with_hosts(cx, std::slice::from_ref(&first));
+    let skipped = listed(json!([]), &[(7, "build-box")]);
+    show_containers_with(&mut helm, cx, &[7], skipped);
+    let second = container_host(8, "build-box", false, Some((100, None)));
+    push_hosts(&mut helm, &[first, second], cx);
+    let shown = painted_words(cx);
+    assert!(
+        shown.contains("Not checked: build-box, build-box"),
         "{shown}"
     );
 }
@@ -815,6 +838,95 @@ fn focus_follows_a_container_and_goes_to_refresh_when_it_is_gone(cx: &mut TestAp
         );
         assert_eq!(sent(&mut helm), [], "nothing was deleted");
     }
+}
+
+/// R-DNXMR: the reason a Delete did not finish is the only sign of a refused container's trouble, so it must stay while
+/// the container may still be there, and an answer such as "the list shows whether the container is gone" must not stay
+/// beside a list that shows it is.
+///
+/// Specified: a listing is out as the Delete is confirmed, and the Delete is refused. The reason stays when that
+/// listing answers without the container, after a listing that fails, after one that has the container, and after one
+/// that lacks it but names its host as not asked. A listing that lacks it and names only another host ends it.
+#[gpui::test]
+fn a_failed_deletes_reason_stays_until_a_later_listing_shows_the_container_gone(
+    cx: &mut TestAppContext,
+) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    let left = json!([leftover("Interrupted launch", None)]);
+    show_containers_with(&mut helm, cx, &[], listed(left.clone(), &[]));
+    click(cx, "containers-refresh");
+    let earlier = round(&mut helm, &[]);
+    let delete = confirm_the_leftover_delete(&mut helm, cx);
+    helm.reply(delete.id, 504, Some(json!("fixture: still deleting")));
+    settle(cx);
+    let shown = |cx: &mut VisualTestContext| {
+        label_of(cx, "containers-delete-error").as_deref() == Some("fixture: still deleting")
+    };
+    assert!(shown(cx), "the premise: the reason shows");
+
+    helm.reply(earlier.leftovers, 200, Some(listed(json!([]), &[])));
+    settle(cx);
+    assert!(!drawn(cx, LEFTOVER_DELETE), "the premise: it was applied");
+    assert!(shown(cx), "sent before the Delete was answered");
+
+    for (status, answer, stays, why) in [
+        (502, json!("fixture: host away"), true, "a failed listing"),
+        (200, listed(left, &[]), true, "still listed"),
+        (
+            200,
+            listed(json!([]), &[(7, "build-box")]),
+            true,
+            "its host was not asked",
+        ),
+        (
+            200,
+            listed(json!([]), &[(8, "gpu-1")]),
+            false,
+            "gone from its host",
+        ),
+    ] {
+        click(cx, "containers-refresh");
+        let next = round(&mut helm, &[]);
+        assert!(shown(cx), "Refresh alone ends nothing");
+        helm.reply(next.leftovers, status, Some(answer));
+        settle(cx);
+        assert_eq!(shown(cx), stays, "{why}");
+    }
+}
+
+/// R-DNXMR: a container's host can be removed from Farhelm while the reason shows, and no listing will ever name that
+/// host again, so waiting for an answer from it would keep the reason for good. Specified: with a refused Delete on
+/// build-box, a listing that did not ask build-box keeps the reason; once build-box is gone from the hosts, the next
+/// listing, which names no host, ends it.
+#[gpui::test]
+fn a_failed_deletes_reason_ends_after_its_host_was_removed(cx: &mut TestAppContext) {
+    let build_box = container_host(7, "build-box", false, Some((100, None)));
+    let (mut helm, cx, _gear) = open_rail_with_hosts(cx, std::slice::from_ref(&build_box));
+    let left = listed(json!([leftover("Interrupted launch", None)]), &[]);
+    show_containers_with(&mut helm, cx, &[7], left);
+    let delete = confirm_the_leftover_delete(&mut helm, cx);
+    helm.reply(delete.id, 502, Some(json!("fixture refusal")));
+    settle(cx);
+    click(cx, "containers-refresh");
+    let next = round(&mut helm, &[7]);
+    let skipped = listed(json!([]), &[(7, "build-box")]);
+    helm.reply(next.leftovers, 200, Some(skipped));
+    answer_checks(&mut helm, &next.checks, cx);
+    assert!(drawn(cx, "containers-delete-error"));
+
+    let none = hosts(&[]);
+    helm.push(CollectionChanges {
+        collection: none.collection,
+        meta: none.meta,
+        upsert: Vec::new(),
+        remove: vec![HostView::key(7)],
+    });
+    settle(cx);
+    click(cx, "containers-refresh");
+    let next = round(&mut helm, &[]);
+    helm.reply(next.leftovers, 200, Some(listed(json!([]), &[])));
+    settle(cx);
+    assert!(!drawn(cx, "containers-delete-error"));
 }
 
 /// A keyboard user who confirms a Delete waits for the helm on that row, so the row's Delete must keep focus meanwhile

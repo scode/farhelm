@@ -525,9 +525,20 @@ pub struct EnvironmentHostView {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContainerLeftoversView {
     pub containers: Vec<ContainerLeftoverView>,
-    /// Display names of the container hosts this listing did not ask, in the
-    /// hosts list's order.
-    pub not_asked: Vec<String>,
+    /// The container hosts this listing did not ask, in the hosts list's
+    /// order. It says nothing about containers on them, so one that is missing
+    /// from `containers` may still be there.
+    pub not_asked: Vec<NotAskedHost>,
+}
+
+/// A container host that a leftover listing did not ask
+/// ([`ContainerLeftoversView::not_asked`]). The ID matches it to a container's
+/// `place`, since two hosts can have the same name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotAskedHost {
+    pub id: i64,
+    /// The host's display name, as the list shows it.
+    pub name: String,
 }
 
 /// Cleanup identifies confirmed owned resources separately from their names.

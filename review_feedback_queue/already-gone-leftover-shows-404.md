@@ -11,8 +11,8 @@ user presses Delete and confirms. The row goes away, but a red line says 'Tensor
 ## Details
 
 The first lookup in `crates/farhelm-helm/src/tensorlake/orphans.rs:211-216` returns the 404 as it is. Later in the same
-operation the same answer counts as success (about `:297`). That the line then stays is already recorded in
-`leftover-cleanup-message-never-clears.md`; this file is about the cause and the words.
+operation the same answer counts as success (about `:297`). The line now goes at the next Refresh that no longer finds
+the sandbox (the triage outcome `leftover-cleanup-message-never-clears.md`); this file is about the cause and the words.
 
 To verify, make the first lookup answer 404. A fix treats it as success, or says 'This sandbox is already gone', and
 still removes any snapshots of it that remain.

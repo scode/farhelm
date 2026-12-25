@@ -47,8 +47,9 @@ What Settings and Credentials rely on from the Tensorlake key form and the lefto
 
 ## Summary
 
-- R-VB603: The leftover-sandbox list keeps the last successful discovery, the current cleanup snapshot and a local-time
-  "checked HH:MM".
+- R-VB603: The leftover-sandbox list keeps the last successful discovery, the current cleanup snapshot, a local-time
+  "checked HH:MM", and a failed Delete's reason until a read after the one its own answer starts has a successful
+  discovery and lists the sandbox neither there nor in cleanup (other ends in detail).
 - R-J1A8Q: With a saved Tensorlake key the leftover-sandbox list stays drawn when empty, with Refresh beside the
   heading, unavailable while a Delete is out.
 - R-R2Y93: A successful Tensorlake key Test does not reread the leftover-sandbox list, whether the list was healthy or
@@ -59,9 +60,14 @@ What Settings and Credentials rely on from the Tensorlake key form and the lefto
 ### R-VB603: What the leftover-sandbox list keeps
 
 Beyond R-NQXPW: The list (`crates/gui/farhelm-gui/src/settings/tensorlake_sandboxes.rs`) keeps the last successful
-discovery, the current cleanup snapshot, and a "checked HH:MM" time in the viewer's local time.
+discovery, the current cleanup snapshot, and a "checked HH:MM" time in the viewer's local time. A failed or slow
+Delete's reason stays while the sandbox is listed, its running or failed cleanup included, and after a failed discovery.
+The read that the Delete's own answer starts never ends it, so that it can be read. It goes once a later read's
+discovery succeeds and the sandbox is neither in it nor in the cleanup snapshot, when the next Delete is asked, when the
+key changes, or when Settings closes.
 
 enforced_by: test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::rows_show_their_state_and_cleanup,
+test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::a_failed_deletes_reason_stays_until_a_later_read_shows_the_sandbox_gone,
 test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::a_saved_key_reads_the_list_which_says_when_it_found_none,
 review
 

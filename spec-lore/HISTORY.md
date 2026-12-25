@@ -990,6 +990,11 @@ retired: R-CVE73
   waiting for a check, were the alternatives not taken. The maintainer approved the wording the same day, and "was seen
   working" was then narrowed to the latest check since Farhelm started, the case the outcome describes; source: triage
   outcome `leftover-containers-falsely-none-found.md`, "Fix them all".
+- 2026-12-24 (R-DNXMR): the maintainer decided that the reason a leftover container's Delete failed goes once a later
+  listing shows the container gone, and approved the wording the same day. The rule confirmed on 2026-09-07 kept it for
+  the whole Settings opening, so it stayed beside a list that no longer had the container. Dropping it on Refresh was
+  the simpler alternative not taken: a refused container has no other sign in the list; source: triage outcome
+  `leftover-cleanup-message-never-clears.md`, "Fix them all".
 - 2026-12-24 (R-1Q83D): the maintainer decided that a container host's recipe line and the launcher warn when the
   recipe's base or packages changed since that host's image was built. Stating in the spec that containers give no such
   warning was the alternative not taken. The maintainer approved the wording the same day; source: triage outcome

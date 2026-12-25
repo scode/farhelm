@@ -1490,10 +1490,6 @@ consequences.
   `the_cards_words_name_the_cause_the_remedy_and_the_evidence` (`session_pane/unavailable_tests.rs:914`) claims every
   cause but skips five host states and three evidence lines.
 
-- [`leftover-cleanup-message-never-clears.md`](leftover-cleanup-message-never-clears.md) — In Settings, Containers
-  (`settings/containers.rs:299`) and Tensorlake (`tensorlake_sandboxes.rs:252`), a failed or timed-out Delete's message
-  stays after Refresh shows the container or sandbox is gone.
-
 - [`notices-window-not-keyboard-scrollable.md`](notices-window-not-keyboard-scrollable.md) — The Open-Source Notices
   window (`desktop/licenses.rs:243`) has no tab stop or scroll keys, so a keyboard user sees about 35 of its 16,600
   lines (`R-W4PPP`, `R-A06TZ`, `R-KNSJK`).
@@ -3090,6 +3086,10 @@ consequences.
 - [`leftover-delete-shows-no-progress.md`](leftover-delete-shows-no-progress.md) — After the user confirms Delete on a
   leftover container, the question closes and the row stays unchanged for up to 20 seconds with every button greyed out
   and no word that a deletion is running.
+
+- [`leftover-cleanup-message-never-clears.md`](leftover-cleanup-message-never-clears.md) — When a leftover container's
+  Delete takes longer than 20 seconds and then finishes, Settings, Containers keeps listing the container until the user
+  presses Refresh.
 
 - [`leftover-refresh-gives-no-sign.md`](leftover-refresh-gives-no-sign.md) — Pressing Refresh in Settings, Containers
   leaves the old leftover list, 'None found' or an old error unchanged while it is read again, and the button stands

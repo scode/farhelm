@@ -648,6 +648,68 @@ fn delete_asks_sends_the_sandbox_and_reads_the_list_again(cx: &mut TestAppContex
     assert!(status(cx).is_some_and(|status| status.starts_with("None found")));
 }
 
+/// R-VB603: the helm's answer at its bound says to press Refresh to see whether the cleanup finished, so its words must
+/// not stay beside a list that shows it has. They must not go too early either: the read the answer itself starts can
+/// lack the sandbox before anyone has read them, and a failed discovery or a cleanup says the sandbox may still be
+/// there.
+///
+/// Specified: after a Delete answered at the bound, the words stay when the read right after it lacks the sandbox, and
+/// after Refreshes that find it cleaning up, find its cleanup failed, fail to list the account, and find it listed
+/// again. A Refresh that lists the account without it ends them.
+#[gpui::test]
+fn a_failed_deletes_reason_stays_until_a_later_read_shows_the_sandbox_gone(
+    cx: &mut TestAppContext,
+) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    let read = show_with_key(&mut helm, cx);
+    let left = sandbox("sb-1", "farhelm-host-k7q2-left-abcd");
+    let listed = leftover_list(std::slice::from_ref(&left), &[]);
+    helm.reply(read.id, 200, Some(listed.clone()));
+    settle(cx);
+    click_in_view(cx, "tensorlake-sandbox-sb-1-delete");
+    click_in_view(cx, "prompt-confirm");
+    let delete = sent(&mut helm);
+    assert_eq!(delete.len(), 1, "{delete:?}");
+    helm.reply(delete[0].id, 504, Some(json!("fixture: still cleaning up")));
+    settle(cx);
+    let shown = |cx: &mut VisualTestContext| {
+        label_of(cx, "tensorlake-sandboxes-delete-error").as_deref()
+            == Some("fixture: still cleaning up")
+    };
+    let own = one_list_read(&mut helm);
+    helm.reply(own.id, 200, Some(leftover_list(&[], &[])));
+    settle(cx);
+    assert!(status(cx).is_some_and(|status| status.starts_with("None found")));
+    assert!(shown(cx), "the read right after the refusal");
+
+    let cleaning = |phase: Value| {
+        let mut row = left.clone();
+        row["cleanup"] = phase;
+        leftover_list(&[], &[row])
+    };
+    for (answer, stays, why) in [
+        (cleaning(json!({ "phase": "running" })), true, "cleaning up"),
+        (
+            cleaning(json!({ "phase": "failed", "reason": "blocked" })),
+            true,
+            "cleanup failed",
+        ),
+        (
+            failed_discovery("fixture outage", &[]),
+            true,
+            "a failed discovery",
+        ),
+        (listed, true, "listed again"),
+        (leftover_list(&[], &[]), false, "gone"),
+    ] {
+        click_in_view(cx, "tensorlake-sandboxes-refresh");
+        let read = one_list_read(&mut helm);
+        helm.reply(read.id, 200, Some(answer));
+        settle(cx);
+        assert_eq!(shown(cx), stays, "{why}");
+    }
+}
+
 /// Have the list read again without a key press or a click, by pushing Tensorlake host `host` as the only one, and
 /// answer with `sandboxes`. Refresh would take focus from the row the test is about.
 fn reread(helm: &mut FakeHelm, cx: &mut VisualTestContext, id: i64, sandboxes: &[Value]) {

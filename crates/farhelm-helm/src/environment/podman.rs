@@ -1117,7 +1117,10 @@ impl Podman {
                 row.kind.can_host_environments()
                     && !discovered.iter().any(|(place, _)| *place == row.id)
             })
-            .map(|row| row.display_name())
+            .map(|row| farhelm_proto::environment::NotAskedHost {
+                id: row.id,
+                name: row.display_name(),
+            })
             .collect();
         let mut containers = Vec::new();
         for (place, owned) in discovered {
@@ -1192,7 +1195,8 @@ impl Unanswered {
 
 /// `GET /api/container-orphans`: the containers this helm owns on its
 /// container hosts that no session or in-flight Add on this helm holds, for
-/// Settings → Containers, and the names of the container hosts it did not ask.
+/// Settings → Containers, and the container hosts it did not ask, by ID and
+/// name.
 ///
 /// The provider-owned Containers adapter uses the same concrete service
 /// installed in the manager registry. Injected assemblies without it answer
