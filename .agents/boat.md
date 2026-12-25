@@ -1,9 +1,9 @@
 # Boat sandboxes
 
 NOTE: This is not the default way to work. Use boats only when the maintainer asks for them in the task at hand. For
-executors and the landing monitor, the `boats` setting is that request, and `boat_size` the size
-(`plans/.agents/outside-files.md`, "The maintainer's settings"). Without that, run checks locally as
-`.agents/validation.md` describes. The SSH test worker (`.agents/test-worker.md`) is the other remote option.
+executors and the landing monitor, the `boats` setting is that request, for all their slow builds and tests, and
+`boat_size` the size (`plans/.agents/outside-files.md`, "The maintainer's settings"). Without that, run checks locally
+as `.agents/validation.md` describes. The SSH test worker (`.agents/test-worker.md`) is the other remote option.
 
 Boat sandboxes (https://docs.boat.dev) are full Ubuntu 24.04 VMs driven through the `boat` CLI, which must be installed
 and signed in. `scripts/boat/boat-tests.ts` (Deno; its header is the command reference) runs work on a pool of them from
@@ -23,7 +23,9 @@ builds included, not only for running tests:
 What stays local: the GPUI goldens, which compare pixels with references fetched through the maintainer's GitHub access,
 which a sandbox never gets (`scode-ssh-delegate`'s trust rules: no GitHub, cloud or registry credentials on a worker),
 and the macro compile-contract test, which resolves crates offline from the local cargo cache and always fails on a
-sandbox.
+sandbox. The local builds that `rust` and `gui` ship are not on this list: when boats are there to take load off the
+development machine, prefer building on the boat with `exec`, and use `rust` only when spreading the tests saves more
+than its local archive build costs.
 
 ## Choosing by bottleneck
 

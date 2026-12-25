@@ -319,7 +319,8 @@ Before step 1 of `plans/.agents/executing.md`, "Executing one plan" (reading the
   watchdog status file's directory from
 
 Phase files: at step 5, the plan file itself, read from the freshly fetched `main@origin` with its `## Decisions`, and
-every file it names as binding; it is the goal that step 8 runs.
+every file it names as binding; it is the goal that step 8 runs. Before the plan's first slow build or test, when the
+settings give this slot boats or the SSH test worker: `.agents/boat.md` or `.agents/test-worker.md`.
 
 Fence: before every push of a plan bookmark, run `queue status` and confirm the line still carries your claim id (step
 9); stay on the step-6 base without rebasing onto `main@origin` mid-stack or before delivery (steps 6, 8 and 11); an
@@ -358,6 +359,9 @@ Before reading the monitor log, read these in full:
 - `.agents/spec-compliance-review.md` (the review each plan gets after its careful rebase, and its "Repeating a review"
   rule)
 - the `jjstack` skill
+
+Phase files: before a round's first slow build or test, when the settings give this slot boats or the SSH test worker:
+`.agents/boat.md` or `.agents/test-worker.md`.
 
 Re-read this list at every round boundary; every other instruction file read during the previous round counts as unread
 from then on.

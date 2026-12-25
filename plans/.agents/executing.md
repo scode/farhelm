@@ -135,7 +135,11 @@ a usage error (exit 2) is a bad command line to fix and rerun, as that file says
    sub-agent then checks the entry against the same sources. Reconcile any disagreement before working. If the plan
    cannot be reconciled, block with that as the question (step 10), so that it reaches the landing monitor rather than
    stopping the next executor the same way. Always start your own resource watchdog.
-8. Run the plan file as the goal. For a single plan, set the harness's goal to it if the harness lets the model set its
+8. When the settings read in step 2 (or step 5, on a resume) give this slot boats or the SSH test worker, run the plan's
+   slow builds and tests there, in this step and in step 11, starting with the first one. The few reasons to run one
+   locally instead are in `plans/.agents/outside-files.md`, "The maintainer's settings".
+
+   Run the plan file as the goal. For a single plan, set the harness's goal to it if the harness lets the model set its
    own goal; otherwise, and always within a drain, behave exactly as if it were the harness-provided goal under the
    outer request. A drain does not register each plan as a harness goal, because a plan that blocks could not be cleared
    to make room for the next one. Do not rebase the stack onto `main@origin` mid-run — not between PRs, not because

@@ -100,11 +100,41 @@ pick or start the round.
 - `test_worker = true`: run the slow builds and test suites of the plan or round on the SSH test worker, per
   `.agents/test-worker.md`, rather than locally. On a host with no `~/.farhelm-test-worker`, note that in the log and
   carry on without it, with no notification.
-- `boats = <n>`, above 0: up to `<n>` boats of the size `boat_size` names (`--budget <n> --type <size>`) may be used for
+- `boats = <n>`, above 0: up to `<n>` boats of the size `boat_size` names (`--budget <n> --type <size>`) take the slow
   builds and tests, per `.agents/boat.md`, with this slot's own `--scratch`. If the `boat` CLI is missing or signed out,
   or boat refuses the size, note it in the log and carry on without boats. Delete them (`down`) before waiting for new
   work or a pause to end, when the flow stops, and when a new reading names another size or fewer boats, 0 included: a
   run uses the boats the pool already has whatever the budget says, and old ones of another size count against it.
+
+Both of these are instructions, not offers: with either one set, the plan's or round's slow builds and tests run
+remotely from the first one on, without anyone asking again.
+
+- Slow means a build, lint or test command that would take more than about two minutes here, given what the local
+  `target/` holds now: usually a cold or optimized build, or clippy or the tests of a large crate. When unsure, count it
+  as slow. Once a tree is warm on the worker or boat, build there, small rebuilds included, since the local `target/`
+  falls behind. Formatters and source-only checks stay local.
+- Before the first such command, read `.agents/test-worker.md`, `.agents/boat.md` or both, as the settings give you, in
+  full. Lease a boat before the first command that will run on one, and keep it for the rest of the plan or round,
+  reviews included, renewing the lease before it runs out or taking a new one after; `.agents/boat.md`'s advice to
+  delete a pool that idles for 25 minutes applies only when the SSH test worker is taking the work instead. Release the
+  lease before `down`, which otherwise refuses.
+- Write in your slot's own log (`executor`, or `landing` for the monitor), never only in the plan's, the rule itself
+  ("slow builds and tests run on the boat"), so that a compaction does not turn it into a mere permission, and the
+  pool's `--scratch` path and each lease's id and expiry. After a compaction or resume, run `status` on that scratch and
+  use this checkout's unexpired lease if it shows one, before taking another. A scratch path or lease that another slot
+  recorded is not yours: leave it alone.
+- Your own lease or running command does not make a boat or the SSH test worker unavailable. Wait for the command to
+  finish, or use the other kind of worker if you have both. When a `gui`, `rust` or `docs` run, or a sub-agent working
+  in another checkout, needs the boat your lease holds, release the lease first and take a new one afterwards. Tell such
+  a sub-agent to release its own lease when it finishes, and do it yourself if it did not.
+- A slow command runs locally only when no remote worker can be had, when `.agents/boat.md` or `.agents/test-worker.md`
+  says it stays local, when it is the local build of a `rust` or `gui` run `.agents/boat.md` justifies, or when the
+  result depends on this machine (reproducing a failure seen only here). Convenience or a warm local tree is not a
+  reason. Log the reason before it starts, once per cause; what those files keep local needs no entry. Run every side of
+  a benchmark comparison on the same kind of machine, and log which.
+- When no remote worker can be had, do not hold up the work (beyond the wait `.agents/test-worker.md` gives an
+  unreachable one): run the command locally, and try again at the next slow one if the cause may pass (no free boat
+  start, a worker busy with another checkout's run).
 
 With both the test worker and boats, use the worker first, since it costs nothing, and boats for what it cannot do: when
 it is busy or unavailable, for x86_64-only behavior, or to spread one large test run. With neither, everything runs
