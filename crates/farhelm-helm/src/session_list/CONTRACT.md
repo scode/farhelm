@@ -3,7 +3,7 @@ summary = "The merged multi-host session list and helm-local viewer marks: whole
 depends = ["crates/farhelm-helm/src/environment","crates/farhelm-helm/src/store","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/sessions","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api"]
 wire_depends = ["crates/farhelm-supervisor/src/service/status"]
 implements = ["session-list","session-status-row","destructive-consent","notifications-notices","hosts-ui","session-identity","host-operation-waits","environments-containers","hosts-connection","notifications-alerts"]
-implements_rules = ["R-J62NK","R-AM9XZ","R-655AB","R-K3WPG"]
+implements_rules = ["R-J62NK","R-AM9XZ","R-655AB","R-K3WPG","R-6BT3F"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/aggregate.rs"
@@ -128,8 +128,8 @@ to a supervisor.
 - R-2VW0Z: The helm carries `terminal_missing` through its session cache into the app's session row; older cached rows
   decode it as false until refreshed.
 - R-PR742: For a provisional `unknown` reply the helm keeps the prior status it has for that row and replaces the rest
-  of the row (an authoritative `unknown` from a permanently refused host replaces any prior status); after a disconnect
-  an identity-less host has none to keep.
+  of the row (an authoritative `unknown`, from a permanently refused host or a later launch's host that cannot be read
+  (R-6EKEX), replaces any prior status); after a disconnect an identity-less host has none to keep.
 - R-BW23J: A cached row offering Resume that its stored launch's restart-compatibility check refuses (old Grok) is
   served as `not_captured`; the stored row is unchanged.
 - R-66338: Listing and detail rows carry `blocked: bool`, read with the other viewer state; the mark never changes
@@ -380,7 +380,8 @@ row as usual. Its identity-less in-memory list follows the same rule within a co
 by the identity-less host rule (R-61YQM), so there is no previous status to retain after that supervisor restarts.
 
 An `unknown` marked authoritative (`crates/farhelm-proto`, R-8F034) is the supervisor's answer for an agent whose host
-it refused for good (`crates/farhelm-supervisor/src/direct_agent`, R-N0Z5E), and no later refresh will better it. It
+it refused for good (`crates/farhelm-supervisor/src/direct_agent`, R-N0Z5E), or whose later launch has a host it cannot
+read (R-6EKEX). No later refresh betters it until the supervisor looks at that host again, as its next start does. It
 replaces a cached `exited` like any definite status would, so the row's Delete asks before ending an agent that may
 still run. (Uninstall reads the live listing, never this cache: R-K8PV2.)
 

@@ -5178,3 +5178,42 @@ run printed.
 Class: fixture-premise
 
 Cause: established
+
+## 2026-12-24 — `open_selects_durability_without_converting_for_a_non_owner` in `crates/farhelm-supervisor/src/store.rs`
+
+Failed once, alone, in a 742-test run of parts of the supervisor and command-line crates on Linux x86-64, after 0.03 s.
+The same selection had passed in full earlier the same evening. The test counts events in its own trace, and reading a
+trace that could not be kept in full is an error. The recorder keeps 128 trace slots for a whole run, and all of them
+were taken. Of the 125 left at the end of the run, every one belonged to a test of `launch::tests`, which the selection
+does not include.
+
+They came from `spare_builder_worker_serializes_repositories_and_scrubs_spawn` in
+`crates/farhelm-supervisor/src/service/core.rs`. It gave Farhelm the test binary itself as the program that launches
+agents. A launch then runs `<test binary> launch ...`, and the test harness takes `launch` as a name filter, so the
+session's terminal ran every test of that module. Many of them start children that end without cleaning up, and each
+kept a slot. The first of those processes started 50 ms after the test did, six seconds before the failure.
+`a_fresh_checkout_creates_exactly_one_directory_and_replays` did the same.
+
+```text
+called `Result::unwrap()` on an `Err` value: Incomplete(PartialSnapshot { events: [...], loss: LossCounters { evicted_events: 0, dropped_events: 0, truncated_fields: 0, saturated_spans: 0, persistence_failures: 1, ... }, incomplete: true })
+```
+
+- Retained run `a31834f5-40ce-4cc7-af84-25e3d6625297`, private to the machine that made it. Nextest's default slots,
+  zero retries, on an otherwise idle machine. The tree was the unlanded `plan/restored-backup-keeps-newer-work` stack,
+  which does not change either test.
+- Any test that reads its own trace could fail this way, whichever ran while the slots were taken.
+
+Class: process-interference
+
+Cause: established
+
+## 2026-12-24 — fixed `open_selects_durability_without_converting_for_a_non_owner` in `crates/farhelm-supervisor/src/store.rs`
+
+Fixed in `plan/restored-backup-keeps-newer-work/02-find-newer-agent`. The two tests now name a launch program that does
+not exist, as their neighbors do, and the helper they use says why the test binary must not be passed. The same 742-test
+selection then passed with no trace slot left taken at its end, against 125 before (retained run
+`f7da7a38-71c8-4195-adb7-44e6e9c167cc`), and three runs of the two tests with the failing one passed as well.
+
+Class: process-interference
+
+Cause: established

@@ -106,10 +106,6 @@ consequences.
   (`agent_requests.rs:654`) carries no run or status guard, so Allow ends an agent restarted while the card waited
   (`R-2ABHP` and `R-1K60C` may specify it; borderline `highest`/`other`).
 
-- [`restart-stops-hidden-working-agent-unasked.md`](restart-stops-hidden-working-agent-unasked.md) — After an older
-  `supervisor.db` is restored, Restart on a session shown as ended stops its still-working agent without asking
-  (`service/core.rs:13644`), although `R-9BG71` requires consent for a working agent.
-
 - [`restart-unwritten-prompt-unnamed.md`](restart-unwritten-prompt-unnamed.md) — `Core::carried_run`
   (`direct_agent/runtime.rs:2321`) reports only queued prompts, not ones released but not yet written, so Restart shows
   such a prompt as sent although the agent never got it, and gives no warning.

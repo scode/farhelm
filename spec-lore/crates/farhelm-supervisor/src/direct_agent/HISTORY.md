@@ -3,6 +3,14 @@
 Format changes and reconciliations behind the rules of the direct-agent runtime. Read before changing or removing a
 cited rule; nothing here is a current rule.
 
+## Launches the row does not know
+
+- 2026-12-24 (R-1PMHJ): the maintainer decided that a start recognizes a newer running agent, so a reload also follows
+  the launch record of a launch later than the row's, which a restored older database leaves behind. Until then it asked
+  only about the row's own launch, and a direct agent restarted since the backup ran unseen; source: triage outcome
+  `restart-stops-hidden-working-agent-unasked.md` ("Recognize the newer running agent at startup"), plan
+  `restored-backup-keeps-newer-work`.
+
 ## Conversation clear
 
 - 2026-12-11 (R-BWGME, R-650Q4, R-N0Z5E, R-A6JEC, R-3CZP5, R-ZE9PQ, R-05KGH): a viewer's `NewConversation` input

@@ -74,6 +74,7 @@ use farhelm_proto::direct_agent::{DirectAgentOutput, NoticeKind};
 use farhelm_proto::{AgentKind, FailedRun, StreamKind};
 use tracing::{info, warn};
 
+use super::host_handover::{LaterLaunch, LaterLaunches, RecordedLaunches, stand_for_later_launch};
 use super::host_launch::{HostLeft, HostSpawnFailure, host_child_env};
 use super::{
     FarhelmArgsMode, LaunchesClosed, PreparedLaunch, SessionEntry, ShellSource, Supervisor,
@@ -230,7 +231,10 @@ pub(crate) async fn read_agent_launch_record(
 /// interrupted, under `Interrupted`; neither has a host to find. A row with
 /// an address is a confirmed launch, including the previous run's address a
 /// definitively failed Restart restored, and is found at that address, never
-/// through a launch record (R-HQJ57).
+/// through a launch record (R-HQJ57). A row the reload moved to a later launch
+/// awaits confirmation too ([`bring_up_to_date`]); one that only stands for a
+/// later launch it could not read has the same shape in memory, and its
+/// caller has to leave it out.
 pub(super) fn awaits_confirmation(row: &crate::store::StoredSession) -> bool {
     row.terminal_kind == crate::store::TerminalKind::AgentHost
         && row.terminal_address.is_empty()
@@ -281,11 +285,13 @@ pub(super) enum RecordedLaunchHost {
 /// that, so a supervisor's start adds no process ending to what it already
 /// does (R-7NVTN), and the keyed retry, which fences, can settle it later.
 ///
-/// The shared step of every lookup of a launch whose address was never
-/// recorded: a keyed create retry's evidence
-/// ([`Supervisor::direct_launch_evidence`]) and the recovery of such a
+/// The shared step of every lookup of a launch whose address the row does
+/// not have: a keyed create retry's evidence
+/// ([`Supervisor::direct_launch_evidence`]), the recovery of an unconfirmed
 /// launch by the reload and by that retry
-/// ([`Supervisor::recover_unconfirmed_direct_launch`], R-1PMHJ, R-HQJ57).
+/// ([`Supervisor::recover_unconfirmed_direct_launch`], R-1PMHJ, R-HQJ57), and
+/// the reload's look past a restored row for a later launch
+/// ([`later_direct_launch`]).
 /// The tag must name `generation` itself: a host of another launch of the
 /// same session is never taken for this one, since its run is not the one
 /// the row describes.
@@ -514,11 +520,13 @@ fn starter_unconfirmed(path: &Path, record: &AgentLaunchRecord, why: &str) -> an
 /// host carries exactly this launch's tag, for the reload to confirm and
 /// adopt (R-1PMHJ, R-HQJ57), else `None`, which leaves the row as it is.
 ///
-/// Only the row's own generation is looked at. A missing record, a gone
-/// host or anything unresolved recovers nothing, and no other generation's
-/// host stands in: after a Restart that claimed its generation and crashed
-/// before recording a host, the earlier run's host is the run Restart was
-/// replacing, and taking it as this launch would describe the wrong run.
+/// Only the row's own generation is looked at, which for a row an older
+/// database left behind is the later launch [`bring_up_to_date`] has moved it
+/// to. A missing record, a gone host or anything unresolved recovers nothing,
+/// and no other generation's host stands in: after a Restart that claimed its
+/// generation and crashed before recording a host, the earlier run's host is
+/// the run Restart was replacing, and taking it as this launch would describe
+/// the wrong run.
 /// Those hosts stay for the session's next Restart or Delete (R-BQ832,
 /// R-BYFGV). The next start, or a keyed create retry, looks again.
 ///
@@ -554,6 +562,74 @@ pub(super) async fn reloaded_launch_host(
             None
         }
     }
+}
+
+/// Look past `row`, a direct agent's, for a later launch of its session
+/// (`host_handover`'s "Launches later than the row's"), by the launch records
+/// alone: agent hosts are never scanned for (R-1PMHJ). The host of each is
+/// asked for its tag and left as it was; no first stage is signalled.
+async fn later_direct_launch(
+    state_dir: &Path,
+    recorded: &RecordedLaunches,
+    faults: &super::FaultHooks,
+    held: &std::collections::HashSet<HostName>,
+    row: &crate::store::StoredSession,
+) -> LaterLaunch<i64, anyhow::Error> {
+    let Some(recorded) = recorded.of(&row.id) else {
+        return LaterLaunch::Unreadable(anyhow::anyhow!("the launch records could not be listed"));
+    };
+    for &generation in recorded.iter().take_while(|g| **g > row.generation) {
+        let artifacts = LaunchArtifacts::for_launch(state_dir, &row.id, generation);
+        // A record that reads as the terminal format is a terminal host's.
+        if matches!(
+            super::host_launch::read_launch_record(artifacts.host()).await,
+            Ok(Some(_))
+        ) {
+            warn!(session = %row.id, generation,
+                "a later launch of a directly integrated agent's session is recorded as a \
+                 terminal agent's; leaving the session as its record has it");
+            return LaterLaunch::None;
+        }
+        match find_recorded_launch_host(state_dir, &row.id, generation, faults, held, false).await {
+            RecordedLaunchHost::NoRecord | RecordedLaunchHost::Gone => {}
+            RecordedLaunchHost::Matched(_) => return LaterLaunch::Found(generation),
+            RecordedLaunchHost::Unresolved(error) => return LaterLaunch::Unreadable(error),
+        }
+    }
+    LaterLaunch::None
+}
+
+/// Bring `row`, a direct agent's, up to its session's newest later launch
+/// ([`later_direct_launch`]) before anything is decided from it, as
+/// `host_handover` does a terminal agent's. Returns whether the row, in memory,
+/// now stands for a later launch that may run and could not be read or
+/// recorded: it gets no runtime, and its own launch's host is not looked up
+/// either, being an older one than what may still run.
+///
+/// A row that was moved awaits confirmation ([`awaits_confirmation`]), so the
+/// reload finds and adopts its host as it does any unconfirmed launch's.
+pub(super) async fn bring_up_to_date(
+    state_dir: &Path,
+    later: &LaterLaunches<'_>,
+    faults: &super::FaultHooks,
+    held: &std::collections::HashSet<HostName>,
+    row: &mut crate::store::StoredSession,
+) -> bool {
+    let why = match later_direct_launch(state_dir, later.recorded, faults, held, row).await {
+        LaterLaunch::None => return false,
+        LaterLaunch::Found(generation) => {
+            if later.move_row(row, generation).await {
+                return false;
+            }
+            anyhow::anyhow!("it runs launch {generation}, which could not be recorded")
+        }
+        LaterLaunch::Unreadable(error) => error,
+    };
+    warn!(session = %row.id, generation = row.generation, error = %format!("{why:#}"),
+        "the session was restarted after its record was written, and the later launch's agent \
+         host cannot be used; leaving the session unknown and its record as it is");
+    stand_for_later_launch(row);
+    true
 }
 
 /// Whether the launch record of `row`, a direct agent's Error with no address
@@ -2199,7 +2275,13 @@ impl Supervisor {
             .lock()
             .await
             .get(session_id)
-            .filter(|entry| entry.direct.is_none() && entry.generation == row.generation)
+            .filter(|entry| {
+                entry.direct.is_none()
+                    && entry.generation == row.generation
+                    // The row's own launch is then an older one than what may
+                    // still run (`RunCells::later_launch_unread`).
+                    && !entry.run.later_launch_unread
+            })
             .cloned()
         else {
             return;
@@ -2561,6 +2643,9 @@ impl Supervisor {
     /// part, and nothing would show the hole. The row's empty address is what
     /// says the launch was never confirmed (R-HSF8C), and not its outcome: a
     /// Stop records an exit over `Launching` and leaves the address empty.
+    /// An entry that stands for a later launch the start could not read counts
+    /// as unconfirmed too, although the stored row still has the address of
+    /// the launch an older database described (R-6EKEX).
     ///
     /// The host is read before anything stops, over the connection the settle
     /// kept (R-K6QFQ), and becomes [`EarlierLaunches::carried`]. A refusal
@@ -2595,7 +2680,7 @@ impl Supervisor {
             .await
             .context("reading this session's saved state")?
             .is_none_or(|row| !row.terminal_address.is_empty());
-        if confirmed {
+        if confirmed && !entry.run.later_launch_unread {
             return Ok(None);
         }
         let EarlierHost {
@@ -3868,6 +3953,25 @@ impl Supervisor {
                 return Err(refusal.into());
             }
         };
+        // A carried host of a launch later than the row's exists only after an
+        // older database was put back and the start could not read it
+        // (`RunCells::later_launch_unread`). Its record stays until the new
+        // host is published, so the new launch must not take its generation,
+        // which is the next one after the row's. Moving the row to the launch
+        // first, as the start does for one it can read, puts the new launch
+        // past it; the saved model and effort stay for the claim below. A row
+        // no longer at the entry's generation was moved by an earlier attempt
+        // that then failed to claim.
+        if let Some(carried) = &earlier.carried
+            && carried.generation > entry.generation
+            && let Err(error) = self
+                .store
+                .adopt_later_launch(&id, entry.generation, carried.generation, scoped, true)
+                .await
+        {
+            self.reopen_previous_runtime(entry, None).await;
+            return Err(error.context("recording the launch this restart replaces"));
+        }
         // Even submitting the identical launch clears the saved choices.
         let claim = self
             .store
@@ -4326,6 +4430,13 @@ impl Supervisor {
     /// host, whose tag names the earlier generation, which a runtime adopts
     /// (`runtime::tag_is_adoptable`). Without `aborted` the entry keeps its
     /// own generation and outcome.
+    ///
+    /// An entry that stood for a later launch the start could not read still
+    /// does, with its own outcome, whatever a failed Restart restored
+    /// ([`super::RunCells::later_launch_unread`]): the restored row may have
+    /// the confirmed address of a launch the entry never had a runtime for,
+    /// and taking it as confirmed would end that launch's host without
+    /// carrying its history (R-BQ832).
     async fn reopen_previous_runtime(
         &self,
         entry: &SessionEntry,
@@ -4358,9 +4469,10 @@ impl Supervisor {
                     old.known_run(),
                 )
             });
+        let unread = entry.run.later_launch_unread;
         let (outcome, launch_boot_ended) = match aborted {
-            Some((_, prior)) => (prior.outcome.clone(), prior.launch_boot_ended),
-            None => (
+            Some((_, prior)) if !unread => (prior.outcome.clone(), prior.launch_boot_ended),
+            _ => (
                 entry
                     .run
                     .outcome
@@ -4370,7 +4482,7 @@ impl Supervisor {
                 entry.run.launch_boot_ended,
             ),
         };
-        let republished = super::relaunched_entry_with(
+        let mut republished = super::relaunched_entry_with(
             entry,
             entry.info.clone(),
             None,
@@ -4380,6 +4492,10 @@ impl Supervisor {
             outcome,
             launch_boot_ended,
         );
+        Arc::get_mut(&mut republished)
+            .expect("an entry nothing else holds yet")
+            .run
+            .later_launch_unread = unread;
         sessions.insert(id.clone(), republished);
         self.fence_republished_tabs(&entry.session.host_tabs);
         drop(sessions);

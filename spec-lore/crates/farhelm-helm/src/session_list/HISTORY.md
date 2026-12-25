@@ -33,6 +33,11 @@ nothing here is a current rule.
   rule now covers only provisional unknowns, and one marked authoritative replaces the cached status; source: the
   maintainer's triage of `trailing-exited-unusable-direct-agent-delete-deadlock` and planning answers of 2026-12-22 for
   the `exited-unusable-direct-agent-unknown` plan.
+- 2026-12-24 (R-PR742, R-DGZFS): an authoritative `unknown` got a second cause, a host of a later launch than the
+  restored database knows that cannot be read. As a provisional one it would have left the ended status the app last
+  showed on screen. It follows from the maintainer's decision that a start recognizes a newer running agent, and extends
+  the choice of 2026-12-22 above; source: triage outcome `restart-stops-hidden-working-agent-unasked.md` ("Recognize the
+  newer running agent at startup"), plan `restored-backup-keeps-newer-work`.
 
 ## Viewer-state tables
 

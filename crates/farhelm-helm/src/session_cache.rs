@@ -138,11 +138,12 @@ pub fn eviction_victim<'a>(
 /// and `unknown` is the absence of one.
 ///
 /// The exception is an `Unknown` the supervisor marks authoritative
-/// (`SessionInfo::unknown_authoritative`, R-PR742): it has refused the
-/// agent's host for good, so no later refresh will compute a better answer
-/// and "briefly stale" would be forever. There the `Unknown` is the truth,
-/// and the cached status is what must go: a kept `exited` offers a Delete
-/// that promises nothing is running, which the supervisor keeps refusing.
+/// (`SessionInfo::unknown_authoritative`; its causes: R-PR742): no later
+/// refresh computes a better answer until the supervisor looks at that host
+/// again, so "briefly stale" could last as long as the supervisor runs.
+/// There the `Unknown` is the truth, and the cached status is what must go:
+/// a kept `exited` offers a Delete that promises nothing is running, which
+/// the supervisor keeps refusing.
 pub fn merged_status(previous: &SessionStatus, incoming: &SessionInfo) -> SessionStatus {
     if incoming.has_provisional_unknown_status() {
         previous.clone()

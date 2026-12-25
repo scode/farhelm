@@ -1569,10 +1569,15 @@ fn socket_in_state(state: &StateDir) -> std::path::PathBuf {
 
 /// A tag naming `session_id`'s agent of launch generation 0.
 fn agent_tag(session_id: &str) -> Vec<u8> {
+    agent_tag_at(session_id, 0)
+}
+
+/// A tag naming `session_id`'s agent of launch `generation`.
+fn agent_tag_at(session_id: &str, generation: i64) -> Vec<u8> {
     crate::hosts::HostTag {
         session_id: session_id.to_string(),
         created_ns: 1,
-        role: crate::hosts::HostRole::Agent { generation: 0 },
+        role: crate::hosts::HostRole::Agent { generation },
     }
     .encode()
     .expect("encode the tag")
@@ -1582,17 +1587,33 @@ fn agent_tag(session_id: &str) -> Vec<u8> {
 /// stage that has already ended, as a create leaves it once its host
 /// started.
 fn record_s1(state: &StateDir, socket: &Path) {
+    record_s1_at(state, 0, socket, ended_starter());
+}
+
+/// The identity of a first stage that has already ended.
+fn ended_starter() -> crate::hosts::HostProcess {
     let mut ended = std::process::Command::new("true")
         .spawn()
         .expect("start a process to end");
     let pid = ended.id();
     ended.wait().expect("reap it");
+    crate::hosts::HostProcess { pid, start: 0 }
+}
+
+/// Write `s1`'s launch record for `generation`, naming `socket` and the first
+/// stage `starter`.
+fn record_s1_at(
+    state: &StateDir,
+    generation: i64,
+    socket: &Path,
+    starter: crate::hosts::HostProcess,
+) {
     let record = super::super::host_launch::LaunchHostRecord {
         socket: crate::hosts::HostName::parse(socket.file_name().unwrap().to_str().unwrap())
             .expect("a socket name this supervisor makes"),
-        starter: crate::hosts::HostProcess { pid, start: 0 },
+        starter,
     };
-    let artifacts = crate::launch::LaunchArtifacts::for_launch(state.path(), "s1", 0);
+    let artifacts = crate::launch::LaunchArtifacts::for_launch(state.path(), "s1", generation);
     std::fs::create_dir_all(artifacts.host().parent().unwrap()).expect("launch dir");
     std::fs::write(artifacts.host(), record.encode()).expect("write the launch record");
 }
@@ -6038,4 +6059,511 @@ async fn an_orderly_stop_skips_small_tails_before_waiting_for_a_slot() {
     assert!(!small_gate.passed());
     assert!(!large_gate.expired());
     drop(peers);
+}
+
+// ---- Rows an older database left behind ------------------------------------------
+
+/// What a backup can have recorded for the session of `confirmed`, a row
+/// running at its host's address: that row, and the ones that say in each way
+/// a row can that no agent runs. A session restarted after the backup was
+/// taken may run whatever its row here says.
+pub(super) fn backup_rows(confirmed: &StoredSession) -> Vec<(&'static str, StoredSession)> {
+    let running = confirmed.clone();
+    let exited = StoredSession {
+        outcome: LastOutcome::Exited {
+            exit_code: Some(0),
+            annotation: None,
+        },
+        ..confirmed.clone()
+    };
+    let interrupted = StoredSession {
+        outcome: LastOutcome::Interrupted,
+        launch_boot_ended: true,
+        ..confirmed.clone()
+    };
+    let failed = StoredSession {
+        outcome: LastOutcome::Error {
+            detail: "the launch failed".into(),
+        },
+        terminal_address: String::new(),
+        failed_before_host: true,
+        ..confirmed.clone()
+    };
+    vec![
+        ("running", running),
+        ("exited", exited),
+        ("interrupted by a reboot", interrupted),
+        ("failed to start", failed),
+    ]
+}
+
+/// Store `row` through a supervisor that is gone again before this returns, so
+/// that the next one to open `state` finds it, and return it as stored.
+pub(super) async fn store_row(state: &StateDir, row: StoredSession) -> StoredSession {
+    let id = row.id.clone();
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .expect("supervisor");
+    sup.store
+        .insert_session(row, None)
+        .await
+        .expect("insert the session's row");
+    sup.store
+        .session(&id)
+        .await
+        .expect("read the row back")
+        .expect("the row exists")
+}
+
+/// Assert that `stored`'s session on `sup` shows a later launch than the row's
+/// that may run and could not be read: it lists as unknown, marked as the
+/// supervisor's answer so that no app keeps showing an older status; a pass of
+/// the ticker's observer records nothing; and the Delete an app would send for
+/// a session it shows as ended, without a warning about a running agent, is
+/// refused. The row is `stored` before and after all of it.
+pub(super) async fn assert_shows_unread_launch(
+    sup: &Arc<Supervisor>,
+    stored: &StoredSession,
+    what: &str,
+) {
+    let row = async || sup.store.session(&stored.id).await.unwrap();
+    let entry = sup.sessions.lock().await[&stored.id].clone();
+    let shown = crate::service::status::entry_info(&entry);
+    assert_eq!(shown.status, SessionStatus::Unknown, "{what}");
+    assert!(shown.unknown_authoritative, "{what}");
+    assert_eq!(row().await.as_ref(), Some(stored), "{what}: the reload");
+    sup.reconcile_for_test().await;
+    assert_eq!(row().await.as_ref(), Some(stored), "{what}: an observation");
+
+    let shown_ended = farhelm_proto::SessionInfo {
+        status: SessionStatus::Exited { exit_code: Some(0) },
+        unknown_authoritative: false,
+        ..shown
+    };
+    let refused = refusal(
+        control_reply(
+            sup,
+            ControlMsg::DeleteSession {
+                bulk_replace: false,
+                req_id: 1,
+                session_id: stored.id.clone(),
+                guard: farhelm_proto::DeleteGuard::for_session(&shown_ended),
+                refuse_if_agent_request_in_flight: false,
+            },
+        )
+        .await,
+        what,
+    );
+    assert!(!refused.is_empty(), "{what}");
+    assert_eq!(row().await.as_ref(), Some(stored), "{what}: a Delete");
+}
+
+/// A terminal session restarted after its database's backup was taken, whose
+/// newer host cannot be read, lists as unknown whatever the backup says of it,
+/// and nothing acts on it as if its agent had ended.
+///
+/// Why: the backup's record describes an earlier launch. An exit, a failure or
+/// a reboot in it says nothing about the agent that may be running now, and
+/// showing one would let Delete, Replace and Restart end that agent without
+/// asking (R-9BG71, R-6EKEX). Taking the older host that still runs would be
+/// as wrong: the next start that could read the newer one would end it as
+/// replaced, with whatever the user did in it since. The supervisor loads its
+/// sessions twice on the way to serving, and the second load finds the row as
+/// the backup has it again, so it is what is checked here.
+///
+/// Spec: `s1` at launch 0 in each state of [`backup_rows`], with a readable
+/// stand-in host of launch 0 at its address, and launch 1's record naming a
+/// host whose tag no build reads. The supervisor serves; `s1`'s terminal is
+/// launch 1's socket, unavailable, and [`assert_shows_unread_launch`] holds.
+#[farhelm_testtrace::test]
+async fn an_unreadable_later_terminal_launch_is_unknown_whatever_the_backup_says() {
+    let confirmed = host_row("s1", Path::new("/unused/filled-in-below"));
+    for (what, mut row) in backup_rows(&confirmed) {
+        let state = StateDir::new();
+        let (older, older_name) = discoverable_host(&state, "s1", TestHostSpec::default());
+        if !row.terminal_address.is_empty() {
+            row.terminal_address = older_name;
+        }
+        let (later, _) = discoverable_host(
+            &state,
+            "s1",
+            TestHostSpec {
+                tag: b"not a tag any build reads".to_vec(),
+                ..TestHostSpec::default()
+            },
+        );
+        record_s1_at(&state, 1, later.socket(), ended_starter());
+        let stored = store_row(&state, row).await;
+
+        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+            .await
+            .expect("supervisor");
+        let served = serve_until_answering(&sup).await;
+        let entry = sup.sessions.lock().await["s1"].clone();
+        let terminal = entry.terminal.as_ref().expect("a handle on the later host");
+        assert_eq!(terminal.socket().file_name(), later.socket().file_name());
+        assert!(
+            matches!(terminal.liveness(), Liveness::Unavailable { .. }),
+            "{what}: {:?}",
+            terminal.liveness()
+        );
+        assert_shows_unread_launch(&sup, &stored, what).await;
+        served.abort();
+        end_discoverable(older);
+        end_discoverable(later);
+    }
+}
+
+/// What `s1` is after a reload over `row`, an older database's record of it:
+/// its entry, and the row as the reload left it.
+async fn reload_s1(
+    state: &StateDir,
+    sup: &Supervisor,
+    row: StoredSession,
+) -> (Arc<SessionEntry>, StoredSession) {
+    sup.store.insert_session(row, None).await.expect("the row");
+    let seams = SupervisorSeams::default();
+    let (mut sessions, _) = Supervisor::reload_sessions(state.path(), &sup.store, &seams, true)
+        .await
+        .expect("reload");
+    let entry = sessions.remove("s1").expect("the session");
+    let row = sup.store.session("s1").await.unwrap().unwrap();
+    (entry, row)
+}
+
+/// Of the launches later than the row's, the newest one that is not gone
+/// decides what a terminal session is.
+///
+/// Why: a database can be several Restarts behind. A host that is gone leaves
+/// nothing to adopt or to wait for, so it must not hide an older one that
+/// still runs; but one that may run and cannot be read must stop the search,
+/// or an older host would be adopted in its place and the newer one ended as
+/// replaced at a later start (R-6EKEX, R-SC37A). A first stage that still runs
+/// can start its host yet, and a listing that failed may have missed any
+/// record, so both count as such a host. So does a host whose tag reads but
+/// which cannot be adopted: moving the row to it would leave a session that no
+/// later start treats as unread again, showing whatever the app last knew.
+///
+/// Spec: `s1` recorded as exited at launch 0, its own host gone, and beside it
+/// launch 1's stand-in host, tagged for launch 1 and named by its record.
+/// With launch 2's record naming a socket nothing serves, the reload moves the
+/// row to launch 1, running at that host's address and recorded as scoped
+/// where launches are, the session's terminal is that host, and its status
+/// waits for the first sample, as after any start. The row stays exactly as it
+/// was, and `s1` lists as an authoritative unknown, when launch 2's host cannot
+/// be read, when it is tagged for launch 2 but its running child has no process
+/// (`s1`'s terminal is then a placeholder at that host), when launch 2's first
+/// stage still runs, and when the launch directory cannot be listed. With no
+/// launch 1 host either, `s1` is judged from its row, and lists as exited.
+#[farhelm_testtrace::test]
+async fn the_newest_later_terminal_launch_that_is_not_gone_decides() {
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Newest {
+        Gone,
+        Unreadable,
+        Unusable,
+        Starting,
+        NotListed,
+        AllGone,
+    }
+    let (_starting, live_starter) = super::direct_agents::running_first_stage();
+    for newest in [
+        Newest::Gone,
+        Newest::Unreadable,
+        Newest::Unusable,
+        Newest::Starting,
+        Newest::NotListed,
+        Newest::AllGone,
+    ] {
+        let state = StateDir::new();
+        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+            .await
+            .expect("supervisor");
+        let (first, first_name) = discoverable_host(
+            &state,
+            "s1",
+            TestHostSpec {
+                tag: agent_tag_at("s1", 1),
+                ..TestHostSpec::default()
+            },
+        );
+        let (unreadable, _) = discoverable_host(
+            &state,
+            "s1",
+            TestHostSpec {
+                tag: b"not a tag any build reads".to_vec(),
+                ..TestHostSpec::default()
+            },
+        );
+        record_s1_at(&state, 1, first.socket(), ended_starter());
+        // Its tag reads and names launch 2, but the child it says is running
+        // is gone, so an adoption finds no process to root the terminal by.
+        let unusable = (newest == Newest::Unusable).then(|| {
+            let (host, _) = discoverable_host(
+                &state,
+                "s1",
+                TestHostSpec {
+                    tag: agent_tag_at("s1", 2),
+                    ..TestHostSpec::default()
+                },
+            );
+            host.kill_child();
+            host
+        });
+        let nothing_there = socket_in_state(&state);
+        let (first, second, starter) = match newest {
+            Newest::Gone | Newest::NotListed => (Some(first), nothing_there, ended_starter()),
+            Newest::Starting => (Some(first), nothing_there, live_starter),
+            Newest::Unreadable => (
+                Some(first),
+                unreadable.socket().to_path_buf(),
+                ended_starter(),
+            ),
+            Newest::Unusable => {
+                let host = unusable.as_ref().expect("launch 2's host");
+                (Some(first), host.socket().to_path_buf(), ended_starter())
+            }
+            Newest::AllGone => {
+                end_discoverable(first);
+                (None, nothing_there, ended_starter())
+            }
+        };
+        record_s1_at(&state, 2, &second, starter);
+        if newest == Newest::NotListed {
+            let launches = state.path().join("launch");
+            std::fs::remove_dir_all(&launches).expect("take the launch directory away");
+            std::fs::write(&launches, b"").expect("put a file there");
+        }
+
+        let mut before = host_row("s1", &socket_in_state(&state));
+        before.outcome = LastOutcome::Exited {
+            exit_code: Some(0),
+            annotation: None,
+        };
+        let (entry, row) = reload_s1(&state, &sup, before.clone()).await;
+        let shown = crate::service::status::entry_info(&entry);
+        match newest {
+            Newest::Gone => {
+                assert_eq!(
+                    (row.generation, &row.outcome, row.terminal_address.as_str()),
+                    (1, &LastOutcome::Running, first_name.as_str())
+                );
+                assert_eq!(
+                    row.launch_scoped,
+                    !SupervisorSeams::default().scopes.is_disabled()
+                );
+                assert_eq!(entry.generation, 1);
+                let first = first.as_ref().expect("launch 1's host");
+                let terminal = entry.terminal.as_ref().expect("launch 1's terminal");
+                assert_eq!(terminal.socket().file_name(), first.socket().file_name());
+                // Provisional, as for any terminal a start takes over: the
+                // first look at its screen settles it.
+                assert!(shown.has_provisional_unknown_status(), "{shown:?}");
+            }
+            Newest::Unreadable | Newest::Unusable | Newest::Starting | Newest::NotListed => {
+                assert_eq!(shown.status, SessionStatus::Unknown, "{newest:?}");
+                assert!(shown.unknown_authoritative, "{newest:?}");
+                assert_eq!((row.generation, &row.outcome), (0, &before.outcome));
+                assert_eq!(row.terminal_address, before.terminal_address);
+                if let Some(host) = &unusable {
+                    let terminal = entry.terminal.as_ref().expect("a placeholder");
+                    assert_eq!(terminal.socket().file_name(), host.socket().file_name());
+                }
+            }
+            Newest::AllGone => {
+                assert!(
+                    matches!(shown.status, SessionStatus::Exited { .. }),
+                    "{:?}",
+                    shown.status
+                );
+                assert!(entry.terminal.is_none());
+                assert_eq!((row.generation, &row.outcome), (0, &before.outcome));
+            }
+        }
+        drop(entry);
+        if let Some(first) = first {
+            end_discoverable(first);
+        }
+        end_discoverable(unreadable);
+        if let Some(host) = unusable {
+            end_discoverable(host);
+        }
+    }
+}
+
+/// A later terminal launch that runs but cannot be recorded is shown as one
+/// that cannot be read, and the next start moves the row to it.
+///
+/// Why: publishing the host over a row that still describes the backup's
+/// launch would have every later write aimed at the wrong launch, and showing
+/// the backup's record would call a running agent ended (R-6EKEX). Leaving the
+/// session unknown loses nothing, since the next start looks again.
+///
+/// Spec: `s1` recorded as exited at launch 0, launch 1's stand-in host running
+/// with its record, and a database that refuses to change a row's launch
+/// generation. The supervisor serves and [`assert_shows_unread_launch`] holds.
+/// With the refusal lifted, a reload moves the row to launch 1, running, on
+/// that host.
+#[farhelm_testtrace::test]
+async fn a_later_terminal_launch_that_cannot_be_recorded_is_found_at_the_next_start() {
+    let state = StateDir::new();
+    let (later, later_name) = discoverable_host(
+        &state,
+        "s1",
+        TestHostSpec {
+            tag: agent_tag_at("s1", 1),
+            ..TestHostSpec::default()
+        },
+    );
+    record_s1_at(&state, 1, later.socket(), ended_starter());
+    let mut row = host_row("s1", &socket_in_state(&state));
+    row.outcome = LastOutcome::Exited {
+        exit_code: Some(0),
+        annotation: None,
+    };
+    let stored = store_row(&state, row).await;
+    let db = || rusqlite::Connection::open(state.path().join("supervisor.db")).unwrap();
+    db().execute_batch(
+        "CREATE TRIGGER refuse_generation BEFORE UPDATE OF generation ON sessions \
+         BEGIN SELECT RAISE(ABORT, 'refused generation'); END;",
+    )
+    .unwrap();
+
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .expect("supervisor");
+    let served = serve_until_answering(&sup).await;
+    assert_shows_unread_launch(&sup, &stored, "a refused write").await;
+    served.abort();
+
+    db().execute_batch("DROP TRIGGER refuse_generation")
+        .unwrap();
+    let seams = SupervisorSeams::default();
+    let (mut sessions, _) = Supervisor::reload_sessions(state.path(), &sup.store, &seams, true)
+        .await
+        .expect("reload");
+    let entry = sessions.remove("s1").expect("the session");
+    let row = sup.store.session("s1").await.unwrap().unwrap();
+    assert_eq!(
+        (row.generation, &row.outcome, row.terminal_address.as_str()),
+        (1, &LastOutcome::Running, later_name.as_str())
+    );
+    assert_eq!(
+        entry
+            .terminal
+            .as_ref()
+            .expect("the later host")
+            .socket()
+            .file_name(),
+        later.socket().file_name()
+    );
+    drop(entry);
+    end_discoverable(later);
+}
+
+/// A pending create is settled by the record of a later launch, and not by a
+/// launch directory that could not be listed.
+///
+/// Why: such a listing makes every session count as one whose later launch may
+/// run, with a placeholder for a terminal. Taking that for a trace of the
+/// create would settle one that crashed before it started anything, and its
+/// retry would then answer with a session that never ran. A later launch's
+/// record is different, since only a created session can be restarted.
+///
+/// Spec: a launching row at launch 0 with no address and no trace of its
+/// launch, for a terminal agent and a directly integrated one, and its create
+/// pending. With a file in the launch directory's place, the reload shows the
+/// session as one whose later launch cannot be read, and the create stays
+/// pending. With the directory back and a record of launch 1, whose first stage
+/// still runs, the terminal session's create is settled as created.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test]
+async fn only_a_later_launchs_record_settles_a_pending_create() {
+    use super::direct_agents::{
+        create_claim, direct_row, plant_row, reservation_outcome, running_first_stage,
+    };
+    use crate::store::ReservationOutcome;
+
+    let (_starting, live_starter) = running_first_stage();
+    let terminal = StoredSession {
+        terminal_address: String::new(),
+        outcome: LastOutcome::Launching,
+        ..host_row("s1", Path::new("/unused"))
+    };
+    for (kind, row) in [("terminal", terminal), ("direct", direct_row("s1", 0))] {
+        assert_eq!(
+            (&row.outcome, row.terminal_address.as_str()),
+            (&LastOutcome::Launching, ""),
+            "premise: a {kind} launch nobody confirmed"
+        );
+        let state = StateDir::new();
+        let claim = create_claim("never-started");
+        plant_row(&state, row, Some(claim.clone())).await;
+        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+            .await
+            .expect("supervisor");
+        let unread_after_reload = async || {
+            let seams = SupervisorSeams::default();
+            let (sessions, _) = Supervisor::reload_sessions(state.path(), &sup.store, &seams, true)
+                .await
+                .expect("reload");
+            sessions["s1"].run.later_launch_unread
+        };
+
+        let launches = state.path().join("launch");
+        if launches.exists() {
+            std::fs::remove_dir_all(&launches).expect("take the launch directory away");
+        }
+        std::fs::write(&launches, b"").expect("put a file there");
+        assert!(unread_after_reload().await, "{kind}");
+        assert_eq!(
+            reservation_outcome(&sup, &claim).await,
+            ReservationOutcome::Pending,
+            "{kind}"
+        );
+
+        if kind == "terminal" {
+            std::fs::remove_file(&launches).expect("take the file away");
+            record_s1_at(&state, 1, &socket_in_state(&state), live_starter);
+            assert!(unread_after_reload().await);
+            assert_eq!(
+                reservation_outcome(&sup, &claim).await,
+                ReservationOutcome::Created
+            );
+        }
+    }
+}
+
+/// A later launch recorded in the other kind of host leaves a terminal
+/// session as its row has it.
+///
+/// Why: a session's kind of host is fixed when it is made and only its launch
+/// can change with it, so a record of the other kind is no launch this row can
+/// be moved to. Moving it would point a terminal row at a chat agent's host.
+///
+/// Spec: `s1` running at launch 0 on its stand-in host, and a launch 1 record
+/// in the directly integrated agents' format. The reload keeps launch 0's host
+/// as the session's terminal, and the row at launch 0.
+#[farhelm_testtrace::test]
+async fn a_later_launch_of_the_other_kind_leaves_a_terminal_session_as_it_is() {
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .expect("supervisor");
+    let (own, _) = discoverable_host(&state, "s1", TestHostSpec::default());
+    let artifacts = crate::launch::LaunchArtifacts::for_launch(state.path(), "s1", 1);
+    std::fs::create_dir_all(artifacts.host().parent().unwrap()).unwrap();
+    let record = super::super::direct_agents::AgentLaunchRecord {
+        socket: crate::hosts::HostName::random().unwrap(),
+        starter: ended_starter(),
+    };
+    std::fs::write(artifacts.host(), record.encode()).unwrap();
+
+    let (entry, row) = reload_s1(&state, &sup, host_row("s1", own.socket())).await;
+    let terminal = entry.terminal.as_ref().expect("its own host");
+    assert_eq!(terminal.socket().file_name(), own.socket().file_name());
+    assert_eq!((row.generation, &row.outcome), (0, &LastOutcome::Running));
+    assert!(!crate::service::status::entry_info(&entry).unknown_authoritative);
+    drop(entry);
+    end_discoverable(own);
 }

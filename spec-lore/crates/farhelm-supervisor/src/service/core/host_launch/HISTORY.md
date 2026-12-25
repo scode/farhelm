@@ -30,6 +30,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   stays accepted for terminal agents, and the 2026-12-08 choice that only a runtime that adopted its host gives a
   transcript (R-KTME5); source: triage outcome `trailing-ambiguous-restart-loses-transcript.md`, plan
   failed-restart-keeps-conversation, PR 01.
+- 2026-12-24 (R-HQJ57, R-1PMHJ): the maintainer decided that a start recognizes a newer running agent. For a direct
+  agent that is a second use of the launch records at a reload, beside the maintainer's choice of 2026-12-12 above: the
+  records of launches later than the row's, which only a restored older database leaves, are asked first. A keyed retry
+  still uses only the row's own; source: triage outcome `restart-stops-hidden-working-agent-unasked.md` ("Recognize the
+  newer running agent at startup"), plan `restored-backup-keeps-newer-work`.
 
 ## Earlier behavior
 

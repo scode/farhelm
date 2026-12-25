@@ -2,7 +2,7 @@
 summary = "Terminals across supervisor restarts: orderly-stop checkpoints, reload matching by tag and socket, unavailable handles, tab recovery, startup reclaim that never costs a live terminal after a database rollback."
 depends = ["crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/store"]
 implements = ["durability-and-upgrades","terminal-core","terminal-tabs","direct-agents"]
-implements_rules = ["R-9BG71"]
+implements_rules = ["R-9BG71","R-CEY1Z","R-V41AF"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/service/core/host_handover.rs"
@@ -50,8 +50,8 @@ orphaned hosts may and may not end.
 **Hosts that cannot be used**
 
 - R-6EKEX: A host that may run but cannot be used is never treated as gone. Its unavailable handle records nothing
-  durable, lists an unsettled session as unknown and makes verbs refuse. A no-tabs Delete checks a main startup
-  placeholder's socket afresh (Delete rules in R-NNGTQ).
+  durable, lists an unsettled session (or any session, when the host is of a later launch than the row's) as unknown and
+  makes verbs refuse. A no-tabs Delete checks a main startup placeholder's socket afresh (Delete rules in R-NNGTQ).
 - R-06A3M: Reload finds each stored session's tab hosts by tab record; a usable live host tagged for that session and
   tab is adopted; a host that may run but cannot be used, a tag naming anything else or an unreadable record leaves a
   placeholder that lists the tab and refuses its close (an empty socket in detail).
@@ -109,6 +109,15 @@ launch, a running child whose process cannot be read to pin, a socket directory 
 record that cannot be read. Such a host is left as it is. The session holds a handle that answers as unavailable, never
 as no terminal, and that handle records nothing durable, not even a launch sentinel, also in later observations.
 
+A row that an older database left behind can have a later launch whose host cannot be read or adopted, whose first stage
+has not ended, or to which the row cannot be moved. A launch directory that cannot be listed in full counts as such a
+launch for every session, since the listing may have missed the newest record. What the row records may then describe an
+earlier launch, so the reload treats the row, in memory only, as launching with no address and no proof that a host is
+gone. `serve`'s second reload keeps that treatment with the handle (R-T4JF9). Its unknown is authoritative (R-PR742). A
+direct agent's row is treated the same and gets no runtime. A Restart that can read that agent's host again carries its
+transcript, after moving the row to its launch so that the new launch takes a later number. A Restart that is refused,
+or that fails definitively and is undone (R-C0AHZ), leaves the session treated the same.
+
 R-NNGTQ allows an unconditional Delete to end the host. A Delete requiring only that no tabs be open can end an
 unreadable main terminal through its pinned host process identity from adoption (including a handle kept after a failed
 re-adoption retry). For a main startup placeholder with no adopted process identity, that Delete must settle its socket
@@ -116,6 +125,10 @@ afresh (R-DMQQK); a live tab there or an unreadable host still refuses.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_unreadable_host_records_nothing_and_its_verbs_refuse,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_unreadable_later_terminal_launch_is_unknown_whatever_the_backup_says,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unreadable_later_direct_launch_is_unknown_whatever_the_backup_says,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_carries_a_later_launch_that_was_unread_at_the_start,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_restart_keeps_the_history_of_a_session_the_start_could_not_judge,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_unreadable_launch_record_leaves_its_session_unavailable,
 test:crates/farhelm/tests/e2e/host_restarts.rs::an_unreadable_host_is_left_alone_and_adopted_once_readable
 

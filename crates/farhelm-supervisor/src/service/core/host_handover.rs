@@ -71,6 +71,12 @@
 //! belongs to which session. A host row's `terminal_address` column holds a
 //! socket name (the plan's D-14).
 //!
+//! Before that, a row can be behind its session: an older `supervisor.db` put
+//! back from a backup names the launch the session had then, while a later
+//! Restart's agent still runs. So each row is first brought up to its newest
+//! later launch, when that launch has a host ("Launches later than the row's"
+//! below), and everything after works on the row as it then stands.
+//!
 //! What identifies a row's host, in order:
 //!
 //! - **The tag.** A live host whose tag names the row's session and launch
@@ -97,9 +103,10 @@
 //!   the host of the newest earlier generation that has a launch record is the
 //!   row's terminal, when the scan read it at the record's socket. A record
 //!   whose host the scan found gone is passed over for the next older one; any
-//!   other record whose host was not read there (and a launch directory that
-//!   cannot be listed in full) leaves the row with none, and the next start
-//!   tries again ([`newest_recorded_earlier`]). Reconciliation records the
+//!   other record whose host was not read there leaves the row with none, and
+//!   the next start tries again ([`newest_recorded_earlier`]; a launch directory
+//!   that cannot be listed in full is decided before this, under "Launches later
+//!   than the row's" below). Reconciliation records the
 //!   socket of a host it takes in `terminal_address` as for any found host (the
 //!   row then lists the previous run's exit, or running if its program still
 //!   runs), and the next Restart seeds from it and ends it.
@@ -143,6 +150,42 @@
 //! The orderly stop's checkpoints and closes cover the sessions' tab hosts
 //! too: they outlive the supervisor the same way, and a runtime left open
 //! would keep its encodes running past the stop.
+//!
+//! ## Launches later than the row's
+//!
+//! A launch generation past the row's exists only when the database went
+//! backwards: a row's generation never does, not even when a Restart that
+//! failed definitively puts the rest of the row back. The later launch's host
+//! tag and launch record live outside the database, so they still say what the
+//! row lost. The later launches are looked at newest first ([`later_launch`]
+//! for terminal agents, by tag and by record;
+//! `direct_agents::later_direct_launch` for directly integrated ones, by record
+//! alone), and the first whose host is not gone decides:
+//!
+//! - **A live host with that launch's tag** moves the row to the launch
+//!   ([`LaterLaunches::move_row`]), into the state a Restart leaves behind between
+//!   opening a generation and its confirmation. The reload then confirms it,
+//!   and an older host of the session that still runs is superseded (below),
+//!   exactly as after a crash in that window. Without this the session would
+//!   list as the backup has it, ended perhaps, and Restart would stop the agent
+//!   it cannot see without asking. A terminal host is adopted before the row is
+//!   moved: once the row names the launch, no later start would look at it as a
+//!   later one again, so a host that turned out unusable would lose the
+//!   treatment below for good.
+//! - **A host that may run and cannot be read or adopted** moves nothing and records
+//!   nothing. The backup's record describes an earlier launch, so none of it may
+//!   speak for the session: for this pass the row counts as launching, with no
+//!   address and no proof that a host is gone ([`stand_for_later_launch`]), and
+//!   its entry says so (`RunCells::later_launch_unread`), which makes the
+//!   session list as an authoritative unknown. An older later launch, or the
+//!   row's own, is not adopted in its place: a start that could read the newer
+//!   one would end it as superseded with whatever the user did in it since.
+//!   A row whose move cannot be stored is treated the same, and so is every
+//!   row when the launch directory cannot be listed in full (R-6EKEX).
+//!
+//! A re-adoption retry never does this. It looks only at the socket its handle
+//! names, and a host there that is tagged for a later launch stays unavailable
+//! until the next start (R-S1W5K).
 //!
 //! ## Superseded agent hosts
 //!
@@ -228,7 +271,7 @@
 //! it gathers the host terminals to close, so no retry installs a runtime
 //! after that, and the task returns.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::Path;
 use std::sync::Arc;
@@ -238,6 +281,7 @@ use tokio::task::JoinSet;
 use tracing::{debug, info, warn};
 
 use super::Supervisor;
+use super::direct_agents::is_agent_launch_record;
 use super::host_launch::{read_launch_record, remove_ended_socket_file};
 use crate::hosts::terminal::RECONNECT_WINDOW;
 use crate::hosts::{
@@ -626,6 +670,25 @@ pub(super) struct HostDiscovery {
     /// is, since a second runtime would take the host over from the first.
     /// Agent hosts are never scanned here (`direct_agents`).
     pub(super) direct: HashMap<String, (i64, crate::direct_agent::DirectAgentHandle)>,
+    /// The sessions whose handle in `adopted` is not for their row's launch
+    /// but for a later one an earlier reload could not read (module docs,
+    /// "Launches later than the row's"). Their rows are loaded afresh and say
+    /// nothing of it, and the handle's socket is not scanned again, so without
+    /// this the second reload would take the handle for the row's own host.
+    pub(super) later_unread: HashSet<String>,
+}
+
+/// What [`attribute_host_rows`] found.
+pub(super) struct AttributedHosts {
+    /// Every host row's host, by session.
+    pub(super) rows: HashMap<String, RowHost>,
+    /// The live hosts of earlier launches that no row claimed, for
+    /// [`end_superseded_hosts`].
+    pub(super) earlier: EarlierAgentHosts,
+    /// The sessions whose row stands, in memory, for a later launch that
+    /// could not be read ([`stand_for_later_launch`]); their [`RowHost`] is
+    /// that launch's placeholder.
+    pub(super) later_unread: HashSet<String>,
 }
 
 /// Which host, if any, is each host row's agent terminal, adopting every
@@ -646,6 +709,11 @@ pub(super) struct HostDiscovery {
 /// blocking pool); none waits for its terminal to catch up with the
 /// journal, which the runtime then replays on its own.
 ///
+/// Rows are brought up to their sessions' newest later launch first (module
+/// docs, "Launches later than the row's"), which is why `rows` is mutable:
+/// a moved row is replaced by what the store then holds, and one that stands
+/// for a later launch nothing can read is changed in memory only.
+///
 /// Also returns the live agent hosts of the rows' earlier launch
 /// generations that no row claimed, with the scan's connections to them,
 /// for [`end_superseded_hosts`] to judge once the reload has committed
@@ -654,8 +722,9 @@ pub(super) struct HostDiscovery {
 pub(super) async fn attribute_host_rows(
     state_dir: &Path,
     discovery: HostDiscovery,
-    rows: &[StoredSession],
-) -> (HashMap<String, RowHost>, EarlierAgentHosts) {
+    later: &LaterLaunches<'_>,
+    rows: &mut [StoredSession],
+) -> AttributedHosts {
     let HostDiscovery {
         owns_state_dir,
         options,
@@ -664,11 +733,17 @@ pub(super) async fn attribute_host_rows(
         gone,
         tabs,
         direct: _,
+        later_unread: kept_unread,
     } = discovery;
     let mut found = HashMap::new();
-    let none_earlier = EarlierAgentHosts(Vec::new());
-    let host_rows: Vec<&StoredSession> = rows
-        .iter()
+    let mut later_unread = HashSet::new();
+    let none_earlier = |rows, later_unread| AttributedHosts {
+        rows,
+        earlier: EarlierAgentHosts(Vec::new()),
+        later_unread,
+    };
+    let host_rows: Vec<&mut StoredSession> = rows
+        .iter_mut()
         .filter(|row| match row.terminal_kind {
             TerminalKind::Host => true,
             // A direct agent's agent host is not a terminal host: its
@@ -677,7 +752,7 @@ pub(super) async fn attribute_host_rows(
         })
         .collect();
     if host_rows.is_empty() {
-        return (found, none_earlier);
+        return none_earlier(found, later_unread);
     }
     let hosts_dir = absolute_hosts_dir(state_dir);
 
@@ -701,19 +776,20 @@ pub(super) async fn attribute_host_rows(
                     RowHost::Unavailable(host.clone())
                 };
                 found.insert(row.id.clone(), kept);
+                if kept_unread.contains(&row.id) {
+                    stand_for_later_launch(row);
+                    later_unread.insert(row.id.clone());
+                }
             }
             Some(_) | None => pending.push(row),
         }
     }
     if pending.is_empty() {
-        return (found, none_earlier);
+        return none_earlier(found, later_unread);
     }
 
-    let mut named = HashMap::new();
-    for row in &pending {
-        named.insert(row.id.clone(), named_socket(state_dir, row).await);
-    }
     if !owns_state_dir {
+        let named = named_sockets(state_dir, &pending).await;
         for row in pending {
             let why = "this supervisor does not hold its state directory, so it leaves the \
                        terminal hosts there to the one that does";
@@ -724,7 +800,7 @@ pub(super) async fn attribute_host_rows(
             );
             found.insert(row.id.clone(), host);
         }
-        return (found, none_earlier);
+        return none_earlier(found, later_unread);
     }
     let scan = ScanOptions {
         deadlines: options.deadlines,
@@ -741,15 +817,45 @@ pub(super) async fn attribute_host_rows(
     // The scan: every host here not skipped (at startup) or named (when
     // adopting again) answers its `Info`, and its tag is read, whether or
     // not a row claims it.
-    let mut registry = match HostRegistry::scan(state_dir, &scan).await {
-        Ok(registry) => registry,
-        Err(error) => {
-            warn!(error = %error,
+    let mut scanned = HostRegistry::scan(state_dir, &scan).await.map_err(|error| {
+        warn!(error = %error,
                 "could not look for the sessions' terminal hosts; leaving every host session \
                  unknown and its host as it is");
+        format!("the terminal host directory could not be scanned: {error}")
+    });
+    if let Ok(registry) = &scanned {
+        let mut gone = gone.lock().unwrap_or_else(|e| e.into_inner());
+        for host in registry.gone() {
+            gone.insert(host.name.clone());
+        }
+    }
+
+    // Before any row is matched, so that everything below sees the launch the
+    // session is really at. A row whose later launch decided its host has
+    // nothing left to match.
+    let mut scan = match &mut scanned {
+        Ok(registry) => Scan::Done(registry),
+        Err(why) => Scan::Failed(why),
+    };
+    for row in &mut pending {
+        let host = bring_up_to_date(
+            state_dir, &hosts_dir, &mut scan, &gone, &options, later, row,
+        )
+        .await;
+        if let Some(host) = host {
+            if matches!(host, RowHost::Unavailable(_)) {
+                later_unread.insert(row.id.clone());
+            }
+            found.insert(row.id.clone(), host);
+        }
+    }
+    pending.retain(|row| !found.contains_key(&row.id));
+    let named = named_sockets(state_dir, &pending).await;
+    let mut registry = match scanned {
+        Ok(registry) => registry,
+        Err(why) => {
             // The host at a socket the row names was never asked, so this can
             // pass, and re-adoption tries that socket again.
-            let why = format!("the terminal host directory could not be scanned: {error}");
             for row in pending {
                 let host = unavailable(
                     &hosts_dir,
@@ -758,15 +864,9 @@ pub(super) async fn attribute_host_rows(
                 );
                 found.insert(row.id.clone(), host);
             }
-            return (found, none_earlier);
+            return none_earlier(found, later_unread);
         }
     };
-    {
-        let mut gone = gone.lock().unwrap_or_else(|e| e.into_inner());
-        for host in registry.gone() {
-            gone.insert(host.name.clone());
-        }
-    }
 
     let mut adopting = JoinSet::new();
     for row in pending {
@@ -782,7 +882,7 @@ pub(super) async fn attribute_host_rows(
                 // no launch record): a Restart claimed the generation and died
                 // before its replacement got a record (module docs).
                 None if matches!(named[&row.id], NamedSocket::NoHostStarted) => {
-                    Ok(newest_recorded_earlier(&registry, state_dir, row).await)
+                    Ok(newest_recorded_earlier(&registry, state_dir, later.recorded, row).await)
                 }
                 None => Ok(None),
             },
@@ -870,7 +970,334 @@ pub(super) async fn attribute_host_rows(
         .iter()
         .filter_map(|name| registry.take(name))
         .collect();
-    (found, EarlierAgentHosts(earlier))
+    AttributedHosts {
+        rows: found,
+        earlier: EarlierAgentHosts(earlier),
+        later_unread,
+    }
+}
+
+// ---- Launches later than the row's ---------------------------------------------------
+
+/// Which launches of each session's agent have a launch host record, from the
+/// names in the launch directory: the evidence of a session's launches that
+/// lives beside the database rather than in it, so it survives a database that
+/// went backwards.
+///
+/// `None` inside when the directory could not be listed in full. A listing cut
+/// short may have missed the newest record, so no caller may choose by what it
+/// did see: [`Self::of`] answers `None` for every session then.
+pub(super) struct RecordedLaunches(Option<HashMap<String, Vec<i64>>>);
+
+impl RecordedLaunches {
+    /// Read `state_dir`'s launch directory. A missing directory records no
+    /// launch, which is an answer and not a failure.
+    pub(super) async fn read(state_dir: &Path) -> Self {
+        let mut listing = Vec::new();
+        match tokio::fs::read_dir(state_dir.join("launch")).await {
+            Ok(mut entries) => loop {
+                match entries.next_entry().await {
+                    Ok(Some(entry)) => listing.push(Ok(entry.file_name())),
+                    Ok(None) => break,
+                    Err(error) => {
+                        listing.push(Err(error));
+                        break;
+                    }
+                }
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => listing.push(Err(error)),
+        }
+        Self::from_listing(listing)
+    }
+
+    /// The records named in `listing`, the launch directory as it was read:
+    /// nothing at all when it holds an error.
+    fn from_listing(listing: impl IntoIterator<Item = std::io::Result<OsString>>) -> Self {
+        let mut launches: HashMap<String, Vec<i64>> = HashMap::new();
+        for name in listing {
+            let name = match name {
+                Ok(name) => name,
+                Err(error) => {
+                    warn!(%error, "could not list the launch records in full; choosing no \
+                         session's host by them");
+                    return Self(None);
+                }
+            };
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            if !name.ends_with(".host") {
+                continue;
+            }
+            // A tab's host record (`LaunchFileOf::Tab`) names a tab host, never
+            // the agent's, so only the agent's launch records count.
+            if let Some((id, crate::launch::LaunchFileOf::Launch(generation))) =
+                crate::launch::parse_launch_file_name(name)
+            {
+                launches.entry(id.to_string()).or_default().push(generation);
+            }
+        }
+        for generations in launches.values_mut() {
+            generations.sort_unstable_by(|a, b| b.cmp(a));
+        }
+        Self(Some(launches))
+    }
+
+    /// The launch generations of session `id`'s agent that have a record,
+    /// newest first; `None` when that is not known.
+    pub(super) fn of(&self, id: &str) -> Option<&[i64]> {
+        let launches = self.0.as_ref()?;
+        Some(launches.get(id).map_or(&[], Vec::as_slice))
+    }
+}
+
+/// What a reload learned of the launches later than a row's (module docs,
+/// "Launches later than the row's"). `F` is what the caller goes on with for a
+/// launch it found, and `U` what it keeps of a host that cannot be read.
+pub(super) enum LaterLaunch<F, U> {
+    /// No later launch has a host that may run: the row describes its
+    /// session's newest launch, as it does unless the database went backwards.
+    None,
+    /// The newest later launch that is not gone, whose live host carries its
+    /// tag.
+    Found(F),
+    /// The newest later launch that is not gone may run, and cannot be read
+    /// or used.
+    Unreadable(U),
+}
+
+/// How the scan for terminal hosts went, for [`later_launch`]: a scan that
+/// could not run still leaves the launch records to go by.
+enum Scan<'a> {
+    /// The hosts it found; adopting one takes it out.
+    Done(&'a mut HostRegistry),
+    /// Why it could not run.
+    Failed(&'a str),
+}
+
+/// Look past `row`, a terminal agent's, for a later launch of its session
+/// (module docs, "Launches later than the row's"), by the tags the scan read
+/// and by the launch records. Every host was asked by the scan; the one with
+/// the answer's tag is adopted here, since only that shows that it can be used,
+/// and is returned with its launch. That happens one session at a time, each
+/// within the client's deadlines, unlike the adoptions below: only sessions
+/// restarted since a backup get here, at the one start that follows restoring it.
+///
+/// A record whose socket nothing serves is a gone launch, unless its first
+/// stage still runs, which could bind the socket yet.
+async fn later_launch(
+    state_dir: &Path,
+    hosts_dir: &Path,
+    scan: &mut Scan<'_>,
+    recorded: &RecordedLaunches,
+    gone: &GoneHosts,
+    options: &HostTerminalOptions,
+    row: &StoredSession,
+) -> LaterLaunch<(i64, HostTerminal), HostTerminal> {
+    let unidentified = |why: String| {
+        LaterLaunch::Unreadable(HostTerminal::unavailable(
+            hosts_dir,
+            Unavailability::Unidentified(why),
+            None,
+        ))
+    };
+    let Some(recorded) = recorded.of(&row.id) else {
+        return unidentified("the launch records could not be listed".into());
+    };
+    let mut later: BTreeSet<i64> = recorded.iter().copied().collect();
+    if let Scan::Done(registry) = scan {
+        later.extend(
+            registry
+                .live()
+                .iter()
+                .filter_map(|host| match host.tag.role {
+                    HostRole::Agent { generation } if host.tag.session_id == row.id => {
+                        Some(generation)
+                    }
+                    HostRole::Agent { .. } | HostRole::Tab { .. } => None,
+                }),
+        );
+    }
+    for generation in later.into_iter().rev().take_while(|g| *g > row.generation) {
+        if let Scan::Done(registry) = scan {
+            let live = match registry.agent(&row.id, generation) {
+                Ok(host) => host.map(|host| host.name.clone()),
+                Err(duplicate) => return unidentified(duplicate.to_string()),
+            };
+            if let Some(name) = live {
+                let host = registry
+                    .take(&name)
+                    .expect("a host the lookup just found is still in the registry");
+                let socket = host.socket.clone();
+                match HostTerminal::adopt_found(host, Adoption::Recovered, options.clone()).await {
+                    Ok(host) => return LaterLaunch::Found((generation, host)),
+                    // It ended since the scan, so an older launch can decide.
+                    Err(AdoptError::Gone(why)) => {
+                        info!(session = %row.id, socket = %socket.display(), %why,
+                            "a later launch's terminal host ended before it could be adopted");
+                        continue;
+                    }
+                    Err(AdoptError::Unavailable { reason, peer }) => {
+                        return LaterLaunch::Unreadable(HostTerminal::unavailable(
+                            &socket, reason, peer,
+                        ));
+                    }
+                }
+            }
+        }
+        let artifacts = LaunchArtifacts::for_launch(state_dir, &row.id, generation);
+        if is_agent_launch_record(artifacts.host()).await {
+            warn!(session = %row.id, generation,
+                "a later launch of a terminal agent's session is recorded as a directly \
+                 integrated agent's; leaving the session as its record has it");
+            return LaterLaunch::None;
+        }
+        let record = match read_launch_record(artifacts.host()).await {
+            Ok(Some(record)) => record,
+            Ok(None) => continue,
+            Err(error) => return unidentified(format!("{error:#}")),
+        };
+        let named = NamedSocket::Name(record.socket.to_string());
+        let at_socket = match scan {
+            Scan::Done(registry) => by_named_socket(registry, hosts_dir, &named, gone),
+            Scan::Failed(why) => unavailable(
+                hosts_dir,
+                &named,
+                Unavailability::NotScanned((*why).to_string()),
+            ),
+        };
+        match at_socket {
+            RowHost::Adopted(host) | RowHost::Unavailable(host) => {
+                return LaterLaunch::Unreadable(host);
+            }
+            RowHost::Absent => {}
+        }
+        if record.starter.is_running() != Ok(false) {
+            return LaterLaunch::Unreadable(HostTerminal::unavailable(
+                &hosts_dir.join(record.socket.to_string()),
+                Unavailability::NotScanned(
+                    "the process that starts its host has not ended yet".into(),
+                ),
+                None,
+            ));
+        }
+    }
+    LaterLaunch::None
+}
+
+/// Bring `row`, a terminal agent's, up to its session's newest later launch
+/// ([`later_launch`]) before its host is looked for. Returns that launch's
+/// host, which is then the session's: adopted, with the row moved to the launch,
+/// or the placeholder of one that could not be read, adopted or recorded, with
+/// the row standing for it in memory only. `None` when there is no later launch,
+/// and the row is still to be matched to a host.
+async fn bring_up_to_date(
+    state_dir: &Path,
+    hosts_dir: &Path,
+    scan: &mut Scan<'_>,
+    gone: &GoneHosts,
+    options: &HostTerminalOptions,
+    later: &LaterLaunches<'_>,
+    row: &mut StoredSession,
+) -> Option<RowHost> {
+    let recorded = later.recorded;
+    let found = later_launch(state_dir, hosts_dir, scan, recorded, gone, options, row).await;
+    let unread = match found {
+        LaterLaunch::None => return None,
+        LaterLaunch::Found((generation, host)) => {
+            if later.move_row(row, generation).await {
+                return Some(RowHost::Adopted(host));
+            }
+            // Its connection ends and the host runs on, for the next start.
+            host.abort();
+            HostTerminal::unavailable(
+                host.socket(),
+                Unavailability::Unidentified(format!(
+                    "it belongs to launch {generation}, which could not be recorded"
+                )),
+                None,
+            )
+        }
+        LaterLaunch::Unreadable(host) => host,
+    };
+    warn!(session = %row.id, generation = row.generation, socket = %unread.socket().display(),
+        "the session was restarted after its record was written, and the later launch's terminal \
+         host cannot be used; leaving the session unknown and its record as it is");
+    stand_for_later_launch(row);
+    Some(RowHost::Unavailable(unread))
+}
+
+/// What it takes to move rows to their sessions' later launches, the same for
+/// every row of one reload and for both kinds of agent.
+pub(super) struct LaterLaunches<'a> {
+    /// The launches the state directory still has records of.
+    pub(super) recorded: &'a RecordedLaunches,
+    pub(super) store: &'a SessionStore,
+    /// Whether this start may store anything. Without it no row is moved.
+    pub(super) may_write: bool,
+    /// Whether launches have scopes on this platform, which is what a moved
+    /// row records of its launch.
+    ///
+    /// Neither the tag nor the launch record says whether the launch ran in a
+    /// scope, so it is taken to be as every launch of this build is
+    /// (`Supervisor::scope_selected`). An earlier release may have started it
+    /// without one (R-CEY1Z). Naming a scope that is not there is the safe
+    /// mistake, since a scope that is not seen alive keeps the whole process
+    /// sweep (R-V41AF); the opposite one would leave a real scope unswept.
+    pub(super) scoped: bool,
+}
+
+impl LaterLaunches<'_> {
+    /// Move `row` to its session's later launch `generation`, whose live host
+    /// this reload found, in the store and then in memory
+    /// ([`SessionStore::adopt_later_launch`]). Says whether it did. A row that
+    /// was not moved is unchanged, and the caller treats the launch as one it
+    /// could not read: the next start tries again.
+    pub(super) async fn move_row(&self, row: &mut StoredSession, generation: i64) -> bool {
+        if !self.may_write {
+            return false;
+        }
+        let moved = self
+            .store
+            .adopt_later_launch(&row.id, row.generation, generation, self.scoped, false)
+            .await;
+        match moved {
+            Ok(Some(moved)) => {
+                info!(session = %row.id, from = row.generation, to = generation,
+                    "the session was restarted after its record was written; moved it to the \
+                     launch that still runs");
+                *row = moved;
+                true
+            }
+            Ok(None) => {
+                warn!(session = %row.id, generation,
+                    "a session's record changed while it was being moved to a later launch");
+                false
+            }
+            Err(error) => {
+                warn!(session = %row.id, generation, error = %format!("{error:#}"),
+                    "could not record that a session runs a later launch");
+                false
+            }
+        }
+    }
+}
+
+/// Make `row`, in memory only, stand for a later launch of its session that may
+/// run and cannot be read: launching, with no address, and without the marks
+/// that say no host is left.
+///
+/// What the row records is about an earlier launch, so an exit, a failure or a
+/// reboot in it says nothing about the agent that may be running. A launching
+/// row with no address is already how "something may have started and nothing is
+/// known about it" is spelled, for both kinds of agent: it lists as unknown and
+/// records nothing.
+pub(super) fn stand_for_later_launch(row: &mut StoredSession) {
+    row.outcome = LastOutcome::Launching;
+    row.terminal_address = String::new();
+    row.failed_before_host = false;
+    row.launch_boot_ended = false;
 }
 
 /// The live agent hosts of sessions' earlier launch generations that no row
@@ -917,22 +1344,11 @@ fn earlier_at_address(registry: &HostRegistry, row: &StoredSession) -> Option<Os
 async fn newest_recorded_earlier(
     registry: &HostRegistry,
     state_dir: &Path,
+    recorded: &RecordedLaunches,
     row: &StoredSession,
 ) -> Option<OsString> {
-    let launch_dir = state_dir.join("launch");
-    let mut entries = tokio::fs::read_dir(&launch_dir).await.ok()?;
-    let mut listing = Vec::new();
-    loop {
-        match entries.next_entry().await {
-            Ok(Some(entry)) => listing.push(Ok(entry.file_name())),
-            Ok(None) => break,
-            Err(error) => {
-                listing.push(Err(error));
-                break;
-            }
-        }
-    }
-    for generation in earlier_recorded_generations(listing, row)? {
+    let earlier = recorded.of(&row.id)?.iter().copied();
+    for generation in earlier.filter(|generation| *generation < row.generation) {
         let record = LaunchArtifacts::for_launch(state_dir, &row.id, generation);
         let recorded = read_launch_record(record.host()).await.ok()??;
         let name = OsString::from(recorded.socket.to_string());
@@ -948,38 +1364,6 @@ async fn newest_recorded_earlier(
         }
     }
     None
-}
-
-/// The earlier launch generations of `row`'s session that have a launch
-/// host record, newest first, from the launch directory's `listing` as it
-/// was read: `None` when the listing holds an error, since a listing cut
-/// short may have missed the newest record, and the fallback must then not
-/// choose by what it did see ([`newest_recorded_earlier`]).
-fn earlier_recorded_generations(
-    listing: impl IntoIterator<Item = std::io::Result<OsString>>,
-    row: &StoredSession,
-) -> Option<Vec<i64>> {
-    let mut generations = Vec::new();
-    for name in listing {
-        let name = name.ok()?;
-        let Some(name) = name.to_str() else {
-            continue;
-        };
-        if !name.ends_with(".host") {
-            continue;
-        }
-        // A tab's host record (`LaunchFileOf::Tab`) names a tab host, never
-        // the agent's terminal, so only the agent's launch records count.
-        if let Some((id, crate::launch::LaunchFileOf::Launch(generation))) =
-            crate::launch::parse_launch_file_name(name)
-            && id == row.id
-            && generation < row.generation
-        {
-            generations.push(generation);
-        }
-    }
-    generations.sort_unstable_by(|a, b| b.cmp(a));
-    Some(generations)
 }
 
 /// Whether `tag` names session `session_id`'s agent at a launch generation
@@ -1194,6 +1578,18 @@ enum NamedSocket {
     NoHostStarted,
     /// The launch record could not be read, so the socket is not known.
     Unknown(String),
+}
+
+/// [`named_socket`] of each of `rows`, by session.
+async fn named_sockets(
+    state_dir: &Path,
+    rows: &[&mut StoredSession],
+) -> HashMap<String, NamedSocket> {
+    let mut named = HashMap::new();
+    for row in rows {
+        named.insert(row.id.clone(), named_socket(state_dir, row).await);
+    }
+    named
 }
 
 /// What `row` names as its host's socket (module docs).
@@ -1905,26 +2301,27 @@ mod tests {
         assert!(!earlier_agent_of(&tab, "s1", 2));
     }
 
-    /// The claim-window fallback chooses among the session's earlier launch
-    /// records, newest first, only from a launch directory listed in full.
+    /// A session's recorded launches are its agent's host records, newest
+    /// first, and only from a launch directory listed in full.
     ///
-    /// Why: the sol review's third-round finding. A listing that fails
-    /// partway may have yielded an older record and missed a newer one, and
-    /// the fallback would then adopt the older host, after which a later
-    /// start would end the newer one as superseded with the latest history.
-    /// Spec: for `s1`'s row at generation 3, a listing of `s1`'s host
-    /// records for generations 0, 2 and 1, its generation-3 record, another
-    /// session's record, a spec file, a name that is no launch file and one
-    /// of `s1`'s tab records (a tab host is never the agent's terminal)
-    /// yields generations 2, 1, 0; the same listing with an error after the
-    /// generation-0 record yields nothing.
+    /// Why: both readers choose a host by them, and must never miss the newest.
+    /// A listing that fails partway may have yielded an older record and missed
+    /// a newer one (the sol review's third-round finding): the claim-window
+    /// fallback would then adopt the older host, after which a later start would
+    /// end the newer one as superseded with the latest history, and a restored
+    /// database's row would be moved to a launch that is not the latest. Spec: a
+    /// listing of `s1`'s host records for generations 0, 2, 3 and 1, another
+    /// session's record, a spec file, a name that is no launch file and one of
+    /// `s1`'s tab records (a tab host is never the agent's) yields 3, 2, 1, 0
+    /// for `s1`, 1 for `s2` and none for a session it does not name; a listing
+    /// with an error after the generation-0 record answers for no session, the
+    /// unnamed one included.
     #[test]
-    fn the_fallback_chooses_only_from_a_whole_listing_of_earlier_records() {
-        let row = row(3, "", LastOutcome::Launching);
+    fn recorded_launches_come_only_from_a_whole_listing() {
         let names = |names: &[&str]| -> Vec<std::io::Result<OsString>> {
             names.iter().map(|name| Ok(OsString::from(name))).collect()
         };
-        let mut listing = names(&[
+        let recorded = RecordedLaunches::from_listing(names(&[
             "s1.0.host",
             "s1.2.host",
             "s2.1.host",
@@ -1933,14 +2330,15 @@ mod tests {
             "README",
             "s1.tab-7d2e9f40-1c3b-4a5d-8e6f-0a1b2c3d4e5f.host",
             "s1.1.host",
-        ]);
-        assert_eq!(
-            earlier_recorded_generations(listing, &row),
-            Some(vec![2, 1, 0])
-        );
+        ]));
+        assert_eq!(recorded.of("s1"), Some([3, 2, 1, 0].as_slice()));
+        assert_eq!(recorded.of("s2"), Some([1].as_slice()));
+        assert_eq!(recorded.of("s3"), Some([].as_slice()));
 
-        listing = names(&["s1.0.host"]);
-        listing.push(Err(std::io::Error::other("the listing failed")));
-        assert_eq!(earlier_recorded_generations(listing, &row), None);
+        let mut cut_short = names(&["s1.0.host"]);
+        cut_short.push(Err(std::io::Error::other("the listing failed")));
+        let unknown = RecordedLaunches::from_listing(cut_short);
+        assert_eq!(unknown.of("s1"), None);
+        assert_eq!(unknown.of("s3"), None);
     }
 }

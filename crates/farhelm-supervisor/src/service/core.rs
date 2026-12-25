@@ -3765,6 +3765,7 @@ fn relaunched_entry_with(
         run: RunCells {
             failed_before_host,
             leftover_child: None,
+            later_launch_unread: false,
             launch_boot_ended,
             launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             launch_cleanup_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -4866,6 +4867,20 @@ pub(crate) struct RunCells {
     /// markers to go by (R-VWAAM). A rename copies it with the rest of the
     /// group; a relaunch drops it, having swept from it first.
     pub(crate) leftover_child: Option<crate::hosts::ProcessRoot>,
+    /// The entry stands for a launch later than its row's, whose host may run
+    /// and could not be read (`host_handover`'s "Launches later than the
+    /// row's"). What the row records is about the earlier launch, so the
+    /// reload built these cells as a launch nothing is known about, and the
+    /// listing marks its unknown as the supervisor's answer: the status an app
+    /// last showed could be the ended run's. Nothing else reads a missing
+    /// terminal or runtime here as an end, or adopts the row's own host in its
+    /// place.
+    ///
+    /// In memory only, since the next start looks again. A rename or a
+    /// replaced handle copies it with the rest of the group, and a Restart that
+    /// was refused, or whose launch definitely failed, keeps it; a relaunch
+    /// that went through has settled that host, and drops it.
+    pub(crate) later_launch_unread: bool,
     /// Durable proof that this external run cannot write after a host reboot.
     /// Copied on same-launch replacements, restored on a definitive abort,
     /// and cleared when a new launch may exist. It permits negative caching
@@ -6937,6 +6952,7 @@ impl Supervisor {
                 gone: Arc::clone(&gone_hosts),
                 tabs: HashMap::new(),
                 direct: HashMap::new(),
+                later_unread: HashSet::new(),
             },
         )
         .await?;
@@ -7118,6 +7134,18 @@ impl Supervisor {
     /// would mean serving a reboot classification this process knows it
     /// could not record, which the next startup would then contradict.
     ///
+    /// ## Rows an older database left behind
+    ///
+    /// A `supervisor.db` put back from a backup describes a session as it was
+    /// before its later Restarts, while the last one's agent may still run.
+    /// After the boot is classified, and before anything is decided from a
+    /// row, each row is brought up to its session's newest later launch that
+    /// is not gone (`host_handover`'s "Launches later than the row's", for
+    /// both kinds of agent). A row moved to a live one is a launch awaiting
+    /// confirmation like any other below. One whose later launch cannot be
+    /// read is changed in this pass's copy only and records nothing; its entry
+    /// says so ([`RunCells::later_launch_unread`]).
+    ///
     /// ## Host rows
     ///
     /// A host row's terminal comes from discovery
@@ -7291,7 +7319,9 @@ impl Supervisor {
         // would already be the terminal `Interrupted` this policy can never
         // reclassify (`Transition::apply`'s catch-all).
         let mut rows = store.load_all().await?;
-        let mut cleaned_launches = HashSet::new();
+        // By launch, not by session: the reload can still move a row to a
+        // later launch, whose files these are not.
+        let mut cleaned_launches: HashSet<(String, i64)> = HashSet::new();
         if may_write
             && let Ok(Some(current)) = &current_boot
             && stored_boot.as_ref() != Some(current)
@@ -7383,7 +7413,7 @@ impl Supervisor {
                     .collect::<Vec<_>>()
                 {
                     if cleanup_launch_artifacts(state_dir, store, &id, generation).await {
-                        cleaned_launches.insert(id);
+                        cleaned_launches.insert((id, generation));
                     }
                 }
             }
@@ -7409,8 +7439,51 @@ impl Supervisor {
         // supervisor that owns it).
         let owns_state_dir = hosts.owns_state_dir;
         let mut held_direct = std::mem::take(&mut hosts.direct);
-        let (mut row_hosts, earlier_hosts) =
-            host_handover::attribute_host_rows(state_dir, hosts, &rows).await;
+        // The agent host sockets kept runtimes drive, which no lookup below
+        // connects to (a connection would take the host over).
+        let held_agent_sockets: HashSet<crate::hosts::HostName> = held_direct
+            .values()
+            .filter_map(|(_, handle)| {
+                crate::hosts::HostName::parse(handle.socket().file_name()?.to_str()?)
+            })
+            .collect();
+        // Which launches left records: what a row an older database left
+        // behind is brought up to date by (the docs' "Rows an older database
+        // left behind"). Both kinds of agent's rows are, terminal agents'
+        // here and direct agents' right below, before anything is decided
+        // from a row.
+        let recorded_launches = host_handover::RecordedLaunches::read(state_dir).await;
+        let later_launches = host_handover::LaterLaunches {
+            recorded: &recorded_launches,
+            store,
+            may_write,
+            scoped: !seams.scopes.is_disabled(),
+        };
+        let host_handover::AttributedHosts {
+            rows: mut row_hosts,
+            earlier: earlier_hosts,
+            mut later_unread,
+        } = host_handover::attribute_host_rows(state_dir, hosts, &later_launches, &mut rows).await;
+        if owns_state_dir {
+            for row in &mut rows {
+                let kept = held_direct
+                    .get(&row.id)
+                    .is_some_and(|(generation, _)| *generation == row.generation);
+                if row.terminal_kind == TerminalKind::AgentHost
+                    && !kept
+                    && direct_agents::bring_up_to_date(
+                        state_dir,
+                        &later_launches,
+                        &seams.faults,
+                        &held_agent_sockets,
+                        row,
+                    )
+                    .await
+                {
+                    later_unread.insert(row.id.clone());
+                }
+            }
+        }
         // And every session's tabs in terminal hosts, whatever its agent's
         // kind: a session whose agent has no terminal can still have live
         // tab hosts. Each goes into its session's cell below. Tab hosts are
@@ -7441,14 +7514,6 @@ impl Supervisor {
         // Direct agents' failed launches that this pass, rather than the
         // stored row, found to have left no host.
         let mut found_hostless: HashSet<String> = HashSet::new();
-        // The agent host sockets kept runtimes drive, which the lookup above
-        // never connects to (a connection would take the host over).
-        let held_agent_sockets: HashSet<crate::hosts::HostName> = held_direct
-            .values()
-            .filter_map(|(_, handle)| {
-                crate::hosts::HostName::parse(handle.socket().file_name()?.to_str()?)
-            })
-            .collect();
         for row in &rows {
             // A host row's host that may run and cannot be read (the docs'
             // "Host rows"): it keeps its recorded terminal (so later passes
@@ -7516,10 +7581,10 @@ impl Supervisor {
             // pass does not own the state directory's durable writes.
             if matches!(row.outcome, LastOutcome::Error { .. }) {
                 if may_write
-                    && !cleaned_launches.contains(&row.id)
+                    && !cleaned_launches.contains(&(row.id.clone(), row.generation))
                     && cleanup_launch_artifacts(state_dir, store, &row.id, row.generation).await
                 {
-                    cleaned_launches.insert(row.id.clone());
+                    cleaned_launches.insert((row.id.clone(), row.generation));
                 }
                 // An older build's row that cannot say whether its launch
                 // left a host: its launch record can. Kept in this entry
@@ -7561,13 +7626,16 @@ impl Supervisor {
             // looked up through its launch record and, when its tag names
             // exactly this launch, confirmed with the other transitions and
             // adopted below. Only the owner contacts it, and not when a
-            // runtime this supervisor already holds drives it.
+            // runtime this supervisor already holds drives it, nor when the
+            // row only stands for a later launch that cannot be read: its
+            // own launch's host is then an older one.
             if row.terminal_kind == TerminalKind::AgentHost {
                 let kept = held_direct
                     .get(&row.id)
                     .is_some_and(|(generation, _)| *generation == row.generation);
                 if owns_state_dir
                     && !kept
+                    && !later_unread.contains(&row.id)
                     && direct_agents::awaits_confirmation(row)
                     && let Some(host) = direct_agents::reloaded_launch_host(
                         state_dir,
@@ -7876,7 +7944,7 @@ impl Supervisor {
                         if matches!(committed.get(&id), Some(LastOutcome::Error { .. }))
                             && cleanup_launch_artifacts(state_dir, store, &id, generation).await
                         {
-                            cleaned_launches.insert(id);
+                            cleaned_launches.insert((id, generation));
                         }
                     }
                     committed
@@ -7915,10 +7983,21 @@ impl Supervisor {
             let terminal = found_terminals.remove(&row.id).map(|found| found.terminal);
             let failed_before_host = row.failed_before_host || found_hostless.contains(&row.id);
             let outcome = committed.get(&row.id).cloned().unwrap_or(row.outcome);
-            if terminal.is_some()
-                || !row.terminal_address.is_empty()
-                || recovered_direct.contains_key(&row.id)
-            {
+            let reached_a_host = if later_unread.contains(&row.id) {
+                // The row stands for a later launch that cannot be read, so
+                // its terminal is a placeholder that may be there only because
+                // the launch directory could not be listed. A later launch's
+                // record is what counts: only a session whose create succeeded
+                // can be restarted.
+                recorded_launches
+                    .of(&row.id)
+                    .is_some_and(|launches| launches.iter().any(|g| *g > row.generation))
+            } else {
+                terminal.is_some()
+                    || !row.terminal_address.is_empty()
+                    || recovered_direct.contains_key(&row.id)
+            };
+            if reached_a_host {
                 // Terminal provenance only (R1.2): an `Error` outcome is no
                 // longer launch evidence BY ITSELF. A retained
                 // create-refusal row is an Error row with an EMPTY terminal address —
@@ -7952,8 +8031,9 @@ impl Supervisor {
             );
             // Derived before `row.id` is moved into the entry's `info`.
             let scope = launch_scope_unit(&row.id, row.generation, row.launch_scoped);
-            let launch_cleanup_done = cleaned_launches.contains(&row.id);
+            let launch_cleanup_done = cleaned_launches.contains(&(row.id.clone(), row.generation));
             let launch_boot_ended = row.launch_boot_ended;
+            let later_launch_unread = later_unread.contains(&row.id);
             let host_tabs = tab_hosts.remove(&row.id).unwrap_or_default();
             let launch_error = if matches!(outcome, LastOutcome::Error { .. }) {
                 None
@@ -8070,6 +8150,7 @@ impl Supervisor {
                     direct,
                     run: RunCells {
                         leftover_child: None,
+                        later_launch_unread,
                         failed_before_host,
                         launch_boot_ended,
                         launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -8262,6 +8343,7 @@ impl Supervisor {
             gone: GoneHosts::default(),
             tabs: HashMap::new(),
             direct: HashMap::new(),
+            later_unread: HashSet::new(),
         };
         Self::reload_sessions_with_hosts(state_dir, store, seams, may_write, hosts).await
     }
@@ -8916,7 +8998,7 @@ impl Supervisor {
         // reload is adopting.
         let adoption = self.host_adoption.lock().await;
         let (sessions, may_record) = {
-            let (adopted, tabs, direct) = {
+            let (adopted, tabs, direct, later_unread) = {
                 let sessions = self.sessions.lock().await;
                 let adopted = sessions
                     .iter()
@@ -8948,7 +9030,14 @@ impl Supervisor {
                             .map(|direct| (id.clone(), (entry.generation, direct.clone())))
                     })
                     .collect();
-                (adopted, tabs, direct)
+                // The sessions whose kept terminal stands for a later launch
+                // than their row's, which only the first reload could tell.
+                let later_unread = sessions
+                    .iter()
+                    .filter(|(_, entry)| entry.run.later_launch_unread)
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                (adopted, tabs, direct, later_unread)
             };
             Self::reload_sessions_with_hosts(
                 &self.state_dir,
@@ -8963,6 +9052,7 @@ impl Supervisor {
                     gone: Arc::clone(&self.gone_hosts),
                     tabs,
                     direct,
+                    later_unread,
                 },
             )
             .await?
@@ -11604,6 +11694,7 @@ impl Supervisor {
                 run: RunCells {
                     failed_before_host: false,
                     leftover_child: None,
+                    later_launch_unread: false,
                     launch_boot_ended: false,
                     launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                     launch_cleanup_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -13062,6 +13153,7 @@ impl Supervisor {
                 run: RunCells {
                     failed_before_host: false,
                     leftover_child: None,
+                    later_launch_unread: false,
                     launch_boot_ended: false,
                     launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                     launch_cleanup_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -17064,6 +17156,7 @@ impl Supervisor {
                 run: RunCells {
                     failed_before_host: row.failed_before_host,
                     leftover_child,
+                    later_launch_unread: false,
                     launch_boot_ended: row.launch_boot_ended,
                     launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                     launch_cleanup_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -20143,6 +20236,14 @@ pub(crate) mod tests {
     /// real terminal hosts ([`host_seams`]), with `farhelm_exe` as its
     /// launch shim program: [`Supervisor::new_with_seams`] for the unit
     /// tests that create real terminals.
+    ///
+    /// Never pass this test binary as `farhelm_exe`. The shim is started as
+    /// `<farhelm_exe> launch ...`, and libtest takes `launch` as a name filter,
+    /// so every created session would run all tests of `crate::launch` in its
+    /// terminal. They outlive the test that started them, and those that end
+    /// without cleaning up fill the recorder's fixed trace slots, which fails
+    /// whichever unrelated test inspects its own trace next. Pass [`dummy_exe`],
+    /// or a script when the terminal has to stay live.
     pub(crate) async fn host_supervisor(
         state_dir: &Path,
         farhelm_exe: PathBuf,
@@ -21900,6 +22001,7 @@ pub(crate) mod tests {
             run: RunCells {
                 failed_before_host: false,
                 leftover_child: None,
+                later_launch_unread: false,
                 launch_boot_ended: false,
                 launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 launch_cleanup_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -26892,6 +26994,75 @@ await new Promise(() => {});
         assert_eq!(
             fixture.offer(&id).await,
             farhelm_proto::RestartOffer::NotCaptured
+        );
+    }
+
+    /// A launch the reload found through an older database accepts no OMP
+    /// report until the session's next Restart, and the session says so.
+    ///
+    /// Why this test matters: the backup's row carries the proof of the
+    /// launch it describes, and the running agent belongs to a later one whose
+    /// proof was in the replaced database. Admitting its reports on the
+    /// earlier launch's proof would trust a reporter nobody checked (R-KZNCQ),
+    /// and refusing them silently would leave the user with a conversation
+    /// that quietly stops following the agent (R-KX083).
+    ///
+    /// Specified: a row whose launch 0 recorded the current reporter and
+    /// launcher, moved to launch 1. A report is refused as from a launch
+    /// without the current reporter, nothing is captured, and the session gets
+    /// the notification that says so.
+    #[farhelm_testtrace::test]
+    async fn omp_reports_from_a_launch_found_after_a_restore_are_refused_and_notify() {
+        let fixture = OmpAdmission::launch().await;
+        let id = uuid::Uuid::new_v4().to_string();
+        fixture
+            .seed_omp_session(
+                &id,
+                Some(crate::pi_extension::OMP_ASSET.file_name),
+                Some("omp"),
+                "%0",
+                vec![
+                    "omp".into(),
+                    "--resume".into(),
+                    crate::agent_kind::CONVERSATION_PLACEHOLDER.into(),
+                ],
+            )
+            .await;
+        let moved = fixture
+            .sup
+            .as_ref()
+            .expect("supervisor")
+            .store
+            .adopt_later_launch(&id, 0, 1, false, false)
+            .await
+            .expect("move the row");
+        assert!(moved.is_some(), "premise: the row was at launch 0");
+
+        let peer = crate::procs::ProcessIdentity::read(std::process::id())
+            .expect("the test process has a kernel identity");
+        let error = fixture
+            .admit_unanchored(
+                &id,
+                fixture.locator_token("omp-later", None),
+                "session_start",
+                peer,
+            )
+            .await
+            .expect_err("a launch without its own proof must fail closed");
+        assert!(
+            format!("{error:#}").contains("did not install the current OMP reporter"),
+            "{error:#}"
+        );
+        assert_eq!(fixture.binding(&id).await, (None, 0));
+        assert_eq!(
+            fixture.notification_texts(&id).await,
+            vec![
+                crate::service::notifications::reporter_mismatch_text(
+                    crate::service::notifications::ReporterMismatch::OlderReporter,
+                    false,
+                )
+                .to_string()
+            ]
         );
     }
 
@@ -38389,9 +38560,7 @@ exit 1
             test -z \"${{FARHELM_SESSION_TOKEN-}}${{FARHELM_SESSION_ID-}}${{FARHELM_AGENT_ID-}}${{FARHELM_TAB_ID-}}${{FARHELM_SUPERVISOR_SOCK-}}\" || exit 97\n\
             printf '%s\\n' \"$$\" >> {}\nread lifetime\n", quote(starts.to_str().unwrap()))).unwrap();
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let sup = host_supervisor(state.path(), std::env::current_exe().unwrap())
-            .await
-            .unwrap();
+        let sup = host_supervisor(state.path(), dummy_exe()).await.unwrap();
         let mut first_checkout = checkout_fixture(&first_root);
         first_checkout.keep_spare = true;
         let first = fresh_create(&sup, &first_checkout, None).await.unwrap();
@@ -38542,7 +38711,7 @@ exit 1
             fingerprint: checkout_fingerprint(&checkout),
             dedup_scope: DedupScope::Permanent,
         };
-        let sup = host_supervisor(state.path(), std::env::current_exe().unwrap())
+        let sup = host_supervisor(state.path(), dummy_exe())
             .await
             .expect("supervisor");
 

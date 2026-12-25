@@ -104,6 +104,10 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   bump: every desktop at protocol 112 compares lines as written and finds the same changed lines in either cut, and
   R-BGGMT's bump clause now says so; source: `TRIAGE_OUTCOMES_ARCHIVE.md`,
   "trailing-layout-lines-strips-trailing-cr.md", and the `layout-lines-keep-lone-cr` plan
+- 2026-12-24 (R-8F034): `SessionInfo.unknown_authoritative` is also set for a session whose later launch has a host the
+  supervisor cannot read. The field and every reader stay as they were, so the protocol version did not change; source:
+  triage outcome `restart-stops-hidden-working-agent-unasked.md` ("Recognize the newer running agent at startup"), plan
+  `restored-backup-keeps-newer-work`.
 
 ## Recipe schema changes
 

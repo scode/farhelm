@@ -165,10 +165,10 @@ supervisor use the protocol; they live here because both ends must agree on them
   `created_at` for the displayed age.
 - R-0QZ1T: `last_work_started_at` orders work bursts; absent is zero, zero falls back to `created_at * 1000`, never to
   `last_activity_at`.
-- R-8F034: SessionInfo distinguishes an authoritative unknown status (a permanently refused host whose Unknown must
-  replace any cached status, R-PR742) from a provisional unknown; the field defaults to provisional when absent so older
-  cached rows decode (R-W8FW7), and the hello refuses older protocol versions because a peer ignoring it retains stale
-  Exited (R-BHMV9, R-62WE3).
+- R-8F034: SessionInfo distinguishes an authoritative unknown status (from a permanently refused host, or a later
+  launch's host that cannot be read (R-6EKEX), whose Unknown must replace any cached status, R-PR742) from a provisional
+  unknown; the field defaults to provisional when absent so older cached rows decode (R-W8FW7), and the hello refuses
+  older protocol versions because a peer ignoring it retains stale Exited (R-BHMV9, R-62WE3).
 - R-3YVZD: `AgentSession::host` is optional, so a reply can say a session exists without a host name the helm can vouch
   for.
 - R-PSX9S: Every terminal detach carries a DetachCode (taken_over, stalled, tab_closed, replaced, other) beside
@@ -613,7 +613,8 @@ decode as provisional with no schema change.
 
 enforced_by:
 test:crates/farhelm-proto/src/lib.rs::an_authoritative_unknown_is_marked_and_an_unmarked_one_is_provisional,
-test:crates/farhelm-supervisor/src/service/status.rs::a_host_refused_for_good_lists_as_an_authoritative_unknown
+test:crates/farhelm-supervisor/src/service/status.rs::a_host_refused_for_good_lists_as_an_authoritative_unknown,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::an_unreadable_later_terminal_launch_is_unknown_whatever_the_backup_says
 
 ### R-3YVZD: A session without a vouched host
 

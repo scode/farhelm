@@ -2,7 +2,8 @@
 //! in a new host seeded with the previous terminal's history, the old host is
 //! ended once the new launch is confirmed, a replacement that fails is
 //! unwound, a restart interrupted by a crash converges at the next start
-//! (the superseded-host rule), and a restart that loses to Delete, or a
+//! (the superseded-host rule), a restart that a restored older database
+//! knows nothing of is found again, and a restart that loses to Delete, or a
 //! Delete after an interrupted restart, leaves no host behind.
 //!
 //! Every supervisor here is the e2e suite's in-process one with the
@@ -1135,6 +1136,320 @@ async fn the_superseded_rule_leaves_an_earlier_host_it_cannot_read_alone() {
     let new_pid = host_process(new.socket()).expect("the new host still runs");
     end_runtime(&new, new_pid).await;
     drop(client);
+}
+
+// ---- A restored older database ------------------------------------------------------
+
+/// Write an agent into `dir` that never stops working, and return the command
+/// that runs it. Every run appends a line to `dir/runs`, prints thirty
+/// numbered lines and a `RUN <n> STARTED` line ([`run_started`]), and then
+/// redraws a counter on one line for good, which is output a status reader
+/// takes for work. The numbered lines outnumber the screen's rows, so the
+/// first ones are history that a Restart seeds the next host with.
+fn working_agent(dir: &Path) -> String {
+    let program = script(
+        &dir.join("working-agent"),
+        &format!(
+            "printf 'run\\n' >> {runs}\n\
+             run=$(/usr/bin/env wc -l < {runs} | /usr/bin/env tr -d ' ')\n\
+             i=1\n\
+             while [ \"$i\" -le 30 ]; do printf 'run %s line %02d\\n' \"$run\" \"$i\"; i=$((i + 1)); done\n\
+             printf 'RUN %s STARTED\\n' \"$run\"\n\
+             while :; do printf '\\rworking %s' \"$i\"; i=$((i + 1)); /bin/sleep 0.2; done",
+            runs = shell_words::quote(&dir.join("runs").to_string_lossy()),
+        ),
+    );
+    shell_words::quote(&program.to_string_lossy()).into_owned()
+}
+
+/// What run number `run` of [`working_agent`] prints once it works.
+fn run_started(run: usize) -> String {
+    format!("RUN {run} STARTED")
+}
+
+/// How many times an agent that counts its runs in `dir/runs` was started.
+fn runs_in(dir: &Path) -> usize {
+    std::fs::read_to_string(dir.join("runs"))
+        .expect("the agent's run count")
+        .lines()
+        .count()
+}
+
+/// The files a supervisor's database is made of: the write-ahead log can
+/// still hold committed rows, and belongs to the one database it was written
+/// for.
+const DATABASE_FILES: [&str; 3] = ["supervisor.db", "supervisor.db-wal", "supervisor.db-shm"];
+
+/// Copy the database of `state`, which no supervisor may have open, into
+/// `backup`: the user's backup.
+fn back_up_database(state: &Path, backup: &Path) {
+    for name in DATABASE_FILES {
+        match std::fs::copy(state.join(name), backup.join(name)) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                assert_ne!(name, "supervisor.db", "premise: there is a database");
+            }
+            Err(error) => panic!("backing up {name}: {error}"),
+        }
+    }
+}
+
+/// Replace the database of `state`, which no supervisor may have open, with
+/// the one [`back_up_database`] put in `backup`.
+fn restore_database(state: &Path, backup: &Path) {
+    for name in DATABASE_FILES {
+        match std::fs::remove_file(state.join(name)) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => panic!("removing {name}: {error}"),
+        }
+    }
+    back_up_database(backup, state);
+}
+
+/// A session whose agent runs from a Restart that the database in place knows
+/// nothing of: what [`restart_after_a_backup`] leaves, with no supervisor
+/// running.
+struct RestoredBackup {
+    stack: Stack,
+    session: SessionInfo,
+    /// How often the session was restarted after the backup, so also the
+    /// generation of the launch that runs.
+    restarts: usize,
+    /// The running host's socket and process.
+    newest_socket: PathBuf,
+    newest_pid: u32,
+    /// The host the backup's row names, and its process.
+    backup_socket: PathBuf,
+    backup_pid: u32,
+}
+
+/// Start a [`working_agent`] session, back the database up, restart the
+/// session `restarts` times under a second supervisor, and put the backup
+/// back. With `ended`, the agent is stopped before the backup, so the backup
+/// has the session as ended. With `interrupted`, the last Restart crashes
+/// before it ended the host it replaced, so two of the session's hosts are
+/// left running.
+async fn restart_after_a_backup(restarts: usize, ended: bool, interrupted: bool) -> RestoredBackup {
+    let stack = Stack::new().await;
+    let state = stack.state.path().to_path_buf();
+    let work = stack.work.path().to_path_buf();
+    let (sup, client) = stack.supervisor(host_seams()).await;
+    let session = create_resumable_session_on(
+        &client,
+        &sup,
+        &work.to_string_lossy(),
+        &working_agent(&work),
+        80,
+        24,
+    )
+    .await;
+    let host = agent_host(&sup, &session.id).await;
+    wait_for_screen(&host, &run_started(1)).await;
+    let backup_socket = host.socket().to_path_buf();
+    let backup_pid = host_process(&backup_socket).expect("the first host's process");
+    drop(host);
+    if ended {
+        client.stop_session(&session.id).await.expect("stop");
+        let stopped = wait_for_non_live_status(&client, &session.id, WAIT_SECS).await;
+        assert!(
+            matches!(stopped.status, SessionStatus::Exited { .. }),
+            "premise: the backup is made of an ended session: {stopped:?}"
+        );
+    }
+    retire(&state, sup, client).await;
+    let backup = farhelm_teststate::tempdir().expect("the backup's directory");
+    back_up_database(&state, backup.path());
+
+    let (crash, fired) = crash_once_at(HostRestartStage::BeforeOldHostEnded);
+    let seams = if interrupted {
+        crashing_seams(crash)
+    } else {
+        host_seams()
+    };
+    let (sup, client) = stack.supervisor(seams).await;
+    for restart in 1..=restarts {
+        let restarted = client.restart_session(&session.id, true).await;
+        assert_eq!(
+            restarted.is_err(),
+            interrupted,
+            "the restart: {restarted:?}"
+        );
+        let host = agent_host(&sup, &session.id).await;
+        wait_for_screen(&host, &run_started(restart + 1)).await;
+    }
+    assert_eq!(fired.load(Ordering::SeqCst), interrupted);
+    let newest_socket = agent_host(&sup, &session.id).await.socket().to_path_buf();
+    let newest_pid = host_process(&newest_socket).expect("the newest host's process");
+    let row = stored_row(&state, &session.id).await;
+    assert_eq!(
+        (row.generation, row.terminal_address.as_str()),
+        (restarts as i64, socket_name(&newest_socket).as_str()),
+        "premise: the newer database follows the restarts"
+    );
+    retire(&state, sup, client).await;
+
+    restore_database(&state, backup.path());
+    let row = stored_row(&state, &session.id).await;
+    assert_eq!(
+        (row.generation, row.terminal_address.as_str()),
+        (0, socket_name(&backup_socket).as_str()),
+        "premise: the backup knows only the first launch"
+    );
+    assert_eq!(
+        matches!(row.outcome, LastOutcome::Running),
+        !ended,
+        "premise: the backup has the session as asked: {:?}",
+        row.outcome
+    );
+    assert!(
+        !process_is_gone(newest_pid),
+        "premise: the newest host outlived its supervisor"
+    );
+    assert_eq!(
+        process_is_gone(backup_pid),
+        !interrupted,
+        "premise: only an interrupted Restart leaves the first host"
+    );
+    RestoredBackup {
+        stack,
+        session,
+        restarts,
+        newest_socket,
+        newest_pid,
+        backup_socket,
+        backup_pid,
+    }
+}
+
+/// Require that a supervisor started on `restored` finds the agent the last
+/// Restart started, lists it as working, protects it like any working agent
+/// and restarts it when told to.
+///
+/// The supervisor is served, because only a served one samples screens: a
+/// session taken over at a start stays unknown until the first sample. That
+/// also puts `serve`'s second reload between the start and every check.
+async fn assert_the_restarted_agent_is_found(restored: RestoredBackup) {
+    let RestoredBackup {
+        stack,
+        session,
+        restarts,
+        newest_socket,
+        newest_pid,
+        backup_socket,
+        backup_pid,
+    } = restored;
+    let state = stack.state.path();
+    let work = stack.work.path();
+    let (sup, client) = stack.supervisor(host_seams()).await;
+    let serving = crate::hook_identity::ServeTask::spawn(&sup, state).await;
+
+    let row = stored_row(state, &session.id).await;
+    assert_eq!(
+        (row.generation, &row.outcome, row.terminal_address.as_str()),
+        (
+            restarts as i64,
+            &LastOutcome::Running,
+            socket_name(&newest_socket).as_str()
+        )
+    );
+    let found = agent_host(&sup, &session.id).await;
+    assert_eq!(found.socket(), newest_socket);
+    crate::host_restarts::wait_until_caught_up(&found).await;
+    assert!(history_text(&found).await.contains("run 1 line 01"));
+    drop(found);
+    let what = "the found agent listing as working";
+    let rows = wait_for_listing(&client, WAIT_SECS, what, |rows| {
+        rows.iter()
+            .any(|row| row.id == session.id && row.status == SessionStatus::Running)
+    })
+    .await;
+    assert_eq!(rows.len(), 1, "the session is listed once: {rows:?}");
+    assert_eq!(
+        rows[0].annotation, None,
+        "nothing of the backup's run shows"
+    );
+    assert_host_ended(backup_pid, &backup_socket).await;
+    assert!(!record_path(state, &session.id, 0).exists());
+
+    let refused = client
+        .restart_session(&session.id, false)
+        .await
+        .expect_err("a Restart that did not mention the working agent is refused");
+    assert_eq!(
+        refused
+            .downcast_ref::<SupervisorError>()
+            .expect("classified")
+            .kind(),
+        ErrorKind::Conflict,
+        "{refused:#}"
+    );
+    assert_eq!(host_process(&newest_socket), Some(newest_pid));
+    assert_eq!(
+        runs_in(work),
+        restarts + 1,
+        "no agent was started or replaced"
+    );
+
+    client
+        .restart_session(&session.id, true)
+        .await
+        .expect("the next Restart succeeds the first time");
+    let next = agent_host(&sup, &session.id).await;
+    assert_ne!(next.socket(), newest_socket);
+    wait_for_screen(&next, &run_started(restarts + 2)).await;
+    assert_host_ended(newest_pid, &newest_socket).await;
+    assert_eq!(
+        stored_row(state, &session.id).await.generation,
+        restarts as i64 + 1
+    );
+    assert_eq!(runs_in(work), restarts + 2);
+
+    let next_pid = host_process(next.socket()).expect("the next host's process");
+    end_runtime(&next, next_pid).await;
+    drop(next);
+    serving.stop().await;
+    retire(state, sup, client).await;
+}
+
+/// An agent restarted after a backup is found, shown and protected once that
+/// backup is restored, whatever the backup says and however old it is.
+///
+/// Why: when Farhelm's two databases disagree, the app tells the user to
+/// restore both from one backup. The agent that a Restart started since then
+/// kept running, but the session was shown as ended, so the next Restart
+/// stopped a working agent without asking, and could then fail on the launch
+/// record that agent had left. Spec: with the database copied aside, the
+/// session restarted and the copy put back, the next supervisor holds the
+/// same host process at the same socket, with the terminal's history, and has
+/// started no agent; the session lists as running with no annotation; a
+/// Restart without consent is refused as a conflict and leaves the agent
+/// alone; and one with consent succeeds the first time. The same with a
+/// backup two Restarts old, and with one that lists the session as ended.
+#[farhelm_testtrace::test]
+async fn an_agent_restarted_after_the_restored_backup_is_found() {
+    for (restarts, ended) in [(1, false), (2, false), (1, true)] {
+        eprintln!("case: {restarts} restarts after the backup, ended in it: {ended}");
+        assert_the_restarted_agent_is_found(restart_after_a_backup(restarts, ended, false).await)
+            .await;
+    }
+}
+
+/// A restored backup whose own host still runs beside a newer one gets the
+/// newer one, and the older host is ended.
+///
+/// Why: the backup's row names the older host by its socket, and that host
+/// answers with the row's own tag, so everything the row says points at it.
+/// Taking it would show the user an agent that was already replaced and leave
+/// the current one running unseen. The older host is then what any crashed
+/// Restart leaves, and ends by the same rule (R-SC37A). Spec: with the
+/// Restart after the backup crashed before it ended the host it replaced, so
+/// that both hosts run, everything
+/// [`an_agent_restarted_after_the_restored_backup_is_found`] requires holds,
+/// and the backup's host and its launch record are gone.
+#[farhelm_testtrace::test]
+async fn a_restored_backups_own_live_host_gives_way_to_the_newer_one() {
+    assert_the_restarted_agent_is_found(restart_after_a_backup(1, false, true).await).await;
 }
 
 // ---- Delete ---------------------------------------------------------------------
