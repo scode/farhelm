@@ -15092,7 +15092,8 @@ impl Supervisor {
     ///
     /// An Error drawn for a direct agent also binds consent to the
     /// particular failed run. Check that before settling anything,
-    /// including for a Delete whose warning covered all tabs.
+    /// including for a Delete whose warning covered all tabs, but after the
+    /// host no Delete ends, whose run can never be identified.
     /// A liveness check passes the settled hosts to [`Self::prepare_teardown`]
     /// so it keeps the very connections it checked. When no liveness
     /// check is needed, teardown settles the hosts itself.
@@ -15113,14 +15114,14 @@ impl Supervisor {
         // A direct agent's host that its runtime found is not the session's
         // is one no Delete ends, guarded or not: refuse while everything is
         // still in place rather than after the teardown (R-NNGTQ, R-FYA95).
-        let undeletable = || direct_agents::undeletable_direct_host(entry).map(anyhow::Error::from);
+        // This comes before the failed-run check: such a host never
+        // identifies a run, so that check would always refuse first, and
+        // its "check the session and try again" names no way out (R-0GZCQ).
+        if let Some(refused) = direct_agents::undeletable_direct_host(entry) {
+            return Err(refused.into());
+        }
         let (require_ended, require_no_tabs) = match guard {
-            DeleteGuard::Unconditional => {
-                return match undeletable() {
-                    Some(refused) => Err(refused),
-                    None => Ok((None, None)),
-                };
-            }
+            DeleteGuard::Unconditional => return Ok((None, None)),
             DeleteGuard::AgentEnded => (true, false),
             DeleteGuard::NoTabs => (false, true),
             DeleteGuard::NothingAlive => (true, true),
@@ -15130,9 +15131,6 @@ impl Supervisor {
             } => {
                 if let Err(reason) = check_failed_run(entry, run) {
                     return Ok((Some(reason.to_owned()), None));
-                }
-                if let Some(refused) = undeletable() {
-                    return Err(refused);
                 }
                 // A matched run whose host is gone falls back to the
                 // ordinary ended-agent check. A guard sent while that run
@@ -15178,9 +15176,6 @@ impl Supervisor {
                 (require_ended, refuse_if_tabs_open)
             }
         };
-        if let Some(refused) = undeletable() {
-            return Err(refused);
-        }
         if require_ended && terminal_less_launch_may_be_live(entry) {
             return Ok((
                 Some(

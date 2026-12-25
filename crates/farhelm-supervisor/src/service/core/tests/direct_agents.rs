@@ -2115,15 +2115,31 @@ async fn a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unre
     use crate::service::status::entry_info;
     use farhelm_proto::{DeleteGuard, FailedRun};
 
-    for (owner, generation, cause, remedy) in [
+    // `remedy` is what Stop says, and `refusal` what Delete says where it is
+    // refused: nothing ends a foreign host, so Delete says that rather than
+    // ask for a run it could never identify (R-0GZCQ).
+    for (owner, generation, cause, remedy, refusal) in [
         (
             "s1",
             1,
             Stopped::NewerCheckpoint,
             "update Farhelm on this host",
+            "",
         ),
-        ("s2", 1, Stopped::Foreign, "leaves that host running"),
-        ("s1", 2, Stopped::Unusable, "deletion is blocked"),
+        (
+            "s2",
+            1,
+            Stopped::Foreign,
+            "leaves that host running",
+            "leaves that host running",
+        ),
+        (
+            "s1",
+            2,
+            Stopped::Unusable,
+            "deletion is blocked",
+            "can't identify",
+        ),
     ] {
         let state = StateDir::new();
         let sup = open_failed_start(&state).await;
@@ -2221,7 +2237,7 @@ async fn a_recorded_error_allows_delete_only_for_the_verified_agent_with_an_unre
         } else {
             assert!(
                 matches!(&delete, ControlMsg::Error { kind: ErrorKind::Conflict, message, .. }
-                    if message.contains("can't identify")),
+                    if message.contains(refusal)),
                 "{delete:?}"
             );
             assert!(sup.store.session("s1").await.unwrap().is_some());
@@ -8650,6 +8666,114 @@ async fn an_unconditional_delete_refuses_a_host_its_runtime_found_foreign_before
             assert!(agent_host_ended(&socket).await, "Delete ended the host");
             assert!(!record.exists(), "the record went");
         }
+    }
+}
+
+/// Why: the Delete the app sends for a failed agent names the failed run,
+/// and a host whose tag is not this session's can never identify one. The
+/// run check used to come first, so the user was told to check the session
+/// and try again, which can never work, instead of what holds the host, as
+/// Stop and Restart say (R-NNGTQ, R-0GZCQ).
+///
+/// Specified: a reloaded direct session with a recorded Error, whose host
+/// carries another session's tag or a tag a newer Farhelm wrote, refuses
+/// the Delete its listed row draws with a `Conflict` that says nothing was
+/// deleted and gives that cause, with the way out for the newer Farhelm's
+/// (a foreign host has none), never the unidentified run. The row, the record and the runtime stay, and the host still
+/// answers.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_failed_runs_delete_names_the_host_no_delete_ends() {
+    use crate::direct_agent::runtime::tests::{agent_host_answers, agent_host_tagged_with};
+    use crate::direct_agent::runtime::{Link, Stopped};
+    use crate::hosts::tag::{HostRole, HostTag, TAG_MAGIC, TAG_VERSION};
+    use crate::service::status::entry_info;
+    use farhelm_proto::{DeleteGuard, FailedRun};
+
+    let tag = |session_id: &str| {
+        HostTag {
+            session_id: session_id.to_string(),
+            created_ns: crate::hosts::tag::creation_stamp(),
+            role: HostRole::Agent { generation: 1 },
+        }
+        .encode()
+        .expect("a tag")
+    };
+    let mut newer = tag("s1");
+    newer[TAG_MAGIC.len()..TAG_MAGIC.len() + 2].copy_from_slice(&(TAG_VERSION + 1).to_be_bytes());
+
+    for (tag, cause, said) in [
+        (
+            tag("s2"),
+            Stopped::Foreign,
+            "Farhelm leaves that host running",
+        ),
+        (
+            newer,
+            Stopped::NewerTag,
+            "update Farhelm on this host to use it",
+        ),
+    ] {
+        let state = StateDir::new();
+        let sup = open_failed_start(&state).await;
+        let socket =
+            agent_host_tagged_with(state.path(), tag, "exec sleep 600", launch(None)).await;
+        let row = failed_direct_row(&socket);
+        let record = write_agent_launch_record(&state, &row.id, row.generation, &socket);
+        sup.store.insert_session(row, None).await.unwrap();
+        drop(sup);
+
+        let sup = open_failed_start(&state).await;
+        let entry = sup.sessions.lock().await["s1"].clone();
+        let runtime = entry.direct.clone().unwrap();
+        until(&runtime, "the permanent refusal", |status| {
+            matches!(status.link, Link::Unavailable { stopped: Some(why), .. } if why == cause)
+        })
+        .await;
+        let guard = DeleteGuard::for_session(&entry_info(&entry));
+        assert_eq!(
+            guard,
+            DeleteGuard::FailedRun {
+                run: FailedRun::Unknown,
+                refuse_if_tabs_open: true,
+            },
+            "premise: the listed row names a failed run it cannot identify ({cause:?})"
+        );
+
+        let reply = delete_reply(&sup, "s1", guard).await;
+        let ControlMsg::Error { kind, message, .. } = &reply else {
+            panic!("the Delete is refused ({cause:?}): {reply:?}");
+        };
+        assert_eq!(*kind, ErrorKind::Conflict, "{message}");
+        assert!(
+            message.contains("nothing was deleted") && message.contains(said),
+            "{cause:?}: {message}"
+        );
+        assert!(
+            !message.contains("identify"),
+            "the refusal is about the host, not the run ({cause:?}): {message}"
+        );
+        assert!(sup.store.session("s1").await.unwrap().is_some());
+        assert!(record.exists(), "the record stays ({cause:?})");
+        assert_eq!(
+            sup.sessions.lock().await["s1"].direct.as_ref(),
+            Some(&runtime)
+        );
+        assert!(!runtime.is_closed(), "the runtime was never closed");
+        assert!(agent_host_answers(&socket).await, "the host is left alone");
+
+        // No Farhelm action ends such a host, so the test ends its own over
+        // a connection that asks nothing about the tag.
+        crate::hosts::agent_client::AgentConnection::connect_with(
+            &socket,
+            crate::hosts::client::ClientDeadlines::default(),
+        )
+        .await
+        .expect("connect to the test host")
+        .0
+        .shutdown()
+        .await
+        .expect("end the test host");
     }
 }
 

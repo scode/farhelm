@@ -842,7 +842,9 @@ impl SessionHosts {
     /// unreadable host gives none without a previously pinned root (module docs).
     ///
     /// A guarded Delete refuses a held tab whose host became unreadable
-    /// before we took its root. An unconditional Delete can use the pinned
+    /// before we took its root, except a tab whose close confirmed its host
+    /// ended ([`HostTab::host_ended`]), as [`Self::untold`] does (R-FECXS).
+    /// An unconditional Delete can use the pinned
     /// child even then. A child can outlive a host known to be gone, so
     /// both kinds of Delete still check the pinned child in that case.
     /// Preserve the tab role even when the process table hides its marker.
@@ -858,7 +860,11 @@ impl SessionHosts {
             // its host from the launch record instead and counted what it
             // found. Nothing settled the host of any other tab, one whose
             // re-adoption failed included, so an unreadable one refuses.
+            // A tab whose close saw its host end is not unreadable in that
+            // sense: its runtime was aborted before it could read the host
+            // dead, and the tab strip already hides it.
             if guarded
+                && !tab.host_ended
                 && !tab.host.is_startup_placeholder()
                 && let Liveness::Unavailable { reason, .. } = &status.liveness
             {
@@ -1495,19 +1501,28 @@ mod tests {
         assert_eq!(hosts(true).live_tabs(), 0);
     }
 
-    /// Delete's "cannot tell" check leaves out a tab whose close confirmed
-    /// its host ended, even while the tab's runtime reads the host
-    /// unavailable.
+    /// Both of Delete's "cannot tell" checks, the guard's and the one just
+    /// before the sweep, leave out a tab whose close confirmed its host
+    /// ended, even while the tab's runtime reads the host unavailable.
     ///
     /// Why: the close aborts the tab's runtime before it reads the host
     /// dead, and that runtime then reads the host unattributed, which is
     /// unavailable. Asked about, the tab would make every guarded Delete
     /// refuse, naming a tab the strip no longer shows, until the reap's
-    /// retry succeeded up to a minute later (R-FECXS). Spec: with one tab on
-    /// a host that reads unavailable, `untold` names it without `host_ended`
-    /// and is `None` with it.
+    /// retry succeeded up to a minute later (R-FECXS). The check before the
+    /// sweep once lacked the exemption, so a Delete the guard had let
+    /// through still refused there. Spec: with one tab on a host that reads
+    /// unavailable, `untold` names it without `host_ended` and is `None`
+    /// with it; a guarded `sweep_roots` refuses naming it without
+    /// `host_ended`, and takes its shell as a root with it, since a shell
+    /// that ignored the hangup may still run.
     #[farhelm_testtrace::test]
     async fn a_tab_whose_close_confirmed_its_host_ended_is_not_untold_for_delete() {
+        // A tab that was adopted, so that it is no startup placeholder,
+        // which the sweep never asks about, and has a pinned shell.
+        let (adopted, _host) = crate::hosts::terminal::test_host::adopt_test_host(None).await;
+        let shell = adopted.status().pinned_child_identity();
+        assert!(shell.is_some(), "premise: the tab's shell is pinned");
         let hosts = |host_ended: bool| SessionHosts {
             session_id: uuid::Uuid::new_v4().to_string(),
             hosts: Vec::new(),
@@ -1516,10 +1531,7 @@ mod tests {
                 tab_id: "t1".to_owned(),
                 created_ns: 0,
                 scoped: false,
-                host: HostTerminal::fixed_for_test(Liveness::Unavailable {
-                    reason: crate::hosts::terminal::Unavailability::Busy,
-                    peer: None,
-                }),
+                host: adopted.unavailable_again(crate::hosts::terminal::Unavailability::Busy, None),
                 end_failed: host_ended,
                 host_ended,
                 failed_ends: u32::from(host_ended),
@@ -1536,6 +1548,19 @@ mod tests {
             "premise: an unreadable tab is untold: {untold:?}"
         );
         assert_eq!(hosts(true).untold(), None);
+
+        let refused = hosts(false).sweep_roots(true).await.map(drop);
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(|why| why.to_string().contains("terminal tab t1")),
+            "premise: an unreadable tab refuses a guarded sweep: {refused:?}"
+        );
+        let roots = hosts(true)
+            .sweep_roots(true)
+            .await
+            .expect("a tab whose host ended does not refuse the sweep");
+        assert_eq!(roots.tabs, Vec::from_iter(shell));
     }
 
     /// A tab that reads gone holds a guarded Delete back only while the host

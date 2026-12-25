@@ -7615,7 +7615,19 @@ pub(crate) async fn agent_host_in(
         created_ns: crate::hosts::tag::creation_stamp(),
         role: HostRole::Agent { generation },
     };
-    spawn_agent_host(
+    let tag = tag.encode().expect("a tag");
+    agent_host_tagged_with(state_dir, tag, script, checkpoint).await
+}
+
+/// [`agent_host_in`] with the tag's bytes given as they are: a host whose
+/// tag this build cannot read, as a newer Farhelm would leave.
+pub(crate) async fn agent_host_tagged_with(
+    state_dir: &std::path::Path,
+    tag: Vec<u8>,
+    script: &str,
+    checkpoint: Vec<u8>,
+) -> std::path::PathBuf {
+    crate::hosts::spawn::spawn_agent_host_tagged_with(
         &crate::hosts::test_program::unit_test_host_program(),
         state_dir,
         AgentChildSpec {
@@ -7625,7 +7637,7 @@ pub(crate) async fn agent_host_in(
             journal_cap: DEFAULT_AGENT_JOURNAL_CAP,
             initial_checkpoint: Some(checkpoint),
         },
-        &tag,
+        tag,
     )
     .await
     .expect("start a tagged agent host")
