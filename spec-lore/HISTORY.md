@@ -1709,6 +1709,11 @@ retired: R-M5WZD
   transcript but had prompts waiting carries only those warnings, with no separator above them. The approved behavior,
   the replay taking the carried transcript's place, is unchanged; source: PR 02 of the `acp-supervisor-prompt-queue`
   plan.
+- 2026-12-24 (R-TK73X): the maintainer decided that a Restart that interrupts a `session/load` replay carries the whole
+  transcript the replay was replacing, with the interrupted run's warnings below the new separator ("Close them all", on
+  the remaining ways something of the user's is lost). It used to carry the partial replay, so when the next load failed
+  too, the earlier history was gone. Carrying both was the alternative; it repeats messages. Source: triage outcome
+  `restart-during-load-drops-set-aside-history.md`, plan `direct-history-survives-restart`.
 
 ## Launch templates
 

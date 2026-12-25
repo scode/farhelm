@@ -189,7 +189,8 @@ use super::driver::{
     DirectAgentDriver, DriverPhase, Effects, LaunchPlan, OutboundKind, Rehydrate, SessionEnd,
 };
 use super::transcript::{
-    Transcript, clamp_text, current_run_checkout_notices, current_run_warnings, fit_event, snapshot,
+    Transcript, clamp_text, current_run_checkout_notices, current_run_warnings, fit_event,
+    snapshot, without_current_run_warnings,
 };
 use crate::hosts::HostProcess;
 use crate::hosts::agent_client::{AgentConnection, AgentEvent, CheckpointReply};
@@ -561,7 +562,8 @@ pub(crate) struct Core {
     /// The carried transcript, set aside while `session/load` replays the
     /// conversation's history into `transcript`, which starts with this
     /// run's checkout notices. A replay that finishes takes this run's
-    /// warnings from it, issued before the replay began (`apply`).
+    /// warnings from it, issued before the replay began (`apply`). A Restart
+    /// that interrupts the replay carries it on ([`Core::carried_run`]).
     set_aside: Option<Transcript>,
     stdout: Lines,
     stderr: Lines,
@@ -2385,9 +2387,25 @@ impl Core {
     /// one instead makes an unnamed Restart refuse it as a conversation
     /// Farhelm has not recorded yet, to try again shortly
     /// (`service::core::direct_agents::restart_carry`).
+    ///
+    /// While a `session/load` replays, the transcript is the one set aside:
+    /// the Restart ends the replay, and what it had repeated so far is only
+    /// part of a conversation its agent still holds (R-A6JEC). This run's
+    /// warnings are then split off, from before the replay and since,
+    /// because the next run may load the conversation too, and only what
+    /// stands below its separator survives that replay (R-ACCKR).
     pub(crate) fn carried_run(&self) -> CarriedRun {
+        let (transcript, warnings) = match &self.set_aside {
+            Some(set_aside) => {
+                let mut warnings = current_run_warnings(set_aside);
+                warnings.extend(current_run_warnings(&self.transcript));
+                (without_current_run_warnings(set_aside), warnings)
+            }
+            None => (self.transcript_events(), Vec::new()),
+        };
         CarriedRun {
-            transcript: self.transcript_events(),
+            transcript,
+            warnings,
             conversation: self.driver.view().conversation,
             queued: self.driver.queued_prompts(),
         }
@@ -2545,6 +2563,11 @@ impl Stopped {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CarriedRun {
     pub(crate) transcript: Vec<DirectAgentOutput>,
+    /// The run's own warnings, oldest first, when a `session/load` was still
+    /// replaying. `transcript` is then the history from before the replay
+    /// and holds none of them; otherwise it holds them all and this is empty
+    /// (R-TK73X).
+    pub(crate) warnings: Vec<DirectAgentOutput>,
     pub(crate) conversation: Option<String>,
     /// The prompts the run still held for its agent. A Restart starts the
     /// new run with an empty queue, and stopping the old agent tells its
@@ -2553,6 +2576,14 @@ pub(crate) struct CarriedRun {
     /// run shows (`service::core::direct_agents::restart_carry`), or the
     /// user would never learn they did not go.
     pub(crate) queued: Vec<QueuedPrompt>,
+}
+
+impl CarriedRun {
+    /// Whether the run has anything a Restart would show the user. Warnings
+    /// or held prompts alone count: this run may be their only copy.
+    pub(crate) fn has_history(&self) -> bool {
+        !(self.transcript.is_empty() && self.warnings.is_empty() && self.queued.is_empty())
+    }
 }
 
 /// What [`DirectAgentHandle::close_if`] read of a run at the moment it
@@ -3757,6 +3788,7 @@ impl DirectAgentHandle {
             // never went and nothing else names them.
             None => CarriedRun {
                 transcript: Vec::new(),
+                warnings: Vec::new(),
                 conversation: None,
                 queued: state.dropped_queue.clone(),
             },
@@ -4366,19 +4398,19 @@ pub(crate) enum HostRunUnread {
 /// the read: room comes only from sending, which never happens here, so
 /// waiting for it would never finish. What was read up to there is returned.
 ///
-/// The run is given as a Restart needs it, which differs from what a runtime
-/// following the host would show in two ways:
+/// The run is given as [`Core::carried_run`] gives it, except that the
+/// prompts are the ones held just before the agent's exit, if it ended. The
+/// Restart that failed stopped that agent itself, after closing the runtime,
+/// so nobody saw the exit drop them. The warnings the exit leaves in the old
+/// run's transcript are not enough: a `session/load` replay takes that
+/// transcript's place, and only what the new run says survives it (R-ACCKR).
+/// A resumed session therefore names them twice, once in each run.
 ///
-/// - The prompts are the ones held just before the agent's exit, if it
-///   ended. The Restart that failed stopped that agent itself, after closing
-///   the runtime, so nobody saw the exit drop them. The warnings the exit
-///   leaves in the old run's transcript are not enough: a `session/load`
-///   replay takes that transcript's place, and only what the new run says
-///   survives it (R-ACCKR). A resumed session therefore names them twice,
-///   once in each run.
-/// - A transcript set aside for a `session/load` that has not finished is put
-///   back, as the agent's exit would: the Restart ends that agent, so its
-///   load never finishes (R-A6JEC).
+/// A `session/load` still replaying when the agent ended is given as it
+/// stood just before that exit too, for the same reason: the exit puts the
+/// set-aside transcript back with the run's warnings in it, and drops the
+/// ones given during the replay (R-TK73X). The exit itself then goes unsaid,
+/// as it does when a Restart stops a running agent.
 ///
 /// `connection` must have read nothing yet, and `info` must be the newest
 /// answer on it, so that an exit it reports is waited for. It is taken by
@@ -4401,6 +4433,7 @@ pub(crate) async fn read_host_run(
         let ReplayStart { mut core, seq, .. } = start_replay(&mut connection, info, kind).await?;
         core.reconcile(info);
         let mut held_at_exit = Vec::new();
+        let mut interrupted_load = None;
         while !(core.deferred || core.caught_up_with(info)) {
             let event = connection
                 .next_event()
@@ -4408,15 +4441,15 @@ pub(crate) async fn read_host_run(
                 .map_err(|error| Ended::Lost(error.to_string()))?;
             if matches!(event, AgentEvent::Exited { .. }) {
                 held_at_exit = core.driver.queued_prompts();
+                if core.set_aside.is_some() {
+                    interrupted_load = Some(core.carried_run());
+                }
             }
             if let Some(ended) = apply_event(Some(&mut core), event, seq, now_ms()) {
                 return Err(ended);
             }
         }
-        if let Some(kept) = core.set_aside.take() {
-            core.transcript = kept;
-        }
-        let mut run = core.carried_run();
+        let mut run = interrupted_load.unwrap_or_else(|| core.carried_run());
         if run.queued.is_empty() {
             run.queued = held_at_exit;
         }

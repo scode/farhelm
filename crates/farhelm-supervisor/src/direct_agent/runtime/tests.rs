@@ -1519,6 +1519,65 @@ fn a_load_cut_short_keeps_the_carried_transcript() {
     }
 }
 
+/// What a Restart carries into a run that loads the conversation: a prompt
+/// and a warning of an earlier run, the Restart separator, and a warning the
+/// new run starts with.
+fn interrupted_history() -> [DirectAgentOutput; 4] {
+    let notice = |kind, text: &str| DirectAgentOutput::Notice {
+        kind,
+        text: text.to_string(),
+    };
+    [
+        DirectAgentOutput::UserPrompt {
+            text: "earlier prompt".to_string(),
+            attachments: Vec::new(),
+            recordings: Vec::new(),
+            prompt_id: None,
+        },
+        notice(NoticeKind::Warning, "an earlier run's warning"),
+        notice(NoticeKind::Info, RESTART_SEPARATOR),
+        notice(NoticeKind::Warning, "a prompt was not delivered"),
+    ]
+}
+
+/// Why: a Restart pressed while the agent reloads its conversation ends that
+/// load, and the transcript set aside for it is the only copy of the history
+/// (R-A6JEC). Carrying the few events replayed so far loses the rest for
+/// good. The run's own warnings are for the user of the next run: above its
+/// separator, the next load would drop them unread (R-TK73X, R-ACCKR).
+///
+/// Specified: a core whose `session/load` has replayed one message gives the
+/// whole carried history, an earlier run's warning and the old separator
+/// included, and nothing of the replay. Its warnings come apart from that,
+/// each once: the one from before the load, then the one given during it.
+/// With only a warning set aside, it gives that warning and no transcript,
+/// which still counts as something to keep.
+#[test]
+fn a_restart_during_a_load_carries_the_history_set_aside() {
+    let [earlier, old_warning, separator, warned] = interrupted_history();
+    let history = [earlier, old_warning, separator];
+    let mut core = loading_core(&[&history[..], std::slice::from_ref(&warned)].concat());
+    let replayed = String::from_utf8(agent_says("replayed")).expect("JSON is UTF-8");
+    let replayed = replayed.replace("\"s1\"", "\"c-1\"") + "\n";
+    stdout(&mut core, replayed.as_bytes(), 3);
+    core.notice(NoticeKind::Warning, "given during the load".to_string());
+    assert!(
+        format!("{:?}", core.transcript_events()).contains("replayed"),
+        "premise: the replay began"
+    );
+    let during = DirectAgentOutput::Notice {
+        kind: NoticeKind::Warning,
+        text: "given during the load".to_string(),
+    };
+    let run = core.carried_run();
+    assert_eq!(run.transcript, history);
+    assert_eq!(run.warnings, [warned.clone(), during]);
+
+    let run = loading_core(std::slice::from_ref(&warned)).carried_run();
+    assert!(run.has_history(), "the only copy of the warning");
+    assert_eq!((run.transcript, run.warnings), (Vec::new(), vec![warned]));
+}
+
 /// Why: R-20EX4. A run's checkout notices say how its start is going, and
 /// a viewer shows them until the agent is ready, or for good if the start
 /// fails. A Restart that can only load the conversation replaces the
@@ -10164,36 +10223,48 @@ async fn a_host_whose_output_waits_for_room_is_read_up_to_there() {
 /// conversation ends that agent, so the load never finishes, and the history
 /// it set aside is the only copy (R-A6JEC, R-BQ832). Reading just the few
 /// events replayed so far would lose it, and would make the host look like
-/// one with nothing worth keeping if the Restart failed again.
+/// one with nothing worth keeping if the Restart failed again. Usually the
+/// Restart that failed had already stopped the agent, and replaying that exit
+/// ends the load, which must not mix the run's warnings back into the
+/// history or drop the newer ones (R-TK73X).
 ///
-/// Specified: a host whose stored checkpoint has a `session/load` out, and
-/// whose agent still runs without answering, gives the transcript the load
-/// set aside.
+/// Specified: a host whose stored checkpoint has a `session/load` out gives
+/// the transcript the load set aside, and apart from it the run's warnings
+/// from before the load and since. That holds whether its agent still runs
+/// without answering or has ended.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_host_read_during_a_load_gives_the_history_set_aside() {
-    let carried = vec![DirectAgentOutput::UserPrompt {
-        text: "earlier prompt".to_string(),
-        attachments: Vec::new(),
-        recordings: Vec::new(),
-        prompt_id: None,
-    }];
-    let mut core = loading_core(&carried);
+    let [earlier, _, separator, warned] = interrupted_history();
+    let during = DirectAgentOutput::Notice {
+        kind: NoticeKind::Warning,
+        text: "given during the load".to_string(),
+    };
+    let mut core = loading_core(&[earlier.clone(), separator.clone(), warned.clone()]);
+    core.notice(NoticeKind::Warning, "given during the load".to_string());
     all_written(&mut core);
-    let host = host(
-        "exec cat >/dev/null",
-        checkpoint::encode(core.checkpoint_body()),
-    )
-    .await;
-    let (connection, info) =
-        AgentConnection::connect_with(&host.config.socket, ClientDeadlines::default())
+    let stored = checkpoint::encode(core.checkpoint_body());
+    for (agent, ended) in [("exec cat >/dev/null", false), ("exit 0", true)] {
+        let host = host(agent, stored.clone()).await;
+        until_host_info(&host.config.socket, "the agent's state", |info| {
+            info.child_exit.is_some() == ended
+        })
+        .await;
+        let (connection, info) =
+            AgentConnection::connect_with(&host.config.socket, ClientDeadlines::default())
+                .await
+                .expect("the host answers");
+        assert_eq!(info.child_exit.is_some(), ended, "premise for {agent}");
+        let run = read_host_run(connection, &info, AgentKind::AntigravityAcp, WAIT)
             .await
-            .expect("the host answers");
-    assert_eq!(info.child_exit, None, "premise: the agent still runs");
-    let run = read_host_run(connection, &info, AgentKind::AntigravityAcp, WAIT)
-        .await
-        .expect("the host is read");
-    assert!(run.transcript.starts_with(&carried), "{run:?}");
-    drop(host.dir);
+            .expect("the host is read");
+        assert_eq!(
+            run.transcript,
+            [earlier.clone(), separator.clone()],
+            "{agent}"
+        );
+        assert_eq!(run.warnings, [warned.clone(), during.clone()], "{agent}");
+        drop(host.dir);
+    }
 }
 
 /// Why: a Restart waits on this read with nothing stopped yet, so a host

@@ -330,8 +330,8 @@ the runtime running and its viewers attached; only a fresh Restart, with the con
 A closed runtime refuses input, so nothing sent after the close is taken and then lost. Each viewer is taken off the
 session's attachments in that same hold, so the closing stream's own reason cannot overtake the "session restarted" it
 is then told. Matching the carried transcript to the conversation stays a decision-time check: the transcript carried is
-the run's as the close left it while that run is still in the conversation decided on, and the one read at the decision
-otherwise.
+the run's as the close left it (during a `session/load` replay, the one the replay set aside, `CONTRACT.md`, R-A6JEC)
+while that run is still in the conversation decided on, and the one read at the decision otherwise.
 
 The settled launches' scopes are then swept with the old agent's, while their hosts still run. That sweep roots at the
 agent's child as the replaced runtime pinned it, read once the earlier hosts are settled and the runtime is closed, and
@@ -376,6 +376,7 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unsav
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unsaved_undo_is_reported_as_the_failed_start_it_follows,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unsaved_undo_leaves_the_replacement_launchs_model_alone,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_host_read_during_a_load_gives_the_history_set_aside,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_restart_during_a_load_carries_the_history_set_aside,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_conversation_survives_restarts_that_fail,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_carries_the_newest_old_hosts_last_words_and_waiting_prompts,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_old_host_in_another_conversation_refuses_only_an_unnamed_restart,

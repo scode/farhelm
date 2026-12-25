@@ -1289,18 +1289,19 @@ new conversation in its place: a named start asks for that conversation (R-JE2Q9
 (R-75ND8, R-3XDE5). The run ends as a failed start (R-N0Z5E) whose error names the conversation, says why it could not
 be continued and that Replace starts the session over (a named start's, also that its initial prompt was not sent, when
 it had one); the session list keeps showing that error after the agent's process ends. A carried transcript stays, a
-failed load's included, and so does one whose load never finishes because the agent ends or its output is lost. A load's
-replay takes the carried transcript's place only after the current run's checkout-preparation notices, which stay
-(R-20EX4). A permission request still waiting when the load is sent, one the agent made while a resume that then failed
-was out, is answered cancelled before it, with a warning: the agent could not resume the conversation the request was
-made in, so what it asks about cannot be established. The replay is the earlier run's history, and the tool calls in it
-run nowhere now: a permission request the agent makes while it replays is answered cancelled, with a warning, and once
-the load finishes the run forgets the replayed calls, reporting any left running as cancelled. A form (R-FW5K0) is
-answered cancelled during setup, a resume that then fails included, and during a load's replay. A later start or
-permission request under one of their agent IDs names a new call, an update reaches only a call this run started under
-that ID (otherwise it is dropped), and none shows a replayed call's command, paths or diff (R-2G0T3, R-5B6V2). A resume
-or load that fails may pass on another try, so the session's captured conversation is untouched and Restart stays
-offered, as after R-816JY's read failure.
+failed load's included, and so does one whose load never finishes because the agent ends, its output is lost or a
+Restart interrupts it. That Restart carries it on, followed by the interrupted run's warnings
+(`CONTRACT/sessions-restart.md`, R-TK73X). A load's replay takes the carried transcript's place only after the current
+run's checkout-preparation notices, which stay (R-20EX4). A permission request still waiting when the load is sent, one
+the agent made while a resume that then failed was out, is answered cancelled before it, with a warning: the agent could
+not resume the conversation the request was made in, so what it asks about cannot be established. The replay is the
+earlier run's history, and the tool calls in it run nowhere now: a permission request the agent makes while it replays
+is answered cancelled, with a warning, and once the load finishes the run forgets the replayed calls, reporting any left
+running as cancelled. A form (R-FW5K0) is answered cancelled during setup, a resume that then fails included, and during
+a load's replay. A later start or permission request under one of their agent IDs names a new call, an update reaches
+only a call this run started under that ID (otherwise it is dropped), and none shows a replayed call's command, paths or
+diff (R-2G0T3, R-5B6V2). A resume or load that fails may pass on another try, so the session's captured conversation is
+untouched and Restart stays offered, as after R-816JY's read failure.
 
 The runtime reports the conversation it opened for capture (R-K32D7) only when the agent's `initialize` advertised
 resume or load, so an agent that can continue no conversation is never captured (R-3XDE5). A capture an earlier run made
@@ -1407,6 +1408,7 @@ test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_agent_that_adve
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_restart_that_cannot_continue_keeps_its_carried_transcript,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_failed_restarts_error_outlives_its_agents_exit,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_load_cut_short_keeps_the_carried_transcript,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_restart_during_a_load_carries_the_history_set_aside,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_load_keeps_the_runs_own_checkout_notices_ahead_of_its_replay,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_checkout_notice_during_a_load_survives_the_load_failing,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_agent_that_can_continue_nothing_withdraws_restart_and_keeps_the_capture,

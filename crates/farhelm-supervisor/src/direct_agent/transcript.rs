@@ -997,19 +997,33 @@ pub(crate) fn current_run_warnings(transcript: &Transcript) -> Vec<DirectAgentOu
         .events()
         .rev()
         .take_while(|event| !is_restart_separator(event))
-        .filter(|event| {
-            matches!(
-                event,
-                DirectAgentOutput::Notice {
-                    kind: NoticeKind::Warning,
-                    ..
-                }
-            )
-        })
+        .filter(|event| is_warning(event))
         .cloned()
         .collect();
     warnings.reverse();
     warnings
+}
+
+/// The events of `transcript` without the ones [`current_run_warnings`]
+/// gives, for a Restart that shows those below its separator instead
+/// (R-TK73X). An earlier run's warnings are part of the history and stay.
+pub(crate) fn without_current_run_warnings(transcript: &Transcript) -> Vec<DirectAgentOutput> {
+    let mut kept: Vec<DirectAgentOutput> = transcript.events().cloned().collect();
+    let separator = kept.iter().rposition(is_restart_separator);
+    let run = kept.split_off(separator.map_or(0, |at| at + 1));
+    kept.extend(run.into_iter().filter(|event| !is_warning(event)));
+    kept
+}
+
+/// A warning notice, the kind that must outlast a replay (R-ACCKR).
+fn is_warning(event: &DirectAgentOutput) -> bool {
+    matches!(
+        event,
+        DirectAgentOutput::Notice {
+            kind: NoticeKind::Warning,
+            ..
+        }
+    )
 }
 
 /// Merge adjacent deltas of the same kind if the result fits, returning

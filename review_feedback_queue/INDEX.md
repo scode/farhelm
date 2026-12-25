@@ -716,10 +716,6 @@ consequences.
   rebuilds a running call's kept action from an empty base (`direct_agent/acp.rs:4353`), so a sparse repeated start
   blanks it or marks a lost one known, and Allow can be offered without the command (`R-2G0T3`).
 
-- [`restart-during-load-drops-set-aside-history.md`](restart-during-load-drops-set-aside-history.md) —
-  `Core::carried_run` (`direct_agent/runtime.rs:2321`) ignores `set_aside`, so a Restart during `session/load` carries
-  only the partial replay and loses the earlier history and the undelivered-prompt warnings.
-
 - [`cut-diff-shows-untouched-lines-changed.md`](cut-diff-shows-untouched-lines-changed.md) — `fit_body`
   (`direct_agent/transcript.rs:206`) cuts a diff's old and new text separately before the desktop compares them, so an
   edit to a file over about 16 KB can show untouched lines as changed or hide the edit.
