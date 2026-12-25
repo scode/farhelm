@@ -12,6 +12,7 @@
 //! direct_agents.rs`); the fixture here builds the session entry around a
 //! runtime it started itself.
 
+use super::host_terminals::TakenOverFrom;
 use super::*;
 use crate::direct_agent::DirectAgentHandle;
 use crate::direct_agent::runtime::tests::{
@@ -114,6 +115,18 @@ impl DirectPeer {
     /// Attach `session`'s agent as a direct-agent stream on `channel`, and
     /// return the reply.
     async fn attach_session(&mut self, req_id: u64, session: &str, channel: u32) -> ControlMsg {
+        self.attach_leased(req_id, session, channel, "viewer").await
+    }
+
+    /// [`Self::attach_session`] under a lease the test names: another lease
+    /// than the holder's takes the agent over.
+    async fn attach_leased(
+        &mut self,
+        req_id: u64,
+        session: &str,
+        channel: u32,
+        lease: &str,
+    ) -> ControlMsg {
         self.writer
             .write_control(&ControlMsg::Attach {
                 req_id,
@@ -122,7 +135,7 @@ impl DirectPeer {
                 cols: 80,
                 rows: 24,
                 terminal: TerminalSelector::default(),
-                lease: "viewer".to_string(),
+                lease: lease.to_string(),
                 if_unowned: false,
                 stream: farhelm_proto::StreamKind::DirectAgent,
             })
@@ -133,6 +146,21 @@ impl DirectPeer {
         })
         .await;
         self.replies.remove(&req_id).expect("the reply")
+    }
+
+    /// A round trip on this connection. The connection routes data frames
+    /// inline, in the order they arrive, so the reply to a request sent after
+    /// one shows that it was delivered or dropped.
+    async fn round_trip(&mut self, req_id: u64) {
+        self.writer
+            .write_control(&ControlMsg::ListSessions { req_id })
+            .await
+            .expect("write the round trip's request");
+        self.until("the round trip's reply", |peer| {
+            peer.replies.contains_key(&req_id)
+        })
+        .await;
+        self.replies.remove(&req_id);
     }
 
     /// Send one input message, encoded as the composer encodes it.
@@ -299,6 +327,97 @@ async fn a_viewer_attaches_a_direct_agent_and_drives_it() {
     })
     .await;
     assert!(peer.detached.is_empty(), "{:?}", peer.detached);
+}
+
+/// Why: a permission request outlives a change of viewer (R-2G0T3), so the
+/// viewer that was taken over still knows the open request's ID. If its
+/// answer got through, someone who no longer sees the session could approve
+/// what the agent does next (R-HCKBW). The helm's own client stops sending
+/// once it was told about the takeover, so this needs a raw peer.
+///
+/// Specified: for a loser on another connection and for one on the winner's
+/// connection ([`TakenOverFrom`]): the winner prompts the agent until it asks
+/// for permission; the loser answers that request with Yes on its old
+/// channel, and a round trip on its connection shows the supervisor dealt
+/// with that; the winner answers No, and the agent reports No and only No.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn an_answer_from_a_viewer_that_lost_a_takeover_never_reaches_the_agent() {
+    for case in TakenOverFrom::BOTH {
+        let (_state, sup, _handle, _host) = direct_fixture().await;
+        let mut loser = DirectPeer::connect(&sup).await;
+        assert!(matches!(
+            loser.attach_leased(1, "s1", 1, "a").await,
+            ControlMsg::Attached { .. }
+        ));
+        let mut other = match case {
+            TakenOverFrom::AnotherConnection => Some(DirectPeer::connect(&sup).await),
+            TakenOverFrom::TheSameConnection => None,
+        };
+        let channel = case.winner_channel();
+        let winner = other.as_mut().unwrap_or(&mut loser);
+        assert!(matches!(
+            winner.attach_leased(2, "s1", channel, "b").await,
+            ControlMsg::Attached { .. }
+        ));
+        loser
+            .until("the takeover notice", |peer| peer.detached.contains_key(&1))
+            .await;
+        assert_eq!(
+            loser.detached[&1],
+            DetachCode::TakenOver,
+            "{case:?}: premise: the loser lost channel 1 to a takeover"
+        );
+
+        let winner = other.as_mut().unwrap_or(&mut loser);
+        winner
+            .input(
+                channel,
+                &DirectAgentInput::SendPrompt {
+                    text: "ask".to_string(),
+                    attachments: Vec::new(),
+                    recordings: Vec::new(),
+                    prompt_id: "prompt-1".to_string(),
+                },
+            )
+            .await;
+        let asked = |peer: &DirectPeer| {
+            peer.on(channel).iter().find_map(|event| match event {
+                DirectAgentOutput::PermissionRequested(request) => Some(request.clone()),
+                _ => None,
+            })
+        };
+        winner
+            .until("the permission request", |peer| asked(peer).is_some())
+            .await;
+        let request = asked(winner).expect("the request");
+        let answer = |label: &str| DirectAgentInput::RespondPermission {
+            request_id: request.request_id.clone(),
+            option_id: request
+                .options
+                .iter()
+                .find(|option| option.label == label)
+                .expect("the option")
+                .id
+                .clone(),
+        };
+
+        loser.input(1, &answer("Yes")).await;
+        loser.round_trip(3).await;
+
+        let winner = other.as_mut().unwrap_or(&mut loser);
+        winner.input(channel, &answer("No")).await;
+        winner
+            .until("the answer's effect", |peer| {
+                said(peer.on(channel)).contains("chose ")
+            })
+            .await;
+        assert_eq!(
+            said(winner.on(channel)),
+            "chose no",
+            "{case:?}: the agent must get the winner's answer and no other"
+        );
+        assert!(!winner.detached.contains_key(&channel), "{case:?}");
+    }
 }
 
 /// Why: a refusal from the runtime is about the session's state right

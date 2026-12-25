@@ -5,8 +5,8 @@
 //! exit, the hook anchor, the hold wait, prompt delivery, Stop of a child
 //! whose host has not yet reported its exit, and grid viewers attached over
 //! the supervisor's own connection handling (takeover, pause and stall, and
-//! which attachment a pause or a detach may act on once a takeover replaced
-//! it). Re-adoption tests keep retry timing separate from the action: they
+//! which attachment a pause, a detach or typed input may act on once a
+//! takeover replaced it). Re-adoption tests keep retry timing separate from the action: they
 //! assert the real due time, then force only the test-owned schedule due,
 //! so the reconnect window needs no minute-long test sleep.
 //!
@@ -4846,13 +4846,25 @@ impl GridPeer {
         }
     }
 
+    /// Type `text` into the terminal attached on `channel`, as the grid's
+    /// `text` input message. Unlike the helm's client, this sends it whatever
+    /// the supervisor said about the channel before.
+    async fn type_text(&mut self, channel: u32, text: &str) {
+        let message = serde_json::json!({ "t": "text", "data": text });
+        self.writer
+            .write_frame(&Frame::data(channel, message.to_string().into_bytes()))
+            .await
+            .expect("write input");
+    }
+
     /// A round trip on this connection: a `ListSessions` sent as `req_id`,
     /// and every frame up to its reply read and filed.
     ///
-    /// The connection handles `PauseOutput` and `ResumeOutput` inline, in
-    /// the order its frames arrive, and sends no reply to either; the reply
-    /// to a request sent after one is therefore what shows it was applied.
-    /// It also files any `Detached` the supervisor queued before the reply.
+    /// The connection handles input, `Resize`, `PauseOutput` and
+    /// `ResumeOutput` inline, in the order its frames arrive, and sends no
+    /// reply to any of them; the reply to a request sent after one is
+    /// therefore what shows it was applied or dropped. It also files any
+    /// `Detached` the supervisor queued before the reply.
     async fn round_trip(&mut self, req_id: u64) {
         self.send(&ControlMsg::ListSessions { req_id }).await;
         self.until("the round trip's reply", |peer| {
@@ -5118,14 +5130,15 @@ async fn a_stalled_grid_viewer_is_detached() {
     assert_eq!(peer.detached[&1], farhelm_proto::DetachCode::Stalled);
 }
 
-// ---- Who may pause, stall-detach or naturally detach after a takeover ---------------
+// ---- Who may pause, detach or send input after a takeover ---------------------------
 //
 // Channel ids are unique only within a connection (every helm numbers its
 // channels from 1), and a takeover installs a different attachment under the
 // same key while the loser's output task may still be on its way out. These
 // tests pin that a pause, a stall teardown and a natural detach each act only
-// on the attachment that issued them, and that the stall bound applies to one
-// continuous pause rather than to their sum.
+// on the attachment that issued them, that the stall bound applies to one
+// continuous pause rather than to their sum, and that a viewer that lost its
+// attachment can no longer act on the terminal.
 
 /// The key of `s1`'s agent attachment, the one these tests attach.
 fn s1_agent() -> AttachmentKey {
@@ -5212,6 +5225,145 @@ async fn a_pause_from_a_client_that_lost_a_takeover_cannot_silence_the_winner() 
         "the winner was detached: {:?}",
         winner.detach_log
     );
+}
+
+/// Which of the two things that identify an attachment, its connection and
+/// its channel, tells the loser of a takeover from the winner.
+///
+/// The supervisor's ownership check compares both, and each case leaves only
+/// one of them able to see the difference, so a check that lost one half
+/// fails one of the cases.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TakenOverFrom {
+    /// Both viewers use channel 1, each on its own connection, as a helm's
+    /// old and new connections do when a reconnect leaves the old one
+    /// half-open (R-QRXHP).
+    AnotherConnection,
+    /// Both viewers share one connection, as every viewer of one helm does,
+    /// on channels 1 and 2.
+    TheSameConnection,
+}
+
+impl TakenOverFrom {
+    pub(super) const BOTH: [TakenOverFrom; 2] = [
+        TakenOverFrom::AnotherConnection,
+        TakenOverFrom::TheSameConnection,
+    ];
+
+    /// The winner's channel. The loser's is always 1.
+    pub(super) fn winner_channel(self) -> u32 {
+        match self {
+            TakenOverFrom::AnotherConnection => 1,
+            TakenOverFrom::TheSameConnection => 2,
+        }
+    }
+}
+
+/// A host terminal that viewer `b` just took over from viewer `a`, with the
+/// loser's connection still open and able to send whatever a test wants.
+struct TakenOver {
+    _state: StateDir,
+    _sup: Arc<Supervisor>,
+    test_host: TestHost,
+    /// The loser's connection first; the winner's after it, when it has one
+    /// of its own.
+    peers: Vec<GridPeer>,
+    winner_channel: u32,
+}
+
+impl TakenOver {
+    /// Attach `a` on channel 1, take it over as `b`, and wait until `a` was
+    /// told so and `b` is caught up.
+    async fn from(case: TakenOverFrom) -> TakenOver {
+        let (state, sup, _host, test_host) = grid_fixture(SupervisorTimeouts::default()).await;
+        let mut peers = vec![GridPeer::connect(&sup).await];
+        assert!(matches!(
+            peers[0].attach(1, 1, "a").await,
+            ControlMsg::Attached { .. }
+        ));
+        peers[0]
+            .until("the loser's catch-up", |peer| peer.replayed.contains(&1))
+            .await;
+        if case == TakenOverFrom::AnotherConnection {
+            peers.push(GridPeer::connect(&sup).await);
+        }
+        let winner_channel = case.winner_channel();
+        let mut takeover = TakenOver {
+            _state: state,
+            _sup: sup,
+            test_host,
+            peers,
+            winner_channel,
+        };
+        let attached = takeover.winner().attach(2, winner_channel, "b").await;
+        assert!(
+            matches!(attached, ControlMsg::Attached { channel, .. } if channel == winner_channel),
+            "{case:?}: {attached:?}"
+        );
+        takeover
+            .loser()
+            .until("the takeover notice", |peer| peer.detached.contains_key(&1))
+            .await;
+        assert_eq!(
+            takeover.loser().detached[&1],
+            farhelm_proto::DetachCode::TakenOver,
+            "{case:?}: premise: the loser lost channel 1 to a takeover"
+        );
+        takeover
+            .winner()
+            .until("the winner's catch-up", |peer| {
+                peer.replayed.contains(&winner_channel)
+            })
+            .await;
+        takeover
+    }
+
+    fn loser(&mut self) -> &mut GridPeer {
+        &mut self.peers[0]
+    }
+
+    /// The winner's connection, which is the loser's too when they share one.
+    fn winner(&mut self) -> &mut GridPeer {
+        self.peers.last_mut().expect("a connection")
+    }
+
+    /// Have the winner type `text` and require that this is exactly what the
+    /// host has received in all. A host writes its input in the order the
+    /// supervisor passed it on, so anything of the loser's that was let
+    /// through before would stand in front of it.
+    async fn winner_types_alone(&mut self, text: &str, case: TakenOverFrom) {
+        let channel = self.winner_channel;
+        self.winner().type_text(channel, text).await;
+        assert!(
+            self.test_host.received_becomes(text.as_bytes(), WAIT).await,
+            "{case:?}: the host received {:?}",
+            String::from_utf8_lossy(&self.test_host.received())
+        );
+    }
+}
+
+/// What a viewer types after it lost the terminal to a takeover never reaches
+/// the terminal.
+///
+/// Why: two viewers' typing mixed into one command line can run something
+/// nobody typed, so the supervisor enforces this whatever a client does
+/// (R-CQ5K5, R-0BN45). The helm's own client stops sending once it was told
+/// about the takeover, so the end-to-end tests of a displaced viewer never
+/// send the late frame; only a raw peer does.
+///
+/// Spec: for a loser on another connection and for one on the winner's
+/// connection ([`TakenOverFrom`]): once the loser was told it was taken over,
+/// it types on its old channel, and a round trip on its connection shows the
+/// supervisor dealt with that; the winner then types, and that is all the
+/// terminal ever receives.
+#[farhelm_testtrace::test]
+async fn typing_from_a_client_that_lost_a_takeover_never_reaches_the_terminal() {
+    for case in TakenOverFrom::BOTH {
+        let mut takeover = TakenOver::from(case).await;
+        takeover.loser().type_text(1, "too late ").await;
+        takeover.loser().round_trip(3).await;
+        takeover.winner_types_alone("marker", case).await;
+    }
 }
 
 /// A stall teardown that reaches the attachments lock after a takeover
