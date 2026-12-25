@@ -1536,7 +1536,7 @@
   harmless twice in November. For this finding that means `fix code`.
 - Completion criteria: Hand the unsaved messages and unsaved removals over along with the queued prompts, and at the
   first adoption give the same warnings as after a lost connection. About 130 lines, tests included.
-- Execution: planned in `plans/queue/direct-history-survives-restart.md`
+- Execution: pending
 
 ## trailing-cutoff-prompt-note-claims-not-received.md
 
@@ -1562,7 +1562,7 @@
 - Completion criteria: Word the note as unconfirmed ("Connection dropped before this prompt was confirmed. It's back in
   the editor.") and keep the "wasn't sent" words for prompts that surely never went. Optional second step: when earlier
   rows are missing, keep the message under Up instead of in the box, as for a take-back. About 40 lines, tests included.
-- Execution: planned in `plans/queue/direct-history-survives-restart.md`
+- Execution: pending
 
 ## trailing-broken-line-permission-request-unanswered.md
 
@@ -1612,7 +1612,7 @@
   accepted gap to the user's own /clear: the message comes back as unconfirmed, which is true in both cases. The shared
   note's wording is corrected under `trailing-cutoff-prompt-note-claims-not-received.md`, so do this with or after it.
   No code change.
-- Execution: planned in `plans/queue/direct-history-survives-restart.md`
+- Execution: pending
 
 ## trailing-rehydrate-failed-discards-recovery-warnings.md
 
@@ -1637,7 +1637,7 @@
 - Completion criteria: Issue the kept warnings again after the old transcript is restored, or copy them into the kept
   transcript when they are made, as checkout notices already are. It could be folded into the held plan's PR 5. About 40
   lines, tests included.
-- Execution: planned in `plans/queue/direct-history-survives-restart.md`
+- Execution: pending
 
 ## trailing-restart-fallback-stale-queued-warnings.md
 
@@ -1661,7 +1661,7 @@
   back to the earlier copy. It could be folded into the held plan's PR 6. About 55 lines, tests included. Size gate: if
   the diff goes over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the
   changelog fragment), execution blocks and brings the item back to the maintainer.
-- Execution: planned in `plans/queue/direct-history-survives-restart.md`
+- Execution: pending
 
 ## trailing-hung-shell-tab-blocks-close-and-delete.md
 
@@ -3752,7 +3752,7 @@
 - Completion criteria: (a) Save accepted input one last time on an orderly stop, and state the remaining crash case in
   the rule. (b) Show a message only once it is saved, which also covers crashes but delays every message slightly. About
   100 lines, tests included. The rule states the behavior.
-- Execution: planned in `plans/queue/direct-history-survives-restart.md`
+- Execution: pending
 
 ## stale-tab-sockets-delay-startup.md
 
@@ -5617,7 +5617,7 @@
 - Completion criteria: Let the held plan do it: its closed-run note counts these too. Alternative without the plan: send
   maybe-sent take-backs through the closed run's existing drop path. About 45 lines, tests included. The rule states the
   behavior.
-- Execution: planned in `plans/queue/direct-history-survives-restart.md`
+- Execution: pending
 
 ## trailing-resent-typed-prompt-upgraded-to-command.md
 

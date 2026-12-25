@@ -357,7 +357,7 @@ notices, and Replace when the original is already gone) can reuse PR 9's route.
 Two queued plans edit the same rule sentences. Neither has to land first. Extend whatever text stands when this plan
 runs, and never drop the other plan's effect:
 
-- `direct-history-survives-restart`, PR 9, does for a failed create of a directly integrated agent what PR 5 does for a
+- `direct-history-survives-restart`, PR 4, does for a failed create of a directly integrated agent what PR 5 does for a
   terminal agent, and changes the same part of R-KQHJK. Once both have landed, that part reads: "A host start that
   itself failed (R-FPGPW) gives no root when no host is left. A new host that still answers with a tag that reads as
   this session's, as an agent host that may be left or a terminal host that reported ready but could not be adopted may,
