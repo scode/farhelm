@@ -2897,13 +2897,15 @@ mod tests {
     /// Spec: a busy installation lock (another install or uninstall
     /// running) is not a failure: an automatic check installs nothing,
     /// shows nothing, and tries again at the next tick rather than the next
-    /// day; an installer that finds the installation changed since the
-    /// check read it is treated the same. A user's check says why it did
-    /// nothing.
+    /// day. The same goes for an installer that finds the lock busy, and for
+    /// one that finds the installation changed since the check read it. A
+    /// user's check that finds the installation changed says so.
     ///
-    /// Why: both are ordinary overlaps with another install or uninstall
+    /// Why: all three are ordinary overlaps with another install or uninstall
     /// that end on their own; a failure notice would cry wolf, and waiting a
-    /// day would leave the app behind for no reason.
+    /// day would leave the app behind for no reason. So each case wakes again
+    /// without moving the clock: an outcome that is only quiet would leave the
+    /// next try to the next day's check.
     #[farhelm_testtrace::test]
     fn a_busy_or_changed_installation_is_retried_quietly() {
         let mut rig = make_rig("1.0.0", Some("1.0.0"), Some("1.1.0"), true);
@@ -2921,14 +2923,49 @@ mod tests {
             "retried at the next tick, without a day's wait"
         );
 
+        for (case, busy) in [("changed installation", false), ("busy installer", true)] {
+            let mut rig = make_rig("1.0.0", Some("1.0.0"), Some("1.1.0"), true);
+            let runs = Arc::clone(&rig.installs);
+            let working = std::mem::replace(
+                &mut rig.engine.deps.install,
+                Box::new(move |version, _expectation, _| {
+                    runs.lock().unwrap().push(version.to_string());
+                    Err(if busy {
+                        InstallerBusy.into()
+                    } else {
+                        StateChanged.into()
+                    })
+                }),
+            );
+            rig.engine.wake_once();
+            assert_eq!(
+                *rig.installs.lock().unwrap(),
+                ["1.1.0"],
+                "{case}: the installer ran and refused"
+            );
+            assert_eq!(
+                rig.published().activity,
+                Activity::Idle,
+                "{case}: nothing shown"
+            );
+            rig.engine.deps.install = working;
+            rig.engine.wake_once();
+            assert_eq!(
+                *rig.installs.lock().unwrap(),
+                ["1.1.0", "1.1.0"],
+                "{case}: retried at the next tick, without a day's wait"
+            );
+            assert_eq!(
+                rig.installed.lock().unwrap().as_deref(),
+                Some("1.1.0"),
+                "{case}: the retry installs"
+            );
+        }
+
+        // An updater of its own: what a user's check does to a retry that is
+        // still due is not this test's subject.
         let mut rig = make_rig("1.0.0", Some("1.0.0"), Some("1.1.0"), true);
         rig.engine.deps.install = Box::new(|_version, _expectation, _| Err(StateChanged.into()));
-        rig.engine.wake_once();
-        assert_eq!(
-            rig.published().activity,
-            Activity::Idle,
-            "a changed state is quiet"
-        );
         rig.shared.check_now();
         rig.engine.wake_once();
         assert!(
@@ -2991,9 +3028,7 @@ mod tests {
     /// Spec: nothing is installed without a readable snapshot of a complete
     /// installation. An unreadable one is a failure the user sees; no
     /// installation at the app's place installs nothing and leaves a shown
-    /// interrupted warning alone, since nothing was seen to finish; an
-    /// installer that finds the lock busy is retried quietly like a busy
-    /// snapshot.
+    /// interrupted warning alone, since nothing was seen to finish.
     ///
     /// Why: an installer run without an expectation updates whatever it
     /// finds, which is the old updaters' behavior this release replaces.
@@ -3033,15 +3068,6 @@ mod tests {
             rig.published().interrupted,
             Some(Interrupted::Install),
             "not cleared without a complete record"
-        );
-
-        let mut rig = make_rig("1.0.0", Some("1.0.0"), Some("1.1.0"), true);
-        rig.engine.deps.install = Box::new(|_version, _expectation, _| Err(InstallerBusy.into()));
-        rig.engine.wake_once();
-        assert_eq!(
-            rig.published().activity,
-            Activity::Idle,
-            "a busy installer is quiet"
         );
     }
 
@@ -4030,6 +4056,10 @@ mod tests {
             1,
             "a waiting update still needs withdrawal information"
         );
+        assert!(
+            rig.installs.lock().unwrap().is_empty(),
+            "the automatic check installed nothing over the waiting update"
+        );
         rig.shared.check_now();
         rig.engine.wake_once();
         assert_eq!(*rig.installs.lock().unwrap(), ["1.2.0"]);
@@ -4160,15 +4190,24 @@ mod tests {
 
     /// Spec: the outcome a user saw stays until the next run starts, and an
     /// automatic run clears it rather than leaving an old answer up.
+    ///
+    /// The automatic run fails here as well. A successful one would clear the
+    /// answer again when it ends, and so hide that the start had left it up.
+    /// This failure shows nothing of its own, since it is the first of its
+    /// streak.
     #[farhelm_testtrace::test]
     fn an_old_outcome_clears_when_the_next_run_starts() {
         let mut rig = make_rig("1.0.0", Some("1.0.0"), None, true);
         rig.shared.check_now();
         rig.engine.wake_once();
         assert!(matches!(rig.published().activity, Activity::Failed(_)));
-        *rig.latest.lock().unwrap() = Some("1.0.0".to_string());
         rig.advance(CHECK_INTERVAL);
         rig.engine.wake_once();
+        assert_eq!(
+            rig.probes.load(Ordering::SeqCst),
+            2,
+            "the automatic run started"
+        );
         assert_eq!(rig.published().activity, Activity::Idle);
     }
 
@@ -4239,7 +4278,9 @@ mod tests {
 
     /// An automatic or terminal installation can make the readout red without
     /// completing a user request. Neither may acquire the completion announcement;
-    /// a later automatic run also clears an earlier captured user outcome.
+    /// a later automatic run also clears an earlier captured user outcome. The
+    /// update still waits then and that run fails, so neither a changed record nor
+    /// a successful end can be what cleared it.
     #[farhelm_testtrace::test]
     fn background_readiness_never_becomes_user_completion() {
         let mut automatic = make_rig("1.0.0", Some("1.0.0"), Some("1.1.0"), true);
@@ -4259,9 +4300,16 @@ mod tests {
         external.shared.check_now();
         external.engine.wake_once();
         assert!(external.published().user_update_ready);
-        *external.installed.lock().unwrap() = Some("1.0.0".into());
+        let probes = external.probes.load(Ordering::SeqCst);
+        *external.latest.lock().unwrap() = None;
         external.advance(CHECK_INTERVAL);
         external.engine.wake_once();
+        assert_eq!(
+            external.probes.load(Ordering::SeqCst),
+            probes + 1,
+            "the automatic run started"
+        );
+        assert!(external.published().update_ready(), "still waiting");
         assert!(!external.published().user_update_ready);
         assert_eq!(external.published().activity, Activity::Idle);
     }

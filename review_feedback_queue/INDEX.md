@@ -1610,14 +1610,6 @@ consequences.
   (`window_state.rs:347`) keeps the maximized flag when it falls back to a safe size, against `R-PQG7D`'s summary, and
   the test that claims otherwise never saves a maximized frame.
 
-- [`busy-installer-retry-not-tested.md`](busy-installer-retry-not-tested.md) — Test gap: two updater tests
-  (`updater.rs:2769`, 2824) claim that a busy or changed installer is retried at the next tick but check only that
-  nothing is shown, so a retry a day later would pass (`R-ZM85R`, `R-S32AJ`).
-
-- [`waiting-update-test-cannot-fail.md`](waiting-update-test-cannot-fail.md) — Test gap:
-  `one_update_waits_at_a_time_unless_the_user_asks` (`updater.rs:3775`) checks installs only after the user's check, so
-  an automatic install over a waiting update gives the same list (`R-03PZA`, `R-A2W40`).
-
 - [`slow-microphone-refused-after-five-seconds.md`](slow-microphone-refused-after-five-seconds.md) — `record()`
   (`farhelm-desktop/src/voice.rs:751`) fails a microphone that delivers no audio for five seconds after it starts, while
   `R-2P4J5` and `R-22S1P` give each opening ten minutes.
@@ -1625,10 +1617,6 @@ consequences.
 - [`changed-installation-refusal-claims-no-changes.md`](changed-installation-refusal-claims-no-changes.md) — Exit 75's
   "nothing was changed" (`installation/install.rs:311`) and `R-S32AJ` are inaccurate after a killed install: recovery
   has already deleted leftovers and may have put the previous app back.
-
-- [`stale-update-answer-tests-cannot-fail.md`](stale-update-answer-tests-cannot-fail.md) — Test gap: two updater tests
-  (`updater.rs:3991`) say an automatic run clears the user's previous answer when it starts, but something else in each
-  scenario clears it, so removing the code would pass (`R-KQ5YV`).
 
 - [`mouse-mode-forwarding-untested.md`](mouse-mode-forwarding-untested.md) — Test gap: the mapping in `terminal_state`
   (`grid_output.rs:541`) could swap mouse modes or always send Off unnoticed; the `mouse-modes` fixture written for it
