@@ -872,8 +872,8 @@ mod tests {
             self.record("enable-linger")?;
             match self.linger.lock().unwrap().take().unwrap_or(Ok(())) {
                 Ok(()) => Ok(ActionOutcome::Completed),
-                Err(message) => Ok(ActionOutcome::Degraded(format!(
-                    "linger was refused ({message}); starts at login, not at boot"
+                Err(message) => Ok(ActionOutcome::Degraded(linger_degraded_message(
+                    &message, "dev",
                 ))),
             }
         }
@@ -1287,7 +1287,7 @@ mod tests {
                     "  {}\n",
                     "  The supervisor runs persistently under the systemd user manager\n",
                     "- Enable lingering, to start at boot\n",
-                    "  The supervisor starts at boot if linger succeeds; if lingering is refused, starts at login, not at boot\n",
+                    "  The supervisor starts at boot if lingering succeeds. If lingering is refused, the supervisor starts at login instead, and sessions may end when this account's last login closes.\n",
                     "- Restart the supervisor\n",
                     "- Connect to the supervisor\n",
                 ),
@@ -3522,7 +3522,7 @@ mod tests {
                 "  {}\n",
                 "  The supervisor runs persistently under the systemd user manager\n",
                 "- Enable lingering, to start at boot\n",
-                "  The supervisor starts at boot if linger succeeds; if lingering is refused, starts at login, not at boot\n",
+                "  The supervisor starts at boot if lingering succeeds. If lingering is refused, the supervisor starts at login instead, and sessions may end when this account's last login closes.\n",
                 "- Connect to the supervisor\n",
             ),
             root.path().join("lib").display(),
@@ -6712,19 +6712,27 @@ mod tests {
         );
     }
 
-    /// Linger success keeps the boot promise; privilege refusal is a
-    /// completed degradation with the exact login-only wording.
+    /// Linger success keeps the boot promise and says nothing. When lingering
+    /// is refused, or fails some other way, the run still completes, and both
+    /// the linger step and the finished run's own message say that sessions
+    /// may end at logout and give the administrator's command.
+    ///
+    /// Why it matters: without lingering, closing Farhelm can end the sessions
+    /// on that host. The run's message sums up its warnings under the last
+    /// step, and it once carried a shorter text of its own that left both the
+    /// loss and the remedy out.
     #[farhelm_testtrace::test]
     async fn conditional_linger_reports_both_outcomes() {
-        for refused in [false, true] {
+        for failure in [
+            None,
+            Some("Lingering was refused"),
+            Some("Lingering could not be enabled (loginctl exited with status 1)"),
+        ] {
             let harness = harness().await;
             let root = tempfile::tempdir().unwrap();
             let backend = FakeBackend::absent(root.path().to_path_buf());
-            *backend.linger.lock().unwrap() = Some(if refused {
-                Err("permission denied".to_string())
-            } else {
-                Ok(())
-            });
+            *backend.linger.lock().unwrap() =
+                Some(failure.map_or(Ok(()), |reason| Err(reason.to_string())));
             let service = service(&harness, backend, root.path());
             let response = service
                 .probe(ProbeRequest {
@@ -6744,10 +6752,20 @@ mod tests {
             let accepted = service.start_add(ordinary_add(probe_id)).await.unwrap();
             let view = wait_finished(&service, accepted.host_id).await;
             assert_eq!(view.status, RunStatus::Completed);
-            assert_eq!(
-                view.message.as_deref(),
-                refused.then_some("starts at login, not at boot")
-            );
+            let expected = failure.map(|reason| {
+                format!(
+                    "{reason}. The supervisor starts at login, not at boot. Sessions may end when \
+                     this account's last login closes (for example, when Farhelm disconnects). To \
+                     prevent that, an administrator can run: sudo loginctl enable-linger dev"
+                )
+            });
+            assert_eq!(view.message, expected);
+            let step = view
+                .steps
+                .iter()
+                .find(|step| step.step == "enable-linger")
+                .expect("Linux setup has a linger step");
+            assert_eq!(step.message, expected);
         }
     }
 
@@ -13602,8 +13620,9 @@ if gate.exists():
     /// failed every Update there, stranding it on the old version with the
     /// new files already installed. Specified: a recognized refusal, a
     /// missing loginctl (127) and an unreachable bus (1) are `Degraded`
-    /// with a message that quotes no remote text; ssh's own failure (255)
-    /// and a missing status are errors.
+    /// with a message that names the possible loss of sessions and the
+    /// administrator's command, and quotes nothing of the host's stderr;
+    /// ssh's own failure (255) and a missing status are errors.
     #[farhelm_testtrace::test]
     fn any_remote_linger_failure_degrades_instead_of_failing_the_run() {
         for (code, stderr) in [
@@ -13614,9 +13633,14 @@ if gate.exists():
                 "Failed to connect to bus: No such file or directory",
             ),
         ] {
-            match linger_failure_outcome(code, stderr) {
+            match linger_failure_outcome(code, "dev\n", stderr) {
                 Ok(ActionOutcome::Degraded(message)) => {
                     assert!(message.contains("starts at login"), "{message}");
+                    assert!(message.contains("Sessions may end"), "{message}");
+                    assert!(
+                        message.ends_with("sudo loginctl enable-linger dev"),
+                        "{message}"
+                    );
                     assert!(!message.contains(stderr), "no remote text: {message}");
                 }
                 other => panic!("{code:?} {stderr}: {other:?}"),
@@ -13624,10 +13648,118 @@ if gate.exists():
         }
         for code in [Some(255), None] {
             assert!(
-                linger_failure_outcome(code, "Permission denied (publickey)").is_err(),
+                linger_failure_outcome(code, "", "Permission denied (publickey)").is_err(),
                 "{code:?}"
             );
         }
+    }
+
+    /// The administrator's command names the account only when the name is a
+    /// plain one; every other name becomes `<account>`.
+    ///
+    /// Why it matters: the name comes from the host, which is untrusted
+    /// (R-BN9KY), and people paste this command after `sudo`. A name carrying
+    /// shell syntax, a second line, an option or a look-alike letter must not
+    /// be able to change what they run.
+    #[farhelm_testtrace::test]
+    fn the_linger_command_names_only_a_plain_account() {
+        let longest = "a".repeat(64);
+        for plain in ["dev", "dev\n", "a.b_c-9", "_svc", longest.as_str()] {
+            assert_eq!(
+                linger_admin_command(plain),
+                format!("sudo loginctl enable-linger {}", plain.trim_end())
+            );
+        }
+        let too_long = "a".repeat(65);
+        for odd in [
+            "",
+            "\n",
+            "-h",
+            "dev; reboot",
+            "$(reboot)",
+            "dev\nreboot",
+            "dev\n\n",
+            "d\u{435}v",
+            "dev\u{202e}",
+            "DOMAIN\\dev",
+            too_long.as_str(),
+        ] {
+            assert_eq!(
+                linger_admin_command(odd),
+                "sudo loginctl enable-linger <account>",
+                "{odd:?}"
+            );
+        }
+    }
+
+    /// The real enable-linger script, run by a shell with stand-ins for
+    /// `loginctl` and `id`, reports the account's name and loginctl's own exit
+    /// status when the request fails and lingering is not known to be on. It
+    /// succeeds and prints nothing when the request succeeds, and also when
+    /// the request is refused but the setting reads `yes`.
+    ///
+    /// Why it matters: the failure's status decides between a skipped step and
+    /// a failed run, and the name is what makes the administrator's command
+    /// ready to use. Both would silently be lost if a later line replaced the
+    /// status. And a user whose administrator already ran that command must
+    /// not be told at every Update that sessions may end.
+    #[farhelm_testtrace::test]
+    fn the_linger_script_keeps_the_status_and_names_the_account() {
+        // The request's status, what reading the setting prints, and the exit.
+        for (request, setting, exit) in [
+            (0, "no", 0),
+            (1, "yes", 0),
+            (1, "no", 1),
+            (1, "", 1),
+            (127, "", 127),
+        ] {
+            let output = std::process::Command::new("sh")
+                .arg("-c")
+                .arg(format!(
+                    "id() {{ echo dev; }}\n\
+                     loginctl() {{ case \"$*\" in \
+                     '--no-ask-password enable-linger dev') return {request} ;; \
+                     'show-user -p Linger --value -- dev') echo '{setting}' ;; \
+                     *) exit 99 ;; esac; }}\n{ENABLE_LINGER_SCRIPT}"
+                ))
+                .output()
+                .unwrap();
+            let case = format!("request {request}, setting {setting:?}");
+            assert_eq!(output.status.code(), Some(exit), "{case}");
+            let printed: &[u8] = if exit == 0 { b"" } else { b"dev\n" };
+            assert_eq!(output.stdout, printed, "{case}");
+        }
+    }
+
+    /// The production linger step passes what the host printed and what it
+    /// complained about to the right places: the account's name into the
+    /// command, and the complaint only into the choice of reason.
+    ///
+    /// Why it matters: the script, the name check and the outcome have tests
+    /// of their own, and every other backend test simulates this step. Both
+    /// values are plain text, so exchanging them would compile, show
+    /// `<account>` on every host and no longer recognize a refusal.
+    #[farhelm_testtrace::test]
+    async fn the_real_linger_step_names_the_account_the_host_printed() {
+        let root = tempfile::tempdir().unwrap();
+        let mut backend = test_system_backend(root.path());
+        backend.linger = LingerBehavior::Real;
+        // The scripted child stands in for the whole remote side, so nothing
+        // here reaches this machine's loginctl.
+        backend.launcher = ScriptLauncher::new([
+            "echo dev; echo 'Could not enable linger: Access denied' >&2; exit 1".to_string(),
+        ]);
+        let outcome = backend
+            .enable_linger(&ProvisioningTarget::ssh("scripted.example"))
+            .await
+            .expect("a refusal does not fail the run");
+        let ActionOutcome::Degraded(message) = outcome else {
+            panic!("a refusal degrades the step: {outcome:?}");
+        };
+        assert_eq!(
+            message,
+            linger_degraded_message("Lingering was refused", "dev")
+        );
     }
 
     /// The text the degraded-linger log line carries for a remote host's
@@ -14287,7 +14419,7 @@ if gate.exists():
         let root = tempfile::tempdir().unwrap();
         let backend = FakeBackend::absent(root.path().to_path_buf());
         *backend.skip.lock().unwrap() = Some("install-farhelm".to_string());
-        *backend.linger.lock().unwrap() = Some(Err("permission denied".to_string()));
+        *backend.linger.lock().unwrap() = Some(Err("Lingering was refused".to_string()));
         backend
             .block_first
             .store(true, std::sync::atomic::Ordering::SeqCst);

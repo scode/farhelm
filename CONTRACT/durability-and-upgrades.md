@@ -15,13 +15,13 @@ container and sandbox specifics are in the environments parts.
 **What sessions depend on**
 
 - R-RGH57: Sessions depend on exactly one thing staying up, their host (for environment sessions, the sandbox or
-  container); every other component is disposable (sandbox idle exception in R-X1JQC).
+  container); every other component is disposable (exceptions in R-X1JQC).
 - R-S5M76: Suspending an environment freezes its processes and Resume continues them; deleting its last session or the
   environment ends it and removes its files.
 - R-DJ6DB: A container host reboot stops its containers; their automatic start and interrupted sessions follow the
   environments-containers part.
-- R-X1JQC: Clients and the helm can close, crash or restart freely and sessions keep running, local and remote (sandbox
-  idle-timeout exception in detail).
+- R-X1JQC: Clients and the helm can close, crash or restart freely and sessions keep running, local and remote
+  (exceptions in detail: sandbox idle timeout, and Linux accounts without lingering).
 - R-5519D: A supervisor restart (crash, upgrade, manual) never interrupts its sessions; terminals and agents outlive it,
   and only a host reboot takes sessions down.
 - R-4EKRW: Sessions keep running while the supervisor is down and reattach when it returns.
@@ -143,8 +143,8 @@ container and sandbox specifics are in the environments parts.
 
 ### R-RGH57: The host is the one thing that must stay up
 
-For environment sessions that host is their sandbox or container. Every other component is disposable, with the sandbox
-idle-timeout exception of R-X1JQC. Acceptance scenario: after a Mac reboot, a remote session is untouched.
+For environment sessions that host is their sandbox or container. Every other component is disposable, with the
+exceptions of R-X1JQC. Acceptance scenario: after a Mac reboot, a remote session is untouched.
 
 enforced_by: review
 
@@ -169,6 +169,10 @@ Clients and the helm can close, crash or restart freely (closing the app, networ
 sessions keep running, local and remote. Idle billed sandboxes can freeze until resumed (R-AM9XZ). Farhelm times idle
 while connected, starting afresh on restart. After disconnection Tensorlake's fallback is 30 minutes for session
 sandboxes and 24 hours on Usage Credits for standalone hosts.
+
+On a Linux host whose account does not linger, the system may end the account's processes, sessions and containers
+included, when its last login ends, and Farhelm's own SSH connection can be that login. Host setup turns lingering on
+where it is allowed and says so where it is not (R-QS055).
 
 enforced_by: review
 

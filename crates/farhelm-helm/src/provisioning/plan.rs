@@ -258,6 +258,9 @@ pub(crate) enum ProvisioningAction {
         unit_path: PathBuf,
         persistent_run: String,
     },
+    /// The two outcomes the question names before anything is tried. The
+    /// command that would fix a refusal appears only with the refusal itself
+    /// (`linger_degraded_message` in the backend).
     EnableLinger {
         boot_start_if_enabled: String,
         login_start_if_refused: String,
@@ -419,7 +422,7 @@ impl ProvisioningAction {
                 "Enable lingering, to start at boot",
                 vec![],
                 Some(format!(
-                    "{boot_start_if_enabled}; if lingering is refused, {login_start_if_refused}"
+                    "{boot_start_if_enabled}. If lingering is refused, {login_start_if_refused}."
                 )),
             ),
             Self::RestartSupervisor { .. } => ("Restart the supervisor", vec![], None),
@@ -852,9 +855,11 @@ impl PlanLayout {
                     .to_string(),
             },
             ProvisioningAction::EnableLinger {
-                boot_start_if_enabled: "The supervisor starts at boot if linger succeeds"
+                boot_start_if_enabled: "The supervisor starts at boot if lingering succeeds"
                     .to_string(),
-                login_start_if_refused: "starts at login, not at boot".to_string(),
+                login_start_if_refused: "the supervisor starts at login instead, and sessions \
+                                         may end when this account's last login closes"
+                    .to_string(),
             },
         ]);
         if operation == ProvisioningOperation::Update {

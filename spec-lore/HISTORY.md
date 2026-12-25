@@ -564,6 +564,11 @@ retired: R-CVE73
   whose removal failed then is unused by Farhelm, which the maintainer's TODO entry for this step called harmless). An
   installation from v0.23.0 through v0.38.x steps through v0.39.0 or reinstalls; source: the maintainer's planning
   answers for the `remove-remaining-tmux-remnants` plan
+- 2026-12-24 (R-X1JQC, R-RGH57): the maintainer decided that the promise that sessions outlive the app and its
+  connections names a second exception beside the idle sandbox: a Linux host whose account does not linger, where the
+  system may end the sessions at the account's last logout. R-RGH57's wording follows. The loss itself comes from
+  systemd's documentation and a project script and was not observed, hence "may"; source: triage outcome
+  `refused-linger-setup-hides-session-loss.md`, "Always show it or say so".
 
 ## Cleanup on quit
 
@@ -1214,6 +1219,12 @@ retired: R-976QA
   separate controls. Standalone sandboxes stay until manually deleted. A session sandbox goes with its last session.
   Explain the applicable disconnected timeout, the configurable connected default and continued storage charges during
   suspension. The preparation step also names rebuilds as a reason to prepare again.
+
+- 2026-12-24 (R-QS055): the maintainer chose "Say it, with the administrator's command": setup on Linux says that
+  sessions may end at logout when lingering is refused, and a run that could not turn it on gives the command. Before,
+  both said only that the supervisor starts at login instead of at boot, which hid that closing the app could end the
+  sessions there. The plan leaves the command out of the question, since nothing has been refused yet then; source:
+  triage outcome `refused-linger-setup-hides-session-loss.md`, "Always show it or say so".
 
 ## Local install and uninstall
 

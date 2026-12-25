@@ -184,10 +184,6 @@ consequences.
   off partway leaves a temporary copy of the token on the host, and withdrawal deletes only the final file
   (`credential_delivery.rs:1983`, `credential_files.rs:277`).
 
-- [`refused-linger-setup-hides-session-loss.md`](refused-linger-setup-hides-session-loss.md) — When a Linux host refuses
-  lingering, setup says only 'starts at login, not at boot' (`provisioning/backend.rs:4115`), not that sessions there
-  can end when the last login does, against `R-X1JQC`.
-
 - [`container-host-without-lingering-loses-sessions.md`](container-host-without-lingering-loses-sessions.md) — The
   container host check (`podman_probe.rs:1777`) ignores lingering, so on an account without it the containers and their
   agents are expected to stop when Farhelm's last SSH login ends; no warning is given.

@@ -189,8 +189,8 @@ pub(crate) fn reference_offer(opener: gpui::FocusHandle, mark: crate::focus::Mar
                 "Enable lingering, to start at boot",
                 &[],
                 Some(
-                    "The supervisor starts at boot if linger succeeds; if lingering is refused, starts at login, \
-                     not at boot",
+                    "The supervisor starts at boot if lingering succeeds. If lingering is refused, the supervisor starts \
+                     at login instead, and sessions may end when this account's last login closes.",
                 ),
             ),
         ],

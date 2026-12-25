@@ -3404,20 +3404,18 @@ impl ProvisioningBackend for SystemBackend {
         match &self.linger {
             LingerBehavior::Real => {
                 let output = self
-                    .run_shell(
-                        target,
-                        "LC_ALL=C loginctl --no-ask-password enable-linger \"$(id -un)\"",
-                        COMMAND_TIMEOUT,
-                    )
+                    .run_shell(target, ENABLE_LINGER_SCRIPT, ENABLE_LINGER_TIMEOUT)
                     .await?;
                 if output.code == Some(0) {
                     return Ok(ActionOutcome::Completed);
                 }
-                let outcome = linger_failure_outcome(output.code, &output.stderr);
+                let account = String::from_utf8_lossy(&output.stdout);
+                let outcome = linger_failure_outcome(output.code, &account, &output.stderr);
                 if matches!(outcome, Ok(ActionOutcome::Degraded(_))) {
                     // The host's own words go to the log, not the step
                     // message: remote stderr is untrusted text, and the
-                    // step only needs to say linger is off.
+                    // step only needs to say what linger being off means and
+                    // how to change it.
                     warn!(
                         code = ?output.code,
                         stderr = %linger_log_stderr(&output.stderr),
@@ -3429,9 +3427,9 @@ impl ProvisioningBackend for SystemBackend {
             #[cfg(test)]
             LingerBehavior::Simulated(Ok(())) => Ok(ActionOutcome::Completed),
             #[cfg(test)]
-            LingerBehavior::Simulated(Err(message)) => Ok(ActionOutcome::Degraded(format!(
-                "linger was refused ({message}); starts at login, not at boot"
-            ))),
+            LingerBehavior::Simulated(Err(message)) => Ok(ActionOutcome::Degraded(
+                linger_degraded_message(&format!("Lingering was refused ({message})"), "dev"),
+            )),
         }
     }
 
@@ -4094,7 +4092,79 @@ pub(super) fn linger_log_stderr(stderr: &str) -> String {
     peer_text(stderr.trim())
 }
 
-/// What a failed `loginctl enable-linger` means for the run.
+/// Turns lingering on for the account the script runs as, or confirms that it
+/// is on.
+///
+/// A host's policy can refuse the request although lingering is already on:
+/// an administrator ran the command an earlier refusal showed, and every
+/// Update asks again. So a failed request reads the setting before it counts.
+/// Only an exact `yes` is success, and a setting that cannot be read keeps
+/// the request's failure.
+///
+/// On a failure, the script prints the account's name on stdout, so the
+/// message about the failure can name the account in the command an
+/// administrator runs ([`linger_admin_command`]). It exits with loginctl's own
+/// status either way, which is what [`linger_failure_outcome`] reads. The C
+/// locale keeps the refusal's wording recognizable there, and
+/// `--no-ask-password` turns a password question nobody could answer into a
+/// refusal.
+pub(crate) const ENABLE_LINGER_SCRIPT: &str = "account=$(id -un)\n\
+     LC_ALL=C loginctl --no-ask-password enable-linger \"$account\" && exit 0\n\
+     status=$?\n\
+     [ \"$(loginctl show-user -p Linger --value -- \"$account\" 2>/dev/null)\" = yes ] && exit 0\n\
+     printf '%s\\n' \"$account\"; exit \"$status\"";
+
+/// How long the setup step waits for [`ENABLE_LINGER_SCRIPT`].
+///
+/// The script asks the login service up to twice, and when that service has
+/// stopped answering, each `loginctl` call gives up only after its own bus
+/// timeout, by default about 25 seconds. Both have to fit, so that the script
+/// itself reports the failure and the step is skipped with a warning. With
+/// [`COMMAND_TIMEOUT`] the second call would be cut off, which fails the whole
+/// run and leaves an Update with its new files installed and the old
+/// supervisor running ([`linger_failure_outcome`]).
+const ENABLE_LINGER_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The command an administrator can run to turn lingering on for `account`,
+/// the name the host reported for its own account.
+///
+/// People paste this after reading it in Farhelm, and it starts with `sudo`,
+/// while the name is text from an untrusted host (R-BN9KY). So the name goes
+/// in only if it is a plain one: ASCII letters, digits, `.`, `_` and `-`, not
+/// starting with `-` (which loginctl would read as an option), and at most 64
+/// characters. For anything else the command shows `<account>` for the reader
+/// to fill in; quoting an odd name instead would leave it to the reader to
+/// notice what it does.
+pub(crate) fn linger_admin_command(account: &str) -> String {
+    let account = account.strip_suffix('\n').unwrap_or(account);
+    let plain = (1..=64).contains(&account.len())
+        && !account.starts_with('-')
+        && account
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'));
+    let account = if plain { account } else { "<account>" };
+    format!("sudo loginctl enable-linger {account}")
+}
+
+/// The words for a host left without lingering: `reason` as a sentence without
+/// its full stop, what the missing setting means for the user, and the command
+/// that would fix it (R-QS055).
+///
+/// Both the step and the finished run show this text. It says sessions "may"
+/// end because that depends on the host's login settings and on whether the
+/// account is logged in some other way.
+pub(super) fn linger_degraded_message(reason: &str, account: &str) -> String {
+    format!(
+        "{reason}. The supervisor starts at login, not at boot. Sessions may end when this \
+         account's last login closes (for example, when Farhelm disconnects). To prevent that, an \
+         administrator can run: {}",
+        linger_admin_command(account)
+    )
+}
+
+/// What a failed `loginctl enable-linger` means for the run. `account` is what
+/// [`ENABLE_LINGER_SCRIPT`] printed, and only [`linger_admin_command`] decides
+/// whether any of it is shown.
 ///
 /// Linger is the optional step (R-23V6X: an optional step that
 /// cannot be done is reported and skipped), and it runs before an Update
@@ -4108,18 +4178,22 @@ pub(super) fn linger_log_stderr(stderr: &str) -> String {
 /// either.
 pub(super) fn linger_failure_outcome(
     code: Option<i32>,
+    account: &str,
     stderr: &str,
 ) -> Result<ActionOutcome, BackendFailure> {
     if linger_was_refused(code, stderr) {
-        return Ok(ActionOutcome::Degraded(
-            "linger was refused; starts at login, not at boot".to_string(),
-        ));
+        return Ok(ActionOutcome::Degraded(linger_degraded_message(
+            "Lingering was refused",
+            account,
+        )));
     }
     match code {
-        Some(code) if code != 0 && code != 255 => Ok(ActionOutcome::Degraded(format!(
-            "linger could not be enabled (loginctl exited with status {code}); starts at login, \
-             not at boot"
-        ))),
+        Some(code) if code != 0 && code != 255 => {
+            Ok(ActionOutcome::Degraded(linger_degraded_message(
+                &format!("Lingering could not be enabled (loginctl exited with status {code})"),
+                account,
+            )))
+        }
         _ => Err(BackendFailure::new("enabling linger", stderr.to_string())),
     }
 }
