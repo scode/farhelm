@@ -40,7 +40,7 @@ template commands are in the agent CLI parts.
 - R-94924: A template with an inapplicable field, or one changing a field the launcher mode holds, is refused naming the
   field and applies nothing.
 - R-N5PTQ: A template names an ordinary host by recorded install identity; a retargeted registry row makes the host
-  field inapplicable.
+  field inapplicable, and a folder the same template sets in the launcher stays bound to that installation (R-EJQPF).
 - R-82KPV: An environment target in a template uses a separate immutable recipe name and place and never reinterprets a
   host identity string.
 - R-SAH4H: A launch after applying templates equals the same hand-edited launch for remembered defaults and recent
@@ -212,12 +212,14 @@ test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::restart_with_refuses_a
 ### R-N5PTQ: Templates name hosts by install identity
 
 Exactly like the launcher's host default, so a retargeted registry row makes the host field inapplicable rather than
-silently aiming at the successor. An environment target does not use the host field (R-82KPV). A confirmed configuration
-import binds templates that named the exporting machine's own host to this machine's (before it has an identity, an
-unmatchable one, R-YQD2C); templates naming an imported SSH host keep its identity.
+silently aiming at the successor. A folder from a template that names no host is bound to nothing. An environment target
+does not use the host field (R-82KPV). A confirmed configuration import binds templates that named the exporting
+machine's own host to this machine's (before it has an identity, an unmatchable one, R-YQD2C); templates naming an
+imported SSH host keep its identity.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_host_is_matched_only_by_a_usable_install_identity
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_host_is_matched_only_by_a_usable_install_identity,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_templates_folder_is_bound_to_the_host_it_names
 
 ### R-82KPV: Environment targets in templates
 

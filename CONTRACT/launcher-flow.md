@@ -43,8 +43,9 @@ launcher-composer part, launch templates and quick launch in the templates-quick
   never rewrites an open draft's folder.
 - R-YE8RH: A remembered folder that does not exist is still prefilled, and the create is refused as for any missing
   folder.
-- R-EJQPF: A folder taken from a host's history stays bound to its installation; if the host row now names another
-  installation, Launch refuses it with a fixed message until re-chosen.
+- R-EJQPF: A folder taken from a host's history, or set by a template that also names its host, stays bound to that
+  installation; if the host row now names another installation, Launch refuses it with a fixed message until the host or
+  folder is chosen again.
 - R-YX48Z: The helm itself refuses only a missing folder; a path existing on two installations may hold different work,
   which is why the launcher binds folders to installations.
 - R-YAFBF: The create form provides a directory picker and completer against the target host's filesystem.
@@ -259,10 +260,11 @@ enforced_by: review
 
 ### R-EJQPF: A history folder stays on its installation
 
-A folder the user took from a host's history (a recent setup, a saved folder), and New's folder from the open session or
-the history, stays bound to the installation it came from. Switching to a managed checkout and back does not end that.
-Once that host row names another installation, a folder the user took is refused at Launch with "This host now connects
-to a different machine or Farhelm setup than the one that folder came from. Choose the host or folder again before
+A folder the user took from a host's history (a recent setup, a saved folder), a folder set by a template that also
+names an ordinary host (R-N5PTQ), and New's folder from the open session or the history stay bound to the installation
+they came from. Switching to a managed checkout and back does not end that. Once that host row names another
+installation, a folder the user took, or a template set this way, is refused at Launch with "This host now connects to a
+different machine or Farhelm setup than the one that folder came from. Choose the host or folder again before
 launching.", said under the host too, until the user chooses the host or a folder again. New's folder, while untouched,
 is instead decided again for the new installation.
 
@@ -270,7 +272,8 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::a_recent_setups_folder_refuses_launch_on_a_retargeted_host,
 test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::a_saved_folder_from_search_refuses_launch_on_a_retargeted_host,
 test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::a_default_is_decided_again_on_a_retargeted_host,
-test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::a_history_folder_stays_on_its_installation
+test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::a_history_folder_stays_on_its_installation,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_templates_folder_is_bound_to_the_host_it_names
 
 ### R-YX48Z: Why folders are bound to installations
 
