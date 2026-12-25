@@ -2078,10 +2078,6 @@ consequences.
   Delete closes a session's tunnels (`sessions.rs:4396`), so a lost or late Delete answer, or adopting a new
   installation, leaves the Mac port open with no Close button until quit.
 
-- [`upload-filename-forwarding-untested.md`](upload-filename-forwarding-untested.md) — Test gap: the upload route tests
-  send `?filename=` but ignore the name the peer receives (`uploads.rs:470`), so a helm that dropped every name would
-  pass.
-
 - [`retry-rules-misstate-respawn-and-writes.md`](retry-rules-misstate-respawn-and-writes.md) — Spec text: `R-2K0SM` says
   only Retry respawns a retired actor, but `sync_registry` (`manager.rs:2246`) does too, and `R-VW8VG` says Retry writes
   nothing, but it clears the saved sign-in freeze (`:3874`).

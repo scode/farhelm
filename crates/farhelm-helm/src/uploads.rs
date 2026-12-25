@@ -504,6 +504,13 @@ mod tests {
     /// `CommitUpload`, and the published path comes back verbatim as exactly
     /// `{"path":...}`, the bytes desktop apps of every release decode.
     ///
+    /// The file's name reaches the host decoded. It holds a space and an
+    /// accented letter because a plain name looks the same encoded and
+    /// decoded, and would hide a name that was passed on as it stands in the
+    /// URL.
+    /// The host then picks its own shell-safe name, so the path that comes back
+    /// has another one.
+    ///
     /// The body is built as ONE `Body::from` buffer deliberately — a
     /// single HTTP body chunk with no relation to `UPLOAD_CHUNK_BYTES` —
     /// and the peer asserts the exact frame BOUNDARIES, not merely that
@@ -530,13 +537,17 @@ mod tests {
                     req_id,
                     session_id,
                     channel,
+                    filename,
                     size,
-                    ..
                 } = request
                 else {
                     panic!("expected BeginUpload, got {request:?}");
                 };
                 assert_eq!(session_id, "sess-1");
+                assert_eq!(
+                    filename, "my café.png",
+                    "the host is offered the name the user gave the file, not its URL encoding"
+                );
                 assert_eq!(
                     size, total as u64,
                     "declared size must be the request's Content-Length"
@@ -571,7 +582,7 @@ mod tests {
                 };
                 peer.send(&ControlMsg::UploadCommitted {
                     req_id,
-                    path: "/data/sessions/sess-1/attachments/screenshot.png".to_string(),
+                    path: "/data/sessions/sess-1/attachments/my_caf_.png".to_string(),
                 })
                 .await;
             }
@@ -584,7 +595,7 @@ mod tests {
             .method("POST")
             .uri(session_path(
                 &harness,
-                "/api/sessions/sess-1/attachments?filename=screenshot.png",
+                "/api/sessions/sess-1/attachments?filename=my%20caf%C3%A9.png",
             ))
             .header("host", "127.0.0.1:7433")
             .header("content-length", total.to_string())
@@ -598,7 +609,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             std::str::from_utf8(&body).unwrap(),
-            r#"{"path":"/data/sessions/sess-1/attachments/screenshot.png"}"#
+            r#"{"path":"/data/sessions/sess-1/attachments/my_caf_.png"}"#
         );
 
         peer.await.unwrap();
