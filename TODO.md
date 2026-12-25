@@ -35,6 +35,17 @@ links an entry to its larger effort and goes before any assignment (`efforts/AGE
 
 ## Plan decisions to revisit
 
+- **Revisit the size limit for the "Start guarded session instead" fix.** When you launch in yolo mode into a new
+  checkout and answer Farhelm's question with "Start guarded session instead", the session can start in another checkout
+  folder than the one the question named, if another session took that folder meanwhile. On 2026-12-25 the landing
+  monitor allowed about 150 lines for the fix (about 180 if only tests push it over), instead of the about 100 set in
+  triage. The alternatives were to keep 100 lines and drop the tests about suspended and connected hosts, or to leave
+  the problem as it is. From plan `launch-answers-tell-the-truth`.
+- **Revisit giving every Mac session US English when no language is set.** A check on two hosted Macs on 2026-12-25
+  found that the one with macOS 26 already sets `LANG=C.UTF-8` in the system's zsh startup file when `LANG` is empty.
+  The landing monitor kept the approved `LANG=en_US.UTF-8` for every Mac. So zsh sessions there change from `C.UTF-8` to
+  `en_US.UTF-8`, which can change how names are sorted and dates are written. The alternatives were to use `C.UTF-8`, or
+  to leave zsh on such Macs alone. From plan `app-starts-and-explains`.
 - **Revisit drawing the Farhelm prompt's green block with an undocumented function.** Where a long line wraps exactly at
   the insertion point, the editor component (GPUI Component 1.1.0) has no documented way to say which of the two rows it
   is on. The landing monitor decided on your behalf (2026-12-24) that Farhelm calls a function the component hides from
