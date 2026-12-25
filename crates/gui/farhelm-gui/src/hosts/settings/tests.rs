@@ -39,7 +39,8 @@ use crate::operations::{OpKey, Work};
 use crate::session;
 use crate::settings::Refused;
 use crate::test_support::{
-    any_open, bounds, click, focused_id, frame, keys, select_all_text, settle, show_next_frame,
+    any_open, bounds, click, focused_id, frame, keys, press, select_all_text, settle,
+    show_next_frame,
 };
 
 // ---- Helpers -------------------------------------------------------------------------------------------------------
@@ -315,6 +316,46 @@ fn focus_starts_on_the_first_edit(cx: &mut TestAppContext) {
         label(cx, "host-settings-edit-alias").as_deref(),
         Some("Edit alias")
     );
+}
+
+/// Why this matters: Edit opens its field and puts focus there, so an Enter held a little too long on Edit used to
+/// submit the field at once. The alias flashed open and shut, and the destination was sent to the helm unchanged,
+/// which refuses it on a host that owns containers (R-TJPYT).
+///
+/// Specified: for each of the two, Enter on Edit opens the field with focus in it. Its repeats send nothing and leave
+/// the field open. A fresh Enter in the untouched alias closes it, so Enter does act there; Escape closes the destination.
+#[gpui::test]
+fn enter_held_on_edit_leaves_the_field_open(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box(cx);
+    for (field, edit) in [
+        (Field::Destination, "host-settings-edit-destination"),
+        (Field::Alias, "host-settings-edit-alias"),
+    ] {
+        for _ in 0..20 {
+            if focused_id(cx).as_deref() == Some(edit) {
+                break;
+            }
+            keys(cx, "tab");
+        }
+        assert_eq!(
+            focused_id(cx).as_deref(),
+            Some(edit),
+            "the premise: {field:?}"
+        );
+        press(cx, "enter", false);
+        assert!(field_focused(cx, field), "the premise: Edit opened it");
+        press(cx, "enter", true);
+        press(cx, "enter", true);
+        assert_eq!(editing(cx), Some(field), "the field stays open");
+        assert!(helm.commands().is_empty(), "{field:?}: nothing was sent");
+        // The destination's fresh Enter would send it to the helm, which is another test's subject.
+        let closes = match field {
+            Field::Alias => "enter",
+            Field::Destination => "escape",
+        };
+        press(cx, closes, false);
+        assert_eq!(editing(cx), None, "{field:?}: a fresh {closes} closes it");
+    }
 }
 
 /// Why this matters: R-DK175 has closing the dialog return focus to where it was before it opened, which is the row's

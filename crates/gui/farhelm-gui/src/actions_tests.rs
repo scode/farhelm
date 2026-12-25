@@ -1369,6 +1369,69 @@ fn a_held_number_key_acts_once_and_held_terminal_chords_repeat(cx: &mut TestAppC
     );
 }
 
+/// Why this matters: whatever a terminal receives goes to the agent's program, so a key held since before focus came to
+/// the terminal must not reach it at all. That holds for the keys that walk through controls too, since in a terminal
+/// Tab completes a command and Up brings back an earlier one (R-TJPYT, R-Y35VV). It must cost nothing afterwards: a
+/// program needs the repeats of a key pressed in its own terminal, held arrows above all.
+///
+/// Specified: each of these keys pressed on a button, focus then moved to the terminal, and held: no repeat arrives. A
+/// fresh press at once and its own repeat both do. The app moves focus for every key but Tab, which walks from the
+/// button into the terminal by itself.
+#[gpui::test]
+fn a_key_held_from_elsewhere_never_reaches_a_terminal(cx: &mut TestAppContext) {
+    let mut opened = open(cx);
+    let terminal = opened.terminal.clone();
+    for key in [
+        "a",
+        "enter",
+        "space",
+        "backspace",
+        "tab",
+        "up",
+        "down",
+        "left",
+        "right",
+        "pageup",
+        "home",
+        "end",
+        "ctrl-left",
+    ] {
+        test_support::click(opened.cx, "control");
+        assert!(
+            test_support::focus_in(opened.cx, "control"),
+            "the premise: {key} is pressed on the button"
+        );
+        opened.received.borrow_mut().clear();
+        test_support::press(opened.cx, key, false);
+        if key != "tab" {
+            opened.cx.update(|window, cx| {
+                let mark = focus::Mark::take(cx);
+                focus::choose_terminal(&terminal, &mark, window, cx);
+            });
+            test_support::settle(opened.cx);
+        }
+        assert!(
+            opened.terminal_focused(),
+            "the premise: {key}: focus moved to the terminal"
+        );
+        test_support::press(opened.cx, key, true);
+        test_support::press(opened.cx, key, true);
+        assert!(
+            opened.received.borrow().is_empty(),
+            "held {key} reached the terminal: {:?}",
+            opened.received.borrow()
+        );
+        test_support::release(opened.cx, key);
+        test_support::press(opened.cx, key, false);
+        test_support::press(opened.cx, key, true);
+        assert_eq!(
+            opened.received.borrow().len(),
+            2,
+            "a fresh {key} and its repeat arrive"
+        );
+    }
+}
+
 /// Keys the bridge injects and simulated test keys carry no native identity, and the table falls back to the logical
 /// key for them, so an end-to-end step can press these shortcuts. Typed here as plain keystrokes, which is what the
 /// bridge sends.

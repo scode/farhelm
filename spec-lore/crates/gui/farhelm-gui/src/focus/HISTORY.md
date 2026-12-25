@@ -31,6 +31,13 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   inert or its run closed, held back the session shortcuts and the tab chords for as long as the surface lived; the
   summary's wording, which had also left out focus for terminals, changed with it; source: review finding
   `trailing-direct-agent-ime-and-escape-focus-bugs.md`, executed by plan direct-agent-surface-and-composer, PR 4.
+- 2026-12-24 (R-TJPYT, R-DYCFS): the maintainer decided that a held key counts only where it was first pressed, as part
+  of "Ignore stray input everywhere". The guard used to be armed only by a layer that closed and a few other explicit
+  callers, so Enter held on a session's row went on into that session's agent. It now covers every move of focus, by
+  comparing what holds focus with what held it as the key went down. The keys that walk through controls are excepted
+  outside an agent's terminal or text field. That exception, and running the check after the physical-key rows so that a
+  held tab chord still walks across tabs, are the planner's. Source: triage outcome
+  `held-enter-on-session-row-types-into-agent.md`, plan `held-keys-stay-put`.
 
 ## Findings
 

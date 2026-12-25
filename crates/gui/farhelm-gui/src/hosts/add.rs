@@ -924,8 +924,9 @@ impl AddHostDialog {
         }
     }
 
-    /// An agent's waiting request needs a fresh Enter. The press that opened the prefilled dialog can still be
-    /// repeating when the destination gets focus, and opening the dialog is only a chance to review the request.
+    /// An agent's waiting request needs a fresh Enter, since the dialog is there to review the request. The repeats of
+    /// the press that opened it stop before the field (R-TJPYT); this refuses those that still get here, of an Enter
+    /// first pressed in the field or held through a click into it.
     fn submit_ssh_field(&mut self, held: bool, window: &mut Window, cx: &mut Context<Self>) {
         if held && self.pending().is_some() {
             return;

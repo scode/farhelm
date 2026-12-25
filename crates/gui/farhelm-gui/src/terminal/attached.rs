@@ -202,9 +202,9 @@
 //!   letter follows, an input method's string. That text goes to the program once, as typed text. This is the old
 //!   app's split too, where the browser's hidden input element supplied the text. A paging decision (Shift+PageUp or
 //!   Shift+PageDown with Ctrl, Alt or Cmd also held, which the keymap does not bind) pages the history, as the bindings
-//!   do, and sends nothing. Held keys repeat to the program, as in any terminal: the keymap's repeat guard
-//!   (`actions::ONCE_PER_PRESS`) stops a held app shortcut's repeats before they get here, and `map_key` holds back
-//!   nothing else.
+//!   do, and sends nothing. Held keys repeat to the program, as in any terminal: the keystroke interceptor
+//!   stops a held app shortcut's repeats (`actions::ONCE_PER_PRESS`) and those of a key first pressed elsewhere
+//!   (R-TJPYT) before they get here, and `map_key` holds back nothing else.
 //!
 //! NOTE: On Linux a key's text reaches text input only when at most Shift is held (GPUI's Linux rule, on Wayland and
 //! X11 alike), so a key the mapping leaves to text input with Alt or Ctrl+Alt held types nothing there. The old app

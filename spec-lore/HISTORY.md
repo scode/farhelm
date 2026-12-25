@@ -9,6 +9,11 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-24 (R-Y35VV): the maintainer decided that a held key counts only where it was first pressed, so a focused
+  terminal or prompt editor gets none of the repeats of a key that was down before focus came to it. A fresh press still
+  counts at once. It adds one more exception to the keys R-Y35VV gives a focused terminal, and leaves what the earlier
+  decisions say about waiting items and dictation as it was. Source: triage outcome
+  `held-enter-on-session-row-types-into-agent.md` ("Ignore stray input everywhere"), plan `held-keys-stay-put`.
 - 2026-12-24 (R-P2FZ3, R-0STE1, R-QHC43, R-X7A0R, R-Q52B9): the maintainer decided that the prompt of a directly
   integrated agent is one compact control: the reported settings on the editor's top edge, a green elbow from them to
   the draft, and the green block of Farhelm's wordmark as its caret. It replaces the rule above the editor, the `›` in
