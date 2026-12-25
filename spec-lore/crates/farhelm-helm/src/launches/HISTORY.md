@@ -52,6 +52,8 @@ nothing here is a current rule.
   operands. Launches already saved were not migrated. A saved command records what the user launched, and a new launch,
   Clone, Replace with or a changed Restart with composes a correct one; source: the TODO entry on gaps in how the helm
   handles hosts and launches, item 9 of `lore/2026-12-22-structural-improvement-assessment.md`
+- 2026-12-24 (R-DHX8N): the maintainer accepted that words after a bare `--` in Custom flags are sent again on every
+  Restart; source: triage outcome `trailing-restart-resends-custom-operands.md`.
 
 ## Custom agents
 

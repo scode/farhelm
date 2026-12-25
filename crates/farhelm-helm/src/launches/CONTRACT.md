@@ -141,8 +141,9 @@ R-..." adds only what this module promises on top of that product rule.
   carries its own, and a legacy session keeps its stored one.
 - R-DHX8N: The helm composes an agent start command with `{farhelm_args}` last and, for agent types with conversation
   reporting, a resume command of the start choices, the resume selector, then `{farhelm_args}`; in both, only a bare
-  `--` in Custom flags and the words after it follow `{farhelm_args}`. OpenCode gets no resume command. A directly
-  integrated agent's start command has no `{farhelm_args}` and it gets no resume command (detail).
+  `--` in Custom flags and the words after it follow `{farhelm_args}`, so Restart sends those words again (accepted,
+  detail). OpenCode gets no resume command. A directly integrated agent's start command has no `{farhelm_args}` and it
+  gets no resume command (detail).
 - R-KXBBT: `{farhelm_args}` sits where the previous release appended Farhelm's arguments, so an upgraded session and a
   new one spawn alike, except that a new launch puts it before a bare `--` in Custom flags (R-DHX8N).
 - R-0BF8P: A named conversation start travels as a transient `NamedConversationStart { conversation, argv }`; the raw
@@ -386,6 +387,11 @@ Each harness's resume selector is R-Q5K2X's: OMP's resume command, for example, 
 by `--resume <verified-absolute-file>`. A directly integrated agent (Antigravity (Farhelm)) speaks its protocol on its
 standard streams, so its start command has no `{farhelm_args}` and it has no resume command: Farhelm's arguments and the
 conversation to resume reach it over the protocol (R-TW6AZ).
+
+Accepted: words after a bare `--` in Custom flags, such as a standing first instruction, are part of the launch, so
+every Restart passes them to the agent again, normally together with the conversation it resumes. The agent may take
+them as a new message or refuse to resume. They are the user's own words, and Farhelm passes them on without
+interpreting them. A session's initial prompt is separate and never repeated (R-P62NG).
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::every_agent_type_composes_start_and_resume_with_farhelm_args,
 test:crates/farhelm-helm/src/launches.rs::custom_delimiter_keeps_every_farhelm_argument_in_options,

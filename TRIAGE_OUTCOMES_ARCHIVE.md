@@ -81076,3 +81076,25 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `woumzqukmlpv`, bookmark
   `plan/rules-sessions-and-launching/03-tab-strip`,
   [#6640](https://github.com/scode/farhelm/pull/6640/changes).
+
+## trailing-restart-resends-custom-operands.md
+
+- Outcome: `fix spec`
+- Assessment: If you put a prompt after a bare double dash in an agent's custom flags, restarting the session adds those
+  words to the resume command too. Depending on the agent, it might repeat the prompt or refuse to resume. Partly
+  correct. Checked on main (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-helm/src/launches.rs (about
+  :684-712) appends the words after Farhelm's own arguments on resume as well as on a fresh launch, and
+  custom_delimiter_keeps_every_farhelm_argument_in_options (:3689-3766) pins that.
+  crates/farhelm-proto/src/launch.rs:345-369 says Muse's resume accepts only a session reference. The composed command
+  is confirmed; what each agent does with it is not. Not verified: How each agent handles extra words on resume. Only
+  running the agents could settle it. Bucket: `other`. Fits `other`; it would matter more if an agent were shown to
+  rerun the prompt.
+- Decision: One question settled 18 findings: "Is this behavior fine, so that Farhelm's written rules should just say
+  so?" The maintainer chose "Change two in the app, accept the rest" on 2026-12-24: The unread mark survives a restart
+  (about 80 lines), and files saved on a Mac get the normal warning for downloads (about 40 lines). The other 16 are
+  written into the rules, with the reason. For this finding that means `fix spec`. Rules to change: R-DHX8N.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. State in
+  R-DHX8N that such words are sent again on restart. No code change.
+- Execution: Fixed as decided. Change `xyytlnnkyuvr`, bookmark
+  `plan/rules-sessions-and-launching/04-words-after-dashes`,
+  [#6641](https://github.com/scode/farhelm/pull/6641/changes).
