@@ -2430,10 +2430,6 @@ consequences.
   `R-792JG` says the installer opens `~/Applications` without following links, but `lock_installation`
   (`installation/mod.rs:197`) opens it by path without `NOFOLLOW` (no harm found).
 
-- [`linux-uninstall-ownership-tests-too-loose.md`](linux-uninstall-ownership-tests-too-loose.md) — Test gap: four tests
-  in `farhelm/src/uninstall/ownership.rs` (`:541`, `:597`, `:618`, `:664`) would pass without the program type check,
-  the record size limit or the record's owner check (`R-FNGF0`, `R-K6457`).
-
 - [`uninstall-stops-supervisor-before-noticing-app.md`](uninstall-stops-supervisor-before-noticing-app.md) —
   `lock_and_recheck` (`farhelm/src/uninstall.rs:430`) checks for an open app in two state folders only, so with another
   folder it stops the supervisor before `hold_versions` refuses (`R-VXAVN`).
