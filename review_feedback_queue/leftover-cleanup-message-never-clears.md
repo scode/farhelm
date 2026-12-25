@@ -82,3 +82,7 @@ A fix that ties the message to its container could also read the list again when
 message is shown. R-TV9YX describes the reading that is needed and does not say that the user must start it;
 `docs/gpui/parity/settings-and-hosts.md`, 'Containers', records the missing automatic read as a known difference from
 the old app. Confidence: confirmed from source, not observed running.
+
+Since the plan `sandbox-setup-recovers`, the sandbox message reads "…so cleanup is still running. Press Refresh in
+Sandboxes not on this helm to check if it finished." It still stays after that Refresh shows the sandbox is gone. The
+container message is unchanged.

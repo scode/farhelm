@@ -12,8 +12,8 @@
 //! which field to fix. Two departures from the old order, both on purpose: a command the shared command-launch rule
 //! refuses is refused here for New, Clone and Replace with too (the old app left it to the helm, which refuses the same
 //! way), and Restart with's "launch settings changed" check is a reason like the others rather than a check made only
-//! at the press. A resumable host can accept the press. Its actual request body still needs the fresh connection
-//! that the launcher's wake obtains (R-MQ2SJ).
+//! at the press. A resumable host can accept the press, unless its setup never finished (R-6J06Y). Its actual request
+//! body still needs the fresh connection that the launcher's wake obtains (R-MQ2SJ).
 //!
 //! The bodies are `farhelm_proto::session_requests`' types, built only from a draft that passes
 //! [`LaunchDraft::launch_refusal`]. What the old app's bodies carried for its retry keys is gone: the GUI sends none
@@ -60,7 +60,7 @@ use super::draft::{
 };
 use crate::environment_ui::{LaunchAvailability, ProviderUi, Remedy};
 use crate::host_text::{HostSentence, HostText, Line};
-use crate::hosts::offers::{HostKind, resumable};
+use crate::hosts::offers::{HostKind, resumable, setup_unfinished};
 use crate::settings::Link;
 
 /// The facts used to check a draft. A creation proposal belongs to the individual
@@ -517,8 +517,9 @@ impl LaunchDraft {
         }
     }
 
-    /// A press can wake an existing environment in a resumable phase. An ordinary disconnected host still needs its
-    /// own recovery first, and a new environment launch has no existing destination to resume.
+    /// A Resume can wake the existing environment in this phase. An ordinary disconnected host still needs its own
+    /// recovery first, and a new environment launch has no existing destination to resume. Whether a press may send that
+    /// Resume is [`Self::host_refusal`]'s, which also refuses a host whose setup never finished.
     pub(super) fn can_wake(&self, host: &HostView) -> bool {
         self.target.is_none()
             && self.host == Some(host.id)
@@ -528,13 +529,17 @@ impl LaunchDraft {
 
     /// The target host's refusal, if it is neither connected nor available to wake. Restart with holds its source's
     /// host, so its remedy cannot ask the user to select another.
+    ///
+    /// A host whose setup never finished is refused although it can be woken: the Resume would start charges, and no
+    /// connection could follow it until its setup is run again in Hosts (R-6J06Y). Every wake asks here first.
     pub(super) fn host_refusal(&self, hosts: &[HostView]) -> Option<Refusal> {
         let view = self
             .host
             .and_then(|id| hosts.iter().find(|host| host.id == id));
         let words = match (&self.mode, view) {
             (_, Some(host))
-                if matches!(host.state, HostStateView::Connected { .. }) || self.can_wake(host) =>
+                if matches!(host.state, HostStateView::Connected { .. })
+                    || (self.can_wake(host) && !setup_unfinished(host)) =>
             {
                 None
             }

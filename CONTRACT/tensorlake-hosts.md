@@ -44,7 +44,8 @@ the environments-sandbox-sessions part.
 - R-JGN2F: Farhelm re-checks a suspended sandbox each re-probe interval and reconnects when it runs again, but never
   resumes a sandbox on its own.
 - R-BPR6W: A sandbox Tensorlake no longer has makes the host unreachable with the advice to delete it.
-- R-MB905: When Tensorlake cannot answer at all (no key, an outage), Farhelm dials the sandbox anyway.
+- R-MB905: When Tensorlake cannot answer at all (no key, an outage), Farhelm dials the sandbox anyway, unless setup has
+  not yet recorded where Farhelm is installed there (R-W601X).
 
 **Suspend and Resume**
 
@@ -76,7 +77,8 @@ the environments-sandbox-sessions part.
 **Launching on a suspended host**
 
 - R-6J06Y: A launch on a suspended host resumes it and waits for a fresh connection, retrying within one minute while
-  another operation holds the host (failure cases in detail).
+  another operation holds the host (failure cases in detail). It is refused, without a Resume, while the sandbox's setup
+  has not recorded where Farhelm is installed.
 - R-EZK2T: The launcher shows its own **Resuming** preparation through the provider call and reconnection (quick launch
   too), saying the session starts when the host is ready.
 - R-TFC91: A failed launch preparation uses the launcher's refusal alert: **Restart error.** for Restart with, **Not
@@ -256,6 +258,10 @@ An existing ownership refusal stays visible through both stages, with **Take ove
 automatic checks (R-Y54PP). If **Retry** finds the sandbox suspending, Hosts also shows **Suspending…** and withholds
 competing actions (R-Y79SG). Another **Retry** checks again.
 
+Known gap: after a first setup failed for another reason, Farhelm does not check that sandbox until a rerun finds it
+suspended, the user suspends it in Hosts, or the app restarts. If Tensorlake suspends it meanwhile, Hosts shows it as
+unreachable and offers the setup rerun instead of Resume (R-W601X).
+
 Why: a new ssh connection to a suspended sandbox is refused, and a new request on an old one hangs.
 
 enforced_by: test:crates/farhelm-helm/src/manager.rs::a_suspended_sandbox_is_never_dialed_and_resumes_by_itself,
@@ -271,12 +277,13 @@ enforced_by: test:crates/farhelm-helm/src/manager.rs::a_deleted_sandbox_is_unrea
 
 ### R-MB905: Dialing when Tensorlake cannot answer
 
-This is when Tensorlake cannot answer the status question at all.
+This is when Tensorlake cannot answer the status question at all. A sandbox whose setup has not recorded where Farhelm
+is installed is not dialed even then (R-DMMTA, R-W601X).
 
 Why: rather than cutting off a sandbox that may be running.
 
 enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::the_status_check_tells_answers_from_unavailability,
-review
+test:crates/farhelm-helm/src/manager.rs::an_unfinished_sandbox_is_asked_about_only_with_a_record_of_it, review
 
 ### R-8HXRD: What Suspend and Resume need
 
@@ -391,7 +398,11 @@ asking within the same minute it allows for the connection, and a Resume that fi
 the host is suspended again while the launch waits, the launch fails at once and says so. Any other refusal fails it at
 once.
 
+A sandbox whose setup has not recorded where Farhelm is installed cannot connect until setup is run again in Hosts
+(R-RHMWC).
+
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_busy_wake_retries_then_fails_on_a_new_suspension,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::an_unfinished_suspended_sandbox_is_refused_without_a_resume,
 test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_wake_uses_the_fresh_connection_and_the_unsuffixed_host_name
 
 ### R-EZK2T: The launcher's Resuming preparation

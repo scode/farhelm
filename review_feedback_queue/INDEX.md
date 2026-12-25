@@ -3621,8 +3621,8 @@ consequences.
   fails the launch and deletes a sandbox that was starting normally.
 
 - [`failed-sandbox-launch-names-deleted-host.md`](failed-sandbox-launch-names-deleted-host.md) — When a new session's
-  sandbox is terminated, suspended or never starts, `create_recorded` (`tensorlake/hosts.rs:534`) advises deleting the
-  host or rerunning setup, though the launch has deleted that host.
+  sandbox is terminated or never starts, `create_recorded` (`tensorlake/hosts.rs:534`) advises deleting the host or
+  rerunning setup, though the launch has deleted that host.
 
 - [`leftover-cleanup-error-names-missing-host.md`](leftover-cleanup-error-names-missing-host.md) — A leftover sandbox
   cleanup that fails while waiting for termination (`tensorlake/orphans.rs:292`) reuses host-removal wording and says to
@@ -5804,8 +5804,8 @@ consequences.
   waiting for something already lost.
 
 - [`session-sandbox-rerun-starts-no-session.md`](session-sandbox-rerun-starts-no-session.md) — After a failed launch
-  leaves its sandbox in Hosts, Re-run offers to "try the failed setup again", but it starts no session, and New does not
-  list the sandbox. All that is left is to delete it.
+  leaves its sandbox in Hosts, Re-run offers to "Run this host's setup again", but it starts no session, and New does
+  not list the sandbox. All that is left is to delete it.
 
 - [`sandbox-question-ignores-idle-setting.md`](sandbox-question-ignores-idle-setting.md) — The question about a billed
   sandbox always says idle sandboxes are suspended after 30 minutes by default, even when the user has turned that off

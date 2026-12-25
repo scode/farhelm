@@ -121,8 +121,8 @@ their own records.
 - R-ZSA5V: Ordinary Tensorlake preparation waits for SSH, fails fast with the key-registration hint on key refusal,
   checks PID 1, starts logind with passwordless sudo, enables linger and waits for the user manager; prepared snapshots
   include the logind and linger step, and setup recovery on an existing sandbox still does it before inspection.
-- R-W601X: Connection actors never dial a Tensorlake row until both install coordinates exist, and setup records them
-  only after the copied-state check, so the gate survives restart.
+- R-W601X: Connection actors never dial a Tensorlake row until both install coordinates exist, whatever a status check
+  answers, and setup records them only after the copied-state check, so the gate survives restart.
 - R-HTK3H: Ordinary SSH discovery and Update refuse unfinished Tensorlake rows, and the store rechecks inside the SSH
   convergence transaction before writing coordinates or identity.
 - R-VJ73V: The Tensorlake executor admits with one explicit write after its copied-state check, recording both
@@ -132,10 +132,12 @@ their own records.
 
 - R-YZ5FS: Before each connection attempt a Tensorlake host's actor asks the API for sandbox status, within the
   attempt's 20 s budget and bounded at 10 s.
-- R-7KD19: Running dials. Suspending and confirmed suspension publish distinct states without dialing, release both
-  shared SSH masters on first entry and recheck on the re-probe cadence. Other transient states retry, and gone states
-  advise deletion. An existing ownership refusal takes precedence (Retry and teardown in detail).
-- R-Z8CBT: When the Tensorlake API cannot answer, the actor dials anyway and adds the reason to a failed dial's text.
+- R-7KD19: Running dials once setup has recorded the install locations (R-W601X). Suspending and confirmed suspension
+  publish distinct states without dialing, release both shared SSH masters on first entry and recheck on the re-probe
+  cadence. Other transient states retry, and gone states advise deletion. An existing ownership refusal takes precedence
+  (Retry and teardown in detail).
+- R-Z8CBT: When the Tensorlake API cannot answer, the actor dials anyway once setup has recorded the install locations
+  (R-W601X) and adds the reason to a failed dial's text.
 - R-W1SVV: The status check runs per attempt and never while connected: a connected host costs no API traffic, a
   suspended one one call per 45 s re-probe.
 - R-A45XP: Hosts reads observation time, completion time and cause from the actor. The saved pair survives restart.
@@ -616,10 +618,17 @@ enforced_by: review
 ### R-W601X: No dial before admission
 
 Beyond R-DMMTA (Farhelm never connects to a supervisor whose copied state it refused): an initial failure keeps the
-explicit hold too.
+explicit hold too, unless setup failed because the sandbox was suspended or suspending. Then the hold is released so
+that status checks can follow the sandbox. A Suspend or Resume by the user also ends it. A host without both coordinates
+is checked only if it has a saved sandbox ID or an outstanding create, and is never dialed, whatever the answer (this
+wins over R-7KD19 and R-Z8CBT). Suspending and suspended show as on any sandbox. A saved sandbox that is gone keeps the
+advice to delete the host. Every other answer, or none, says to run setup again.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::ordinary_ssh_convergence_requires_tensorlake_install_admission,
+test:crates/farhelm-helm/src/manager.rs::an_unfinished_sandbox_shows_its_suspension_and_is_never_dialed,
+test:crates/farhelm-helm/src/manager.rs::an_unfinished_sandbox_is_asked_about_only_with_a_record_of_it,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::a_rerun_that_finds_the_sandbox_suspending_lets_hosts_follow_it,
 review
 
 ### R-HTK3H: Ordinary paths refuse unfinished rows

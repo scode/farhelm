@@ -13,9 +13,10 @@ version'. The likely alternative is to remove the host, which loses its name, ic
 ## Details
 
 The sentence is in `refused_before_contact` (`crates/gui/farhelm-gui/src/hosts/add.rs:473-479`); the helm's version is
-`AlreadyAdded` (`crates/farhelm-helm/src/store.rs`, 'set it up again from that host's own row'). The menu's Re-run comes
-only from a failed run that the helm still remembers (`crates/gui/farhelm-gui/src/hosts/offers.rs:293` and 590), and
-runs live in memory. A host that was set up long ago and wiped since has none.
+`AlreadyAdded` (`crates/farhelm-helm/src/store.rs`, 'set it up again from that host's own row'). For an SSH host, the
+menu's Re-run comes only from a failed run that the helm still remembers
+(`crates/gui/farhelm-gui/src/hosts/offers.rs:293` and 590), and runs live in memory. A host that was set up long ago and
+wiped since has none.
 
 The missing-Farhelm text (`crates/farhelm-helm/src/manager.rs:7672-7675`) names no remedy, while the text for a stopped
 supervisor right after it does. Update plans a full install when nothing answers
@@ -29,8 +30,7 @@ Suggested bucket: `other`, because Update and Remove are both in the menu, so th
 
 Confidence: Confirmed from source.
 
-Possible cover: `failed-sandbox-setup-stranded-by-restart.md` covers the sandbox case and mentions this sentence for an
-SSH host after a restart. Its plan, `plans/queue/sandbox-setup-recovers.md`, says 'Add host's sentence for an SSH host
+Possible cover: the plan `sandbox-setup-recovers` fixed the sandbox case and says 'Add host's sentence for an SSH host
 stays as it is', and the wiped machine and the missing next step in the connection error are not in either. R-0JSSM says
 an existing entry 'is set up again from its own row', which the row does not offer.
 

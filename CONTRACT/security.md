@@ -93,8 +93,8 @@ agent settings files (R-H0FBP).
   HTTP server configured there receives titles, host names, blocked alerts' agent-written reasons and any token without
   TLS (known gap).
 - R-QC2AG: The helm uses the saved Tensorlake API key as a bearer token only for user actions (detail) and, on
-  registered sandboxes, status checks before dialing or while suspended or suspending and idle auto-suspend when enabled
-  (R-AM9XZ).
+  registered sandboxes, status checks before dialing, while suspended or suspending, or while setup has not yet recorded
+  where Farhelm is installed (limit in detail), and idle auto-suspend when enabled (R-AM9XZ).
 - R-XYM7C: Tensorlake API requests follow no redirects and are not retried, and the key appears in no ordinary reply,
   error message or log (only an explicit opt-in configuration export with credentials included returns it).
 - R-75P3H: Tensorlake sandbox SSH goes through Tensorlake's gateway offering Farhelm's registered ed25519 key first; the
@@ -370,9 +370,11 @@ enforced_by: review
 
 At `https://api.tensorlake.ai`, user actions cover Test (list sandboxes), Add host/setup, Delete sandbox (R-ZSN74),
 recipe build, preparation and deletion (R-G6YCY, R-YT976), session launch/Delete, Suspend/Resume and listing/deleting
-leftovers, including completion checks and cleanup on failure.
+leftovers, including completion checks and cleanup on failure. An unfinished sandbox is checked only if the host has a
+saved sandbox ID or an outstanding create (R-W601X).
 
-enforced_by: test:crates/farhelm-helm/src/tensorlake/tests.rs::test_lists_sandboxes_with_the_saved_key, review
+enforced_by: test:crates/farhelm-helm/src/tensorlake/tests.rs::test_lists_sandboxes_with_the_saved_key,
+test:crates/farhelm-helm/src/manager.rs::an_unfinished_sandbox_is_asked_about_only_with_a_record_of_it, review
 
 ### R-XYM7C: Tensorlake requests stay quiet
 

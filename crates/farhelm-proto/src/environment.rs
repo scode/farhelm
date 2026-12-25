@@ -279,6 +279,18 @@ impl ProviderKind {
         }
     }
 
+    /// Whether the helm may ask for the machine's status before setup has
+    /// recorded where Farhelm is installed in it. No answer permits a dial then
+    /// (R-W601X). Tensorlake can suspend such a sandbox, and only a check shows
+    /// that it needs a Resume first. Checking a container has no such use: one
+    /// found stopped would be started, although nothing in it can connect.
+    pub fn checks_status_before_installation(self) -> bool {
+        match self {
+            Self::Tensorlake => true,
+            Self::Podman => false,
+        }
+    }
+
     /// Whether the helm may try one automatic start per stopped episode (R-JXX48).
     /// A status check must never start billing for a sandbox.
     pub fn on_stopped(self) -> StoppedStartPolicy {

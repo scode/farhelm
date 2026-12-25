@@ -1248,9 +1248,9 @@ impl ProvisioningService {
             .tensorlake_steps(host, &plan, &mut index, &mut setup_lock)
             .await;
         if let Err(error) = result {
-            // Initial failures keep the admission hold. Missing install
-            // coordinates also gate dialing after a manager restart; only
-            // the copied-state check may open that durable gate.
+            // Initial failures keep the admission hold, except below. Missing
+            // install coordinates also gate dialing after a manager restart;
+            // only the copied-state check may open that durable gate.
             // An unreadable row says neither, so it changes nothing.
             if let Ok(row) = self.host_row(host).await {
                 if row.remote_state_dir.is_some() && row.remote_farhelm.is_some() {
@@ -1268,6 +1268,15 @@ impl ProvisioningService {
                             },
                         )
                         .await;
+                    // A held connection asks for no status either. Let the
+                    // actor follow this sandbox, so that Hosts shows the
+                    // suspension and offers Resume. The missing coordinates
+                    // still keep it from dialing (R-W601X).
+                    if crate::find_cause::<crate::tensorlake::hosts::SandboxSuspended>(&error)
+                        .is_some()
+                    {
+                        self.manager.release_hold(host, false);
+                    }
                 }
             }
             let message = format!("{}; run setup again to continue", error);
@@ -1517,7 +1526,7 @@ impl ProvisioningService {
                     if sandbox_exists {
                         "the host's sandbox already exists; no snapshot build is needed"
                     } else if binding.sandbox_id.is_some() {
-                        "the host has a recorded sandbox; no snapshot build is needed"
+                        "the host's sandbox was already created; no snapshot build is needed"
                     } else {
                         "the host's sandbox may still be starting; no snapshot build is needed"
                     }

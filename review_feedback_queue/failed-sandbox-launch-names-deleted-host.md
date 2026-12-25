@@ -60,3 +60,9 @@ would reach this arm was not established.
 
 The review also confirms the three arms already listed, now at lines 553, 554 and 565. All of this was read in source
 and not run.
+
+Remaining scope (2026-12-25): the plan `sandbox-setup-recovers` settled the Suspended/ResumeFailed arm. A session launch
+now gets its own text for both suspension arms where the environment provider's create returns the error, and setup
+keeps the advice to resume. The choice goes by who called, not by `row.is_session_owned()`: Hosts can run setup again on
+a sandbox that a failed launch left behind, and that sandbox is kept. The Terminated arm, the timeout and the two added
+messages remain. The test is now `a_suspension_during_creation_suggests_resume_only_where_the_sandbox_is_kept`.

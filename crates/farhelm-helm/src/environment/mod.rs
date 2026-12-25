@@ -8,8 +8,10 @@
 //!
 //! - [`farhelm_proto::ProviderKind`] owns durable identity and static facts,
 //!   including [`farhelm_proto::SessionOwnedStop`],
-//!   [`farhelm_proto::ProviderKind::auto_suspend_when_idle`] and the policy for a
-//!   status channel that could not answer.
+//!   [`farhelm_proto::ProviderKind::auto_suspend_when_idle`], the policy for a
+//!   status channel that could not answer, and whether an environment is asked
+//!   for its status before setup recorded its installation
+//!   ([`farhelm_proto::ProviderKind::checks_status_before_installation`]).
 //! - [`ProviderHandle`] owns the provider-specific binding. The store decodes
 //!   it through [`HostRow::environment_binding`], preserving existing columns.
 //! - [`recipes::Recipe`] is the shared catalog definition. Its wire base decides
@@ -220,6 +222,16 @@ impl ProviderHandle {
             Self::Podman(binding) => {
                 binding.container_id.is_some() || binding.pending_create_at.is_some()
             }
+        }
+    }
+
+    /// Whether the machine's own ID was saved, rather than only the name a
+    /// create was sent under. Only then does "not found" mean that the machine
+    /// is gone. For a create that is still outstanding it says nothing yet.
+    pub(crate) fn has_saved_resource(&self) -> bool {
+        match self {
+            Self::Tensorlake(binding) => binding.sandbox_id.is_some(),
+            Self::Podman(binding) => binding.container_id.is_some(),
         }
     }
 
@@ -537,8 +549,14 @@ pub(crate) enum EnvironmentStatus {
     Suspended {
         resume_failed: Option<String>,
     },
-    /// Definitively missing, with the provider's deletion remedy.
+    /// The recorded machine is gone, with the provider's deletion remedy:
+    /// Tensorlake says that it terminated the sandbox, or Podman no longer has
+    /// the container.
     Missing(String),
+    /// Tensorlake knows no such sandbox. For one that ran, that means it is
+    /// gone, and the text is the same deletion remedy. For a create that is
+    /// still outstanding it settles nothing (R-689P5).
+    NotFound(String),
     /// The provider answered with a state this build cannot safely use.
     Unknown(String),
 }

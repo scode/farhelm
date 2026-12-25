@@ -21,6 +21,6 @@ Confidence: confirmed from source.
 
 Suggested bucket: `other`. The wait is bounded and the result shows in the end.
 
-Possible cover: None found. `sandbox-cleanup-end-not-shown.md` is about the time after the 20 seconds.
+Possible cover: None found. The plan `sandbox-setup-recovers` changed only what is shown after the 20 seconds.
 
 This came from the whole-product user-experience review. It rests on reading the source; nothing was built or run.

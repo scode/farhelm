@@ -5950,8 +5950,8 @@ mod tests {
     }
 
     /// A helm with one installed Tensorlake host whose sandbox `sandboxes`
-    /// reports on. Its coordinates admit dialing before the status check;
-    /// unfinished initial setup has its own earlier durable gate.
+    /// reports on. Its coordinates admit dialing. A host whose setup is
+    /// unfinished is never dialed, whatever the status (R-W601X).
     async fn sandbox_harness(sandboxes: Arc<SwitchedSandboxes>) -> (Harness, HostId) {
         let harness = FleetBuilder::new().await.sandboxes(sandboxes).start().await;
         let host = crate::tensorlake::hosts::test_support::plant(
