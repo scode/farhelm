@@ -617,3 +617,52 @@ that is not listed here and needs the maintainer is a block.
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-25 (claim 801cf8).
+
+### Where this stands
+
+The plan is built and reviewed, except for one last check that can't run on this machine.
+
+The plan fixes thirteen problems in the lists that start or open sessions: the column of recent setups and templates
+beside the session launcher, the quick switcher, and the template list that Cmd+J opens. Before, a click or Enter there
+could act on another row than the one you chose, or do nothing without saying why. You decided how each one is fixed
+during triage on 2026-12-24. All thirteen are fixed in seven draft PRs, #6551, #6552, #6562, #6563, #6572, #6575 and
+#6590, and their tests pass.
+
+What is missing is the review of on-screen wording that every plan needs when it changes what Farhelm says. The
+project's rules allow only one reviewer for it, Gemini 4 Neon through Antigravity, and Antigravity is signed out here.
+An agent may not sign in for you or use another model instead.
+
+These words are new or show in a new place:
+
+- The quick switcher's hint: "on no match opens New with that name". It said "on no match starts a session with that
+  name", which was not true.
+- "That session is no longer available", under the switcher's search field, when you pick a session that was deleted in
+  the meantime.
+- "Wait for the pending launch to finish" and "Wait for the host change to finish" are existing sentences. They now also
+  show in the switcher and the template list, as the help of the greyed-out New, Quick launch and template rows, and
+  under the search field when you press Enter on one.
+- The existing reasons why a row beside the launcher can't be used, such as "You can't change the destination during a
+  restart.", now also show under the launcher's command field when you press Enter on that row.
+
+The first two are in the words the plan gives. The reviewer could also look at the switcher's empty field. It still says
+"Jump to a session, or type a name to start one…", although Enter on a new name opens New. It was left alone because the
+triage decision names only the hint.
+
+### The question
+
+How should the wording review be settled?
+
+1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer** (recommended).
+   The range is `add11fe8a472cab4fffd80cbfa00be21e14f18b6..8b2f2b2042ee791bc68b5b33ad9d8ae04f4e6487`. Earlier plans that
+   stopped for this reason were settled this way, on the machine of the agent that lands the plans. The next agent to
+   take this plan applies the findings and delivers. This needs nothing from you while that machine is signed in, and
+   one sign-in to Antigravity otherwise.
+2. **Accept the wording as it is, for this plan only.** The next agent delivers the plan without the review, and the
+   report says so. The risk is a clumsy phrase, which can be changed later.
+
+If no machine is signed in and that can't change soon, take the second: two short new phrases aren't worth holding back
+thirteen fixes.
