@@ -66785,3 +66785,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `qpuwxxqv`, bookmark
   `plan/folders-stay-with-their-machine/03-folder-after-environment`,
   [#6224](https://github.com/scode/farhelm/pull/6224/changes).
+
+## folder-refusal-mark-survives-reconnect.md
+
+- Outcome: `fix code`
+- Assessment: A launch fails because the folder is not usable, and the folder field is marked. After the host reconnects
+  and the folder is fine again, the error mark stays until you edit the form. Confirmed. Checked on main (`230cbcdb1`)
+  by reading the code, not reproduced. launcher/view/folder_check.rs:203-214 treats a successful check and no answer yet
+  alike, then falls back to the launch refusal's words. refusal_words (launcher/view.rs:1279) compares only the form's
+  contents and the work, not the host connection. A reconnect does start a new check, but its success cannot clear the
+  mark. folder_check_tests.rs:199 covers a refusal after a passing check on the same connection only. Bucket: `other`.
+  `other` fits: the user can still launch or edit. What settles it: R-6F1W6: the mark stays "for as long as the form
+  names that host, connection and folder".
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Remember the host connection the refusal came from and stop using its words for the folder mark
+  once the connection changes. About 50 lines, tests included. Size gate: if the diff goes over about 100 lines (code,
+  tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and
+  brings the item back to the maintainer.
+- Execution: Fixed as decided. Change `kmkzzwtt`, bookmark
+  `plan/folders-stay-with-their-machine/04-folder-mark-connection`,
+  [#6225](https://github.com/scode/farhelm/pull/6225/changes).

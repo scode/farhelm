@@ -647,7 +647,7 @@ const MOVED: &str = "This host now connects to a different machine or Farhelm se
 
 /// Push the registry's hosts at `positions` (host-list fixture rows) with host `key`'s row on a new connection, and,
 /// when `retarget` is set, retargeted onto another installation (a new recorded identity), as the helm pushes either.
-fn push_host(
+pub(super) fn push_host(
     helm: &mut FakeHelm,
     cx: &mut VisualTestContext,
     positions: &[usize],

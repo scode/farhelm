@@ -2792,10 +2792,6 @@ consequences.
   (launcher/view/placement.rs:249) treats a missing recipe row as not arrived yet, so New container shows 'Checking
   build status…' forever when no recipe is chosen or the chosen one is gone.
 
-- [`folder-refusal-mark-survives-reconnect.md`](folder-refusal-mark-survives-reconnect.md) — folder_problem
-  (launcher/view/folder_check.rs:203) falls back to the last refused launch's words even when the new connection's check
-  answered Ok, so the bad-folder mark outlives the connection R-6F1W6 ties it to.
-
 - [`restart-with-omits-changed-marks.md`](restart-with-omits-changed-marks.md) — The Changed markers in Restart with
   (launcher/view/changed.rs:25) omit the wrapper prefix and custom permission flags, although either edit alone enables
   Restart and is sent (R-RXD4A).
