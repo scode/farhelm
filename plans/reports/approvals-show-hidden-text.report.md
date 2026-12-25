@@ -192,3 +192,138 @@ Skipped:
 - **Review of the wording users see:** two suggestions, both taken. The heading now ends in "and send a first message"
   instead of "and send it a first message", because "it" seemed to mean the wrong session in most headings. The hover
   help of a cut-off path now says what the number counts: "Scroll right to read 123 more characters".
+
+### Landing
+
+#### What else landed
+
+This plan landed together with `warnings-name-the-loss` (#6144, #6145, #6146 and #6148), which makes Delete, import and
+uninstall say what they destroy. This plan went first. The two don't affect each other: approval cards are drawn by
+their own code, not by the code for Farhelm's own questions.
+
+Main had gained other work since this plan was built: held keys and double-clicks no longer answer Farhelm's own
+questions (#6120 to #6129), changes to how the chat view lays out its rows, pasted text that loses hidden control
+characters (#6141), a settings flag that is refused among Claude's custom permission flags (#6142), and proxy passwords
+that stay hidden in container errors (#6143). None of it touches approval cards. The rebase met conflicts only in the
+triage and history documents, where I kept both sides.
+
+#### The landing's review
+
+Four reviewers shared the written rules between them, checked this plan against them, and read its code and tests for
+bugs. They worked by reading. Nothing they found had to be decided by you before this landed. Three things in the plan
+were wrong, and I fixed them in #6152:
+
+- **A form's warning about hidden characters could be out of view.** An agent can suggest an answer in a form's text
+  box. The report says that an answer with hidden characters is also shown spelled out above the box. With a suggestion
+  of about a dozen lines, the spelled-out copy and its heading were above the visible part. The box looked clean, and
+  Enter would have sent it. Now the words stand above the form's buttons, which are always in view. They changed from
+  "This answer has hidden characters:" to "This answer has hidden characters, spelled out above."
+- **The box you type in could move out of view.** When you typed or pasted a hidden character into an answer in a long
+  form, the spelled-out copy appeared above the box and pushed it below the visible part. Now the form scrolls back to
+  the box when the copy appears or gets another line. A long line that wraps can still push the box down (see the
+  leftovers).
+- **The draft for the release notes promised too much.** It said that a folder, command or message can no longer hide
+  characters that don't show on screen. A few still can: the invisible selector inside a real emoji, which you decided
+  to leave alone, and some blank symbols that Unicode doesn't list as invisible, such as the blank Braille pattern. The
+  draft now says that more of these characters show as codes.
+
+I had the new words checked by the review of user-facing text (`gemini-4-neon` at high effort). It had no findings, but
+it judged them directly above the text box, before I moved them to the buttons. The words are the same.
+
+Two more reviewers then checked the fixes of both plans. My first version of the form's warning put it directly above
+the text box, and both reviewers found layouts where it could still be out of view. I moved it to the form's buttons, as
+one of them proposed, and didn't have that last change reviewed again.
+
+#### What changed in the report
+
+- The report's test results are from before the rebase. The results below replace them.
+- The report quotes the form's old words, "This answer has hidden characters:", and says that the spelled-out answer
+  being out of view was fixed. That was true only for short answers. A long spelled-out answer can still be partly out
+  of view, but the form now always says that it is there.
+- The report says that it is still open what should happen when the first message in the New session dialog gets a
+  hidden character. You have decided that since, on 2026-12-24: a field you are editing stays editable and shows the
+  codes. That fix is recorded and waiting to be carried out (`pasted-line-endings-lock-prompt.md`).
+
+- The report lists a new rule for agents' forms: an answer with hidden characters is also shown spelled out above its
+  box. The rule now also says that a line above the form's buttons points this out and stays in view with them
+  (R-YC4WY). It no longer says that the spelled-out answer itself comes into view with the box, since a long one can't.
+
+#### Leftovers
+
+The landing leaves these behind. The reviewers found them:
+
+- **In a long form, typing a long line can push the box you type in out of view.** Each time the line wraps, the box
+  grows downwards. That happens with any answer, so it was there before the plan. A spelled-out copy above the box adds
+  to it, since the copy wraps too, and sooner. One reviewer wanted this fixed now, the other called it minor. I left it:
+  scrolling at every key would make a very tall box jump, so a good fix needs more thought than a landing allows.
+- **Blank symbols that Unicode doesn't list as invisible are still not spelled out,** for example the blank Braille
+  pattern at the end of a folder's name. The rule you approved goes by Unicode's list, so I left them alone. Adding more
+  would be your decision.
+- **In a window too short for a card's fixed parts, the next request can open scrolled down,** with its heading out of
+  view and Allow in view. That was so before the plan. A reviewer estimates that it takes a window well below the app's
+  smallest size, so I left it alone.
+- **When Farhelm can't take your answer to a request, the message about that moves the card's buttons down a line,**
+  without a new pause before they work. That was so before the plan, and no rule asks for a pause there, so I left it
+  alone.
+- **A few error messages that quote another program's output spell a hidden character twice,** for example as
+  `<U+003C>U+FE0F>`. Main already did this for the characters it spelled out. It hides nothing, so I left it alone.
+
+The executor's leftovers still stand, with the reasons in the report: on Linux, the dialog for adding a host can hide
+most of a long Hebrew or Arabic text, and wrapped lines of such text stand in reverse order on a card and are cut off
+elsewhere, both to be settled before a Linux release; and one log can hold a hidden character in a conversation ID,
+which the report recommends leaving. The locking first message in the New session dialog is the one you have decided
+about since.
+
+Nobody has seen real Hebrew or Arabic letters on a card, or any of this on a Mac.
+
+#### Checks
+
+Checks run now, on the two plans of this round together. What lands is commit 78405509, whose position on main can
+change. The tests ran on commit 3a2a4e88 or earlier ones. The two differ only in planning and review documents: main
+gained some, and I added to one finding in the review queue. Commit b9335d83 has both plans without the landing's fixes,
+and commit 5a64b674 has the first version of the fixes, before the form's warning moved to the buttons.
+
+On the test worker (Linux on arm64):
+
+- All unit tests of the desktop app, `cargo nextest run --locked -p farhelm-gui --lib`, on commit 3a2a4e88; 5336 passed,
+  and the 19 others are ignored by design (run 04da2adf-f3ee-436c-a746-c96287211830). Each plan's report gives a smaller
+  total, because the executor ran them without the other plan's tests, without main's newer ones and without the
+  landing's.
+- The same tests on commit b9335d83, with those of the terminal's data model; 5371 passed and 1 failed, the out-of-date
+  test of the sandbox Delete question that the landing fixed (run ec1f7039-1021-4825-b0c5-9760f06fe050).
+- The changed tests with the landing's fixes to the app taken out: six ran and five failed, as they should (run
+  b6d2b1cf-6ab1-4d13-bd6d-4b735ae74e02). The sixth covers the import question's line about unsaved changes. It checks
+  that the line can be read, but not that it is read only once, so it passes either way.
+- `cargo clippy --locked --workspace --all-targets -- -D warnings`, on commit 3a2a4e88, and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings`, on commit b9335d83; both passed.
+- These ran on commit b9335d83. They still count, because the landing's fixes change only the desktop app:
+  - the unit tests of the helm, the supervisor, the `farhelm` command and the messages between them; 5257 passed. Three
+    of them (two host setups and the end of a running session's process during an uninstall) skipped themselves, because
+    the program they need wasn't where they look for it (run 765d3c4f-be02-44aa-9a9b-4fdab7f054ba);
+  - 187 end-to-end tests of listings, agents' requests, new sessions, chat sessions, starting and stopping, and
+    duplicate hosts; all passed. One of them skipped the part that needs zsh (run c6632d79-2db4-4faf-aba8-7d62e0a999b3);
+  - the tests of the app's package, `cargo nextest run --locked -p farhelm-desktop`; 189 passed (run
+    d05c3091-c0ce-4b13-b7ae-4f1709e5ba42).
+- The real app, driven from outside, on commit 5a64b674. In the smoke run 48 of 49 steps passed, and the paste step was
+  skipped, as it always is on Linux (run ee8a8d9f-7b87-474c-b0f2-f39c21608d0e). In the lifecycle run, which quits and
+  reopens the app, every step passed (run 681b90f8-8078-4435-b214-886f80bfac71). I didn't repeat them, because only an
+  agent's form with hidden characters changed after that, and they open none.
+
+On the development machine:
+
+- The app's reference pictures, `python3 scripts/check-gui-goldens.py`; all matched on commit b9335d83 (run
+  f734038b-c9ed-4c9a-b714-90f2979aab79) and on commit 5a64b674 (run 1d265519-a029-4a11-aea2-a47134054987). They still
+  count, because no picture shows a form with hidden characters.
+- These passed on commit 3a2a4e88, and all but `check-gui-lints.py` again on commit 78405509: `cargo fmt --all --check`,
+  `python3 -B scripts/spec-for check`, `python3 -B scripts/check-gui-lints.py`, `python3 scripts/check-agents-md.py`,
+  `python3 -B scripts/test-gui-agent.py`, `python3 releasing/check-changelog.py format`,
+  `python3 -B scripts/todo-picker.py check` and `python -B scripts/check-test-sleeps.py` with the isolated interpreter.
+- `dprint check` (Markdown formatting) passed on the plans' documents, except the archive of triage decisions, which
+  fails on main too.
+
+Skipped:
+
+- The rest of the end-to-end tests. Neither plan changes the parts of the helm, the supervisor or the command that they
+  cover.
+- Anything on a Mac, because none was available.
+- On-demand CI. Landing does not require it.
