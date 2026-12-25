@@ -68445,3 +68445,31 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `xwrzswnl`, bookmark
   `plan/direct-approvals-show-the-action/04-refuse-cut-answers`,
   [#6251](https://github.com/scode/farhelm/pull/6251/changes).
+
+## repeated-tool-start-blanks-approval-action.md
+
+- Outcome: `fix spec+code`
+- Assessment: An agent in the Farhelm interface asks for permission to do something, and Farhelm promises to show the
+  whole command or change. If the agent reports the same running step a second time without the details, Farhelm forgets
+  what it was told before. The next question about that step can then show only a short summary, with Allow available,
+  so you could approve something you were not shown. Partly correct. Checked on main (`230cbcdb1`) by reading the code,
+  not reproduced. start_tool always starts from an empty action, also for a call that is already running
+  (crates/farhelm-supervisor/src/direct_agent/acp.rs:4688-4694), while an update keeps what was known (4738-4770).
+  CallAction::merged returns a known action for any base (6213-6222), so omitted fields count as reported empty and an
+  unknown action becomes known. R-2G0T3 says that a field a request leaves out 'is what the agent last reported for that
+  call while it runs', and that a call whose action was not kept stays blocked 'until the agent's own update gives the
+  call's whole action again'. The code comment at 4678-4680 ('A start describes the call afresh ... a field it leaves
+  out being empty') is a deliberate choice that the rule does not state. No test asks for permission after a sparse
+  repeat. Not verified: Whether the shipped agent ever repeats a start with fields left out, or starts a call sparsely
+  after asking about it. A recorded protocol stream around one permission question would settle it. Bucket: `high`.
+  Looks like highest if any agent sends such a message (approving an unseen command). high is right only while that is
+  not shown.
+- Decision: One question settled 13 findings: "Should a question or approval always show everything you are agreeing
+  to?" The maintainer chose "Fix all" on 2026-12-24: Every question and card shows the whole action and what it leads
+  to, or says what it can't show. Where Farhelm no longer knows what was reported, it withdraws the request and says so.
+  For this finding that means `fix spec+code`. Rules to change: R-2G0T3.
+- Completion criteria: For a repeated start, build on what was kept for the call, or on nothing when nothing was kept,
+  as an update already does; keep the empty start only for a new call. Say so in R-2G0T3. About 50 lines, tests
+  included. The rule states the behavior.
+- Execution: Fixed as decided. Change `wpsllswl`, bookmark `plan/direct-approvals-show-the-action/05-repeated-start`,
+  [#6270](https://github.com/scode/farhelm/pull/6270/changes).

@@ -531,3 +531,11 @@ cited rule; nothing here is a current rule.
   action and what it leads to, or says what it can't show, and approved this wording. The limits are the ones already
   kept: no agent is known to come near them, and raising them would change what every list of answers may take up.
   Source: triage outcome `permission-choices-cut-or-left-out.md`, plan `direct-approvals-show-the-action`.
+- 2026-12-25 (R-2G0T3): a `tool_call` for a call still running is an update to it, so a title, paths or body it leaves
+  out stay as last reported. Farhelm used to read them as reported empty, a choice no rule stated: a later request could
+  then show a short summary with Allow, without the command or diff reported before, and a call whose action was not
+  known counted as known. No agent has been seen to send such a repeat. The maintainer decided on 2026-12-24 that every
+  question shows the whole action, or is withdrawn where Farhelm no longer knows what was reported, and approved this
+  wording. The start that the chat shows for such a repeat carries the kept details too, as far as Farhelm kept the
+  action. Source: triage outcome `repeated-tool-start-blanks-approval-action.md`, plan
+  `direct-approvals-show-the-action`.

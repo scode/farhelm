@@ -4784,9 +4784,18 @@ impl AcpDriver {
     /// again as done would have the ending it was given replaced with
     /// "cancelled" when its turn ends.
     ///
-    /// A start describes the call afresh, so the action the call keeps for
-    /// later permission requests is what this start gives, a field it
-    /// leaves out being empty.
+    /// A new call's start describes it afresh: a title, paths or content it
+    /// leaves out are empty. A repeated start is an update to its call: what
+    /// it leaves out stays as last reported, both in the action kept for
+    /// later permission requests and in this event. A start carries its call
+    /// whole, so a field left out of it reads as empty, where one left out
+    /// of an update reads as unchanged. Had the kept action been emptied the
+    /// same way, a request giving only a summary could be allowed without
+    /// the command it hides (R-2G0T3). For a call whose action was not kept,
+    /// a sparse repeat makes it no better known ([`CallAction::merged`]);
+    /// this event then carries only what the repeat gives. The kind is the
+    /// exception: calls don't keep it, so a repeat without one shows as
+    /// [`ToolKind::Other`].
     ///
     /// Only a first report of a running call establishes its start time.
     /// Repeating a start must never replace an unknown or trimmed start,
@@ -4798,25 +4807,36 @@ impl AcpDriver {
         let outcome = tool_outcome(fields.status.as_deref());
         let running = self.running_call(&key);
         let repeated = running.is_some();
+        let base = match running {
+            Some(index) => self.state.calls[index].action.clone(),
+            None => Some(CallAction::default()),
+        };
         let index = running.unwrap_or_else(|| self.remember_call(key, outcome.is_none()));
         self.state.calls[index].running = outcome.is_none();
-        self.note_report(index, Some(&CallAction::default()), fields);
+        self.note_report(index, base.as_ref(), fields);
+        // Not read back from the call: a repeat that also ends it has just
+        // cleared the action there, and this event still needs it.
+        let known = base.unwrap_or_default();
         let id = self.state.calls[index].id.clone();
         out.event(DirectAgentOutput::ToolCallStarted {
             started_at_ms: out.event_time.filter(|_| !repeated && outcome.is_none()),
             id: id.clone(),
             kind: tool_kind(fields.kind.as_deref()),
-            title: clamp_label(fields.title.as_deref().unwrap_or("")),
-            locations: fields
-                .locations
-                .as_ref()
-                .map(|locations| tool_locations(locations))
-                .unwrap_or_default(),
-            body: fields
-                .content
-                .as_ref()
-                .map(|content| tool_body(content))
-                .unwrap_or_default(),
+            title: clamp_label(
+                fields
+                    .title
+                    .as_deref()
+                    .or(known.title.as_deref())
+                    .unwrap_or(""),
+            ),
+            locations: match &fields.locations {
+                Some(locations) => tool_locations(locations),
+                None => fit_locations(known.details.locations()),
+            },
+            body: match &fields.content {
+                Some(content) => tool_body(content),
+                None => fit_body(known.details.body()),
+            },
         });
         if let Some(outcome) = outcome {
             out.event(DirectAgentOutput::ToolCallFinished {
@@ -4884,9 +4904,9 @@ impl AcpDriver {
         }
     }
 
-    /// Take what one agent message (a start over an empty action, an
-    /// update over what the call kept) gave about the call at `index`
-    /// as the action it keeps ([`AcpDriver::keep_action`]). A message
+    /// Take what one agent message (a new call's start over an empty action,
+    /// a repeated start or an update over what the call kept) gave about the
+    /// call at `index` as the action it keeps ([`AcpDriver::keep_action`]). A message
     /// holding something the stream cannot carry leaves the call keeping
     /// nothing and marked [`CallRef::unshowable`]. Only a message giving the
     /// call's whole action again clears the mark: until then its action is

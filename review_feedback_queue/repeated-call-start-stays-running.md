@@ -24,11 +24,11 @@ Verify by applying two starts and one finish with the same ID and reading the ro
 first row, or hide the earlier copy.
 
 Suggested bucket: `other`. Confidence: confirmed for the drawing. The unverified premise is that Antigravity sends
-either sequence; one recorded protocol stream around a permission request would settle it. The same premise is open for
-`repeated-tool-start-blanks-approval-action.md`, which triage chose to fix.
+either sequence; one recorded protocol stream around a permission request would settle it.
 
 Possible cover: R-F20D9 counts such a call once, where it first shows and with its latest outcome, which the first row
-contradicts. The queued file named above concerns what an approval shows after a repeat.
+contradicts. What an approval shows after a repeat is fixed (plan `direct-approvals-show-the-action`, R-2G0T3). The
+repeat's row now keeps the step's details, but the first row still never ends.
 
 This came from the whole-product user-experience review of the reviewed commit. It rests on reading source and spec;
 nothing was run. The code concerned is unchanged on main at `f3cacd97a`.
