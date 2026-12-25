@@ -242,6 +242,15 @@ p = json.load(sys.stdin)
 root = Path.home() / ('trial-' + p['task']['run_id'][:12])
 if 'skydive' in p['task']['context']:
     root = Path.home() / ('skydive-' + p['task']['task_id'])
+if (p['action'] in ('export', 'inspect') and not p['task'].get('issued', True)
+        and not (root / 'sequence.lock').exists()):
+    # Staging died before its first action, which takes this lock, and nobody
+    # was given anything to run. There's no history to lose. Say so, or the
+    # host could never close the assignment.
+    record = {k: p['task'][k] for k in ('run_id', 'pass_id', 'task_id')}
+    record.update(action=p['action'], ok=True, steps=[], monitor=dict(healthy=False, events=[], gaps=[]))
+    print(json.dumps(record))
+    sys.exit()
 if p['action'] == 'stage':
     root.mkdir()
     files = json.loads(zlib.decompress(base64.b64decode(p['packed']))) if 'packed' in p else p['files']
@@ -264,6 +273,10 @@ def execute(run, pass_id, action):
 
 The guest chooses no host filenames. Send only the runner's fixed modules and
 require a matching task on return before accepting the observation.
+
+The run is saved right before the command is sent. A refusal up to that point
+leaves no trace of a trial assignment, so it can be asked for again. From then
+on the guest may have started, and only collection can resolve the assignment.
 """
     from brick_test import Source, pass_roles
     from control import Refused
@@ -309,8 +322,9 @@ require a matching task on return before accepting the observation.
         context['ssh'] = control.data['ssh']
         if context['ssh'] != entry['ssh']:
             raise Refused('operator SSH binding changed')
-        result = control.mutate(['exec', '-i', control.owned('mac'), settings['python'], '-B', '-c', BOOTSTRAP],
-                                f'{label} guest action {action}.', timeout=900 if action == 'stage' else 180,
+        command = ['exec', '-i', control.owned('mac'), settings['python'], '-B', '-c', BOOTSTRAP]
+        run.save()
+        result = control.mutate(command, f'{label} guest action {action}.', timeout=900 if action == 'stage' else 180,
                                 capture_output=True, input=json.dumps(payload).encode())
     if len(result.stdout) > 512 * 1024:
         raise Refused('oversized guest observation')

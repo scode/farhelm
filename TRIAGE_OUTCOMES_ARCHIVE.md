@@ -73040,3 +73040,23 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `zzxxwtpx`, bookmark
   `plan/tools-release-checks/03-trial-observations`,
   [#6395](https://github.com/scode/farhelm/pull/6395/changes).
+
+## trailing-trial-staging-failure-wedges-pair.md
+
+- Outcome: `fix code`
+- Assessment: During a release trial, copying the test files to a test machine fails. The tool then can neither collect
+  results nor stop the trial, and the documented recovery does not work. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. releasing/mac-vm-test/trial.py transition saves the pending task before the
+  transfer. If the guest side never made its directory, the bootstrap's change of directory fails for the later export
+  and inspect. trial_lifecycle.py:117 refuses to stop while a task is pending, and TRIAL.md:90 names collect as the
+  recovery. Added: Skydive shares the bootstrap but has an escape for a failed export; the trial has none. Bucket:
+  `other`. The bucket fits, rare maintainer tooling.
+- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
+  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
+  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
+  that means `fix code`.
+- Completion criteria: Clear the pending task when staging fails before the guest has started. Alternative: give the
+  trial the same failed-export escape Skydive has. About 30 lines, tests included.
+- Execution: Fixed as decided. Change `mnmnsppt`, bookmark
+  `plan/tools-release-checks/04-lost-staging`,
+  [#6396](https://github.com/scode/farhelm/pull/6396/changes).

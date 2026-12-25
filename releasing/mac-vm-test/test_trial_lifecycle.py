@@ -1,12 +1,19 @@
 """Exercise the rehearsal through real workflow files and synthetic Tart children."""
 
+from argparse import Namespace
 from functools import partial
+import json
+import subprocess
+import sys
+import tempfile
 import unittest
 from unittest import mock
 
 import brick_test
 from control import Refused
 import test_native_coordinator as fixtures
+import trial
+from trial_guest import BOOTSTRAP
 import trial_lifecycle as lifecycle
 
 
@@ -25,7 +32,7 @@ class TrialLifecycleTests(unittest.TestCase):
         with (mock.patch.object(lifecycle, 'Source', return_value=native.source),
               mock.patch.object(lifecycle, 'download', return_value=b'v0.24.0'),
               mock.patch.object(lifecycle, 'plan', partial(brick_test.plan, floor='v0.23.0')),
-              mock.patch.object(lifecycle, 'metadata', return_value=({}, {}))):
+              mock.patch.object(lifecycle, 'metadata', return_value=({}, {'sha256sums_sha256': 'a' * 64}))):
             directory = lifecycle.init('v0.25.0', f.profile)
         self.run = lifecycle.load(directory, f.profile)
 
@@ -104,6 +111,92 @@ class TrialLifecycleTests(unittest.TestCase):
         self.connect.return_value.__exit__.assert_called_once()
         self.assertFalse(any(call[1] == 'delete' for call in calls))
         self.assertEqual(list(self.machine.model.states.values()), ['stopped'] * 8)
+
+    def command(self, name, pass_id):
+        """Start each coordinator command from the saved file, as its own process does."""
+        run = lifecycle.load(self.run.directory, self.machine.profile)
+        with run.locked():
+            return trial.transition(run, Namespace(command=name, pair=pass_id))
+
+    def saved(self, pass_id):
+        """Read what the next command will see, not what this process still remembers."""
+        return json.loads(self.run.path.read_text())['passes'][pass_id]
+
+    def test_refusal_before_staging_leaves_no_assignment(self):
+        """Nothing reached the guest, so the pair must stay free to be asked for again or stopped."""
+        fresh = self.run.data['plan']['p0_sequence'][0]
+        model = self.machine.model
+
+        def refuse(children):
+            """Fail each check that runs before the staging command is sent."""
+            manifest = self.run.directory / fresh / 'manifest.json'
+            original = manifest.read_text()
+            mac = self.run.selected(fresh)['guests']['mac']['name']
+            with (mock.patch('guest_workflow.source_url', side_effect=Refused('no public origin')),
+                  self.assertRaisesRegex(Refused, 'no public origin')):
+                self.command('ask', fresh)
+            self.assertNotIn('pending_task', self.saved(fresh))
+            with mock.patch('guest_workflow.source_url', return_value='https://github.com/fictional/source'):
+                with (mock.patch.dict(model.states, {mac: 'stopped'}),
+                      self.assertRaisesRegex(Refused, 'must still be running')):
+                    self.command('ask', fresh)
+                self.assertNotIn('pending_task', self.saved(fresh))
+                manifest.write_text(json.dumps(dict(json.loads(original), ssh={'alias': 'other'})))
+                with self.assertRaisesRegex(Refused, 'SSH binding changed'):
+                    self.command('ask', fresh)
+                self.assertNotIn('pending_task', self.saved(fresh))
+                manifest.write_text(original)
+            self.assertFalse(any(BOOTSTRAP in call for call in model.calls))
+            lifecycle.stop(self.run, fresh)
+            brick_test.supervise(children)
+
+        with mock.patch.object(lifecycle, 'supervise', refuse):
+            lifecycle.serve(self.run, fresh)
+        lifecycle.finish(self.run, fresh)
+
+    def test_lost_staging_can_be_collected_and_stopped(self):
+        """A staging command that failed on its way leaves an assignment that only `collect` can close.
+
+        The guest never made its directory, and before this the export failed there too, so the pair could neither be
+        collected nor stopped. The guest side is the real bootstrap in an empty home.
+        """
+        fresh = self.run.data['plan']['p0_sequence'][0]
+        model = self.machine.model
+        runner = model.runner
+        home = self.enterContext(tempfile.TemporaryDirectory())
+        reserved = []
+
+        def guest(argv, **kwargs):
+            """Drop the staging command, then let the export run."""
+            if BOOTSTRAP not in argv:
+                return runner(argv, **kwargs)
+            if json.loads(kwargs['input'])['action'] == 'stage':
+                reserved.append(self.saved(fresh).get('pending_task'))
+                raise subprocess.CalledProcessError(1, argv)
+            return subprocess.run([sys.executable, '-B', '-c', BOOTSTRAP], input=kwargs['input'], check=True,
+                                  capture_output=True, timeout=10, env={'HOME': home})
+
+        def recover(children):
+            """Follow TRIAL.md: ask, collect, then stop."""
+            with (mock.patch('guest_workflow.source_url', return_value='https://github.com/fictional/source'),
+                  self.assertRaises(subprocess.CalledProcessError)):
+                self.command('ask', fresh)
+            task = self.saved(fresh)['pending_task']
+            self.assertEqual(reserved, [task])
+            with self.assertRaisesRegex(Refused, 'already started'):
+                self.command('ask', fresh)
+            with self.assertRaisesRegex(Refused, 'outstanding'):
+                lifecycle.stop(self.run, fresh)
+            rows = self.command('collect', fresh)
+            self.assertEqual({name: row['status'] for name, row in rows.items()}, {'fresh-install': 'blocked'})
+            self.assertNotIn('pending_task', self.saved(fresh))
+            lifecycle.stop(self.run, fresh)
+            brick_test.supervise(children)
+
+        with mock.patch.object(model, 'runner', guest), mock.patch.object(lifecycle, 'supervise', recover):
+            lifecycle.serve(self.run, fresh)
+        lifecycle.finish(self.run, fresh)
+        self.assertEqual(self.saved(fresh)['phase'], 'stopped')
 
     def test_ssh_failure_after_both_starts(self):
         """A verified shutdown releases the next pair even when setup raised before serving."""
