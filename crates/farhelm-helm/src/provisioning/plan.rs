@@ -526,7 +526,8 @@ pub(crate) struct ProvisioningPlan {
     /// Distribution spelling for the confirmation. Reach validates it before
     /// using it as plan text, and provisioning gates on capabilities.
     pub(super) host_distro_id: String,
-    /// The approved native target. Mac Setup and Update revalidate it when no supervisor answers.
+    /// The approved native target. Setup and Update compare it with the host again when no supervisor answers at
+    /// confirmation ([`Self::matches_reach`]).
     pub(super) host_arch: PayloadTarget,
     /// Whether this uninstall was planned without asking the host which sessions run there
     /// ([`UninstallFacts::sessions_unchecked`]); false for every other plan. Frozen with the rest because it decides
@@ -541,15 +542,34 @@ pub(crate) struct ProvisioningPlan {
 }
 
 impl ProvisioningPlan {
-    /// A Mac install may use its frozen paths and launchd domain only on the inspected login.
-    pub(super) fn matches_mac_reach(&self, reach: &Reach) -> bool {
-        let domain = self.actions.iter().find_map(|action| match action {
-            ProvisioningAction::StartLaunchAgent { domain, .. } => Some(domain),
-            _ => None,
-        });
+    /// Whether a host inspected again still has the facts this setup or Update plan froze into its actions: the
+    /// processor type its program was chosen for, the home folder its paths start from, the folder of the service
+    /// file and, on a Mac, the launchd user.
+    ///
+    /// The address a plan was made for can lead to another machine or login by the time the user confirms. The plan's
+    /// paths and program fit the host that was inspected, so once one of these differs, a new plan is needed (R-1NQV8).
+    ///
+    /// `service_file` is where the caller's [`PlanLayout`] puts the file on the host as inspected now
+    /// ([`PlanLayout::uninstall_paths`]). The layout can override that folder, so comparing with
+    /// `reach.user_unit_dir` here would refuse an unchanged host. The distribution isn't compared: it is only shown.
+    pub(super) fn matches_reach(&self, reach: &Reach, service_file: &Path) -> bool {
+        let (planned_file, domain) = self
+            .actions
+            .iter()
+            .find_map(|action| match action {
+                ProvisioningAction::EnableSupervisor { unit_path, .. } => {
+                    Some((unit_path.as_path(), None))
+                }
+                ProvisioningAction::StartLaunchAgent { domain, plist, .. } => {
+                    Some((plist.as_path(), Some(domain)))
+                }
+                _ => None,
+            })
+            .unzip();
         self.host_arch == reach.arch
             && self.host_home == reach.home
-            && domain == reach.launchd_domain.as_ref()
+            && planned_file == Some(service_file)
+            && domain.flatten() == reach.launchd_domain.as_ref()
     }
 
     /// Describe exactly the actions the run will carry out, in run order.
@@ -908,6 +928,11 @@ impl PlanLayout {
     /// overrides, and a re-derived path would name the real
     /// `~/.local/lib/farhelm` and `farhelm-supervisor.service`, which may be
     /// the maintainer's own install.
+    ///
+    /// The recheck of a confirmed setup or Update compares `unit_path` with
+    /// the service file its plan froze ([`ProvisioningPlan::matches_reach`]),
+    /// so this must keep naming the path [`Self::plan`] writes. Otherwise
+    /// every such run would be refused as a changed host.
     pub(super) fn uninstall_paths(&self, reach: &Reach) -> UninstallPaths {
         UninstallPaths {
             lib_dir: self

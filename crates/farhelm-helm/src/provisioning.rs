@@ -1598,17 +1598,23 @@ mod tests {
         backend: Arc<FakeBackend>,
         root: &Path,
     ) -> (Arc<ProvisioningService>, Arc<HeldPayloads>) {
+        let payloads = held_payloads(root);
+        let service = service_with_payloads(harness, backend, root, payloads.clone());
+        (service, payloads)
+    }
+
+    /// The payload source of [`service_with_held_payloads`], for a test that
+    /// builds its service with another layout.
+    fn held_payloads(root: &Path) -> Arc<HeldPayloads> {
         let path = root.join("payload");
         std::fs::write(&path, b"farhelm test payload").expect("write held payload fixture");
-        let payloads = Arc::new(HeldPayloads {
+        Arc::new(HeldPayloads {
             path,
             requests: tokio::sync::Semaphore::new(0),
             held: tokio::sync::watch::Sender::new(false),
             own_release: std::sync::atomic::AtomicBool::new(false),
             broken: std::sync::atomic::AtomicBool::new(false),
-        });
-        let service = service_with_payloads(harness, backend, root, payloads.clone());
-        (service, payloads)
+        })
     }
 
     /// Drive a real payload source through planning and execution with a
@@ -7320,72 +7326,157 @@ mod tests {
         assert!(backend.operations.lock().unwrap().is_empty());
     }
 
+    /// Plan a setup and an Update of hosts inspected as `planned`, let the
+    /// inspection answer `current` while the confirmed runs still download
+    /// their files, and require both runs to fail with `expected` in their
+    /// message and nothing done on either host. When only facts changed, the
+    /// message must also name the menu command that starts again.
+    ///
+    /// The change comes during the download because that is when a host has
+    /// minutes to become another one, and a check made before the files
+    /// arrive would miss it. The service file goes to the inspected folder,
+    /// as in production, and not to the override other tests use, which would
+    /// hide a changed folder.
+    async fn assert_confirmation_refuses(planned: Reach, current: ReachOutcome, expected: &str) {
+        let harness = harness().await;
+        let root = tempfile::tempdir().unwrap();
+        let backend = FakeBackend::absent(root.path().to_path_buf());
+        let arch = planned.arch;
+        *backend.reach.lock().unwrap() = ReachOutcome::Supported(planned);
+        let payloads = held_payloads(root.path());
+        let service = ProvisioningService::injected(
+            harness.store.clone(),
+            Arc::clone(&harness.manager),
+            backend.clone(),
+            payloads.clone(),
+            PlanLayout {
+                override_unit_dir: None,
+                ..layout(root.path())
+            },
+            PathBuf::from("/test/farhelm"),
+        );
+        let ProbeResponse::Provisionable { probe_id, plan, .. } = service
+            .probe(ProbeRequest {
+                target: ProbeDestination::Ssh {
+                    destination: "setup.example".into(),
+                    tailscale: None,
+                },
+                remote_farhelm: None,
+                remote_state_dir: None,
+                new_entry: None,
+            })
+            .await
+            .unwrap()
+        else {
+            panic!("a host without a supervisor must return a setup plan");
+        };
+        assert_eq!(plan.host_arch, arch);
+        let store = &harness.store;
+        let host = store
+            .add_ssh_host("update.example", None, None)
+            .await
+            .unwrap();
+        let update = service.plan_update(host).await.unwrap();
+        assert_eq!(update.plan.host_arch, arch);
+
+        payloads.hold();
+        let setup = service.start_add(ordinary_add(probe_id)).await.unwrap();
+        let request = ProvisionRequest {
+            probe_id: update.probe_id,
+        };
+        let update = service.start_update(host, request).await.unwrap();
+        payloads.downloading(2).await;
+        let only_facts_changed = matches!(current, ReachOutcome::Supported(_));
+        *backend.reach.lock().unwrap() = current;
+        payloads.release();
+        for (accepted, remedy) in [
+            (setup, "Choose Re-run from this host's menu"),
+            (update, "Choose Update from this host's menu"),
+        ] {
+            let view = wait_finished(&service, accepted.host_id).await;
+            assert_eq!(view.status, RunStatus::Failed, "{expected}");
+            let message = view.message.unwrap();
+            assert!(message.contains(expected), "{expected}: {message}");
+            assert!(
+                !only_facts_changed || message.contains(remedy),
+                "{remedy}: {message}"
+            );
+        }
+        assert!(backend.operations.lock().unwrap().is_empty(), "{expected}");
+    }
+
     /// Setup and Update authorize the Mac login that planning inspected.
     /// Refuse if the app now owns the next launch or the same SSH name reaches
     /// a different launchd user, including when that changes while the run is
     /// still downloading its files, which can take minutes.
     #[farhelm_testtrace::test]
     async fn confirmed_mac_provisioning_refuses_a_new_app_or_changed_target() {
-        for app_installed in [true, false] {
-            let harness = harness().await;
-            let root = tempfile::tempdir().unwrap();
-            let backend = FakeBackend::absent(root.path().to_path_buf());
-            let mut reach = Reach {
-                user_unit_dir: root.path().join("Library/LaunchAgents"),
-                home: root.path().into(),
-                arch: PayloadTarget::MacosAarch64,
-                distro_id: "macOS".into(),
-                launchd_domain: Some("user/501".into()),
-            };
-            *backend.reach.lock().unwrap() = ReachOutcome::Supported(reach.clone());
-            let (service, payloads) =
-                service_with_held_payloads(&harness, backend.clone(), root.path());
-            let ProbeResponse::Provisionable { probe_id, plan, .. } = service
-                .probe(ProbeRequest {
-                    target: ProbeDestination::Ssh {
-                        destination: "mac.example".into(),
-                        tailscale: None,
-                    },
-                    remote_farhelm: None,
-                    remote_state_dir: None,
-                    new_entry: None,
-                })
-                .await
-                .unwrap()
-            else {
-                panic!("setup without an app must return a plan");
-            };
-            assert_eq!(plan.host_arch, PayloadTarget::MacosAarch64);
-            let store = &harness.store;
-            let host = store
-                .add_ssh_host("update-mac.example", None, None)
-                .await
-                .unwrap();
-            let update = service.plan_update(host).await.unwrap();
-            assert_eq!(update.plan.host_arch, PayloadTarget::MacosAarch64);
-            let (current, expected) = if app_installed {
-                let reason = "Farhelm desktop app is installed";
-                (ReachOutcome::Manual(reason.into()), reason)
-            } else {
-                reach.launchd_domain = Some("user/502".into());
-                (ReachOutcome::Supported(reach), "target changed")
-            };
-            payloads.hold();
-            let setup = service.start_add(ordinary_add(probe_id)).await.unwrap();
-            let request = ProvisionRequest {
-                probe_id: update.probe_id,
-            };
-            let update = service.start_update(host, request).await.unwrap();
-            payloads.downloading(2).await;
-            *backend.reach.lock().unwrap() = current;
-            payloads.release();
-            for accepted in [setup, update] {
-                let view = wait_finished(&service, accepted.host_id).await;
-                assert_eq!(view.status, RunStatus::Failed);
-                assert!(view.message.unwrap().contains(expected));
-            }
-            assert!(backend.operations.lock().unwrap().is_empty());
+        let reach = Reach {
+            user_unit_dir: "/Users/dev/Library/LaunchAgents".into(),
+            home: "/Users/dev".into(),
+            arch: PayloadTarget::MacosAarch64,
+            distro_id: "macOS".into(),
+            launchd_domain: Some("user/501".into()),
+        };
+        let app = "Farhelm desktop app is installed";
+        assert_confirmation_refuses(reach.clone(), ReachOutcome::Manual(app.into()), app).await;
+        let other_user = Reach {
+            launchd_domain: Some("user/502".into()),
+            ..reach.clone()
+        };
+        assert_confirmation_refuses(
+            reach,
+            ReachOutcome::Supported(other_user),
+            "no longer matches what",
+        )
+        .await;
+    }
+
+    /// Why this matters: with no supervisor on a Linux host there is no
+    /// identity to compare, so outside Tailscale, where the peer is pinned
+    /// (R-HG9BC), only the inspected facts can tell that the address now
+    /// leads to another machine. Setup and Update would otherwise install a
+    /// program for the wrong processor, or files in folders that machine
+    /// doesn't use.
+    ///
+    /// Spec (R-4G4QQ, R-1NQV8): a confirmed setup and a confirmed Update of a
+    /// Linux host where nothing answers fail, with nothing done on the host,
+    /// when its processor, its home or its service folder is no longer the
+    /// planned one. When the host no longer meets the requirements, the
+    /// message gives that reason.
+    #[farhelm_testtrace::test]
+    async fn confirmed_linux_provisioning_refuses_a_changed_target() {
+        let reach = Reach {
+            user_unit_dir: "/home/dev/.config/systemd/user".into(),
+            home: "/home/dev".into(),
+            arch: PayloadTarget::LinuxX86_64,
+            distro_id: "ubuntu".into(),
+            launchd_domain: None,
+        };
+        let changed = [
+            Reach {
+                arch: PayloadTarget::LinuxAarch64,
+                ..reach.clone()
+            },
+            Reach {
+                home: "/home/other".into(),
+                ..reach.clone()
+            },
+            Reach {
+                user_unit_dir: "/srv/config/systemd/user".into(),
+                ..reach.clone()
+            },
+        ];
+        for changed in changed {
+            assert_confirmation_refuses(
+                reach.clone(),
+                ReachOutcome::Supported(changed),
+                "no longer matches what",
+            )
+            .await;
         }
+        let reason = "This host needs a running systemd user manager";
+        assert_confirmation_refuses(reach, ReachOutcome::Manual(reason.into()), reason).await;
     }
 
     /// An SSH/auth failure is an error with the host's diagnostic, never the

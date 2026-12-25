@@ -30,9 +30,9 @@ Location: `crates/farhelm-helm/src/provisioning/service.rs:2091` (planning),
 
 When a supervisor answers, Update compares its identity with the recorded one and refuses a different or missing one,
 both at planning and at confirmation. With `ProbeObservation::Absent` neither step compares anything. Planning goes on
-with the original target, and confirmation re-inspects only a Mac. The user is not told that the machine could not be
-recognized. If the destination now reaches another machine with no running Farhelm, that machine gets Farhelm's files
-and its service.
+with the original target, and confirmation only inspects the host's processor and folders again, which another machine
+can share. The user is not told that the machine could not be recognized. If the destination now reaches such a machine
+with no running Farhelm, that machine gets Farhelm's files and its service.
 
 The run does not take the machine over silently. The final attach meets the new identity and fails the run with the
 identity explanation. The 'mismatch' case of `a_refused_supervisor_fails_the_update_with_the_refusal`

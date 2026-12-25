@@ -2330,10 +2330,6 @@ consequences.
   `child_capture_bounds_output_and_reaps_timeouts` (`provisioning.rs:9922`) promises that a timed-out or oversized
   command is killed and reaped but asserts only the error text, so removing the kill would pass.
 
-- [`linux-setup-skips-host-recheck.md`](linux-setup-skips-host-recheck.md) — At confirmation only Macs are inspected
-  again (`provisioning/service.rs:3378`, `:3524`), so a Linux host whose home or processor changed gets the old plan and
-  fails at the last step without naming the cause (`R-1NQV8`, `R-FPR86`).
-
 - [`add-host-takeover-test-omits-request.md`](add-host-takeover-test-omits-request.md) — Test gap:
   `takeover_discovery_waits_for_one_user_confirmation` (`provisioning.rs:5870`), cited by `R-T95MM`, never checks that
   the connection asks to take over, so it passes if the host is only registered.
