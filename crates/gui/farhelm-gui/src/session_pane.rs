@@ -306,7 +306,7 @@ pub struct SessionPane {
     /// out at the top of each frame like `spinner`.
     clock: Option<ticker::Clock>,
     /// Tells the pane when the open session's recovery card changes or its host comes into or out of reach,
-    /// and when the fleet becomes empty or stops being so ([`card::Follow`]).
+    /// when the fleet becomes empty or stops being so, and when a parked set's session is over ([`card::Follow`]).
     _card: Entity<card::Follow>,
     /// Start a session is home over a proven empty fleet. When that button is disabled, its handle is absent from the
     /// frame and the focus coordinator counts home as none (`focus::drawn_home`).
@@ -360,6 +360,17 @@ struct Mounted {
     card_row: Option<(String, SessionRow)>,
     /// The row's stale reading at the last `sync`, kept per open session so a session switch never reads as recovery.
     stale: bool,
+}
+
+/// Whether the session filed under `key` is over as far as a parked set goes: the store proves it gone, so nothing can
+/// select it again to read what its surface still says; it is retired and never has terminals; or it shows its recovery
+/// card, behind which nothing attaches (R-S4T8H). A stream parked there would go on retrying a terminal that is gone,
+/// and meet a Restart's new run only on its next retry.
+fn parking_over(key: &str, cx: &App) -> bool {
+    retired::is(key, cx)
+        || card::shows(key, cx)
+        || session::current_store(cx)
+            .is_some_and(|store| session::listing_proves_gone(store.read(cx).collections(), key))
 }
 
 /// A set the pane holds out of view so its direct agent's submitted work can still go out or settle, and the watch that
@@ -493,15 +504,17 @@ impl SessionPane {
         // The pane follows the connection, not the store: what it mounts depends on the UI session and the selection,
         // and on the store only for the open session's recovery card and reason, whether its row's host is
         // reached (a stale row shows the unavailable card), whether the session is retired (the retired card, and never
-        // a terminal) and whether the fleet is empty (Start a session as home). The card's follower reports when any
-        // of them changes. So it does not use `session::observe_current` itself, which would add a sync on every pushed
-        // change, and whose callback gets no window, which every focus move of `sync` needs.
+        // a terminal) and whether the fleet is empty (Start a session as home), and for whether a parked session is
+        // over. The card's follower reports when any of them changes. So it does not use `session::observe_current`
+        // itself, which would add a sync on every pushed change, and whose callback gets no window, which every focus
+        // move of `sync` needs.
         if let Some(connection) = session::connection(cx) {
             observing.push(cx.observe_in(&connection, window, |pane, _, window, cx| {
                 pane.sync(window, cx)
             }));
         }
-        let follow = cx.new(card::Follow::new);
+        let pane = cx.weak_entity();
+        let follow = cx.new(|cx| card::Follow::new(pane, cx));
         observing.push(cx.observe_in(&follow, window, |pane, _, window, cx| {
             pane.sync(window, cx);
             // A card can stay open while the reason for the missing terminal changes.
@@ -695,9 +708,8 @@ impl SessionPane {
     /// A parked set also forgets which terminal the user was last shown, so that the close shortcut waits for the
     /// returning frame ([`TerminalSet::forget_shown_choice`]).
     ///
-    /// A session the store already proves gone or shows retired is never parked: the selection moved on because it
-    /// went (a Delete, say), nothing can select it again, and the prune that would drop its set runs only on the next
-    /// sync, which a deleted session's ended agent, keeping its note up, could otherwise leave holding the lease.
+    /// A session that is already over ([`parking_over`]) is never parked: the sync that parks has already pruned, and
+    /// the follower may have made its last check before the selection moved.
     fn park(
         parked: &mut PerSession<HashMap<String, Parked>>,
         previous: Mounted,
@@ -707,11 +719,7 @@ impl SessionPane {
         let Some(set) = set else {
             return;
         };
-        if retired::is(&key, cx)
-            || session::current_store(cx).is_some_and(|store| {
-                session::listing_proves_gone(store.read(cx).collections(), &key)
-            })
-        {
+        if parking_over(&key, cx) {
             return;
         }
         let Some(view) = set.read(cx).main().direct_agent().cloned() else {
@@ -749,29 +757,21 @@ impl SessionPane {
         );
     }
 
-    /// Drop the parked sets of sessions the store proves gone or shows retired, or that show their recovery card:
-    /// nothing can select a gone session again to read what its surface still says, a retired session never has
-    /// terminals, and nothing attaches behind the recovery card (R-S4T8H), where a parked stream would go on retrying
-    /// a terminal that is gone and meet a Restart's new run only on its next retry. Prompts the set still held for the
-    /// run that ended go with it, as they do when the open session goes into its card. A dropped set's cut-off uploads
-    /// go to the window's notices as any closed terminal's do (R-DYVZK).
+    /// Drop the parked sets of sessions that are over ([`parking_over`]). Prompts a set still held for the run that
+    /// ended go with it, as they do when the open session goes into its card. A dropped set's cut-off uploads go to the
+    /// window's notices as any closed terminal's do (R-DYVZK).
     ///
     /// Reaching the map at all is what drops every parked set after a reset or while the window is inert
     /// ([`PerSession::current`] starts over then), so it comes before anything that could return early.
     fn prune_parked(&mut self, cx: &mut Context<Self>) {
         let parked = self.parked.current(cx);
-        if parked.is_empty() {
-            return;
-        }
-        let Some(store) = session::current_store(cx) else {
-            return;
-        };
-        let collections = store.read(cx).collections();
-        parked.retain(|key, _| {
-            !retired::is(key, cx)
-                && !session::listing_proves_gone(collections, key)
-                && !card::shows(key, cx)
-        });
+        parked.retain(|key, _| !parking_over(key, cx));
+    }
+
+    /// Whether the pane parks a set for a session that is over ([`parking_over`]), which its next sync drops.
+    pub(crate) fn parks_in_vain(&self, cx: &App) -> bool {
+        let parked = self.parked.read(cx);
+        parked.is_some_and(|parked| parked.keys().any(|key| parking_over(key, cx)))
     }
 
     /// Promote interruptions if this connected pane settled without a terminal. Only sync may interpret an absent

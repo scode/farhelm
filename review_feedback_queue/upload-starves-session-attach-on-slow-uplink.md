@@ -7,7 +7,8 @@ Reviewed commit: 4e37eb7dfda23b360aa77897bab84c00336c7631
 Attach a large file to a session on a remote host over a slow uplink, such as tethering or a basic home line. Until the
 upload ends, switching to any other session on that host shows only the reconnect card. The request to open it is stuck
 behind the file's data, and the app gives up after 5 seconds and asks again at the back of the line. It recovers by
-itself up to 30 seconds after the upload is done.
+itself up to 30 seconds after the upload is done. This is about terminals: a session in the Farhelm interface now waits
+60 seconds for its first message (R-FCWQN), so it opens if the backlog clears within that time.
 
 ## Details
 
@@ -40,9 +41,9 @@ The amount ahead is an estimate: OpenSSH normally lets about 2 MiB of a channel 
 knowledge, not checked here), so the rest of the 4 MiB window waits before it. With 2 MiB ahead this needs an uplink
 under about 420 KB/s (3.4 Mbit/s); with less buffered, a slower one.
 
-Fix: start the no-message bound only when the helm reports the attach answered. A related defect, a direct agent's large
-first message outliving the same bound on a slow link, is separate: here no large snapshot is involved, ordinary
-terminals are hit too, and it is the request that is late, not the reply.
+Fix: start the no-message bound only when the helm reports the attach answered. A direct agent's large first message had
+the same bound and now gets 60 s. Here no large snapshot is involved, ordinary terminals are hit, and it is the request
+that is late, not the reply.
 
 Verify by reading the lines above. No test runs an attach whose answer is late: `catch_up.rs` covers one that never
 sends anything.

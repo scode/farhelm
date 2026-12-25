@@ -34,5 +34,5 @@ Confidence: confirmed from source for an agent that replays. Unverified: how oft
 the replay, and what its replay contains. The recorded live check in `efforts/direct-agent-experience.md` ('Review of
 antigravity-acp-mode-config') had version 1.6.1 restart by `session/resume`. Possible cover: `R-TK73X`
 (`CONTRACT/sessions-restart.md`) says the replay replaces the carried transcript 'so nothing shows twice'; it does not
-mention these records. `restart-during-load-drops-set-aside-history.md` is a different loss, during an unfinished
-replay.
+mention these records. What a Restart during an unfinished replay carries is a separate matter, which R-TK73X now
+states.

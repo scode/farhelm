@@ -340,11 +340,6 @@ consequences.
   `grok` while replacing or cloning an old Grok session enters `Scope::Model`, hides Grok Build 2.x, and shows "No model
   matches" (borderline `high`/`other`).
 
-- [`trailing-parked-direct-agent-stops-pruning.md`](trailing-parked-direct-agent-stops-pruning.md) — `card::Follow`
-  (`session_pane/card.rs:361`) watches only `local_state::selected(cx)`, so after any normal store push on the active
-  session, parked direct-agent sets are no longer pruned when deleted, retired, or entering recovery (borderline
-  `high`/`other`).
-
 - [`trailing-config-import-modeless-open-panel.md`](trailing-config-import-modeless-open-panel.md) — Interacting with
   Settings while the modeless Open file panel is up can open the import question over another section or Close prompt,
   leave the visible page blank, and hide the import outcome/warning.
@@ -3375,8 +3370,8 @@ consequences.
   until the host's service restarts shows an endless reconnect card that blames the network.
 
 - [`upload-starves-session-attach-on-slow-uplink.md`](upload-starves-session-attach-on-slow-uplink.md) — An attach waits
-  behind up to a few MiB of upload data on the host's one connection, and the client gives up after 5 s
-  (`farhelm-helm-client/src/terminal.rs:810`), so no session on that host opens until the upload ends.
+  behind up to a few MiB of upload data on the host's one connection, and the client gives up on a terminal after 5 s
+  (`farhelm-helm-client/src/terminal.rs:810`), so no terminal on that host opens until the upload ends.
 
 - [`transfer-redirect-test-lacks-location.md`](transfer-redirect-test-lacks-location.md) — Test gap:
   `a_refusal_carries_the_helms_status_and_words` (`transfers/tests.rs:459`) answers 302 without a Location header, so it

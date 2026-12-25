@@ -7083,7 +7083,9 @@ fn a_parked_surface_waits_behind_the_unavailable_card_and_returns_when_the_host_
 /// A parked set exists only so its session can be selected again; once the store proves the session gone (a Delete
 /// from another window, say), nothing can, and a set kept anyway would hold its lease and stream for nobody.
 /// Specified: with "first" sent while a starts and b open, a complete listing without a closes a's direct-agent
-/// stream and the pane lets the surface go, with nothing sent again.
+/// stream and the pane lets the surface go, with nothing sent again. A listing whose filter hides a comes first and
+/// leaves it parked, since only a complete listing proves it gone (R-269TH). It also takes up the report the pane's
+/// follower makes on the first update after any switch.
 #[gpui::test]
 fn a_parked_surface_goes_when_its_session_does(cx: &mut TestAppContext) {
     let (mut window, agents, view) = sent_while_starting(cx);
@@ -7094,12 +7096,20 @@ fn a_parked_surface_goes_when_its_session_does(cx: &mut TestAppContext) {
         FakePhase::Attached,
         "the premise: a is parked"
     );
+    window.helm.push(CollectionChanges {
+        collection: Collection::Sessions,
+        meta: filtered(&["b"], 2, 1),
+        upsert: Vec::new(),
+        remove: vec!["a".into()],
+    });
+    settle(window.cx);
+    assert!(view.upgrade().is_some(), "a filter proves nothing gone");
 
     window.helm.push(CollectionChanges {
         collection: Collection::Sessions,
         meta: listing_meta(&["b"], 1, false),
         upsert: Vec::new(),
-        remove: vec!["a".into()],
+        remove: Vec::new(),
     });
     settle(window.cx);
     assert_eq!(agents.borrow_mut()[0].0.phase(), FakePhase::Closed);
@@ -7292,8 +7302,9 @@ fn a_note_on_an_agent_that_ended_parks_the_surface_only_until_the_user_returns(
 
 /// R-S4T8H: nothing attaches behind the recovery card. A parked set kept there would go on retrying a terminal that
 /// is gone, never settling its prompt, and after a Restart would meet the new run only on its next retry instead of a
-/// fresh attach. Specified: with "first" sent while a starts and b open, a's row turning Interrupted closes a's
-/// direct-agent stream and the pane lets the surface go, with nothing sent again.
+/// fresh attach. Specified: with "first" sent while a starts and b open, and after an unrelated update as in
+/// `a_parked_surface_goes_when_its_session_does`, a's row turning Interrupted closes a's direct-agent stream and the
+/// pane lets the surface go, with nothing sent again.
 #[gpui::test]
 fn a_parked_surface_goes_when_its_session_shows_the_recovery_card(cx: &mut TestAppContext) {
     let (mut window, agents, view) = sent_while_starting(cx);
@@ -7304,6 +7315,8 @@ fn a_parked_surface_goes_when_its_session_shows_the_recovery_card(cx: &mut TestA
         FakePhase::Attached,
         "the premise: a is parked"
     );
+    push_direct_a(&mut window, |row| row["title"] = json!("renamed"));
+    assert!(view.upgrade().is_some(), "the premise: a stays parked");
 
     push_direct_a(&mut window, |row| {
         row["status"] = json!({"state": "interrupted"});
@@ -7311,6 +7324,46 @@ fn a_parked_surface_goes_when_its_session_shows_the_recovery_card(cx: &mut TestA
     assert_eq!(agents.borrow_mut()[0].0.phase(), FakePhase::Closed);
     assert!(view.upgrade().is_none(), "the pane let the surface go");
     assert_eq!(sent_prompts(&agents, 0), Vec::<String>::new());
+}
+
+/// R-S4T8H, for a session that shows its recovery card by the time it is left: its set is never parked. Specified: a
+/// runs again after a Restart, though its row still says Interrupted, and holds "first" on its way. The terminal is then
+/// reported missing, which brings the card back, as b opens. The pane holds nothing for a as soon as it has switched,
+/// before its follower could have a parked set dropped, and a's stream closes.
+#[gpui::test]
+fn leaving_a_session_in_its_recovery_card_parks_nothing(cx: &mut TestAppContext) {
+    use crate::session_pane::card::restart_finished;
+    let (mut window, agents) = open_direct(cx, &[]);
+    push_direct_a(&mut window, |row| {
+        row["status"] = json!({"state": "interrupted"});
+    });
+    window.cx.update(|_, cx| restart_finished("a", false, cx));
+    settle(window.cx);
+    attach_direct(&mut window, &agents, 1);
+    let set = window.set();
+    let view = window
+        .cx
+        .update(|_, cx| set.read(cx).main().direct_agent().cloned())
+        .expect("direct agent");
+    choose_direct(&mut window, &view);
+    keys(window.cx, "f i r s t enter");
+    assert_eq!(sent_prompts(&agents, 1), ["first"], "the premise: sent");
+    drop((set, view));
+    // Whether the pane parks a's set after each change of the selection. This observer comes after the pane's own.
+    let parked = Rc::new(RefCell::new(Vec::new()));
+    let (seen, pane) = (Rc::clone(&parked), window.pane.downgrade());
+    window.cx.update(|_, cx| {
+        cx.observe_global::<crate::local_state::LocalState>(move |cx| {
+            let parks = pane.read_with(cx, |pane, cx| pane.parks_in_vain(cx));
+            seen.borrow_mut().push(parks.expect("the pane"));
+        })
+        .detach();
+        restart_finished("a", true, cx);
+        assert!(crate::local_state::select("b", cx));
+    });
+    settle(window.cx);
+    assert_eq!(parked.borrow().first(), Some(&false), "never parked");
+    assert_eq!(agents.borrow_mut()[1].0.phase(), FakePhase::Closed);
 }
 
 /// R-A70GF names a send outstanding at a `/clear` as uncertain when the next snapshot shows it neither sent nor held,

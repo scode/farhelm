@@ -25,13 +25,14 @@ Location: `crates/gui/farhelm-gui/src/session_pane.rs:633`.
 SessionPane::sync calls set.reconnect_now only for the mounted session, when mounted.stale was true and the session is
 no longer unavailable (session_pane.rs, 'The host answering again ends every reconnect wait'). It is the only non-button
 caller of TerminalSet::reconnect_now (crates/gui/farhelm-gui/src/terminal/set.rs:1366). Sets in self.parked get no such
-edge: prune_parked only drops them, and card::Follow reports only the open session. On return a parked set is mounted
-through Mounted::new, which sets stale:false, so if the host is already back there is no edge then either. The stream's
-wait ends only on its timer, ReconnectNow or close (crates/farhelm-helm-client/src/terminal.rs, idle()); the default
-ladder is 0.5, 1, 2, 4, 8, 15 s and then a probe every 30 s (crates/farhelm-helm-client/src/reconnect.rs:71-79), so an
-outage of more than about half a minute reaches the 30 s wait. R-58N4A: 'When the host returns, retained terminals retry
-promptly and automatically'. The tested path differs: crates/gui/farhelm-gui/src/terminal/set/tests.rs:6360 reopens the
-session while its host is still away, so the edge is seen, and never detaches the stream.
+edge: prune_parked only drops them, and card::Follow reports the open session's changes and a parked session that is
+over (gone, retired or in its recovery card), not a parked session whose host came back. On return a parked set is
+mounted through Mounted::new, which sets stale:false, so if the host is already back there is no edge then either. The
+stream's wait ends only on its timer, ReconnectNow or close (crates/farhelm-helm-client/src/terminal.rs, idle()); the
+default ladder is 0.5, 1, 2, 4, 8, 15 s and then a probe every 30 s (crates/farhelm-helm-client/src/reconnect.rs:71-79),
+so an outage of more than about half a minute reaches the 30 s wait. R-58N4A: 'When the host returns, retained terminals
+retry promptly and automatically'. The tested path differs: crates/gui/farhelm-gui/src/terminal/set/tests.rs:6360
+reopens the session while its host is still away, so the edge is seen, and never detaches the stream.
 
 Fix: keep a stale reading per parked set and nudge on its recovery, or nudge when a parked set is remounted on a
 reachable host.
@@ -47,7 +48,7 @@ How to verify: by source, or extend
 (crates/gui/farhelm-gui/src/terminal/set/tests.rs:6360) so the row goes stale and fresh again before the session is
 reopened, with the stream in a backoff wait.
 
-The parked half of the fix could share the store watch that
-`review_feedback_queue/trailing-parked-direct-agent-stops-pruning.md` proposes.
+The parked half of the fix could extend the store watch that `card::Follow` now keeps for parked sessions
+(`SessionPane::parks_in_vain`).
 
 Confidence: confirmed by source; not executed.

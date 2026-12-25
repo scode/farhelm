@@ -10,7 +10,8 @@ How the session list follows the same store is R-RXT95 in the session list's INT
 - R-75PZX: The pane follows the connection, keyed on the session through `PerSession`, and the store for the open
   session's recovery card, its host's reachability and whether it is retired; these decide whether it mounts terminals
   and whether they are inert, and when they allow terminals, a set it parked for the session is mounted rather than new
-  ones; the recovery card drops a parked set.
+  ones; it follows the store for its parked sessions too, and drops a parked set as soon as the store shows its session
+  gone, retired or in its recovery card.
 - R-Z8BKW: The trust band keeps its × hide while hidden, so a redraw never brings it back before the question leaves the
   screen, and it is a row of the pane's layout above the terminal, which the terminal's ordinary fit sizes around.
 
@@ -25,13 +26,16 @@ shell tabs and a directly integrated agent's surface in the agent terminal's pla
 unavailable card. A set the pane parked for the session while another session showed (R-CZFGC) does not change that:
 while the unavailable card stands in for the terminals the set stays parked, and once the host answers it is mounted in
 place of new ones, so the session keeps one attachment. The recovery card drops it, parked or not, since nothing
-attaches behind that card (R-S4T8H).
+attaches behind that card (R-S4T8H). The pane follows the store for its parked sessions too, so a parked set goes as
+soon as the store shows its session gone, retired or behind that card (R-CZFGC).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::interruption_drops_the_terminal_and_recovery_mounts_a_new_one,
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::an_interrupted_session_whose_host_drops_away_mounts_no_terminal,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surface_waits_behind_the_unavailable_card_and_returns_when_the_host_answers,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surface_goes_when_its_session_does,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surface_goes_when_its_session_shows_the_recovery_card,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::leaving_a_session_in_its_recovery_card_parks_nothing,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::returning_before_the_agent_is_ready_reuses_the_surface_and_its_stream,
 review
 

@@ -210,37 +210,6 @@
   the same lines and can be fixed with it. About 50 lines, tests included.
 - Execution: planned in `plans/queue/launcher-finds-agents-and-models.md`
 
-## trailing-parked-direct-agent-stops-pruning.md
-
-- Outcome: `fix code`
-- Assessment: You send a message to an agent in the Farhelm chat interface and switch to another session before it
-  settles, so Farhelm keeps the first session's connection alive out of view. If that first session is then deleted or
-  loses its terminal, Farhelm keeps the hidden view and goes on retrying it until you next switch sessions. You mostly
-  see nothing, but a notice about an upload that was cut off there arrives late. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. Hidden sets are dropped only by prune_parked, called only from
-  SessionPane::sync (crates/gui/farhelm-gui/src/session_pane.rs:542, 729-746). The pane learns of store changes only
-  through card::Follow, whose check compares the open session's tuple plus the empty-fleet flag
-  (session_pane/card.rs:361-377) and never looks at parked keys. After one ordinary update following the switch, a
-  change to the parked session leaves that comparison equal, so no sync runs.
-  a_parked_surface_goes_when_its_session_does (terminal/set/tests.rs:6762) pushes no update between the switch and the
-  removal, so it passes for the reason the reviewer gives. park (session_pane.rs:674-690) checks retired and gone but
-  not the recovery card, also as claimed. Limit on the finding: the set is also dropped when its surface settles
-  (session_pane.rs:704-710), so the leak lasts only while it holds unsettled work or a note. Not verified: Not run. How
-  often the hidden view settles by itself once its session is deleted, which would end the leak without a switch, was
-  not traced. Bucket: `high`. `other` fits better: hidden retries and a late notice, with nothing lost and no wrong
-  delivery. What settles it: crates/gui/farhelm-gui/src/direct_agent/CONTRACT.md R-CZFGC: "A UI-session reset or
-  displacement still retires it, as does the store showing the session gone, retired or in its recovery card (nothing
-  attaches behind that card, R-S4T8H)." R-75PZX: "The recovery card drops it, parked or not, since nothing attaches
-  behind that card".
-- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
-  item": the text quoted above states the required behavior, and main contradicts it.
-- Completion criteria: Let the existing follower also track whether any parked session is gone, retired or in its
-  recovery card, so a change triggers the prune, and add the recovery-card check when parking. Push an unrelated update
-  first in the two existing tests. About 60 lines, tests included. Size gate: if the diff goes over about 100 lines
-  (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution
-  blocks and brings the item back to the maintainer.
-- Execution: planned in `plans/queue/direct-history-survives-restart.md`
-
 ## trailing-config-import-modeless-open-panel.md
 
 - Outcome: `fix code`
