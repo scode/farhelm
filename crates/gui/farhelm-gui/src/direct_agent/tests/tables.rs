@@ -1,7 +1,9 @@
 //! Tables in replies as the user meets them: drawn in the real view, scrolled, panned, copied and clicked.
 //!
 //! How a table is recognized, how wide its columns are and which wheel events pan it are tested where they are decided
-//! ([`crate::direct_agent::table`], [`crate::direct_agent::columns`], [`crate::direct_agent::pan`]).
+//! ([`crate::direct_agent::table`], [`crate::direct_agent::columns`], [`crate::direct_agent::pan`]). That the view hands
+//! that decision everything it needs, such as a held Shift or a pointer that moved, and keeps the transcript still while
+//! a table pans, is tested here.
 
 use super::super::columns::tests::{WORKERS, settled_workers};
 use super::super::grid::{MEASURED_ROWS, WEIGHED_TABLES};
@@ -58,15 +60,50 @@ impl Harness<'_> {
             .bounds
     }
 
-    /// A wheel or trackpad event at `at` that moves the content by `x` and `y`.
+    /// A wheel or trackpad event at `at` that moves the content by `x` and `y`, in the middle of a gesture and with no
+    /// key held.
     fn swipe(&mut self, at: gpui::Point<gpui::Pixels>, x: f32, y: f32) {
+        self.swipe_with(at, x, y, Modifiers::none(), gpui::TouchPhase::Moved);
+    }
+
+    /// [`Self::swipe`] with `modifiers` held, at `phase` of its gesture.
+    fn swipe_with(
+        &mut self,
+        at: gpui::Point<gpui::Pixels>,
+        x: f32,
+        y: f32,
+        modifiers: Modifiers,
+        phase: gpui::TouchPhase,
+    ) {
         self.cx.simulate_event(gpui::ScrollEvent {
             position: at,
             delta: gpui::ScrollDelta::Pixels(gpui::point(px(x), px(y))),
-            modifiers: Modifiers::none(),
+            modifiers,
+            touch_phase: phase,
             ..Default::default()
         });
         settle(self.cx);
+    }
+
+    /// Where everything of exactly this name begins, from the top down: the same cell of several equal tables.
+    fn lefts(&mut self, name: &str) -> Vec<gpui::Pixels> {
+        self.each(name).iter().map(|bounds| bounds.left()).collect()
+    }
+
+    /// The bounds of everything of exactly this name in a fresh frame, from the top down, rows scrolled out of view
+    /// included ([`Self::in_view`] tells).
+    fn each(&mut self, name: &str) -> Vec<gpui::Bounds<gpui::Pixels>> {
+        test_support::frame(self.cx)
+            .iter()
+            .filter(|node| node.label.as_deref() == Some(name))
+            .map(|node| node.bounds)
+            .collect()
+    }
+
+    /// Whether what is drawn at `bounds` is all on screen, not scrolled out of the transcript.
+    fn in_view(&mut self, bounds: gpui::Bounds<gpui::Pixels>) -> bool {
+        let transcript = self.place(super::super::view::TRANSCRIPT_STOP_LABEL);
+        transcript.top() <= bounds.top() && bounds.bottom() <= transcript.bottom()
     }
 
     /// Draw the pane `width` wide.
@@ -261,48 +298,141 @@ fn vertical_turns_over_a_table_scroll_as_over_prose(cx: &mut TestAppContext) {
 /// Why this matters: the columns that don't fit can only be read by panning, and a pan that also moved the transcript,
 /// or another table, would lose the row the reader was on.
 ///
-/// Specified: a sideways swipe over one of two equal tables moves all of that table's rows together, leaves the other
-/// table and the transcript where they are, and stops at both ends without scrolling anything.
+/// Specified: with the transcript scrolled so that it could go either way, a sideways swipe over one of two equal tables
+/// moves all of that table's rows together and leaves the other table and the transcript where they are. The table stops
+/// at both ends, and a swipe that goes on there still doesn't scroll the transcript.
 #[gpui::test]
 fn a_sideways_swipe_pans_one_table(cx: &mut TestAppContext) {
     let mut h = harness(cx);
+    let above = format!("prose here\n{}\n{}", "line\n".repeat(7), wide(2));
+    let below = format!("{}\n\n{}", wide(2), "line\n".repeat(80));
     h.attach(snapshot(
         vec![
-            reply(&wide(2)),
+            reply(&above),
             notice("between"),
-            reply(&wide(2)),
+            reply(&below),
             notice("after"),
         ],
         None,
         Vec::new(),
     ));
-    let lefts = |h: &mut Harness<'_>, name: &str| -> Vec<gpui::Pixels> {
-        test_support::frame(h.cx)
-            .iter()
-            .filter(|node| node.label.as_deref() == Some(name))
-            .map(|node| node.bounds.left())
-            .collect()
-    };
-    let before = lefts(&mut h, "Title 0: cell0x0");
-    assert_eq!(before.len(), 2, "the premise: two tables");
-    let (offset, _) = h.scroll();
+    h.choose();
+    keys(h.cx, "shift-tab home tab");
+    let prose = h.place("prose here").center();
+    h.swipe(prose, 0., -60.);
+    let (offset, max) = h.scroll();
+    assert!(
+        -max + px(60.) < offset && offset <= px(-60.),
+        "the premise: room both ways: {offset:?} of {max:?}"
+    );
+    let before = h.lefts("Title 0: cell0x0");
+    let cells = h.each("Title 1: cell1x1");
+    assert!(
+        cells.len() == 2 && cells.into_iter().all(|cell| h.in_view(cell)),
+        "the premise: two tables in view"
+    );
     let at = h.place("Title 1: cell1x1").center();
-    h.swipe(at, -40., 6.);
+    // Checked after each swipe: one back the other way could undo what one of them scrolled.
+    let pan = |h: &mut Harness<'_>, x: f32, y: f32| {
+        h.swipe(at, x, y);
+        assert_eq!(h.scroll().0, offset, "{x} {y}: the transcript stays");
+    };
+    pan(&mut h, -40., 6.);
     for name in ["Title 0", "Title 0: cell0x0", "Title 0: cell1x0"] {
-        assert_eq!(
-            lefts(&mut h, name),
-            [before[0] - px(40.), before[1]],
-            "{name}"
-        );
+        assert_eq!(h.lefts(name), [before[0] - px(40.), before[1]], "{name}");
     }
-    h.swipe(at, -100_000., 0.);
+    pan(&mut h, -100_000., 0.);
     let last = h.place("Title 13").right();
-    h.swipe(at, -50., 0.);
+    pan(&mut h, -50., 0.);
     assert_eq!(h.place("Title 13").right(), last, "stops at the right");
     assert!(last <= px(PANE.0), "the last column is in view: {last:?}");
-    h.swipe(at, 100_000., 0.);
-    assert_eq!(lefts(&mut h, "Title 0: cell0x0"), before);
+    pan(&mut h, 100_000., 0.);
+    assert_eq!(h.lefts("Title 0: cell0x0"), before);
+    pan(&mut h, 50., 0.);
+    assert_eq!(h.lefts("Title 0: cell0x0"), before, "stops at the left");
+}
+
+/// Why this matters: a plain mouse has only the one wheel, so Shift is how its user sees the columns that don't fit. The
+/// decision is [`crate::direct_agent::pan`]'s, which can only make it if the view says that Shift is held.
+///
+/// Specified: a vertical wheel turn with Shift held over a wide table pans it by that distance and leaves the transcript
+/// where it is, though there is room to scroll.
+#[gpui::test]
+fn a_wheel_turned_with_shift_pans_the_table(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let text = format!("{}\n\n{}", wide(3), "line\n".repeat(80));
+    h.attach(snapshot(
+        vec![reply(&text), notice("after")],
+        None,
+        Vec::new(),
+    ));
+    h.choose();
+    keys(h.cx, "shift-tab home tab");
+    let (offset, max) = h.scroll();
+    assert!(
+        offset == px(0.) && max > px(60.),
+        "the premise: at the top with room below: {offset:?} of {max:?}"
+    );
+    let left = h.place("Title 0").left();
+    let at = h.place("Title 1: cell1x1").center();
+    h.swipe_with(at, 0., -60., Modifiers::shift(), gpui::TouchPhase::Moved);
+    assert_eq!(h.place("Title 0").left(), left - px(60.));
     assert_eq!(h.scroll().0, offset);
+}
+
+/// Why this matters: what is left of a pan's momentum must not move another table that comes under the pointer, but a
+/// user who swipes again, or first moves the pointer to another table, means that one. Without this the new swipe does
+/// nothing until the user happens to pause. The view has to tell [`crate::direct_agent::pan`] of both.
+///
+/// Specified: after a pan of one table, a sideways event over a second one pans nothing. With no time passing, so that no
+/// pause ends the pan, the next one pans the second table if it begins a gesture, or if the pointer moved before it.
+#[gpui::test]
+fn a_new_gesture_or_a_moved_pointer_lets_go_of_a_table(cx: &mut TestAppContext) {
+    for moves in [false, true] {
+        let mut app = cx.new_app();
+        let mut h = harness(&mut app);
+        h.attach(snapshot(
+            vec![
+                reply(&wide(2)),
+                notice("between"),
+                reply(&wide(2)),
+                notice("after"),
+            ],
+            None,
+            Vec::new(),
+        ));
+        let [first, second] = h.each("Title 1: cell1x1")[..] else {
+            panic!("the premise: two tables");
+        };
+        assert!(
+            h.in_view(first) && h.in_view(second),
+            "the premise: both in view"
+        );
+        let left = h.lefts("Title 0")[0];
+        let panned = left - px(40.);
+        let began = h.cx.executor().now();
+        h.swipe(first.center(), -40., 0.);
+        h.swipe(second.center(), -40., 0.);
+        assert_eq!(
+            h.lefts("Title 0"),
+            [panned, left],
+            "the premise: the pan is still the first table's"
+        );
+        if moves {
+            h.rest_on(second.center());
+            h.swipe(second.center(), -40., 0.);
+        } else {
+            let begins = gpui::TouchPhase::Started;
+            h.swipe_with(second.center(), -40., 0., Modifiers::none(), begins);
+        }
+        assert_eq!(
+            h.lefts("Title 0"),
+            [panned, panned],
+            "pointer moved: {moves}"
+        );
+        assert_eq!(h.cx.executor().now(), began, "the premise: no pause");
+        app.quit();
+    }
 }
 
 /// Why this matters: the arrows are how a reader sees that a wide table goes on. An arrow the table was panned to the end
@@ -1997,19 +2127,12 @@ fn a_long_scroll_across_tables_matches_plain_lines(cx: &mut TestAppContext) {
         ));
         h.choose();
         keys(h.cx, "shift-tab home tab");
-        let lefts = |h: &mut Harness<'_>| -> Vec<gpui::Pixels> {
-            test_support::frame(h.cx)
-                .iter()
-                .filter(|node| node.label.as_deref() == Some("Title 1"))
-                .map(|node| node.bounds.left())
-                .collect()
-        };
         let view = h.place(super::super::view::TRANSCRIPT_STOP_LABEL);
         if pan != 0. {
             h.swipe(view.center(), pan, 0.);
         }
         let at = gpui::point(view.center().x, view.top() + view.size.height * down);
-        let before = lefts(&mut h);
+        let before = h.lefts("Title 1");
         let mut seen = Vec::new();
         for (x, y) in &gesture {
             // Over prose, a sideways event scrolls down or up instead, as in any other list.
@@ -2025,7 +2148,7 @@ fn a_long_scroll_across_tables_matches_plain_lines(cx: &mut TestAppContext) {
             "the premise: past both"
         );
         // Only the two sideways turns pan. They cancel out, except at an end, which stops the one going past it.
-        let after = lefts(&mut h);
+        let after = h.lefts("Title 1");
         assert_eq!(after.len(), before.len());
         for (now, then) in after.iter().zip(&before) {
             assert!((*now - *then).abs() <= px(9.), "{before:?} {after:?}");

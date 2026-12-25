@@ -79767,3 +79767,44 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `ouokxynmwmoo`, bookmark
   `plan/tests-direct-agent/02-ended-calls`,
   [#6621](https://github.com/scode/farhelm/pull/6621/changes).
+
+## trailing-sideways-swipe-test-cannot-scroll.md
+
+- Outcome: `fix code`
+- Assessment: Swiping sideways over a wide table should move the table and not the conversation. The test uses a
+  conversation so short that it could not scroll anyway, so it would pass even if the swipe did move the conversation.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs:213 uses two two-row tables plus notices and never asserts
+  that the transcript has room to scroll. Partial cover exists: `panning_does_not_follow_new_output` (259) and a later
+  test (about 1865-1925) that compares the scroll offset of crooked gestures over tables with prose. Not verified: That
+  the content fits the test window was estimated from the row count, not measured by running it. Bucket: `other`. other
+  is right: the shipped code is correct.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Add lines above and below, scroll to the middle, and assert room both ways before the swipe.
+  About 12 lines, tests included.
+- Execution: Fixed as decided. Change `kqlqvuyvosxv`, bookmark
+  `plan/tests-direct-agent/03-table-panning`,
+  [#6622](https://github.com/scode/farhelm/pull/6622/changes).
+
+## table-pan-wiring-untested.md
+
+- Outcome: `fix code`
+- Assessment: Holding Shift while scrolling moves a wide table sideways, and each new swipe decides afresh what it
+  moves. If a later change disconnected either one, no test would notice. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs:61 `swipe` always sends no
+  modifiers and the default phase, and no direct_agent test sends a wheel event with Shift or a touch phase. The
+  untested wiring is view.rs `table_wheel` (about 7968-7990: shift and `touch_phase == Started`) and
+  `pans.pointer_moved()` at view.rs:9641. The gesture logic itself has unit tests. Not verified: No mutation was run.
+  Bucket: `other`. other is right: the shipped code is correct.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Two view-level tests through a swipe helper that takes modifiers and phase: Shift with a vertical
+  wheel, and a new gesture or pointer move that ends the previous claim. About 45 lines, tests included.
+- Execution: Fixed as decided. Change `kqlqvuyvosxv`, bookmark
+  `plan/tests-direct-agent/03-table-panning`,
+  [#6622](https://github.com/scode/farhelm/pull/6622/changes).
