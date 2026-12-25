@@ -42,3 +42,6 @@ retired: R-EDHH3
   result whose key changed. The rule had also named test discovery revisions, which do not exist: the account counts key
   changes and answers, and a Test moves neither. Source: triage outcome `key-form-keeps-outcome-of-replaced-key.md`,
   plan `settings-pages-keep-edits`.
+- 2026-12-24 (R-YBFYG): the maintainer decided that an import also resets the shared choices that save at once, so that
+  a message goes away with what it is about, and that no import counter is added for reads that answer late. Source:
+  triage outcome `trailing-config-replaced-stale-refusals.md`, plan `settings-pages-keep-edits`.

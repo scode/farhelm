@@ -27,8 +27,10 @@ use gpui::{
 use super::Section;
 use super::choices::Choice;
 use super::tests::{
-    CHECKOUTS_FAILED, DIALOG_BODY, Field, checkouts_row, click_section, heading, label_of,
-    open_rail_serving, open_settings, reach, refuse_after, sent, show_checkouts, shows_whole,
+    BOTH, CHECKOUTS_FAILED, DIALOG_BODY, Field, PROGRAM, appearance_chosen, checkouts_row,
+    click_section, drawn, heading, idle_value, into_view, label_of, link_chosen, one_save,
+    open_rail_serving, open_settings, push, reach, refuse_after, sent, show_checkouts, shows_whole,
+    switch_on,
 };
 use super::transfer::{CREDENTIALS_ID, EXPORT_ID, IMPORT_ID, OUTCOME_ID, TUNNELS_ID};
 use crate::actions::THIS_PLATFORM;
@@ -1703,6 +1705,85 @@ fn a_successful_import_takes_an_unseen_refusals_mark_away(cx: &mut TestAppContex
     click(cx, "settings-footer-close");
     settle(cx);
     assert!(!any_open(cx), "nothing holds the close");
+}
+
+/// R-YBFYG and R-1PRZX: a refused immediate choice keeps its failure line until its next save, and after an import that
+/// line would stand beside an imported value it says nothing about, as if the import had failed there. Specified: with
+/// Skip session confirmations, the idle timeout, Appearance and the link choice each refused once and showing their
+/// failure lines, a successful import and the helm's push of the imported preferences leave each page showing the
+/// imported value and no failure line.
+#[gpui::test]
+fn a_successful_import_takes_earlier_choice_failures_away(cx: &mut TestAppContext) {
+    let skip = Choice::SkipSessionConfirmations.id();
+    let choices = [
+        (
+            Section::Sessions,
+            None,
+            skip,
+            Choice::SkipSessionConfirmations.error_id(),
+        ),
+        (
+            Section::Hosts,
+            Some(super::choices::IDLE_ID),
+            "settings-idle-auto-suspend-option-120",
+            "settings-idle-error".to_owned(),
+        ),
+        (
+            Section::Appearance,
+            None,
+            "settings-appearance-Light",
+            super::appearance::ERROR_ID.to_owned(),
+        ),
+        (
+            Section::Terminal,
+            None,
+            BOTH,
+            super::terminal::ERROR_ID.to_owned(),
+        ),
+    ];
+    let (mut fake, served) = FakeTransfers::new();
+    let (mut helm, cx, _gear) =
+        open_rail_serving(cx, &Preferences::default(), Vec::new(), Some(served));
+    open_settings(cx);
+    for (section, menu, choice, error) in &choices {
+        click_section(cx, section.clone());
+        sent(&mut helm);
+        if let Some(menu) = *menu {
+            into_view(cx, menu);
+            click(cx, menu);
+        }
+        click(cx, choice);
+        let (save, _) = one_save(&mut helm);
+        helm.reply(save, 503, Some(serde_json::json!("fixture save refused")));
+        settle(cx);
+        assert!(drawn(cx, error), "the premise: {error} is shown");
+    }
+
+    click_section(cx, Section::Transfer);
+    import_and_inspect(&mut fake, cx, inspection("1.2.3", "1.2.3"));
+    let answer = confirm(&mut fake, cx);
+    let stored = Preferences {
+        skip_session_confirmations: Some(true),
+        idle_auto_suspend_minutes: Some(47),
+        appearance: Some("dark".into()),
+        terminal_link_click: Some("program".into()),
+        ..Preferences::default()
+    };
+    push(&mut helm, &stored, cx);
+    answer.answer(Ok(imported()));
+    settle(cx);
+    assert!(label_of(cx, "prompt").is_none(), "the import succeeded");
+
+    for (section, _, _, error) in &choices {
+        click_section(cx, section.clone());
+        assert!(!drawn(cx, error), "{error} is gone");
+        match section {
+            Section::Sessions => assert_eq!(switch_on(cx, skip), Some(true)),
+            Section::Hosts => assert_eq!(idle_value(cx), "47 minutes"),
+            Section::Appearance => assert_eq!(appearance_chosen(cx), Some("Dark")),
+            _ => assert_eq!(link_chosen(cx), Some(PROGRAM)),
+        }
+    }
 }
 
 // ---- Search and the Sessions help ------------------------------------------------------------------------------------

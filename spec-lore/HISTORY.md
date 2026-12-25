@@ -9,6 +9,10 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-24 (R-1PRZX): the maintainer approved that the error beside a refused session-confirmation switch also ends
+  with a configuration import that may have replaced the choice, in the rule's exact new wording. Which confirmations
+  are skipped, and when they come back, did not change (R-SMCM7). Source: planning questions of plan
+  `settings-pages-keep-edits`, triage outcome `trailing-config-replaced-stale-refusals.md`.
 - 2026-12-24 (R-NS0X3): a close first shows a refused page Save that nobody has seen. The maintainer decided that a
   refusal does not pull the user back to its page and stays there; the plan added this step, because a refused checkout
   value leaves no unsaved edit and Settings could otherwise close with the failure unseen (R-0GZCQ). Source: triage

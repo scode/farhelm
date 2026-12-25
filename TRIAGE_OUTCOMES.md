@@ -1251,27 +1251,6 @@
   terminal host module to both dependency lists. No code change.
 - Execution: planned in `plans/queue/rules-reach-their-code.md`
 
-## trailing-config-replaced-stale-refusals.md
-
-- Outcome: `fix code`
-- Assessment: A switch in Settings failed to save, and you then import a configuration. The old error stays under the
-  switch although the import replaced its value. Much more rarely, a switch can briefly show its value from before the
-  import when you return to its page. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  settings.rs, configuration_replaced (about 2025-2052) resets the loaded sections but not the preference switches,
-  Appearance, the terminal link choice or the idle timeout; its comment says they 'already show the pushed preference
-  row', which is true of the value, not the error. Draft (drafts.rs) keeps a refusal: follow does not clear it, and only
-  a new save or a new draft does. The late-read part also holds: reads of the ready-checkout, trust and hook switches
-  write their answer with no check that an import happened (settings.rs, show and trust_known; configured.rs,
-  read_answered), and a fresh read corrects them on the next visit. Not verified: That a slow read can really still be
-  out when an import commits. The app keeps reads and the import on different routes by the finding's reading. Bucket:
-  `other`. 'other' is right: a stale message.
-- Decision: One question settled 22 findings: "Should what's on screen catch up once the situation it describes is
-  over?" The maintainer chose "Fix them all" on 2026-12-24: A message is tied to what it is about and goes away with it.
-  For this finding that means `fix code`.
-- Completion criteria: Reset the four kinds of drafts in the same function. Leave out the import counter for late reads.
-  About 30 lines, tests included.
-- Execution: planned in `plans/queue/settings-pages-keep-edits.md`
-
 ## trailing-launcher-reset-choices-missing-busy-guard.md
 
 - Outcome: `fix code`

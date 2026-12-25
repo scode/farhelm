@@ -23,11 +23,11 @@
 //!   so the launcher refuses a launch meanwhile (R-0762X) and the key is freed when the request ends even if this
 //!   page is gone; an import is in turn refused while a launch, a host-registry change, another Settings save, an
 //!   unanswered Tensorlake key question, or a leftover list's Delete question or Delete is out (R-818J3). An import
-//!   that did, or may have, replaced the configuration resets every lazily loaded Settings section
-//!   ([`SettingsDialog::configuration_replaced`]), so each reads what the helm now holds the next time it shows, and
-//!   closes the question; only a refusal given before anything changed keeps it open. The line under the buttons
-//!   records every outcome, so it survives a cancelled question. Settings stays open until a request that is out has
-//!   settled, so only a reset can lose one's outcome, and the notice about the lost connection covers that.
+//!   that did, or may have, replaced the configuration resets every lazily loaded Settings section and the choices
+//!   that save at once ([`SettingsDialog::configuration_replaced`]), so each reads what the helm now holds the next
+//!   time it shows, and closes the question; only a refusal given before anything changed keeps it open. The line under
+//!   the buttons records every outcome, so it survives a cancelled question. Settings stays open until a request that is
+//!   out has settled, so only a reset can lose one's outcome, and the notice about the lost connection covers that.
 //!
 //! Everything the bundle says about itself (its version, the names of what blocks an import) and every local path is
 //! untrusted display text: it reaches the screen and assistive technology only as [`HostText`] (R-07RYQ), never
