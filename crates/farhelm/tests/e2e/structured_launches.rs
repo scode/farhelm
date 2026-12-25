@@ -1005,6 +1005,63 @@ fn assert_codex_effort_is_off_the_command_line(words: &[String]) {
     );
 }
 
+/// The real-agent Grok check asks the supervisor whether Farhelm would
+/// refuse the installed Grok Build at Restart, because its own session is
+/// wrapped and so never checked. That answer has to come from the real check.
+///
+/// Spec: for an unwrapped Grok Build launch the supervisor's test seam runs
+/// `grok --version` from the login shell's `PATH`, accepts a 2.x answer and
+/// returns Farhelm's refusal for a 1.x one. For a wrapped launch, which the
+/// product does not check (R-XQKAZ), it returns an error without running
+/// `grok`, so a caller cannot mistake "not checked" for "accepted".
+#[farhelm_testtrace::test]
+async fn the_grok_version_seam_answers_only_for_a_launch_farhelm_checks() {
+    let fixture = fake_harness();
+    let h = harness_with_seams(
+        SupervisorTimeouts::default(),
+        fixture.login_shell_seams(scopeless_seams()),
+    )
+    .await;
+    let selection = LaunchSelection {
+        custom_agent: None,
+        permission_flags: None,
+        harness: LaunchHarness::GrokBuild,
+        model: None,
+        effort: None,
+        permissions: None,
+        wrapper_prefix: None,
+        container: None,
+        workspace_trust: None,
+    };
+    let wrapped = LaunchSelection {
+        wrapper_prefix: Some(vec!["env".to_string()]),
+        ..selection.clone()
+    };
+    let work = fixture.work().to_str().unwrap();
+    let check = async |selection: &LaunchSelection| {
+        let launch = farhelm_helm::compile_agent_launch(selection.clone()).unwrap();
+        h.sup.check_restart_version_for_test(&launch, work).await
+    };
+
+    check(&selection)
+        .await
+        .expect("the fixture's 2.x answer is accepted");
+
+    let probed = fixture.downgrade_grok();
+    let error = check(&wrapped).await.unwrap_err().to_string();
+    assert!(error.contains("checks no version"), "{error}");
+    assert!(
+        !probed.try_exists().unwrap(),
+        "a wrapped launch runs nothing"
+    );
+    let refusal = check(&selection).await.unwrap_err().to_string();
+    assert!(probed.try_exists().unwrap(), "premise: 1.x was asked");
+    assert!(
+        refusal.contains("couldn't verify Grok Build 2.x"),
+        "{refusal}"
+    );
+}
+
 /// Send the already compiled launch an older helm on this protocol could send.
 ///
 /// The supervisor must still accept it. Only the executable path is private to

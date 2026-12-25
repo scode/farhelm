@@ -52,7 +52,11 @@ async fn base_session(kind: LaunchHarness, profile: &Harness) -> DriftResult {
         // Codex's modal and Muse's startup redraw can lose input. Trust only the test workspace for this launch.
         workspace_trust: profile.trust_at_launch.then_some(true),
     };
+    let plain = selection.clone();
     with_drift_supervisor(profile, selection, None, async |env, launch| {
+        if kind.requires_unified_version_check() {
+            check_restart_version(&env, plain).await?;
+        }
         env.with_session(
             launch.clone(),
             farhelm_helm::CreateExtras::default(),
@@ -61,6 +65,23 @@ async fn base_session(kind: LaunchHarness, profile: &Harness) -> DriftResult {
         .await
     })
     .await
+}
+
+/// Fail when the version check Farhelm runs before a Restart would refuse the installed program, with its message.
+///
+/// The case's own session cannot show this: Farhelm checks only an unwrapped launch (R-XQKAZ), and the drift fixture
+/// puts an `env` wrapper in front of every Grok launch. So `plain`, the case's choices without that wrapper, goes to
+/// the product's check directly. The runner has its own, laxer version test, which decides only whether a case can
+/// run. The check only asks for the version, so it needs none of the private configuration.
+async fn check_restart_version(env: &DriftEnv<'_>, plain: LaunchSelection) -> DriftResult {
+    let launch = farhelm_helm::compile_agent_launch(plain).map_err(anyhow::Error::msg)?;
+    let work = env.work.to_str().context("the workspace is not UTF-8")?;
+    env.sup
+        .check_restart_version_for_test(&launch, work)
+        .await
+        .context("Farhelm would refuse to restart the installed program")?;
+    println!("Farhelm's version check before a Restart accepts the installed program");
+    Ok(())
 }
 
 /// Every base case answers a workspace trust question in its empty directory, if one appears, and completes a real

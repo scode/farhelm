@@ -939,27 +939,6 @@
   refused count, the free slots and the checked or queued items in the summary line. No code change.
 - Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
-## trailing-grok-drift-wrapper-bypasses-version-gate.md
-
-- Outcome: `fix code`
-- Assessment: Before starting Grok, Farhelm asks it for its version and refuses anything it does not recognize. If a new
-  Grok release changes how it prints its version, every ordinary Grok launch would be refused, while the maintainer's
-  live Grok checks would all pass. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. Farhelm
-  checks the version only when the launch has no wrapper (requires_grok_build,
-  crates/farhelm-supervisor/src/launch.rs:2215-2218; R-XQKAZ). compile_drift_launch always adds one for Grok, to set its
-  private folder (crates/farhelm/tests/e2e/real_agent_capture/drift/mod.rs). Farhelm accepts a single line of normal
-  output within 5 seconds (is_grok_build_2 and grok_version_output), while the runner's own probe reads the first line,
-  mixes in error output (scripts/harness_upgrades.py:107-119) and allows more time. The function names and lines in the
-  finding have moved. Today ten categories have a Grok case, not eight. Bucket: `other`. `other` is right: the harm
-  stays in opt-in maintainer tooling.
-- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
-  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
-  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
-  that means `fix code`.
-- Completion criteria: In Grok's base case, run Farhelm's own version check against the installed program through a
-  small test seam. Alternatively, make the runner's probe as strict as the product's. About 45 lines, tests included.
-- Execution: planned in `plans/queue/tests-real-agents.md`
-
 ## trailing-manifests-omit-grok-and-delete-consent.md
 
 - Outcome: `fix spec`

@@ -49,7 +49,8 @@ refusal before the first successful turn gives COULD NOT RUN. After a successful
 
 Use `--harness grok` for Grok Build 2.x. This is the drift runner's name. Farhelm's launch choice is
 `--agent grok-build`. To check all Grok cases on the installed version, run
-`python3 -B scripts/run-harness-drift.py --no-upgrade --harness grok --category all`.
+`python3 -B scripts/run-harness-drift.py --no-upgrade --harness grok --category all`. Grok's `base` case fails when the
+version check Farhelm runs before a Restart would refuse the installed Grok Build.
 
 `--list` builds the e2e binary and prints the discovered `category/harness` pairs without starting agents or upgrading
 them. It lists all categories by default and accepts the same filters. These cases are ignored in normal nextest, CI,
