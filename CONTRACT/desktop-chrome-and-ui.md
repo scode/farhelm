@@ -40,7 +40,11 @@ keyboard-focus part; the session list's own rows and filters are in the session-
   sidebar's app bar at 48px high.
 - R-N25GD: On macOS the two top rows form a full-width title band: dragging its empty background moves the window and
   double-clicking zooms (background defined in detail).
-- R-ZF97Y: The Linux window layout keeps its existing appearance and gains no title-band drag or zoom behavior.
+- R-ZF97Y: On Linux the app's own rows keep their existing appearance and gain no title-band drag or zoom behavior; the
+  title bar the window may draw above them is R-8DCBW's.
+- R-8DCBW: On Linux, where the compositor draws no title bar, the main window and the notices window draw one of their
+  own, except in fullscreen: the title, Minimize, Maximize or Restore, and Close, with dragging and double-clicking on
+  its background, and without a click or drag taking keyboard focus (in detail).
 - R-M3ANW: In narrow macOS windows the app-level row stays fixed above both scrolling panes so horizontal scrolling
   cannot move controls under the native window buttons.
 - R-7V291: Startup and authentication error screens keep their content clear of the native window controls.
@@ -320,6 +324,32 @@ test:crates/gui/farhelm-gui/src/desktop/tests.rs::with_no_session_open_the_empty
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/desktop/tests.rs::the_window_options_give_the_band_the_title_bar_only_on_macos, review
+
+### R-8DCBW: The title bar Farhelm draws on Linux
+
+The bar shows on Linux while the compositor leaves the window decorations to the app (GNOME does; KDE draws its own) and
+the window isn't fullscreen. It sits above the app's own rows, which R-ZF97Y covers.
+
+It holds the window's title and three buttons: Minimize, Maximize (Restore while the window is maximized) and Close.
+Close closes the bar's own window. Dragging the bar's background or title moves the window, and double-clicking there
+maximizes or restores it.
+
+A click on a button and a drag leave keyboard focus where it was, though Tab still reaches the buttons. The main
+window's bar does nothing while a dialog is open in it.
+
+Why: without it, the window could not be moved, maximized or closed with the pointer there.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/desktop/linux_title_bar/tests.rs::the_bar_shows_only_on_linux_without_the_compositors_decorations,
+test:crates/gui/farhelm-gui/src/desktop/linux_title_bar/tests.rs::the_bar_holds_the_title_and_three_named_buttons,
+test:crates/gui/farhelm-gui/src/desktop/linux_title_bar/tests.rs::a_maximized_windows_bar_offers_restore,
+test:crates/gui/farhelm-gui/src/desktop/linux_title_bar/tests.rs::the_bars_buttons_minimize_maximize_and_close_their_window,
+test:crates/gui/farhelm-gui/src/desktop/linux_title_bar/tests.rs::the_bars_background_drags_and_zooms_and_leaves_focus_alone,
+test:crates/gui/farhelm-gui/src/desktop/linux_title_bar/tests.rs::a_click_on_the_bars_buttons_leaves_focus_where_it_was,
+review
+
+open-question: whether the bar should keep working while a dialog is open. The sentence about dialogs says what the app
+does today.
 
 ### R-M3ANW: Narrow macOS windows
 

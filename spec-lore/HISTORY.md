@@ -2388,6 +2388,10 @@ retired: R-M5WZD
 - 2026-12-24 (R-NHE74): the maintainer approved the wording that the window also shows the MIT notices of the OpenCode,
   OMP and Muse marks. Until then those notices were only in the source repository; source: triage outcome
   `harness-marks-ship-without-licenses.md`, plan `app-starts-and-explains`.
+- 2026-12-24 (R-ZF97Y, R-8DCBW): the maintainer decided that the title bar Farhelm draws on Linux, where the compositor
+  draws none, is written into the rules. Until then R-ZF97Y read as if it forbade the bar. The coordinator of the move
+  to the current GUI had settled the bar itself on 2026-11-13 and 2026-11-14; no approval by the maintainer from that
+  time is known; source: triage outcome `linux-title-bar-missing-from-spec.md`, plan `rules-hosts-and-app`.
 - 2026-12-24 (R-PQG7D, R-81K6B): the maintainer accepted that a window closed maximized reopens maximized also on a
   display its old frame does not fit, with the safe size behind it. The rule had promised the safe size alone; source:
   triage outcome `unfitting-frame-reopens-maximized.md`, plan `rules-hosts-and-app`.

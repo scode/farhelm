@@ -80966,3 +80966,28 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `rwousylt`, bookmark
   `plan/rules-hosts-and-app/14-checks-share-their-places`,
   [#6636](https://github.com/scode/farhelm/pull/6636/changes).
+
+## linux-title-bar-missing-from-spec.md
+
+- Outcome: `fix spec`
+- Assessment: On GNOME, Farhelm draws its own title bar so that you can move, maximize and close the window. The rules
+  never mention it, and one says the Linux window gets no dragging. Someone following them could remove it and leave you
+  with a window you can't move with the mouse. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. R-ZF97Y: "The Linux window layout keeps its existing appearance and gains no title-band drag or zoom
+  behavior." desktop/linux_title_bar.rs:1-31 describes the drawn bar as "recorded as a deviation from R-ZF97Y" and says
+  when it was settled (2026-11-13 and 2026-11-14, with the migration's coordinator). The record is in
+  docs/gpui/parity/desktop-integration-and-linux-packaging.md. In the spec files only the scope line of
+  desktop/CONTRACT.md mentions a title bar. TODO.md lists untested behavior of the bar on real GNOME and KDE, not the
+  missing rule. Not verified: Whether the maintainer personally approved the bar; the code says the coordinator settled
+  it. Bucket: `other`. `other` is right; the shipped behavior is the intended one.
+- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
+  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
+  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
+  For this finding that means `fix spec`. Rules to change: R-ZF97Y.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add a rule
+  for the drawn bar: when it shows, its three buttons, dragging and double-clicking, and that it leaves focus alone.
+  Limit R-ZF97Y to the app's own rows, citing the existing tests. The smaller shape is one exception sentence in
+  R-ZF97Y. No code change.
+- Execution: Fixed as decided. Change `ykzzwzwq`, bookmark
+  `plan/rules-hosts-and-app/15-linux-title-bar`,
+  [#6637](https://github.com/scode/farhelm/pull/6637/changes).
