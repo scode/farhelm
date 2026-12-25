@@ -492,6 +492,12 @@ retired: R-KCWCF
   sandbox sessions trust their folder. Restart with and sandboxes created with Add host follow the switch, so both were
   wrong. The rewrite had also dropped the Command exclusion and the warning that an automatically approved agent can
   choose any folder; source: triage outcome `trailing-agent-trust-scope-disclosure-inaccurate.md`
+- 2026-12-24 (R-D30DP, R-4MQ7F): asked whether an action that fails, is refused or is dropped should always say so where
+  the user is looking, the maintainer chose "Fix them all". For a dictated prompt whose terminal agent reads ended when
+  the upload finishes, that means typing nothing and keeping the recording with its uploaded copy, as for a waiting
+  agent. Only delivery asks for the ended status. The planner kept it out of starting a recording and of Send, because
+  the row can lag after a Restart and would refuse a running agent. Source: triage outcome
+  `trailing-terminal-voice-fails-open-on-ended-status.md`, plan `voice-stops-and-sends`.
 - 2026-12-24 (R-6VHWT): asked whether a group of separate, ordinary bugs should be fixed, the maintainer chose "Fix them
   all". For a lone dictation modifier used to type a character or shortcut where dictation can't start, that means the
   refusal goes as soon as the other key joins. Showing it only once the modifier is released alone was the other shape

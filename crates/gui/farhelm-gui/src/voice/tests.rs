@@ -250,6 +250,10 @@ mod saved {
                 Stopped::NotSent(Undelivered::AgentEnded),
             ),
             (
+                r#"{"why":"not_sent","detail":"read_ended"}"#,
+                Stopped::NotSent(Undelivered::ReadEnded),
+            ),
+            (
                 r#"{"why":"not_sent","detail":"disconnected"}"#,
                 Stopped::NotSent(Undelivered::Disconnected),
             ),

@@ -75513,3 +75513,27 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `rnqyvkulmorq`, bookmark
   `plan/voice-stops-and-sends/02-refusal-message`,
   [#6478](https://github.com/scode/farhelm/pull/6478/changes).
+
+## trailing-terminal-voice-fails-open-on-ended-status.md
+
+- Outcome: `fix code`
+- Assessment: You dictate to an agent in a terminal, and the agent ends just as the recording finishes uploading.
+  Farhelm may type the message at the ended agent, where it goes nowhere, instead of showing where the recording was
+  saved. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. voice_destination_status in
+  crates/gui/farhelm-gui/src/terminal/attached.rs ~1715-1730 checks the exit seen by the terminal, but returns any
+  session status, ended ones included, and ignores that the row may be stale. upload_input ~1861-1885 withholds only for
+  Waiting and omits Enter only for Unknown. So an ended status whose exit the terminal has not seen yet still types and
+  submits. R-D30DP does not mention ended statuses. Not verified: How often the session status arrives before the
+  terminal's own exit; the window looks short. Bucket: `other`. Other fits because of the tiny window, though the loss
+  itself is of user work.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
+  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
+  versus extreme complexity tradeoff."
+- Completion criteria: Match the status exhaustively and show the saved path for ended ones. Do it with
+  upload-into-ended-terminal-vanishes.md, or inside keep-dictated-speech. About 50 lines, tests included.
+- Execution: Fixed as decided. Change `xyronyqwoykz`, bookmark
+  `plan/voice-stops-and-sends/03-ended-agent`,
+  [#6479](https://github.com/scode/farhelm/pull/6479/changes).

@@ -45,8 +45,8 @@ connection for dictation.
 - R-MC1DX: Send closes the microphone and uploads a WAV as a session attachment. If the upload fails, keep the recording
   with the reason, Send to retry and Discard. At ten minutes of audio send automatically and tell the user. Never upload
   empty audio.
-- R-D30DP: Type nothing for a reported Waiting status at delivery or after a switch, detach or inert state. An upload
-  goes on after a switch. Keep the recording at its session, where a new Send inserts the uploaded path without
+- R-D30DP: Type nothing for a reported Waiting or ended status at delivery or after a switch, detach or inert state. An
+  upload goes on after a switch. Keep the recording at its session, where a new Send inserts the uploaded path without
   uploading again unless the recording was continued. Otherwise paste the preamble and shell-safe path into the live
   terminal it was sent to. Skip Enter for unknown status, or if from Send (or the automatic send's handoff) through
   upload any terminal input arrives, a focus-taking layer is open at any point, or marked text is present at either end
@@ -311,11 +311,12 @@ test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_reset_takes_bac
 ### R-D30DP: A terminal prompt
 
 When the upload succeeds, check the status the session row carries at delivery, ignoring the blocked mark (R-3N5WK). If
-the status reads Waiting, type nothing and keep the recording with the reason (R-3J7J9). Do the same if the terminal
-detached, became inert or the user switched tabs or sessions during upload. Switching back does not restore permission
-to type. Only a new Send does. If the session's host already has the file, that Send inserts its path without uploading
-again. If the user continued the recording since, the host's copy lacks the new part, so that Send uploads the whole
-recording again. Sending to another session uploads the recording there.
+the status reads Waiting or ended (exited, failed or interrupted), type nothing and keep the recording with the reason
+(R-3J7J9). Do the same if the terminal detached, became inert or the user switched tabs or sessions during upload.
+Switching back does not restore permission to type. Only a new Send does. If the session's host already has the file,
+that Send inserts its path without uploading again. If the user continued the recording since, the host's copy lacks the
+new part, so that Send uploads the whole recording again. Sending to another session uploads the recording there. An
+ended status alone refuses neither a new recording nor Send on a kept one, since the row can lag after a Restart.
 
 A sent recording still uploads after its terminal is gone, even if other uploads were ahead of it. Quitting (R-W5BYY)
 and a window reset (R-EYM56) end the upload instead.
@@ -336,6 +337,8 @@ misses a permission question, the automatic Enter can approve an action the user
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_voice_upload_pastes_the_prompt_and_then_submits,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_voice_upload_waits_instead_of_answering_a_waiting_agent,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_voice_upload_types_nothing_for_an_ended_agent,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_records_while_the_row_still_says_exited,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_voice_upload_leaves_enter_to_the_user_for_unknown_status,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::typing_during_a_voice_upload_keeps_the_paste_but_suppresses_enter,
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_dialog_opened_and_closed_during_a_voice_upload_suppresses_enter,

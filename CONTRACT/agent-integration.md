@@ -180,11 +180,11 @@ enforced_by: review
 The user's own terminal input resets the idle clock independently of the detected status. A wrong status can affect
 whether Restart, Suspend or Delete asks, whether the supervisor delivers an agent-requested prompt, whether an uploaded
 file's path is typed or only shown, and whether an environment freezes after the idle timeout. When a voice upload
-finishes, a terminal agent reading waiting gets neither paste nor Enter, and one reading unknown gets no automatic Enter
-(R-D30DP). When an ordinary upload finishes while a terminal agent reads waiting, the path is shown and nothing is typed
-(R-FSQB0). Running, idle and unknown don't withhold it. A question that Farhelm doesn't recognize, or that its agent
-never reports as waiting (R-FN3KM), still gets the path. None of those decisions is on the path of the user's own
-typing.
+finishes, a terminal agent reading waiting or ended gets neither paste nor Enter, and one reading unknown gets no
+automatic Enter (R-D30DP). When an ordinary upload finishes while a terminal agent reads waiting, the path is shown and
+nothing is typed (R-FSQB0). Running, idle and unknown don't withhold it. A question that Farhelm doesn't recognize, or
+that its agent never reports as waiting (R-FN3KM), still gets the path. None of those decisions is on the path of the
+user's own typing.
 
 For dictation and for an uploaded file's path the desktop app uses the status the session row carries, ignoring the
 blocked mark (R-3N5WK). After a supervisor restart the helm keeps the last known status, if it has one, while the
@@ -192,7 +192,7 @@ supervisor reports unknown (R-PR742). A cached idle status therefore allows auto
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::an_upload_shows_its_path_instead_of_typing_it_to_a_waiting_agent,
-review
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_voice_upload_types_nothing_for_an_ended_agent, review
 
 ### R-6Z7RJ: Agent-requested prompt delivery reads status
 
