@@ -3,9 +3,12 @@
 //! Compiler tests establish the release catalog's argv vocabulary. This module
 //! supplies the complementary evidence that a real owned supervisor launches
 //! a fake executable with those literal arguments, keeps the declarative
-//! selection in its create/list/store projections, and starts a later process
-//! generation from the same frozen bundle when Restart is available. The
-//! OpenCode fake also checks its environment. The fake programs are shell
+//! selection in its create/list/store projections, and refuses Restart while
+//! the agent has reported no conversation. A Restart that succeeds is covered
+//! here for Codex only (`restart_onto_codex_thread`), and for Claude in
+//! `restart_with_resume.rs` and `wrapper_launch.rs`.
+//!
+//! The OpenCode fake also checks its environment. The fake programs are shell
 //! wrappers around the shipped multi-call test binary. Their private Bash
 //! login home and explicitly pinned child shell keep vendor executables and
 //! the test runner's configuration outside the proof.
@@ -1065,19 +1068,30 @@ pub(crate) async fn launch_saved_cursor(h: &Harness, fixture: &FakeHarness) -> S
     created
 }
 
-/// A structured choice remains one intent across process generations.
+/// Spec: a structured launch's choices reach the agent's command line and the
+/// stored session. The supervisor adds no option for a choice that the launch
+/// request leaves out. Restart of the Grok, Antigravity and Muse sessions is
+/// refused, and starts nothing, because their agents have reported no
+/// conversation (R-8J5JV).
 ///
-/// The executable must see the flags for explicit choices and no flags
-/// for omitted ones. The quote, semicolon, and dollar sign in the Codex
-/// model ID distinguish literal argv from a shell-interpolated command.
-/// The separate OpenCode cases need a real compiled launch to exercise
-/// the model guard and the expansion of the argument slot at execution.
+/// Why: an option for a choice that nobody made would pick a model or an
+/// effort for the user, or turn off permission checks nobody asked to turn
+/// off, and the stored choices are what a later launch is built from.
+///
+/// The quote, semicolon, and dollar sign in the Codex model ID distinguish
+/// literal argv from a shell-interpolated command. The separate OpenCode
+/// cases need a real compiled launch to exercise the model guard and the
+/// expansion of the argument slot at execution.
 /// `launch_saved_cursor` checks that the same slot still expands to
 /// nothing for an older launch with the same generic integration.
 #[farhelm_testtrace::test]
-async fn structured_launches_forward_to_ready_processes_and_survive_a_fresh_generation() {
-    let h = harness().await;
+async fn structured_launches_forward_choices_and_refuse_restart_without_a_conversation() {
     let fixture = fake_harness();
+    let h = harness_with_seams(
+        SupervisorTimeouts::default(),
+        fixture.login_shell_seams(scopeless_seams()),
+    )
+    .await;
     let defaults = [
         LaunchHarness::Codex,
         LaunchHarness::Claude,
@@ -1102,14 +1116,25 @@ async fn structured_launches_forward_to_ready_processes_and_survive_a_fresh_gene
         assert_eq!(created.launch.agent_selection(), Some(&selection.clone()));
         let argv = observed_argv(&h, &created.id, 1).await;
         let words = shell_words::split(&argv).expect("default fake argv");
-        // A default Codex launch still names a profile (it carries the
-        // hooks), so `--profile` is no structured flag here; an effort
-        // spelling anywhere on the command line would be one.
+        // One list for all five agents, holding every spelling they use for
+        // the model, the effort and running without permission checks
+        // (`--force` is Cursor's). A default Codex launch still names a
+        // profile (it carries the hooks), so `--profile` is no structured
+        // flag here. Codex's effort belongs in that profile, which this test
+        // does not read; an effort spelling anywhere on the command line
+        // would be a structured flag.
         assert!(
             !words.iter().any(|word| {
                 matches!(
                     word.as_str(),
-                    "--model" | "--effort" | "--yolo" | "--force" | "--always-approve"
+                    "--model"
+                        | "-m"
+                        | "--effort"
+                        | "--reasoning-effort"
+                        | "--yolo"
+                        | "--force"
+                        | "--always-approve"
+                        | "--dangerously-skip-permissions"
                 ) || word.contains("model_reasoning_effort")
             }),
             "default selections must omit structured flags: {words:?}"
@@ -2351,8 +2376,12 @@ async fn assert_restart_refused(h: &Harness, id: &str) {
 async fn explicit_spawn_inheritance_relays_the_parents_stored_launch() {
     use farhelm_proto::launcher::{TemplateDestination, TemplateFields};
     use farhelm_proto::{AgentOutcome, AgentReply, AgentSession, AgentVerb, SpawnPlacement};
-    let h = harness().await;
     let fixture = fake_harness();
+    let h = harness_with_seams(
+        SupervisorTimeouts::default(),
+        fixture.login_shell_seams(scopeless_seams()),
+    )
+    .await;
     let selection = LaunchSelection {
         custom_agent: None,
         permission_flags: None,
@@ -2455,8 +2484,12 @@ async fn explicit_spawn_inheritance_relays_the_parents_stored_launch() {
 /// spawn nobody was asked about (R-RS4TZ).
 #[farhelm_testtrace::test]
 async fn restricted_raw_data_is_refused() {
-    let h = harness().await;
     let fixture = fake_harness();
+    let h = harness_with_seams(
+        SupervisorTimeouts::default(),
+        fixture.login_shell_seams(scopeless_seams()),
+    )
+    .await;
     let selection = LaunchSelection {
         custom_agent: None,
         permission_flags: None,

@@ -2073,8 +2073,10 @@ pub(crate) async fn harness_with_timeouts(timeouts: SupervisorTimeouts) -> Harne
 /// and injected failures without altering the test runner's environment.
 /// Every entry point above funnels through here.
 ///
-/// Every harness's sessions get a private `CODEX_HOME` unless the test
-/// chose one ([`new_supervisor`]).
+/// Every harness's sessions start with a private `CODEX_HOME` unless the test
+/// chose one. It holds only until the session's login shell sets another, so a
+/// test that starts a Codex session with a profile also needs
+/// `FakeHarness::login_shell_seams` ([`new_supervisor`] says why).
 pub(crate) async fn harness_with_seams(
     timeouts: SupervisorTimeouts,
     seams: SupervisorSeams,
@@ -2097,11 +2099,17 @@ pub(crate) async fn harness_with_seams(
 /// `Supervisor::new_with_seams` with [`with_private_codex_home`] applied.
 ///
 /// Every construction goes through here, a restarted supervisor on a
-/// harness's state directory included, so no test can launch a Codex session
-/// against the developer's own Codex home. A test calling
-/// `Supervisor::new_with_seams` directly loses that guarantee; the one that
-/// does on purpose is the real-agent suite's `serving_supervisor`, whose
-/// cases run the user's logged-in Codex.
+/// harness's state directory included, so every launch starts with a private
+/// `CODEX_HOME`. A test calling `Supervisor::new_with_seams` directly loses
+/// even that; the one that does on purpose is the real-agent suite's
+/// `serving_supervisor`, whose cases run the user's logged-in Codex.
+///
+/// The private home alone does not keep a Codex session out of the
+/// developer's own one. The session's login shell runs the developer's
+/// startup files after the launch environment is set, and they may export
+/// another `CODEX_HOME`. A test that starts a Codex session with a profile
+/// also needs a login shell of its own, which
+/// `FakeHarness::login_shell_seams` gives it.
 pub(crate) async fn new_supervisor(
     state_dir: &std::path::Path,
     farhelm_exe: std::path::PathBuf,
@@ -2119,7 +2127,8 @@ pub(crate) fn private_codex_home(state_dir: &std::path::Path) -> std::path::Path
 }
 
 /// `seams` with `CODEX_HOME` pointing into `state_dir` for every launch,
-/// unless the test already put one in `launch_env`.
+/// unless the test already put one in `launch_env`. It holds only until the
+/// login shell's startup files set the variable again ([`new_supervisor`]).
 ///
 /// A Codex launch with hooks on (the default) has its shim write a
 /// per-launch profile into Codex's home (R-T7RS3: the one Codex reports when
