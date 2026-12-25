@@ -569,18 +569,29 @@ async fn a_stop_annotation_is_written_where_it_happens_and_read_back_elsewhere()
     );
 }
 
-/// The list-versus-stop race, driven through the REAL handlers rather than
-/// the store: a client polling `ListSessions` while a `StopSession` runs
-/// must not end up with a session that lists as a plain exit.
+/// The exit-versus-stop race, driven through the REAL handlers rather than
+/// the store: exit processing that runs while a `StopSession` is in progress
+/// must not leave a session that lists as a plain exit.
 ///
 /// This is the concrete loss seven review lenses converged on. The window
-/// is not exotic — `kill_process_tree` spends seconds on SIGTERM, a grace
-/// period, re-enumeration and SIGKILL, the host records the child's exit
-/// the instant the process actually dies, and the UI lists every couple of
-/// seconds — so a list observing that death mid-sweep is the ORDINARY
-/// case, not a corner one. The poll loop below runs as fast as it can for
-/// exactly that reason: it is trying to be the observer that gets there
-/// first.
+/// is not exotic: the stop's sweep goes on after the agent dies (it waits,
+/// looks again and kills what is left), and the supervisor records an exit as
+/// soon as the host reports it, so an exit recorded mid-sweep is the ORDINARY
+/// case, not a corner one. A listing can show the exit early too, but it
+/// never commits an outcome (R-FGV3A), so listing alone cannot lose the
+/// annotation.
+///
+/// Two rules of the store protect the annotation: an exit observed under a
+/// pending stop is recorded as stopped, and the stop's own completion adds
+/// the annotation to an exit recorded plain. This test sees the combined
+/// result, so it can pass while one of them is broken; the store's
+/// `transition_policy_covers_every_state_and_transition` checks each alone.
+/// An annotation already committed also stays (R-V9P78).
+///
+/// In-process tests run no periodic pass. The loop below runs one before
+/// each listing, all through the stop, to be the observer that
+/// gets there first. That makes the overlap likely, not certain: nothing
+/// holds the stop open at the moment the agent dies.
 ///
 /// The setup waits for the agent to have actually STARTED
 /// (`basic_session`) rather than only for `create` to have replied,
@@ -592,29 +603,35 @@ async fn a_stop_annotation_is_written_where_it_happens_and_read_back_elsewhere()
 /// upstream failure into a setup failure with its own name.
 #[farhelm_testtrace::test]
 async fn a_list_polling_through_a_stop_never_erases_the_annotation() {
-    // First success is the readiness oracle; all later observer errors remain
-    // test failures rather than quietly removing the concurrent participant.
+    // The first pass and listing are the readiness oracle; all later listing
+    // errors remain test failures rather than quietly removing the concurrent
+    // participant. A pass that fails is only logged, so it would not show here.
     let h = harness().await;
     let (session, _work) = basic_session(&h).await;
 
     let poller = h.second_client().await;
     let id = session.id.clone();
+    let sup = Arc::clone(&h.sup);
     let (ready, started) = tokio::sync::oneshot::channel();
     let polling = tokio::spawn(async move {
+        sup.reconcile_for_test().await;
         poller
             .list_sessions()
             .await
             .expect("the concurrent observer must list successfully");
         ready.send(()).expect("the test must await the observer");
-        for _ in 1..200 {
+        for _ in 1..500 {
+            sup.reconcile_for_test().await;
             poller
                 .list_sessions()
                 .await
                 .expect("concurrent listing must not fail during stop");
-            // sleep-ok: pace the finite series of list requests that races the stop operation.
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            // Short, because the stop goes on for only tens of milliseconds
+            // after the agent dies.
+            // sleep-ok: pace the finite series of exit passes and listings that races the stop operation.
+            tokio::time::sleep(Duration::from_millis(2)).await;
         }
-        200
+        500
     });
     // A failed or never-scheduled participant cannot count as race coverage.
     tokio::time::timeout(Duration::from_secs(20), started)
@@ -622,7 +639,7 @@ async fn a_list_polling_through_a_stop_never_erases_the_annotation() {
         .expect("the observer never started")
         .expect("the observer failed before its first successful list");
     h.client.stop_session(&session.id).await.expect("stop");
-    assert_eq!(polling.await.expect("the poller must not panic"), 200);
+    assert_eq!(polling.await.expect("the poller must not panic"), 500);
 
     let stopped = listed(&h.client, &id).await;
     assert!(
@@ -632,7 +649,7 @@ async fn a_list_polling_through_a_stop_never_erases_the_annotation() {
     assert_eq!(
         stopped.annotation.as_deref(),
         Some("stopped by user"),
-        "no amount of concurrent listing may erase who ended this session"
+        "no concurrent exit processing may erase who ended this session"
     );
 
     // And it is DURABLE, not just what this supervisor happens to hold.
