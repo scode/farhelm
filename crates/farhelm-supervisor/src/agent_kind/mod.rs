@@ -73,6 +73,9 @@
 //!   `SessionLaunch::restart_compatibility_refusal` in proto covers a stored
 //!   launch that cannot resume even with a verified capture. The supervisor
 //!   carries that decision in [`IntegrationSnapshot`] for listings and Restart.
+//!   [`unsaved_conversation_check`] decides whether a Restart runs the start
+//!   command instead, and `AgentKind::restart_can_start_fresh` in proto names
+//!   the agents it can do that for, so that approval cards show both commands.
 //! - **Starting a stored launch.** `SessionLaunch::require_start_supported`
 //!   applies at create, interrupted-create recovery and Restart with. A
 //!   retired choice can still be readable for replay. For a structured
@@ -3626,6 +3629,61 @@ mod tests {
             assert_eq!(
                 delivers_instructions(kind),
                 kind.supports_instruction_injection(),
+                "{kind:?}"
+            );
+        }
+    }
+
+    /// An approval card for a Restart shows the start command only for the agents
+    /// `AgentKind::restart_can_start_fresh` names (R-6CE4M), while this module decides which Restarts run it. If the two
+    /// drifted apart, a user would approve a resume and get a fresh start that the card never mentioned.
+    ///
+    /// Specified: for every kind, given a captured conversation with a transcript file, `unsaved_conversation_check`
+    /// names a file to look for exactly when the kind says its Restart can start fresh.
+    ///
+    /// The capture has to be in the kind's own stored form, because a fallback added for that kind would read only that
+    /// form and answer nothing for another agent's. The kinds that store a plain ID have no form that names a file, so
+    /// Claude's stands in. A kind that gets such a form needs it here too.
+    #[test]
+    fn restarts_that_can_start_fresh_are_the_ones_cards_name() {
+        for &kind in AgentKind::ALL {
+            let typed = |vendor| {
+                encode_locator(
+                    vendor,
+                    SessionLocator {
+                        version: 1,
+                        session_id: "conv-1".to_string(),
+                        session_file: Some("/transcripts/conv-1.jsonl".to_string()),
+                    },
+                )
+            };
+            let captured = match kind {
+                AgentKind::Codex => {
+                    let stored = concat!(
+                        r#"codex:{"version":1,"runtime_session_id":"0194fdc4-8c7c-7a1c-9f2e-abcdef012345","#,
+                        r#""session_file":"/transcripts/rollout-1.jsonl","thread_id":"thread-1","resumable":true}"#
+                    );
+                    codex::CodexLocator::parse(stored).map(|_| stored.to_string())
+                }
+                AgentKind::Grok => encode_grok_report(
+                    "020c79ed-12ed-4c2d-999a-a9fc14ce9940".to_string(),
+                    Some("/transcripts/updates.jsonl".to_string()),
+                    Some("2026-09-22T12:00:00Z"),
+                ),
+                AgentKind::Pi => typed(LocatorVendor::Pi),
+                AgentKind::Omp => typed(LocatorVendor::Omp),
+                AgentKind::Claude
+                | AgentKind::Goose
+                | AgentKind::Antigravity
+                | AgentKind::AntigravityAcp
+                | AgentKind::Muse
+                | AgentKind::Custom
+                | AgentKind::Generic => typed(LocatorVendor::Claude),
+            }
+            .expect("the premise: a conversation with a transcript can be stored");
+            assert_eq!(
+                unsaved_conversation_check(kind, Some(&captured)).is_some(),
+                kind.restart_can_start_fresh(),
                 "{kind:?}"
             );
         }

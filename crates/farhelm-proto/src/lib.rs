@@ -2160,6 +2160,29 @@ impl AgentKind {
         }
     }
 
+    /// Whether a plain Restart of this agent can run the session's start command instead of its resume command
+    /// (R-KFY26). The answer is for the agent, not for one session, and approval cards go by it alone (R-6CE4M).
+    ///
+    /// The supervisor decides each case with `agent_kind::unsaved_conversation_check`. Its test
+    /// `restarts_that_can_start_fresh_are_the_ones_cards_name` compares the two answers, using a capture in the form
+    /// each kind stores today.
+    #[warn(clippy::wildcard_enum_match_arm)]
+    pub const fn restart_can_start_fresh(self) -> bool {
+        match self {
+            Self::Claude => true,
+            Self::Codex
+            | Self::Goose
+            | Self::Pi
+            | Self::Omp
+            | Self::Muse
+            | Self::Grok
+            | Self::Antigravity
+            | Self::AntigravityAcp
+            | Self::Custom
+            | Self::Generic => false,
+        }
+    }
+
     /// Which prompts Settings can list for this agent (R-GY219). The supervisor's
     /// `agent_kind::screen_fixtures` tests compare this answer with captured waits
     /// so the list keeps up when a reader learns a new prompt.

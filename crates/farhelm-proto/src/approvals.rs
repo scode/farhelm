@@ -315,9 +315,9 @@ pub enum ApprovalAction {
         target: ApprovalSession,
         /// Whether the request consents to stopping a working agent.
         stop_if_running: bool,
-        /// The stored launch the restart will resume with, as the helm's
-        /// cache knows it, so the card can show the resume command that will
-        /// run; `None` when the cache does not know the session.
+        /// The stored launch the restart will use, as the helm's cache knows
+        /// it, so the card can show the commands that may run (R-6CE4M);
+        /// `None` when the cache does not know the session.
         launch: Option<SessionLaunch>,
     },
     /// `farhelm agent template create` or `edit`: the whole template as it

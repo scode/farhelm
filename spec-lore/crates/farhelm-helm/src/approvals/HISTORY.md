@@ -2,6 +2,14 @@
 
 Read before changing or removing a cited rule; nothing here is a current rule.
 
+## Maintainer decisions
+
+- 2026-12-24 (R-6CE4M): the maintainer decided that "every question and card shows the whole action and what it leads
+  to, or says what it can't show", and approved this text. A Claude Restart card named only the resume command, although
+  Restart can start fresh (R-KFY26). The outcome also allowed one sentence saying so without the command; the plan chose
+  the command, because the card then has everything that can run. Source: the triage outcome
+  `agent-restart-card-omits-fresh-start.md` and the `approval-cards-tell-everything` plan.
+
 ## Links
 
 - undated (R-6D18Q, R-9MT3V, R-QR62Q, R-TRH3Z): the preapproved Open/Dismiss card for a helm without a native opener
