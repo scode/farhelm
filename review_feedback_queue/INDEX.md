@@ -2546,10 +2546,6 @@ consequences.
   `finish_replacement` (`sessions.rs:5344`, `:5372`) treats `NotFound` for Replace's source as a definite refusal and
   says 'both sessions still exist', though the source is gone (`R-WBB7X`).
 
-- [`forged-launch-yolo-test-already-yolo.md`](forged-launch-yolo-test-already-yolo.md) — Test gap:
-  `the_agent_rule_vouches_only_for_launches_farhelm_composed` (`yolo_guard.rs:360`) forges a launch that is already YOLO
-  by its choices, so the command-line comparison `R-6HYAQ` needs is never reached.
-
 - [`late-refusal-log-keeps-line-breaks.md`](late-refusal-log-keeps-line-breaks.md) — `log_late_failure`
   (`sessions.rs:4098`) logs a host's refusal text cut to 400 characters but not escaped, so a compromised host can add
   forged lines to the helm's log.
