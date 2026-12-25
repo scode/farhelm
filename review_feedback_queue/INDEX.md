@@ -2260,14 +2260,6 @@ consequences.
   — The permanent refusal of an agent host is kept only in memory, so after a supervisor restart its session lists as
   Exited again (`service/status.rs:331`) and Uninstall stops refusing for as long as the host hangs.
 
-- [`delete-notice-points-to-trash-when-nothing-moved.md`](delete-notice-points-to-trash-when-nothing-moved.md) —
-  Delete's not-archived notice (`service/teardown.rs:1273`) says the checkout may be in the archive folder when Farhelm
-  refused before moving anything, for example because `.farhelm-trash` is a symlink or cannot be created.
-
-- [`environment-delete-false-trash-failure.md`](environment-delete-false-trash-failure.md) — An environment Delete that
-  discards its checkout (`service/teardown.rs:947`) never marks its journal-to-queue window, so a trash listing at that
-  moment records a false cleanup failure and a bell notice.
-
 - [`undeletable-spare-blocks-preparation.md`](undeletable-spare-blocks-preparation.md) — One spare that cannot be
   removed (over 32 folders deep, or with a mount inside) makes `sweep_namespace` (`spare_checkouts.rs:557`) fail every
   time, which ends spare preparation and cache cleanup for that repository.
@@ -4244,10 +4236,6 @@ consequences.
 - [`refused-archive-trust-test-reads-early.md`](refused-archive-trust-test-reads-early.md) — Test gap:
   `claude_trust_survives_a_refused_archive` (`service/teardown.rs:2444`) reads `.claude.json` without waiting for the
   background trust worker, so the regression it guards against (R-TG45F) can pass.
-
-- [`failed-delete-tells-upload-session-deleted.md`](failed-delete-tells-upload-session-deleted.md) — Delete cancels
-  uploads with 'the session was deleted' (`service/teardown.rs:593`) before steps that can still refuse, so after a
-  failed Delete the attachment line says a listed session is gone.
 
 - [`stopped-container-reported-maybe-running.md`](stopped-container-reported-maybe-running.md) — For a `--rm` container,
   `stop()` (`service/sweep/podman.rs:253`) returns the result of `podman rm`, so a container confirmed stopped is

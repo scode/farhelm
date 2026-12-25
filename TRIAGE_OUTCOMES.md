@@ -5877,48 +5877,6 @@
   hasn't been read yet so that Uninstall waits or refuses. About 90 lines, tests included.
 - Execution: planned in `plans/queue/status-follows-the-agent.md`
 
-## delete-notice-points-to-trash-when-nothing-moved.md
-
-- Outcome: `fix code`
-- Assessment: You delete a session and ask for its folder to go to the trash, but the trash folder cannot be created or
-  is on another disk. Farhelm never tried to move your folder, yet the notice says it may be in the trash, so you look
-  in a place where it cannot be. The folder is safe where it was. Confirmed. Checked on main (`230cbcdb1`) by reading
-  the code, not reproduced. archive_move_with_effects (crates/farhelm-supervisor/src/working_copies.rs ~1690-1755) can
-  fail on overlap, identity, trash-folder creation or a different device before it writes the journal, so before any
-  move. teardown.rs rename_refused (~191-200) recognizes only two error kinds; all others set may_have_moved, which
-  produces the "may be there or in its root's archive folder" notice. The existing test (teardown.rs ~3993) creates the
-  trash folder first and so misses this. Correction: a root mismatch is mostly caught by an earlier check, so the
-  realistic cases are failure to create the trash folder and a trash folder on another device. Not verified: Not run;
-  established by reading. Bucket: `other`. `other` is right: the files stay in place and the notice also names the
-  original location.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Say the folder may have moved only when a destination was journaled; otherwise say it was left in
-  place. Add a test where the trash folder cannot be created. About 40 lines, tests included.
-- Execution: planned in `plans/queue/deletes-finish-or-say-why.md`
-
-## environment-delete-false-trash-failure.md
-
-- Outcome: `fix code`
-- Assessment: You delete a session and the list refreshes at just the wrong instant. Farhelm notifies you that it can't
-  remove the old files, although the removal is about to start and works normally. The notification stays until a later
-  refresh clears it. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  crates/farhelm-supervisor/src/service/teardown.rs (about 945-1000) commits the discard, resumes it and queues the
-  removal without holding trash_remover.retiring(); the only shipped holder outside the remover is service/core.rs:6321.
-  A listing in between makes annotate (service/trash_remover.rs, about 241-252) record "background removal is
-  unavailable", and the helm (farhelm-helm notices.rs:488-540) stores an unread notice until a later listing lacks the
-  entry. R-M2PHD describes a marker made to prevent this false reading. Not verified: The width of the window wasn't
-  measured and nothing was run. Bucket: `other`. `other` is right: a very rare false notification, nothing lost.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Take the same marker before the delete is committed and release it once the removal is queued.
-  About 25 lines, tests included.
-- Execution: planned in `plans/queue/deletes-finish-or-say-why.md`
-
 ## undeletable-spare-blocks-preparation.md
 
 - Outcome: `fix code`
@@ -15825,25 +15783,6 @@
 - Completion criteria: Wait for the deferred worker the way the sibling test does before reading the config. About 8
   lines, tests included.
 - Execution: planned in `plans/queue/tests-supervisor-stops.md`
-
-## failed-delete-tells-upload-session-deleted.md
-
-- Outcome: `fix code`
-- Assessment: You are attaching a file to a session while the session is being deleted, for example from another window.
-  The delete fails and the session stays. The upload was cancelled with a message saying the session was deleted, which
-  isn't true. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  crates/farhelm-supervisor/src/service/teardown.rs:624 aborts uploads with "the session was deleted" before any of the
-  steps that can fail. service/uploads.rs:1418-1448 passes that on, and later commits get similar text (about 1140 and
-  1503). The app shows the reason in its failure line (farhelm-gui attachments.rs:1204). Terminal viewers get a truthful
-  message about a failed delete in the same situation. Not verified: Not run. Bucket: `other`. `other` is right: a wrong
-  word; the user can upload again.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Say "the session is being deleted", which is true whether or not the delete succeeds. About 12
-  lines, tests included.
-- Execution: planned in `plans/queue/deletes-finish-or-say-why.md`
 
 ## stopped-container-reported-maybe-running.md
 

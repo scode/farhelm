@@ -91,11 +91,16 @@ const MAX_UPLOAD_TOMBSTONES: usize = 32;
 ///
 /// The connection needs three states, not two, and needs them without
 /// taking a lock on the read-loop path: LIVE (the channel is in use and
-/// its admission slot is held), ENDED, and ENDED-BECAUSE-THE-SESSION-WAS-
-/// DELETED — the last of which is what lets a commit that lost a race
-/// with `DeleteSession` be told the truth instead of "no upload is in
-/// flight" (PLAN_M4.md item 4: a commit racing deletion fails with the
-/// session-gone error).
+/// its admission slot is held), ENDED, and ENDED-BY-A-DELETE — the last of
+/// which is what lets a commit that lost a race with `DeleteSession` be
+/// told the truth instead of "no upload is in flight" (PLAN_M4.md item 4: a
+/// commit racing deletion fails with the session-gone error).
+///
+/// "Session gone" in this module names that ending, not a fact about the
+/// session. A Delete cancels its session's transfers before the steps that
+/// can still fail, so the session may stay (R-1N89H). Text for the client
+/// therefore says that the session is, or was, being deleted; only a check
+/// that found the session missing says that it was deleted.
 #[derive(Clone)]
 pub(crate) struct UploadOutcome(Arc<AtomicU8>);
 
@@ -215,9 +220,10 @@ pub(crate) struct UploadSignal {
     /// client is the one who asked (it knows) or is gone (nobody to
     /// tell); true for a supervisor-side end like a session delete.
     pub(crate) tell_client: bool,
-    /// Whether this ending is a session deletion, which the channel's
+    /// Whether a session Delete caused this ending, which the channel's
     /// tombstone records so a later commit gets the session-gone error
-    /// rather than a generic one.
+    /// rather than a generic one. The Delete may still fail and keep the
+    /// session ([`UploadOutcome`]).
     pub(crate) session_gone: bool,
 }
 
@@ -405,8 +411,8 @@ pub(crate) async fn run_upload(
 }
 
 /// [`run_upload`]'s body: stage, stream, and finish one transfer.
-/// Returns whether the transfer ended because its SESSION was deleted,
-/// which is what the channel's tombstone records.
+/// Returns whether a Delete of its SESSION ended the transfer, or its
+/// session was already gone, which is what the channel's tombstone records.
 ///
 /// Split out so `run_upload`'s deregistration and channel release cannot
 /// be skipped by an early return — every `return` below is inside this
@@ -890,7 +896,7 @@ async fn stage_upload(
                 RequestError::new(
                     ErrorKind::NotFound,
                     format!(
-                        "session {} was deleted before this upload could start",
+                        "session {} is being deleted, so this upload did not start",
                         truncate_for_error(session_id)
                     ),
                 )
@@ -1143,8 +1149,8 @@ async fn commit_upload(
                     create_unaccepted: false,
                     message: if signal.session_gone {
                         format!(
-                            "session {} was deleted while this upload was in flight; nothing \
-                             was published",
+                            "session {} was being deleted while this upload was in flight; \
+                             nothing was published",
                             truncate_for_error(session_id)
                         )
                     } else {
@@ -1239,7 +1245,7 @@ async fn commit_upload(
                     req_id,
                     message: if signal.session_gone {
                         format!(
-                            "session {} was deleted while this upload was publishing; \
+                            "session {} was being deleted while this upload was publishing; \
                              publication completion is unknown",
                             truncate_for_error(session_id)
                         )
@@ -1251,8 +1257,9 @@ async fn commit_upload(
                             signal.reason
                         )
                     },
-                    // The disk task can still publish even if the session
-                    // is gone. Internal keeps the outcome unknown to clients.
+                    // The disk task can still publish while the session is
+                    // being deleted. Internal keeps the outcome unknown to
+                    // clients.
                     kind: ErrorKind::Internal,
                 },
                 None,
@@ -1409,8 +1416,11 @@ async fn abandon_upload(sup: &Arc<Supervisor>, staged: crate::files::StagedStrea
 /// the async transfer tasks have ended. Blocking disk operations abandoned by those
 /// tasks may still finish, including publication; this wait does not join
 /// them or undo a completed attachment. Delete removes attachments through
-/// its ordinary directory teardown. A late commit is told that the session
-/// is gone rather than receiving a generic transfer failure.
+/// its ordinary directory teardown. A late commit is told about the Delete
+/// rather than receiving a generic transfer failure.
+///
+/// `reason` reaches the client before the Delete's outcome is known, so it
+/// must be true whether or not the Delete succeeds.
 ///
 /// Callers must hold the session's lifecycle claim, which is what keeps a
 /// NEW transfer from staging into the directory between this call and the
@@ -1488,13 +1498,14 @@ pub(crate) fn prune_finished_uploads(routes: &mut HashMap<u32, UploadRoute>) {
 ///
 /// The answer comes from the channel's own TOMBSTONE rather than from the
 /// session map, which is what makes it stable: by the time a client's
-/// commit arrives, the session it names may have been deleted and its id
-/// reused by nothing at all, and asking "does this session exist now?"
-/// would answer a different question than "what happened to this
-/// transfer?".
+/// commit arrives, the session it names may have been deleted, or kept by a
+/// Delete that failed, and asking "does this session exist now?" would
+/// answer a different question than "what happened to this transfer?".
 ///
 /// A deletion tombstone does not record whether publication had started,
-/// so it cannot promise that the transfer never published a file.
+/// so it cannot promise that the transfer never published a file. Nor does
+/// it record how the Delete ended, so the message says only that one was
+/// under way.
 pub(crate) fn commit_without_upload(
     route: Option<&UploadRoute>,
     channel: u32,
@@ -1502,7 +1513,7 @@ pub(crate) fn commit_without_upload(
     match route {
         Some(route) if route.outcome.session_gone() => (
             format!(
-                "session {} was deleted while this upload was in flight",
+                "session {} was being deleted while this upload was in flight",
                 truncate_for_error(&route.session)
             ),
             ErrorKind::NotFound,
@@ -1577,7 +1588,7 @@ mod tests {
 
         signals_tx
             .send(UploadSignal {
-                reason: "the session was deleted".to_string(),
+                reason: "the session is being deleted".to_string(),
                 tell_client: true,
                 session_gone: true,
             })
@@ -1669,7 +1680,7 @@ mod tests {
         }
         signals_tx
             .send(UploadSignal {
-                reason: "the session was deleted".to_string(),
+                reason: "the session is being deleted".to_string(),
                 tell_client: true,
                 session_gone: true,
             })
@@ -1795,7 +1806,7 @@ mod tests {
     /// The deletion signal every test below sends.
     fn deletion() -> UploadSignal {
         UploadSignal {
-            reason: "the session was deleted".to_string(),
+            reason: "the session is being deleted".to_string(),
             tell_client: true,
             session_gone: true,
         }
@@ -2137,7 +2148,7 @@ mod tests {
 
         signals_tx
             .send(UploadSignal {
-                reason: "the session was deleted".to_string(),
+                reason: "the session is being deleted".to_string(),
                 tell_client: true,
                 session_gone: true,
             })
@@ -2159,7 +2170,7 @@ mod tests {
     /// Tombstones are bounded, and only tombstones are evicted.
     ///
     /// Both halves matter. A finished transfer's entry has to LINGER —
-    /// it is what tells a late commit that its session was deleted rather
+    /// it is what tells a late commit that a Delete ended it rather
     /// than that it never had an upload — but a client that never reuses
     /// a channel number would otherwise accumulate one entry per upload
     /// for the life of the connection, which is a leak nothing else in
@@ -2200,21 +2211,22 @@ mod tests {
         );
     }
 
-    /// A commit for a channel whose transfer died with its SESSION is
+    /// A commit for a channel whose transfer a session Delete ended is
     /// told so; every other late commit gets the generic answer.
     ///
     /// This is the distinction PLAN_M4.md item 4 requires — a commit
     /// racing deletion fails with the session-gone error — and the reason
     /// the answer comes from the channel's tombstone rather than from the
-    /// session map: by commit time the session is gone from the map
-    /// either way, so the map could only ever give the generic answer.
+    /// session map: the map says whether the session is there now, not why
+    /// this transfer ended. The tombstone does not know whether that Delete
+    /// succeeded, so the answer must not claim that the session was deleted.
     #[farhelm_testtrace::test]
     async fn a_late_commit_is_answered_from_its_channels_tombstone() {
         let deleted = test_route(1, Some(true));
         let (message, kind) = commit_without_upload(Some(&deleted), 1);
         assert_eq!(kind, ErrorKind::NotFound);
         assert!(
-            message.contains("deleted") && message.contains("session-1"),
+            message.contains("was being deleted") && message.contains("session-1"),
             "a commit that lost to a delete must say so, got: {message}"
         );
 
