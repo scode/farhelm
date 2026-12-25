@@ -49,6 +49,10 @@
 //!   the helm carries outside a filtered or cut list is marked like a listed one, and a moment with no row for it
 //!   leaves the memory alone ([`Open::Hidden`]). A failed mark is silent (R-M47XV): it costs a dot that is one visit
 //!   behind, and the next mark corrects it.
+//! - **Coming back is not opening.** The memory of what was stamped starts over with every UI session, so an app start
+//!   or a reset would otherwise mark the session it shows again, and undo a Mark unread the user made on it. The list
+//!   therefore remembers which session was brought back as the open one ([`BroughtBack`]), and marks nothing for it
+//!   while the helm holds no seen record of it and its activity has not moved (R-91S3P).
 //! - **Leaving a running session marks it once more.** When the user leaves an open session that is running and reads
 //!   as seen, its activity is marked seen again ([`leave_due`]), so the helm's time of the mark is when the user left
 //!   (while its host is reachable, R-E3168): output the supervisor held back and publishes later is then still seen
@@ -249,6 +253,81 @@ pub(crate) fn newest_created<'a>(listed: &[Listed<'a>], excluded: Option<&str>) 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Stamped(Option<(String, i64)>);
 
+/// The session a UI session brought back as the open one, until the automatic seen mark has looked at it once.
+///
+/// Why it exists: a manual Mark unread sticks until the user leaves and returns or new output arrives (R-91S3P), and
+/// neither an app start nor a reset is a return. [`Stamped`] cannot tell, since it starts empty with every UI session.
+///
+/// Two sessions count as brought back: the one still selected when the UI session begins (a reset keeps the
+/// selection), and, while nothing has been open yet in this UI session, an automatic pick of the latest visit, which is
+/// what an app start opens. The pick may come later than the first settle, when the first list has no rows. Any other
+/// automatic pick was not what the user last had open, so it is marked as an ordinary opening is: an older visit
+/// chosen because the latest one is not listed, or a session chosen only for being the newest.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum BroughtBack {
+    /// The list has not settled yet in this UI session.
+    #[default]
+    Unsettled,
+    /// The list has settled, and nothing has been open yet in this UI session.
+    NothingYet,
+    /// This session was brought back, and the seen mark has not looked at its row yet.
+    Session(String),
+    /// Nothing was brought back, or the seen mark has looked at it, or the user has left it.
+    Done,
+}
+
+impl BroughtBack {
+    /// Take note of a settle that found `selected` open and decided `change`, before its seen mark is judged.
+    pub(crate) fn note(
+        &mut self,
+        selected: Option<&str>,
+        change: &Change,
+        preferences: Option<&Preferences>,
+    ) {
+        *self = match (&*self, selected, change) {
+            (Self::Session(_) | Self::Done, ..) => return,
+            (Self::Unsettled, Some(key), _) => Self::Session(key.to_owned()),
+            // The list had settled with nothing open, so this session is one the user opened since.
+            (Self::NothingYet, Some(_), _) => Self::Done,
+            (_, None, Change::Select(key)) if latest_visit(preferences) == Some(key) => {
+                Self::Session(key.clone())
+            }
+            (_, None, Change::Select(_)) => Self::Done,
+            (_, None, _) => Self::NothingYet,
+        };
+    }
+
+    /// The session brought back, while the seen mark has not looked at it.
+    pub(crate) fn session(&self) -> Option<&str> {
+        match self {
+            Self::Session(key) => Some(key),
+            _ => None,
+        }
+    }
+
+    /// Forget the session once the seen mark has judged `open`: it looked at the session's row, whose activity
+    /// [`Stamped`] now holds, or the user is no longer in the session. A row the store does not hold yet was not
+    /// looked at, so the session stays remembered through [`Open::Hidden`].
+    pub(crate) fn judged(&mut self, open: Open) {
+        if let Self::Session(key) = self
+            && !matches!(open, Open::Hidden(hidden) if hidden == key)
+        {
+            *self = Self::Done;
+        }
+    }
+}
+
+/// The session the user last had open, as the helm remembers it: the first entry of the visit history, or the
+/// remembered last selection while the history is empty (an upgraded helm's).
+fn latest_visit(preferences: Option<&Preferences>) -> Option<&str> {
+    let preferences = preferences?;
+    preferences
+        .visit_history
+        .first()
+        .or(preferences.last_selected.as_ref())
+        .map(String::as_str)
+}
+
 /// The open session as the automatic seen mark sees it.
 #[derive(Clone, Copy)]
 pub(crate) enum Open<'a> {
@@ -279,12 +358,22 @@ pub(crate) enum Open<'a> {
 /// up to its deadline (R-5PHKR), so without a mark of its own a session the user is looking at could turn unread as its
 /// mute ends.
 ///
+/// `brought_back` names the session this UI session brought back as the open one, until this function has judged its
+/// row once ([`BroughtBack`]). If the helm holds no seen record of it, nothing is sent: the user marked it unread and
+/// has not left it, or it was never marked, and showing it again is no evidence that they looked (R-91S3P). Its
+/// activity is remembered all the same, so later output marks it as usual. A record that is only older than the
+/// activity is no Mark unread, so such a session is marked at once.
+///
 /// NOTE: Treating every hidden session as nothing open, or every one as no change, would be wrong though either looks
 /// simpler. Forgetting the open session's own memory makes its reappearance (the filter cleared, the cap no longer
 /// cutting it) mark it seen again, undoing a manual Mark unread of a session the user never left. Keeping a memory of
 /// another session means that leaving for a session the listing also hides (the quick switcher reaches any session)
 /// and coming back is never noticed, so the return does not mark the session seen, as R-91S3P asks.
-pub(crate) fn seen_due(open: Open, stamped: &Stamped) -> Option<(Stamped, Option<(String, i64)>)> {
+pub(crate) fn seen_due(
+    open: Open,
+    stamped: &Stamped,
+    brought_back: Option<&str>,
+) -> Option<(Stamped, Option<(String, i64)>)> {
     let open = match open {
         Open::Hidden(key) => {
             let own = stamped
@@ -303,6 +392,7 @@ pub(crate) fn seen_due(open: Open, stamped: &Stamped) -> Option<(Stamped, Option
     }
     let send = open
         .filter(|open| !super::retired::is(open.row) && super::status::past_seen_mark(open.row))
+        .filter(|open| brought_back != Some(open.key) || open.row.seen_activity_at.is_some())
         .map(|open| (open.key.to_owned(), open.row.info.effective_activity()));
     Some((next, send))
 }

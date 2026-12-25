@@ -239,9 +239,11 @@ enforced_by: review
 
 ### R-KD04V: Everything else starts over
 
-The user redoes what was lost.
+The user redoes what was lost. What the helm stores is not lost, a manual unread mark on the open session included
+(R-91S3P).
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_tests.rs::a_reset_closes_open_dialogs_so_take_back_stays_reachable,
+test:crates/gui/farhelm-gui/src/session_list/tests.rs::a_reset_rebuilds_the_list_keeps_a_listed_selection_and_shows_a_dismissable_notice,
 review
 
 ### R-8BYNK: Duplicates around a reset

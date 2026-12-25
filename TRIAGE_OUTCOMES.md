@@ -7207,28 +7207,6 @@
   ends in an ellipsis. About 10 lines, tests included.
 - Execution: planned in `plans/queue/tests-gui-sessions.md`
 
-## manual-unread-erased-by-app-restart.md
-
-- Outcome: `fix spec+code`
-- Assessment: You mark the session you are looking at as unread, as a reminder. If Farhelm restarts and reopens on that
-  session, it counts as seen again and your reminder is gone. Confirmed. Checked on main (`230cbcdb1`) by reading the
-  code, not reproduced. session_list.rs (about 426-431) keeps the memory of what was already marked only for the current
-  run. After a restart selection.rs seen_due finds that memory empty and marks the open session seen.
-  session_list/tests.rs:1005 and :1046 pin the reset. The rules pull both ways: R-S6QD9 ("a window shows the same colour
-  after a restart or reconnect as before it") and R-91S3P ("sticks until the user leaves and returns or new output
-  arrives") against R-G6GBH (opening marks seen) and R-KD04V ("Everything else starts over"). Paths under
-  crates/gui/farhelm-gui/src/. Not verified: How often this reset happens in practice besides a restart. Bucket:
-  `other`. `other` is right: a lost reminder, not lost work.
-- Decision: One question settled 18 findings: "Is this behavior fine, so that Farhelm's written rules should just say
-  so?" The maintainer chose "Change two in the app, accept the rest" on 2026-12-24: The unread mark survives a restart
-  (about 80 lines), and files saved on a Mac get the normal warning for downloads (about 40 lines). The other 16 are
-  written into the rules, with the reason. For this finding that means `fix spec+code`. Rules to change: R-91S3P,
-  R-S6QD9.
-- Completion criteria: Remember a manual unread mark across restarts and reconnects, until the user leaves the session
-  and returns or new output arrives. Make the rules agree on that, and change the two tests that pin the reset. About 80
-  lines, tests included. The rule states the behavior.
-- Execution: planned in `plans/queue/status-follows-the-agent.md`
-
 ## host-state-cause-test-skips-sign-in-states.md
 
 - Outcome: `fix code`

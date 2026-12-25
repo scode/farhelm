@@ -359,13 +359,13 @@ fn the_dot_toggles_once_without_opening_its_row(cx: &mut TestAppContext) {
 
 // ---- The open session's seen memory --------------------------------------------------------------------------------
 
-/// R-91S3P: "A manual Mark unread on the open session sticks until the user leaves and returns or new output arrives";
-/// "the automatic rule does not immediately re-record it as seen". The automatic rule runs on every pushed change, so
-/// each of those is a chance to undo the user's choice. Specified, with a open and seen: Mark unread from a's menu
-/// sends `null`, and the helm's push of a unseen sends nothing; nor does a pushed change to b; opening b sends only its
-/// visit and the query naming it, and opening a again sends its visit, the query naming it and its seen mark at its
-/// activity; a second Mark unread, from a's dot, sticks the same way, and new output on a sends its seen mark at the
-/// new activity.
+/// R-91S3P: a manual Mark unread of the open session sticks while the user stays in it, until they leave and return or
+/// new output arrives; "the automatic rule does not immediately re-record it as seen". The automatic rule runs on every
+/// pushed change, so each of those is a chance to undo the user's choice. Specified, with a open and seen: Mark unread
+/// from a's menu sends `null`, and the helm's push of a unseen sends nothing; nor does a pushed change to b; opening b
+/// sends only its visit and the query naming it, and opening a again sends its visit, the query naming it and its seen
+/// mark at its activity; a second Mark unread, from a's dot, sticks the same way, and new output on a sends its seen
+/// mark at the new activity.
 #[gpui::test]
 fn a_manual_unread_of_the_open_session_sticks_until_the_user_returns_or_output_arrives(
     cx: &mut TestAppContext,

@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use super::menu_tests::ended;
 use super::retired_tests::retired;
 use super::row::{ITEM_ID_PREFIX, ROW_ID_PREFIX, abbreviate_home, host_label};
-use super::selection::{self, Change, Listed, Open, Stamped};
+use super::selection::{self, BroughtBack, Change, Listed, Open, Stamped};
 use super::status::Live;
 use super::{CountLine, SessionList, count_line, empty_fleet};
 use crate::components::pulse_opacity;
@@ -582,6 +582,15 @@ fn seen(key: &str, activity: i64) -> (String, Value) {
     )
 }
 
+/// The seen marks among the commands sent since the last call, for a test that does not care what an opening sends
+/// beside them.
+fn seen_marks(fake: &mut FakeHelm) -> Vec<(String, Value)> {
+    sent(fake)
+        .into_iter()
+        .filter(|(path, _)| path.ends_with("/seen"))
+        .collect()
+}
+
 pub(crate) fn selected(cx: &mut VisualTestContext) -> Option<String> {
     cx.update(|_, cx| local_state::selected(cx))
 }
@@ -1011,12 +1020,13 @@ fn opening_an_ended_or_stale_session_marks_it_seen(cx: &mut TestAppContext) {
 }
 
 /// R-J5DDH, R-SWM7Z: after a reset the list is rebuilt from the new snapshot alone, the open session stays open if it
-/// is still listed, the generic notice says the connection was lost, and Dismiss withdraws it. The seen mark's memory
-/// belonged to the old connection and starts over too (R-KD04V, "Everything else starts over"), so the open session's
-/// unseen output is marked again even though its activity did not move. Specified: with b open and seen at its
-/// activity, a break and a snapshot of a, b and c in which b's stamp is gone but its activity is the same draws a, b,
-/// c, keeps b open, names b in the new channel's session query, sends b's seen mark at that same activity and posts the
-/// notice; clicking the banner's Dismiss withdraws it.
+/// is still listed, the generic notice says the connection was lost, and Dismiss withdraws it. A reset loses nothing
+/// the helm stores, a manual Mark unread of the open session included (R-KD04V, R-91S3P): the list used to mark b seen
+/// again here, since its own memory of what it had marked starts over. Specified: with b open and seen at its activity,
+/// a break and a snapshot of a, b and c in which b has no seen record but the same activity draws a, b, c, keeps b
+/// open, names b in the new channel's session query, sends no seen mark and posts the notice; clicking the banner's
+/// Dismiss withdraws it. After another break, a snapshot in which b has a record older than its activity (output that
+/// arrived meanwhile, not a Mark unread) sends b's seen mark at the new activity.
 #[gpui::test]
 fn a_reset_rebuilds_the_list_keeps_a_listed_selection_and_shows_a_dismissable_notice(
     cx: &mut TestAppContext,
@@ -1042,7 +1052,7 @@ fn a_reset_rebuilds_the_list_keeps_a_listed_selection_and_shows_a_dismissable_no
     let nodes = frame(cx);
     assert_eq!(row_order(&nodes), ["a", "b", "c"]);
     assert_eq!(selected(cx).as_deref(), Some("b"));
-    assert_eq!(sent(&mut fake), [named("b"), seen("b", 100)]);
+    assert_eq!(sent(&mut fake), [named("b")], "b stays unread");
     assert_eq!(
         cx.update(|_, cx| notices::posted(cx)),
         [Notice::ConnectionLost]
@@ -1051,13 +1061,28 @@ fn a_reset_rebuilds_the_list_keeps_a_listed_selection_and_shows_a_dismissable_no
     // The click finds the banner's Dismiss where it was drawn, so it also shows the banner is on screen.
     test_support::click(cx, "notice-dismiss-ConnectionLost");
     assert_eq!(cx.update(|_, cx| notices::posted(cx)), []);
+
+    fake.break_channel();
+    cx.run_until_parked();
+    let rows = [session("a"), session("b").activity(150), session("c")];
+    fake.connect(vec![
+        listing(&["a", "b", "c"], &rows),
+        preferences(&["b"], None),
+    ]);
+    cx.run_until_parked();
+    assert_eq!(
+        sent(&mut fake),
+        [named("b"), seen("b", 150)],
+        "output from during the break is marked"
+    );
 }
 
 /// The seen mark's memory is kept per UI session ([`crate::session::PerSession`]), keyed on the session itself and
 /// not only on the window going inert in between: the connection retires the old session whenever a new snapshot
-/// arrives, and state made for the old one must not act for the new. Specified: with b open and seen, a second
-/// snapshot delivered with no break before it, in which b's stamp is gone but its activity is unchanged, names b in the
-/// new channel's session query and sends b's seen mark again.
+/// arrives, and state made for the old one must not act for the new. Specified: with b open and marked at activity 150,
+/// a second snapshot delivered with no break before it, in which b's record is older than that same activity (the mark
+/// was lost, say), names b in the new channel's session query and sends b's seen mark again. A third in which b has no
+/// record at all (marked unread, R-91S3P) sends no mark; output after it is marked.
 #[gpui::test]
 fn a_new_snapshot_without_a_break_starts_the_seen_memory_over(cx: &mut TestAppContext) {
     let snapshot = |b: Fixture| {
@@ -1066,13 +1091,127 @@ fn a_new_snapshot_without_a_break_starts_the_seen_memory_over(cx: &mut TestAppCo
             preferences(&["b"], None),
         ]
     };
-    let (mut fake, cx) = open_main(cx, snapshot(session("b")));
+    let (mut fake, cx) = open_main(cx, snapshot(session("b").activity(150)));
     assert_eq!(selected(cx).as_deref(), Some("b"), "the premise: b is open");
-    sent(&mut fake);
+    assert_eq!(
+        seen_marks(&mut fake),
+        [seen("b", 150)],
+        "the premise: b was marked at this activity"
+    );
 
-    fake.connect(snapshot(session("b").seen(None)));
+    fake.connect(snapshot(session("b").activity(150)));
     cx.run_until_parked();
-    assert_eq!(sent(&mut fake), [named("b"), seen("b", 100)]);
+    assert_eq!(sent(&mut fake), [named("b"), seen("b", 150)]);
+
+    fake.connect(snapshot(session("b").activity(150).seen(None)));
+    cx.run_until_parked();
+    assert_eq!(sent(&mut fake), [named("b")], "b stays unread");
+    fake.push(change(
+        listing_meta(&["a", "b"], 2, false),
+        &[session("b").activity(170).seen(None)],
+        &[],
+    ));
+    cx.run_until_parked();
+    assert_eq!(sent(&mut fake), [seen("b", 170)], "new output is marked");
+}
+
+/// Quitting the app is not leaving a session, so an app start must not undo a Mark unread of the session it opens
+/// again (R-91S3P); it used to, every time. Specified: at a first connection whose latest visit is b, which has no seen
+/// record, b opens and no seen mark goes out; opening a and then b again marks b.
+#[gpui::test]
+fn an_app_start_leaves_a_session_marked_unread_unread(cx: &mut TestAppContext) {
+    let unread = || session("b").seen(None);
+    let (mut fake, cx) = open_main(
+        cx,
+        vec![
+            listing(&["a", "b"], &[session("a"), unread()]),
+            preferences(&["b", "a"], None),
+        ],
+    );
+    assert_eq!(selected(cx).as_deref(), Some("b"), "the premise: b opens");
+    assert_eq!(seen_marks(&mut fake), [], "b stays unread");
+    test_support::click(cx, "session-row-a");
+    cx.run_until_parked();
+    sent(&mut fake);
+    test_support::click(cx, "session-row-b");
+    cx.run_until_parked();
+    assert!(
+        seen_marks(&mut fake).contains(&seen("b", 100)),
+        "returning to b marks it"
+    );
+}
+
+/// The rows can come after the first list: the helm serves one before it has read any host. The automatic pick then
+/// comes with the rows, and it is still the session the user had open (R-91S3P). Specified: a first list without rows,
+/// then one with a and b, whose latest visit b (known here from the remembered last selection, as in a helm whose
+/// visit history is still empty) has no seen record: b opens and no seen mark goes out; output on b afterwards is
+/// marked.
+#[gpui::test]
+fn a_session_brought_back_after_an_empty_first_list_stays_unread(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_main(cx, vec![listing(&[], &[]), preferences(&[], Some("b"))]);
+    assert_eq!(selected(cx), None, "the premise: nothing to open yet");
+    sent(&mut fake);
+    let meta = || listing_meta(&["a", "b"], 2, false);
+    fake.push(change(
+        meta(),
+        &[session("a"), session("b").seen(None)],
+        &[],
+    ));
+    cx.run_until_parked();
+    assert_eq!(selected(cx).as_deref(), Some("b"));
+    assert_eq!(seen_marks(&mut fake), [], "b stays unread");
+
+    fake.push(change(
+        meta(),
+        &[session("b").activity(150).seen(None)],
+        &[],
+    ));
+    cx.run_until_parked();
+    assert_eq!(seen_marks(&mut fake), [seen("b", 150)]);
+}
+
+/// Only the session the user last had open is brought back. Any other automatic pick opens a session they were not in,
+/// and R-G6GBH marks what is opened; leaving those unread too would let the list show a dot on a session that has been
+/// open since the start. Specified: at a first connection with no visit known, the newest session, which has no seen
+/// record, opens and is marked.
+#[gpui::test]
+fn an_app_start_marks_a_session_picked_as_the_newest(cx: &mut TestAppContext) {
+    let rows = || {
+        [
+            session("a").seen(None),
+            session("b").seen(None).created(200),
+        ]
+    };
+    let (mut fake, cx) = open_main(
+        cx,
+        vec![listing(&["a", "b"], &rows()), preferences(&[], None)],
+    );
+    assert_eq!(
+        selected(cx).as_deref(),
+        Some("b"),
+        "the premise: the newest"
+    );
+    assert_eq!(seen_marks(&mut fake), [seen("b", 100)]);
+}
+
+/// As [`an_app_start_marks_a_session_picked_as_the_newest`], for the other automatic pick the user was not in: an older
+/// visit, chosen because the latest one is not listed. Specified: at a first connection whose latest visit is not in
+/// the list and whose older visit a has no seen record, a opens and is marked.
+#[gpui::test]
+fn an_app_start_marks_an_older_visit_picked_for_an_unlisted_latest_one(cx: &mut TestAppContext) {
+    let (mut fake, cx) = open_main(
+        cx,
+        vec![
+            listing(&["a", "b"], &[session("a").seen(None), session("b")]),
+            preferences(&["gone", "a"], None),
+        ],
+    );
+    assert_eq!(
+        selected(cx).as_deref(),
+        Some("a"),
+        "the premise: the older visit"
+    );
+    assert_eq!(seen_marks(&mut fake), [seen("a", 100)]);
 }
 
 /// A reset replaces the store under the list, which is not rebuilt, so the list has to hear the new store's changes
@@ -1576,6 +1715,7 @@ fn the_seen_mark_is_due_on_a_new_session_or_activity_and_sent_only_when_eligible
                 row: &row,
             }),
             stamped,
+            None,
         )
     };
     let (memory, send) = due(session("a").activity(150), &Stamped::default()).unwrap();
@@ -1610,21 +1750,88 @@ fn the_seen_mark_is_due_on_a_new_session_or_activity_and_sent_only_when_eligible
         Some(None),
         "nothing new"
     );
-    assert!(selection::seen_due(Open::Nothing, &Stamped::default()).is_none());
+    assert!(selection::seen_due(Open::Nothing, &Stamped::default(), None).is_none());
     assert!(
-        selection::seen_due(Open::Hidden("a"), &memory).is_none(),
+        selection::seen_due(Open::Hidden("a"), &memory, None).is_none(),
         "hidden, its own memory: nothing due, the memory stays"
     );
     assert_eq!(
-        selection::seen_due(Open::Hidden("b"), &memory),
+        selection::seen_due(Open::Hidden("b"), &memory, None),
         Some((Stamped::default(), None)),
         "hidden, another session's memory: forgotten, nothing sent"
     );
-    assert!(selection::seen_due(Open::Hidden("b"), &Stamped::default()).is_none());
+    assert!(selection::seen_due(Open::Hidden("b"), &Stamped::default(), None).is_none());
     assert!(
         due(session("a").activity(150).seen(None), &memory).is_none(),
         "shown again with the same activity: still nothing due"
     );
+}
+
+/// Which session counts as brought back is what keeps a Mark unread across an app start and a reset (R-91S3P) without
+/// leaving other openings unmarked, and most of its cases are awkward to reach through a window. Specified: a session
+/// already selected at the first settle is brought back; one the user opens after a settle with nothing open is not;
+/// an automatic pick of the latest visit is, also after settles with nothing to open; the memory outlasts a judgment of
+/// the session while its row is hidden, and ends with a judgment of its row, of another session, or of none; once it
+/// has ended, no later pick starts it again.
+#[test]
+fn only_the_session_last_open_is_brought_back_until_its_row_is_judged() {
+    let history = Preferences {
+        visit_history: vec!["b".to_owned(), "a".to_owned()],
+        ..Preferences::default()
+    };
+    let row = session("b").row();
+    let shown = Open::Shown(Listed {
+        key: "b",
+        row: &row,
+    });
+    let noted = |steps: &[(Option<&str>, Change)]| {
+        let mut back = BroughtBack::default();
+        for (selected, change) in steps {
+            back.note(*selected, change, Some(&history));
+        }
+        back
+    };
+    let pick = |key: &str| Change::Select(key.to_owned());
+
+    assert_eq!(
+        noted(&[(Some("a"), Change::Keep)]).session(),
+        Some("a"),
+        "still selected after a reset"
+    );
+    assert_eq!(
+        noted(&[(None, Change::Keep), (Some("b"), Change::Keep)]).session(),
+        None,
+        "opened by the user"
+    );
+    assert_eq!(noted(&[(None, pick("b"))]).session(), Some("b"));
+    assert_eq!(
+        noted(&[
+            (None, Change::Keep),
+            (None, Change::Clear),
+            (None, pick("b"))
+        ])
+        .session(),
+        Some("b"),
+        "picked once the rows came"
+    );
+    assert_eq!(
+        noted(&[(None, pick("a"))]).session(),
+        None,
+        "an older visit"
+    );
+
+    let mut back = noted(&[(None, pick("b"))]);
+    back.judged(Open::Hidden("b"));
+    assert_eq!(back.session(), Some("b"), "its row is not known yet");
+    back.judged(shown);
+    assert_eq!(back.session(), None, "its row was judged");
+    back.note(None, &pick("b"), Some(&history));
+    assert_eq!(back.session(), None, "never again in this UI session");
+    for left in [Open::Nothing, Open::Hidden("c")] {
+        let mut back = noted(&[(None, pick("b"))]);
+        back.judged(left);
+        assert_eq!(back.session(), None, "the user left it");
+    }
 }
 
 /// Why: a working session's supervisor holds minor activity updates back and publishes them later, dated by when it
@@ -1675,6 +1882,7 @@ fn leaving_an_open_running_session_that_reads_seen_marks_it_once_more() {
                 row: &row,
             }),
             &Stamped::default(),
+            None,
         )
         .map(|(memory, _)| memory)
         .unwrap()
