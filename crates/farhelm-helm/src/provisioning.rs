@@ -10282,11 +10282,12 @@ if gate.exists():
     /// again fails the same way.
     ///
     /// Spec: choosing uninstall on a container host that a container refers to
-    /// is refused in the words Remove uses, with no offer to Remove, which
-    /// would refuse too. The host is not asked anything, not even for the
-    /// session running there, which would refuse uninstall as well. The same
-    /// holds once it is not connected, where the container is still what
-    /// stands in the way.
+    /// is refused in the words Remove uses, and the host is not asked anything,
+    /// not even for the session running there, which would refuse uninstall as
+    /// well. While it is connected there is no offer to Remove, which would
+    /// refuse too. Once it is not connected its machine may be gone, so the
+    /// refusal says so and offers Remove, which can lead to forgetting the host
+    /// (R-RZVT2).
     #[farhelm_testtrace::test]
     async fn uninstall_refuses_a_host_that_containers_refer_to() {
         let running = uninstall_session("busy", farhelm_proto::SessionStatus::Running, 0);
@@ -10312,10 +10313,14 @@ if gate.exists():
             let error = service.plan_uninstall(host).await.unwrap_err();
             assert_eq!(harness.fleet.host_requests(host), asked);
             match error.downcast_ref::<ProvisioningRequestError>() {
-                Some(ProvisioningRequestError::Refused(text)) => {
-                    assert_eq!(*text, remove, "connected: {connected}");
+                Some(ProvisioningRequestError::Refused(text)) if connected => {
+                    assert_eq!(*text, remove);
                 }
-                _ => panic!("connected: {connected}: expected a plain refusal, got {error:#}"),
+                Some(ProvisioningRequestError::RemoveInstead(text)) if !connected => {
+                    let gone = "If that machine is gone, remove the host to forget it.";
+                    assert_eq!(*text, format!("{remove} {gone}"));
+                }
+                _ => panic!("connected: {connected}: unexpected refusal {error:#}"),
             }
         }
         assert!(backend.operations.lock().unwrap().is_empty());

@@ -53,10 +53,13 @@ credentials in the environments-credentials part.
 - R-EC0HD: New container work is refused through a duplicate entry for the same machine and account, a host now reaching
   another machine or account while it holds container resources, or a refused Farhelm connection; existing containers
   keep using the host.
-- R-H69T6: Podman claims that still hold containers, images or helpers stay in place for cleanup.
+- R-H69T6: Podman claims that still hold containers, images or helpers stay in place for cleanup until a confirmed
+  **Forget this host** drops them (R-S6JK2).
 - R-S6JK2: While environment rows or recipe images or helpers reference a container host, it cannot be removed, Farhelm
   cannot be uninstalled from it and its Tailscale setting cannot change; the refusal names what to clean up. Its address
-  can change only to one confirmed to reach the recorded machine and account.
+  can change only to one confirmed to reach the recorded machine and account. When a fresh check gets no answer from the
+  host, is refused the sign-in, or cannot confirm the machine and account recorded for it, Remove offers **Forget this
+  host**.
 - R-45WQF: A container's session-owned host appears in Hosts, update eligibility (once its launch has recorded the
   installation) and the attention area, but has no rail icon and is no launch, template or agent destination.
 - R-A4AXM: If an SSH alias changes outside Farhelm, cleanup of a container with a recorded machine and account still
@@ -73,8 +76,9 @@ credentials in the environments-credentials part.
 - R-0YRVA: Rebuild replaces both images only when the new ones are ready. On failure the previous images stay recorded.
   A place that can still use them says new sessions use the previous image.
 - R-YQE0R: Farhelm may pull a recipe's image when it is missing, and the pinned managed Ubuntu base.
-- R-APDPJ: Unused superseded Farhelm-built images are removed; recipe deletion removes owned images; user-owned bases
-  stay; an image Farhelm built, or one built from it, cannot be a recipe base.
+- R-APDPJ: Unused superseded Farhelm-built images are removed; recipe deletion removes owned images, except on a
+  forgotten host (R-S6JK2); user-owned bases stay; an image Farhelm built, or one built from it, cannot be a recipe
+  base.
 - R-XJNJ2: A container inherits proxy variables from its host's systemd user manager at creation, for its user manager
   and every session; later host changes affect only new containers.
 - R-W0PQ8: Recipe images Farhelm builds do not keep the building host's proxy settings (exception for images an earlier
@@ -112,7 +116,7 @@ credentials in the environments-credentials part.
 - R-HKQQ0: If the container's Farhelm cannot be asked or does not answer, the helm offers whole-container Delete with a
   destruction warning (a late answer loses the immediate offer, R-19PR4); it works paused or disconnected.
 - R-KWVGX: A container's row and cached sessions are forgotten only after confirmed absence, checked on a connection
-  that verifies the recorded machine and account.
+  that verifies the recorded machine and account, or by a confirmed **Forget this host** (R-S6JK2).
 - R-8HYVR: Container status checks leave the state unanswered when the machine or account cannot be verified.
 - R-S51VJ: Containers created before Farhelm recorded host identity use the previous absence check on the current route.
 - R-HH78C: A failed container Delete keeps the resource and reason visible for retry; a sealed container whose
@@ -332,10 +336,11 @@ test:crates/farhelm-helm/src/environment/podman_probe.rs::twin_admission_does_no
 
 ### R-H69T6: Claims that still hold resources
 
-A Podman claim that still holds containers, images or helpers is never released or transferred; it stays in place so
-those resources can be cleaned up.
+A Podman claim that still holds containers, images or helpers is never released or transferred, except that a confirmed
+**Forget this host** drops it (R-S6JK2); it stays in place so those resources can be cleaned up.
 
-enforced_by: test:crates/farhelm-helm/src/store/podman.rs::podman_place_claim_follows_the_supervisor_only_when_unused
+enforced_by: test:crates/farhelm-helm/src/store/podman.rs::podman_place_claim_follows_the_supervisor_only_when_unused,
+test:crates/farhelm-helm/src/environment/forget_host/tests.rs::a_confirmed_forget_leaves_nothing_of_the_host
 
 ### R-S6JK2: Removing or retargeting a container host
 
@@ -346,7 +351,17 @@ The refusal names the environments or recipes to clean up first. Uninstall asks 
 confirmation, before anything on the host changes. An address change that is not confirmed is refused with the reason
 and changes nothing. A host with no recorded machine and account cannot be confirmed, so its address change is refused.
 
-Why: it keeps the route available for confirmed resource cleanup.
+The offer follows a fresh check that got no answer, was refused the sign-in or the host key, or could not confirm the
+recorded machine and account, which may mean another machine or one whose identity cannot be read. The check asks for no
+password, so a host that needs one counts as refusing the sign-in. A host with no recorded machine and account that does
+answer is not offered it. The question says which, and that the machine may still exist. It names the containers and the
+recipes with images or helpers there, starts on Cancel, and is asked even when **Remove hosts without asking** is on.
+The answer covers only what it named: Farhelm checks the host again and refuses if the list changed or the recorded
+machine answers. Forgetting contacts nothing for cleanup and drops all of Farhelm's records of the host, its containers
+and its images in one step, or none of them. An agent's host removal never offers or performs it.
+
+Why: it keeps the route available for confirmed resource cleanup. Forget is for a machine where that cleanup is no
+longer possible.
 
 Known gap: without a recorded machine and account, a Tailscale host whose registered name is not, or is no longer, the
 one Tailscale assigned is not found by that name (R-8NGCK), and its address cannot be corrected either. Renaming the
@@ -361,7 +376,17 @@ test:crates/farhelm-helm/src/provisioning/tests/new_address.rs::an_address_that_
 test:crates/farhelm-helm/src/provisioning/tests/new_address.rs::a_claim_that_changes_during_the_check_refuses_the_save,
 test:crates/farhelm-helm/src/environment/podman/tests.rs::recipe_artifacts_keep_their_place_reachable_until_cleanup,
 test:crates/farhelm-helm/src/provisioning.rs::uninstall_refuses_a_host_that_containers_refer_to,
-test:crates/farhelm-helm/src/provisioning.rs::a_container_registered_after_planning_fails_the_run_before_any_change
+test:crates/farhelm-helm/src/provisioning.rs::a_container_registered_after_planning_fails_the_run_before_any_change,
+test:crates/farhelm-helm/src/environment/forget_host/tests.rs::removes_refusal_asks_the_machine_nothing_and_marks_the_way_on,
+test:crates/farhelm-helm/src/environment/forget_host/tests.rs::an_offer_follows_only_from_a_machine_that_cannot_prove_itself,
+test:crates/farhelm-helm/src/environment/forget_host/tests.rs::a_host_without_a_recorded_machine_is_offered_only_when_it_does_not_answer,
+test:crates/farhelm-helm/src/environment/forget_host/tests.rs::a_confirmation_covers_only_what_the_question_showed,
+test:crates/farhelm-helm/src/environment/forget_host/tests.rs::a_change_during_the_last_check_is_caught_by_the_write,
+test:crates/farhelm-helm/src/environment/forget_host/tests.rs::a_confirmed_forget_leaves_nothing_of_the_host,
+test:crates/farhelm-helm/src/environment/forget_host/tests.rs::a_failed_write_drops_nothing,
+test:crates/gui/farhelm-gui/src/hosts/forget/tests.rs::the_question_names_everything_and_starts_on_cancel,
+test:crates/gui/farhelm-gui/src/hosts/forget/tests.rs::the_question_says_only_what_the_check_found,
+test:crates/gui/farhelm-gui/src/hosts/forget/tests.rs::removing_without_asking_still_asks_before_forgetting
 
 ### R-45WQF: Where a container's host appears
 
@@ -416,12 +441,13 @@ enforced_by: review
 
 Superseded Farhelm-built images are removed once no container uses them. Recipe deletion cleans up the place's owned
 images. A user's base image is never deleted. Any image carrying Farhelm's artifact label is refused as a recipe base,
-including a user's image that inherited the label.
+including a user's image that inherited the label. Images on a host the user forgot stay on that machine.
 
 enforced_by:
 test:crates/farhelm-helm/src/environment/podman/tests.rs::retired_images_wait_for_users_and_never_force_user_storage,
 test:crates/farhelm-helm/src/environment/podman/tests.rs::projected_image_inspection_keeps_the_checkpoint_base_refusal,
-test:crates/farhelm/tests/e2e/podman_environments.rs::real_local_environment_lifecycle_and_owned_image_cleanup
+test:crates/farhelm/tests/e2e/podman_environments.rs::real_local_environment_lifecycle_and_owned_image_cleanup,
+test:crates/farhelm-helm/src/environment/forget_host/tests.rs::a_confirmed_forget_leaves_nothing_of_the_host
 
 ### R-XJNJ2: Proxy variables come from the container host
 
@@ -542,7 +568,8 @@ container host's SSH destination now reaches another machine or account, the con
 user enters an address that reaches the recorded machine and account, and retries.
 
 enforced_by: test:crates/farhelm-helm/src/environment/podman_probe.rs::absence_needs_a_same_shell_place_proof,
-test:crates/farhelm-helm/src/environment/podman/tests.rs::moved_container_place_keeps_the_session_and_offers_delete_retry
+test:crates/farhelm-helm/src/environment/podman/tests.rs::moved_container_place_keeps_the_session_and_offers_delete_retry,
+test:crates/farhelm-helm/src/environment/forget_host/tests.rs::a_confirmed_forget_leaves_nothing_of_the_host
 
 ### R-8HYVR: Unverified identity leaves status unanswered
 

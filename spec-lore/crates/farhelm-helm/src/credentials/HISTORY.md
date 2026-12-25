@@ -39,6 +39,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   the rest: no take-over is sent when the record cannot be written, where a failed reset used to be a warning on a
   connected host, and the local host's row carries a mark (R-FZTH7, R-HR7TV, R-Q6YPE).
 
+- 2026-12-24 (R-S8F1D): the maintainer accepted that containers dropped by **Forget this host** keep their delivered
+  credentials, perhaps for good. Farhelm cannot reach a machine that is gone, and the question says to revoke them where
+  they came from. Source: planning of `containers-leave-nothing-behind`.
+
 ## Protocol and schema changes
 
 - undated (R-XSVRY, R-ZVWEX): protocol 85 moved Claude recipe credentials from settings-file keys to injection from the

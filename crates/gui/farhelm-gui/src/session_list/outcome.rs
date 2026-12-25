@@ -108,6 +108,7 @@ pub(super) fn prefix(work: Work) -> Option<&'static str> {
         | Work::TunnelClose
         | Work::Launch
         | Work::RemoveHost
+        | Work::ForgetHost
         | Work::SendFeedback
         | Work::Answer
         | Work::UpdateHost
@@ -322,6 +323,7 @@ fn waiting(work: Work) -> Option<(&'static str, &'static str)> {
         | Work::TunnelClose
         | Work::Launch
         | Work::RemoveHost
+        | Work::ForgetHost
         | Work::SendFeedback
         | Work::Answer
         | Work::UpdateHost

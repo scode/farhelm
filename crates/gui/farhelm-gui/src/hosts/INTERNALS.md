@@ -10,8 +10,9 @@ these rules add to.
 
 - R-WG0C4: Update all sends each host's ordinary Update as operation-store work under that host's key; a failure stays
   on its own row, and there is no fleet endpoint or window-wide result.
-- R-7G71N: Remove can send on a host's operation key over a pending sign-in hold, which the store keeps through the
-  removal's reply; a replayed Setup request names the original host ID and destination.
+- R-7G71N: Remove, and the **Forget this host** that can follow its refusal (R-S6JK2), can send on a host's operation
+  key over a pending sign-in hold, which the store keeps through that request's reply; a replayed Setup request names
+  the original host ID and destination.
 - R-EZSBF: Only the Prepare snapshot step's waiting explanation is copied from `PlanStep` into live progress (R-38S1R);
   it also shows in the plain confirmation, both expanded and folded views draw it as peer text, and its displayed
   geometry counts in movement equality.
@@ -78,12 +79,13 @@ suppress another host's result.
 enforced_by: test:update/tests.rs::update_all_lets_each_host_keep_its_own_result,
 test:update/tests.rs::two_refusals_from_update_all_show_one_after_the_other, review
 
-### R-7G71N: Remove over a sign-in hold
+### R-7G71N: Remove and Forget over a sign-in hold
 
-The operation store keeps the hold through the removal's DELETE reply, so a Ready arriving during Remove can drive its
-replay after the reply.
+The operation store keeps the hold through the reply to the removal's DELETE or to the Forget confirmation, so a Ready
+arriving during either can drive its replay after the reply.
 
-enforced_by: test:setup/tests.rs::remove_starts_during_host_setup_sign_in_and_defers_ready_replay
+enforced_by: test:setup/tests.rs::remove_starts_during_host_setup_sign_in_and_defers_ready_replay,
+test:setup/tests.rs::forget_starts_during_host_setup_sign_in_and_defers_ready_replay
 
 ### R-EZSBF: The plan step's explanation in progress
 

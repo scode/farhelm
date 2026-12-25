@@ -332,10 +332,10 @@ fn validate_container_id(id: &str) -> anyhow::Result<()> {
 /// ([`HelmStore::update_confirmed_ssh_destination`]).
 /// Every referring row counts, including an unresolved or stopped environment.
 pub(super) fn refuse_referenced_place(conn: &Connection, host: HostId) -> anyhow::Result<()> {
-    if let Some(reason) = referenced_place_reason(conn, host)? {
-        anyhow::bail!(reason);
+    match referenced_place_reason(conn, host)? {
+        Some(reason) => Err(HostStoreError::PlaceStillNeeded(reason).into()),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// Release an adopted entry's old claim in its adoption transaction.
@@ -358,12 +358,9 @@ pub(super) fn referenced_place_reason(
     conn: &Connection,
     host: HostId,
 ) -> anyhow::Result<Option<String>> {
-    let mut statement =
-        conn.prepare("SELECT tensorlake_sandbox FROM hosts WHERE place_host = ?1 ORDER BY id")?;
-    let names = statement
-        .query_map([host], |row| row.get::<_, String>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    if !names.is_empty() {
+    let containers = containers_on(conn, host)?;
+    if !containers.is_empty() {
+        let names: Vec<_> = containers.iter().map(|on| on.name.as_str()).collect();
         let containers = if names.len() == 1 {
             "a container"
         } else {
@@ -374,6 +371,80 @@ pub(super) fn referenced_place_reason(
             names.join(", ")
         )));
     }
+    let recipes = recipes_with_resources_on(conn, host)?;
+    Ok((!recipes.is_empty()).then(|| {
+        format!(
+            "This host still has recipe images or build containers for {}. Clean them up first.",
+            recipes.join(", ")
+        )
+    }))
+}
+
+/// Everything that needs a container host. Forgetting the host drops all of it,
+/// so the user is shown the whole list and not just the first reason Remove
+/// refuses for ([`referenced_place_reason`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PlaceReferences {
+    /// In registration order.
+    pub(crate) containers: Vec<ContainerOnPlace>,
+    /// Names of the recipes with images or helpers there, sorted.
+    pub(crate) recipes: Vec<String>,
+}
+
+impl PlaceReferences {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.containers.is_empty() && self.recipes.is_empty()
+    }
+}
+
+/// An environment row that names a container host as its place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ContainerOnPlace {
+    pub(crate) host: HostId,
+    /// The exact resource name on the machine.
+    pub(crate) name: String,
+    /// What the hosts list calls it.
+    pub(crate) label: String,
+}
+
+/// The environment rows on `host`, stopped and half-created ones included.
+fn containers_on(conn: &Connection, host: HostId) -> anyhow::Result<Vec<ContainerOnPlace>> {
+    let mut statement = conn.prepare(
+        "SELECT id, tensorlake_sandbox, alias FROM hosts WHERE place_host = ?1 ORDER BY id",
+    )?;
+    let containers = statement
+        .query_map([host], |row| {
+            let name: String = row.get(1)?;
+            let alias: Option<String> = row.get(2)?;
+            Ok(ContainerOnPlace {
+                host: row.get(0)?,
+                label: alias.unwrap_or_else(|| name.clone()),
+                name,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(containers)
+}
+
+/// The recipes that still own images or helpers on `host`.
+fn recipes_with_resources_on(conn: &Connection, host: HostId) -> anyhow::Result<Vec<String>> {
+    Ok(recipe_states(conn)?
+        .into_iter()
+        .filter(|(_, state)| {
+            state
+                .podman
+                .get(&host)
+                .is_some_and(crate::environment::recipes::PodmanRecipeState::needs_cleanup)
+        })
+        .map(|(name, _)| name)
+        .collect())
+}
+
+/// Every recipe's build state, by name. One that cannot be read fails the whole
+/// read, since it may own something on any host.
+fn recipe_states(
+    conn: &Connection,
+) -> anyhow::Result<Vec<(String, crate::environment::recipes::RecipeState)>> {
     let mut statement =
         conn.prepare("SELECT name, state_json FROM tensorlake_recipes ORDER BY name")?;
     let rows = statement
@@ -381,25 +452,84 @@ pub(super) fn referenced_place_reason(
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    let mut recipes = Vec::new();
-    for (name, json) in rows {
-        let state: crate::environment::recipes::RecipeState = serde_json::from_str(&json)
-            .map_err(|_| anyhow::anyhow!("could not read resource ownership for recipe {name}; this host was left unchanged"))?;
-        if state
-            .podman
-            .get(&host)
-            .is_some_and(crate::environment::recipes::PodmanRecipeState::needs_cleanup)
-        {
-            recipes.push(name);
-        }
-    }
-    Ok((!recipes.is_empty()).then(|| format!(
-        "This host still has recipe images or build containers for {}. Clean them up on this host first.",
-        recipes.join(", ")
-    )))
+    rows.into_iter()
+        .map(|(name, json)| match serde_json::from_str(&json) {
+            Ok(state) => Ok((name, state)),
+            Err(_) => Err(anyhow::anyhow!(
+                "could not read resource ownership for recipe {name}; this host was left unchanged"
+            )),
+        })
+        .collect()
 }
 
 impl HelmStore {
+    /// Everything that needs container host `host`, for a user who is asked to
+    /// give it all up ([`Self::forget_container_host`]).
+    pub(crate) async fn place_references(&self, host: HostId) -> anyhow::Result<PlaceReferences> {
+        self.conn
+            .call("container host references task panicked", move |conn| {
+                Ok(PlaceReferences {
+                    containers: containers_on(conn, host)?,
+                    recipes: recipes_with_resources_on(conn, host)?,
+                })
+            })
+            .await
+    }
+
+    /// Forget a container host whose machine cannot be cleaned up, with every
+    /// container and recipe image recorded there (**Forget this host**,
+    /// R-S6JK2). Nothing on the machine is touched, and nothing here claims that
+    /// its containers are gone: an environment row otherwise leaves only with a
+    /// [`crate::environment::Destroyed`] proof ([`Self::remove_host_row`]), and
+    /// this takes none because there is none to be had.
+    ///
+    /// `shown` and `claim` are what the user agreed to. If the containers, the
+    /// recipes, the entry or its recorded machine differ now, the transaction
+    /// changes nothing. Full sync, as for any host removal: the grants of every
+    /// deleted row must not come back after a power loss.
+    pub(crate) async fn forget_container_host(
+        &self,
+        row: &HostRow,
+        claim: Option<PodmanPlaceIdentity>,
+        shown: PlaceReferences,
+    ) -> anyhow::Result<()> {
+        let host = row.id;
+        let entry = row.entry_uuid.clone();
+        self.conn
+            .call_full_sync_if(
+                true,
+                "forget container host task panicked",
+                move |conn: &mut Connection| {
+                    let tx = conn
+                        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                        .context("beginning to forget a container host")?;
+                    let current = PlaceReferences {
+                        containers: containers_on(&tx, host)?,
+                        recipes: recipes_with_resources_on(&tx, host)?,
+                    };
+                    let same_entry: bool = tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM hosts WHERE id = ?1 AND entry_uuid = ?2)",
+                        rusqlite::params![host, entry],
+                        |row| row.get(0),
+                    )?;
+                    if !same_entry || current != shown || read_place_identity(&tx, host)? != claim {
+                        return Err(HostStoreError::ForgetChanged.into());
+                    }
+                    tx.execute("DELETE FROM hosts WHERE place_host = ?1", [host])?;
+                    for (name, mut state) in recipe_states(&tx)? {
+                        if state.podman.remove(&host).is_some() {
+                            tx.execute(
+                                "UPDATE tensorlake_recipes SET state_json = ?2 WHERE name = ?1",
+                                rusqlite::params![name, serde_json::to_string(&state)?],
+                            )?;
+                        }
+                    }
+                    super::delete_host(tx, host, false)
+                },
+            )
+            .await
+    }
+
     /// Settle a probe's claim only while the entry and its connection
     /// coordinates still identify the host the probe checked.
     /// A live supervisor identity must agree with its durable claim for a

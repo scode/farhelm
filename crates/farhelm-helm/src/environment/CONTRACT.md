@@ -90,7 +90,8 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
 - R-3RFY3: An unanswered status lookup dials anyway for Tensorlake once setup has recorded the install locations
   (R-W601X), showing the API error only if that dial fails, and retries later for Podman.
 - R-HMJBJ: Destruction returns provider-confirmed cleanup evidence before the store forgets a resource row; a missing
-  resource counts as destroyed.
+  resource counts as destroyed. Forgetting a gone container host (R-S6JK2) is not destruction and claims no such
+  evidence.
 - R-VD530: A rootless Podman environment runs its supervisor inside the container, and its sessions and terminals use
   ordinary host paths.
 
@@ -287,9 +288,9 @@ rules) are in `crates/farhelm-helm/src/tensorlake`.
   fleet feed.
 - R-25TBR: Adopting a new installation releases the unused claim in the same transaction and invalidates cached and
   in-flight checks before publishing.
-- R-A7P8K: Settings → Containers' leftover listing and Delete, turning lingering on, and removing a host whose removal
-  deletes its machine, answer within the host reply bound; late outcomes show in the next list read, the container check
-  or the hosts list (in detail).
+- R-A7P8K: Settings → Containers' leftover listing and Delete, turning lingering on, removing a host whose removal
+  deletes its machine, and forgetting a gone container host with the check that offers it, answer within the host reply
+  bound; late outcomes show in the next list read, the container check or the hosts list (in detail).
 - R-9W3V3: A leftover that has a host row is removed through the ordinary confirmed whole-host Delete, with its actor
   hold and provisioning lock.
 - R-FXS85: An unanswered Podman capture keeps its ownership tag even when Podman reports it absent; a confirmed recipe
@@ -407,9 +408,8 @@ test:crates/farhelm-helm/src/manager.rs::an_unfinished_container_is_neither_chec
 
 ### R-HMJBJ: Destruction evidence
 
-Beyond R-KWVGX (a container's row and cached sessions are forgotten only after confirmed absence): the evidence is the
-row-specific `Destroyed` proof the provider returns, and Tensorlake destruction also removes the sandbox's snapshots,
-except any that a recipe uses as its base (R-ZSN74).
+Beyond R-KWVGX: the evidence is the row-specific `Destroyed` proof the provider returns, and Tensorlake destruction also
+removes the sandbox's snapshots, except any that a recipe uses as its base (R-ZSN74).
 
 enforced_by: test:podman/tests.rs::status_and_deletion_preserve_stopped_paused_and_confirmed_absence,
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::removal_terminates_then_sweeps_the_sandboxes_snapshots
@@ -1201,6 +1201,9 @@ according to whether the container was known sealed):
   already knew keeps its failure in the seal record instead (R-3575J).
 - Turning lingering on for a container host replies the same way. A late success shows when the check it starts clears
   the warning. A late refusal is only in the helm's log, and the warning stays.
+- Forgetting a container host (R-S6JK2) replies the same way: the host and its containers leave the hosts list once it
+  finishes, or stay listed with the reason only in the helm's log if it fails late. The check that offers it changes
+  nothing, so the user chooses Remove again.
 
 Why: every host-waiting route the GUI sends is bounded.
 

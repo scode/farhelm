@@ -46,7 +46,8 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
 - R-ZXKT0: An SSH entry's destination can be corrected without touching the host's identity or sessions (not for
   Tensorlake sandboxes; a container host in use only to the same machine and account, R-S6JK2).
 - R-NJ35R: Removing a host from the registry merely forgets it, leaving its supervisor and sessions untouched; removing
-  an environment host destroys its resource instead.
+  an environment host destroys its resource instead, except containers dropped by forgetting their container host
+  (R-S6JK2).
 - R-5P8XB: The last-known sessions of a permanently gone host are disposed of by removing the host from the registry.
 - R-JM5AR: Pins, group membership, seen stamps, mutes and notification marks belong to the session on its host entry;
   they survive edits to the entry, and re-adding a removed host starts them fresh (known gap in detail).
@@ -335,6 +336,8 @@ test:crates/farhelm-helm/src/provisioning/tests/new_address.rs::a_new_address_of
 
 The supervisor and its sessions reappear on re-registration. Environment hosts (Tensorlake sandboxes and containers) are
 the exception: removing one destroys its resource, as parts `tensorlake-hosts` and `environments-containers` describe.
+Forgetting a container host removes its containers' entries without destroying anything on the machine (R-S6JK2). Adding
+the host again does not bring those sessions back; its containers can then only be deleted, from Settings → Containers.
 
 enforced_by: test:crates/farhelm-helm/src/hosts.rs::removing_a_host_forgets_it_and_its_cached_sessions, review
 
@@ -479,7 +482,8 @@ prevent that.
 
 Exceptions: agent host edits and removals (R-N4JZD), a Tailscale host's Uninstall (R-HG9BC), and an ordinary SSH host's
 credential choices and outbound tunnels. Saving either checks the identity the user saw, and adopting a new identity
-resets both (R-NQMYN).
+resets both (R-NQMYN). Forgetting a container host checks the recorded machine and account again at confirmation
+(R-S6JK2).
 
 enforced_by: review
 

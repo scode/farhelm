@@ -524,7 +524,7 @@ mod podman;
 mod repository_history;
 pub use podman::{NewPodmanHost, PodmanBinding, PodmanLogin};
 pub(crate) use podman::{
-    PlaceClaim, PodmanInstallGuard, PodmanPlaceIdentity, has_podman_place_claim,
+    PlaceClaim, PlaceReferences, PodmanInstallGuard, PodmanPlaceIdentity, has_podman_place_claim,
 };
 
 /// Named secrets have their own table so list responses never need to decode a
@@ -2562,6 +2562,17 @@ pub enum HostStoreError {
     /// second lookup.
     #[error("a host is already registered at destination {0:?}")]
     DuplicateDestination(String),
+    /// Containers or recipe images need this host, so it can be neither removed
+    /// nor reached another way. Carries the whole sentence, which names them.
+    #[error("{0}")]
+    PlaceStillNeeded(String),
+    /// What the user agreed to forget with a container host is no longer what
+    /// is recorded there.
+    #[error(
+        "what Farhelm has recorded for this host has changed since this question was shown, so \
+         nothing was forgotten. Cancel, then choose Remove again."
+    )]
+    ForgetChanged,
     /// A probe or setup dialed through a different SSH mode from the current row.
     #[error("host {0} changed its Tailscale setting; probe it again")]
     SshModeChanged(HostId),
@@ -2944,6 +2955,43 @@ fn alias_collision(
         .optional()
         .context("checking the local display name before a destination write")?;
     Ok(unaliased_local.map(|()| local_name))
+}
+
+/// The end of every host removal: refuse a host that may not go, delete its row
+/// with everything filed under it, and commit. `proven` says that the caller
+/// holds the proof an environment row needs ([`HelmStore::remove_host_row`]).
+///
+/// Whatever still refers to the host as a container host refuses it here, so a
+/// caller that means to drop those references deletes them first, in this same
+/// transaction.
+fn delete_host(tx: rusqlite::Transaction<'_>, host: HostId, proven: bool) -> anyhow::Result<()> {
+    let kind: Option<(String, Option<String>, Option<String>)> = tx
+        .query_row(
+            "SELECT kind, tensorlake_sandbox, environment_provider FROM hosts WHERE id = ?1",
+            rusqlite::params![host],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .context("looking up host before removing it")?;
+    let kind = kind
+        .map(|(kind, sandbox, provider)| {
+            HostKind::from_columns(&kind, sandbox.as_deref(), provider.as_deref())
+        })
+        .transpose()?;
+    match kind {
+        None => Err(anyhow::Error::new(HostStoreError::HostNotFound(host))),
+        Some(HostKind::Local) => Err(anyhow::Error::new(HostStoreError::LocalHostImmutable)),
+        Some(HostKind::Tensorlake | HostKind::Podman) if !proven => {
+            Err(anyhow::Error::new(HostStoreError::SandboxNotDeleted(host)))
+        }
+        Some(HostKind::Ssh | HostKind::Tensorlake | HostKind::Podman) => {
+            podman::refuse_referenced_place(&tx, host)?;
+            tx.execute("DELETE FROM hosts WHERE id = ?1", [host])?;
+            session_groups::prune_empty(&tx)?;
+            tx.commit().context("committing host removal")?;
+            Ok(())
+        }
+    }
 }
 
 /// How far a destination edit goes, and what vouches for the new address.
@@ -9624,8 +9672,8 @@ impl HelmStore {
 
     /// Why containers or recipe images on `host` stand in the way of removing
     /// it, or of changing how it is reached without a check, naming what to
-    /// clean up, or `None` when nothing there needs the host. An error means
-    /// the answer could not be read.
+    /// clean up, or `None` when nothing there needs the host. An error means the
+    /// answer could not be read.
     ///
     /// For an operation that does something else first (parking the host's
     /// connection, removing files there) and should refuse before that. The
@@ -10087,6 +10135,8 @@ impl HelmStore {
     /// so forgetting it first would leave the sandbox billing with nothing
     /// in Farhelm pointing at it. Kept in the store rather than at each
     /// caller so that no removal path, present or future, can get it wrong.
+    /// The one other way out is [`Self::forget_container_host`], for a container
+    /// host whose machine is gone, where the user gives up on that proof.
     /// Removal also revokes the row's grants: full sync keeps a power loss
     /// from restoring that authority after the user was told it was removed.
     pub(crate) async fn remove_host_row(
@@ -10101,33 +10151,7 @@ impl HelmStore {
                 "remove host task panicked",
                 move |conn: &mut Connection| -> anyhow::Result<()> {
                     let tx = conn.transaction().context("beginning host removal")?;
-                    podman::refuse_referenced_place(&tx, host)?;
-                    let kind: Option<(String, Option<String>, Option<String>)> = tx
-                        .query_row(
-                            "SELECT kind, tensorlake_sandbox, environment_provider FROM hosts WHERE id = ?1",
-                            rusqlite::params![host],
-                            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                        )
-                        .optional()
-                        .context("looking up host before removing it")?;
-                    let kind = kind
-                        .map(|(kind, sandbox, provider)| HostKind::from_columns(&kind, sandbox.as_deref(), provider.as_deref()))
-                        .transpose()?;
-                    match kind {
-                        None => Err(anyhow::Error::new(HostStoreError::HostNotFound(host))),
-                        Some(HostKind::Local) => {
-                            Err(anyhow::Error::new(HostStoreError::LocalHostImmutable))
-                        }
-                        Some(HostKind::Tensorlake | HostKind::Podman) if !proven => {
-                            Err(anyhow::Error::new(HostStoreError::SandboxNotDeleted(host)))
-                        }
-                        Some(HostKind::Ssh | HostKind::Tensorlake | HostKind::Podman) => {
-                            tx.execute("DELETE FROM hosts WHERE id = ?1", [host])?;
-                            session_groups::prune_empty(&tx)?;
-                            tx.commit().context("committing host removal")?;
-                            Ok(())
-                        }
-                    }
+                    delete_host(tx, host, proven)
                 },
             )
             .await

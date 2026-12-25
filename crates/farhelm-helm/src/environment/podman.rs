@@ -5,8 +5,8 @@
 //! create retains its row/name; a retry never removes possible session work.
 
 use super::podman_probe::{
-    CONTAINER_PLACE_UNVERIFIED, Check, Observation, PodmanPlaces, ProbeAudience, ReadyPlace,
-    command_failure, failed_absence_check, manager_read_failure, shown, shown_failure,
+    Check, Observation, PodmanPlaces, ProbeAudience, ReadyPlace, command_failure,
+    failed_absence_check, is_place_unverified, manager_read_failure, shown, shown_failure,
 };
 use super::recipes::{BuiltImage, PreparedImage, Recipe};
 use super::*;
@@ -574,7 +574,7 @@ impl Podman {
                 // what to do (enter or restore a working address) and carries nothing
                 // private.
                 if error.is::<crate::transport::SessionLimitRefusal>()
-                    || error.to_string() == CONTAINER_PLACE_UNVERIFIED
+                    || is_place_unverified(&error)
                 {
                     error
                 } else {

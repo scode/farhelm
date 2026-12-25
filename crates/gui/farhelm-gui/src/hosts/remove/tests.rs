@@ -32,7 +32,7 @@ const BUSY: &str = "host 2 is busy with another operation, such as a setup, upda
                     that is still finishing; try again after it finishes";
 
 /// The preference row with "Remove hosts without asking" set to `on`.
-fn preferences(on: bool) -> CollectionState {
+pub(in crate::hosts) fn preferences(on: bool) -> CollectionState {
     CollectionState {
         collection: Collection::Preferences,
         meta: meta(&[PREFERENCES_KEY]),
@@ -45,7 +45,7 @@ fn preferences(on: bool) -> CollectionState {
 
 /// The panel over the reference hosts and `more` collections, in a column of the sidebar's width in a window as large
 /// as the reference screens'.
-fn open_hosts(
+pub(in crate::hosts) fn open_hosts(
     cx: &mut TestAppContext,
     more: Vec<CollectionState>,
 ) -> (FakeHelm, &mut VisualTestContext) {
@@ -58,7 +58,7 @@ fn open_hosts(
 }
 
 /// Open `build-box`'s menu from its row's toggle and choose Remove.
-fn press_remove(cx: &mut VisualTestContext) {
+pub(in crate::hosts) fn press_remove(cx: &mut VisualTestContext) {
     click(cx, "host-menu-toggle-2");
     assert!(
         node(&frame(cx), "host-menu-remove").is_some(),
@@ -98,7 +98,7 @@ fn remove_waits_for_its_changed_confirmation_choice_to_be_shown(cx: &mut TestApp
 }
 
 /// The node drawn under `id`, if any.
-fn node(nodes: &[DriverNode], id: &str) -> Option<DriverNode> {
+pub(in crate::hosts) fn node(nodes: &[DriverNode], id: &str) -> Option<DriverNode> {
     nodes
         .iter()
         .find(|node| node.element_id.as_deref() == Some(id))
@@ -106,12 +106,12 @@ fn node(nodes: &[DriverNode], id: &str) -> Option<DriverNode> {
 }
 
 /// What a screen reader gets for what was drawn under `id` ([`crate::test_support::spoken`]), if anything.
-fn label(cx: &mut VisualTestContext, id: &str) -> Option<String> {
+pub(in crate::hosts) fn label(cx: &mut VisualTestContext, id: &str) -> Option<String> {
     node(&frame(cx), id).and_then(|node| crate::test_support::spoken(&node).map(str::to_owned))
 }
 
 /// Every line of text the window painted, joined with single spaces.
-fn painted(cx: &mut VisualTestContext) -> String {
+pub(in crate::hosts) fn painted(cx: &mut VisualTestContext) -> String {
     let lines: Vec<String> = frame(cx)
         .into_iter()
         .flat_map(|node| node.texts.into_iter().map(|line| painted_words(&line.text)))
@@ -141,7 +141,7 @@ fn sent(helm: &mut FakeHelm) -> Vec<(String, Option<Value>)> {
 }
 
 /// The work in flight on `build-box`'s key.
-fn host_work(cx: &mut VisualTestContext) -> Option<Work> {
+pub(in crate::hosts) fn host_work(cx: &mut VisualTestContext) -> Option<Work> {
     cx.update(|_, cx| {
         session::current_operations(cx)?
             .read(cx)
@@ -150,7 +150,12 @@ fn host_work(cx: &mut VisualTestContext) -> Option<Work> {
 }
 
 /// Start `work` on `key` in the operation store, as the feature that owns it would, and return the command's id.
-fn start_work(helm: &mut FakeHelm, cx: &mut VisualTestContext, key: OpKey, work: Work) -> u64 {
+pub(in crate::hosts) fn start_work(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    key: OpKey,
+    work: Work,
+) -> u64 {
     cx.update(|_, cx| {
         let operations = session::current_operations(cx).expect("a UI session");
         let command = Command::new(
@@ -171,7 +176,7 @@ fn start_work(helm: &mut FakeHelm, cx: &mut VisualTestContext, key: OpKey, work:
 }
 
 /// Push the hosts list without `build-box`, as the helm does once it has forgotten it.
-fn push_removed(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+pub(in crate::hosts) fn push_removed(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
     let listed: Vec<HostView> = reference_hosts()
         .into_iter()
         .filter(|host| host.id != 2)

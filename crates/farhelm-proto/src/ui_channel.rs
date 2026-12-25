@@ -266,6 +266,10 @@ pub enum HelmMarker {
     /// [`crate::http::UNINSTALL_REMEDY_HEADER`]: an uninstall plan refused
     /// because removing the host from the list is the safe next step.
     RemoveHostInstead,
+    /// [`crate::http::REMOVE_REMEDY_HEADER`]: a host removal refused for the
+    /// containers or recipe images that need the host. The client may ask
+    /// whether the host can be forgotten with them.
+    CheckForgetHost,
     /// [`crate::http::HOST_BUSY_HEADER`]: refused only because another
     /// operation still holds the host; waiting can clear it.
     HostBusy,
@@ -291,11 +295,12 @@ pub enum HelmMarker {
 impl HelmMarker {
     /// Every marker, in the order a [`Reply`] lists them: what the helm
     /// checks a response's headers against.
-    pub const ALL: [HelmMarker; 11] = [
+    pub const ALL: [HelmMarker; 12] = [
         HelmMarker::Precondition,
         HelmMarker::CreateUnaccepted,
         HelmMarker::YoloConfirmation,
         HelmMarker::RemoveHostInstead,
+        HelmMarker::CheckForgetHost,
         HelmMarker::HostBusy,
         HelmMarker::EnvironmentUnasked,
         HelmMarker::RecipeCaptureConfirmation,
@@ -321,6 +326,9 @@ impl HelmMarker {
             ),
             HelmMarker::RemoveHostInstead => {
                 (http::UNINSTALL_REMEDY_HEADER, http::UNINSTALL_REMEDY_REMOVE)
+            }
+            HelmMarker::CheckForgetHost => {
+                (http::REMOVE_REMEDY_HEADER, http::REMOVE_REMEDY_CHECK_FORGET)
             }
             HelmMarker::HostBusy => (http::HOST_BUSY_HEADER, http::HOST_BUSY_OPERATION),
             HelmMarker::EnvironmentUnasked => {
@@ -1956,6 +1964,12 @@ mod tests {
                 "x-farhelm-uninstall-remedy",
                 "remove-host",
                 "remove_host_instead",
+            ),
+            (
+                HelmMarker::CheckForgetHost,
+                "x-farhelm-remove-remedy",
+                "check-forget",
+                "check_forget_host",
             ),
             (
                 HelmMarker::HostBusy,

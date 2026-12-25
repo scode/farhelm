@@ -738,6 +738,16 @@ retired: R-CVE73
 - 2026-12-24 (R-9AFPY): the maintainer extended the approval of 2026-12-19 to the sign-in for that new address: SSH's
   own error text shows in the app after a question, and stays out of logs, saved data and replies to agents; source:
   maintainer decision 2026-12-24.
+- 2026-12-24 (R-S6JK2, R-KWVGX, R-H69T6, R-APDPJ, R-RZVT2, R-NJ35R, R-MXNY1, R-09A25, R-N7GHQ, R-4PAGG, R-YNKQ8): the
+  maintainer decided to add **Forget this host** for a container host whose machine is gone. Before, Farhelm refused to
+  remove such a host for ever, and deleting its recipes and importing a configuration stayed blocked with it. The
+  maintainer also decided to offer it for a machine that answers without proving that it is the recorded one, although
+  that machine may still be running, and approved the wording the same day; source: triage outcome
+  `gone-container-host-cannot-be-removed.md`, "Fix all, and let a container host's address change", and maintainer
+  decision 2026-12-24.
+- 2026-12-24 (R-42X20): the maintainer accepted that containers dropped this way keep the credentials Farhelm gave them,
+  since nothing is sent to that machine. The question tells the user to revoke them; source: maintainer decision
+  2026-12-24.
 
 ## Cleanup on quit
 

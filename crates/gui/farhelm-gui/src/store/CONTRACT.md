@@ -3,7 +3,7 @@ summary = "Client state and the helm connection: the UI session (one reset path 
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/terminal","crates/gui/farhelm-gui/src/voice"]
 wire_depends = ["crates/farhelm-helm/src/ui_channel"]
 implements = ["helm-connection","desktop-chrome-and-ui","settings-and-preferences","sessions-lifecycle","destructive-consent","keyboard-focus","terminal-core","launcher-flow","session-list","sessions-delete","direct-agents","checkouts-trash","session-view"]
-implements_rules = ["R-QNYE5","R-CCZG5","R-2P4J5","R-3J7J9","R-CTAZT","R-AM9XZ","R-M101V","R-AHFM9"]
+implements_rules = ["R-QNYE5","R-CCZG5","R-2P4J5","R-3J7J9","R-CTAZT","R-AM9XZ","R-M101V","R-AHFM9","R-RKE1Q"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/cache.rs"
@@ -446,7 +446,7 @@ added, so the two sides of the exclusion (R-XTSRJ) cannot drift apart.
 enforced_by:
 test:crates/gui/farhelm-gui/src/operations_tests.rs::work_that_creates_a_session_is_launch_restart_and_replace,
 test:crates/gui/farhelm-gui/src/operations_tests.rs::work_that_changes_the_host_registry_is_probe_setup_and_remove_host,
-review
+test:crates/gui/farhelm-gui/src/hosts/forget/tests.rs::a_launch_in_flight_refuses_forgetting, review
 
 ### R-JT80P: Other work questions keep their own matches
 

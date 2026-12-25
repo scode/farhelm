@@ -133,7 +133,7 @@ impl TunnelManager {
     }
 
     /// List local resources without consulting a supervisor or requiring a live host.
-    fn list(&self, session: &SessionKey) -> Vec<TunnelInfo> {
+    pub(crate) fn list(&self, session: &SessionKey) -> Vec<TunnelInfo> {
         self.prune();
         let mut result: Vec<_> = self
             .listeners

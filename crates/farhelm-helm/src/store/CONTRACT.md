@@ -110,13 +110,14 @@ enforced_by: test:crates/farhelm-helm/src/store.rs::open_selects_durability_by_o
 
 ### R-7D4YH: Trust revocations are written at FULL
 
-The writes are host removal, identity adoption, every save of an ordinary SSH host's credential choices or outbound
-tunnels (`save_host_tunnels`, including clearing them), all five host permission setters (host commands, managing
-sessions on the agent's own host, YOLO and both browser-link permissions), preference patches that set or clear tunnel
-consent, saving an agent's hook-setup consent (`set_agent_hook_setup`) or its automatic folder trust
-(`set_agent_trust`), the transaction that replaces the configuration from a bundle (`apply_config_bundle`, which can
-revoke every SSH host's grants and outbound tunnels, every credential and tunnel consent at once, R-YQD2C), and, though
-it revokes no trust, recording an environment seal (`remember_environment_seal`).
+The writes are host removal, forgetting a gone container host with everything recorded there (R-S6JK2), identity
+adoption, every save of an ordinary SSH host's credential choices or outbound tunnels (`save_host_tunnels`, including
+clearing them), all five host permission setters (host commands, managing sessions on the agent's own host, YOLO and
+both browser-link permissions), preference patches that set or clear tunnel consent, saving an agent's hook-setup
+consent (`set_agent_hook_setup`) or its automatic folder trust (`set_agent_trust`), the transaction that replaces the
+configuration from a bundle (`apply_config_bundle`, which can revoke every SSH host's grants and outbound tunnels, every
+credential and tunnel consent at once, R-YQD2C), and, though it revokes no trust, recording an environment seal
+(`remember_environment_seal`).
 
 Why: so a power loss cannot restore acknowledged trust revocations, and so a saved seal survives a power loss and a
 restarted helm can still finish the destruction (R-J8BDP), subject to the macOS limit in R-0MBZD.

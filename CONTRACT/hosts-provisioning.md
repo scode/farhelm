@@ -124,7 +124,8 @@ the attention list show this work is in part `hosts-ui`; Tensorlake sandboxes ad
   containers or recipe images refer to (R-S6JK2).
 - R-RZVT2: Removing a host from the list never touches it and stays available whatever its layout, except while
   containers or recipe images refer to it (R-S6JK2); uninstall refusals point to it, except the one for those containers
-  or images, and offer Remove for host states the list already shows as broken.
+  or images on a connected host, and offer Remove for host states the list already shows as broken and when that refusal
+  is for a host that is not connected.
 - R-8E8F5: A successful uninstall removes the host and its cached sessions from the list and shows a dismissible
   one-line notice naming the kept data directory.
 - R-C8FF5: A partly failed uninstall keeps the host listed and continues on retry; an offline retry needs the unit file
@@ -519,10 +520,11 @@ test:crates/farhelm-helm/src/provisioning.rs::an_unconnected_host_is_refused_unl
 The refusal points to Remove as the way to stop using the host without uninstalling. The broken states are those the
 host list already shows: incompatible versions, an unverified or changed identity, or two entries reaching the same
 machine; for those, uninstall's refusal also explains the remedy. The refusal for containers or recipe images names what
-to clean up instead, because Remove refuses for the same reason. A host in a broken state gets that state's refusal,
-with its Remove offer, even when it holds containers.
+to clean up. For a host that is not connected it also offers Remove, which can lead to **Forget this host** (R-S6JK2). A
+host in a broken state gets that state's refusal, with its Remove offer, even when it holds containers.
 
 enforced_by: test:crates/farhelm-helm/src/provisioning.rs::uninstall_refuses_a_host_with_an_identity_problem,
+test:crates/farhelm-helm/src/provisioning.rs::uninstall_refuses_a_host_that_containers_refer_to,
 test:crates/gui/farhelm-gui/src/hosts/uninstall/tests.rs::a_refused_plan_opens_the_refusal_dialog_with_remove_only_when_marked,
 test:crates/farhelm-helm/src/provisioning/http.rs::only_typed_uninstall_remedy_sets_the_remove_header
 

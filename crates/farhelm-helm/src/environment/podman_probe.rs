@@ -68,6 +68,31 @@ shift 2
 exec "$@"
 "#;
 pub(super) const CONTAINER_PLACE_UNVERIFIED: &str = "Farhelm could not verify this container host's machine and account. Its SSH destination may have changed outside Farhelm. Enter or restore an address that reaches the original machine and account, then try again.";
+/// The way on when the machine itself is gone, so that no address can help
+/// (**Forget this host**, R-S6JK2). Not said for the local host, which cannot be
+/// removed from Farhelm.
+pub(crate) const GONE_HOST_REMEDY: &str = " If that machine is gone, remove the host to forget it.";
+
+/// The refusal for a place on `route` that did not prove itself.
+fn place_unverified(route: &BaseRoute) -> String {
+    match route {
+        BaseRoute::Local => CONTAINER_PLACE_UNVERIFIED.to_owned(),
+        BaseRoute::Ssh { .. } => format!("{CONTAINER_PLACE_UNVERIFIED}{GONE_HOST_REMEDY}"),
+    }
+}
+
+/// Whether `error` is [`place_unverified`]'s refusal. It is Farhelm's own text
+/// and says what to do, so code that hides host output passes it on whole.
+pub(super) fn is_place_unverified(error: &anyhow::Error) -> bool {
+    error.to_string().starts_with(CONTAINER_PLACE_UNVERIFIED)
+}
+
+/// [`place_unverified`] for any SSH place, which is what most fakes model.
+#[cfg(test)]
+pub(super) fn ssh_place_unverified() -> String {
+    format!("{CONTAINER_PLACE_UNVERIFIED}{GONE_HOST_REMEDY}")
+}
+
 /// A single place's identity for command fakes that model one Podman store.
 #[cfg(test)]
 pub(crate) const TEST_PLACE_IDENTITY: &str = "fe001122aabbccddeeff001122aabbcc\n1000\n";
@@ -478,6 +503,7 @@ pub(crate) trait PlaceCommands: Send + Sync {
     ) -> anyhow::Result<crate::provisioning::CommandResult> {
         let (wrapped, proof) = verified_argv(argv, identity);
         accept_verified(
+            route,
             self.run_bounded(route, &wrapped, timeout, Some(&proof))
                 .await?,
             &wrapped,
@@ -496,9 +522,9 @@ pub(crate) trait PlaceCommands: Send + Sync {
         route: &BaseRoute,
         argv: &[String],
         timeout: Duration,
-        proof: &str,
+        proof: Option<&str>,
     ) -> anyhow::Result<CommandResult> {
-        self.run_bounded(route, argv, timeout, Some(proof)).await
+        self.run_bounded(route, argv, timeout, proof).await
     }
 
     /// Why Farhelm cannot ask SSH's questions on `route`'s setup connection, or
@@ -534,9 +560,32 @@ pub(crate) enum PlaceAnswer {
     /// another account, or a machine that lacks what the check needs; the check
     /// cannot tell these apart, so nothing built on it may claim to know which.
     Unconfirmed,
-    /// Nothing answered: SSH could not connect or log in, or time ran out. The
-    /// reason is host text, for the user and not for a decision.
+    /// SSH reached something that would not let Farhelm in, or whose host key
+    /// it did not accept, judged from the SSH client's own words
+    /// ([`sign_in_refused`]). It only changes what the user is told, never what
+    /// is allowed.
+    SignInRefused(String),
+    /// SSH signed in, but the machine would not open another session for the
+    /// command. It is there, and nothing is known about which one it is.
+    SessionRefused(String),
+    /// Nothing answered: SSH could not connect, or time ran out. The reason is
+    /// host text, for the user and not for a decision.
     NoAnswer(String),
+}
+
+/// Whether SSH's error output says that the other end was reached and refused
+/// the sign-in, or that its host key was not accepted. OpenSSH has no exit
+/// status for this, so its fixed phrases have to do. A banner could imitate
+/// them, which is why nothing may be decided by the result.
+fn sign_in_refused(stderr: &str) -> bool {
+    [
+        "Permission denied (",
+        "Too many authentication failures",
+        "Host key verification failed",
+        "No matching host key fingerprint found",
+    ]
+    .iter()
+    .any(|phrase| stderr.contains(phrase))
 }
 
 /// Which of `VERIFY_PLACE_AND_EXEC`'s two digests to compute.
@@ -573,6 +622,9 @@ fn guard_refused(result: &CommandResult) -> bool {
 
 /// A shell wrapper can repeat its arguments even on a capture failure.
 /// Strip the challenge before the display cap can cut through a digest.
+///
+/// `wrapped` must be the argv [`verified_argv`] made. Any other command has no
+/// challenge at these positions and may be too short to have them at all.
 fn scrub_challenge(stderr: &str, wrapped: &[String], proof: &str) -> String {
     stderr
         .replace(&wrapped[4], "<redacted>")
@@ -592,6 +644,7 @@ fn challenge_mask<'a>(
 /// Accept a wrapped command's output only after the place's proof, and strip
 /// the proof before Podman's parser sees the output.
 fn accept_verified(
+    route: &BaseRoute,
     mut result: crate::provisioning::CommandResult,
     wrapped: &[String],
     proof: &str,
@@ -610,7 +663,7 @@ fn accept_verified(
         // destination. Both stay errors, so neither can be read as Podman's
         // own answer.
         if guard_refused(&result) {
-            anyhow::bail!("{CONTAINER_PLACE_UNVERIFIED}");
+            anyhow::bail!(place_unverified(route));
         }
         anyhow::bail!("{}", container_host_unanswered(&result, render));
     }
@@ -707,7 +760,7 @@ impl PlaceCommands for SystemPlaceCommands {
         route: &BaseRoute,
         argv: &[String],
         timeout: Duration,
-        proof: &str,
+        proof: Option<&str>,
     ) -> anyhow::Result<CommandResult> {
         Ok(self
             .execute(
@@ -717,7 +770,7 @@ impl PlaceCommands for SystemPlaceCommands {
                 None,
                 timeout,
                 None,
-                challenge_mask(argv, Some(proof)),
+                challenge_mask(argv, proof),
             )
             .await?
             .value)
@@ -1123,7 +1176,8 @@ impl PodmanPlaces {
     }
 
     /// Ask whatever answers on `route` whether it is the machine and account
-    /// `identity`, over `connection`, by `deadline`.
+    /// `identity`, over `connection`, by `deadline`. Without an identity to
+    /// compare, any answer is [`PlaceAnswer::Unconfirmed`].
     ///
     /// Runs the guard every container command runs behind, around a command
     /// that does nothing, and never asks the user anything. The answer is about
@@ -1133,37 +1187,59 @@ impl PodmanPlaces {
         &self,
         route: &BaseRoute,
         connection: SharedConnection,
-        identity: &PodmanPlaceIdentity,
+        identity: Option<&PodmanPlaceIdentity>,
         deadline: tokio::time::Instant,
     ) -> PlaceAnswer {
-        let (wrapped, proof) = verified_argv(&["true".to_owned()], identity);
+        let argv = ["true".to_owned()];
+        // A proof exists only with the guard that prints it. The runner takes one
+        // as the sign that the command is guarded, so the plain command must not
+        // be sent with a made-up proof.
+        let (wrapped, proof) = match identity {
+            Some(identity) => {
+                let (wrapped, proof) = verified_argv(&argv, identity);
+                (wrapped, Some(proof))
+            }
+            None => (argv.to_vec(), None),
+        };
+        let proof = proof.as_deref();
         let timeout = deadline.saturating_duration_since(tokio::time::Instant::now());
         let run = async {
             match connection {
                 SharedConnection::Supervisor => {
                     self.commands
-                        .run_bounded(route, &wrapped, timeout, Some(&proof))
+                        .run_bounded(route, &wrapped, timeout, proof)
                         .await
                 }
                 SharedConnection::Provisioning => {
                     self.commands
-                        .run_on_setup_connection(route, &wrapped, timeout, &proof)
+                        .run_on_setup_connection(route, &wrapped, timeout, proof)
                         .await
                 }
             }
         };
+        let mut refused = false;
         // The command has a bound of its own, but preparing a Tailscale route
         // before it does not.
         let reason = match tokio::time::timeout_at(deadline, run).await {
             Err(_) => "timed out".to_owned(),
+            Ok(Err(error)) if error.is::<crate::transport::SessionLimitRefusal>() => {
+                return PlaceAnswer::SessionRefused(shown_failure(&format!("{error:#}")));
+            }
             Ok(Err(error)) => shown_failure(&format!("{error:#}")),
-            Ok(Ok(result)) if result.stdout.starts_with(proof.as_bytes()) => {
+            Ok(Ok(result))
+                if proof.is_some_and(|proof| result.stdout.starts_with(proof.as_bytes())) =>
+            {
                 return PlaceAnswer::Confirmed;
             }
             // SSH's own failure, or a client that was killed. Any other status
             // came from the machine at the other end.
             Ok(Ok(result)) if matches!(result.code, None | Some(255)) => {
-                let stderr = shown(&scrub_challenge(&result.stderr, &wrapped, &proof));
+                refused = sign_in_refused(&result.stderr);
+                let stderr = match proof {
+                    Some(proof) => scrub_challenge(&result.stderr, &wrapped, proof),
+                    None => result.stderr.clone(),
+                };
+                let stderr = shown(&stderr);
                 let status = result.failure_status();
                 if stderr.is_empty() {
                     status
@@ -1176,11 +1252,16 @@ impl PodmanPlaces {
         let cannot_ask = (connection == SharedConnection::Provisioning)
             .then(|| self.commands.setup_sign_in_unavailable(route))
             .flatten();
-        PlaceAnswer::NoAnswer(match cannot_ask {
+        let reason = match cannot_ask {
             // SSH's own message may already end in a period.
             Some(cannot_ask) => format!("{}. {cannot_ask}", reason.trim_end_matches('.')),
             None => reason,
-        })
+        };
+        if refused {
+            PlaceAnswer::SignInRefused(reason)
+        } else {
+            PlaceAnswer::NoAnswer(reason)
+        }
     }
 
     /// Serializes with probe publication just like a destination edit. Both can change the endpoint.
@@ -1409,7 +1490,7 @@ impl PodmanPlaces {
                         }) if expected.is_some() && settled() => {
                             return Err(cached_failure(reason, identity_failure));
                         }
-                        Ok(_) if settled() => anyhow::bail!("{CONTAINER_PLACE_UNVERIFIED}"),
+                        Ok(_) if settled() => anyhow::bail!(place_unverified(&route)),
                         Err(reason) if settled() => return Err(cached_failure(reason, failure)),
                         Ok(_) | Err(_) => {}
                     }
@@ -1515,7 +1596,7 @@ impl PodmanPlaces {
         // missing-proof error quotes stderr even if the shell exited 0.
         let refused = guard_refused(&result.value);
         let value = result.validate_answer(refused, |result| {
-            accept_verified(result, &wrapped, &proof, shown)
+            accept_verified(route, result, &wrapped, &proof, shown)
         })?;
         Ok(Observation { value, evidence })
     }
@@ -1650,7 +1731,7 @@ impl PodmanPlaces {
                 mask_error(&scrub_challenge(stderr, &wrapped, &proof))
             })
             .await?;
-        accept_verified(output, &wrapped, &proof, |stderr| {
+        accept_verified(route, output, &wrapped, &proof, |stderr| {
             shown(&mask_error(stderr))
         })
     }
@@ -2269,8 +2350,8 @@ pub(super) fn manager_read_failure(error: anyhow::Error) -> anyhow::Error {
     let reason = if let Some(limit) = error.downcast_ref::<crate::transport::SessionLimitRefusal>()
     {
         limit.to_string()
-    } else if error.to_string() == CONTAINER_PLACE_UNVERIFIED {
-        CONTAINER_PLACE_UNVERIFIED.to_owned()
+    } else if is_place_unverified(&error) {
+        error.to_string()
     } else {
         MANAGER_UNREADABLE.to_owned()
     };
@@ -2586,6 +2667,56 @@ mod tests {
         }
     }
 
+    /// A host without a recorded machine is asked with a plain command, which
+    /// has no challenge to hide. Its login shell decides how much it prints, and
+    /// treating the plain command as a guarded one made a loud login panic the
+    /// request instead of giving an answer.
+    ///
+    /// Specified: with no identity, output over the capture limit comes back as
+    /// a host that gave no answer, and the reason names the limit.
+    #[farhelm_testtrace::test]
+    async fn a_loud_login_without_a_recorded_machine_is_no_answer() {
+        /// The production runner, around a command as loud as such a login.
+        struct Loud(SystemPlaceCommands);
+        #[async_trait::async_trait]
+        impl PlaceCommands for Loud {
+            async fn run(&self, _: &BaseRoute, _: &[String]) -> anyhow::Result<String> {
+                unreachable!("identifying a host uses the bounded runner")
+            }
+            async fn run_bounded(
+                &self,
+                route: &BaseRoute,
+                argv: &[String],
+                timeout: Duration,
+                proof: Option<&str>,
+            ) -> anyhow::Result<CommandResult> {
+                assert_eq!(argv, ["true"], "the premise: nothing guards it");
+                let loud = [
+                    "sh".to_owned(),
+                    "-c".into(),
+                    "i=0; while [ \"$i\" -lt 1024 ]; do printf '%080d' 0 >&2; i=$((i+1)); done"
+                        .into(),
+                ];
+                self.0.run_bounded(route, &loud, timeout, proof).await
+            }
+        }
+        let places = PodmanPlaces::with_commands(Arc::new(Loud(SystemPlaceCommands {
+            control_dir: PathBuf::new(),
+        })));
+        let answer = places
+            .identify(
+                &BaseRoute::Local,
+                SharedConnection::Supervisor,
+                None,
+                tokio::time::Instant::now() + Duration::from_secs(20),
+            )
+            .await;
+        let PlaceAnswer::NoAnswer(reason) = answer else {
+            panic!("a login that cannot be read is no answer");
+        };
+        assert!(reason.contains("exceeded"), "{reason}");
+    }
+
     /// The fallback and the creation-time reread both handle a whole
     /// environment. A failed read can echo unrelated credentials too.
     #[farhelm_testtrace::test]
@@ -2877,7 +3008,7 @@ mod tests {
         // public message would undo the proof filtering and the line cap.
         let observation = Observation {
             evidence: Some(failure),
-            value: accept_verified(output, &argv, &proof, shown).unwrap(),
+            value: accept_verified(&BaseRoute::Local, output, &argv, &proof, shown).unwrap(),
         };
         let error = observation
             .validate::<()>(|result| anyhow::bail!("{}", shown(&result.stderr)))
@@ -3004,7 +3135,7 @@ mod tests {
             .await
             .err()
             .expect("a moved place is refused");
-        assert_eq!(refusal.to_string(), CONTAINER_PLACE_UNVERIFIED);
+        assert_eq!(refusal.to_string(), ssh_place_unverified());
         assert_eq!(probes(), 3, "exactly one refresh before refusing");
         let (_, ready) = places.runtime(&store, host, None).await.unwrap();
         assert_eq!(

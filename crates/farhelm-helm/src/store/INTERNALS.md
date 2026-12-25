@@ -30,7 +30,8 @@ environment host row (R-SQ5AE) are stated here.
 - R-PKYN7: The destruction failure reason is kept only in memory, and removing the host clears the seal in the same
   transaction.
 - R-SQ5AE: The store forgets a Tensorlake or Podman environment host row only when handed an `environment::Destroyed`
-  proof for that row, and refuses to retarget such a row.
+  proof for that row, or in the transaction that forgets a gone container host with everything recorded there (R-S6JK2),
+  and refuses to retarget such a row.
 - R-3F6RH: The configuration bundle's classification of every table, column and stored Rust type is the one place an
   export's contents are decided; a new table or column, or a new field of a stored type it lists, does not build or test
   until it is classified, and a carried column the import does not write fails a test.
@@ -134,7 +135,11 @@ host. Teardown constructs the proof, as does registration rollback before a crea
 refused at the store as well (`DestinationManaged`); no proof permits one, since an environment's destination cannot be
 corrected.
 
-enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::the_store_refuses_to_lose_a_sandbox, review
+That transaction is a separate function and builds no proof.
+
+enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::the_store_refuses_to_lose_a_sandbox,
+test:crates/farhelm-helm/src/environment/forget_host/tests.rs::a_failed_write_drops_nothing,
+test:crates/farhelm-helm/src/environment/forget_host/tests.rs::a_confirmed_forget_leaves_nothing_of_the_host, review
 
 ### R-3F6RH: One classification decides what travels
 

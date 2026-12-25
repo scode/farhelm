@@ -234,9 +234,11 @@ enforced_by: review
 This covers every removal of a host whose removal deletes its machine (a sandbox or container host, through
 `DELETE /api/hosts/{id}` or the helm's own environment cleanup); an agent never removes one (R-91NWJ). An ordinary SSH
 host's removal, and a configuration import's removal of every ordinary SSH host, hold nothing first: they stop the actor
-by the committed ID after the deletion (R-74XK6). The manager publishes the not-connected state with no client,
-interrupts whatever the actor was doing, and waits until it parks. After the actor parks, neither a nudge nor retry time
-makes it dial or publish: the hold flag is checked inside the same `send_modify` every actor publication takes.
+by the committed ID after the deletion (R-74XK6). Forgetting a gone container host (R-S6JK2) deletes no machine, so it
+holds nothing first either: it stops the actors of the host and its containers by the committed IDs. The manager
+publishes the not-connected state with no client, interrupts whatever the actor was doing, and waits until it parks.
+After the actor parks, neither a nudge nor retry time makes it dial or publish: the hold flag is checked inside the same
+`send_modify` every actor publication takes.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::no_dial_or_client_while_the_sandbox_is_being_terminated,

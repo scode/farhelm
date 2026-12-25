@@ -32,15 +32,17 @@ host causes are the global part's, not this one's.
 **What never waits**
 
 - R-N7GHQ: Terminals, session status and the list, other hosts and host removal (R-R9RPJ, R-1QVQG, R-AHFM9, R-09A25)
-  never wait on session-management operations, a host install or update, or other slow work (exceptions: R-NX4XQ and the
-  fleet-wide provisioning concurrency limits in R-WWEPC).
+  never wait on session-management operations, a host install or update, or other slow work (exceptions: R-NX4XQ, the
+  machine check before **Forget this host** in R-09A25, and the fleet-wide provisioning concurrency limits in R-WWEPC).
 - R-R9RPJ: Terminal input and output, attaching, detaching and resizing never wait on management operations, installs or
   updates, or other slow work, for any session (brief bounded local work excepted, R-NX4XQ).
 - R-1QVQG: Session status and the session list never wait on management operations, installs or updates, or other slow
   work, including replies to operations that already took effect.
 - R-AHFM9: Other hosts never wait on one host's management operations, install or update, or other slow work, except for
   the helm's fleet-wide provisioning concurrency limits (R-WWEPC).
-- R-09A25: Removing a host responds promptly whatever that host is doing, if only to refuse because it is busy.
+- R-09A25: Removing a host responds promptly whatever that host is doing, if only to refuse because it is busy. **Forget
+  this host** (R-S6JK2) refuses a busy host as promptly, but otherwise first checks the machine, within the host reply
+  bound.
 - R-NX4XQ: Terminal input and output, attaching, detaching and resizing may wait briefly on bounded local work done
   under a lock the terminals share, such as a delete's renames, directory syncs and final database commit.
 - R-T7TZV: Terminal input and output, attaching, detaching and resizing never wait on the long parts of those
@@ -141,9 +143,14 @@ review
 
 ### R-09A25: Removing a host answers promptly
 
+Remove's own refusal never waits for that check, which is a separate request.
+
 enforced_by: test:crates/farhelm-helm/src/provisioning.rs::removal_refuses_during_a_run_and_purges_after_it,
 test:crates/gui/farhelm-gui/src/hosts/remove/tests.rs::a_busy_host_refuses_remove_with_a_reason,
-test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::a_container_host_removal_answers_at_the_reply_bound_and_finishes_after
+test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::a_container_host_removal_answers_at_the_reply_bound_and_finishes_after,
+test:crates/farhelm-helm/src/environment/forget_host/tests.rs::removes_refusal_asks_the_machine_nothing_and_marks_the_way_on,
+test:crates/farhelm-helm/src/environment/forget_host/tests.rs::work_in_progress_refuses_a_forget_at_once,
+test:crates/farhelm-helm/src/environment/forget_host/tests.rs::a_silent_machine_is_offered_within_the_limit
 
 ### R-NX4XQ: Brief waits on bounded local work
 

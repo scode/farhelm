@@ -80,6 +80,7 @@
 
 pub(crate) mod auto_suspend;
 pub(crate) mod build;
+pub(crate) mod forget_host;
 pub(crate) mod lifecycle;
 pub(crate) mod podman;
 pub(crate) mod podman_probe;

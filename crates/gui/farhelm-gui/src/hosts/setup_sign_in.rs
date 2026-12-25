@@ -203,12 +203,13 @@ impl Waiting {
                 self.restart_deadline(cx);
             }
         }
-        // A refused Remove can leave a valid Ready to replay. The operation store notifies when the reply frees
-        // the key. The replay still names the original host if Remove succeeded first.
-        if self.ready
-            && self.pending_sends.get() == 0
-            && self.operations.read(cx).in_flight(&self.key) != Some(Work::RemoveHost)
-        {
+        // A refused Remove or Forget can leave a valid Ready to replay. The operation store notifies when the reply frees
+        // the key. The replay still names the original host if it was removed first.
+        let removing = matches!(
+            self.operations.read(cx).in_flight(&self.key),
+            Some(Work::RemoveHost | Work::ForgetHost)
+        );
+        if self.ready && self.pending_sends.get() == 0 && !removing {
             self.finish(Ok(()), cx);
         }
     }
