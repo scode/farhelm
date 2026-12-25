@@ -139,16 +139,29 @@
 //! as the reload's scan and every socket removal do; the records and the
 //! endings take it only for their own removals.
 //!
+//! Removing one ended host's socket takes about three seconds, since the
+//! removal first makes sure that nothing listens there any more, and it holds
+//! that lock throughout. A crash can leave a record for every open tab, so
+//! records that took the lock one by one would add three seconds to the start
+//! for each of them. The records whose hosts are gone are therefore collected
+//! and removed together, under the lock once
+//! ([`Supervisor::remove_gone_records`]). A record that settles while such a
+//! removal runs waits for the next one, so no record waits for a slower one
+//! to settle.
+//!
 //! Everything runs within the budget (`SupervisorTimeouts::orphan_reclaim`,
 //! [`ORPHAN_RECLAIM_BUDGET`] in production), discovery included: discovery
 //! is a task of its own, and one that does not finish in time (a store or a
 //! launch directory that stalls) ends the reclaim before anything is ended
-//! or removed. After discovery every record, the scan and every ending run
-//! at once, each bounded by the client's and the verified signal's own
-//! waits; one still running at the budget is dropped where it is, logged,
-//! and left for the next start. A task that panics, discovery's included,
-//! is logged and its work left, so the reclaim never keeps the supervisor
-//! from starting. Nothing is retried while the supervisor runs.
+//! or removed. After discovery every record is settled, the scan runs and
+//! every orphan is ended at once, each bounded by the client's and the
+//! verified signal's own waits. Only the removals take turns at `host_scan`:
+//! the scan's, each run of removals of gone records (one run at a time), and
+//! that of each ended orphan's socket file. Work still running or waiting at
+//! the budget is dropped where it is, logged, and left for the next start. A
+//! task that panics, discovery's included, is logged and its work left, so
+//! the reclaim never keeps the supervisor from starting. Nothing is retried
+//! while the supervisor runs.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -160,7 +173,9 @@ use tokio::task::JoinSet;
 use tracing::{debug, error, info, warn};
 
 use super::Supervisor;
-use super::host_launch::{AtRecordedSocket, LaunchHostRecord, read_launch_record};
+use super::host_launch::{
+    AtRecordedSocket, LaunchHostRecord, read_launch_record, remove_ended_socket_file,
+};
 use super::host_tabs::host_tabs_of;
 use crate::hosts::{
     AdoptError, Adoption, GoneHost, HostRegistry, HostRole, HostTag, HostTerminal, LiveHost,
@@ -173,9 +188,16 @@ use crate::launch::LaunchFileOf;
 ///
 /// Discovery (the store's ids, the launch directory, the records) normally
 /// takes milliseconds and is cut off by this bound like the rest. After it,
-/// everything runs at once, so this bounds the slowest item, not their sum,
-/// and the slowest can need more than one start: a record's first stage
-/// that never finishes costs its wait (5 s) and the verified signal (two
+/// records settle and orphans end at once, and the records whose hosts are
+/// gone are removed together, so what a start needs mostly follows the
+/// slowest item and not how many there are. The exceptions are the scan,
+/// which contacts a bounded number of sockets at a time and waits out a
+/// refusal window for each group of dead ones, and an ended orphan that left
+/// its socket file: each one takes the removal's lock by itself (module docs,
+/// "When it runs").
+///
+/// The slowest item can need more than one start: a record's first stage that
+/// never finishes costs its wait (5 s) and the verified signal (two
 /// process-table reads of up to ten seconds each around SIGTERM's and
 /// SIGKILL's five-second graces, up to 30 s), then a forked second stage's
 /// wait (5 s) and a connect with its refusal window (up to 8 s); an orphan
@@ -306,11 +328,32 @@ enum Outcome {
     Left(String),
 }
 
+/// A launch record whose host is confirmed gone, waiting to be removed with
+/// the socket file it names ([`Supervisor::remove_gone_records`]).
+struct GoneRecord {
+    /// The record's own path.
+    path: PathBuf,
+    /// The socket it names. Its file is usually still there, since a host
+    /// that was killed leaves it.
+    socket: PathBuf,
+}
+
+impl GoneRecord {
+    /// What the log calls the record.
+    fn label(&self) -> String {
+        self.path.display().to_string()
+    }
+}
+
 /// What one of the reclaim's tasks finished with.
 enum Done {
-    /// One record, gone socket or orphan, by what it is (a path) and how it
-    /// ended up.
+    /// One record or orphan, by what it is (a path) and how it ended up.
     Item(String, Outcome),
+    /// A record whose host is gone. The reclaim removes it with the others
+    /// that are, so it has no outcome yet.
+    Gone(GoneRecord),
+    /// One removal of gone records, with how each of them ended up.
+    Removed(Vec<(String, Outcome)>),
     /// The scan, with the live orphans it found (each still on the
     /// connection that read its tag), and what it did with the sockets
     /// nothing served.
@@ -371,17 +414,15 @@ impl Supervisor {
         );
 
         let mut tasks: JoinSet<Done> = JoinSet::new();
-        // What each task is, for the ones the budget cuts off or that panic.
-        let mut labels: HashMap<tokio::task::Id, String> = HashMap::new();
+        // What each task works on, for the ones the budget cuts off or that
+        // panic.
+        let mut labels: HashMap<tokio::task::Id, Vec<String>> = HashMap::new();
         for record in records {
             let label = record.path.display().to_string();
             let sup = Arc::clone(self);
             let judge = Arc::clone(&judge);
-            let task = tasks.spawn(async move {
-                let path = record.path.display().to_string();
-                Done::Item(path, sup.reclaim_record(&judge, record).await)
-            });
-            labels.insert(task.id(), label);
+            let task = tasks.spawn(async move { sup.reclaim_record(&judge, record).await });
+            labels.insert(task.id(), vec![label]);
         }
         {
             let sup = Arc::clone(self);
@@ -389,9 +430,13 @@ impl Supervisor {
             let task = tasks.spawn(async move { sup.scan_for_orphans(&judge, skip).await });
             labels.insert(
                 task.id(),
-                "the scan of the terminal host directory".to_string(),
+                vec!["the scan of the terminal host directory".to_string()],
             );
         }
+        // Records whose hosts are gone, waiting for the next removal, and the
+        // removal that runs now, if one does.
+        let mut gone_records: Vec<GoneRecord> = Vec::new();
+        let mut removing: Option<tokio::task::Id> = None;
 
         let (mut ended, mut cleared, mut left) = (0usize, 0usize, 0usize);
         let mut tally = |what: &str, outcome: Outcome| match outcome {
@@ -409,15 +454,29 @@ impl Supervisor {
             }
         };
         loop {
+            // Before every wait, so that nothing is left waiting once the last
+            // task has finished. One removal at a time: a second one would
+            // only wait for the lock, and what comes in until then can go with
+            // the next.
+            if removing.is_none() && !gone_records.is_empty() {
+                let batch = std::mem::take(&mut gone_records);
+                let label = batch.iter().map(GoneRecord::label).collect();
+                let sup = Arc::clone(self);
+                let task =
+                    tasks.spawn(async move { Done::Removed(sup.remove_gone_records(batch).await) });
+                labels.insert(task.id(), label);
+                removing = Some(task.id());
+            }
             let joined = match tokio::time::timeout_at(deadline, tasks.join_next_with_id()).await {
                 Ok(Some(joined)) => joined,
                 Ok(None) => break,
                 Err(_) => {
-                    for what in labels.values() {
+                    let waiting: Vec<String> = gone_records.iter().map(GoneRecord::label).collect();
+                    for what in labels.values().flatten().chain(&waiting) {
                         tally(
                             what,
                             Outcome::Left(format!(
-                                "not settled within the startup reclaim's {budget:?}; the next \
+                                "not known to be settled within the startup reclaim's {budget:?}; the next \
                                  start tries again"
                             )),
                         );
@@ -435,20 +494,32 @@ impl Supervisor {
                 // A bug in an optional cleanup must not keep the supervisor
                 // from starting: the task's item is left for the next start.
                 Err(join) => {
-                    let what = labels
+                    let failed = labels
                         .remove(&join.id())
-                        .unwrap_or_else(|| "a startup reclaim task".to_string());
-                    error!(what, error = %join, "a task of the startup reclaim failed");
-                    tally(
-                        &what,
-                        Outcome::Left("its task failed; the next start tries again".into()),
-                    );
+                        .unwrap_or_else(|| vec!["a startup reclaim task".to_string()]);
+                    error!(?failed, error = %join, "a task of the startup reclaim failed");
+                    for what in failed {
+                        tally(
+                            &what,
+                            Outcome::Left("its task failed; the next start tries again".into()),
+                        );
+                    }
+                    if removing == Some(join.id()) {
+                        removing = None;
+                    }
                     continue;
                 }
             };
             labels.remove(&id);
             match done {
                 Done::Item(what, outcome) => tally(&what, outcome),
+                Done::Gone(record) => gone_records.push(record),
+                Done::Removed(removals) => {
+                    removing = None;
+                    for (what, outcome) in removals {
+                        tally(&what, outcome);
+                    }
+                }
                 Done::Scanned { orphans, removals } => {
                     for (what, outcome) in removals {
                         tally(&what, outcome);
@@ -461,7 +532,7 @@ impl Supervisor {
                             let outcome = sup.end_orphan(orphan).await;
                             Done::Item(what, outcome)
                         });
-                        labels.insert(task.id(), label);
+                        labels.insert(task.id(), vec![label]);
                     }
                 }
             }
@@ -729,27 +800,30 @@ impl Supervisor {
         Some(listed)
     }
 
-    /// Settle one record and act on what its socket holds (module docs, "How
-    /// it finds them"): nothing there clears the socket file and the record,
-    /// and anything there is left, a live host of a session only its records
-    /// know with the warning about the database.
-    async fn reclaim_record(&self, judge: &Judge, item: ReclaimRecord) -> Outcome {
+    /// Settle one record and say what its socket holds (module docs, "How it
+    /// finds them"): with nothing there the caller removes the socket file and
+    /// the record, and anything there is left, a live host of a session only
+    /// its records know with the warning about the database.
+    async fn reclaim_record(&self, judge: &Judge, item: ReclaimRecord) -> Done {
+        let what = item.path.display().to_string();
         let settled = match self.settle_launch_record(&item.record, &item.socket).await {
             Ok(settled) => settled,
             Err(why) => {
-                return Outcome::Left(format!(
-                    "its recorded start (process {}) could not be confirmed ended: {why}",
-                    item.record.starter.pid
-                ));
+                return Done::Item(
+                    what,
+                    Outcome::Left(format!(
+                        "its recorded start (process {}) could not be confirmed ended: {why}",
+                        item.record.starter.pid
+                    )),
+                );
             }
         };
-        match (item.kind, settled) {
+        let outcome = match (item.kind, settled) {
             (_, AtRecordedSocket::Gone) => {
-                self.remove_ended_socket(&item.socket).await;
-                match remove_record(&item.path).await {
-                    Ok(()) => Outcome::Cleared,
-                    Err(why) => Outcome::Left(why),
-                }
+                return Done::Gone(GoneRecord {
+                    path: item.path,
+                    socket: item.socket,
+                });
             }
             (RecordKind::Unbacked, AtRecordedSocket::Answered { .. }) => Outcome::Left(
                 judge
@@ -771,7 +845,30 @@ impl Supervisor {
                 "the host at {} did not report itself ({error})",
                 item.socket.display()
             )),
-        }
+        };
+        Done::Item(what, outcome)
+    }
+
+    /// Remove `records`, whose hosts are gone, each after the socket file it
+    /// names, all at once under one hold of `host_scan`; the outcomes are by
+    /// record path.
+    ///
+    /// Together because each socket's removal waits out the refusal window
+    /// under that lock (module docs, "When it runs"). A socket file that can't
+    /// be removed is logged and does not keep its record: the host is gone
+    /// either way, and the next start's scan finds the file.
+    async fn remove_gone_records(&self, records: Vec<GoneRecord>) -> Vec<(String, Outcome)> {
+        let _no_spawns = self.host_scan.write().await;
+        remove_together(records.into_iter().map(|record| {
+            (record.label(), async move {
+                remove_ended_socket_file(&record.socket).await;
+                match remove_record(&record.path).await {
+                    Ok(()) => Outcome::Cleared,
+                    Err(why) => Outcome::Left(why),
+                }
+            })
+        }))
+        .await
     }
 
     /// The scan for orphans no record names (module docs, "How it finds
@@ -807,30 +904,14 @@ impl Supervisor {
                 gone.insert(host.name.clone());
             }
         }
-        let mut removing: JoinSet<(String, Outcome)> = JoinSet::new();
-        let mut removing_what: HashMap<tokio::task::Id, String> = HashMap::new();
-        for host in registry.gone().iter().cloned() {
-            let what = host.socket.display().to_string();
-            let label = what.clone();
-            let task = removing.spawn(async move { (what, removed(host).await) });
-            removing_what.insert(task.id(), label);
-        }
-        let mut removals = Vec::new();
-        while let Some(joined) = removing.join_next_with_id().await {
-            match joined {
-                Ok((_, removal)) => removals.push(removal),
-                Err(join) => {
-                    let what = removing_what
-                        .remove(&join.id())
-                        .unwrap_or_else(|| "a stale terminal host socket".to_string());
-                    error!(what, error = %join, "removing a stale terminal host socket failed");
-                    removals.push((
-                        what,
-                        Outcome::Left("its removal failed; the next start tries again".into()),
-                    ));
-                }
-            }
-        }
+        let mut removals = remove_together(
+            registry
+                .gone()
+                .iter()
+                .cloned()
+                .map(|host| (host.socket.display().to_string(), removed(host))),
+        )
+        .await;
         // Never reclaimed, whatever their tags would say (module docs).
         for host in registry.unavailable() {
             debug!(socket = %host.socket.display(), why = %host.why,
@@ -907,6 +988,43 @@ struct Listed {
     records: Vec<ReclaimRecord>,
     /// Sockets owned by the parallel Restart scope retry.
     scope_retry_sockets: HashSet<OsString>,
+}
+
+/// Run the given removals at once, each named for the log, and wait for all
+/// of them. One that panics counts as left and stops none of the others.
+///
+/// The caller holds `host_scan` exclusively for as long as this runs, as every
+/// socket removal requires. That is also why they run at once: each waits out
+/// a refusal window of about three seconds, and nothing else can use the lock
+/// meanwhile.
+async fn remove_together<F>(
+    removals: impl IntoIterator<Item = (String, F)>,
+) -> Vec<(String, Outcome)>
+where
+    F: Future<Output = Outcome> + Send + 'static,
+{
+    let mut running: JoinSet<Outcome> = JoinSet::new();
+    let mut labels: HashMap<tokio::task::Id, String> = HashMap::new();
+    for (what, removal) in removals {
+        labels.insert(running.spawn(removal).id(), what);
+    }
+    let mut outcomes = Vec::with_capacity(labels.len());
+    while let Some(joined) = running.join_next_with_id().await {
+        let (id, outcome) = match joined {
+            Ok(finished) => finished,
+            Err(join) => {
+                error!(what = labels.get(&join.id()), error = %join,
+                    "removing what an ended terminal host left failed");
+                let left = "its removal failed; the next start tries again";
+                (join.id(), Outcome::Left(left.into()))
+            }
+        };
+        let what = labels
+            .remove(&id)
+            .unwrap_or_else(|| "what an ended terminal host left".to_string());
+        outcomes.push((what, outcome));
+    }
+    outcomes
 }
 
 /// Remove the socket file of `host`, which the scan found nothing serving,
