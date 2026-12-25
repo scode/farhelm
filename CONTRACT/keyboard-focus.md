@@ -18,8 +18,8 @@ the test in R-8E0C9.
   detail).
 - R-R6TZG: Consent, warning and status text in the desktop app is available to assistive technology (known gap: some
   approval text, R-R42A3).
-- R-AMCX3: The banners across the top of the window are announced politely to a screen reader each time they appear or
-  their notice is reported again (limits in detail).
+- R-AMCX3: The banners across the top of the window and the screens shown without a helm connection are announced
+  politely to a screen reader each time they appear, also when a notice is reported again (limits in detail).
 
 **Who may move focus**
 
@@ -223,7 +223,8 @@ card was refused. Other announcements have their own rules.
 
 enforced_by: test:crates/gui/farhelm-gui/src/main_view_tests.rs::every_window_notice_is_announced_in_its_own_words,
 test:crates/gui/farhelm-gui/src/main_view_tests.rs::a_notice_reported_again_is_announced_again_and_nothing_else_is,
-test:crates/gui/farhelm-gui/src/main_view_tests.rs::a_notice_still_posted_after_a_reconnection_is_announced
+test:crates/gui/farhelm-gui/src/main_view_tests.rs::a_notice_still_posted_after_a_reconnection_is_announced,
+test:crates/gui/farhelm-gui/src/main_view_tests.rs::every_connection_screen_is_announced
 
 ### R-1AA63: Only the user moves focus
 

@@ -391,10 +391,6 @@ consequences.
   still turns to "Measuring…" at every recheck, which measures sizes it doesn't need (`trash/dialog.rs`, `host_section`;
   `trash.rs`, `read`).
 
-- [`connection-screens-silent-to-screen-readers.md`](connection-screens-silent-to-screen-readers.md) — The Reconnecting,
-  taken-over and refused screens and the lost-connection and launch notices reach no assistive technology
-  (`main_view.rs:501`), so a screen reader finds an empty window or a bare Retry (`R-R6TZG`).
-
 - [`sign-in-button-silent-during-launch.md`](sign-in-button-silent-during-launch.md) — Sign in on a sidebar host or an
   unavailable session silently does nothing while any session launches or that host has other work (`sign_in.rs:549`),
   though the button stays enabled (borderline `high`/`other`).

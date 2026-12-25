@@ -1026,6 +1026,16 @@ pub(crate) fn announced(
     named.then(|| (words.to_owned(), live))
 }
 
+/// The node the element `id` is in the tree the platform gets, in the frame on screen; `None` when it is not drawn. A
+/// screen reader is told only of new words, or of an element it has not seen: the same node with the same words is
+/// silent, and the same words on a new node are read out again. Panics, like [`accessibility_tree`], with no screen
+/// reader connected.
+pub(crate) fn accessible_node(cx: &mut VisualTestContext, id: &str) -> Option<String> {
+    let tree = accessibility_tree(cx);
+    let node = tree.iter().find(|node| node["element_id"] == id)?;
+    Some(node["accesskit_id"].as_str().unwrap().to_owned())
+}
+
 /// Withdraw an entry after the frame that offered it. Dispatching in the same update lets the old row's handler
 /// see a missing entry, which a fake helm event followed by settling would have removed from the screen first.
 pub(crate) fn withdraw_presented_choice<T: farhelm_helm_client::collections::Pushed>(

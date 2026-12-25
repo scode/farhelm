@@ -498,6 +498,10 @@ impl Render for MainView {
 }
 
 /// What the window says while the channel is not connected, with the one action the state offers, if any.
+///
+/// The words are announced to a screen reader when the screen appears and when a change of state changes them, since
+/// the window has just stopped working under the user (R-AMCX3). Their id is constant, so a new state is new words on
+/// the same element and is read out once.
 fn inert(state: &ChannelState, cx: &App) -> AnyElement {
     let palette = theme::palette(cx);
     let (message, action): (SharedString, Option<Button>) = match state {
@@ -562,7 +566,11 @@ fn inert(state: &ChannelState, cx: &App) -> AnyElement {
             div()
                 .text_size(metrics::TEXT_MD)
                 .text_color(theme::color(palette.fg_1))
-                .child(message),
+                .child(
+                    HostSentence::new("connection-status")
+                        .text(message)
+                        .announced(Live::Polite),
+                ),
         )
         .children(action);
     div()

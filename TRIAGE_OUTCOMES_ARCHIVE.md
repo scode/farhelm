@@ -81962,3 +81962,26 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   do it for the voice notice only. About 40 lines, tests included.
 - Execution: Fixed as decided. Change `tolnpquktwos`, bookmark `plan/screen-readers-hear-changes/01-announce-notices`,
   [#6660](https://github.com/scode/farhelm/pull/6660/changes).
+
+## connection-screens-silent-to-screen-readers.md
+
+- Outcome: `fix code`
+- Assessment: You use Farhelm with a screen reader and it loses its connection, or another window takes over. The screen
+  explaining this is not announced, so you find an empty window or a lone Retry button. Notices about a lost connection
+  or a failed launch are silent too. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/gui/farhelm-gui/src/main_view.rs:~508-514 draws the message as a plain string in an element with no id. The
+  lost-connection banner and the launch notices pass plain strings to the banner (components/banner.rs:80), as does the
+  newer notice about failing to turn off upgrade highlights, which the finding does not list. The toolkit exposes text
+  only for its own text element with an id (vendor/gpui/src/elements/text.rs:~183, element.rs:461-480). Other notices,
+  such as the failed voice input one, already use the exposed form. Not verified: No live screen reader was run. Bucket:
+  `high`. High fits: it blocks understanding entirely for the people affected, and loses no data. What settles it:
+  R-R6TZG: "All consent, warning and status text shown in the desktop app is exposed to assistive technology". R-R42A3's
+  list of known gaps does not include these screens and says drift is fixed toward the rule.
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Draw these screens' and notices' text with the exposed text element other notices already use,
+  and test that each is readable. About 80 lines, tests included. Size gate: if the diff goes over about 100 lines
+  (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution
+  blocks and brings the item back to the maintainer.
+- Execution: Fixed as decided. Change `qpklpplwvttx`, bookmark `plan/screen-readers-hear-changes/02-connection-screens`,
+  [#6661](https://github.com/scode/farhelm/pull/6661/changes).
