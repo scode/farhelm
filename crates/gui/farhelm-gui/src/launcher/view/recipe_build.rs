@@ -6,7 +6,10 @@
 //! and operation key, so a build started in either place is busy in both. What the launcher adds:
 //!
 //! - **Separate from the launch.** Only a press of a row's own button builds. Launch, Enter in a field, templates, Clone
-//!   and quick launch never do (R-8N38Y). A build never edits the draft, chooses its recipe or launches.
+//!   and quick launch never do (R-8N38Y). A build never edits the draft, chooses its recipe or launches. The press
+//!   counts only if the button was on screen when it began ([`ShownBuilds`]): a build that fails turns its button into
+//!   Retry, and one that finishes moves the next recipe's button up, and neither may take a press meant for what was
+//!   there before.
 //! - **Build, never Rebuild.** A row is drawn only while the recipe shows no snapshot, and its request says so. If
 //!   Settings finishes first, a stale press gets the finished snapshot rather than a second bill (R-327ED).
 //! - **Readiness follows the push.** The finished recipe becomes choosable in Recipe because the catalog says it has a
@@ -34,7 +37,9 @@ use crate::environment_ui::{AccountCheck, ProviderUi};
 use crate::focus::{self, Mark};
 use crate::host_text::HostSentence;
 use crate::launcher::request::{Account, Recipes};
-use crate::settings::{self, BuildSource, BuildSurface, RecipePlaces, Section, SnapshotBuild};
+use crate::settings::{
+    self, BuildSource, BuildSurface, RecipePlaces, Section, ShownBuilds, SnapshotBuild,
+};
 use crate::theme::{self, metrics};
 use crate::{layers, local_time, session, ticker};
 
@@ -189,10 +194,10 @@ impl Launcher {
         });
     }
 
-    /// Build snapshot or Retry was pressed for the recipe `name`. The offer is worked out again from the current state,
-    /// so a press on an outdated row cannot start what the launcher no longer offers. Every row here is for a recipe with
-    /// no snapshot, so the request never replaces one.
-    fn build_recipe(&mut self, name: &str, cx: &mut Context<Self>) {
+    /// Build snapshot or Retry was pressed for the recipe `name`, on a button that was on screen. The offer is worked out
+    /// again from the current state, so a press on an outdated row cannot start what the launcher no longer offers. Every
+    /// row here is for a recipe with no snapshot, which is what `shown_missing` says, so the request never replaces one.
+    fn build_recipe(&mut self, name: &str, shown_missing: bool, cx: &mut Context<Self>) {
         let Some(recipe) = self
             .recipes_to_build(cx)
             .into_iter()
@@ -202,7 +207,7 @@ impl Launcher {
         };
         let place = settings::snapshot_place(name, cx);
         if let Some(build) = self.missing_build(&recipe, place.as_ref(), cx) {
-            build.start(true, cx);
+            build.start(shown_missing, cx);
         }
         cx.notify();
     }
@@ -247,9 +252,20 @@ impl Launcher {
                 .map_or(0, |pulse| pulse.step(cx)),
             palette.status_pulse_min,
         );
+        let shown = ShownBuilds::capture(
+            BuildSurface::Launcher,
+            builds
+                .iter()
+                .map(|(name, build)| {
+                    build.drawn(BuildSurface::Launcher, settings::recipe_work(name, cx).0)
+                })
+                .collect(),
+            window,
+            cx,
+        );
         let rows: Vec<AnyElement> = builds
             .iter()
-            .map(|(name, build)| self.build_row(name, build, pulse, palette, cx))
+            .map(|(name, build)| self.build_row(name, build, &shown, pulse, palette, cx))
             .collect();
         let opener = self.recipe_builds.open_settings.clone();
         let offers = (!rows.is_empty()).then(|| {
@@ -343,20 +359,27 @@ impl Launcher {
 
     /// One recipe: its name, its build's status with any remedy and refusal, and the button. A refusal shows until a
     /// build of the recipe is seen to start, as in a Settings that is already open (R-KJ5VF). Opening Settings differs:
-    /// see [`settings::settle_recipe_refusals`].
+    /// see [`settings::settle_recipe_refusals`]. `shown` holds the frame's build buttons, which decide whether a press
+    /// counts.
     fn build_row(
         &self,
         name: &str,
         build: &SnapshotBuild,
+        shown: &ShownBuilds,
         pulse: f32,
         palette: &'static theme::Palette,
         cx: &Context<Self>,
     ) -> AnyElement {
         let (in_flight, refusal) = settings::recipe_work(name, cx);
         let weak = cx.weak_entity();
-        let pressed = name.to_owned();
+        let (pressed, shown) = (name.to_owned(), shown.clone());
         let button = build.button(BuildSurface::Launcher, in_flight, move |_, cx| {
-            let _ = weak.update(cx, |launcher, cx| launcher.build_recipe(&pressed, cx));
+            let Some(shown_missing) = shown.pressed(&pressed, cx) else {
+                return;
+            };
+            let _ = weak.update(cx, |launcher, cx| {
+                launcher.build_recipe(&pressed, shown_missing, cx)
+            });
         });
         div()
             .id(SharedString::from(format!("launcher-recipe-{name}")))

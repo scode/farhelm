@@ -11,11 +11,11 @@ use farhelm_proto::recipes::{BuildStep, BuildView};
 use farhelm_proto::tensorlake::{Settings, SshKeyStatus};
 use farhelm_proto::ui_channel::{Collection, CollectionChanges, CollectionState, KeyedEntry};
 use farhelm_proto::{RecipePlaceDetails, RecipePlaceView};
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use serde_json::json;
 
 use super::environment_launch_tests::{answer_with, plain_preferences, window_with_more};
-use super::environment_tests::{account, built_json, sandbox, sandbox_place};
+use super::environment_tests::{account, built_json, recipe_json, sandbox, sandbox_place};
 use super::launch_tests::command_draft;
 use super::sandbox_view_tests::{catalog, usable};
 use super::view_tests::{
@@ -373,6 +373,133 @@ fn a_failed_build_offers_retry_and_a_refusal_says_why(cx: &mut TestAppContext) {
     assert_eq!(pressable(cx, BUILD), Some(true));
     push_build(&mut helm, cx, building());
     assert!(!drawn(cx, "launcher-recipe-plain-build-error"));
+}
+
+/// Retry bills for another build, and it takes the place of the busy button the user may be pressing without effect
+/// while the build runs. A key on its way when the build fails was not aimed at Retry (R-DT3YT, R-TS3VJ). Specified:
+/// with focus on a running build's button, the build fails and Retry is drawn, not shown yet. A raw Enter and Space
+/// send nothing, launch nothing, and are not repeated later. Once the frame is shown, Enter sends the build.
+#[gpui::test]
+fn a_retry_drawn_but_not_yet_shown_takes_no_key(cx: &mut TestAppContext) {
+    let (mut helm, cx) = in_new_sandbox(cx, &usable(), building());
+    for _ in 0..60 {
+        if focused_id(cx).as_deref() == Some(BUILD) {
+            break;
+        }
+        test_support::keys(cx, "tab");
+    }
+    test_support::show_next_frame(cx);
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some(BUILD),
+        "the premise: Tab reaches the busy button"
+    );
+
+    push_build(
+        &mut helm,
+        cx,
+        BuildView::Failed {
+            step: BuildStep::Packages,
+            message: "no such package".into(),
+            at: 1,
+        },
+    );
+    assert_eq!(
+        name_of(cx, BUILD).as_deref(),
+        Some("Retry for plain"),
+        "the premise: Retry is drawn"
+    );
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some(BUILD),
+        "the premise: with the focus"
+    );
+    // Raw input: `keys` shows a frame first and would close the gap under test.
+    cx.simulate_keystrokes("enter");
+    cx.simulate_keystrokes("space");
+    assert_eq!(billed(&mut helm, cx, &usable()), []);
+    assert_eq!(name_of(cx, "prompt"), None, "Launch was not pressed");
+    test_support::show_next_frame(cx);
+    assert_eq!(
+        billed(&mut helm, cx, &usable()),
+        [],
+        "not repeated once it is shown"
+    );
+
+    test_support::keys(cx, "enter");
+    the_build(billed(&mut helm, cx, &usable()));
+}
+
+/// When a build finishes, its row goes and the next recipe's Build moves up to where it was. That button says the same
+/// words as before, but a click there was aimed at another recipe, and would bill for this one (R-DT3YT). Specified:
+/// with `plain` and `spare` both unbuilt, `plain`'s build finishes and a click lands where its button was, on `spare`'s,
+/// before that frame is shown: nothing is sent. Once it is shown, a click there builds `spare`.
+#[gpui::test]
+fn a_build_that_moved_under_the_pointer_takes_no_press_until_shown(cx: &mut TestAppContext) {
+    const SPARE: &str = "launcher-recipe-build-spare";
+    let mut recipes = catalog();
+    recipes.meta = meta(&["plain", "spare", "ready"]);
+    recipes.entries.push(KeyedEntry {
+        key: "spare".into(),
+        value: recipe_json("spare", json!({ "kind": "tensorlake_ubuntu" })),
+    });
+    let rows = |plain: KeyedEntry| {
+        let spare = unbuilt_place("spare", BuildView::Idle);
+        let mut places = places(plain);
+        places.meta = meta(&[
+            places.entries[0].key.as_str(),
+            spare.key.as_str(),
+            places.entries[1].key.as_str(),
+        ]);
+        places.entries.push(spare);
+        places
+    };
+    let (mut helm, cx) = window_with_more(
+        cx,
+        command_draft(),
+        fixture_hosts(&[0, 1, 2]),
+        plain_preferences(),
+        vec![recipes, rows(unbuilt_place("plain", BuildView::Idle))],
+    );
+    answer_with(&mut helm, cx, Some(&usable()), |_| false);
+    pick_host_menu_row(cx, "launcher-host-option-New sandbox");
+    answer_with(&mut helm, cx, Some(&usable()), |_| false);
+    test_support::show_next_frame(cx);
+    let at = test_support::center(cx, BUILD);
+    assert!(
+        !test_support::bounds(cx, SPARE).contains(&at),
+        "the premise: `spare`'s button is elsewhere"
+    );
+
+    let finished = rows(sandbox_place("plain", 2, false).entries.remove(0));
+    helm.push(CollectionChanges {
+        collection: finished.collection,
+        meta: finished.meta,
+        upsert: finished.entries,
+        remove: Vec::new(),
+    });
+    settle(cx);
+    assert!(!drawn(cx, BUILD), "the premise: `plain`'s row went");
+    assert!(
+        test_support::bounds(cx, SPARE).contains(&at),
+        "the premise: `spare`'s button took its place"
+    );
+    // Raw input: `click` shows a frame first and would close the gap under test.
+    cx.simulate_click(at, Modifiers::none());
+    assert_eq!(billed(&mut helm, cx, &usable()), []);
+
+    test_support::show_next_frame(cx);
+    cx.simulate_click(at, Modifiers::none());
+    let sent = billed(&mut helm, cx, &usable());
+    assert_eq!(
+        sent.iter()
+            .map(|command| (command.path.as_str(), command.body.clone()))
+            .collect::<Vec<_>>(),
+        [(
+            "/api/tensorlake/recipes/spare/build",
+            Some(json!({ "only_missing": true }))
+        )]
+    );
 }
 
 /// The prerequisites live in Settings, so the launcher must say which one is missing, lead there, and notice when it is

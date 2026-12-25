@@ -197,6 +197,12 @@ state that determine the command.
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::a_permission_switch_ignores_a_press_until_its_value_is_on_screen,
 test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::the_tailscale_switch_ignores_a_press_until_its_value_is_on_screen,
+test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::a_rebuild_drawn_but_not_yet_shown_takes_no_key,
+test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::a_click_held_while_build_becomes_rebuild_builds_nothing,
+test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::a_row_without_a_build_that_goes_holds_back_the_builds_below,
+test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::builds_drawn_again_after_another_page_take_no_press_until_shown,
+test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::a_retry_drawn_but_not_yet_shown_takes_no_key,
+test:crates/gui/farhelm-gui/src/launcher/recipe_build_tests.rs::a_build_that_moved_under_the_pointer_takes_no_press_until_shown,
 review
 
 ### R-TS3VJ: Shown, not drawn

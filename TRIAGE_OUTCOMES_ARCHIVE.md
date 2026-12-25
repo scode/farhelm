@@ -81741,3 +81741,27 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   follow the original rule (60 lines or more). No code change.
 - Execution: Fixed as decided. Change `lrxxwlulrvmm`, bookmark `plan/rules-reach-their-code/05-citations`,
   [#6695](https://github.com/scode/farhelm/pull/6695/changes).
+
+## trailing-snapshot-build-buttons-missing-action-frame.md
+
+- Outcome: `fix code`
+- Assessment: You press Enter on Build snapshot in Settings in the instant another build of the same recipe finishes.
+  The button has already turned into Rebuild underneath, so Farhelm starts a second paid build that replaces the
+  snapshot just made. In the New sandbox form, a key pressed just as a build fails can likewise start a paid retry
+  before you see the failure. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. Settings
+  captures whether the snapshot was missing when the button was drawn (settings/recipes/places.rs:283-291) and start()
+  rebuilds if it was drawn as present (settings/recipes/build.rs:326-334). GPUI can draw a changed window before
+  dispatching a key, so a frame drawn but not yet on screen counts. The comment at build.rs:319-321 accepts that
+  deliberately: "A key press that lands on a Rebuild drawn but not yet seen acts as delivered (R-5NHH8)". The launcher
+  always sends a missing-only build (launcher/view/recipe_build.rs:189-205), so it can never replace a snapshot; what
+  remains there is an early Retry or a build of the next recipe after rows shift. Not verified: Not run. The shifted-row
+  route needs a key press to force a redraw just before a click; no test shows it. Bucket: `high`. `other` fits better:
+  a narrow window and one extra paid build, with no work lost.
+- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
+  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
+  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
+- Completion criteria: Accept a press on these build buttons only once the frame showing that button and recipe has been
+  on screen, using the guard other Settings buttons use. About 110 lines, tests included.
+- Execution: Fixed as decided. Change `sxymkwyzkllx`, bookmark
+  `plan/recipes-and-containers-settings/01-build-buttons-shown`,
+  [#6683](https://github.com/scode/farhelm/pull/6683/changes).

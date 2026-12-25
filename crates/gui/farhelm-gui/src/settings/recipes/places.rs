@@ -27,11 +27,12 @@ use farhelm_proto::{RecipePlaceView, TensorlakeRecipeDetails};
 use gpui::{
     AnyElement, App, Context, Div, ElementId, InteractiveElement as _, IntoElement,
     ParentElement as _, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    div, px,
+    Window, div, px,
 };
 
+use super::build::DrawnRow;
 use super::build::NOTHING_BUILT;
-use super::{Recipes, SnapshotBuild, Surface, choices};
+use super::{Recipes, ShownBuilds, SnapshotBuild, Surface, choices};
 use crate::components::{Button, HoverHelp, Tier};
 use crate::environment_ui::{ProviderUi, RecipePlaceUi, RecipePlaceWords};
 use crate::host_text::{HostSentence, HostText};
@@ -136,6 +137,32 @@ pub(super) struct RowTime {
 }
 
 impl Places {
+    /// The recipe `name`'s row at the account that holds its snapshots, with its details.
+    fn account(&self, name: &str) -> Option<(&RecipePlaceView, &TensorlakeRecipeDetails)> {
+        let places = match self {
+            Self::Unknown => return None,
+            Self::Listed(places) | Self::Unreadable(_, places) => places,
+        };
+        places
+            .iter()
+            .filter(|place| place.recipe == name)
+            .find_map(|place| match ProviderUi::recipe_place(&place.details) {
+                RecipePlaceUi::Snapshots(details) => Some((place, details)),
+                RecipePlaceUi::Image(_) => None,
+            })
+    }
+
+    /// Whether the recipe `name`'s snapshot lines are drawn, with any build button. Not before the first push. After a
+    /// failed read only beside a kept row, since the absence of one is then no evidence that the recipe has never been
+    /// built.
+    fn snapshot_shown(&self, name: &str) -> bool {
+        match self {
+            Self::Unknown => false,
+            Self::Listed(_) => true,
+            Self::Unreadable(..) => self.account(name).is_some(),
+        }
+    }
+
     /// Hold the pulse and age clock only for lines that will be drawn.
     /// Image rows show fixed timestamps and have no running dot.
     pub(super) fn timing(&self, shown: &[RecipeView]) -> (bool, bool) {
@@ -184,6 +211,45 @@ impl Recipes {
         cx.notify();
     }
 
+    /// The snapshot build of `recipe`, given what the push says about its places.
+    fn snapshot_build(
+        &self,
+        recipe: &RecipeView,
+        places: &Places,
+        zone: Zone,
+        cx: &App,
+    ) -> SnapshotBuild {
+        SnapshotBuild::new(
+            recipe,
+            places.account(&recipe.name).map(|(place, _)| place),
+            &self.account_check(cx),
+            zone,
+        )
+    }
+
+    /// The snapshot of the rows of `shown` and the build buttons they are about to draw ([`ShownBuilds`]).
+    pub(super) fn shown_builds(
+        &self,
+        shown: &[RecipeView],
+        places: &Places,
+        zone: Zone,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> ShownBuilds {
+        let drawn = shown
+            .iter()
+            .map(|recipe| {
+                if !places.snapshot_shown(&recipe.name) {
+                    return DrawnRow::without_build(&recipe.name);
+                }
+                let (in_flight, _) = super::recipe_work(&recipe.name, cx);
+                self.snapshot_build(recipe, places, zone, cx)
+                    .drawn(Surface::Settings, in_flight)
+            })
+            .collect();
+        ShownBuilds::capture(Surface::Settings, drawn, window, cx)
+    }
+
     /// Keep the account's two status regions and action together after
     /// the host lines. A place only needs a host in the image layout.
     pub(super) fn place_lines(
@@ -192,12 +258,13 @@ impl Recipes {
         places: &Places,
         in_flight: bool,
         time: RowTime,
+        builds: &ShownBuilds,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
         let name = recipe.name.as_str();
         let mut lines = Vec::new();
         let stale = matches!(places, Places::Unreadable(..));
-        let places = match places {
+        let listed = match places {
             Places::Unknown => {
                 return vec![
                     choices::outcome_line(
@@ -219,10 +286,9 @@ impl Recipes {
             }
             Places::Listed(places) => places,
         };
-        let mut account = None;
-        for place in places.iter().filter(|place| place.recipe == name) {
+        for place in listed.iter().filter(|place| place.recipe == name) {
             match ProviderUi::recipe_place(&place.details) {
-                RecipePlaceUi::Snapshots(details) => account = Some((place, details)),
+                RecipePlaceUi::Snapshots(_) => {}
                 RecipePlaceUi::Image(words) => {
                     if !stale
                         && let Some(line) =
@@ -233,33 +299,31 @@ impl Recipes {
                 }
             }
         }
-        // No retained account after a failed read is not evidence that
-        // the recipe has never been built.
-        if !stale || account.is_some() {
-            lines.extend(self.snapshot_lines(recipe, account, in_flight, time, cx));
+        if places.snapshot_shown(name) {
+            lines.extend(self.snapshot_lines(recipe, places, in_flight, time, builds, cx));
         }
         lines
     }
 
     /// Explain prerequisites and unsupported bases even without an account
     /// entry. An absent entry never enables Build.
+    ///
+    /// `builds` holds the frame's build buttons, which decide whether a press counts.
     fn snapshot_lines(
         &self,
         view: &RecipeView,
-        account: Option<(&RecipePlaceView, &TensorlakeRecipeDetails)>,
+        places: &Places,
         in_flight: bool,
         time: RowTime,
+        builds: &ShownBuilds,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
         let RowTime { pulse, now, zone } = time;
         let name = &view.name;
-        let details = account.map_or(&NOTHING_BUILT, |(_, details)| details);
-        let build = SnapshotBuild::new(
-            view,
-            account.map(|(place, _)| place),
-            &self.account_check(cx),
-            zone,
-        );
+        let details = places
+            .account(name)
+            .map_or(&NOTHING_BUILT, |(_, details)| details);
+        let build = self.snapshot_build(view, places, zone, cx);
         let snapshot = build.region(Surface::Settings, pulse, cx);
         // `.recipe-row-prepared`: preparation is a status region of its own, apart from the build, as in the old row.
         let mut prepared = super::prepared::prepared_status(view, details, now, zone);
@@ -281,10 +345,12 @@ impl Recipes {
                 cx,
             ));
         let weak = cx.weak_entity();
-        let building = name.to_owned();
-        let shown_missing = build.missing();
+        let (building, builds) = (name.to_owned(), builds.clone());
         let actions = build
             .button(Surface::Settings, in_flight, move |_, cx| {
+                let Some(shown_missing) = builds.pressed(&building, cx) else {
+                    return;
+                };
                 let _ = weak.update(cx, |section, cx| {
                     section.build(&building, shown_missing, cx)
                 });

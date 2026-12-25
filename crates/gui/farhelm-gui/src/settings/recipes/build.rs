@@ -9,8 +9,12 @@
 //!   store and the helm, so closing either dialog cancels nothing.
 //! - **Only a build that showed a snapshot may replace one.** A build offered while the recipe shows no snapshot says so
 //!   in its request (R-327ED). If another build finished before the press arrives, the helm answers with the current
-//!   state instead of billing for a second one. What was drawn decides, not what is true at the press
+//!   state instead of billing for a second one. What was shown decides, not what is true at the press
 //!   ([`SnapshotBuild::start`]).
+//! - **Only a button the user could see takes a press.** A press counts only if the frame showing that button for that
+//!   recipe was on screen when the press began (R-G9KB0, R-DT3YT). Each surface keeps one snapshot of all its build
+//!   rows, in the order drawn ([`ShownBuilds`]), so a button that slid under the pointer because a row went is refused
+//!   like one whose words changed.
 //! - **One prerequisite check.** Build needs a saved API key and Farhelm's readable SSH key
 //!   ([`AccountCheck`], R-VBYPY). The remedy shows beside the button, in the same words the
 //!   launcher uses to refuse a launch. A readable key says nothing about registration, which Farhelm cannot check.
@@ -35,6 +39,7 @@ use crate::environment_ui::{self, AccountCheck, ProviderUi, RecipePlaceUi, Remed
 use crate::host_text::{HostSentence, HostText};
 use crate::local_time::Zone;
 use crate::operations::{Command, OpKey, Work};
+use crate::prompt::{ActionFrame, ShownAction};
 use crate::session;
 use crate::theme::{self, metrics};
 
@@ -117,6 +122,84 @@ impl Surface {
             Surface::Launcher => Tone::Warning,
             Surface::Settings => Tone::Muted,
         }
+    }
+}
+
+/// One recipe's row as a surface draws it. A row without a build button counts too: the buttons under it move when it
+/// comes or goes.
+#[derive(Debug, PartialEq)]
+pub(crate) struct DrawnRow {
+    recipe: String,
+    button: Option<DrawnBuild>,
+}
+
+impl DrawnRow {
+    /// The row of `recipe` where nothing of its build is drawn.
+    pub(crate) fn without_build(recipe: &str) -> Self {
+        DrawnRow {
+            recipe: recipe.to_owned(),
+            button: None,
+        }
+    }
+}
+
+/// One build button as a surface draws it: everything that decides what a press on it means.
+#[derive(Debug, PartialEq)]
+struct DrawnBuild {
+    action: BuildAction,
+    /// Whether the recipe shows no snapshot, so a build must not replace one ([`build_command`]).
+    missing: bool,
+    /// Whether the button takes a press: enabled, with no work out on the recipe and no build running.
+    pressable: bool,
+}
+
+/// The build buttons of one surface as drawn in one frame, which admit a press only once that frame has been on screen
+/// (R-TS3VJ).
+///
+/// One snapshot covers all the surface's rows, in the order drawn. A build that ends can change a button's words or take
+/// a row away, and another client can add or delete a recipe; each puts another paid build under the pointer or key. The
+/// cost is that a change to one recipe's build holds the others' buttons back for one frame.
+#[derive(Clone)]
+pub(crate) struct ShownBuilds(Option<ShownAction<Vec<DrawnRow>>>);
+
+impl ShownBuilds {
+    /// The snapshot for the handlers of the buttons in the rows `drawn` in this frame. Call it once per surface and
+    /// frame, with every row in the order drawn.
+    ///
+    /// An unchanged snapshot stays valid across redraws, so a running build's pulse holds no press back. It is kept in
+    /// the window's keyed state, which GPUI drops with the first frame that does not ask for it, and is asked for only
+    /// while a button is drawn. Buttons that left the screen and come back unchanged therefore count as not shown yet.
+    pub(crate) fn capture(
+        surface: Surface,
+        drawn: Vec<DrawnRow>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        if drawn.iter().all(|row| row.button.is_none()) {
+            return ShownBuilds(None);
+        }
+        let frame = window.use_keyed_state(
+            ElementId::Name(surface.id("recipe-builds-shown".to_owned())),
+            cx,
+            |_, _| ActionFrame::<Vec<DrawnRow>>::default(),
+        );
+        ShownBuilds(Some(
+            frame.update(cx, |frame, _| frame.capture(drawn, (), window)),
+        ))
+    }
+
+    /// Whether the press being handled may start the recipe's build: `None` if its button was not yet on screen when the
+    /// press began, or took no press then. Otherwise whether that button was shown for a recipe with no snapshot, which
+    /// [`SnapshotBuild::start`] asks for. A refused press is dropped, never repeated once the frame is shown.
+    pub(crate) fn pressed(&self, recipe: &str, cx: &App) -> Option<bool> {
+        self.0
+            .as_ref()?
+            .shown_before_press(cx)?
+            .iter()
+            .find(|row| row.recipe == recipe)
+            .and_then(|row| row.button.as_ref())
+            .filter(|button| button.pressable)
+            .map(|button| button.missing)
     }
 }
 
@@ -250,11 +333,36 @@ impl SnapshotBuild {
             .children(lines)
     }
 
-    /// The build's button, or `None` when the recipe offers no build. `in_flight` is whether work is out on the
-    /// recipe's key ([`recipe_work`]).
+    /// The build whose button `surface` draws, if it draws one.
     ///
     /// The launcher keeps the button drawn and busy while a build runs. Taking it away would move focus to a neighbor
     /// as the user presses it, and in a form whose fields launch on Enter, a second Enter there is not harmless.
+    fn offered(&self, surface: Surface) -> Option<BuildAction> {
+        match surface {
+            Surface::Settings => self.status.action,
+            Surface::Launcher => self
+                .status
+                .action
+                .or(self.building().then_some(BuildAction::Build)),
+        }
+    }
+
+    /// The recipe's row with the button [`SnapshotBuild::button`] draws in it, if any, for the surface's
+    /// [`ShownBuilds`]. `in_flight` is as there.
+    pub(crate) fn drawn(&self, surface: Surface, in_flight: bool) -> DrawnRow {
+        DrawnRow {
+            recipe: self.name.clone(),
+            button: self.offered(surface).map(|action| DrawnBuild {
+                action,
+                missing: self.missing,
+                pressable: self.enabled && !in_flight && !self.building(),
+            }),
+        }
+    }
+
+    /// The build's button, or `None` when the recipe offers no build. `in_flight` is whether work is out on the
+    /// recipe's key ([`recipe_work`]). A press reaches `on_click` whether or not the button was on screen yet, so the
+    /// handler asks the frame's [`ShownBuilds`] first.
     pub(crate) fn button(
         &self,
         surface: Surface,
@@ -263,13 +371,7 @@ impl SnapshotBuild {
     ) -> Option<Button> {
         let name = &self.name;
         let running = self.building();
-        let action = match surface {
-            Surface::Settings => self.status.action?,
-            Surface::Launcher => self
-                .status
-                .action
-                .or(running.then_some(BuildAction::Build))?,
-        };
+        let action = self.offered(surface)?;
         let help = HoverHelp::tooltip(action.help());
         Some(
             Button::new(
@@ -314,10 +416,10 @@ impl SnapshotBuild {
     /// pushed the recipe building by the time it replies. A refusal is the store's to keep on the key, where both
     /// surfaces show it.
     ///
-    /// `shown_missing` is whether the button that was pressed was drawn for a recipe with no snapshot. This value can be
-    /// newer than that frame: a finished build may be pushed before the next one is drawn. The press must still not
-    /// replace that snapshot, since the user asked to build a missing one and a rebuild bills again (R-DT3YT). A key
-    /// press that lands on a Rebuild drawn but not yet seen acts as delivered (R-5NHH8).
+    /// `shown_missing` is what the frame that admitted the press says ([`ShownBuilds::pressed`]): whether its button was
+    /// shown for a recipe with no snapshot. This value can be newer than that frame: a finished build may be pushed
+    /// before the next one is drawn. The press must still not replace that snapshot, since the user asked to build a
+    /// missing one and a rebuild bills again (R-2TZ5M, R-327ED).
     pub(crate) fn start(&self, shown_missing: bool, cx: &mut App) {
         if !self.enabled || self.status.action.is_none() {
             return;

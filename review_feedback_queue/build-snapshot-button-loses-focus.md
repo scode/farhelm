@@ -22,9 +22,9 @@ it away would move focus to a neighbor as the user presses it" (`settings/recipe
 control of a dialog goes, focus moves to the control whose center is closest (`focus.rs:1447-1471`). This recipe's Edit
 is at the far right of the row, while the build buttons of the neighbouring recipes share its left edge, one row away.
 
-Possible cover: R-KR9GC says that focus moves to the closest remaining control, without accepting this result.
-`trailing-snapshot-build-buttons-missing-action-frame.md` in this queue is about a press that acts on a button drawn but
-not yet shown. Its fix would not keep the button.
+Possible cover: R-KR9GC says that focus moves to the closest remaining control, without accepting this result. The
+triage outcome `trailing-snapshot-build-buttons-missing-action-frame.md` was about a press that acts on a button drawn
+but not yet shown. Its fix does not keep the button.
 
 Verify with a test that has two recipes to build: press Enter on the first one's button and check which control has
 focus. Fix: in Settings, too, keep the button and draw it busy while the build runs.
