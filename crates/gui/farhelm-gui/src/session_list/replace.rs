@@ -10,9 +10,9 @@
 //!   with, even when confirmations are skipped ([`unavailable`]).
 //! - **Individual Replace asks** whatever the agent is doing, unless Skip session confirmations is on. With it on, a
 //!   Replace that would close an open terminal tab still asks, by Delete's own test ([`delete::asks_despite_skipping`],
-//!   R-CR7XB): the user may not see the tab where they press, and the recovery card draws no tab strip at all. An
-//!   individual Replace can deliberately start over a resumable session. A batch ([`super::bulk`]) has no such consent,
-//!   so every request it sends carries the batch marker (R-M429Y), including a retry after a YOLO question.
+//!   R-CR7XB): the user may not see the tab where they press. An individual Replace can deliberately start over a
+//!   resumable session. A batch ([`super::bulk`]) has no such consent, so every request it sends carries the batch
+//!   marker (R-M429Y), including a retry after a YOLO question.
 //! - **Removal uses Delete's guard.** Freeze [`delete::guard`] from the row that supplied the question, or the
 //!   row on screen at the click if the question was skipped. A row with no tabs gives the request a tab precondition
 //!   even for a running agent (R-9BG71). Keep that guard through a YOLO retry. See R-5ET5A for refusal after creation.

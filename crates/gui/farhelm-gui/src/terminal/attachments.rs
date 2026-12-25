@@ -639,8 +639,9 @@ impl Uploaded {
 /// The old app kept a pane's messages on its status element, which outlived the terminal a reconnect or a restart
 /// remounted into it (R-EDBS2: an attachment must never disappear silently). Here a terminal goes away whole when its
 /// session is closed, its tab closes or the window's connection resets. Lines that were already shown wait for that
-/// session's next terminal. An interrupted upload becomes a window notice when the selection moves on or the
-/// selected pane settles without a terminal set. A reset keeps the selection through its disconnected window.
+/// session's next terminal. An interrupted upload becomes a window notice when the selection moves on or the selected
+/// pane settles without a terminal set, or on the recovery card in the main tab's place. A reset keeps the selection
+/// through its disconnected window.
 ///
 /// A store that proves a session is gone can prune its already-shown lines ([`prune_carried`]). Pending
 /// interruptions are promoted by the selection and pane observers, independently of listing completeness.
@@ -678,7 +679,8 @@ pub(crate) fn install_carried(cx: &mut App) {
         .detach();
 }
 
-/// Promote departures and interruptions for the pane's selected session when it confirms there is no terminal set.
+/// Promote departures, and the interruptions of `unmounted`: the pane's selected session, once the pane confirms that
+/// it has no terminal set or shows the recovery card, so that no terminal is there to report them.
 pub(crate) fn post_window_uploads(unmounted: Option<&str>, cx: &mut App) {
     let selected = local_state::selected(cx);
     let Some(carried) = cx.try_global::<Carried>() else {

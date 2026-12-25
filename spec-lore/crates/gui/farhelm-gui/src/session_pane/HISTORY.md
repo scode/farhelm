@@ -8,6 +8,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   Restart asks only about a working agent, settling the open question between P0432.6 (the agent restarts only when the
   user chooses and confirms) and I0431.2 (the card's Restart starts without confirmation); source: resolved on the
   maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
+- 2026-12-24 (R-75PZX): whether the session's row lists shell tabs joined what decides what the pane mounts, and the
+  recovery card, which used to drop the open session's whole terminal set, now replaces only its main surface while
+  shell tabs are listed (R-S4T8H). It still drops a parked set. Source: the triage outcome
+  `recovery-card-strands-live-shell-tabs`, built by the `tab-closes-ask-and-report` plan
 
 ## Rule moves
 

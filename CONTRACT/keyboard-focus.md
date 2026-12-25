@@ -66,8 +66,8 @@ the test in R-8E0C9.
   while it is disabled the window has no home control.
 - R-7MQW1: When the first session appears, a terminal can take focus only once the focused Welcome control has left the
   pane.
-- R-KE5VJ: When the selected session has stopped, focus rests on its card; Enter there does nothing, and Tab reaches
-  Restart and Replace.
+- R-KE5VJ: When the selected session has stopped, focus rests on its card while the main tab is shown; Enter there does
+  nothing, and Tab reaches Restart and Replace. A shown shell tab is home instead and takes keys as usual.
 - R-RVVD7: While the selected session's host cannot be reached, focus rests on its Session unavailable card, whose text
   the keys scroll.
 - R-CAC7H: Choosing a session, including the one already selected, focuses its terminal.
@@ -422,7 +422,9 @@ test:crates/gui/farhelm-gui/src/session_pane/tests.rs::the_first_session_pushed_
 Why: so typing that was already under way cannot restart anything.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::the_card_is_home_enter_does_nothing_and_tab_reaches_restart_then_replace
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::the_card_is_home_enter_does_nothing_and_tab_reaches_restart_then_replace,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_shell_tab_works_beside_the_recovery_card,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_shown_shell_tab_stays_as_the_agents_terminal_goes_and_comes_back
 
 ### R-RVVD7: An unreachable session's card is home
 

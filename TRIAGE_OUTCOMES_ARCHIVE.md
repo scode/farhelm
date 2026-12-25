@@ -70147,3 +70147,30 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `vswuqzylmvyp`, bookmark
   `plan/tab-closes-ask-and-report/07-reconnected-hint`,
   [#6343](https://github.com/scode/farhelm/pull/6343/changes).
+
+## recovery-card-strands-live-shell-tabs.md
+
+- Outcome: `fix spec+code`
+- Assessment: You have a dev server running in a shell tab, and the agent's own terminal is lost. Farhelm shows a
+  recovery card in place of the whole session, tabs included. Your shell is still running, but you can neither see it
+  nor save its work without first restarting the agent. Confirmed. Checked on main (`230cbcdb1`) by reading the code,
+  not reproduced. crates/gui/farhelm-gui/src/session_pane.rs:~575-600 mounts no terminal while the card shows, and
+  session_pane/card.rs:97-122 shows it whenever the session was interrupted or its agent terminal is missing.
+  session_pane/card_tests.rs (missing_terminal_opens_on_recovery_until_the_host_reports_one) asserts that "the
+  still-listed shell tab is hidden". R-S4T8H requires the hiding and gives no reason, while R-CBH9A and R-RS0C3 say the
+  tabs keep running. plans/queue/always-ask-before-hidden-loss.md makes the card's Replace question say how many tabs it
+  will close, but the tabs stay hidden. Not verified: How often an agent's terminal dies while its shell tabs survive.
+  Not run. Bucket: `high`. High at least. Arguably highest when the session cannot be resumed: every way forward in the
+  app then ends the shell tabs, and unsaved work in them, without the user being able to look first.
+- Decision: One question settled 16 findings: "Should Farhelm close the remaining gaps where something of yours is lost,
+  exposed, left running or left billing?" The maintainer chose "Close them all, and remember which key each sandbox
+  belongs to" on 2026-12-24: “Not found” counts as deleted only under a key that is known to reach the sandbox, build or
+  snapshot. Existing ones are checked once with the saved key. Saving a key that can't see some of them names those and
+  asks first. If the old key is gone for good, you can choose to forget an entry, after a warning that it may still cost
+  money. The size is a rough guess. For this finding that means `fix spec+code`. Rules to change: R-S4T8H.
+- Completion criteria: Keep the tab strip and the shell tabs usable, and show the card only in place of the agent's own
+  tab. Smaller alternative (about 50 lines): have the card say how many tabs are still running and what each choice does
+  to them. About 200 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `mmpyxkspqqrl`, bookmark
+  `plan/tab-closes-ask-and-report/08-tabs-beside-card`,
+  [#6344](https://github.com/scode/farhelm/pull/6344/changes).

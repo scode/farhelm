@@ -120,13 +120,14 @@ next send, and parks the set on every switch until then. One on a run that takes
 its protocol session) cannot be cleared, since that run refuses every send: it keeps a set already parked until the user
 comes back, and does not park it on a later switch (`session_pane.rs`, "Except while a directly integrated agent holds
 submitted work"). Reopening reuses that owner, on the same attachment. A UI-session reset or displacement still retires
-it, as does the store showing the session gone, retired or in its recovery card (nothing attaches behind that card,
-R-S4T8H). A surface held out of view takes no keys and marks nothing read. The pane holds the whole set, so whatever
-else the user started in it carries on out of view as it would on screen: its shell tabs stay attached, and a download,
-a Cmd-click save that then opens the file, or a contents copy that then writes the clipboard finishes rather than being
-cut off by the switch. A download that ends while the chat isn't shown reports in a notice (R-9XT34). A mouse press
-still held on a link or a text selection does not carry on, in a shell tab or in the transcript: it is abandoned, as on
-a tab switch (R-DVRZ1, R-NFHM0). An open voice recording stops too, and what was said is kept (R-2P4J5).
+it, as does the store showing the session gone, retired or in its recovery card (the agent's surface never attaches
+behind that card, R-S4T8H). A surface held out of view takes no keys and marks nothing read. The pane holds the whole
+set, so whatever else the user started in it carries on out of view as it would on screen: its shell tabs stay attached,
+and a download, a Cmd-click save that then opens the file, or a contents copy that then writes the clipboard finishes
+rather than being cut off by the switch. A download that ends while the chat isn't shown reports in a notice (R-9XT34).
+A mouse press still held on a link or a text selection does not carry on, in a shell tab or in the transcript: it is
+abandoned, as on a tab switch (R-DVRZ1, R-NFHM0). An open voice recording stops too, and what was said is kept
+(R-2P4J5).
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::leaving_the_session_cancels_a_shell_tabs_link_press,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::an_answer_on_its_way_settles_while_another_session_is_open,

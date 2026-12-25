@@ -16,6 +16,12 @@
 //!   chosen from the pushed row and rebuilt if the row arrives after the set was made. The shell tabs are terminals
 //!   either way and take the main surface's tunnel list. Upload notices an old view left go to what the pane shows,
 //!   as for a terminal: the direct-agent surface has attachments of its own ([`MainSurface::attachments`]).
+//! - **The recovery card takes only the main tab's place.** When the agent's terminal is lost while shell tabs are
+//!   listed, the session pane keeps the set and says that the card applies ([`TerminalSet::set_card`], R-S4T8H). The
+//!   main surface then goes, stream and all, for a stand-in that attaches nothing ([`MainSurface::Card`]), and the
+//!   strip and the shell tabs carry on; New terminal is unavailable. The pane draws the card itself, while the main tab
+//!   is the one shown, and makes the real surface again in this same set when the terminal is back. Should the last
+//!   shell tab go first, the set stays and draws no strip: it still knows that the close chord followed a tab.
 //! - **Every terminal stays attached; choosing one only changes which is drawn.** The old app attached every tab at
 //!   once and rejected attach-on-choose, since each switch would pay a full replay. Only the chosen terminal is drawn
 //!   here; it hands its measured pane to the set, which fits the hidden ones to the same pane, so a hidden tab attaches,
@@ -37,19 +43,19 @@
 //!   tab makes its nearest earlier surviving tab home, or the agent terminal when there is none. A dialog or question
 //!   that holds focus keeps it.
 //!
-//! - **New terminal and Close.** New terminal (`POST /api/sessions/{id}/tabs`) runs on the session's own operation key,
-//!   so a pending lifecycle request refuses it (R-DEXZZ), and it is unavailable while a question, dialog or menu holds
-//!   the keyboard, which covers an open lifecycle question (the session's questions hang from its row and header, and
-//!   are not modal); its refusal shows on the session's row and header as "Open tab: " and the helm's words. If the
-//!   user waited, the tab it opened is chosen and focused once the helm has answered and listed it, in either order.
-//!   Each tab's × (`DELETE /api/sessions/{id}/tabs/{tab}`) runs on that tab's own key, so siblings close side by side
-//!   and a close holds none of the session's lifecycle actions; it asks first, hung under the ×, naming the tab and
-//!   that its shell and everything it started die, unless **Skip session confirmations** is on (R-CR7XB: the switch
-//!   skips "terminal-tab Close"). A refused close shows under the strip, on a line of that tab's own ("Close tab: " and
-//!   the helm's words), until its next close. The line goes with its tab, and the usual refusal comes just before the
-//!   push that drops the tab: the host confirmed the shell ended, and hides the tab, but not what it left running. So a
-//!   refusal whose tab leaves the strip first or within a few seconds, or whose set does, becomes a window notice that
-//!   stays until dismissed ([`TerminalSet::remember_refused_close`], R-W9PAV).
+//! - **New terminal and Close.** New terminal (`POST /api/sessions/{id}/tabs`) runs on the session's own operation key.
+//!   It is refused with the session's other lifecycle commands (`session_list::menu::refused`, which covers the
+//!   questions drawn in place), beside the recovery card, and while a question, dialog or menu holds the keyboard
+//!   (R-DEXZZ, R-M0DN7, R-S4T8H); the helm's refusal shows on the session's row and header as "Open tab: " and the
+//!   helm's words. If the user waited, the tab it opened is chosen and focused once the helm has answered and listed
+//!   it, in either order. Each tab's × (`DELETE /api/sessions/{id}/tabs/{tab}`) runs on that tab's own key, so siblings
+//!   close side by side and a close holds none of the session's lifecycle actions; it asks first, hung under the ×,
+//!   naming the tab and that its shell and everything it started die, unless **Skip session confirmations** is on
+//!   (R-CR7XB: the switch skips "terminal-tab Close"). A refused close shows under the strip, on a line of that tab's
+//!   own ("Close tab: " and the helm's words), until its next close. The line goes with its tab, and the usual refusal
+//!   comes just before the push that drops the tab: the host confirmed the shell ended, and hides the tab, but not what
+//!   it left running. So a refusal whose tab leaves the strip first or within a few seconds, or whose set does, becomes
+//!   a window notice that stays until dismissed ([`TerminalSet::remember_refused_close`], R-W9PAV).
 //!
 //! - **The close chord closes only the tab on screen.** The shown tab can change with no press of the user's (its
 //!   shell exits or another window closes it and the strip falls back to the tab on its left, or a remembered tab is
@@ -988,14 +994,22 @@ pub(crate) enum TabStep {
 }
 
 /// What the session's main tab shows: its agent's terminal, or a directly integrated agent's surface (see "The main
-/// surface is the agent's kind's" in the module docs). Cheap to clone: both hold an entity.
+/// surface is the agent's kind's" in the module docs), or the session's recovery card in place of either. Cheap to
+/// clone: it holds entities and handles.
 ///
-/// The set and the session view ask the main surface only what both kinds answer (its focus, its stream's recovery,
-/// its tunnels, its attachments); what only a terminal has (a screen, a size) is asked of [`MainSurface::terminal`].
+/// The set and the session view ask the main surface only what every kind answers (its focus, its stream's recovery,
+/// its tunnels); what only a terminal has (a screen, a size) is asked of [`MainSurface::terminal`], and what the card
+/// lacks (attachments) is optional.
 #[derive(Clone)]
 pub enum MainSurface {
     Terminal(Entity<AttachedTerminal>),
     DirectAgent(Entity<DirectAgentView>),
+    /// The recovery card stands here (R-S4T8H). Nothing is attached: the session pane draws the card, and this holds
+    /// only where focus rests on it and the session's tunnels, which outlive the agent's terminal.
+    Card {
+        focus: FocusHandle,
+        tunnels: Entity<Tunnels>,
+    },
 }
 
 impl MainSurface {
@@ -1004,6 +1018,7 @@ impl MainSurface {
         match self {
             MainSurface::Terminal(terminal) => terminal.read(cx).focus_handle().clone(),
             MainSurface::DirectAgent(view) => view.read(cx).focus_handle().clone(),
+            MainSurface::Card { focus, .. } => focus.clone(),
         }
     }
 
@@ -1011,7 +1026,7 @@ impl MainSurface {
     pub fn terminal(&self) -> Option<&Entity<AttachedTerminal>> {
         match self {
             MainSurface::Terminal(terminal) => Some(terminal),
-            MainSurface::DirectAgent(_) => None,
+            MainSurface::DirectAgent(_) | MainSurface::Card { .. } => None,
         }
     }
 
@@ -1019,16 +1034,26 @@ impl MainSurface {
     /// prompt editor and its form's text field through this (`SessionPane::surface_is_composing`, R-VDCN9).
     pub fn direct_agent(&self) -> Option<&Entity<DirectAgentView>> {
         match self {
-            MainSurface::Terminal(_) => None,
+            MainSurface::Terminal(_) | MainSurface::Card { .. } => None,
             MainSurface::DirectAgent(view) => Some(view),
         }
     }
 
-    /// Which stream the surface shows, to tell whether a pushed row asks for the other kind.
-    fn kind(&self) -> StreamKind {
+    /// Which stream the surface shows, `None` for the recovery card, to tell whether another kind is wanted.
+    fn kind(&self) -> Option<StreamKind> {
         match self {
-            MainSurface::Terminal(_) => StreamKind::Grid,
-            MainSurface::DirectAgent(_) => StreamKind::DirectAgent,
+            MainSurface::Terminal(_) => Some(StreamKind::Grid),
+            MainSurface::DirectAgent(_) => Some(StreamKind::DirectAgent),
+            MainSurface::Card { .. } => None,
+        }
+    }
+
+    /// The entity a recording aimed at the surface names as its target; `None` for the card, which takes none.
+    fn voice_target(&self) -> Option<EntityId> {
+        match self {
+            MainSurface::Terminal(terminal) => Some(terminal.entity_id()),
+            MainSurface::DirectAgent(view) => Some(view.entity_id()),
+            MainSurface::Card { .. } => None,
         }
     }
 
@@ -1039,6 +1064,7 @@ impl MainSurface {
                 terminal.update(cx, |terminal, cx| terminal.set_inert(inert, cx))
             }
             MainSurface::DirectAgent(view) => view.update(cx, |view, cx| view.set_inert(inert, cx)),
+            MainSurface::Card { .. } => {}
         }
     }
 
@@ -1052,6 +1078,7 @@ impl MainSurface {
             MainSurface::DirectAgent(view) => {
                 view.update(cx, |view, cx| view.interrupt_voice(Stopped::AgentEnded, cx))
             }
+            MainSurface::Card { .. } => {}
         }
     }
 
@@ -1062,15 +1089,17 @@ impl MainSurface {
                 terminal.update(cx, |terminal, cx| terminal.reconnect_now(cx))
             }
             MainSurface::DirectAgent(view) => view.update(cx, |view, cx| view.reconnect_now(cx)),
+            MainSurface::Card { .. } => {}
         }
     }
 
-    /// The surface's uploads and their strip: the agent terminal's, or the direct-agent surface's. Upload notices an
-    /// old view left go here while the main tab is shown ([`TerminalSet::take_carried`]).
-    fn attachments(&self, cx: &App) -> Entity<Attachments> {
+    /// The surface's uploads and their strip: the agent terminal's, or the direct-agent surface's, and none for the
+    /// card. Upload notices an old view left go here while the main tab is shown ([`TerminalSet::take_carried`]).
+    fn attachments(&self, cx: &App) -> Option<Entity<Attachments>> {
         match self {
-            MainSurface::Terminal(terminal) => terminal.read(cx).attachments().clone(),
-            MainSurface::DirectAgent(view) => view.read(cx).attachments().clone(),
+            MainSurface::Terminal(terminal) => Some(terminal.read(cx).attachments().clone()),
+            MainSurface::DirectAgent(view) => Some(view.read(cx).attachments().clone()),
+            MainSurface::Card { .. } => None,
         }
     }
 
@@ -1079,6 +1108,7 @@ impl MainSurface {
         match self {
             MainSurface::Terminal(terminal) => terminal.read(cx).tunnels().clone(),
             MainSurface::DirectAgent(view) => view.read(cx).tunnels().clone(),
+            MainSurface::Card { tunnels, .. } => tunnels.clone(),
         }
     }
 
@@ -1091,20 +1121,23 @@ impl MainSurface {
             MainSurface::DirectAgent(view) => {
                 view.update(cx, |view, cx| view.tunnel_pill(window, cx))
             }
+            MainSurface::Card { tunnels, .. } => super::tunnels::pill(tunnels, window, cx),
         }
     }
 
-    /// The surface as a child to draw.
+    /// The surface as a child to draw. Empty for the card: the session pane draws that, and only the unavailable card
+    /// ever lies over this.
     fn element(&self) -> AnyElement {
         match self {
             MainSurface::Terminal(terminal) => terminal.clone().into_any_element(),
             MainSurface::DirectAgent(view) => view.clone().into_any_element(),
+            MainSurface::Card { .. } => div().into_any_element(),
         }
     }
 }
 
-/// Which surface session `key`'s main tab takes, from its pushed row; a terminal while the row is not listed yet
-/// (the set follows the row and rebuilds the surface if it says otherwise).
+/// Which surface session `key`'s main tab takes while no recovery card stands there, from its pushed row; a terminal
+/// while the row is not listed yet (the set follows the row and rebuilds the surface if it says otherwise).
 fn main_kind(key: &str, cx: &App) -> StreamKind {
     session::current_store(cx)
         .and_then(|store| {
@@ -1125,8 +1158,14 @@ pub struct TerminalSet {
     key: String,
     /// The view's lease, shared by every terminal of the set.
     lease: AttachmentLease,
-    /// The main tab's surface, always attached: the agent terminal, or a directly integrated agent's surface.
+    /// The main tab's surface: the agent terminal or a directly integrated agent's surface, attached, or the stand-in
+    /// for the recovery card, which attaches nothing.
     main: MainSurface,
+    /// Whether the recovery card has the main tab's place ([`Self::set_card`]).
+    card: bool,
+    /// The session pane's focus handle for its cards, where focus rests while the recovery card has the main tab's
+    /// place.
+    card_focus: FocusHandle,
     /// The shell tabs, in the helm's order.
     tabs: Vec<Tab>,
     /// The chosen tab's id, `None` for the agent terminal. Only ever a listed tab's.
@@ -1134,7 +1173,7 @@ pub struct TerminalSet {
     /// Successful sibling closes can arrive before the roster changes. These
     /// ids are ineligible for selection until the roster drops them.
     confirmed_closed: HashSet<String>,
-    /// The input as of when the shown shell tab went and the main terminal took its place, whichever way it went: its
+    /// The input as of when the shown shell tab went and the main tab took its place, whichever way it went: its
     /// shell exited, the user closed it, another window did, or it refused its first attach on this opening. Cmd+W on a
     /// Mac then changed from closing that tab to deleting the session without the user choosing it, so the next one
     /// asks ([`TerminalSet::cmd_w_follows_a_tab`], R-X3S14). Any other input ends that, which the mark itself says;
@@ -1239,18 +1278,28 @@ pub struct TerminalSet {
 }
 
 impl TerminalSet {
-    /// The terminals of the session filed under `key`, made for `session`: the agent terminal at `metrics`, and the
-    /// session's tabs as the store lists them. Restore the remembered tab only after its terminal is available to
-    /// draw and focus. Every terminal holds back as much of its notices as `hold` says.
+    /// The terminals of the session filed under `key`, made for `session`: the agent terminal at `metrics`, or the
+    /// recovery card's stand-in when `card` says that the card applies ([`Self::set_card`]), and the session's tabs as
+    /// the store lists them. Restore the remembered tab only after its terminal is available to draw and focus. Every
+    /// terminal holds back as much of its notices as `hold` says. `card_focus` is where focus rests on the card.
     pub fn new(
         session: &Entity<UiSession>,
         key: String,
         metrics: CellMetrics,
         hold: SharedHold,
+        card_focus: FocusHandle,
+        card: bool,
         cx: &mut Context<Self>,
     ) -> Self {
         let lease = AttachmentLease::new();
-        let main = Self::make_main(session, &key, &lease, metrics, &hold, false, cx);
+        let main = if card {
+            MainSurface::Card {
+                focus: card_focus.clone(),
+                tunnels: Tunnels::for_session(&key, cx),
+            }
+        } else {
+            Self::make_main(session, &key, &lease, metrics, &hold, false, cx)
+        };
         let tabs_follow = session::observe_current(cx, |set: &mut Self, cx| set.follow_tabs(cx));
         let carried = cx.observe_global::<Carried>(|set, cx| set.take_carried(cx));
         let released = cx.on_release(|set, cx| set.post_refused_closes(|_| true, cx));
@@ -1263,6 +1312,8 @@ impl TerminalSet {
             key,
             lease,
             main,
+            card,
+            card_focus,
             tabs: Vec::new(),
             chosen: None,
             confirmed_closed: HashSet::new(),
@@ -1344,7 +1395,7 @@ impl TerminalSet {
                 held => held,
             });
             terminal.hold_notices(notices);
-            let shown = cx.entity_id();
+            let shown = Some(cx.entity_id());
             terminal.on_measured(Rc::new(move |pane, scale, cx| {
                 let _ = set.update(cx, |set, cx| set.measured(shown, pane, scale, cx));
             }));
@@ -1382,7 +1433,7 @@ impl TerminalSet {
                 MainSurface::DirectAgent(cx.new(|cx| {
                     let mut view = DirectAgentView::new(session, target, metrics, open, cx);
                     view.hold_notices(Box::new(move |cx| hold(cx)));
-                    let shown = cx.entity_id();
+                    let shown = Some(cx.entity_id());
                     view.on_measured(Rc::new(move |pane, scale, cx| {
                         let _ = set.update(cx, |set, cx| set.measured(shown, pane, scale, cx));
                     }));
@@ -1413,8 +1464,18 @@ impl TerminalSet {
         self.chosen.is_none()
     }
 
+    /// Whether the recovery card has the main tab's place, shown or not ([`Self::set_card`]).
+    pub(crate) fn holds_card(&self) -> bool {
+        self.card
+    }
+
+    /// Whether the main tab is the one drawn now and the recovery card has its place.
+    pub(crate) fn shows_card(&self) -> bool {
+        self.card && self.shows_main()
+    }
+
     /// The terminal drawn now: the chosen tab's, or the agent terminal; `None` while a tab past [`MAX_ATTACHED_TABS`]
-    /// is chosen, the chosen tab's font could not be measured, or the main tab is shown and is a direct-agent surface.
+    /// is chosen, the chosen tab's font could not be measured, or the main tab is shown and is no terminal.
     pub fn shown(&self) -> Option<&Entity<AttachedTerminal>> {
         match &self.chosen {
             None => self.main.terminal(),
@@ -1437,7 +1498,7 @@ impl TerminalSet {
     }
 
     /// Every terminal of the set: the agent terminal first, when the main surface is one, then the attached tabs' in
-    /// order. A direct-agent main surface is not among them.
+    /// order. A direct-agent main surface is not among them, nor is the recovery card's stand-in.
     pub fn terminals(&self) -> impl Iterator<Item = &Entity<AttachedTerminal>> {
         self.main
             .terminal()
@@ -1512,9 +1573,9 @@ impl TerminalSet {
         }
     }
 
-    /// Cycle the main terminal and the shell tabs with mounted terminals. The choice brings its tab into view as every
-    /// choice does ([`Self::reveal_chosen`]), by its place in the strip, which still counts confirmed closes and tabs
-    /// beyond the attach limit.
+    /// Cycle the main tab, whatever stands there, and the shell tabs with mounted terminals. The choice brings its tab
+    /// into view as every choice does ([`Self::reveal_chosen`]), by its place in the strip, which still counts
+    /// confirmed closes and tabs beyond the attach limit.
     pub(crate) fn step(
         &mut self,
         direction: TabStep,
@@ -1566,16 +1627,17 @@ impl TerminalSet {
         self.show_tab(id, cx);
     }
 
-    /// The shown tab has gone, so show `fallback` in its place: an earlier tab, or the main terminal. The latter is
+    /// The shown tab has gone, so show `fallback` in its place: an earlier tab, or the main tab. The latter is
     /// remembered, since it changes what the Mac's Cmd+W does under the user's hand ([`Self::cmd_w_follows_a_tab`]).
     fn replace_gone_choice(&mut self, fallback: Option<String>, cx: &mut Context<Self>) {
         self.main_took_over = fallback.is_none().then(|| Mark::take(cx));
         self.set_choice(fallback, cx);
     }
 
-    /// Whether the Mac's Cmd+W being handled is the first input since the shown shell tab went and the main terminal
-    /// took its place (R-X3S14). It was then most likely meant for that tab (its `exit` just typed, or a double tap),
-    /// so the caller asks before it deletes the session, whatever **Skip session confirmations** says.
+    /// Whether the Mac's Cmd+W being handled is the first input since the shown shell tab went and the main terminal,
+    /// or the recovery card standing in for it, took its place (R-X3S14). It was then most likely meant for that tab
+    /// (its `exit` just typed, or a double tap), so the caller asks before it deletes the session, whatever **Skip
+    /// session confirmations** says.
     ///
     /// Only that shortcut may call this, since the press counts as no input of its own here: the next Cmd+W is still
     /// the first. A press can do nothing, because the main terminal or the header's Delete is not on screen yet
@@ -1608,6 +1670,15 @@ impl TerminalSet {
             self.take_carried(cx);
             cx.notify();
         }
+    }
+
+    /// Whether the shown shell tab went so recently that a Cmd+W on a Mac can still be meant for it
+    /// ([`Self::cmd_w_follows_a_tab`]). The session pane then keeps the set, which alone remembers that, although the
+    /// recovery card leaves it nothing to show (R-X3S14).
+    pub(crate) fn just_lost_shown_tab(&self, cx: &App) -> bool {
+        self.main_took_over
+            .as_ref()
+            .is_some_and(|mark| crate::focus::is_first_input_since(mark, cx))
     }
 
     /// Switch the drawn surface, including during automatic restoration. The hidden one stays mounted and live, but
@@ -1659,9 +1730,28 @@ impl TerminalSet {
         self.post_refused_closes(|_| true, cx);
     }
 
-    /// The session pane shows the set again: undoes [`Self::park`]'s hold.
-    pub(crate) fn unpark(&mut self) {
+    /// The session pane shows the set again: undoes [`Self::park`]'s hold. The pane makes a new focus handle for its
+    /// cards whenever it mounts a session, so it hands over the one that counts now.
+    pub(crate) fn unpark(&mut self, card_focus: FocusHandle) {
         self.parked = false;
+        self.card_focus = card_focus;
+    }
+
+    /// The session pane says whether the open session's recovery card applies, and so takes the main tab's place
+    /// (R-S4T8H). The pane decides, since it also decides whether the set stays at all. The agent's surface goes, its
+    /// stream with it, or is made again in this set, under its lease and beside the shell tabs, which keep theirs.
+    pub(crate) fn set_card(&mut self, card: bool, cx: &mut Context<Self>) {
+        if self.card == card {
+            return;
+        }
+        self.card = card;
+        if card {
+            self.main.agent_ended(cx);
+        }
+        self.follow_main_kind(cx);
+        // Failures an earlier surface had shown waited for this one.
+        self.take_carried(cx);
+        cx.notify();
     }
 
     /// Return the nearest earlier tab in the old strip that still appears in the roster and has no confirmed close.
@@ -1857,57 +1947,81 @@ impl TerminalSet {
     /// Deliver old upload results once the remembered tab's attach settles, to what the pane shows: the chosen tab's
     /// terminal, or the main surface (an agent terminal or a direct-agent surface alike) when no tab is chosen. A tab
     /// past the attach limit has no visible strip, so the hidden main surface takes them then, but only as hidden: it
-    /// can keep failures already shown, while interruptions wait for a visible surface or a departure.
+    /// can keep failures already shown, while interruptions wait for a visible surface or a departure. The recovery
+    /// card takes nothing: failures already shown wait for the next surface, and the session pane reports
+    /// interruptions in window notices while the card is shown (`SessionPane::report_unmounted_uploads`).
     fn take_carried(&mut self, cx: &mut Context<Self>) {
         if self.restore.is_some() {
             return;
         }
         let (attachments, shown) = match (&self.chosen, self.shown()) {
             (None, _) => (self.main.attachments(cx), true),
-            (Some(_), Some(terminal)) => (terminal.read(cx).attachments().clone(), true),
+            (Some(_), Some(terminal)) => (Some(terminal.read(cx).attachments().clone()), true),
             (Some(_), None) => (self.main.attachments(cx), false),
+        };
+        let Some(attachments) = attachments else {
+            return;
         };
         attachments.update(cx, |attachments, cx| attachments.take_carried(shown, cx));
     }
 
-    /// Make the main surface again when the pushed row asks for the other kind than the one made: a set made before
-    /// its session's row was listed starts with a terminal ([`main_kind`]). An agent's kind is fixed at creation, so
-    /// this happens at most once per set. The old surface's stream closes as it is dropped.
+    /// Make the main surface again when another kind than the one made is wanted: the recovery card's stand-in while
+    /// the card applies ([`Self::set_card`]), else the kind the pushed row asks for ([`main_kind`]), which can differ
+    /// from the one made only for a set made before its session's row was listed. The old surface's stream closes as it
+    /// is dropped, and a recording aimed at it ends, with what was said kept (R-2P4J5).
     fn follow_main_kind(&mut self, cx: &mut Context<Self>) {
-        if main_kind(&self.key, cx) == self.main.kind() {
+        let wanted = (!self.card).then(|| main_kind(&self.key, cx));
+        if wanted == self.main.kind() {
             return;
         }
-        let (Some(session), Some(metrics)) = (
-            self.session.upgrade(),
-            CellMetrics::measure(super::text_size::current(cx), cx),
-        ) else {
-            return;
+        let main = if self.card {
+            MainSurface::Card {
+                focus: self.card_focus.clone(),
+                tunnels: self.main.tunnels(cx),
+            }
+        } else {
+            let (Some(session), Some(metrics)) = (
+                self.session.upgrade(),
+                CellMetrics::measure(super::text_size::current(cx), cx),
+            ) else {
+                return;
+            };
+            Self::make_main(
+                &session,
+                &self.key,
+                &self.lease,
+                metrics,
+                &self.hold,
+                self.inert,
+                cx,
+            )
         };
-        self.main = Self::make_main(
-            &session,
-            &self.key,
-            &self.lease,
-            metrics,
-            &self.hold,
-            self.inert,
-            cx,
-        );
+        let old = std::mem::replace(&mut self.main, main);
+        if let Some(target) = old.voice_target() {
+            let why = if self.card {
+                Stopped::AgentEnded
+            } else {
+                Stopped::Disconnected
+            };
+            crate::voice::controller::interrupt_target(target, why, cx);
+        }
         cx.notify();
     }
 
     /// The shown terminal `shown` measured its pane, as it does after every frame it is drawn in: fit every other
     /// terminal of the set to it. So a tab that appears is fitted, and attaches, after the next frame; a resize of the
-    /// window or the text size reaches the hidden tabs the same way.
+    /// window or the text size reaches the hidden tabs the same way. `None` is the recovery card, drawn in the
+    /// terminal's place ([`Self::beside_card`]).
     fn measured(
         &mut self,
-        shown: EntityId,
+        shown: Option<EntityId>,
         pane: Bounds<Pixels>,
         scale: f32,
         cx: &mut Context<Self>,
     ) {
         let hidden: Vec<_> = self
             .terminals()
-            .filter(|terminal| terminal.entity_id() != shown)
+            .filter(|terminal| Some(terminal.entity_id()) != shown)
             .cloned()
             .collect();
         for terminal in hidden {
@@ -1956,11 +2070,33 @@ impl TerminalSet {
     /// The box around a tab and its × listens for the pointer over either and draws an ordinary tab's hover fill
     /// itself, so the fill stays whole while the pointer is on the ×, and after a key press, when GPUI's own hover
     /// styles stand down.
-    pub fn strip(set: &Entity<TerminalSet>, window: &mut Window, cx: &mut App) -> AnyElement {
+    ///
+    /// `None` once the recovery card stands alone: it has the main tab's place and no shell tab is left (R-S4T8H).
+    pub fn strip(
+        set: &Entity<TerminalSet>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
         let this = set.read(cx);
+        if this.card && this.tabs.is_empty() {
+            this.close_anchors.borrow_mut().clear();
+            this.drawn_layout.set(None);
+            // What this frame shows all the same, for the close chord ([`Self::close_shown`]): without it the record
+            // would go on naming the last shell tab, and the chord would do nothing for good.
+            this.shown_choice.borrow_mut().capture(
+                DrawnChoice {
+                    inert: this.inert,
+                    tab: None,
+                },
+                (),
+                window,
+            );
+            return None;
+        }
         let key = this.key.clone();
         let chosen = this.chosen.clone();
         let inert = this.inert;
+        let card = this.card;
         // Read once per draw: every × and the close chord's snapshot act on this frame's value.
         let skips = skips_questions(cx);
         let asking = this.asking.clone();
@@ -2260,17 +2396,23 @@ impl TerminalSet {
                 ADD_ID,
                 Icon::Add,
                 "New terminal",
-                HoverHelp::tooltip(format!(
-                    "Open a new shell tab in this session's folder ({})",
-                    crate::actions::NEW_TERMINAL_TAB_SHORTCUT_NAME
-                ))
+                // Farhelm's host opens a tab only beside a running main terminal (R-HHQBD), and the recovery card
+                // beside the strip already says how to get that back.
+                HoverHelp::tooltip(if card {
+                    "Can't open a new shell tab until this session is running again".to_owned()
+                } else {
+                    format!(
+                        "Open a new shell tab in this session's folder ({})",
+                        crate::actions::NEW_TERMINAL_TAB_SHORTCUT_NAME
+                    )
+                })
                 .below(),
                 Role::Button,
             )
             .tier(Tier::Neutral)
             .square(px(ADD_SIDE))
             .focus(&add_focus)
-            .disabled(inert || refused)
+            .disabled(inert || card || refused)
             .on_click(move |event, window, cx| {
                 let mark = Mark::take(cx);
                 let handle = window.window_handle();
@@ -2434,7 +2576,7 @@ impl TerminalSet {
             .child(lead)
             .children(controls)
             .children(pinned_add);
-        strip.into_any_element()
+        Some(strip.into_any_element())
     }
 
     /// The overflow controls `drawn` says to draw, in their box, which records their width in the set's
@@ -2851,7 +2993,8 @@ impl TerminalSet {
     /// press. Record a pointer press as soon as the operation is admitted, since the strip can draw the new
     /// tab before this request gets its reply. Neither the shortcut nor Enter or Space needs that guard.
     ///
-    /// Sends nothing while the set is inert or the session's lifecycle commands are refused
+    /// Sends nothing while the set is inert, while the recovery card has the main tab's place (R-HHQBD: a tab opens
+    /// only beside a running main terminal), or while the session's lifecycle commands are refused
     /// (`session_list::menu::refused`). A press can land before a frame draws New terminal unavailable, and an open
     /// question holds no key the operation store could refuse it by.
     fn open_tab(
@@ -2862,7 +3005,7 @@ impl TerminalSet {
         cx: &mut App,
     ) {
         let key = set.read(cx).key.clone();
-        if set.read(cx).inert || crate::session_list::menu::refused(&key, cx) {
+        if set.read(cx).inert || set.read(cx).card || crate::session_list::menu::refused(&key, cx) {
             return;
         }
         let (Some(operations), Ok(path)) = (
@@ -2918,12 +3061,12 @@ impl TerminalSet {
         }
     }
 
-    /// New terminal from its shortcut (R-C1C20: Cmd+T on a Mac, Ctrl+Shift+T on Linux): the press on
-    /// New terminal, with that button's availability. Nothing happens while the set is inert (a card covers it) or
-    /// while the session's lifecycle commands are refused (`session_list::menu::refused`: a request, its environment
-    /// changing, or a question drawn in place). The main view has already refused while a dialog or menu holds the
-    /// keyboard, which is the button's other refusal, or while the terminal composes. Silent either way, as R-M0DN7
-    /// asks: a chord has nowhere to say why.
+    /// New terminal from its shortcut (R-C1C20: Cmd+T on a Mac, Ctrl+Shift+T on Linux): the press on New terminal, with
+    /// that button's availability. Nothing happens while the set is inert (a card covers it), while the recovery card
+    /// has the main tab's place, or while the session's lifecycle commands are refused (`session_list::menu::refused`:
+    /// a request, its environment changing, or a question drawn in place). The main view has already refused while a
+    /// dialog or menu holds the keyboard, which is the button's other refusal, or while the terminal composes. Silent
+    /// either way, as R-M0DN7 asks: the button says why on hover, a chord has nowhere to.
     pub(crate) fn open_from_shortcut(set: &Entity<TerminalSet>, window: &Window, cx: &mut App) {
         let mark = Mark::take(cx);
         TerminalSet::open_tab(set, mark, window.window_handle(), false, cx);
@@ -3135,16 +3278,13 @@ impl TerminalSet {
             notices::post(refused.notice, cx);
         }
     }
-}
 
-impl Render for TerminalSet {
-    /// The refused closes' lines (one per listed tab whose close the helm refused, in the strip's order, as the old
-    /// `.tab-error` lines under the strip), then the shown terminal, or the not-attached notice, in the rest.
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// One line per listed tab whose close the helm refused, in the strip's order, as the old `.tab-error` lines under
+    /// the strip. They stand above the shown terminal, or above the recovery card ([`Self::beside_card`]).
+    fn refusals(&self, cx: &App) -> Vec<AnyElement> {
         let palette = theme::palette(cx);
         let operations = session::current_operations(cx);
-        let refusals: Vec<AnyElement> = self
-            .tabs
+        self.tabs
             .iter()
             .filter_map(|tab| {
                 let failure = operations
@@ -3170,7 +3310,57 @@ impl Render for TerminalSet {
                         .into_any_element(),
                 )
             })
-            .collect();
+            .collect()
+    }
+}
+
+impl TerminalSet {
+    /// What goes under the strip while the recovery card is shown in the main tab's place (R-S4T8H): the refused
+    /// closes' lines, then `card` in the rest. The session pane draws this instead of the set, since the card is its
+    /// own.
+    ///
+    /// The card's box is the one a terminal would have, so it is measured for the shell tabs as a shown terminal's
+    /// pane is ([`Self::measured`]). Nothing else gives them a size here, and a tab without one stays unattached until
+    /// the user chooses it: the tab shortcuts skip it, and its shell keeps the size it had before a window resize.
+    pub(crate) fn beside_card(set: &Entity<Self>, card: AnyElement, cx: &App) -> AnyElement {
+        let refusals = set.read(cx).refusals(cx);
+        let set = set.downgrade();
+        // Handed over after the frame, as a terminal's own measurement is: a notify during paint would be lost.
+        let measure = canvas(
+            |_, _, _| (),
+            move |bounds, (), window, cx| {
+                let scale = window.scale_factor();
+                window.defer(cx, move |_, cx| {
+                    let _ = set.update(cx, |set, cx| set.measured(None, bounds, scale, cx));
+                });
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .children(refusals)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(card)
+                    .child(measure),
+            )
+            .into_any_element()
+    }
+}
+
+impl Render for TerminalSet {
+    /// The refused closes' lines ([`Self::refusals`]), then the shown terminal, or the not-attached notice, in the
+    /// rest.
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = theme::palette(cx);
         let shown = match (self.chosen.is_none(), self.shown()) {
             (true, _) => div().flex_1().min_h_0().child(self.main.element()),
             (false, Some(terminal)) => div().flex_1().min_h_0().child(terminal.clone()),
@@ -3194,7 +3384,7 @@ impl Render for TerminalSet {
             .size_full()
             .flex()
             .flex_col()
-            .children(refusals)
+            .children(self.refusals(cx))
             .child(shown)
     }
 }

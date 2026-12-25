@@ -8,10 +8,11 @@ How the session list follows the same store is R-RXT95 in the session list's INT
 ## Summary
 
 - R-75PZX: The pane follows the connection, keyed on the session through `PerSession`, and the store for the open
-  session's recovery card, its host's reachability and whether it is retired; these decide whether it mounts terminals
-  and whether they are inert, and when they allow terminals, a set it parked for the session is mounted rather than new
-  ones; it follows the store for its parked sessions too, and drops a parked set as soon as the store shows its session
-  gone, retired or in its recovery card.
+  session's recovery card, whether its row lists shell tabs, its host's reachability and whether it is retired; these
+  decide whether it mounts terminals and whether they are inert, and when they allow terminals, a set it parked for the
+  session is mounted rather than new ones; it follows the store for its parked sessions too, and drops a parked set as
+  soon as the store shows its session gone, retired or in its recovery card, which in the open session replaces only the
+  main surface when shell tabs are listed.
 - R-Z8BKW: The trust band keeps its × hide while hidden, so a redraw never brings it back before the question leaves the
   screen, and it is a row of the pane's layout above the terminal, which the terminal's ordinary fit sizes around.
 
@@ -20,18 +21,23 @@ How the session list follows the same store is R-RXT95 in the session list's INT
 ### R-75PZX: What decides what the pane mounts
 
 The session pane (`crates/gui/farhelm-gui/src/session_pane.rs`) follows the connection, keyed on the session through
-`PerSession`, and follows the store for the open session's recovery card (Interrupted or `terminal_missing`), its host's
-reachability and whether the session is retired. These decide whether the pane mounts terminals, including the separate
-shell tabs and a directly integrated agent's surface in the agent terminal's place, and whether they are inert under the
-unavailable card. A set the pane parked for the session while another session showed (R-CZFGC) does not change that:
-while the unavailable card stands in for the terminals the set stays parked, and once the host answers it is mounted in
-place of new ones, so the session keeps one attachment. The recovery card drops it, parked or not, since nothing
-attaches behind that card (R-S4T8H). The pane follows the store for its parked sessions too, so a parked set goes as
-soon as the store shows its session gone, retired or behind that card (R-CZFGC).
+`PerSession`, and follows the store for the open session's recovery card (Interrupted or `terminal_missing`), whether
+its row lists shell tabs, its host's reachability and whether the session is retired. These decide whether the pane
+mounts terminals, including the separate shell tabs and a directly integrated agent's surface in the agent terminal's
+place, and whether they are inert under the unavailable card. A set the pane parked for the session while another
+session showed (R-CZFGC) does not change that: while the unavailable card stands in for the terminals the set stays
+parked, and once the host answers it is mounted in place of new ones, so the session keeps one attachment. The recovery
+card drops a parked set. In the open session it takes the main surface's place and leaves the shell tabs attached, and
+that set stays while the card applies. With no shell tab listed when the card takes over, the whole set goes (R-S4T8H),
+unless the shown shell tab has only just gone: the set alone remembers that for the next Cmd+W (R-X3S14). The pane
+follows the store for its parked sessions too, so a parked set goes as soon as the store shows its session gone, retired
+or behind that card (R-CZFGC).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::interruption_drops_the_terminal_and_recovery_mounts_a_new_one,
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::an_interrupted_session_whose_host_drops_away_mounts_no_terminal,
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::a_card_beside_a_tab_mounts_no_agent_terminal_as_its_host_drops_away,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_shown_shell_tab_stays_as_the_agents_terminal_goes_and_comes_back,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surface_waits_behind_the_unavailable_card_and_returns_when_the_host_answers,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surface_goes_when_its_session_does,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_parked_surface_goes_when_its_session_shows_the_recovery_card,

@@ -247,7 +247,7 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::with_confirmations_s
 test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::with_confirmations_skipped_a_lost_status_does_not_make_the_press_ask,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_lost_status_keeps_the_header_delete_and_its_shortcut_asking_with_questions_skipped,
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::skipped_confirmations_replace_from_the_card_at_once,
-test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::with_confirmations_skipped_the_card_still_asks_about_a_hidden_tab,
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::with_confirmations_skipped_the_card_still_asks_about_an_open_tab,
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_skipped_restart_question_goes_ahead_with_consent_for_the_working_agent,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::the_delete_shortcut_with_questions_skipped_deletes_the_open_session_at_once,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::skipped_questions_close_at_once_side_by_side_and_a_refusal_shows_on_its_tab,

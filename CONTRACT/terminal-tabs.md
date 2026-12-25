@@ -75,11 +75,12 @@ terminal-core part; process cleanup in general is the process-cleanup part.
 **Tab chords**
 
 - R-KGT1P: `Cmd+Shift+[`/`]` (macOS) and `Ctrl+Shift+[`/`]` (Linux) choose the previous and next terminal tab, wrapping
-  and skipping tabs whose close was confirmed and tabs without an attached terminal.
+  and skipping tabs whose close was confirmed and shell tabs without an attached terminal.
 - R-T9ZRX: The tab chords use the physical US bracket positions with no extra modifiers, repeat while held, work
   anywhere in the main window, and focus and reveal the chosen tab.
-- R-DKAHM: The tab chords do nothing with only the main terminal, no usable terminal, a covering card, a dialog or menu
-  holding the keyboard, or marked IME text in the focused terminal, prompt editor or form field.
+- R-DKAHM: The tab chords do nothing with only the main terminal, no usable terminal, a card covering every tab (the
+  recovery card beside shell tabs does not, R-S4T8H), a dialog or menu holding the keyboard, or marked IME text in the
+  focused terminal, prompt editor or form field.
 - R-R870F: The tab chords are consumed before they can reach a terminal program or text field.
 - R-C1C20: `Cmd+T` (macOS) / `Ctrl+Shift+T` (Linux) opens a new shell tab as New terminal does, from anywhere in the
   main window; New terminal's tooltip names the chord.
@@ -399,11 +400,12 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_reaped_tab_leaves_focus
 
 ### R-KGT1P: Previous and next tab
 
-They wrap between the main terminal and the last attached shell tab.
+They wrap between the main tab, also while the recovery card stands there (R-S4T8H), and the last attached shell tab.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::tab_shortcuts_wrap_skip_a_confirmed_close_and_focus_the_destination,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::tabs_past_the_bound_are_listed_but_not_attached,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_shell_tab_works_beside_the_recovery_card,
 test:crates/gui/farhelm-gui/src/actions_tests.rs::every_physical_row_answers_its_own_chord_on_both_platforms
 
 ### R-T9ZRX: How the tab chords are matched and act
@@ -424,6 +426,7 @@ editor or the text field of its open form (R-YC4WY).
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::shortcuts_ignore_a_composing_form,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::tab_shortcuts_do_nothing_with_only_the_main_terminal,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_shell_tab_works_beside_the_recovery_card,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::an_inert_set_makes_every_terminal_and_the_strip_inert,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::tab_shortcuts_leave_dialog_focus_and_terminal_composition_alone,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::leaving_or_hiding_a_composing_direct_agent_editor_commits_the_text_and_blocks_no_shortcut,
@@ -439,9 +442,10 @@ review
 
 ### R-C1C20: The new-tab chord
 
-It works with the terminal focused too.
+It works with the terminal focused too. While the recovery card applies, New terminal's tooltip says why no tab can be
+opened instead of naming the chord (R-S4T8H).
 
-enforced_by:
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::new_terminal_is_refused_beside_the_recovery_card,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_new_terminal_tab_chord_opens_a_tab_from_a_focused_terminal,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::new_terminal_names_its_shortcut, review
 
@@ -469,16 +473,18 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_press_against_a_busy_cl
 
 ### R-M0DN7: When the new-tab and close chords do nothing
 
-Both do nothing with no session open, while a card covers the terminal, while a dialog or menu holds the keyboard, or
-while the focused terminal, or a focused text field of a directly integrated agent's surface (its prompt editor or its
-open form's, R-YC4WY), has marked text from an input method. The new-tab chord also does nothing while New terminal is
-refused: while a request on the session or a change to its environment is pending, or one of its lifecycle questions is
-open (R-DEXZZ). The close chord does nothing where the tab's close button is disabled (an inert strip or a close already
-in flight), and also, with that button enabled, when the tab it would close was drawn but is not yet on screen, or is
-gone, when the press is handled (R-TS3VJ, R-2TZ5M): the shown tab can change on its own (its shell exits, another window
+Both do nothing with no session open, while a card covers every tab (the recovery card beside shell tabs covers only the
+main tab, R-S4T8H), while a dialog or menu holds the keyboard, or while the focused terminal, or a focused text field of
+a directly integrated agent's surface (its prompt editor or its open form's, R-YC4WY), has marked text from an input
+method. The new-tab chord also does nothing while New terminal is refused: while a request on the session or a change to
+its environment is pending, or one of its lifecycle questions is open (R-DEXZZ), or while the recovery card applies
+(R-S4T8H). The close chord does nothing where the tab's close button is disabled (an inert strip or a close already in
+flight), and also, with that button enabled, when the tab it would close was drawn but is not yet on screen, or is gone,
+when the press is handled (R-TS3VJ, R-2TZ5M): the shown tab can change on its own (its shell exits, another window
 closes it, a remembered tab is restored), and the user presses again once the new tab shows.
 
-Exception: while a card covers the terminal, the Mac's `Cmd+W` still deletes the session, as on the main terminal.
+Exception: while a card covers every tab, or the recovery card is shown in the main tab's place, the Mac's `Cmd+W` still
+deletes the session, as on the main terminal.
 
 Why: the chord closes the shown shell tab, and closing one the user never saw can end its processes unasked.
 
@@ -494,4 +500,7 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_close_shortcut_does_n
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::cmd_w_aimed_at_a_tab_that_has_gone_does_not_delete_the_session,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_cmd_w_after_its_tabs_close_lands_is_refused_until_the_main_terminal_shows,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_press_against_a_busy_close_is_not_retried_after_a_refusal_the_user_has_not_seen,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::new_terminal_is_refused_beside_the_recovery_card,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::cmd_w_asks_after_the_last_tab_beside_the_recovery_card_goes,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::cmd_w_on_the_recovery_card_beside_a_tab_is_the_sessions_delete,
 review

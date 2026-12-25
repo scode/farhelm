@@ -422,7 +422,17 @@ pub(super) fn terminal_cut_row_setup(state: &SceneState, _: &mut Window, cx: &mu
         let session = connection.read(cx).session().unwrap().clone();
         let metrics = CellMetrics::measure(TextSize::DEFAULT, cx).unwrap();
         let hold = Rc::new(|_: &App| Hold::Nothing);
-        let set = cx.new(|cx| TerminalSet::new(&session, "a".into(), metrics, hold, cx));
+        let set = cx.new(|cx| {
+            TerminalSet::new(
+                &session,
+                "a".into(),
+                metrics,
+                hold,
+                cx.focus_handle(),
+                false,
+                cx,
+            )
+        });
         let mark = crate::focus::Mark::take(cx);
         set.update(cx, |set, cx| {
             set.choose(Some("tab-0".into()), &mark, window, cx)
@@ -485,7 +495,7 @@ pub(super) fn terminal_cut_row(
                 .flex()
                 .flex_row()
                 .flex_none()
-                .child(TerminalSet::strip(&set, window, cx)),
+                .children(TerminalSet::strip(&set, window, cx)),
         )
         .child(div().flex_1().min_h_0().child(set))
         .into_any_element()
@@ -679,7 +689,17 @@ fn make_overflow_sets(
     let metrics = CellMetrics::measure(TextSize::DEFAULT, cx).unwrap();
     for _ in 0..count {
         let hold = Rc::new(|_: &App| Hold::Nothing);
-        let set = cx.new(|cx| TerminalSet::new(&session, "a".into(), metrics, hold, cx));
+        let set = cx.new(|cx| {
+            TerminalSet::new(
+                &session,
+                "a".into(),
+                metrics,
+                hold,
+                cx.focus_handle(),
+                false,
+                cx,
+            )
+        });
         let mark = crate::focus::Mark::take(cx);
         set.update(cx, |set, cx| {
             set.choose(Some(OVERFLOW_CHOSEN.into()), &mark, window, cx)
@@ -720,7 +740,7 @@ fn overflow_strip_row(
         .px(px(8.))
         .py(px(4.))
         .bg(theme::color(theme::palette(cx).bg_1))
-        .child(strip)
+        .children(strip)
         .into_any_element()
 }
 

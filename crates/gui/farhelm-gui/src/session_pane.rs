@@ -27,8 +27,9 @@
 //!   run that takes none cannot be cleared by a send, so it keeps a set parked only until the user has seen it once.
 //!   Selecting the session again mounts that very set, on the same attachment, rather than a new one. A parked set is
 //!   dropped, its streams with it, once its work settles and no such note is left, once the store proves its session
-//!   gone or retired or shows its recovery card (R-S4T8H: nothing attaches behind that card), or with its UI session (a
-//!   reset or a displacement, through [`PerSession`]). A parked session is not shown: nothing draws it, so it takes no
+//!   gone or retired or shows its recovery card (R-S4T8H: the agent's own surface never attaches behind that card, and
+//!   a set out of view is not kept for its shell tabs alone), or with its UI session (a reset or a displacement,
+//!   through [`PerSession`]). A parked session is not shown: nothing draws it, so it takes no
 //!   keys (focus on an undrawn handle takes none, `crate::focus`), and neither the automatic seen mark, which follows
 //!   the open session (`session_list::selection`), nor the pane's interaction watch, which reports attention only for
 //!   the open session, sees it. The rest of the set carries on too: its shell tabs stay attached, and a transfer
@@ -92,13 +93,21 @@
 //! blank if the list cannot prove the fleet empty or if a session still needs to open. The same proof makes Welcome's
 //! Start a session button home (R-R9CNH); while that button is disabled, the window has no home control.
 //!
-//! - **The interrupted card.** A session whose agent a host reboot or a Farhelm update ended has no terminal left, so
-//!   the pane mounts none for it and draws the interrupted card ([`card`]) where the terminals would be, between the
-//!   top row and the details bar, with the card as home. That is the one thing the pane learns from the store rather
-//!   than from the selection and the connection: when the open session goes into its card the pane drops its
-//!   terminals (their streams with them), and when it comes out (restarted, from here or anywhere) it mounts new ones
-//!   under a new lease, as a fresh view would ([`card::Follow`] tells it when), unless it parked a set for the session
-//!   while another one showed, which it mounts instead.
+//! - **The recovery card.** A session whose agent a host reboot or a Farhelm update ended, or whose terminal is gone,
+//!   has no agent terminal to attach to, so the pane draws the recovery card ([`card`]) in its place, with the card as
+//!   home. That is the one thing the pane learns from the store rather than from the selection and the connection
+//!   ([`card::Follow`] tells it when). What becomes of the terminal set depends on the session's shell tabs, which can
+//!   outlive the agent (R-S4T8H):
+//!   - **None listed.** The pane mounts no set, or drops the one it has, streams and all, unless the shown shell tab
+//!     has only just gone, which the set must remember for the next Cmd+W (R-X3S14). The card stands alone between the
+//!     top row and the details bar. When the session comes out of its card (restarted, from here or anywhere), the pane
+//!     mounts a new set under a new lease, as a fresh view would, unless it parked a set for the session while another
+//!     one showed, which it mounts instead.
+//!   - **Some listed.** The pane keeps or mounts the set, whose main surface gives way to the card
+//!     ([`TerminalSet::set_card`]): the strip shows, the shell tabs work, and the card is drawn, and is home, only
+//!     while the main tab is shown. A set kept this way stays while the card applies, also after its last shell tab
+//!     goes, and then draws no strip. Out of the card, the same set makes the agent's surface again, so the tabs keep
+//!     their streams.
 //! - **The unavailable card.** A session whose host the helm cannot reach shows the unavailable card ([`unavailable`])
 //!   over the area the terminals take, with its last-known status and age in a band above that area. Stale beats
 //!   interrupted, so such a session never shows the interrupted card. The terminals the pane already shows stay, inert
@@ -329,16 +338,17 @@ pub struct SessionPane {
 }
 
 /// What the pane keeps for the open session: the session's key, the terminals it shows (the session's agent terminal
-/// and its tabs) unless the session shows its interrupted card or opened on an unreachable host, the cards' focus
-/// handle, the unavailable card's scroll state, and the details bar's copy confirmations. All of it is made and dropped
-/// with the selection (the old view's keyed remount reset it the same way); the terminals also go when the session goes
-/// into or out of its interrupted card. The Replace question the interrupted card asked is kept by the card
-/// ([`card::keep_question`]), since the row menu reads it too, and `sync` drops it when the selection changes and
-/// whenever the card does not show, the unavailable card in its place included ([`card::drop_question`]).
+/// and its tabs) unless its recovery card stands alone or it opened on an unreachable host, the cards' focus handle,
+/// the unavailable card's scroll state, and the details bar's copy confirmations. All of it is made and dropped with
+/// the selection (the old view's keyed remount reset it the same way); the terminals also go when the session goes into
+/// its recovery card with no shell tab listed. The Replace question the recovery card asked is kept by the card
+/// ([`card::keep_question`]), since the row menu reads it too, and the pane drops it when the selection changes and
+/// whenever the card is not shown, a shell tab or the unavailable card in its place included
+/// ([`card::drop_question`]).
 struct Mounted {
     key: String,
-    /// `None` while the session shows its interrupted card, while a session opened on an unreachable host waits for it,
-    /// or when the terminal font could not be measured.
+    /// `None` while the session's recovery card stands alone, while a session opened on an unreachable host waits for
+    /// it, or when the terminal font could not be measured.
     set: Option<Entity<TerminalSet>>,
     /// Keeps home on the set's shown terminal as the user chooses tabs and tabs come and go.
     _home: Option<Subscription>,
@@ -364,8 +374,9 @@ struct Mounted {
 
 /// Whether the session filed under `key` is over as far as a parked set goes: the store proves it gone, so nothing can
 /// select it again to read what its surface still says; it is retired and never has terminals; or it shows its recovery
-/// card, behind which nothing attaches (R-S4T8H). A stream parked there would go on retrying a terminal that is gone,
-/// and meet a Restart's new run only on its next retry.
+/// card, behind which the agent's surface, which the set was parked for, never attaches (R-S4T8H). A stream parked there
+/// would go on retrying a terminal that is gone, and meet a Restart's new run only on its next retry. Shell tabs alone
+/// are no reason to keep a set out of view: opening the session attaches them again.
 fn parking_over(key: &str, cx: &App) -> bool {
     retired::is(key, cx)
         || card::shows(key, cx)
@@ -382,11 +393,11 @@ struct Parked {
 }
 
 impl Parked {
-    /// Hand the set back to be mounted and shown again ([`TerminalSet::unpark`]), on the tab the user now wants
-    /// ([`TerminalSet::returned`]).
-    fn bring_back(self, cx: &mut App) -> Entity<TerminalSet> {
+    /// Hand the set back to be mounted and shown again with the cards' focus handle `card_focus`
+    /// ([`TerminalSet::unpark`]), on the tab the user now wants ([`TerminalSet::returned`]).
+    fn bring_back(self, card_focus: &FocusHandle, cx: &mut App) -> Entity<TerminalSet> {
         self.set.update(cx, |set, cx| {
-            set.unpark();
+            set.unpark(card_focus.clone());
             set.returned(cx);
         });
         self.set
@@ -395,18 +406,27 @@ impl Parked {
 
 impl Mounted {
     /// What the pane keeps for the session filed under `key` under `session`: `parked` when the pane held that
-    /// session's set out of view, else its terminals when `terminal` says so ([`terminals`]). `None` when it wants new
-    /// terminals and they cannot be made: the pane then stays blank, and the next change it observes tries again.
+    /// session's set out of view, else its terminals when `terminal` says so ([`terminals`]), beside the recovery card
+    /// when `card` says that applies. `None` when it wants new terminals and they cannot be made: the pane then stays
+    /// blank, and the next change it observes tries again. With the card, only its shell tabs are missing then.
     fn new(
         session: &Entity<UiSession>,
         key: String,
-        parked: Option<Entity<TerminalSet>>,
+        parked: Option<Parked>,
         terminal: bool,
+        card: bool,
         cx: &mut Context<SessionPane>,
     ) -> Option<Self> {
+        let card_focus = cx.focus_handle().tab_stop(true);
         let set = match parked {
-            Some(set) => Some(set),
-            None if terminal => Some(terminals(session, &key, cx)?),
+            Some(parked) => Some(parked.bring_back(&card_focus, cx)),
+            None if terminal => {
+                let set = terminals(session, &key, &card_focus, card, cx);
+                if set.is_none() && !card {
+                    return None;
+                }
+                set
+            }
             None => None,
         };
         Some(Mounted {
@@ -414,7 +434,7 @@ impl Mounted {
             set,
             _home: None,
             copies: details::Copies::new(cx),
-            card_focus: cx.focus_handle().tab_stop(true),
+            card_focus,
             scroll: ScrollHandle::new(),
             card_row: None,
             stale: false, // The `sync` that mounts this sets it at once.
@@ -422,7 +442,8 @@ impl Mounted {
     }
 
     /// Where focus rests for this session: the unavailable card while `unavailable` says it shows, over the terminals
-    /// or not; else the set's shown terminal, or the interrupted or retired card while `card` says one shows. `None`
+    /// or not; else what the set shows, which is the recovery card while that has the shown main tab's place
+    /// ([`TerminalSet::home`]); or, without a set, the recovery or retired card while `card` says one applies. `None`
     /// with none of them (terminals that could not be made), rather than a handle nothing draws.
     fn home(&self, card: bool, unavailable: bool, cx: &App) -> Option<FocusHandle> {
         if unavailable {
@@ -439,15 +460,26 @@ impl Mounted {
         let card = card::shows(&self.key, cx) || retired::shows(&self.key, cx);
         self.home(card, unavailable::shows(&self.key, cx), cx)
     }
+
+    /// Whether the pane shows the recovery card now: it applies, and no shell tab is shown instead (R-S4T8H).
+    fn draws_card(&self, cx: &App) -> bool {
+        card::shows(&self.key, cx)
+            && self
+                .set
+                .as_ref()
+                .is_none_or(|set| set.read(cx).shows_main())
+    }
 }
 
 /// The terminals of the session filed under `key` ([`TerminalSet`]: the agent terminal and its tabs, under one lease of
-/// their own), made for `session`, at the text size every open terminal is drawn at now
-/// ([`crate::terminal::text_size::current`]). `None` when the text system cannot measure the terminal font, which is
-/// logged.
+/// their own, or its tabs beside the recovery card when `card` says that applies), made for `session`, at the text size
+/// every open terminal is drawn at now ([`crate::terminal::text_size::current`]). `card_focus` is where focus rests on
+/// the card. `None` when the text system cannot measure the terminal font, which is logged.
 fn terminals(
     session: &Entity<UiSession>,
     key: &str,
+    card_focus: &FocusHandle,
+    card: bool,
     cx: &mut Context<SessionPane>,
 ) -> Option<Entity<TerminalSet>> {
     // At the size every open terminal is drawn at now, so a new one does not start at the default and jump.
@@ -472,7 +504,10 @@ fn terminals(
             Hold::Nothing
         }
     });
-    Some(cx.new(|cx| TerminalSet::new(session, key.to_owned(), metrics, hold, cx)))
+    let card_focus = card_focus.clone();
+    Some(
+        cx.new(|cx| TerminalSet::new(session, key.to_owned(), metrics, hold, card_focus, card, cx)),
+    )
 }
 
 impl SessionPane {
@@ -506,12 +541,12 @@ impl SessionPane {
             }),
         ];
         // The pane follows the connection, not the store: what it mounts depends on the UI session and the selection,
-        // and on the store only for the open session's recovery card and reason, whether its row's host is
-        // reached (a stale row shows the unavailable card), whether the session is retired (the retired card, and never
-        // a terminal) and whether the fleet is empty (Start a session as home), and for whether a parked session is
-        // over. The card's follower reports when any of them changes. So it does not use `session::observe_current`
-        // itself, which would add a sync on every pushed change, and whose callback gets no window, which every focus
-        // move of `sync` needs.
+        // and on the store only for the open session's recovery card and reason, whether shell tabs are listed beside
+        // it, whether its row's host is reached (a stale row shows the unavailable card), whether the session is
+        // retired (the retired card, and never a terminal) and whether the fleet is empty (Start a session as home),
+        // and for whether a parked session is over. The card's follower reports when any of them changes. So it does
+        // not use `session::observe_current` itself, which would add a sync on every pushed change, and whose callback
+        // gets no window, which every focus move of `sync` needs.
         if let Some(connection) = session::connection(cx) {
             observing.push(cx.observe_in(&connection, window, |pane, _, window, cx| {
                 pane.sync(window, cx)
@@ -550,10 +585,11 @@ impl SessionPane {
     }
 
     /// Bring the pane up to date: terminals for the selected session under the current UI session (none when nothing is
-    /// selected, while the window is inert, while the session shows its interrupted card, when it opened on a host the
-    /// helm cannot reach, or ever for a retired session), inert exactly while the unavailable card shows over them, the
-    /// shown terminal or the card made home every time (Welcome's Start a session over an empty fleet), and the user's
-    /// latest choice acted on.
+    /// selected, while the window is inert, while the session's recovery card applies with no shell tab listed, when it
+    /// opened on a host the helm cannot reach, or ever for a retired session), with the recovery card in the main
+    /// tab's place exactly while it applies, inert exactly while the unavailable card shows over them, the shown
+    /// terminal or the card made home every time (Welcome's Start a session over an empty fleet), and the user's latest
+    /// choice acted on.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let session =
             session::connection(cx).and_then(|connection| connection.read(cx).session().cloned());
@@ -566,6 +602,12 @@ impl SessionPane {
         // A retired session never gets terminals, stale or not; its card shows only while its host is reachable.
         let retired = wanted.as_deref().is_some_and(|key| retired::is(key, cx));
         let retired_card = wanted.as_deref().is_some_and(|key| retired::shows(key, cx));
+        // The recovery card leaves the session's shell tabs usable beside it. With none listed there is nothing to
+        // mount (R-S4T8H).
+        let nothing_to_mount = card
+            && !wanted
+                .as_deref()
+                .is_some_and(|key| card::lists_tabs(key, cx));
         self.prune_parked(cx);
         let mounted = self.mounted.current(cx);
         if mounted.as_ref().map(|mounted| &mounted.key) != wanted.as_ref() {
@@ -585,52 +627,81 @@ impl SessionPane {
             // A session behind its unavailable card keeps its parked set parked: the card mounts nothing here, and the
             // set comes back once its host answers (the branch below). One in its recovery card has none left
             // (`prune_parked`).
+            let mounts = !unavailable && !retired && !nothing_to_mount;
             let parked = wanted
                 .as_deref()
-                .filter(|_| !card && !unavailable && !retired)
-                .and_then(|key| self.parked.current(cx).remove(key))
-                .map(|parked| parked.bring_back(cx));
-            *mounted = session.zip(wanted).and_then(|(session, key)| {
-                Mounted::new(&session, key, parked, !card && !unavailable && !retired, cx)
+                .filter(|_| mounts)
+                .and_then(|key| self.parked.current(cx).remove(key));
+            *mounted = session
+                .zip(wanted)
+                .and_then(|(session, key)| Mounted::new(&session, key, parked, mounts, card, cx));
+            cx.notify();
+        } else if let (Some(mounted), Some(session)) = (mounted.as_mut(), session.as_ref()) {
+            // The open session went into its card with no shell tab listed: its terminals go, streams and all. The set
+            // stays when its last shell tab went beside the card, or only just before it or with it: it alone knows
+            // that a Cmd+W may have been meant for that tab (R-M0DN7, R-X3S14). A retired session's row arriving after
+            // its terminals were made drops them too, and nothing ever mounts new ones for it.
+            let drops = mounted.set.as_ref().is_some_and(|set| {
+                let set = set.read(cx);
+                let remembers_a_tab = set.holds_card() || set.just_lost_shown_tab(cx);
+                retired || (nothing_to_mount && !remembers_a_tab)
             });
-            cx.notify();
-        } else if let (Some(mounted), Some(session)) = (mounted.as_mut(), session.as_ref())
-            && ((mounted.set.is_some() && (card || retired))
-                || (mounted.set.is_none() && !card && !retired && reachable))
-        {
-            // The open session went into its card (its terminals go, streams and all) or came out of it (new ones,
-            // under a new lease for the replacement terminal, or the set the pane parked for it). Out of it means on a
-            // host the helm reaches:
-            // a card whose host drops away mounts nothing, since the terminal is gone there too. The card's question
-            // goes either way. A retired session's row arriving after its terminals were made drops them the same way,
-            // and nothing ever mounts new ones for it.
-            crate::voice::controller::interrupt(
-                if card || retired {
-                    Stopped::AgentEnded
+            // It came out of its card (new terminals, under a new lease, or the set the pane parked for it), or its row
+            // began to list shell tabs beside the card. Either way on a host the helm reaches: a card whose host drops
+            // away mounts nothing, since the terminal is gone there too.
+            let mounts = mounted.set.is_none() && !retired && reachable && !nothing_to_mount;
+            if drops || mounts {
+                crate::voice::controller::interrupt(
+                    if drops {
+                        Stopped::AgentEnded
+                    } else {
+                        Stopped::Disconnected
+                    },
+                    cx,
+                );
+                mounted.set = if drops {
+                    if let Some(set) = &mounted.set {
+                        set.update(cx, |set, cx| set.agent_ended(cx));
+                    }
+                    None
                 } else {
-                    Stopped::Disconnected
-                },
-                cx,
-            );
-            mounted.set = if card || retired {
-                if let Some(set) = &mounted.set {
-                    set.update(cx, |set, cx| set.agent_ended(cx));
+                    match self.parked.current(cx).remove(&mounted.key) {
+                        Some(parked) => Some(parked.bring_back(&mounted.card_focus, cx)),
+                        None => terminals(session, &mounted.key, &mounted.card_focus, card, cx),
+                    }
+                };
+                mounted._home = None;
+                cx.notify();
+            } else if let Some(set) = &mounted.set
+                && (card || reachable)
+            {
+                // Into or out of the card with the set staying. While the host is away the main tab keeps what it had:
+                // a card's session has nothing there to attach to until the host answers and says otherwise.
+                let holds_card = set.read(cx).holds_card();
+                // The main surface goes, so a dictation aimed at it stops, and what was said is kept (R-2P4J5). So does
+                // the wait for why one was cut off: the surface that would have ended that wait never comes back, also
+                // when the user has moved to a shell tab since. A shell tab takes no dictation, so this ends none there.
+                if card != holds_card {
+                    crate::voice::controller::interrupt(
+                        if card {
+                            Stopped::AgentEnded
+                        } else {
+                            Stopped::Disconnected
+                        },
+                        cx,
+                    );
                 }
-                None
-            } else {
-                match self.parked.current(cx).remove(&mounted.key) {
-                    Some(parked) => Some(parked.bring_back(cx)),
-                    None => terminals(session, &mounted.key, cx),
-                }
-            };
-            mounted._home = None;
-            cx.notify();
+                set.update(cx, |set, cx| set.set_card(card, cx));
+            }
         }
-        // The card's question goes whenever the card does not show, however it went: the session recovered, its host
-        // dropped away (no card and no terminal, so nothing would draw the question while it went on refusing the
-        // session's actions), or another session is open. A card that comes back starts with no question, as the old
-        // card's did (its `use_clear_when_hidden`).
-        if !card {
+        // The card's question goes whenever the card is not shown, however it went: the session recovered, its host
+        // dropped away or a shell tab is shown (nothing would draw the question while it went on refusing the session's
+        // actions), or another session is open. A card that comes back starts with no question, as the old card's did
+        // (its `use_clear_when_hidden`).
+        if !mounted
+            .as_ref()
+            .is_some_and(|mounted| mounted.draws_card(cx))
+        {
             card::drop_question(cx);
         }
         // Home follows the shown terminal: a tab the user chooses (the set has already focused it) or the fallback
@@ -644,15 +715,22 @@ impl SessionPane {
             mounted._home = Some(cx.observe_in(set, window, |pane, set, window, cx| {
                 // Through the session's whole rule, not the set's alone: the set also notifies when it goes inert under
                 // the unavailable card, which must stay home then.
-                let home = pane
+                let shown = pane
                     .mounted
                     .current(cx)
                     .as_ref()
                     .filter(|mounted| mounted.set.as_ref() == Some(&set))
-                    .map(|mounted| mounted.home_now(cx));
-                if let Some(home) = home {
-                    focus::set_home(home.as_ref(), window, cx);
+                    .map(|mounted| (mounted.home_now(cx), mounted.draws_card(cx)));
+                let Some((home, draws_card)) = shown else {
+                    return;
+                };
+                focus::set_home(home.as_ref(), window, cx);
+                // The user moved between the recovery card and a shell tab beside it. The card's question goes with
+                // the card, and what waited for a surface to report it on is reported in the card's place.
+                if !draws_card {
+                    card::drop_question(cx);
                 }
+                pane.report_unmounted_uploads(true, cx);
             }));
         }
         // The unavailable card over the terminals: the set inert exactly while it shows. Inert terminals hold no focus,
@@ -778,14 +856,20 @@ impl SessionPane {
         parked.is_some_and(|parked| parked.keys().any(|key| parking_over(key, cx)))
     }
 
-    /// Promote interruptions if this connected pane settled without a terminal. Only sync may interpret an absent
-    /// mount as a failed attempt because a render can initialize the state before sync tries to mount anything.
+    /// Promote interruptions if this connected pane settled without a terminal, or shows the recovery card in the main
+    /// tab's place, which has nowhere to report them. A shown shell tab takes them itself
+    /// (`TerminalSet::take_carried`). Only sync may interpret an absent mount as a failed attempt because a render can
+    /// initialize the state before sync tries to mount anything.
     fn report_unmounted_uploads(&self, synced: bool, cx: &mut App) {
         if let Some(key) = local_state::selected(cx)
             && self.mounted.read(cx).is_some_and(|mount| {
-                mount
-                    .as_ref()
-                    .map_or(synced, |mount| mount.key == key && mount.set.is_none())
+                mount.as_ref().map_or(synced, |mount| {
+                    mount.key == key
+                        && mount
+                            .set
+                            .as_ref()
+                            .is_none_or(|set| set.read(cx).shows_card())
+                })
             })
         {
             crate::terminal::post_window_uploads(Some(&key), cx);
@@ -836,8 +920,9 @@ impl SessionPane {
             .any(|editor| editor.is_composing(window, cx))
     }
 
-    /// Forward a tab shortcut only to the terminal set mounted under the current UI session. Cards without
-    /// terminals have no set, and the unavailable card over a set makes that set inert.
+    /// Forward a tab shortcut only to the terminal set mounted under the current UI session. A card that stands alone
+    /// has no set, and the unavailable card over a set makes that set inert. Beside shell tabs the recovery card is one
+    /// more stop.
     pub(crate) fn step_terminal_tab(
         &mut self,
         direction: TabStep,
@@ -883,9 +968,9 @@ impl SessionPane {
     /// Close terminal tab's shortcut: close the open session's shown shell tab as its × would
     /// ([`TerminalSet::close_shown`]). Returns whether the press was aimed at a shell tab, closed or refused, which is
     /// whether the Mac's Cmd+W must not fall back to deleting the session: `false` only on the main terminal as the
-    /// user saw it, on the main terminal before the strip is drawn (again, for a set that was parked), over an inert
-    /// strip, or with no session open or no terminal mounted. A press refused because the shown tab changed on its own
-    /// and that change is not on screen yet returns `true` (R-M0DN7).
+    /// user saw it or the recovery card in its place, on the main terminal before the strip is drawn (again, for a set
+    /// that was parked), over an inert strip, or with no session open or no terminal mounted. A press refused because
+    /// the shown tab changed on its own and that change is not on screen yet returns `true` (R-M0DN7).
     pub(crate) fn close_shown_terminal_tab(
         pane: &Entity<SessionPane>,
         window: &mut Window,
@@ -897,9 +982,9 @@ impl SessionPane {
 
     /// The Mac's Cmd+W: close the shown shell tab as Close terminal tab's shortcut does, and otherwise run the header's
     /// Delete. The Delete asks even with **Skip session confirmations** on when nothing else was pressed since a shown
-    /// shell tab went and left the main terminal in its place, since the press was most likely meant for that tab
-    /// ([`TerminalSet::cmd_w_follows_a_tab`], R-X3S14). Decided here, on the shortcut's own path, so that a click on
-    /// the header's Delete keeps following the preference: the user aimed that click at Delete.
+    /// shell tab went and left the main terminal, or the recovery card, in its place, since the press was most likely
+    /// meant for that tab ([`TerminalSet::cmd_w_follows_a_tab`], R-X3S14). Decided here, on the shortcut's own path, so
+    /// that a click on the header's Delete keeps following the preference: the user aimed that click at Delete.
     pub(crate) fn close_tab_or_delete(
         pane: &Entity<SessionPane>,
         window: &mut Window,
@@ -1126,10 +1211,16 @@ impl Render for SessionPane {
                 }
             });
         let row = stored.or(held);
+        // Whether the recovery card applies, and whether it is what this frame draws: beside shell tabs it is only in
+        // the main tab's place (R-S4T8H).
         let shows_card = row
             .as_ref()
             .is_some_and(|row| card::shows_row(&key, row, cx));
-        let lines = self.header_lines(&key, step, shows_card, window, cx);
+        let draws_card = shows_card
+            && terminals
+                .as_ref()
+                .is_none_or(|set| set.read(cx).shows_main());
+        let lines = self.header_lines(&key, step, draws_card, window, cx);
         let bar = self.details_bar(
             &key,
             &copies,
@@ -1139,8 +1230,11 @@ impl Render for SessionPane {
             cx,
         );
         let band = band.map(|band| band.draw(theme::palette(cx)));
-        // Whether the unavailable card has no terminal under it, read before the terminals are drawn.
-        let alone = terminals.is_none();
+        // Whether the unavailable card has no terminal under it, read before the terminals are drawn. One that comes
+        // over the recovery card has none either: the card is not drawn then, and nothing else stands in its place.
+        let alone = terminals
+            .as_ref()
+            .is_none_or(|set| set.read(cx).shows_card());
         // The trust hint band, only while the agent terminal is the one drawn and live: no tab chosen, and no card
         // over the terminals or in their place (`trust_band.rs`). A retired session or an interrupted one has none.
         let agent_shown = notice.is_none()
@@ -1161,20 +1255,26 @@ impl Render for SessionPane {
         self.trust_band
             .update(cx, |band, cx| band.tick_while(trust_shown, cx));
         let area: Option<AnyElement> = match row.as_ref() {
-            Some(row) if shows_card => Some(card::draw(
-                card::Drawn {
-                    key: &key,
-                    row,
-                    action: self.header.action(),
-                    focus: &card_focus,
-                    question: card::question(&key, cx),
-                    launcher_wait: session_list::menu::launcher_wait(cx),
-                    step,
-                },
-                cx.weak_entity(),
-                window,
-                cx,
-            )),
+            Some(row) if draws_card => {
+                let card = card::draw(
+                    card::Drawn {
+                        key: &key,
+                        row,
+                        action: self.header.action(),
+                        focus: &card_focus,
+                        question: card::question(&key, cx),
+                        launcher_wait: session_list::menu::launcher_wait(cx),
+                        step,
+                    },
+                    cx.weak_entity(),
+                    window,
+                    cx,
+                );
+                Some(match &terminals {
+                    Some(set) => TerminalSet::beside_card(set, card, cx),
+                    None => card,
+                })
+            }
             // A retired session keeps its own card even if its terminal is missing.
             Some(row) if retired::shows_row(row) => Some(retired::draw(&card_focus, window, cx)),
             _ => terminals.map(IntoElement::into_any_element),
@@ -1195,8 +1295,8 @@ impl Render for SessionPane {
             )
         });
         // The top row, then the lines a long Restart or Replace, a refusal and a YOLO question add, then the trust hint
-        // band, then a stale session's band, then the terminal (or the interrupted card in its place, or the
-        // unavailable card over it), which takes the rest of the height (R-HD5JQ: "the terminal loses no height in the
+        // band, then a stale session's band, then the terminal (or the recovery card in its place, or the unavailable
+        // card over it), which takes the rest of the height (R-HD5JQ: "the terminal loses no height in the
         // steady state"; the lines and the bands show only while there is something to say), then the details bar.
         // The bar comes last in drawing order as well as on screen, so its controls follow the top row and the terminal
         // in Tab's order (R-HD5JQ: "Keyboard order is top row, terminal, then bottom bar").
