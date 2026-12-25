@@ -930,6 +930,12 @@ fault_hooks! {
     /// runs and that the process table will not show, which no real process
     /// of a test can be made to do. `None` in production.
     failed_start_child_fault: Arc<dyn Fn() -> Result<(), String> + Send + Sync>,
+    /// Called by a Delete once its process sweep is confirmed; the processes
+    /// it returns (pid and start time) are then taken for survivors of
+    /// another user (`sweep::OutOfReach`), which no test can start for
+    /// real. The rest of the Delete looks at them as it would at such
+    /// survivors. `None` in production.
+    delete_sweep_survivors: Arc<dyn Fn() -> Vec<(u32, u64)> + Send + Sync>,
     /// See [`TabCloseSweepFault`]. `None` in production.
     tab_close_sweep_fault: TabCloseSweepFault,
     /// See [`HostRestartFault`]. `None` in production.

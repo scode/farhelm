@@ -94,6 +94,14 @@ retired: R-PEZB3
   host over (R-KQHJK); source: triage of `failed-direct-create-skips-pinning-agent`, plan
   direct-history-survives-restart, PR 4.
 
+## Processes of other users
+
+- 2026-12-24 (R-1P2ZG, R-5FYAM): the sweep dropped a root it had validated when the process was another user's, because
+  the process listing held only this user's. It now keeps it, which makes a session whose agent runs through `sudo` and
+  outlives its terminal undeletable until someone ends that program. Delete ends the hosts before it gives up, so this
+  stays the rare case. Source: triage outcome `unscoped-stop-misses-sudo-processes.md`, plan
+  `agents-start-behind-wrappers`.
+
 ## Handles that kept their adopted process
 
 - 2026-12-22 (R-MARCS, R-JTD92, R-EEMBV, R-1P2ZG, R-FECXS): the rules said nothing about a handle whose runtime ended

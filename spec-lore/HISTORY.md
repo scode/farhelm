@@ -900,6 +900,15 @@ retired: R-CVE73
   only what an earlier release started without a scope. The limits themselves, and the earlier confirmations that accept
   them, stand; what this replaces is that they also covered new launches and tabs on a Linux host without a usable user
   manager. Same source.
+- 2026-12-24 (R-VWAAM): asked whether to close the remaining gaps where something is left running, the maintainer
+  decided "Close them all". Unscoped cleanup used to leave other users' processes out, so an agent or a tab started
+  through `sudo` was reported stopped while it ran on. The sweep now follows such processes and fails while one runs.
+  Farhelm may not end them, so the user does, on the host. Source: triage outcome
+  `unscoped-stop-misses-sudo-processes.md`, plan `agents-start-behind-wrappers`.
+- 2026-12-24 (R-TMNM3, R-A2RY0, R-TC54G): a Linux host mounted with `hidepid` hides other users' processes, so there a
+  program under `sudo` still reads as gone. Asked whether cleanup may keep missing it for sessions an earlier release
+  started without a scope, the maintainer decided "Accept it as a named gap". Source: planning question of
+  `agents-start-behind-wrappers`.
 
 ## Security
 

@@ -417,7 +417,9 @@ socket is served by an unexpected host (R-DMQQK); a recorded host whose process 
 verified signal rejects (it does not end with `--socket` and that socket's path), or that survives SIGKILL; a recorded
 host whose child runs but cannot be read to pin it; a recorded agent host whose socket directory is refused (R-9K9QQ),
 until the directory is private again; a recorded agent host no runtime holds answering with a tag this build cannot read
-or that is not the session's, and an agent host whose tag the session's runtime found foreign or cannot read (R-FYA95).
+or that is not the session's, an agent host whose tag the session's runtime found foreign or cannot read (R-FYA95); and
+a root process of another user, such as an agent started through `sudo`, that a process sweep (R-V41AF) finds running
+and that survives the end of its terminal or agent host, until someone ends it.
 
 Even where unconditional Delete could end a known process, the app's Delete or Replace showing no tabs can keep refusing
 while a recorded host is unreadable (R-JTD92, R-9BG71). This includes a main placeholder after a supervisor restart.
@@ -440,6 +442,7 @@ container is deleted with consent to stop its agent unless its row shows Error (
 still be removed with its environment (R-9953G, R-0RC7R).
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/teardown.rs::delete_keeps_the_session_when_a_foreign_survivor_outlives_its_hosts,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_record_naming_another_sessions_host_refuses_and_touches_nothing,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_roots_an_unreadable_hosts_child_and_keeps_the_session_if_the_host_may_run,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_direct_session_behind_a_refused_socket_directory_is_kept_until_the_directory_passes,

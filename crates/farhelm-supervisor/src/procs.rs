@@ -6,8 +6,9 @@
 //! SIGTERM/SIGSTOP-quiesce/SIGKILL escalation, and the confirm-gone poll.
 //! None of that is platform-specific. The original sweep needs three reads:
 //!
-//! 1. every process this user owns, with its parent and its start time
-//!    ([`snapshot`]);
+//! 1. every process this host shows, with its parent and its start time, and
+//!    which of them belong to other users ([`listing`]; [`snapshot`] is the
+//!    same without those);
 //! 2. one pid's parent, start time, and whether it has become a zombie
 //!    ([`read_process`]);
 //! 3. one pid's exec-time environment ([`read_environ`]).
@@ -33,7 +34,7 @@
 //! against ANOTHER value from this module for equality. Nothing may
 //! subtract them, order them, compare them across a reboot, or read a wall
 //! clock out of them. The one property the platforms must genuinely share
-//! is that [`snapshot`] and [`read_process`] derive the value the SAME way,
+//! is that [`listing`] and [`read_process`] derive the value the SAME way,
 //! since pid-reuse detection compares one against the other.
 //!
 //! **The environment is the exec-time environment, and only that.** On
@@ -50,11 +51,11 @@
 //! environment unreadable as a matter of routine, so [`read_environ`]
 //! answers `None` and the sweep reads that as "carries no marker" — the
 //! safe direction, since a sweep never signals a process it could not
-//! identify. Enumeration is the opposite: [`snapshot`] returning `Err`
+//! identify. Enumeration is the opposite: [`listing`] returning `Err`
 //! rather than an empty map is what stops a host where the process table
 //! cannot be read at all from reporting a falsely-clean sweep.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 // Each integrated kind's corridor over a walked chain (which processes may
 // sit between a hook and the agent's foreground process, and which one is
@@ -99,8 +100,33 @@ pub(crate) enum ProcessState {
 /// makes acting on that pid later safe.
 pub(crate) type ProcessTable = HashMap<u32, (u32, u64)>;
 
-/// One full walk of the process table, restricted to this euid: pid →
-/// (ppid, start time), plus soft per-process errors.
+/// One full walk of the process table, as [`listing`] returns it.
+#[derive(Debug, Default)]
+pub(crate) struct ProcessListing {
+    /// Every process whose row could be read, whoever runs it.
+    pub(crate) table: ProcessTable,
+    /// The processes in `table` that do not belong to this euid.
+    ///
+    /// Mostly other users'. On Linux this goes by who owns the `/proc`
+    /// entry, so it also holds this user's own processes that the kernel
+    /// shows as root's (a non-dumpable one, or one that exec'd a setuid
+    /// program), which this user may still be allowed to signal. So it says
+    /// whose environment is not worth reading, never who can be killed.
+    pub(crate) others: HashSet<u32>,
+    /// What went wrong with single processes of this user. An unreadable
+    /// row of another user is an ordinary restriction and never lands here.
+    pub(crate) soft_errors: Vec<String>,
+}
+
+/// Every process this host shows this supervisor, those of other users
+/// included and named.
+///
+/// The sweep needs the others for two things. A session's tree can run
+/// through one (`sudo`, and below it processes of this user again), so
+/// leaving their rows out would hide everything under them. And one that
+/// outlives a sweep is the evidence that the cleanup is not complete, though
+/// this supervisor cannot end it. [`snapshot`] is for callers that only look
+/// for processes of their own.
 ///
 /// Fails closed. A problem that prevents the walk from happening AT ALL
 /// (no `/proc` to open, a `sysctl` that refuses) is `Err`, never an empty
@@ -111,14 +137,13 @@ pub(crate) type ProcessTable = HashMap<u32, (u32, u64)>;
 /// process (an empty `/proc`, a zero-size `sysctl` answer) is `Err` for the
 /// same reason: the caller is always in its own table, so a table without
 /// it was not really read. A problem confined to ONE process (an unreadable
-/// row on Linux) lands in the returned `Vec<String>` instead, so a single
-/// odd process does not blind the scan to every other one.
+/// row on Linux) lands in [`ProcessListing::soft_errors`] instead, so a
+/// single odd process does not blind the scan to every other one.
 ///
-/// The scope is same-euid, mirroring what each platform can actually read:
-/// another user's processes are neither killable by this supervisor nor
-/// inspectable for markers, so including them would only add rows nothing
-/// downstream can act on — and, on a `hidepid`-hardened Linux host, a
-/// stream of permission errors for every unrelated process on the machine.
+/// A Linux host mounted with `hidepid` hides other users' rows. They are
+/// then missing here without an error, since every unrelated process on the
+/// machine would report one; that the sweep cannot see a `sudo` on such a
+/// host is an accepted gap (R-TMNM3).
 ///
 /// This is a plain sequential scan, not an atomic snapshot: a fork racing
 /// the walk may or may not appear, and (in principle) a pid may exit and
@@ -126,13 +151,29 @@ pub(crate) type ProcessTable = HashMap<u32, (u32, u64)>;
 /// cannot be. The sweep compensates by re-reading both endpoints before
 /// following snapshot PPID edges, re-walking between signal phases, and
 /// re-checking each chosen process at the moment of signaling.
-pub(crate) fn snapshot() -> Result<(ProcessTable, Vec<String>), String> {
-    let (table, soft_errors) = imp::snapshot()?;
-    require_own_row(table, soft_errors, std::process::id())
+pub(crate) fn listing() -> Result<ProcessListing, String> {
+    require_own_row(imp::listing()?, std::process::id())
 }
 
-/// The self-witness check behind [`snapshot`]: a table that lacks `own_pid`
-/// is an error, anything else passes through unchanged.
+/// [`listing`] without the processes of other users: pid → (ppid, start
+/// time), plus the soft per-process errors.
+///
+/// For a caller that looks for a process of its own, such as the one serving
+/// a socket (`hosts::process::socket_process`), and has nothing to conclude
+/// from anybody else's.
+pub(crate) fn snapshot() -> Result<(ProcessTable, Vec<String>), String> {
+    let ProcessListing {
+        mut table,
+        others,
+        soft_errors,
+    } = listing()?;
+    table.retain(|pid, _| !others.contains(pid));
+    Ok((table, soft_errors))
+}
+
+/// The self-witness check behind [`listing`]: a listing that does not show
+/// `own_pid` as this user's is an error, anything else passes through
+/// unchanged.
 ///
 /// Only presence is checked, deliberately. This catches a walk that came
 /// back empty or truncated without failing; it is not a general test of
@@ -141,21 +182,18 @@ pub(crate) fn snapshot() -> Result<(ProcessTable, Vec<String>), String> {
 /// Pure over its inputs so the refusal is testable without a broken
 /// process table.
 ///
-/// On Linux the walk keeps only `/proc` entries owned by this euid, and the
-/// kernel shows a non-dumpable process's entry as root's. A supervisor made
-/// non-dumpable (`PR_SET_DUMPABLE` 0, as some hardening does) would
+/// On Linux a `/proc` entry counts as this user's when this euid owns it, and
+/// the kernel shows a non-dumpable process's entry as root's. A supervisor
+/// made non-dumpable (`PR_SET_DUMPABLE` 0, as some hardening does) would
 /// therefore fail every walk here, and Stop and Delete of a session without
 /// a systemd scope would be unconfirmed.
 ///
 /// The first few of the walk's per-process errors, and how many there were,
 /// are carried into the refusal, since one of them is usually why this
 /// supervisor's row was missing.
-fn require_own_row(
-    table: ProcessTable,
-    soft_errors: Vec<String>,
-    own_pid: u32,
-) -> Result<(ProcessTable, Vec<String>), String> {
-    if !table.contains_key(&own_pid) {
+fn require_own_row(listing: ProcessListing, own_pid: u32) -> Result<ProcessListing, String> {
+    if !listing.table.contains_key(&own_pid) || listing.others.contains(&own_pid) {
+        let soft_errors = &listing.soft_errors;
         let mut message = format!(
             "the process table walk did not include this supervisor (pid {own_pid}), so it cannot \
              be trusted to show the processes it is meant to find"
@@ -172,7 +210,7 @@ fn require_own_row(
         }
         return Err(message);
     }
-    Ok((table, soft_errors))
+    Ok(listing)
 }
 
 /// One process's `(ppid, start time, state)`, or `Ok(None)` when it is gone
@@ -917,8 +955,7 @@ fn parse_procargs2_argv(buf: &[u8]) -> Option<Vec<Vec<u8>>> {
 /// hosts do.
 #[cfg(not(target_os = "macos"))]
 mod imp {
-    use super::ProcessState;
-    use std::collections::HashMap;
+    use super::{ProcessListing, ProcessState};
 
     /// Whether an I/O error reading some `/proc/<pid>/...` path means the
     /// process (or its row) is simply gone, as opposed to a genuine problem
@@ -952,7 +989,7 @@ mod imp {
     /// what came before it) and only decodes the fixed-format, always-ASCII
     /// fields after it. A `comm` with a non-UTF-8 byte would otherwise fail
     /// the whole read, silently misreporting a live process as "gone" to
-    /// [`super::snapshot`]'s caller — exactly the kind of
+    /// [`super::listing`]'s caller — exactly the kind of
     /// resource-exhaustion-disguised-as-success bug the sweep works hard
     /// elsewhere to avoid.
     ///
@@ -1017,7 +1054,8 @@ mod imp {
     /// directories stay visible to `readdir` — so the walk below still
     /// enumerates them — but their contents (`stat`, `environ`, ...)
     /// become `EACCES`. That is routine and expected, not a sweep failure,
-    /// so the host-wide snapshot calls this BEFORE reading any row. The
+    /// so the host-wide listing asks this about every row: which are other
+    /// users', and whether one it could not read is worth reporting. The
     /// single-pid reader calls it only AFTER a row read fails: a readable row
     /// still carries the start-time identity that callers should compare,
     /// while a foreign replacement hidden by `hidepid` is an ordinary miss
@@ -1035,7 +1073,7 @@ mod imp {
     }
 
     /// Read and parse `/proc/<pid>/stat`, keeping the raw state character
-    /// so [`snapshot`] can ignore it and [`read_process`] can classify it.
+    /// so [`listing`] can ignore it and [`read_process`] can classify it.
     ///
     /// `Ok(None)` means the process is simply gone (`ENOENT`/`ESRCH`).
     /// Anything else that goes wrong — a permission error, a malformed or
@@ -1052,18 +1090,16 @@ mod imp {
         }
     }
 
-    /// See [`super::snapshot`]. `readdir` over `/proc`, one numeric entry
-    /// at a time; foreign-uid pids are skipped before either read can turn
-    /// an ordinary permission restriction into a reported failure.
-    pub(super) fn snapshot() -> Result<(super::ProcessTable, Vec<String>), String> {
-        let mut stats = HashMap::new();
-        let mut soft_errors = Vec::new();
+    /// See [`super::listing`]. `readdir` over `/proc`, one numeric entry at
+    /// a time.
+    pub(super) fn listing() -> Result<ProcessListing, String> {
+        let mut listing = ProcessListing::default();
         let entries = std::fs::read_dir("/proc").map_err(|e| format!("reading /proc: {e}"))?;
         for entry in entries {
             let entry = match entry {
                 Ok(entry) => entry,
                 Err(e) => {
-                    soft_errors.push(format!("iterating /proc: {e}"));
+                    listing.soft_errors.push(format!("iterating /proc: {e}"));
                     continue;
                 }
             };
@@ -1074,18 +1110,33 @@ mod imp {
             else {
                 continue;
             };
-            if !is_own_pid_dir(pid) {
-                continue;
-            }
-            match read_stat(pid) {
-                Ok(Some((ppid, starttime, _state))) => {
-                    stats.insert(pid, (ppid, starttime));
-                }
-                Ok(None) => {}
-                Err(e) => soft_errors.push(e),
-            }
+            add_row(&mut listing, pid, is_own_pid_dir(pid), read_stat(pid));
         }
-        Ok((stats, soft_errors))
+        Ok(listing)
+    }
+
+    /// File one process's row in `listing`, given whether it is this user's.
+    ///
+    /// A row of another user that cannot be read is dropped without an
+    /// error: on a `hidepid=1` host that is every one of them. Pure over its
+    /// inputs, since a test cannot make another user's process.
+    fn add_row(
+        listing: &mut ProcessListing,
+        pid: u32,
+        own: bool,
+        row: Result<Option<(u32, u64, char)>, String>,
+    ) {
+        match row {
+            Ok(Some((ppid, starttime, _state))) => {
+                listing.table.insert(pid, (ppid, starttime));
+                if !own {
+                    listing.others.insert(pid);
+                }
+            }
+            Ok(None) => {}
+            Err(why) if own => listing.soft_errors.push(why),
+            Err(_) => {}
+        }
     }
 
     /// See [`super::read_process`]. When a row read fails, re-check its uid to
@@ -1206,6 +1257,7 @@ mod imp {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use std::collections::{HashMap, HashSet};
 
         /// `parse_stat`'s whole reason to exist: a `comm` field containing
         /// spaces AND a stray closing paren must not fool the last-`)` search
@@ -1273,6 +1325,36 @@ mod imp {
             assert!(parse_stat(b"garbage with no parens at all").is_err());
         }
 
+        /// Specified: a readable row of another user is listed and named as
+        /// one; an unreadable one is left out without an error; an
+        /// unreadable row of this user is reported.
+        ///
+        /// Why: the first two are what lets a sweep see `sudo` at all
+        /// without failing on a host that hides other users' processes, and
+        /// the third is the sweep's rule that a process it should have been
+        /// able to read never disappears silently.
+        #[farhelm_testtrace::test]
+        fn a_listing_keeps_other_users_rows_and_excuses_the_unreadable_ones() {
+            let mut listing = ProcessListing::default();
+            add_row(&mut listing, 10, true, Ok(Some((1, 100, 'S'))));
+            add_row(&mut listing, 20, false, Ok(Some((10, 200, 'S'))));
+            add_row(
+                &mut listing,
+                30,
+                false,
+                Err("permission denied".to_string()),
+            );
+            add_row(&mut listing, 40, true, Err("malformed".to_string()));
+            add_row(&mut listing, 50, true, Ok(None));
+
+            assert_eq!(
+                listing.table,
+                HashMap::from([(10, (1, 100)), (20, (10, 200))])
+            );
+            assert_eq!(listing.others, HashSet::from([20]));
+            assert_eq!(listing.soft_errors, ["malformed"]);
+        }
+
         /// The zombie mapping is the one state distinction the sweep's
         /// confirmation step depends on, and it is asserted here against a
         /// REAL process rather than a fixture because the mapping is only
@@ -1294,10 +1376,9 @@ mod imp {
 /// Two `sysctl` trees carry everything the sweep needs. `kern.proc`
 /// (`KERN_PROC_ALL` / `KERN_PROC_PID`) yields `struct kinfo_proc` rows with
 /// parent pid, effective uid, start time, and process state; `kern.procargs2`
-/// yields one process's exec-time argv and environment. Both are readable
-/// without privilege for one's OWN processes and refuse (or omit) other
-/// users', which is the same same-euid scope the Linux walk enforces
-/// explicitly.
+/// yields one process's exec-time argv and environment. The rows of other
+/// users' processes are readable too, and name their owner, which is how
+/// [`super::listing`] tells them apart; their argv and environment are not.
 ///
 /// # Why the layout is spelled out here
 ///
@@ -1313,8 +1394,7 @@ mod imp {
 /// the values Apple's headers produce.
 #[cfg(target_os = "macos")]
 mod imp {
-    use super::ProcessState;
-    use std::collections::HashMap;
+    use super::{ProcessListing, ProcessState};
     use std::ffi::{c_char, c_int, c_short, c_uchar, c_uint, c_ushort, c_void};
     use std::mem::{offset_of, size_of};
 
@@ -1386,7 +1466,7 @@ mod imp {
     }
 
     /// `struct _ucred` from `<sys/sysctl.h>`. `cr_uid` is the effective uid
-    /// the same-euid filter compares against.
+    /// that tells this user's processes from others'.
     #[repr(C)]
     #[allow(dead_code)]
     struct UCred {
@@ -1468,7 +1548,7 @@ mod imp {
     /// then read) and is ordinary on a busy host, not pathological — each
     /// retry re-sizes against a fresher table, so convergence is the normal
     /// case and this bound is only a guard against livelock under a fork
-    /// storm. Exhausting it is a hard [`snapshot`] error, never an empty
+    /// storm. Exhausting it is a hard [`listing`] error, never an empty
     /// map, per this module's fail-closed contract.
     const MAX_SIZE_RETRIES: usize = 5;
 
@@ -1477,8 +1557,8 @@ mod imp {
     /// nothing instead of a retry.
     const SIZE_HEADROOM_ROWS: usize = 32;
 
-    /// The process's own effective uid — the scope [`snapshot`] restricts
-    /// itself to, mirroring the Linux walk's `hidepid` skip.
+    /// This process's own effective uid, by which [`listing`] tells this
+    /// user's processes from everybody else's.
     fn euid() -> libc::uid_t {
         // SAFETY: geteuid takes no arguments and cannot fail.
         unsafe { libc::geteuid() }
@@ -1489,7 +1569,7 @@ mod imp {
     ///
     /// Injective and stable over a process's life, which is all the sweep's
     /// pid-reuse check needs — and it must be computed here and ONLY here,
-    /// because [`snapshot`] and [`read_process`] compare their results
+    /// because [`listing`] and [`read_process`] compare their results
     /// against each other. Clamping the components at zero rather than
     /// casting blindly keeps a nonsensical negative from the kernel (which
     /// should never happen) from wrapping into a value that could collide
@@ -1586,32 +1666,35 @@ mod imp {
         )))
     }
 
-    /// See [`super::snapshot`]. One `KERN_PROC_ALL` sysctl, filtered to
-    /// this euid.
+    /// See [`super::listing`]. One `KERN_PROC_ALL` sysctl.
     ///
     /// The soft-error list is always empty here and that is not an
     /// oversight: the whole table arrives in a single syscall, so there is
     /// no per-process read that could fail on its own. Either the table was
     /// read or it was not.
     ///
-    /// pid 0 (the kernel task) is dropped rather than filtered by uid: it
-    /// runs as root on every Mac, so the euid filter already excludes it
-    /// for an ordinary user, and dropping it explicitly means a supervisor
-    /// running as root cannot end up with it as a closure root.
-    pub(super) fn snapshot() -> Result<(super::ProcessTable, Vec<String>), String> {
+    /// pid 0 (the kernel task) is dropped: it is nobody's descendant, and
+    /// no signal should ever be aimed at it.
+    pub(super) fn listing() -> Result<ProcessListing, String> {
         let rows = kern_proc(libc::KERN_PROC_ALL, 0)
             .map_err(|e| format!("reading the kern.proc process table: {e}"))?;
         let me = euid();
-        let mut stats = HashMap::new();
+        let mut listing = ProcessListing::default();
         for row in &rows {
             let pid = row.kp_proc.p_pid;
-            if pid <= 0 || row.kp_eproc.e_ucred.cr_uid != me {
+            if pid <= 0 {
                 continue;
             }
+            let pid = pid as u32;
             let ppid = row.kp_eproc.e_ppid.max(0) as u32;
-            stats.insert(pid as u32, (ppid, starttime_key(&row.kp_proc.p_starttime)));
+            listing
+                .table
+                .insert(pid, (ppid, starttime_key(&row.kp_proc.p_starttime)));
+            if row.kp_eproc.e_ucred.cr_uid != me {
+                listing.others.insert(pid);
+            }
         }
-        Ok((stats, Vec::new()))
+        Ok(listing)
     }
 
     /// See [`super::finished_exiting`]: on macOS a zombie has already
@@ -2111,13 +2194,17 @@ mod tests {
     /// refusal keeps the walk's per-process errors, which usually say why.
     #[farhelm_testtrace::test]
     fn a_snapshot_without_its_own_row_is_an_error() {
+        let listed = |table: &[(u32, (u32, u64))], soft_errors: Vec<String>| ProcessListing {
+            table: table.iter().copied().collect(),
+            soft_errors,
+            ..ProcessListing::default()
+        };
         assert!(
-            require_own_row(ProcessTable::new(), Vec::new(), 4242).is_err(),
+            require_own_row(listed(&[], Vec::new()), 4242).is_err(),
             "an empty table must not read as \"nothing running\""
         );
         let refusal = require_own_row(
-            ProcessTable::new(),
-            vec!["pid 4242: permission denied".to_string()],
+            listed(&[], vec!["pid 4242: permission denied".to_string()]),
             4242,
         )
         .expect_err("an empty table refuses whatever its soft errors");
@@ -2126,26 +2213,27 @@ mod tests {
             "the refusal must say why the row was missing: {refusal}"
         );
         let many = (0..1000).map(|pid| format!("pid {pid}: denied")).collect();
-        let refusal = require_own_row(ProcessTable::new(), many, 4242)
+        let refusal = require_own_row(listed(&[], many), 4242)
             .expect_err("an empty table refuses whatever its soft errors");
         assert!(
             refusal.contains("pid 2: denied; and 997 more") && !refusal.contains("pid 3: denied"),
             "a flood of per-process errors is summarized, not copied whole: {refusal}"
         );
-        let mut others = ProcessTable::new();
-        others.insert(17, (1, 1_000));
         assert!(
-            require_own_row(others, Vec::new(), 4242).is_err(),
+            require_own_row(listed(&[(17, (1, 1_000))], Vec::new()), 4242).is_err(),
             "a table missing only the caller must still refuse"
         );
-        let mut table = ProcessTable::new();
-        table.insert(4242, (1, 1_000));
-        table.insert(17, (4242, 2_000));
-        let (passed, soft) =
-            require_own_row(table.clone(), vec!["pid 99: unreadable".to_string()], 4242)
-                .expect("a table containing the caller passes");
-        assert_eq!(passed, table);
-        assert_eq!(soft, vec!["pid 99: unreadable".to_string()]);
+        let mut foreign = listed(&[(4242, (1, 1_000))], Vec::new());
+        foreign.others.insert(4242);
+        assert!(
+            require_own_row(foreign, 4242).is_err(),
+            "a walk that takes the caller for another user's process can't be trusted either"
+        );
+        let rows = [(4242, (1, 1_000)), (17, (4242, 2_000))];
+        let passed = require_own_row(listed(&rows, vec!["pid 99: unreadable".to_string()]), 4242)
+            .expect("a table containing the caller passes");
+        assert_eq!(passed.table, rows.into_iter().collect());
+        assert_eq!(passed.soft_errors, vec!["pid 99: unreadable".to_string()]);
     }
 
     /// `finished_exiting` tells a running process from one whose every
@@ -2207,7 +2295,7 @@ mod tests {
     /// reports.
     ///
     /// The agreement between the two reads is the point. `sweep` records a
-    /// start time from [`snapshot`] and re-checks it via [`read_process`]
+    /// start time from [`listing`] and re-checks it via [`read_process`]
     /// immediately before signaling; if a platform derived the two
     /// differently, every validated signal would be skipped and the sweep
     /// would silently stop killing anything while still reporting success.
