@@ -578,7 +578,7 @@ enum Push {
     ReadFails,
     /// This host's retained Update run.
     Run(ProvisioningView),
-    /// A save under this host's key, as the settings dialog's, left in flight, as when the dialog was closed first.
+    /// A save under this host's key left in flight, as one sent from the launcher's YOLO question.
     Save(i64),
     /// The helm's refusal of that save, which shows under `b`'s row.
     Refuse,

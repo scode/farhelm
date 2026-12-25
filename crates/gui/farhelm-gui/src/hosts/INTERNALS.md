@@ -58,10 +58,11 @@ these rules add to.
 
 - R-G409B: In host settings, saving an untouched alias or destination closes its editor without writing.
 - R-VJ0D4: Checkouts, Credentials and Tunnels keep drafts for the dialog's lifetime, mark unsaved sections (Connection
-  too) and offer pinned Discard and Save for the shown draft only. They save under the host key and hold close while
-  saving. Dismissal asks once about all unsaved sections including Connection (Escape exception and Discard guards in
-  detail). Credentials and Tunnels follow pushes only for untouched drafts and freeze saves on identity change.
-  Distinguish saving from delivery or live status, and warn about shared-host access (R-WTKZZ, R-35CEX).
+  too) and offer pinned Discard and Save for the shown draft only. They save under the host key. Every save in the
+  dialog holds close while it is out; a close that waits for a switch or an icon choice goes on by itself once that is
+  saved (detail). Dismissal asks once about all unsaved sections including Connection (Escape exception and Discard
+  guards in detail). Credentials and Tunnels follow pushes only for untouched drafts and freeze saves on identity
+  change. Distinguish saving from delivery or live status, and warn about shared-host access (R-WTKZZ, R-35CEX).
 
 **The local host without a supervisor**
 
@@ -235,25 +236,28 @@ the dialog's close controls and Escape leave Host settings open: they go through
 hold them the same way. A Destination save that waits for its SSH sign-in is unsaved, not a save that is out: a close
 asks as for any typed address. Discarding, cancelling the field or editing the address ends the sign-in, so only the
 address the sign-in was for is ever saved. If the sign-in succeeds while the close question is open, the repeated save
-waits for the answer: Keep editing sends it, and Discard drops it. With no save out, Escape while a Destination or Alias
-field is open on the shown Connection section closes only that field; with focus in the Destination field's sign-in
-question it is that question's Cancel and keeps the typed address (R-6E7NY, R-17698). Any other dismissal while
-something is unsaved stays and asks once (R-DBKX9). Unsaved means a Destination or Alias field the user has typed into
-whose text differs from the stored value, choices changed so that they differ from the stored ones, changed tunnel rows
-(even incomplete ones), or a checkout folder typed and not saved. An open field the user has not typed into, or whose
-text matches the stored value, is not unsaved and closes with the dialog. A field that stayed open on Connection because
-its save was refused after the user switched away (R-48RSY) still holds what was typed, so Escape on another section
-asks about it like a close control does. The question names Connection, Checkouts, Credentials and Tunnels, whichever
-were unsaved when it opened, in sidebar order for all 15 nonempty combinations (R-CYFE7), and says that discarding
-closes Host settings and drops those changes but does not cancel a save already sent: a Destination save that timed out
-can still be applied by the helm afterwards (R-MBSGY), so the question never promises that the host keeps its current
-value. Keep editing keeps the dialog, the section shown and the drafts. Discard closes the dialog only while no
-Destination, Alias, folder, credentials or tunnels save is out and nothing it did not name has become unsaved. Otherwise
-the dialog stays open and the next dismissal asks again. Switches save without holding the dialog open. If a field,
-folder, credentials or tunnels save starts while the question is open (a press that reached Save before the question was
-drawn), it closes the question, leaving the dialog, the section shown and the drafts as Keep editing does, so its
-outcome, a refusal included, stays readable on its page. The question offers no Save, so what a save says (delivery, or
-why a folder or field was refused) is read on its page.
+waits for the answer: Keep editing sends it, and Discard drops it. With none of these saves out, Escape while a
+Destination or Alias field is open on the shown Connection section closes only that field; with focus in the Destination
+field's sign-in question it is that question's Cancel and keeps the typed address (R-6E7NY, R-17698). Any other
+dismissal while something is unsaved stays and asks once (R-DBKX9). Unsaved means a Destination or Alias field the user
+has typed into whose text differs from the stored value, choices changed so that they differ from the stored ones,
+changed tunnel rows (even incomplete ones), or a checkout folder typed and not saved. An open field the user has not
+typed into, or whose text matches the stored value, is not unsaved and closes with the dialog. A field that stayed open
+on Connection because its save was refused after the user switched away (R-48RSY) still holds what was typed, so Escape
+on another section asks about it like a close control does. The question names Connection, Checkouts, Credentials and
+Tunnels, whichever were unsaved when it opened, in sidebar order for all 15 nonempty combinations (R-CYFE7), and says
+that discarding closes Host settings and drops those changes but does not cancel a save already sent: a Destination save
+that timed out can still be applied by the helm afterwards (R-MBSGY), so the question never promises that the host keeps
+its current value. Keep editing keeps the dialog, the section shown and the drafts. Discard closes the dialog only while
+no save is out and nothing it did not name has become unsaved. Otherwise the dialog stays open and the next dismissal
+asks again. A switch (Tailscale or a permission) or an icon choice whose save is out holds the dialog open too, but that
+close is remembered. Once the change is saved, the dialog closes by itself, or asks first about what is unsaved. If the
+change is refused, the dialog stays and shows the refused choice's page, and an open Destination or Alias field keeps
+its text. Any input meanwhile cancels the remembered close, as in Settings (R-NR1D5). Why: a refusal that arrived after
+the dialog closed was shown only in Hosts, where the user may not be looking. If a save starts while the question is
+open (a press that reached Save before the question was drawn), it closes the question, leaving the dialog, the section
+shown and the drafts as Keep editing does, so its outcome, a refusal included, stays readable on its page. The question
+offers no Save, so what a save says (delivery, or why a folder or field was refused) is read on its page.
 
 Each credential choice is its own draft. The tunnel list is one draft because rows have no stable identity across edits.
 Adding, removing or editing a row touches the list. Pushes replace only untouched drafts (R-67WK1). While a save is out
@@ -279,6 +283,14 @@ test:settings/tests.rs::a_replacement_before_a_save_reply_keeps_the_confirmation
 test:settings/tests.rs::switching_pages_keeps_drafts_and_marks_unsaved_pages,
 test:settings/tests.rs::save_credentials_sends_the_selection_and_holds_the_dialog_while_out,
 test:settings/tests.rs::the_close_controls_pass_an_open_field_but_not_its_save,
+test:settings/tests.rs::a_close_waits_for_a_switch_or_icon_save_then_goes_on,
+test:settings/tests.rs::a_refused_tailscale_change_keeps_a_waiting_close_open_on_connection,
+test:settings/tests.rs::a_refused_switch_keeps_the_typing_in_an_open_destination,
+test:settings/tests.rs::a_refusal_below_the_fold_is_scrolled_into_view_when_it_stops_a_close,
+test:settings/tests.rs::input_after_a_waiting_close_cancels_it,
+test:settings/tests.rs::escape_closes_an_open_field_while_a_switch_saves,
+test:settings/tests.rs::a_waiting_close_asks_about_unsaved_choices_once_the_switch_is_saved,
+test:settings/tests.rs::a_switch_pressed_under_the_question_takes_the_question_away,
 test:settings/tests.rs::unsaved_credential_choices_ask_before_a_close_discards_them,
 test:settings/tests.rs::an_open_field_takes_escape_before_unsaved_choices_ask,
 test:settings/tests.rs::a_done_save_says_whether_the_host_received_it,

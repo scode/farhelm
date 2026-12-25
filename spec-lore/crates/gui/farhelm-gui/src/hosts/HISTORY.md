@@ -33,3 +33,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-24 (R-VJ0D4): a new address that waits for its sign-in counts as unsaved rather than as a save that is out,
   because the wait lasts until the user answers and would otherwise hold Host settings open for minutes. This was the
   planner's choice; the maintainer approved the wording. Source: the `containers-leave-nothing-behind` plan.
+- 2026-12-24 (R-VJ0D4): Host settings also stay open while a switch or an icon choice is being saved, and a close
+  pressed meanwhile goes on by itself once that is done. Until then they closed over such a save, and a refusal that
+  arrived afterwards showed only in Hosts. The maintainer decided that a refused action is reported where the user acted
+  ("Fix them all") and approved the wording; holding the close rather than posting a notice was the planner's choice,
+  because Settings already does it that way (R-NR1D5). Source: triage outcome
+  `host-switch-refusal-after-settings-close.md`, plan `host-settings-keep-edits`.
