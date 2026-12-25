@@ -7834,7 +7834,7 @@ fn leaving_a_session_in_its_recovery_card_parks_nothing(cx: &mut TestAppContext)
     push_direct_a(&mut window, |row| {
         row["status"] = json!({"state": "interrupted"});
     });
-    window.cx.update(|_, cx| restart_finished("a", false, cx));
+    window.cx.update(|_, cx| restart_finished("a", None, cx));
     settle(window.cx);
     attach_direct(&mut window, &agents, 1);
     let set = window.set();
@@ -7855,7 +7855,7 @@ fn leaving_a_session_in_its_recovery_card_parks_nothing(cx: &mut TestAppContext)
             seen.borrow_mut().push(parks.expect("the pane"));
         })
         .detach();
-        restart_finished("a", true, cx);
+        restart_finished("a", Some(&json!({"terminal_missing": true})), cx);
         assert!(crate::local_state::select("b", cx));
     });
     settle(window.cx);

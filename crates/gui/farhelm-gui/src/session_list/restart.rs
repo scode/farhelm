@@ -553,12 +553,7 @@ pub(super) fn start(
         cx,
         move |settled, cx| {
             if let Outcome::Done(body) = &settled.outcome {
-                let terminal_missing = body
-                    .as_ref()
-                    .and_then(|body| body.get("terminal_missing"))
-                    .and_then(serde_json::Value::as_bool)
-                    .unwrap_or_default();
-                crate::session_pane::card::restart_finished(&session, terminal_missing, cx);
+                crate::session_pane::card::restart_finished(&session, body.as_ref(), cx);
             }
             then(cx);
         },

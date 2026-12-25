@@ -175,9 +175,14 @@ struct Restarted(PerSession<HashSet<String>>);
 
 impl Global for Restarted {}
 
-/// A Restart reply can bridge a stale listing as soon as it reports a terminal. A later reply reporting absence
-/// revokes that evidence, including when Restart came from the header during the gap.
-pub(crate) fn restart_finished(key: &str, terminal_missing: bool, cx: &mut App) {
+/// The helm acknowledged a Restart of `key`, plain or Restart with, with the body `reply`. The reply can bridge a stale
+/// listing as soon as it reports a terminal. A later reply reporting absence revokes that evidence, including when
+/// Restart came from the header during the gap.
+pub(crate) fn restart_finished(key: &str, reply: Option<&serde_json::Value>, cx: &mut App) {
+    let terminal_missing = reply
+        .and_then(|body| body.get("terminal_missing"))
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or_default();
     if terminal_missing {
         if is_restarted(key, cx) {
             cx.update_global::<Restarted, _>(|marks, cx| {

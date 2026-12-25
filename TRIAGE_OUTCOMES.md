@@ -7405,24 +7405,6 @@
   after the plan `keep-dictated-speech`, which changes the same code. (With `voice-blur-and-tab-switch-untested.md`.)
 - Execution: planned in `plans/queue/voice-stops-and-sends.md`
 
-## restart-with-keeps-recovery-card.md
-
-- Outcome: `fix code`
-- Assessment: A session was interrupted, and you restart it with changed settings. The restart works, but the card
-  offering to recover the session stays until the next update, so it looks as if nothing happened. An ordinary restart
-  clears it at once. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The only caller of
-  `card::restart_finished` is session_list/restart.rs:528. The launcher's `settle` in launcher/launch.rs does nothing
-  for a finished restart. The helm's `merged_status` (crates/farhelm-helm/src/session_cache.rs:146) keeps Interrupted
-  over a provisional Unknown status, so the card stays until a real status arrives. R-BQP53 says only that success "can
-  dismiss" the card. Not verified: The length of the delay; from reading, about one listing round trip. Bucket: `other`.
-  `other` is right: it corrects itself shortly.
-- Decision: One question settled 22 findings: "Should what's on screen catch up once the situation it describes is
-  over?" The maintainer chose "Fix them all" on 2026-12-24: A message is tied to what it is about and goes away with it.
-  For this finding that means `fix code`.
-- Completion criteria: Call the same dismissal from the launcher when a Restart with succeeds, with a test. About 40
-  lines, tests included.
-- Execution: planned in `plans/queue/launch-answers-tell-the-truth.md`
-
 ## unavailable-card-claims-session-running.md
 
 - Outcome: `fix code`
