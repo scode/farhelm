@@ -12,7 +12,8 @@
 //! The card is drawn afresh from the store on every frame, the way every store-fed view is: the region builds a
 //! [`Card`] from the pushed request each time it draws and hands it here, so nothing the card shows can go stale. What
 //! the user did (an answer in flight, the answer bar's pause) arrives as [`CardState`]. Every value an agent wrote is
-//! drawn through the host-text element, each in its own element beside the app's words, never formatted into them.
+//! drawn as host text, each in its own element beside the app's words, never formatted into them, and one that can wrap
+//! is a sentence of its own ([`wrapping`]).
 //!
 //! The card does not decide what an answer does: each answer button calls the region's `on_answer`, which sends it.
 
@@ -145,7 +146,7 @@ pub fn card(card: &Card, state: &CardState, on_answer: OnAnswer, cx: &App) -> An
             .role(Role::Alert)
             .flex_none()
             .text_color(theme::color(palette.danger))
-            .child(host_text::element(reason))
+            .child(prose(id("refusal-reason"), reason))
     });
     let notes = card.notes.iter().map(|words| note(words));
     let body = div()
@@ -446,6 +447,22 @@ fn own_words(id: SharedString, label: &str, words: SharedString) -> impl IntoEle
         .child(words)
 }
 
+/// `value` on its own, for the places on the card where a value an agent wrote can wrap: as a [`HostSentence`] of that
+/// one part, not a bare [`host_text::element`]. The sentence's isolate is what keeps a wrapped Hebrew or Arabic value
+/// inside the card on Linux (R-V21EK), so the user can read all of what Allow agrees to. It also names the value for a
+/// screen reader, which bare text does not.
+///
+/// This is for a command, a flag or an address, which reads left to right. A message, a name or a reason is [`prose`].
+fn wrapping(id: impl Into<ElementId>, value: &HostText) -> HostSentence {
+    HostSentence::new(id).host(value)
+}
+
+/// [`wrapping`] for words an agent wrote to be read. They keep the direction of their first letter, or a Hebrew message
+/// that names two files would show them swapped, and the user would agree to the opposite of what it says.
+fn prose(id: impl Into<ElementId>, value: &HostText) -> HostSentence {
+    wrapping(id, value).by_first_letter()
+}
+
 /// A fact's value, laid out as its shape says.
 fn value(card: &Card, fact: &Fact, palette: &Palette) -> AnyElement {
     let id = SharedString::from(format!("approval-{}-fact-{}", card.id, fact.key()));
@@ -458,11 +475,12 @@ fn value(card: &Card, fact: &Fact, palette: &Palette) -> AnyElement {
     match fact {
         Fact::Value(_, text) => match fact.shape() {
             Shape::OneLine => line(text.clone()).into_any_element(),
-            Shape::WrappedMono => host_text::element(text)
+            Shape::WrappedMono => div()
                 .font_family(assets::TERMINAL_FONT)
+                .child(wrapping(id, text))
                 .into_any_element(),
             Shape::Chip => chip(host_text::element(text), false, palette),
-            Shape::Wrapped => host_text::element(text).into_any_element(),
+            Shape::Wrapped => prose(id, text).into_any_element(),
         },
         // The app's own words, sentence-cased as the old card showed them ("Generated", "None"). The old card set them
         // in italics; they stay upright here because the app bundles no italic face (a recorded deviation), and asking
@@ -793,13 +811,22 @@ impl RenderOnce for LongText {
             More::Lines(hidden),
             palette.fg_0,
         );
-        // Each line its own host-text element, so a line break the agent wrote stays a line break and every character on
-        // the line is escaped as host text anywhere is.
-        let lines = div().flex().flex_col().children(
-            text.raw()
-                .split('\n')
-                .map(|line| host_text::element(&HostText::from_host(line)).min_h(BOX_LINE)),
-        );
+        // Each line is host text of its own, so a line break the agent wrote stays a line break and every character on
+        // the line is escaped as host text anywhere is. An empty line is only its height, with nothing to read out.
+        let lines = div()
+            .flex()
+            .flex_col()
+            .children(text.raw().split('\n').enumerate().map(|(index, line)| {
+                div().min_h(BOX_LINE).when(!line.is_empty(), |row| {
+                    let id = SharedString::from(format!("{id}-line-{index}"));
+                    let line = HostText::from_host(line);
+                    row.child(if monospace {
+                        wrapping(id, &line)
+                    } else {
+                        prose(id, &line)
+                    })
+                })
+            }));
         let text_box = ScrollBox::new(
             id,
             label.clone(),

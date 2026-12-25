@@ -127,10 +127,6 @@ consequences.
   group's lower neighbor goes while its menu is open, Ungroup (`session_list/menu.rs:1339`) takes Move down's exact
   place and keyboard focus, so a click or Enter dissolves the group unasked (borderline; reviewer said `other`).
 
-- [`approval-hides-right-to-left-prompt.md`](approval-hides-right-to-left-prompt.md) — On Linux, a long line that starts
-  in Hebrew or Arabic is drawn almost entirely outside its box (`host_text.rs:262`), so an approval card asks the user
-  to allow a prompt or command it does not show (`R-2Q33Z`).
-
 - [`sent-dictation-lost-on-quick-switch.md`](sent-dictation-lost-on-quick-switch.md) — Switching session or tab right
   after Send, before the recorder hands over its last audio, silently discards the whole dictated prompt
   (`voice/controller.rs:521`; `R-MC1DX` and `R-D30DP` against `R-2P4J5`).
@@ -817,6 +813,11 @@ consequences.
 - [`setup-rerun-downgrades-silent-host.md`](setup-rerun-downgrades-silent-host.md) — rerunning a failed setup on a host
   whose supervisor doesn't answer plans an Add (`provisioning/service.rs:1360`) with no version, database or owner
   check, so it can install an older Farhelm or miss another owner (R-QPEP8).
+
+- [`approval-hides-right-to-left-prompt.md`](approval-hides-right-to-left-prompt.md) — On Linux, a long line that starts
+  in Hebrew or Arabic is drawn almost entirely outside its box in an agent's Add host dialog, notices, session titles
+  and other places (`host_text.rs`); on approval cards it is visible, with its wrapped lines in reverse order
+  (`R-V21EK`).
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 

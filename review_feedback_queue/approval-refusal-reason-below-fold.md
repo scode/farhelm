@@ -32,10 +32,9 @@ min_h 91.6 each), about 170-200 px of facts and about 150 px of pinned parts, ov
 pane (region.rs CAP_SHARE), so it overflows in windows under roughly 850 px high, sooner for a clone or wrapper card or
 with a waiting list below. Route: such a card, press Always allow, helm answers 409
 (crates/farhelm-helm/src/approvals.rs, 'the requesting host now reports a different install') or a store/transport
-failure. R-J5RH7: the card stays up with the reason; R-0GZCQ: failures surface. For screen readers the reason is marked
-as an alert, but R-R42A3 lists "the reason an answer was refused" among the approval text that reaches no assistive
-technology yet. Tests: a_refused_answer_shows_its_reason_as_an_alert (card_tests.rs:670) draws one launch card alone,
-unmeasured and without a height cap, so it cannot see this; the region tests never show a refusal.
+failure. R-J5RH7: the card stays up with the reason; R-0GZCQ: failures surface. Screen readers get the reason, which is
+marked as an alert. Tests: a_refused_answer_shows_its_reason_as_an_alert (card_tests.rs:670) draws one launch card
+alone, unmeasured and without a height cap, so it cannot see this; the region tests never show a refusal.
 
 Verify: region test with the launch-with-prompt fixture at 960x500, reply 409 to an answer, check the refusal's bounds
 against the body's. Fix: pin the refusal next to the answer bar, or scroll the body to it when it first appears.

@@ -61960,3 +61960,23 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `mnnorvxu`, bookmark
   `plan/approvals-show-hidden-text/03-reveal-invisible-characters`,
   [#6152](https://github.com/scode/farhelm/pull/6152/changes).
+
+## approval-hides-right-to-left-prompt.md
+
+- Outcome: `fix code`
+- Assessment: An approval's Hebrew or Arabic text shows about one character per line; the rest can't be reached.
+  Confirmed from source for Linux, where no app is released yet. macOS wasn't checked. Checked on main (`c755f4a1f`) by
+  source inspection, not reproduced.
+- Decision: One question settled 11 findings: "Must a question or approval show everything you're agreeing to, or say
+  what it isn't showing?" The maintainer chose "Always show it or say so" on 2026-12-24: One rule for all 11: approvals
+  mark hidden text (“N more lines”), and warnings name the full consequence. Host setup and the container check also say
+  when your sessions may end at logout, and Farhelm offers to turn that off on a container host, but only if you choose
+  it. Roughly 900 lines. On the council's opinion they wrote: "If you're getting an approval card, the whole point of it
+  is to certify that what you're looking at is what you are agreeing with."
+- Completion criteria: Make the text visible now (about 20 lines, needs a rendering check); proper right-to-left
+  wrapping before a Linux release. Covered by a test.
+- Execution: Partly done. An approval's long Hebrew or Arabic text now stays inside the card and can be read. Still
+  queued in the narrowed feedback file: proper line order for wrapped right-to-left text, on approvals and in the other
+  places that draw such text, before a Linux release. Change `rvqtvrrl`, bookmark
+  `plan/approvals-show-hidden-text/04-show-right-to-left-text`,
+  [#6153](https://github.com/scode/farhelm/pull/6153/changes).
