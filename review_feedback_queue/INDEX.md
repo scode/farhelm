@@ -240,10 +240,6 @@ consequences.
   (`direct_agent/runtime.rs:2321`) reports only queued prompts, not ones released but not yet written, so Restart shows
   such a prompt as sent although the agent never got it, and gives no warning.
 
-- [`environment-delete-discards-checkout.md`](environment-delete-discards-checkout.md) — A Delete of one session in an
-  environment that stays (`service/handlers.rs:1592`) discards the session's checkout instead of trashing it, as R-NZZMZ
-  specifies and the confirmation says.
-
 - [`waiting-delete-runs-after-takeover.md`](waiting-delete-runs-after-takeover.md) — A Delete waiting on a session's
   request fence (`service/handlers.rs:1371`) never checks the owner again, so it runs after another Farhelm takes the
   host over, and the take-over itself can release the fence.

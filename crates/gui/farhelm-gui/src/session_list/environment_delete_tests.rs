@@ -33,17 +33,18 @@ use crate::test_support::{self, focused_id, frame, meta};
 
 // ---- Fixtures ------------------------------------------------------------------------------------------------------
 
-/// The session lane's consequence for a sandbox, word for word.
-const SANDBOX_SESSION_LINE: &str = "Delete this session and its checkout? Running processes will stop and terminal \
-                                    tabs will close (if another session uses the same checkout, the files stay). If \
-                                    this is the last session in the sandbox, the entire sandbox, its files, and its \
-                                    snapshots will be permanently deleted.";
+/// The session lane's consequence for a sandbox, word for word. It has to say that the checkout skips Trash, which an
+/// ordinary session's Delete uses (R-CGF1W).
+pub(super) const SANDBOX_SESSION_LINE: &str = "Delete this session and its checkout? The checkout is deleted permanently (not moved to \
+     Trash) unless another session uses it. Running processes will stop and terminal tabs \
+     will close. If this is the last session in the sandbox, the entire sandbox, its files, \
+     and its snapshots will be permanently deleted.";
 
 /// The session lane's consequence for a container, word for word.
-const CONTAINER_SESSION_LINE: &str = "Delete this session and its checkout? Running processes will stop and terminal \
-                                      tabs will close (if another session uses the same checkout, the files stay). \
-                                      If this is the last session in the container, the entire container and its \
-                                      files will be permanently deleted.";
+const CONTAINER_SESSION_LINE: &str = "Delete this session and its checkout? The checkout is deleted permanently (not moved to \
+     Trash) unless another session uses it. Running processes will stop and terminal tabs \
+     will close. If this is the last session in the container, the entire container and its \
+     files will be permanently deleted.";
 
 /// The whole lane's warning for a sandbox, word for word.
 const SANDBOX_WHOLE_LINE: &str = "Farhelm can't reach this sandbox to delete just this session, so deleting now will \

@@ -303,9 +303,9 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_bulk_delete_questi
 ### R-FMMJV: Environment rows in bulk Delete
 
 Rows of a sandbox or container the helm is connected to state both outcomes: the session and its checkout are deleted,
-and if it is the last session there, the sandbox or container and all its files go too. Rows of one the helm could not
-ask when the question opened name the whole-resource Delete consequence, including when several marked sessions share
-it; that Delete runs once per resource.
+the checkout permanently and not to the trash unless another session uses it, and if it is the last session there, the
+sandbox or container and all its files go too. Rows of one the helm could not ask when the question opened name the
+whole-resource Delete consequence, including when several marked sessions share it; that Delete runs once per resource.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_connected_environments_marked_sessions_each_get_their_own_delete,

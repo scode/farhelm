@@ -51,6 +51,12 @@ where a later entry describes one of those decisions at more length, it repeats 
   nothing is hidden, over one that comes and goes and would move the answers. It counts as a pinned part (R-AVDHZ,
   R-83KZX). Source: the triage outcome `approval-card-hides-initial-prompt.md` and the planning page of the
   `approvals-show-hidden-text` plan.
+- 2026-12-24 (R-CGF1W, R-3GKXF, R-FMMJV): the maintainer decided that the question before deleting a session in a
+  sandbox or container says that its checkout is deleted permanently, not to Trash. It said only that the checkout goes,
+  while an ordinary Delete moves the checkout to the trash. That the checkout skips the trash is unchanged. The decision
+  was one rule for eleven findings, "Always show it or say so": approvals mark hidden text, and warnings name the full
+  consequence. R-3GKXF had also called a trash delete the one path that permanently removes checkout content, which a
+  Delete in a sandbox or container never fit. Source: the triage outcome of `environment-delete-discards-checkout.md`.
 - 2026-12-24 (R-P2FZ3, R-0STE1, R-QHC43, R-X7A0R, R-Q52B9): the maintainer decided that the prompt of a directly
   integrated agent is one compact control: the reported settings on the editor's top edge, a green elbow from them to
   the draft, and the green block of Farhelm's wordmark as its caret. It replaces the rule above the editor, the `›` in

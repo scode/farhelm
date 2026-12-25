@@ -98,7 +98,8 @@ consent for permanent deletion is in the destructive-consent part.
 **Permanent cleanup on the host**
 
 - R-3GKXF: Trash delete (single or bulk) is the permanent-cleanup exception and removes only recorded archives whose
-  opened root and directory match their ownership evidence.
+  opened root and directory match their ownership evidence; a user's Delete in the session's own sandbox or container
+  skips the trash.
 - R-RXSFZ: Trash delete never follows symlinks or crosses mounts and refuses an archive holding a retained session's
   working folder (known gap: symlink retargeting).
 - R-P2QSB: Missing or mismatched trash records can be discarded without touching a replacement folder; other failures
@@ -395,8 +396,11 @@ test:crates/gui/farhelm-gui/src/trash/cue/tests.rs::reduced_motion_or_a_hidden_b
 
 ### R-3GKXF: The permanent-cleanup exception
 
-A trash delete, whether an immediate single-checkout delete or a confirmed bulk delete, is the one path that permanently
-removes checkout content.
+A trash delete, immediate for one checkout or confirmed in bulk, permanently removes checkout content. So does a user's
+Delete of a session in its own sandbox or container: its checkout, unless another session uses it, skips the trash
+(R-NZZMZ), as the confirmation says (R-CGF1W). Deleting a whole sandbox or container destroys every checkout in it
+(R-0KDNY, R-TCVAF). A Delete on an ordinary host, or by an agent in its own sandbox or container (R-G6MD5), uses the
+trash.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/checkout_trash.rs::listing_retains_a_replaced_archive_until_confirmed_deletion,
