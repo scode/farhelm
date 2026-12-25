@@ -7,7 +7,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight e1fd78] `menus-act-on-what-you-chose.md` — Close a sidebar menu when its items change, act only on sessions still marked, and keep a waiting Replace with… form for its own session.
 - [in-flight bc2cf1] `card-presses-hit-their-target.md` — Pause approval answers whenever they move, keep focus off Delete after an answer, and stop a screen reader's press from hitting whatever covers a button. (after `approvals-show-hidden-text.md`)
 - [in-flight 3fa998] `chat-answers-match-the-screen.md` — Count permission answers and `/clear` in the Farhelm interface only for what was on screen, across reconnects and older saved sessions. (after `direct-agent-viewport-rendering.md`)
-- [landing f55ae9] `warnings-name-the-loss.md` — Name the full consequence in the questions for sandbox deletion, settings import, environment deletion and offline uninstall.
 - [in-flight 81fa65] `warn-sessions-end-at-logout.md` — Say when a Linux host may end sessions at logout, and offer to turn that off on a container host.
 - [pending] `always-ask-before-hidden-loss.md` — Ask before Replace, closing a tab or deleting a credential destroys something, also with confirmations skipped. (after `menus-act-on-what-you-chose.md`)
 - [in-flight e5111c] `keep-dictated-speech.md` — Keep a voice recording on the computer until it is delivered or discarded, through a lost microphone, an ended agent, a failed upload, a switch or a quit. (after `direct-agent-viewport-rendering.md`)

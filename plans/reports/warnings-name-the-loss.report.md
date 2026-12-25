@@ -119,3 +119,116 @@ Skipped:
   checked them locally, without another review pass. Nothing needed your approval beyond what you had decided.
 - User-facing text review: 2 wording fixes applied, the same one for sandboxes and containers: "(not moved to Trash)" in
   parentheses, because the commas could be read as saying that a shared checkout goes to Trash.
+
+### Landing
+
+#### What else landed
+
+This plan landed right after `approvals-show-hidden-text` (#6150 to #6153), which makes approval cards show or announce
+everything you allow. The two don't affect each other.
+
+Main had gained other work since this plan was built: held keys and double-clicks no longer answer Farhelm's own
+questions (#6120 to #6129), changes to how the chat view lays out its rows, pasted text that loses hidden control
+characters (#6141), a settings flag that is refused among Claude's custom permission flags (#6142), and proxy passwords
+that stay hidden in container errors (#6143). The first of these changes the same questions as this plan. A reviewer
+read the two together and found that both still work: the warnings stay in view, and a stray click still doesn't answer.
+The rebase met conflicts only in the triage and history documents, where I kept both sides.
+
+#### The landing's review
+
+Three reviewers shared the written rules between them, checked this plan against them, and read its code and tests for
+bugs. They worked by reading. They found nothing that breaks a rule and nothing that needs a decision from you. They
+found three small things, and I fixed all three:
+
+- **One test no longer passed after the rebase.** Main had gained a check of the sandbox Delete question that looked for
+  the warning where this plan no longer draws it. The app was right and the test was out of date. It now reads the
+  question's lines the way the plan's own tests do (#6144).
+- **One warning in the bulk Delete question was still silent for screen readers:** the line saying what happens to a
+  session's checkout. That was so before the plan. The report says that Farhelm's questions now give screen readers
+  their warnings, so I made it true for this line too (#6144).
+- **A screen reader could read some warnings in the import question twice:** the red banners (what an import replaces,
+  and that the file comes from another version of Farhelm), and the line that names your unsaved Settings changes. That
+  was so before the plan, but the plan made the banner longer. Each is now read once (#6146).
+
+Two more reviewers then checked these fixes by reading and found nothing wrong with them. Tests cover the first two
+fixes and, for the third, the red banner that says what an import replaces. No test checks that the line about unsaved
+changes is read only once.
+
+#### What changed in the report
+
+- The report's test results are from before the rebase and the landing's fixes. The results below replace them.
+- The report says that screen readers now get the warnings in Farhelm's questions. That wasn't true of the bulk Delete
+  line until the second fix above. The report also says that nothing still silent tells the user what an answer
+  destroys. That is too broad: see the first leftover.
+
+#### Leftovers
+
+- **Screen readers still don't get the steps of a host's setup or uninstall,** which say what is installed or removed.
+  In the bulk questions, they also don't get a running session's status or the words "Unknown host". A reviewer found
+  this. It was so before the plan, and the new uninstall warning itself is read out. I left it alone because this plan
+  is about the warnings, and added these places to the finding in the review queue
+  (`question-consequences-silent-to-screen-readers.md`).
+- **An uninstall without a connection can fail where its warning says that sessions "will end".** It takes someone
+  deleting Farhelm's program folder on the host by hand while its sessions still run. The uninstall then stops, says
+  that they may still be running and how to end them, and keeps the host in the list. The uninstall failed in this case
+  before the plan too, but the promise that sessions will end is new. Farhelm's own uninstall can't cause it, and the
+  user gets a clear message, so I left it alone.
+
+The executor's leftovers still stand, with the reasons in the report: the import warning can start below the visible
+part in a small window; the line under a dialog's title, and some reasons for a failed answer, are still silent for
+screen readers and stay in the review queue; and the queued plan `deletes-spare-what-you-use` will add to the same
+sandbox warning and has to keep both sentences.
+
+Nobody has tried any of this with a real screen reader, on a Mac, or with a real uninstall cut short halfway.
+
+#### Checks
+
+Checks run now, on the two plans of this round together. What lands is commit 78405509, whose position on main can
+change. The tests ran on commit 3a2a4e88 or earlier ones. The two differ only in planning and review documents: main
+gained some, and I added to one finding in the review queue. Commit b9335d83 has both plans without the landing's fixes,
+and commit 5a64b674 has the first version of the fixes, before the form's warning moved to the buttons.
+
+On the test worker (Linux on arm64):
+
+- All unit tests of the desktop app, `cargo nextest run --locked -p farhelm-gui --lib`, on commit 3a2a4e88; 5336 passed,
+  and the 19 others are ignored by design (run 04da2adf-f3ee-436c-a746-c96287211830). Each plan's report gives a smaller
+  total, because the executor ran them without the other plan's tests, without main's newer ones and without the
+  landing's.
+- The same tests on commit b9335d83, with those of the terminal's data model; 5371 passed and 1 failed, the out-of-date
+  test of the sandbox Delete question that the landing fixed (run ec1f7039-1021-4825-b0c5-9760f06fe050).
+- The changed tests with the landing's fixes to the app taken out: six ran and five failed, as they should (run
+  b6d2b1cf-6ab1-4d13-bd6d-4b735ae74e02). The sixth covers the import question's line about unsaved changes. It checks
+  that the line can be read, but not that it is read only once, so it passes either way.
+- `cargo clippy --locked --workspace --all-targets -- -D warnings`, on commit 3a2a4e88, and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings`, on commit b9335d83; both passed.
+- These ran on commit b9335d83. They still count, because the landing's fixes change only the desktop app:
+  - the unit tests of the helm, the supervisor, the `farhelm` command and the messages between them; 5257 passed. Three
+    of them (two host setups and the end of a running session's process during an uninstall) skipped themselves, because
+    the program they need wasn't where they look for it (run 765d3c4f-be02-44aa-9a9b-4fdab7f054ba);
+  - 187 end-to-end tests of listings, agents' requests, new sessions, chat sessions, starting and stopping, and
+    duplicate hosts; all passed. One of them skipped the part that needs zsh (run c6632d79-2db4-4faf-aba8-7d62e0a999b3);
+  - the tests of the app's package, `cargo nextest run --locked -p farhelm-desktop`; 189 passed (run
+    d05c3091-c0ce-4b13-b7ae-4f1709e5ba42).
+- The real app, driven from outside, on commit 5a64b674. In the smoke run 48 of 49 steps passed, and the paste step was
+  skipped, as it always is on Linux (run ee8a8d9f-7b87-474c-b0f2-f39c21608d0e). In the lifecycle run, which quits and
+  reopens the app, every step passed (run 681b90f8-8078-4435-b214-886f80bfac71). I didn't repeat them, because only an
+  agent's form with hidden characters changed after that, and they open none.
+
+On the development machine:
+
+- The app's reference pictures, `python3 scripts/check-gui-goldens.py`; all matched on commit b9335d83 (run
+  f734038b-c9ed-4c9a-b714-90f2979aab79) and on commit 5a64b674 (run 1d265519-a029-4a11-aea2-a47134054987). They still
+  count, because no picture shows a form with hidden characters.
+- These passed on commit 3a2a4e88, and all but `check-gui-lints.py` again on commit 78405509: `cargo fmt --all --check`,
+  `python3 -B scripts/spec-for check`, `python3 -B scripts/check-gui-lints.py`, `python3 scripts/check-agents-md.py`,
+  `python3 -B scripts/test-gui-agent.py`, `python3 releasing/check-changelog.py format`,
+  `python3 -B scripts/todo-picker.py check` and `python -B scripts/check-test-sleeps.py` with the isolated interpreter.
+- `dprint check` (Markdown formatting) passed on the plans' documents, except the archive of triage decisions, which
+  fails on main too.
+
+Skipped:
+
+- The rest of the end-to-end tests. Neither plan changes the parts of the helm, the supervisor or the command that they
+  cover.
+- Anything on a Mac, because none was available.
+- On-demand CI. Landing does not require it.
