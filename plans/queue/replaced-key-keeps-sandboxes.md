@@ -1201,3 +1201,115 @@ in `tensorlake/CONTRACT.md`.
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-25 (claim 1cc9dd).
+
+### In short
+
+The code is finished: eight draft pull requests, with passing tests and every other review done. One required step is
+left, the review of the new wording in the app. It has to run on Gemini 4 Neon through Antigravity, and Antigravity is
+signed out on the machine this plan ran on. The repository's rules allow no other model for it.
+
+### What the plan is about
+
+Farhelm keeps one Tensorlake API key. After you saved a key of another Tensorlake project, Farhelm took every "not
+found" as proof that a sandbox or snapshot was deleted, and forgot things that went on running and costing money. You
+decided on 2026-12-24 that Farhelm remembers which key each of them belongs to, asks before it saves a key that can't
+see some of them, and lets you forget an entry only after a warning. The plan also fixes eleven smaller Tensorlake
+findings, mostly failed status checks that ended a build or a start, and advice that could not work.
+
+### The question
+
+How should the wording get its review? The options:
+
+1. **The landing monitor runs the review on its own machine and puts the findings in the answer** (recommended). It did
+   this for earlier plans, because it was signed in there. The range is
+   `210fc814d477210c052ba1003e98b5be85911ef2..12d35b05aff9c3129ea9d2bc84578b80e85f5669`. If the monitor is still signed
+   in, nobody has to do anything; if it isn't, option 2 is the fallback. The review itself is not waived. The cost is
+   that the plan goes back to the queue once more, and an executor picks it up to finish it. If you choose this, please
+   also say that applying the accepted findings needs no second wording review. Otherwise the plan can stop here again
+   for the same reason.
+2. **Sign in to Antigravity on the machine that ran this plan (claim 1cc9dd), and send the plan back to the queue.**
+   Start `agy` there without arguments and follow the sign-in. Any executor can pick the plan up again, so each machine
+   that runs one needs it. Later plans that change app text then won't stop there for this reason.
+3. **Judge the wording yourself, from the list below, and waive the review for this plan.** The risk is text that stays
+   clumsy in questions about money. The list leaves out a few rare failure messages, which this option would accept
+   unreviewed; they are in the diff of #6356. Name any change you want in your answer.
+
+### The new wording
+
+Words in braces are filled in by Farhelm. A {reason} is, for example, "The saved Tensorlake API key can't see sandbox
+{name}" or "No Tensorlake API key is saved".
+
+Saving a key that isn't confirmed to see everything (Settings → Tensorlake, and the same key in Settings → Credentials):
+
+- While it checks: "Checking which of Farhelm's sandboxes this key can see…"
+- The question: "Farhelm couldn't confirm that this key can see: {list}. If you save it, Farhelm keeps listing them, but
+  may not be able to manage or delete them. They may keep costing money."
+- A build sandbox makes a recipe's snapshot, and a preparation sandbox readies that snapshot for quick launches. An
+  entry in the list reads "sandbox {name}", "build sandbox {name} ({id}) of recipe {recipe}", "preparation sandbox
+  {name} (may not have been created) of recipe {recipe}" or "snapshot {id} of recipe {recipe}".
+- The answer is "Save anyway", with the help "Save this key, even though Farhelm may lose control of what is listed".
+  The help on Cancel is "Go back to the typed key without saving it".
+- On the other one of the two pages meanwhile: "Waiting for the new key in Settings → Credentials. Finish saving it
+  there, or cancel." If the key was typed in Settings → Credentials, the Tensorlake page shows this. In the opposite
+  case the Credentials page shows the same sentence with "Settings → Tensorlake".
+
+Deleting a sandbox host that no saved key can confirm:
+
+- "Forget {sandbox}? {reason}. Farhelm can't confirm that this sandbox and its snapshots were deleted. If you save a key
+  that can see it, Farhelm can delete it. Forget first tries the deletion once more with the key saved by then. If that
+  can't be confirmed, Farhelm forgets the sandbox and its sessions, and they may still exist and cost money. Check your
+  Tensorlake account."
+- The answer is "Forget sandbox", with the help "Try the deletion once more, then remove the host from Farhelm even if
+  it can't be confirmed". The help on Cancel is "Keep this host in Farhelm".
+
+Deleting a recipe in the same case:
+
+- "Delete recipe {recipe} anyway? {reason}. Farhelm can't confirm that these were deleted: {list}. If you save a key
+  that can see them, Farhelm can delete them. Delete anyway first tries the deletion once more with the key saved by
+  then. What can't be confirmed then is forgotten with the recipe, and may still exist and cost money. Check your
+  Tensorlake account."
+- The answer is "Delete anyway", with the help "Try the deletion once more, then delete the recipe even if it can't be
+  confirmed".
+- If you had already left the recipe's page: "Recipe {recipe} was not deleted. {reason}. Farhelm can't confirm that
+  these were deleted: {list}. To try again, use Edit, then Delete."
+
+Failure messages for sandbox hosts:
+
+- The key can't see the sandbox: "{reason}. Save a key that can see it in Settings → Tensorlake, then use Delete sandbox
+  in Hosts to delete the sandbox or forget it". During setup the second sentence is instead "Save the key it was created
+  with in Settings → Tensorlake, or delete this host". As the host's status it reads "{reason}, so Farhelm can't tell
+  whether it still exists. Save the key it was created with in Settings → Tensorlake, or delete this host".
+- The sandbox is really gone: "Tensorlake no longer has sandbox {name} (it was terminated or deleted outside Farhelm).
+  Delete this host to remove it from the list."
+- Resume too early: "The sandbox is still suspending. Resume it once the suspension finishes."
+- The snapshot is too large for the host: "This host's disk is {n} GB and can't change, but the recipe's snapshot needs
+  {m} GB. Rebuild the recipe's snapshot with a disk of at most {n} GB and run setup again, or delete this host and add
+  it again with a recipe disk of at least {m} GB"
+- A start whose result isn't known yet: "A sandbox Farhelm asked Tensorlake for may still be starting. Try setup or
+  Delete again in a few minutes"
+- A session's new sandbox was suspended while it started: "The sandbox was suspended during launch. Launch again. If
+  this host is still listed, delete it"
+
+A few rarer failure messages changed in the same style, mostly by replacing "run setup again" with "Delete this host and
+add a new one" where setup can't help. They are not listed here; a review under option 1 or 2 covers them too.
+
+### Where the work stands
+
+- [#6351](https://github.com/scode/farhelm/pull/6351/changes): a snapshot build survives a failed status check.
+- [#6352](https://github.com/scode/farhelm/pull/6352/changes): a sandbox start, a Suspend and a Resume survive one too.
+- [#6353](https://github.com/scode/farhelm/pull/6353/changes): Resume on a suspending sandbox is refused at once.
+- [#6354](https://github.com/scode/farhelm/pull/6354/changes): the log says which storage error broke a recipe's rebuild
+  or cleanup.
+- [#6355](https://github.com/scode/farhelm/pull/6355/changes): setup uses a snapshot that was finished meanwhile.
+- [#6356](https://github.com/scode/farhelm/pull/6356/changes): "run setup again" only where it helps.
+- [#6357](https://github.com/scode/farhelm/pull/6357/changes): snapshots written while a build machine shuts down are
+  deleted too.
+- [#6432](https://github.com/scode/farhelm/pull/6432/changes): Farhelm remembers which key reaches what, with the
+  questions above.
+
+After the review, the next executor applies its findings, updates the tests and rules that quote the wording, writes the
+report and delivers.
