@@ -59,6 +59,7 @@ use crate::{focus, root};
 mod bottom;
 mod pinned_time;
 pub(crate) mod questions;
+mod rendering;
 pub(crate) mod strip;
 mod tables;
 pub(crate) mod work;

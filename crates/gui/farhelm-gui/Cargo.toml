@@ -72,6 +72,9 @@ gpui_platform = { workspace = true, features = ["test-support"] }
 # fakes text (every character the same width), which proves nothing about layout.
 gpui_wgpu = { package = "gpui_renderer_wgpu", version = "=0.3.0" }
 image = { version = "0.25", default-features = false, features = ["png"] }
+# The CPU time a thread has used, for the transcript's benchmarks. The system clock is out (R-8MRC4), and would count
+# what other work on a shared machine does too. Already built for GPUI's platform crates, so naming it adds no crate.
+rustix = { workspace = true, features = ["time"] }
 
 # macOS's own text system (CoreText through GPUI's Mac text system), for the host-sentence tests that must see how a Mac
 # shapes isolates: the Linux engine above is not what a Mac user's text goes through, and the platform object that owns

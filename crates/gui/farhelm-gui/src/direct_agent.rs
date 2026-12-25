@@ -32,6 +32,7 @@ mod pan;
 pub(crate) mod question;
 mod slash;
 mod table;
+mod tally;
 mod transcript;
 pub(crate) mod view;
 
