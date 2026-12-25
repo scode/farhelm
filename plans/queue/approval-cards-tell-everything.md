@@ -724,3 +724,63 @@ A text the maintainer approved is used exactly as it stands here. Changing its m
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-25 (claim 2d7d1d).
+
+### What is done
+
+This plan is about the approval dialog you get when an agent asks Farhelm to do something. Before, the dialog for
+deleting or restarting a session left out part of what would happen, and an agent could change a launch template's
+resume command without saying whether it bypasses safety checks. The reason for a refused answer could be out of view,
+or hidden behind an outdated line about another tunnel action. Opening another waiting request from the keyboard sent
+your next keys to the agent. And the dialog for removing a host used other words than Farhelm's own question. These come
+from eight review findings. On 2026-12-24 you decided to fix six of them; the other two, both about the host removal
+words, were settled by an existing rule without asking you. The plan follows those outcomes.
+
+All of it is built, in six draft pull requests: [#6280](https://github.com/scode/farhelm/pull/6280/changes),
+[#6291](https://github.com/scode/farhelm/pull/6291/changes),
+[#6300](https://github.com/scode/farhelm/pull/6300/changes),
+[#6306](https://github.com/scode/farhelm/pull/6306/changes), [#6319](https://github.com/scode/farhelm/pull/6319/changes)
+and [#6321](https://github.com/scode/farhelm/pull/6321/changes). The tests pass, and the code reviews and the
+spec-compliance review are finished. The delivery report is written.
+
+### What is missing
+
+Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
+reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed out
+on the machine this plan ran on, and signing in needs your account. So nobody has done that review for these texts:
+
+- In the dialog for an agent's Delete, a new line named "managed checkout", when the session uses one: "The managed
+  checkout stays while another session uses it. When its last session is deleted, its folder moves to the trash; no
+  files are deleted." Farhelm's own Delete question already says exactly this.
+- The same line when the helm doesn't say whether there is a managed checkout: "this helm doesn't say whether the
+  session uses one". The app contains its own helm, always of the same version, so nobody should see this.
+- In the dialog for restarting a Claude session, the name of a new box that holds the start command: "start command,
+  only if no saved conversation is found".
+- In the dialog for removing a host, the explanation is now the one from Farhelm's own Remove question: "Farhelm will
+  remove this host from your list. Its supervisor and sessions keep running, and you can add the host again anytime to
+  reconnect."
+- The message an agent gets when it changes a template's resume command without an answer: "--resume-command needs
+  --yolo or --no-yolo; the answer covers the template's command too, so use --yolo if either bypasses safety checks".
+- The command line help and the instructions agents read. The help for `--command` adds: "The answer covers the
+  template's resume command too: use --yolo if either bypasses safety checks." The help for `--resume-command` adds:
+  "When editing a template, pair --resume-command with --yolo or --no-yolo. The answer covers the template's command
+  too: use --yolo if either bypasses safety checks." The instructions say the same.
+
+### The question
+
+How should the wording review be settled?
+
+1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer.** The review
+   covers the whole stack, commits `10b222853..51df557f7`. Several earlier plans that stopped for the same reason were
+   settled this way, on the machine of the agent that lands the plans. The next agent to take this plan applies the
+   findings and delivers. This needs nothing from you as long as that machine is still signed in. Otherwise it costs you
+   one sign-in to Antigravity, on that machine or on the one this plan ran on.
+2. **Accept the wording as it is above, as an exception to that rule for this plan only.** The next agent delivers
+   without the review, and the report says so. The risk is small: two of the texts are sentences Farhelm already shows
+   elsewhere, and the rest can be reworded later.
+
+Recommendation: the first. If no machine is signed in and that can't change for a while, the second is reasonable,
+because these fixes stop approvals that leave out part of what they lead to, and shouldn't wait long for wording.
