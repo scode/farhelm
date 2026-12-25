@@ -847,6 +847,7 @@ fn a_bulk_delete_question_lists_each_target_and_cancel_keeps_the_marks(cx: &mut 
     for (id, words) in [
         ("bulk-target-title-a", "a"),
         ("bulk-target-host-b", "a-very-long-host.example.test"),
+        ("bulk-target-managed-checkout-a", MANAGED_CHECKOUT),
     ] {
         assert_eq!(label_of(cx, id).as_deref(), Some(words), "{id}");
     }

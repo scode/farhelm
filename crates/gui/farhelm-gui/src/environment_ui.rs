@@ -1205,7 +1205,8 @@ impl ProviderUi {
 
     /// The word assistive technology reads for a session row's environment mark, in place of the host mark's `Local`
     /// or `Remote`: the old visually hidden `locality_label`. A sandbox's or container's details line in the Hosts
-    /// panel starts with it too ("Sandbox: <name> · Recipe: …"), as the old details line did.
+    /// panel starts with it too ("Sandbox: <name> · Recipe: …"), as the old details line did, and so does the line of a
+    /// Delete question that names the environment ([`ProviderUi::resource_label`]).
     pub(crate) fn locality_label(self) -> &'static str {
         match self.0 {
             ProviderKind::Tensorlake => "Sandbox",
@@ -1381,12 +1382,13 @@ impl ProviderUi {
         }
     }
 
-    /// `line` with the environment's own name appended, " sandbox: <name>" or " container: <name>", as both Delete
-    /// questions name the resource apart from the session's title: the old `resource_label`. The name is the helm's,
-    /// so it goes in as host text.
+    /// `line` begun with the environment's own name, "Sandbox <name>, session " or "Container <name>, session ", for
+    /// the caller to follow with the session's quoted title: the one line of a Delete question that names host values
+    /// (`session_list::delete`'s `question` says why they share it). The name is the helm's, so it goes in as host text.
     pub(crate) fn resource_label(self, line: HostSentence, name: &str) -> HostSentence {
-        line.text(format!(" {}: ", self.noun()))
+        line.text(format!("{} ", self.locality_label()))
             .host(&HostText::from_host(name))
+            .text(", session ")
     }
 
     /// Suspend's hover help, and the second half of its question: what freezing keeps and what it still costs.

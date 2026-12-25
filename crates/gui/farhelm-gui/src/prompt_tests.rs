@@ -1431,6 +1431,43 @@ fn an_anchored_question_quoting_a_huge_title_keeps_its_answers_in_the_window(
     assert_eq!(sent.get(), 1, "the click on Confirm confirmed it once");
 }
 
+/// Why this matters: the line in Farhelm's own words is usually the warning, what the answer kills or deletes. Drawn as
+/// plain text it had no accessible node, so someone using a screen reader heard the title and the answers and agreed to
+/// a loss nobody told them about (R-R6TZG).
+///
+/// Specification, for the same question centered, below a control and inline: its line of plain words is one label,
+/// read as those words, drawn inside the question.
+#[gpui::test]
+fn a_questions_own_words_reach_a_screen_reader_however_it_is_asked(cx: &mut TestAppContext) {
+    const WARNING: &str = "Its files, sessions and snapshots will be deleted.";
+    let assert_read = |cx: &mut VisualTestContext, asked: &str| {
+        let nodes = frame(cx);
+        let read: Vec<_> = nodes
+            .iter()
+            .filter(|node| crate::test_support::spoken(node) == Some(WARNING))
+            .collect();
+        assert_eq!(read.len(), 1, "{asked}: read once");
+        assert_eq!(read[0].role, Some(Role::Label), "{asked}");
+        assert!(
+            painted_in_question(cx).iter().any(|text| text == WARNING),
+            "{asked}: drawn in the question as well"
+        );
+    };
+    let asked = || question("alpha").line(WARNING);
+    {
+        let (cx, row) = open_row(cx);
+        for (name, presentation) in row.presentations() {
+            let (question, _) = ask_and_record_as(cx, presentation, asked());
+            assert_read(cx, name);
+            cx.update(|window, cx| question.cancel(window, cx));
+            settle(cx);
+        }
+    }
+    let (cx, launcher) = open_launcher(cx);
+    let _inline = ask_inline_in(cx, &launcher, asked(), &Ran::default());
+    assert_read(cx, "inline");
+}
+
 /// Why this matters: where focus lands when a question closes decides where the user's next keys go. R-M8STH:
 /// "Escape cancels the session header's … question and returns focus to the terminal", while every other close (an
 /// answer, Cancel included) returns focus to where it was before the question opened; a header question whose Escape

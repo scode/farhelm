@@ -160,9 +160,15 @@ pub(crate) struct Frozen {
 /// The Delete question for `row`, freezing `frozen`: the consequence first, then the title quoted on a line of its own
 /// (so a long title can never push the consequence out of view), then, for a session in a managed checkout, what
 /// happens to the checkout. Ported from the old row's question with its wording; Cancel keeps the prompt's own wording.
-/// An environment session's question is its lane's instead: the lane's consequence and the environment's name, the
-/// quoted title, no checkout line, and the lane's answer ([`environment_delete`]). The whole lane starts on Cancel
-/// because it can destroy other sessions and their work. That also gives the delayed re-ask its harmless first answer.
+/// An environment session's question is its lane's instead: the lane's consequence, the environment's name and the
+/// quoted title on one line, no checkout line, and the lane's answer ([`environment_delete`]). The whole lane starts on
+/// Cancel because it can destroy other sessions and their work. That also gives the delayed re-ask its harmless first
+/// answer.
+///
+/// The environment's name must stay off the consequence's line. The prompt draws a line of the app's own words whole
+/// and lets a line that names a host value shrink and scroll (R-66F7N), so with the name beside it a long title
+/// squeezed the warning that the whole sandbox goes out of sight. The name comes before the title for the same reason,
+/// and they share a line because the question's keys scroll only its first host-value line.
 pub(crate) fn question(row: &SessionRow, frozen: Frozen) -> Question<Frozen> {
     let key = frozen.key.clone();
     let title = HostText::from_host(row.info.title.as_str());
@@ -178,7 +184,7 @@ pub(crate) fn question(row: &SessionRow, frozen: Frozen) -> Question<Frozen> {
     let question = Question::new("Delete session", answer, frozen);
     let question = match &environment {
         Some(asked) => {
-            let question = question.line(asked.consequence(&key));
+            let question = question.line(asked.lane_consequence());
             if asked.lane == environment_delete::Lane::Whole {
                 question.starts_on_cancel()
             } else {
@@ -187,13 +193,13 @@ pub(crate) fn question(row: &SessionRow, frozen: Frozen) -> Question<Frozen> {
         }
         None => question.line(consequence(row)),
     };
+    let named = HostSentence::new(SharedString::from(format!("session-delete-title-{key}")));
+    let named = match &environment {
+        Some(asked) => asked.named(named),
+        None => named,
+    };
     let question = question
-        .line(
-            HostSentence::new(SharedString::from(format!("session-delete-title-{key}")))
-                .text("\"")
-                .host(&title)
-                .text("\""),
-        )
+        .line(named.text("\"").host(&title).text("\""))
         .keeps_focus_on_empty_click();
     // Whether the checkout moves is decided by the supervisor from every session that uses it, so this says what
     // happens in either case rather than counting sessions the client may have stale.

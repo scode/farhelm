@@ -1695,7 +1695,7 @@ below).
 
 Case: a connected container's Delete asks its Farhelm and reports the container that stays.
 
-ported: the container's consequence ("the container goes too", no snapshots) and "container: owned-environment", one
+ported: the container's consequence (no snapshots) and "Container owned-environment, session "a"", one
 `?delete_environment_session=true`, and "The container stays: 1 other session is in it" ahead of the reply's notice.
 
 - crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs

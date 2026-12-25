@@ -236,8 +236,8 @@ linux/direct-agent-work-split--dark.png 53502dbe153a9570802a73eb146c1d667dad11d2
 linux/direct-agent-work-split--light.png 11b318e51adf5591b7b6f22bf0648b75ab4c2416
 linux/direct-agent-work-split-compact--dark.png 072b1ca59579c7d4bf7d3abc48c358c40a357b28
 linux/direct-agent-work-split-compact--light.png 3e0e32abd08dd4ec78d65652b3884691ccdcae90
-linux/environment-delete-confirmation--dark.png e4c639b40dc936a8752031f7ee92b0d4ddac1c89
-linux/environment-delete-confirmation--light.png 8a273c3050829fe6deab73948def5fd548c05469
+linux/environment-delete-confirmation--dark.png 4dc88421028a4f18f6bb7c2d5ffc7b8d8f19690b
+linux/environment-delete-confirmation--light.png f6c4ea5c57183b26abf532c76ac87f1a61db842d
 linux/environment-tab-only-stop-confirmation--dark.png 189348f386dd1f64ca2a901d9e43509af5766351
 linux/environment-tab-only-stop-confirmation--light.png ef87e7fd3c803d3bcac63d90aa230ac24cf6aced
 linux/feedback-dialog--dark.png 5b0204273459fde3a2f711250990a9bc7248de5e

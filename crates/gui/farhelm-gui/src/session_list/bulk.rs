@@ -1690,7 +1690,13 @@ impl Render for Rows {
                         HostSentence::new(id("consequence")).text(target.consequence.clone()),
                     ))
                     .when(self.action == Lifecycle::Delete && target.managed, |row| {
-                        row.child(div().mt(px(8.)).child(delete::MANAGED_CHECKOUT))
+                        // A sentence too, so a screen reader gets this warning like the one above it (R-R6TZG).
+                        row.child(
+                            div().mt(px(8.)).child(
+                                HostSentence::new(id("managed-checkout"))
+                                    .text(delete::MANAGED_CHECKOUT),
+                            ),
+                        )
                     })
                     .text_size(metrics::TEXT_MD)
             }))
