@@ -111,7 +111,7 @@ dependencies = [
 
 [[package]]
 name = "agent-host"
-version = "0.0.0-unreleased"
+version = "0.48.0-rc.14"
 dependencies = [
  "libc",
  "proptest",
@@ -1849,7 +1849,7 @@ checksum = "7360491ce676a36bf9bb3c56c1aa791658183a54d2744120f27285738d90465a"
 
 [[package]]
 name = "farhelm"
-version = "0.0.0-unreleased"
+version = "0.48.0-rc.14"
 dependencies = [
  "agent-host",
  "anyhow",
@@ -1878,7 +1878,7 @@ dependencies = [
 
 [[package]]
 name = "farhelm-common"
-version = "0.0.0-unreleased"
+version = "0.48.0-rc.14"
 dependencies = [
  "anyhow",
  "farhelm-teststate",
@@ -1896,7 +1896,7 @@ dependencies = [
 
 [[package]]
 name = "farhelm-desktop"
-version = "0.0.0-unreleased"
+version = "0.48.0-rc.14"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -1931,7 +1931,7 @@ dependencies = [
 
 [[package]]
 name = "farhelm-fixtures"
-version = "0.0.0-unreleased"
+version = "0.48.0-rc.14"
 dependencies = [
  "anyhow",
  "clap",
@@ -1949,7 +1949,7 @@ dependencies = [
 
 [[package]]
 name = "farhelm-grid-model"
-version = "0.0.0-unreleased"
+version = "0.48.0-rc.14"
 dependencies = [
  "farhelm-proto",
  "icu_normalizer",
@@ -1961,7 +1961,7 @@ dependencies = [
 
 [[package]]
 name = "farhelm-gui"
-version = "0.0.0-unreleased"
+version = "0.48.0-rc.14"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -1991,7 +1991,7 @@ dependencies = [
 
 [[package]]
 name = "farhelm-gui-lint-demo"
-version = "0.0.0-unreleased"
+version = "0.48.0-rc.14"
 dependencies = [
  "gpui",
  "gpui-base",
@@ -2001,7 +2001,7 @@ dependencies = [
 
 [[package]]
 name = "farhelm-helm"
-version = "0.0.0-unreleased"
+version = "0.48.0-rc.14"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2043,7 +2043,7 @@ dependencies = [
 
 [[package]]
 name = "farhelm-helm-client"
-version = "0.0.0-unreleased"
+version = "0.48.0-rc.14"
 dependencies = [
  "anyhow",
  "farhelm-helm",
@@ -2062,7 +2062,7 @@ dependencies = [
 
 [[package]]
 name = "farhelm-input-mapping"
-version = "0.0.0-unreleased"
+version = "0.48.0-rc.14"
 dependencies = [
  "farhelm-grid-model",
  "farhelm-proto",
@@ -2073,7 +2073,7 @@ dependencies = [
 
 [[package]]
 name = "farhelm-proto"
-version = "0.0.0-unreleased"
+version = "0.48.0-rc.14"
 dependencies = [
  "farhelm-testtrace",
  "percent-encoding",
@@ -2090,7 +2090,7 @@ dependencies = [
 
 [[package]]
 name = "farhelm-supervisor"
-version = "0.0.0-unreleased"
+version = "0.48.0-rc.14"
 dependencies = [
  "agent-host",
  "anyhow",
@@ -2122,7 +2122,7 @@ dependencies = [
 
 [[package]]
 name = "farhelm-terminal-emulator"
-version = "0.0.0-unreleased"
+version = "0.48.0-rc.14"
 dependencies = [
  "alacritty_terminal",
  "proptest",
@@ -2132,7 +2132,7 @@ dependencies = [
 
 [[package]]
 name = "farhelm-teststate"
-version = "0.0.0-unreleased"
+version = "0.48.0-rc.14"
 dependencies = [
  "farhelm-testtrace",
  "libc",
@@ -2143,7 +2143,7 @@ dependencies = [
 
 [[package]]
 name = "farhelm-testtrace"
-version = "0.0.0-unreleased"
+version = "0.48.0-rc.14"
 dependencies = [
  "farhelm-testtrace-macros",
  "futures-util",
@@ -2158,7 +2158,7 @@ dependencies = [
 
 [[package]]
 name = "farhelm-testtrace-macros"
-version = "0.0.0-unreleased"
+version = "0.48.0-rc.14"
 dependencies = [
  "libc",
  "proc-macro2",
@@ -7378,7 +7378,7 @@ dependencies = [
 
 [[package]]
 name = "terminal-host"
-version = "0.0.0-unreleased"
+version = "0.48.0-rc.14"
 dependencies = [
  "libc",
  "proptest",
