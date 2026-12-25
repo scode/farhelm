@@ -615,6 +615,9 @@ retired: R-KCWCF
   input. A timeout discards the whole recording with an error, even mid-switch, so an unanswered permission prompt or
   forgotten retry cannot keep a sandbox billing indefinitely. The maintainer accepted that a stream that delivers its
   first buffer and then stalls without reporting an error can still keep the sandbox awake indefinitely.
+- 2026-12-24 (R-2P4J5, R-22S1P): the maintainer accepted a shorter limit inside the ten minutes decided on 2026-12-21
+  for opening a microphone: one that delivers no first audio within five seconds after macOS starts the recording has
+  failed; source: triage outcome `slow-microphone-refused-after-five-seconds.md`, plan `rules-hosts-and-app`.
 - 2026-12-20 (R-3WY57): In the `antigravity-acp-turn-timing` plan the maintainer chose to age each completed visible
   reply block from its last observed text, with that instant in the viewer's local time on hover. Work that keeps the
   turn open must never make an earlier reply younger. The maintainer chose `m:ss` or `h:mm:ss` for running and frozen

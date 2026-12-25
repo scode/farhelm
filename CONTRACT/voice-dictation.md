@@ -26,16 +26,17 @@ connection for dictation.
 - R-CTAZT: You can edit or reset the preamble. The configuration bundle carries the shortcut and preamble and leaves the
   microphone choice local. Apply the same validation on import, including the 2,000-character ASCII allowlist.
 - R-EF4P7: Only the first real audio buffer turns amber Opening microphone into green Listening. Show the live level and
-  elapsed time without resizing the terminal. Expose both states to assistive technology. While a lone modifier is held
-  to record, show and expose to assistive technology that pressing another key cancels the recording. Show this hint
-  only during that hold. Follow the placement, controls and motion limits below, including reduced motion.
+  elapsed time without resizing the terminal. Expose both states to assistive technology. Only while a lone modifier is
+  held to record, show and expose to assistive technology that another key cancels the recording. Follow the placement,
+  controls, motion and reduced-motion limits below.
 - R-2P4J5: An open recording prevents idle auto-suspend. Only Cancel, plain Escape while recording (after keyboard
-  capture, focus-taking layers and the half-second guard; also cancel any sidebar drag or Shift sweep) and Discard throw
-  speech away, with one exception, the cancel gesture of a held modifier (R-6VHWT). Everything else that ends a
-  recording closes the microphone, releases the hold (R-AM9XZ) and keeps what was recorded (R-3J7J9): a failed
-  microphone, a suspended host, a lost target, a UI reset, displacement, quit, window deactivation during a hold, and
-  ten minutes opening any microphone (including a live switch), which also shows a persistent, actionable error even in
-  an inactive window. Warn if macOS cannot confirm the mic stopped.
+  capture, focus-taking layers and the half-second guard; also cancel any sidebar drag or Shift sweep), Discard and a
+  held modifier's cancel gesture (R-6VHWT) throw speech away. Everything else that ends a recording closes the
+  microphone, releases the hold (R-AM9XZ) and keeps what was recorded (R-3J7J9): a failed microphone (also one sending
+  no audio within five seconds of macOS starting the recording), a suspended host, a lost target, a UI reset,
+  displacement, quit, window deactivation during a hold, and ten minutes opening any microphone (including a live
+  switch), which also shows a persistent, actionable error even in an inactive window. Warn if macOS cannot confirm the
+  mic stopped.
 - R-3J7J9: A recording kept after it stopped stays, across switching, quitting and crashes, until it is delivered (the
   host has the file, and it is in the agent's terminal or the session's chat draft) or the user discards it. Its session
   shows why it was kept, its length, Send, Continue and Discard. While that isn't shown, a window notice names it; if
@@ -194,9 +195,12 @@ Late permission or audio callbacks cannot revive a stopped capture or affect a l
 the microphone stopped, warn the user even after cancellation.
 
 Each attempt to open a microphone, including a live switch, has ten minutes to get the first nonempty buffer. Time spent
-waiting for macOS permission counts. If it times out, stop immediately, keep the earlier audio and release the hold
-(R-AM9XZ). Leave a window notice explaining what timed out and how to try again, even if the window was inactive. The
-wait uses up none of the ten minutes of audio (R-MC1DX).
+waiting for macOS permission counts. Within those ten minutes, a microphone that delivers no first buffer within five
+seconds after macOS starts the recording counts as failed, and the user is told to reconnect it or choose another input.
+Earlier segments are then treated as after any failed switch (R-PPJJJ). That is accepted, also for a microphone that is
+slow to wake: no speech is lost, and trying again is easy. If the ten minutes run out, stop immediately, keep the
+earlier audio and release the hold (R-AM9XZ). Leave a window notice explaining what timed out and how to try again, even
+if the window was inactive. The wait uses up none of the ten minutes of audio (R-MC1DX).
 
 The desktop app tells the helm to keep the target's sandbox awake while opening the microphone or listening. Ending,
 keeping or cancelling the recording, disconnecting from the helm or quitting releases the hold and restarts the full

@@ -1425,10 +1425,6 @@ consequences.
   for Farhelm's Grok and Antigravity hooks (`farhelm-gui/src/hook_setup.rs`, `consent()`) says that they quietly do
   nothing outside Farhelm, which stops being true once Farhelm is uninstalled.
 
-- [`slow-microphone-refused-after-five-seconds.md`](slow-microphone-refused-after-five-seconds.md) — `record()`
-  (`farhelm-desktop/src/voice.rs:751`) fails a microphone that delivers no audio for five seconds after it starts, while
-  `R-2P4J5` and `R-22S1P` give each opening ten minutes.
-
 - [`two-long-paths-joined-as-one.md`](two-long-paths-joined-as-one.md) — `path_links`
   (`farhelm-grid-model/src/paths.rs`) counts several absolute paths that each take two lines as a chain of cuts, so none
   of them links (`R-1TGWM`).
