@@ -252,6 +252,10 @@ test:crates/gui/farhelm-gui/src/focus_tests.rs::a_press_leaves_a_partly_hidden_c
 Virtualized lists keep their own reveal; the coordinator's scroll-into-view does not handle them, since their rows are
 not all drawn.
 
+A scroller that leaves out only content that can't take focus, with space of its exact height in its place, isn't one of
+them. Every control in it is drawn where it belongs, so the coordinator reveals it (a direct agent's transcript,
+R-9AFFA).
+
 enforced_by: review
 
 ### R-RQADB: Not-yet-drawn controls are not revealed

@@ -116,11 +116,11 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   and replay match at the same settled width. Pan all columns together per table by deliberate horizontal gesture,
   Shift+wheel, draggable scrollbar or keyboard. Show where more remains. Vertical input always scrolls the transcript as
   over prose, even over the rail. What is left of a table's pan never moves another table or the transcript (when a pan
-  ends is in detail). Keep one accessible and selectable header, with values in reading order and column context. Pin it
-  to the top of the view while the table's rows scroll by, unless it is taller than a quarter of the view. It yields to
-  the table end without taking space, hiding actions or changing how far the wheel moves the transcript. The page keys
-  go less far where they have to, so that no row passes behind it or the scrollbar unseen, and a drag onto it from
-  elsewhere selects only to the first row below it.
+  ends is in detail). Keep one accessible and selectable header, with values in reading order and column context even
+  outside the view. Pin it to the top of the view while the table's rows scroll by, unless it is taller than a quarter
+  of the view. It yields to the table end without taking space, hiding actions or changing how far the wheel moves the
+  transcript. The page keys go less far where they have to, so that no row passes behind it or the scrollbar unseen, and
+  a drag onto it from elsewhere selects only to the first row below it.
 - R-TVR0D: Every piece of host or agent text in the surface, controls and transcript alike, is escaped (R-07RYQ).
 - R-Q52B9: A directly integrated agent's transcript and prompt editor draw at the terminal text size and step with it.
   Transcript times, stats, quiet notices and the values on the prompt strip are one point smaller, down to the smallest
@@ -791,6 +791,7 @@ covers can't be clicked, and a selection dragged onto it from elsewhere ends at 
 less far where they have to, so that no row passes behind the header or the scrollbar unseen. Copying is in R-Z6HX9.
 
 enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_reply_table_reads_as_columns,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/reach.rs::a_screen_reader_that_connects_late_gets_every_row,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::vertical_turns_over_a_table_scroll_as_over_prose,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_sideways_swipe_pans_one_table,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::the_keyboard_reaches_and_pans_a_wide_table,

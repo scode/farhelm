@@ -50,6 +50,8 @@ pub(super) enum Stage {
     RowsPlaced,
     RowsPrepainted,
     RowsPainted,
+    /// Blank spaces for rows left out that were in view, which there must be none of ([`super::geometry`]).
+    GapsSeen,
     /// Rows searched for a link under a resting pointer.
     LinkRowsScanned,
     /// Times the view set where the transcript is scrolled to.

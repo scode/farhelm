@@ -41,11 +41,14 @@ links are found and followed.
   not laid out. Rebuild rows on generation bumps, reusing unchanged index entries. A work-group header is the same row
   only while everything it says is the same. Clock ticks leave generation, row identity and selection alone (detail).
   Keep each row's exact height from frame to frame, apart from its content and from what is drawn, and measure it again
-  only once something it depends on may have changed (detail). Panning redraws without rebuilding row content. Keep
-  sparse rows sparse, bound per-table adaptive sizing evidence and live rescoring (retaining no `ShapedLine` per cell,
-  zero rescoring on clock/spinner ticks), and retire horizontal and sizing state with its table occurrence (dropping
-  stale evidence on replacement, eviction or metric change). A waiting form is held apart from the items too, and a trim
-  never touches it.
+  only once something it depends on may have changed (detail). While assistive technology is not active
+  (`!window.is_a11y_active()`) and no test driver looks (`!window.driver_enabled()`), leave out a table's rows that are
+  out of reach and whose height is known, with blank space of exactly that height in their place. Within reach are one
+  view's height beyond the view and whatever a pane that gets higher or wider could show in the same frame, so that no
+  frame shows that space (detail). Panning redraws without rebuilding row content. Keep sparse rows sparse, bound
+  per-table adaptive sizing evidence and live rescoring (retaining no `ShapedLine` per cell, zero rescoring on
+  clock/spinner ticks), and retire horizontal and sizing state with its table occurrence (dropping stale evidence on
+  replacement, eviction or metric change). A waiting form is held apart from the items too, and a trim never touches it.
 
 **Focus**
 
@@ -300,10 +303,11 @@ row. It holds no text, a press in it selects nothing, and it never counts as out
 second scroller and no animation, and whatever changes V or H (wrapping, a fold, the zoom, the prompt area's height, a
 new snapshot) changes the gap in the same layout pass.
 
-`RowPlaces::read` takes the rows' places from the origin of the viewport after that layout and before the scroller
-prepaints, so they include the gap once, and everything that asks where a row is (the reader's anchor, pinned headings,
-selection) uses those. The offset is recorded after GPUI's clamp. A gap that grows or shrinks moves every row without a
-scroll, which ends a press under way (R-NFHM0).
+`Geometry::read` takes the drawn rows' heights and the first one's place, from the origin of the viewport, after that
+layout and before the scroller prepaints. The other rows are placed by their heights (R-9AFFA), drawn or not, so all
+places include the gap once, and everything that asks where a row is (the reader's anchor, pinned headings, selection)
+uses those. The offset is recorded after GPUI's clamp. A gap that grows or shrinks moves every row without a scroll,
+which ends a press under way (R-NFHM0).
 
 Following is an explicit state, not a reading of the scroll position. Reaching the bottom sets it (a wheel or the scroll
 keys stopping within a 2 px rounding allowance of it, End), and so do the pill, sending a prompt and sending `/clear`
@@ -339,10 +343,11 @@ counts another call, settles on the turn's time or loses it is the same row. Inc
 Count a change of default on live finish only once, never again when a snapshot replays it.
 
 Keep the last layout's row positions per item in `SinceDraw`, tracking the outer and the inner group heading separately
-from the member's own rows. When a collapse takes the reader's row away, the innermost heading that still stands for it
-takes its place, no higher than the top of the view. Keep the first surviving row at or below the top of the viewport at
-its previous pixel offset, allowing for a new trim marker. A trim, fold, regrouping, full-body toggle or change in a
-tool's row count must preserve that row even in the frame that hides startup notices above it.
+from the member's own rows. These are row numbers. Where such a row was on screen comes from `Geometry`, for one that
+was not drawn as well. When a collapse takes the reader's row away, the innermost heading that still stands for it takes
+its place, no higher than the top of the view. Keep the first surviving row at or below the top of the viewport at its
+previous pixel offset, allowing for a new trim marker. A trim, fold, regrouping, full-body toggle or change in a tool's
+row count must preserve that row even in the frame that hides startup notices above it.
 
 Through table reflow keep the first surviving readable logical row below any pinned heading at its pixel inset where
 possible. Count logical rows within a reply separately. Reclassification, delimiter removal, wrapping and sticking are
@@ -406,7 +411,8 @@ test:tests/tables.rs::panning_does_not_follow_new_output,
 test:tests/tables.rs::a_table_forms_when_its_delimiter_completes, test:tests/tables.rs::a_reattach_counts_no_delimiter,
 test:tests/tables.rs::a_table_that_rewraps_keeps_the_readers_place,
 test:tests/tables.rs::a_heading_that_comes_into_view_covers_no_row,
-test:tests/tables.rs::redraws_move_nothing_while_a_heading_is_pushed_out
+test:tests/tables.rs::redraws_move_nothing_while_a_heading_is_pushed_out,
+test:tests/reach.rs::leaving_out_rows_shows_in_nothing, test:tests/reach.rs::a_much_wider_pane_shows_no_blank_space
 
 ### R-9AFFA: The bounded model and the row cache
 
@@ -472,14 +478,35 @@ says or how it is folded, whether it ends a prompt's band, the pane's width, the
 columns of its table, or the number of characters in the time beside it. Panning, a selection, a hover, a pulse and a
 tick that changes no such number measure nothing. Keep heights as whole numbers of the display's own pixels, which is
 how GPUI lays rows out, so that adding them up drifts at no display scale. The gap above a short transcript (R-Q76YA) is
-part of every place, once. Keep nothing of a finished frame's layout, no GPUI `LayoutId` in particular. Every frame
-still lays out every row, and in debug builds checks the kept heights and the places against that.
+part of every place, once. Keep nothing of a finished frame's layout, no GPUI `LayoutId` in particular. In debug builds
+every row that is drawn checks its height and its place.
 
 A model change keeps the heights of the rows at the beginning and at the end that are the same rows saying the same, and
 measures those in between. That also goes for a trim, a replacing snapshot and `/clear`, which usually leave neither end
 as it was, except that the line saying that earlier transcript isn't shown can keep its height. Nothing looks for other
 rows that stayed. A view that is made again starts without any height. A height never passes to another row with the
 same text, index or length.
+
+A row of a table's body is left out of a frame when it is out of reach. The table's tools, heading and scrollbar are
+always drawn, so every Tab stop is there in its place (R-7Q1B1). One element with the exact height of the rows it stands
+for takes their place. It draws nothing, has no meaning to a screen reader and takes no pointer event. Leave a row out
+only if its height is known. That makes the first frame of a snapshot, and one after a new text size, display scale or
+column width, draw every row it has no height for. Only the first frame of a pane with another width goes by the old
+width's heights, and only for rows out of view (below).
+
+Choose the rows before the layout, from the one place the frame holds still: the end while following, else the reader's
+row and its inset (R-Q76YA). Everything that moves the transcript (the wheel, the scroll keys, End, a focus reveal) sets
+the offset before that, so a jump is drawn whole in its own frame (R-6A4K7). Go on for one view's height beyond the view
+in both directions, by its height in the last frame. Draw at least enough rows to fill the window if each were one line
+high. That is for a pane that got higher or wider, which only the layout finds out: more rows can be in view then, and
+every row can be lower. The frame of another width wraps the drawn rows to it (a table's columns follow in the next
+one), so no blank space is in view. The space for the others, and with it how far the transcript can be scrolled, still
+has the old width's heights. That frame asks for one more, which measures the rest.
+
+Draw every row while assistive technology is active, since in GPUI only what is drawn can be read (R-PW8TS, R-R6TZG).
+Ask `window.is_a11y_active()` on every frame, never whether it is merely enabled. Draw every row for a driver of the
+window as well, which looks for elements by name out of view too. Both take effect in the frame that follows the change.
+Tests can choose to draw every row or to leave rows out for a driver, to compare the two. The app can't.
 
 Which times are about to get another number of characters is kept by when they will (`Clocks`), and so is whether the
 view needs the ages' clock, the one-second clock or neither (R-S3PJN). While the model stays the same, a frame on which
@@ -517,7 +544,9 @@ test:tests/geometry.rs::a_time_is_measured_again_when_it_gets_wider,
 test:tests/geometry.rs::a_clock_set_back_makes_times_narrower,
 test:tests/geometry.rs::nothing_is_left_of_rows_that_were_replaced,
 test:crates/gui/farhelm-gui/src/session_list/age.rs::an_age_keeps_its_width_until_it_is_said_to_change,
-test:crates/gui/farhelm-gui/src/components/tests/clock.rs::a_clock_keeps_its_width_until_it_is_said_to_change, review
+test:crates/gui/farhelm-gui/src/components/tests/clock.rs::a_clock_keeps_its_width_until_it_is_said_to_change,
+test:tests/reach.rs::a_frame_builds_the_table_rows_in_reach, test:tests/reach.rs::leaving_out_rows_shows_in_nothing,
+test:tests/reach.rs::a_jump_draws_what_it_goes_to_at_once, review
 
 ### R-40VYY: Focus goes on to the editor
 
@@ -1320,18 +1349,20 @@ probe answers nothing until its row has been painted. Only a row or cell that ho
 are kept only for the rows with one, by row index (`TranscriptLinks`), so looking for the link under the pointer never
 goes through a long transcript without links. A hover, a press and a refusal's hold are on the row by index and by
 identity (`RowIdentity`), the link's number in the row and what it does; a redraw in which that row does not hold that
-link at that number ends them. The display, and an Escape that puts it away, belong to that hovered copy, so another
-copy of the same address gets its own display. Scrolling, following new output and rows rebuilt in place move text under
-a pointer that has not moved, so after every paint, while the pointer rests over the transcript with no press or
-selection drag under way, the hover is looked up again where the pointer is: a link that moved away loses its hover and
-its display, and one that moved under the pointer gains them unless opening or closing a line, a drawer or a group, or a
-table's layout or pan, put it there (R-Q76YA's scrolling is untouched). A change of the gap above a short transcript
-(R-Q76YA) moves its rows too: new output, a fold, a resize. It drops a link press under way and keeps the release from
-opening or closing a line, a drawer or a group, since what the user pressed is elsewhere now, and a hover ends if its
-link left the pointer. It doesn't arm the hold: a link that new output brings under a resting pointer this way gets its
-usual hover. A fraction of a pixel, as a fractional display scale can produce with nothing changed, is no move. The same
-link found again keeps its hover, its check and any hold, except that all three go when the table under the pointer is
-panned or its columns change, or when the rows move because a pinned heading comes, goes or changes its height.
+link at that number ends them. So does one that leaves the row out (R-9AFFA), which then has no probe and no link. A row
+that comes into reach asks about no file by that alone. Only a pointer on its link does. The display, and an Escape that
+puts it away, belong to that hovered copy, so another copy of the same address gets its own display. Scrolling,
+following new output and rows rebuilt in place move text under a pointer that has not moved, so after every paint, while
+the pointer rests over the transcript with no press or selection drag under way, the hover is looked up again where the
+pointer is: a link that moved away loses its hover and its display, and one that moved under the pointer gains them
+unless opening or closing a line, a drawer or a group, or a table's layout or pan, put it there (R-Q76YA's scrolling is
+untouched). A change of the gap above a short transcript (R-Q76YA) moves its rows too: new output, a fold, a resize. It
+drops a link press under way and keeps the release from opening or closing a line, a drawer or a group, since what the
+user pressed is elsewhere now, and a hover ends if its link left the pointer. It doesn't arm the hold: a link that new
+output brings under a resting pointer this way gets its usual hover. A fraction of a pixel, as a fractional display
+scale can produce with nothing changed, is no move. The same link found again keeps its hover, its check and any hold,
+except that all three go when the table under the pointer is panned or its columns change, or when the rows move because
+a pinned heading comes, goes or changes its height.
 
 A link click needs one primary press and its matching release on the same link. The press also starts a row selection.
 Another press or a release of a different button anywhere in the window cancels both the pending click and the
@@ -1385,6 +1416,8 @@ test:tests/bottom.rs::opening_a_thought_holds_back_the_link_it_lifts,
 test:tests/bottom.rs::a_frame_that_changes_nothing_moves_nothing,
 test:tests/tables.rs::rows_without_links_work_until_they_are_hidden,
 test:tests/tables.rs::a_press_is_not_for_the_same_link_in_another_row,
+test:tests/reach.rs::a_row_that_leaves_reach_takes_its_hover_and_press_along,
+test:tests/reach.rs::rows_that_come_into_reach_ask_about_no_file,
 test:tests.rs::a_printed_url_keeps_its_underscores_on_click,
 test:tests.rs::only_plain_paths_shorten_and_later_links_keep_their_positions,
 test:view.rs::attachment_links_require_the_entire_filename, test:view.rs::an_opened_recording_keeps_its_whole_path,

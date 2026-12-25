@@ -14,6 +14,7 @@ use super::super::columns::tests::WORKERS;
 use super::super::grid::{MEASURED_ROWS, WEIGHED_TABLES};
 use super::super::tally::{self, Stage, counting::Update};
 use super::super::transcript::{MAX_ITEMS, RowText, TRIM_ITEMS, Timing};
+use super::super::view::Rendering;
 use super::*;
 use crate::launcher::view_tests::with_text_system;
 
@@ -320,7 +321,7 @@ impl Harness<'_> {
     }
 
     /// Leave the pointer over the transcript, as a reader does.
-    fn rest_pointer(&mut self) {
+    pub(super) fn rest_pointer(&mut self) {
         self.cx.simulate_mouse_move(REST, None, Modifiers::none());
     }
 
@@ -334,10 +335,10 @@ impl Harness<'_> {
 /// a second. None of them changes what it says, so reading it again would be work for nothing, and with a long reply a
 /// lot of it (R-9AFFA).
 ///
-/// Spec: with a reply that holds two tables and prose, and the pointer resting on no link, each of the three is one pass
-/// that reads no item, parses no reply text, compares no row and makes no sentence. The pass takes every row once
-/// through every stage of drawing. Only the forty rows with a link make a probe for it, and only they are searched for
-/// one under the pointer (R-NFHM0).
+/// Spec: with every row drawn, as for a screen reader, a reply that holds two tables and prose, and the pointer resting
+/// on no link, each of the three is one pass that reads no item, parses no reply text, compares no row and makes no
+/// sentence. The pass takes every row once through every stage of drawing. Only the forty rows with a link make a probe
+/// for it, and only they are searched for one under the pointer (R-NFHM0).
 #[gpui::test]
 fn drawing_an_unchanged_transcript_reads_none_of_it(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -348,6 +349,7 @@ fn drawing_an_unchanged_transcript_reads_none_of_it(cx: &mut TestAppContext) {
     ));
     let rows = h.rows().len();
     assert_eq!(rows, 2 * 201 + 12, "the premise: two tables and prose");
+    h.draw(Rendering::Whole);
     h.rest_pointer();
     let steps: [(_, fn(&mut Harness)); 3] = [
         ("a pulse", |h| h.pulse()),
@@ -756,13 +758,13 @@ fn benchmark(fixture: Fixture) {
         let (_, before) = bench.h.scroll();
         bench.h.send(DirectAgentOutput::Notice {
             kind: NoticeKind::Info,
-            text: (0..60).map(|line| format!("note {line}\n")).collect(),
+            text: (0..120).map(|line| format!("note {line}\n")).collect(),
         });
         bench.h.turn_wheel(-1e7);
         let (offset, now) = bench.h.scroll();
         assert_eq!(offset, -now, "the premise: at the end");
         let view = bench.h.read(|view, _| view.scroll_view().size.height);
-        assert!(now - before >= view, "the premise: it left the view");
+        assert!(now - before >= view * 2., "the premise: it left reach");
         bench.step("pulse with it out of view", 40, |h, _| h.pulse());
         bench.h.cx.simulate_accessibility_activation();
         bench.step("pulse with a screen reader", 20, |h, _| h.pulse());
