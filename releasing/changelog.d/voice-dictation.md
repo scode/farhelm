@@ -38,6 +38,10 @@ you're looking at something else, a notice says where it is. If the session has 
 to the open one. Until it's sent or discarded, the recording is saved on your computer, readable only by you. Quitting
 or a crash can cost about the last second.
 
+If you press Send while Farhelm is listening and macOS doesn't close the microphone within 10 seconds, Farhelm sends
+nothing, says so and keeps the recording, which may lack the last moment of speech. You can send it from its session or
+record again.
+
 An open recording keeps the session's Tensorlake sandbox awake, even while the microphone opens. If the microphone
 takes 10 minutes to open, Farhelm stops, keeps what you had already recorded and shows a notice. A kept recording
 doesn't keep the sandbox awake. Ending or cancelling a recording restarts the full idle interval, which can add to your

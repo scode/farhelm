@@ -4,6 +4,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 ## Decisions
 
+- 2026-12-24 (R-22S1P): the maintainer chose to fix the rare cases where Farhelm "would act wrongly or leave you stuck".
+  Send waiting without end for macOS to close the microphone is one of them. Nobody has seen macOS hang there. The
+  planner chose the ten seconds, because closing can be slow and a report that comes too early costs another Send, and
+  chose to keep the recording without sending it, because its last moment may be missing. Source: triage outcome
+  `voice-send-waits-forever-for-microphone.md`, plan `voice-stops-and-sends`.
 - 2026-12-24 (R-22S1P, R-EX0PX, R-06NS4, R-37E83): the maintainer chose to keep dictated speech, saved privately on the
   user's computer, until it is delivered or discarded (R-2P4J5). A timeout, a failed microphone and Quit no longer
   discard audio, and a local file is needed after all. One holder for every recording, rather than one copy of the

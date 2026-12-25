@@ -46,9 +46,10 @@ once confirmed (R-2P4J5).
 - R-22S1P: Only the first nonempty PCM buffer signals readiness, even if silent. Publish RMS atomically without
   per-buffer redraws. Report input loss. Bound each opening (including live switches) with a ten-minute
   `ticker::Deadline` that survives Send during opening. On expiry stop, keep earlier audio, release `RecordingActivity`
-  immediately and post a persistent, actionable `Notice::VoiceInputFailed` even in an inactive window. Cancellation or
-  an interruption prevents a late grant, callback or chunk from starting, reviving or affecting capture; only
-  cancellation discards the audio already received. Preserve shutdown warnings (R-2P4J5).
+  immediately and post a persistent, actionable `Notice::VoiceInputFailed` even in an inactive window. Bound a Send from
+  Listening with a ten-second one, whose expiry counts as input loss. Cancellation or an interruption prevents a late
+  grant, callback or chunk from starting, reviving or affecting capture; only cancellation discards the audio already
+  received. Preserve shutdown warnings (R-2P4J5).
 - R-EX0PX: Frame mono 16 kHz signed 16-bit little-endian PCM in memory with a 44-byte WAV header. Keep the first
   9,600,000 samples and signal when the ten-minute cap is reached.
 - R-37E83: One app-wide holder owns undelivered recordings, their files and their uploads, and outlives views and
@@ -76,14 +77,17 @@ failure if the input goes away.
 
 Each entry into Opening (including a live switch) gets a fresh ten-minute `ticker::Deadline` on the capture. Clear it
 when the current stream enters Listening. Send during opening keeps the original deadline until completion or
-cancellation. The deadline must run even in an inactive window. On expiry stop, keep the earlier audio, release
-`RecordingActivity` immediately and post a persistent `Notice::VoiceInputFailed` with a next step (R-2P4J5). After any
-cancellation or interruption, a late grant, stream callback or chunk of audio must never start capture, revive it or
-affect a later recording. Only cancellation discards the audio already received. Still report a warning if macOS cannot
-confirm shutdown.
+cancellation. Send from Listening starts a ten-second deadline for the recorder's final report, and a second Send
+doesn't restart it. On expiry, handle it as a failed input: keep what was heard with the reason and send nothing
+(R-MC1DX). An opening's deadline must run even in an inactive window. When it expires, stop, keep the earlier audio,
+release `RecordingActivity` immediately and post a persistent `Notice::VoiceInputFailed` with a next step (R-2P4J5).
+After any cancellation or interruption, a late grant, stream callback or chunk of audio must never start capture, revive
+it or affect a later recording. Only cancellation discards the audio already received. Still report a warning if macOS
+cannot confirm shutdown.
 
 enforced_by: test:tests.rs::level_tracks_only_latest_buffer,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_send_cannot_extend_a_stalled_opening,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_send_gives_up_on_a_microphone_that_never_closes,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_retry_gets_a_full_opening_wait,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_opening_times_out_in_an_inactive_window,
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::voice_listening_outlasts_the_opening_deadline, review

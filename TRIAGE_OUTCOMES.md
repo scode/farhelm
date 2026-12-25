@@ -5043,31 +5043,6 @@
   lines, tests included.
 - Execution: planned in `plans/queue/trash-counts-and-warnings.md`
 
-## voice-send-waits-forever-for-microphone.md
-
-- Outcome: `fix code`
-- Assessment: You dictate a prompt and press Send. The recording controls disappear while Farhelm waits for macOS to
-  close the microphone. If macOS never finished, nothing would tell you, the voice shortcut would do nothing, and your
-  words would not arrive until you switched sessions, which discards them. Unresolved. Checked on main (`230cbcdb1`) by
-  reading the code, not reproduced. Confirmed in the source: voice/controller.rs `event` clears the deadline once
-  listening starts, `stop` sets none for Send, `status` hides the controls, `active` turns off Escape and press_shortcut
-  swallows the shortcut while a Send is out. The recorder reports the end only after AudioQueueStop and
-  AudioQueueDispose return (farhelm-desktop/src/voice.rs, `Queue::close` and the end of `record`); its own five-second
-  check runs before that. Not confirmed: that those calls can hang. The file only says that disposal may be slow. Not
-  verified: Whether macOS can really block there without end. Only an observed hang or Apple's documentation would
-  settle it. Bucket: `other`. other is right while the hang is not established; an observed one would make it highest,
-  since dictated text could be lost.
-- Decision: One question settled 25 findings: "Can these very rare cases stay as they are, although the result would
-  matter?" The maintainer chose "Fix the 13 where Farhelm would act wrongly or leave you stuck, leave the rest" on
-  2026-12-24: Fixes the cases where Farhelm acts on a machine or service it didn't check, weakens an approval, leaves an
-  agent running unseen, or loses your words or a control you need. Leaves lost notices after a double failure, very
-  narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
-  harmless twice in November. For this finding that means `fix code`.
-- Completion criteria: Start a short deadline when Send stops a listening microphone, and report it when it passes. Best
-  done after keep-dictated-speech, which can then offer the kept recording. About 50 lines, tests included. Do this
-  after the plan `keep-dictated-speech`, which changes the same code. (With `voice-blur-and-tab-switch-untested.md`.)
-- Execution: planned in `plans/queue/voice-stops-and-sends.md`
-
 ## deletion-failed-card-names-missing-retry.md
 
 - Outcome: `fix code`

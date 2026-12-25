@@ -2673,6 +2673,89 @@ mod voice {
         assert!(transfers.take().is_empty());
     }
 
+    /// Once Send has hidden the pill, only the recorder's answer ends the
+    /// recording. Should macOS never close the microphone, the user would be
+    /// left with a dead shortcut and no word about their prompt. After ten
+    /// seconds what they said waits for them instead, the host may sleep and
+    /// they can record again. A second Send mustn't push that moment back, and
+    /// an answer after it mustn't send anything.
+    #[gpui::test]
+    fn voice_send_gives_up_on_a_microphone_that_never_closes(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        listen(&mut fleet, &mic, 0);
+        say(&mut fleet, &mic, 0, vec![1, 2]);
+        fleet.cx.update(|window, cx| controller::send(window, cx));
+        settle(fleet.cx);
+        assert_draining(&mut fleet, &mic, 0, &mut transfers);
+        test_support::advance(fleet.cx, Duration::from_secs(9));
+        fleet.cx.update(|window, cx| controller::send(window, cx));
+        settle(fleet.cx);
+        assert_draining(&mut fleet, &mic, 0, &mut transfers);
+        assert_eq!(fleet.helm.recording_host(), Some(2));
+        test_support::advance(fleet.cx, Duration::from_secs(1));
+        assert_kept(
+            &mut fleet,
+            "The microphone didn't close in time, so nothing was sent. What was recorded so far is kept so you can send it. If your Mac still shows the microphone in use, send the recording first if you can, then quit and reopen Farhelm.",
+        );
+        assert!(
+            mic.starts.borrow()[0]
+                .events
+                .try_send(VoiceEvent::Finished {
+                    samples: vec![3],
+                    capped: false,
+                })
+                .is_err(),
+            "a late answer has nobody to go to"
+        );
+        settle(fleet.cx);
+        assert!(transfers.take().is_empty());
+        let first = kept(&mut fleet).unwrap().id;
+        assert_eq!(fleet.cx.update(|_, cx| recordings::recorded(first, cx)), 2);
+
+        listen(&mut fleet, &mic, 1);
+        assert_eq!(mic.starts.borrow()[1].remaining, MAX_SAMPLES);
+        assert_eq!(fleet.helm.recording_host(), Some(2));
+    }
+
+    /// Closing can be slow without being stuck. An answer within the ten
+    /// seconds is an ordinary Send, and its deadline must not strike the next
+    /// recording.
+    #[gpui::test]
+    fn voice_send_waits_for_a_slow_close(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        listen(&mut fleet, &mic, 0);
+        fleet.cx.update(|window, cx| controller::send(window, cx));
+        settle(fleet.cx);
+        assert_draining(&mut fleet, &mic, 0, &mut transfers);
+        test_support::advance(fleet.cx, Duration::from_secs(9));
+        let answer = hand_off(&mut fleet, &mic, 0, false, &mut transfers);
+        assert_delivery(&mut fleet, answer, true, "slow close");
+
+        listen(&mut fleet, &mic, 1);
+        test_support::advance(fleet.cx, Duration::from_secs(2));
+        assert!(fleet.cx.update(|_, cx| controller::active(cx)));
+        assert!(!mic.starts.borrow()[1].events.is_closed());
+    }
+
+    /// With nothing heard there is no recording to carry the reason, so the
+    /// pill has to come back with it.
+    #[gpui::test]
+    fn voice_send_that_heard_nothing_still_explains_a_stuck_microphone(cx: &mut TestAppContext) {
+        let (mut fleet, mic, mut transfers) = live(cx);
+        listen(&mut fleet, &mic, 0);
+        fleet.cx.update(|window, cx| controller::send(window, cx));
+        settle(fleet.cx);
+        assert_draining(&mut fleet, &mic, 0, &mut transfers);
+        test_support::advance(fleet.cx, Duration::from_secs(10));
+        let status = fleet.cx.update(|_, cx| controller::status(cx).unwrap());
+        assert!(
+            matches!(&status.phase, controller::Phase::Error(reason) if reason.contains("so nothing was recorded or sent"))
+        );
+        assert_eq!(kept(&mut fleet), None);
+        assert_eq!(fleet.helm.recording_host(), None);
+        assert!(transfers.take().is_empty());
+    }
+
     /// Five minutes opening and eight listening exceed the opening deadline.
     /// The controller must keep listening until the recorder reports the
     /// sample limit or the user ends the recording.
