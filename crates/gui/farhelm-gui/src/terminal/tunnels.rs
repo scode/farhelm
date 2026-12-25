@@ -43,11 +43,12 @@
 //!   (`:local → host:remote`, the host cut short before either port) or a count, the full mapping in its hover help and
 //!   accessible name. It opens a list ([`TunnelList`]) with a close button per tunnel and Close all, which closes the
 //!   tunnels shown when it was pressed, one after another, going on past failures and keeping the failed ones with their
-//!   reasons. The list and closing work while the host is offline, as the helm keeps the listeners.
-//! - **Failures** show in one notice ([`Tunnels::notice`], a line per failure), drawn under the top row, or inside
-//!   the list while it is open, which would otherwise cover it. The last read's failure stays until a read succeeds;
-//!   the last action's failures stay until the next open or close starts, and no read, failed or not, puts them away
-//!   (R-14Z7Z). Dismiss clears both. A declined warning shows nothing.
+//!   reasons. While the host is offline the helm keeps the listeners but they carry nothing (R-PSNSB), which the list
+//!   says; the list and closing still work.
+//! - **Failures** show in one notice ([`Tunnels::notice`], a line per failure), drawn under the top row, or inside the
+//!   list while it is open, which would otherwise cover it. The last read's failure stays until a read succeeds; the
+//!   last action's failures stay until the next open or close starts, and no read, failed or not, puts them away
+//!   (R-14Z7Z). Dismiss clears both. A declined warning adds nothing and leaves an earlier failure up.
 //! - **Across a session switch** (R-G4KWT). Choosing another session drops the session's views (unless the pane parks
 //!   them while a direct agent holds submitted work, R-CZFGC), so what must outlive them is kept per session rather
 //!   than per view ([`SessionTunnels`]): the last action's failures, so returning shows them until they are dismissed,
@@ -602,7 +603,9 @@ impl Tunnels {
     /// called for a link [`Tunnels::destination`] offered a tunnel for, so the helm already confirmed a remote host.
     ///
     /// The warning is [`ask_consent_about`]'s: a refused consent save shows inside it, not in this state's notice, and
-    /// the open is sent only once the save is stored with the warning still up and this state still alive.
+    /// the open is sent only once the save is stored with the warning still up and this state still alive. Until then
+    /// nothing has started, so an earlier action's failures stay in the notice: cancelling must not put away a message
+    /// the user has not dismissed.
     pub(crate) fn open(
         &mut self,
         url: String,
@@ -610,7 +613,6 @@ impl Tunnels {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.set_failures(Vec::new(), cx);
         if consented(cx) {
             self.send_open(url, cx);
             return;
@@ -626,7 +628,9 @@ impl Tunnels {
     }
 
     /// Send the open command for `url` on the session's tunnel key; a refusal goes to the notice, a success re-reads.
+    /// This is where an open starts, so this is where the last action's failures go (R-G4KWT).
     fn send_open(&mut self, url: String, cx: &mut Context<Self>) {
+        self.set_failures(Vec::new(), cx);
         let Ok(path) = ApiPath::api(&["sessions", &self.session, "tunnels", "open"]) else {
             return;
         };
@@ -1413,7 +1417,7 @@ impl Render for TunnelList {
                 div()
                     .text_size(px(11.))
                     .text_color(theme::color(palette.fg_1))
-                    .child("Open tunnels stay active even if the host goes offline"),
+                    .child("Open tunnels pause while the host is offline and work again when it returns"),
             );
         let rows = listeners.iter().map(|listener| {
             let sentence = HostSentence::new(format!("session-tunnel-mapping-{}", listener.id))

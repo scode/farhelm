@@ -7226,6 +7226,81 @@ fn with_consent_a_cmd_click_opens_at_once_and_a_refusal_shows_until_dismissed(
     assert_eq!(h.helm.commands(), []);
 }
 
+impl Harness<'_> {
+    /// A session whose last open the helm refused, with consent withdrawn since, so the next Cmd-click asks the warning
+    /// again. The link is a few rows down, where the refusal's notice doesn't cover it. Leaves the warning up.
+    fn warned_again_after_a_refused_open(&mut self) {
+        self.on_a_mac();
+        self.tunnel_consent(true);
+        self.attach_rows(
+            serde_json::json!([[6, text_row(LOOPBACK_LINE, false)]]),
+            serde_json::json!([]),
+        );
+        let owner = self.owner.clone();
+        self.choose(&owner);
+        let on = self.at_cell(12, 6);
+        self.rest_on(on);
+        self.answer_tunnel_read(true);
+        test_support::show_next_frame(self.cx);
+        self.click_with(on, cmd());
+        let open = self.open_sent();
+        let refusal = serde_json::json!("the helm is shutting down");
+        self.helm.reply(open, 409, Some(refusal));
+        settle(self.cx);
+        self.answer_tunnel_read(true);
+        self.tunnel_consent(false);
+        self.answer_tunnel_read(true);
+        test_support::show_next_frame(self.cx);
+        self.assert_refusal_kept();
+        self.click_with(on, cmd());
+        let asks = self.cx.debug_bounds("prompt").is_some();
+        assert!(asks, "the premise: the warning asks again");
+        self.assert_refusal_kept();
+    }
+
+    /// The one command sent since the last look was an open; its id.
+    fn open_sent(&mut self) -> u64 {
+        let post = farhelm_helm_client::Method::Post;
+        test_support::one_command(&mut self.helm, post, "/api/sessions/s1/tunnels/open").0
+    }
+
+    fn assert_refusal_kept(&mut self) {
+        let shown = self.drawn_tunnel_notice();
+        assert_eq!(shown.as_deref(), Some("the helm is shutting down"));
+    }
+}
+
+/// Why this matters: a failure stays until it is dismissed or the next open starts (R-G4KWT). Cmd-click used to put it
+/// away before the warning was answered, so cancelling lost a message nobody had dismissed
+/// (`trailing-tunnel-open-clears-failures-before-consent`).
+///
+/// Specification: with a refused open's notice up and consent withdrawn, a Cmd-click asks the warning and Cancel
+/// answers it. The notice stays through both, and nothing is sent.
+#[gpui::test]
+fn a_cancelled_warning_keeps_the_last_tunnel_failure(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.warned_again_after_a_refused_open();
+    click(h.cx, "prompt-cancel");
+    h.assert_refusal_kept();
+    assert_eq!(h.helm.commands(), []);
+}
+
+/// The other answer to the same warning. Specification: after Allow the notice stays while the consent save is out, and
+/// goes when the save is stored and the open is sent.
+#[gpui::test]
+fn an_allowed_open_puts_the_last_tunnel_failure_away_once_it_is_sent(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.warned_again_after_a_refused_open();
+    click(h.cx, "prompt-confirm");
+    let put = farhelm_helm_client::Method::Put;
+    let (save, _) = test_support::one_command(&mut h.helm, put, "/api/preferences");
+    h.assert_refusal_kept();
+    h.helm.reply(save, 204, None);
+    settle(h.cx);
+    h.open_sent();
+    assert_eq!(h.drawn_tunnel_notice(), None);
+}
+
 /// A printed loopback address with a tunnel hint is disclosed like a program's hyperlink, so its display is a
 /// safeguard too: the hint is what tells the user a plain click reaches this Mac rather than the remote host, and the
 /// old app refused a click on such an address, raw or tunneled, while its display was not fully visible. Specified:
@@ -8275,7 +8350,8 @@ fn a_consent_change_during_the_first_read_reads_again(cx: &mut TestAppContext) {
 /// R-SGXW9, R-Z7T07: "The pill's list offers a close per listener and Close all", and "Escape closes the tunnel list
 /// and returns focus as R-DK175 says (the pill if it held focus)". Both click rules run because only Linux's has the
 /// click on the pill focus it. Specified: pressing the pill draws the list with focus inside it, on Close all; Escape
-/// closes it, with focus back where it was before the press under macOS's click rule, and on the pill under Linux's.
+/// closes it, with focus back where it was before the press under macOS's click rule, and on the pill under Linux's. The
+/// list says that tunnels pause while the host is offline (R-PSNSB); it used to say that they stay active.
 #[gpui::test]
 fn the_pill_opens_its_list_and_escape_returns_focus_where_it_was(cx: &mut TestAppContext) {
     let mut h = remote_harness(cx);
@@ -8296,6 +8372,10 @@ fn the_pill_opens_its_list_and_escape_returns_focus_where_it_was(cx: &mut TestAp
             Some(tunnels::CLOSE_ALL_ID),
             "with focus on Close all"
         );
+        let note = "Open tunnels pause while the host is offline and work again when it returns";
+        let nodes = test_support::frame(h.cx);
+        let listed = crate::session_list::tests::texts_within(&nodes, tunnels::LIST_ID);
+        assert!(listed.iter().any(|text| text.text == note), "{listed:?}");
         keys(h.cx, "escape");
         settle(h.cx);
         assert!(

@@ -470,4 +470,5 @@ test:attached/tests.rs::a_tunnel_close_refused_while_another_session_is_open_sho
 test:attached/tests.rs::a_reset_drops_a_kept_tunnel_failure,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_tunnel_open_refused_after_switching_away_shows_in_the_transcript_on_return,
 test:attached/tests.rs::a_busy_refusal_during_close_all_outlasts_the_close,
-test:attached/tests.rs::close_all_keeps_its_failures_and_a_busy_refusal_said_while_it_ran
+test:attached/tests.rs::close_all_keeps_its_failures_and_a_busy_refusal_said_while_it_ran,
+test:attached/tests.rs::a_cancelled_warning_keeps_the_last_tunnel_failure
