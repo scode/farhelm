@@ -42,6 +42,7 @@ use crate::session_list::tests::{
     acknowledge_commands, carrying, change, inside, listing, open_main, painted, preferences,
     session,
 };
+use crate::sign_in::tests::{question, questions};
 use crate::test_support::drawn;
 use crate::test_support::{self, any_open, focused_id, frame, meta};
 use crate::{assets, bootstrap, layers};
@@ -1816,6 +1817,7 @@ fn each_avatar_draws_its_dot_and_names_its_phase(cx: &mut TestAppContext) {
                 "host-rail-update-1",
                 "host-rail-ring-1",
                 "host-rail-warning-1",
+                "host-rail-sign-in-1",
             ],
         ),
         (
@@ -1824,6 +1826,7 @@ fn each_avatar_draws_its_dot_and_names_its_phase(cx: &mut TestAppContext) {
                 "host-rail-update-2",
                 "host-rail-ring-2",
                 "host-rail-warning-2",
+                "host-rail-sign-in-2",
             ],
         ),
         (
@@ -1832,6 +1835,7 @@ fn each_avatar_draws_its_dot_and_names_its_phase(cx: &mut TestAppContext) {
                 "host-rail-update-3",
                 "host-rail-ring-3",
                 "host-rail-warning-3",
+                "host-rail-sign-in-3",
             ],
         ),
     ] {
@@ -1871,6 +1875,34 @@ fn each_avatar_draws_its_dot_and_names_its_phase(cx: &mut TestAppContext) {
             "{state:?}"
         );
     }
+}
+
+/// Why this matters: the amber key marks, on the rail itself, a host that waits for the user or needs a sign-in
+/// (R-GN80N). The dot can't stand in for it: it follows the host's phase, and its amber is shared with other phases.
+/// Specified: beside the local host, a remote with an open sign-in question and one that needs a sign-in each draw
+/// the key, and the local host does not.
+#[gpui::test]
+fn only_hosts_that_wait_for_or_need_a_sign_in_draw_the_key(cx: &mut TestAppContext) {
+    let listed = [
+        status_host(1, "local", connected()),
+        status_host(2, "ssh", connecting(1, None)),
+        status_host(3, "ssh", HostStateView::SignInNeeded),
+    ];
+    let (mut fake, cx) = open_main(
+        cx,
+        vec![
+            listing(&[], &[]),
+            status_hosts(&listed),
+            status_progress(&[]),
+            questions(&[question("q", 2, "Password:", false)]),
+        ],
+    );
+    answer_everything(&mut fake);
+    test_support::settle(cx);
+    assert!(drawn(cx, "host-rail-dot-1"), "the premise: the rail shows");
+    assert!(!drawn(cx, "host-rail-sign-in-1"));
+    assert!(drawn(cx, "host-rail-sign-in-2"), "an open question");
+    assert!(drawn(cx, "host-rail-sign-in-3"), "sign-in needed");
 }
 
 /// Why this matters: R-X5SGW: "an available update adds a badge", and R-8NRSF: "The Hosts control at the foot of the

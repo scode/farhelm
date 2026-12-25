@@ -77004,3 +77004,63 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `syzszrqpzvty`, bookmark
   `plan/tests-gui-hosts-and-settings/03-add-host-and-permissions`,
   [#6509](https://github.com/scode/farhelm/pull/6509/changes).
+
+## host-phase-words-test-omits-sign-in.md
+
+- Outcome: `fix code`
+- Assessment: A test checks the status words and color shown for each host state, but leaves out the sign-in states and
+  a machine managed by another Farhelm. A wrong word or color there could slip through. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. crates/gui/farhelm-gui/src/hosts/identity/phase/tests.rs:42-164 has
+  no case for owned-elsewhere, sign-in-needed or waiting-for-sign-in; phase.rs:49-52 words the last two.
+  hosts/tests.rs:1541-1685 uses the sign-in states, but I did not check that it asserts their words or tone. Not
+  verified: Not run. Bucket: `other`.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Add the three missing states to the test's table. About 20 lines, tests included.
+- Execution: Fixed as decided. Change `zxtoqwkyqrru`, bookmark
+  `plan/tests-gui-hosts-and-settings/04-sign-in-states`,
+  [#6510](https://github.com/scode/farhelm/pull/6510/changes).
+
+## host-state-cause-test-skips-sign-in-states.md
+
+- Outcome: `fix code`
+- Assessment: When a host waits for you to sign in, its sessions' rows say so. The test meant to cover the wording for
+  every host state leaves out the two sign-in states and the state where another Farhelm manages the host. A later
+  change could make those rows say they are only waiting, and nobody would learn that they must act. Confirmed. Checked
+  on main (`230cbcdb1`) by reading the code, not reproduced. status.rs:510-528 has separate words for a connection
+  waiting for sign-in, sign-in needed, and a host managed by another Farhelm, and stale_cause (543-551) puts an open
+  sign-in question first. row_tests.rs:396-467 asserts none of them. A search of session_list for the wordings and state
+  names finds only the code and unrelated fixtures (environment_tests.rs:94, attention/tests.rs:61). Not verified:
+  Whether a screenshot golden holds one of the wordings. Bucket: `other`. 'other' is right: the shipped wording is
+  correct.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Assert the three missing states in that test, and add a stale row whose host has an open sign-in
+  question. About 35 lines, tests included.
+- Execution: Fixed as decided. Change `zxtoqwkyqrru`, bookmark
+  `plan/tests-gui-hosts-and-settings/04-sign-in-states`,
+  [#6510](https://github.com/scode/farhelm/pull/6510/changes).
+
+## avatar-marks-test-ignores-sign-in-key.md
+
+- Outcome: `fix code`
+- Assessment: The amber key on a host tells you it needs a sign-in. A future change could make that key vanish, or
+  appear on every host, and ordinary test runs would still pass; only the separate screenshot comparison might show it.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. host_rail/tests.rs,
+  `each_avatar_draws_its_dot_and_names_its_phase` promises 'its connection dot and no other mark' but lists only the
+  update, ring and warning marks. A search of the desktop app's source finds the key's test selector only where it is
+  defined (host_rail/status.rs:203). R-GN80N is `enforced_by: review`. Not verified: That the screenshot scenes would
+  catch it; the pictures were not looked at. Bucket: `other`. `other` is right: a test gap with no known defect.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Add the key to the marks that test expects to be absent, and a small case with a sign-in question
+  open that expects it. About 35 lines, tests included.
+- Execution: Fixed as decided. Change `zxtoqwkyqrru`, bookmark
+  `plan/tests-gui-hosts-and-settings/04-sign-in-states`,
+  [#6510](https://github.com/scode/farhelm/pull/6510/changes).
