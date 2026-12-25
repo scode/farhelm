@@ -511,8 +511,9 @@ impl BackendFailure {
 /// production implementation with only linger faked.
 #[async_trait]
 pub(crate) trait ProvisioningBackend: Send + Sync {
-    /// Prepare the SSH address, host keys and policy together before Uninstall inspects the peer.
-    async fn prepare_uninstall_access(
+    /// Prepare the SSH address, host keys and policy of a Tailscale peer together, for a plan or a confirmed run to
+    /// keep for all of its commands.
+    async fn prepare_tailscale_access(
         &self,
         state_dir: &Path,
         destination: &str,
@@ -836,7 +837,7 @@ impl OfflineBackend {
 #[cfg(test)]
 #[async_trait]
 impl ProvisioningBackend for OfflineBackend {
-    async fn prepare_uninstall_access(
+    async fn prepare_tailscale_access(
         &self,
         _state_dir: &Path,
         _destination: &str,
@@ -1629,9 +1630,10 @@ impl SystemBackend {
                 }
                 .await
             }
-            ProvisioningTarget::Remote { route, .. } => {
+            ProvisioningTarget::Remote { route, prepared } => {
                 async {
-                    self.remote_put(route, source, temporary).await?;
+                    self.remote_put(route, prepared.as_deref(), source, temporary)
+                        .await?;
                     // Only a generation mismatch (79) merits a second merge.
                     // A link or special file (80) can also appear after a missing
                     // file read, so check the type before either hash case.
@@ -1712,7 +1714,7 @@ impl SystemBackend {
         destination: &Path,
         temporary: &Path,
     ) -> Result<ActionOutcome, BackendFailure> {
-        let ProvisioningTarget::Remote { route, .. } = target else {
+        let ProvisioningTarget::Remote { route, prepared } = target else {
             return Err(BackendFailure::own(
                 "uploading a local payload",
                 "local plans have no upload action",
@@ -1735,7 +1737,8 @@ impl SystemBackend {
         }
         self.remove_owned_file(target, temporary).await?;
         let upload = async {
-            self.remote_put(route, source, temporary).await?;
+            self.remote_put(route, prepared.as_deref(), source, temporary)
+                .await?;
             self.require_shell(
                 target,
                 &format!(
@@ -1874,9 +1877,13 @@ impl SystemBackend {
     /// byte growth is the only progress signal, reported on upload stdout.
     /// Local writes into ssh can run ahead of the host and cannot renew the
     /// deadline, including while the final buffered bytes drain remotely.
+    ///
+    /// `prepared` is the target's pinned access, if it has one. The payload
+    /// has to reach the machine that the steps around it check and change.
     async fn remote_put(
         &self,
         route: &crate::access::RemoteRoute,
+        prepared: Option<&crate::ssh::SshAccess>,
         source: &Path,
         remote: &Path,
     ) -> Result<(), BackendFailure> {
@@ -1885,7 +1892,7 @@ impl SystemBackend {
             .map_err(|error| BackendFailure::own("reading staged payload size", error.to_string()))?
             .len();
         let (mut command, status_tag) = self
-            .remote_command(route, upload_script(remote)?, None)
+            .remote_command(route, upload_script(remote)?, prepared)
             .await
             .map_err(|error| {
                 BackendFailure::own("building the payload transfer command", error.to_string())
@@ -4928,6 +4935,7 @@ mod tests {
         let local = backend
             .remote_put(
                 target.route().unwrap(),
+                None,
                 &control.path().join("missing-payload"),
                 &control.path().join("remote"),
             )
@@ -5154,7 +5162,7 @@ mod tests {
             access: crate::ssh::SshAccessKind::UserConfig,
         };
         let error = backend
-            .remote_put(&route, &source, control.path())
+            .remote_put(&route, None, &source, control.path())
             .await
             .unwrap_err();
         assert!(error.context.starts_with("transferring "), "{error:?}");
@@ -5404,7 +5412,7 @@ mod tests {
                 .await
                 .unwrap_err();
             let upload = backend
-                .remote_put(&route, &source, &root.path().join("uploaded"))
+                .remote_put(&route, None, &source, &root.path().join("uploaded"))
                 .await
                 .unwrap_err();
             let probe = backend
@@ -5551,6 +5559,7 @@ mod tests {
                     destination: "held.example".into(),
                     access: crate::ssh::SshAccessKind::UserConfig,
                 },
+                None,
                 &source,
                 &root.path().join("upload"),
             ),

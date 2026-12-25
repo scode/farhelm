@@ -1220,28 +1220,6 @@
   tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/app-starts-and-explains.md`
 
-## tailscale-setup-reresolves-peer-each-step.md
-
-- Outcome: `fix code`
-- Assessment: You confirm setting up or updating a machine you reach by its Tailscale name. If that name moves to
-  another of your machines while the setup runs, the remaining steps happen there. Farhelm is then installed on a
-  machine you didn't choose. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. Every setup
-  command resolves the name again unless access was prepared (crates/farhelm-helm/src/provisioning/backend.rs:1090-1113;
-  access.rs:285-305). Only Uninstall prepares it (provisioning/service.rs:2355-2390). A switch between upload and
-  install fails on the missing temporary file; a switch before the upload isn't noticed. A changed identity fails at the
-  final attach, but only for a host that had one recorded. Not verified: Whether Tailscale names change hands within the
-  minutes a run takes. No loss of sessions or data on the other machine was established. Bucket: `high`. `other` fits
-  better given how unlikely it is and that nothing is lost; the wrong-machine install is what put it in `high`.
-- Decision: One question settled 25 findings: "Can these very rare cases stay as they are, although the result would
-  matter?" The maintainer chose "Fix the 13 where Farhelm would act wrongly or leave you stuck, leave the rest" on
-  2026-12-24: Fixes the cases where Farhelm acts on a machine or service it didn't check, weakens an approval, leaves an
-  agent running unseen, or loses your words or a control you need. Leaves lost notices after a double failure, very
-  narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
-  harmless twice in November. For this finding that means `fix code`.
-- Completion criteria: Resolve the machine once at confirmation and use it for every step, reusing what Uninstall does.
-  About 130 lines, tests included.
-- Execution: planned in `plans/queue/ssh-sign-in-completes.md`
-
 ## older-protocol-host-hides-other-owner.md
 
 - Outcome: `fix code`

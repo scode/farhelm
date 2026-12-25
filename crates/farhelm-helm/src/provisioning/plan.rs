@@ -24,14 +24,15 @@ pub(crate) enum ProvisioningTarget {
     /// route, including a container reached by a local Podman process.
     Remote {
         route: RemoteRoute,
-        /// Uninstall keeps the peer selected during planning for comparison and uses the fresh
-        /// matching access from confirmation for execution. This handle stays out of plan JSON.
+        /// The Tailscale peer that planning selected, and after confirmation the matching one prepared for the run
+        /// (R-HG9BC). `None` on every other route. This handle stays out of plan JSON.
         prepared: Option<Box<crate::ssh::SshAccess>>,
     },
 }
 
 impl ProvisioningTarget {
-    /// Ordinary probes and setup resolve access when their commands run.
+    /// A target that resolves its access when each command runs. Work on a Tailscale host pins its peer into the target
+    /// before the first command.
     pub(crate) fn remote(route: RemoteRoute) -> Self {
         Self::Remote {
             route,

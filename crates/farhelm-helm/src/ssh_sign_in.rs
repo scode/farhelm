@@ -145,9 +145,10 @@ pub(crate) struct SignIn {
     gates: Mutex<HashMap<PathBuf, Weak<AsyncMutex<()>>>>,
 }
 
-/// Most sign-ins prepare their current route. A confirmed Uninstall instead
-/// uses the same access as its batch checks, so both use the same peer and
-/// control socket namespace.
+/// Most sign-ins prepare their current route, including one that planning a
+/// setup starts. Planning's check for a live connection and a confirmed setup,
+/// Update or Uninstall of a Tailscale host instead use the same access as their
+/// batch commands, so both use the same peer and control socket namespace.
 pub(crate) enum SignInAccess<'a> {
     Resolve(ssh::SshAccessKind),
     Prepared(&'a SshAccess),
