@@ -4276,29 +4276,6 @@
 - Completion criteria: Log the error in both places before returning the general message. About 6 lines, tests included.
 - Execution: planned in `plans/queue/replaced-key-keeps-sandboxes.md`
 
-## trailing-stale-unavailable-place-promises-renewal.md
-
-- Outcome: `fix code`
-- Assessment: In the recipe settings, a container machine that is offline, or whose container software is broken, says
-  its prepared image is old and 'runs again at next launch'. No launch can happen there. Why the machine is unavailable
-  shows only when you hover over the disabled Rebuild button. Confirmed. Checked on main (`230cbcdb1`) by reading the
-  code, not reproduced. place_view adds the 'next launch' half whenever the base is supported, without checking
-  unavailable_reason, although the failure text above it does check (crates/farhelm-helm/src/environment/build.rs,
-  freshness block after 633, and the Rebuild-failed text). image_line shows place.reason first and unavailable_reason
-  only when there is none (crates/gui/farhelm-gui/src/settings/recipes/places.rs, around 331), so an old image also
-  hides why the machine is unavailable. R-7Y32C lists 'any reason it is unavailable' among what each row shows. The GUI
-  test an_unavailable_place_explains_its_disabled_rebuild pins the reason as hover help only. A machine left off for a
-  day gets there by itself. Not verified: Not run. Bucket: `other`. other is right: misleading status text; launches
-  there are still refused.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: In the helm, drop the 'next launch' half when the place is unavailable. In the app, show the
-  unavailable reason in the row beside the old-image or failure text. Update the test that pins the old line. About 60
-  lines, tests included.
-- Execution: planned in `plans/queue/containers-leave-nothing-behind.md`
-
 ## trailing-proto-direct-agent-manifest-omits-r-mc1dx.md
 
 - Outcome: `fix spec`

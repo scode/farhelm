@@ -1955,11 +1955,6 @@ consequences.
   — `Tensorlake::clean_recipe` and `Tensorlake::rebuild_recipe` (`tensorlake/hosts.rs:167-189`) drop
   `CleanupRefusal::Storage(_error)` and `StartRefusal::Storage(_)` without logging via `tracing::warn!`.
 
-- [`trailing-stale-unavailable-place-promises-renewal.md`](trailing-stale-unavailable-place-promises-renewal.md) —
-  `RecipeBuilds::place_view` (`environment/build.rs:580-599`) formats stale-preparation `"runs at next launch"` promises
-  whenever `supported` is true without checking `unavailable_reason.is_none()`, displaying launch-renewal promises on
-  unavailable or removed container host rows in Settings → Recipes.
-
 - [`trailing-proto-direct-agent-manifest-omits-r-mc1dx.md`](trailing-proto-direct-agent-manifest-omits-r-mc1dx.md) —
   Spec manifest: `crates/farhelm-proto/src/direct_agent/CONTRACT.md` omits `implements_rules = ["R-MC1DX"]` despite
   enforcing the 10-minute (`600_000` ms) voice recording cap (`DIRECT_AGENT_MAX_RECORDING_MS`).

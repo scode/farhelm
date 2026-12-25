@@ -596,9 +596,12 @@ fn account_actions_follow_the_pushed_place(cx: &mut TestAppContext) {
     assert_eq!(sent(&mut helm), []);
 }
 
-/// A previous build failure stays on the line while the place's current
-/// refusal explains the disabled Rebuild. The user can retry that same
-/// failure as soon as the helm clears the refusal.
+/// A previous build failure stays on the line, and the place's current
+/// refusal stands beside it: a user who reads only the failure would try to
+/// fix the build, although nothing can run on that host. The refusal also
+/// explains the disabled Rebuild on hover. When the refusal is the failure's
+/// words, with or without a cause after them, the line says it once. The user
+/// can retry the failure as soon as the helm clears the refusal.
 #[gpui::test]
 fn an_unavailable_place_explains_its_disabled_rebuild(cx: &mut TestAppContext) {
     const REBUILD: &str = "recipe-rebuild-rust-dev-7";
@@ -616,7 +619,7 @@ fn an_unavailable_place_explains_its_disabled_rebuild(cx: &mut TestAppContext) {
     );
     assert_eq!(
         label_of(cx, "recipe-rust-dev-place-7").as_deref(),
-        Some("build-box · package installation failed")
+        Some("build-box · package installation failed · Podman is not installed")
     );
     assert_eq!(available(cx, REBUILD), Some(false));
     let at = center(cx, REBUILD);
@@ -630,6 +633,35 @@ fn an_unavailable_place_explains_its_disabled_rebuild(cx: &mut TestAppContext) {
     );
     click(cx, REBUILD);
     assert_eq!(sent(&mut helm), []);
+
+    push_places(
+        &mut helm,
+        vec![place(
+            "rust-dev",
+            Some(7),
+            json!({
+                "reason": "Podman is not installed",
+                "unavailable_reason": "Podman is not installed"
+            }),
+        )],
+    );
+    settle(cx);
+    assert_eq!(
+        label_of(cx, "recipe-rust-dev-place-7").as_deref(),
+        Some("build-box · Podman is not installed")
+    );
+
+    // The recipe keeps only the outer sentence of a failed check, while the
+    // host's refusal carries its cause.
+    const FAILED: &str = "could not identify the container host's operating system";
+    let refusal = format!("{FAILED} — connection timed out");
+    let fields = json!({ "reason": FAILED, "unavailable_reason": refusal });
+    push_places(&mut helm, vec![place("rust-dev", Some(7), fields)]);
+    settle(cx);
+    assert_eq!(
+        label_of(cx, "recipe-rust-dev-place-7"),
+        Some(format!("build-box · {refusal}"))
+    );
 
     // The host recovers after the recipe moves to a different provider. The
     // historical error still has a row, and the current base blocks Rebuild.

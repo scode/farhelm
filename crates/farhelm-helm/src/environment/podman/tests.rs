@@ -2010,6 +2010,85 @@ async fn a_first_rebuild_refused_at_admission_shows_its_reason_without_a_recipe_
     assert_eq!(view.reason.as_deref(), Some(failure.as_str()));
 }
 
+/// A software image built now from the `dev` recipe as [`fixture`] saves it,
+/// and the prepared image made from it by this helm's own version.
+fn image_pair() -> (BuiltImage, PreparedImage) {
+    let image = BuiltImage {
+        id: ID.into(),
+        built_at: now(),
+        base: RecipeBase::ManagedUbuntu,
+        packages: vec!["git".into(), "ripgrep".into()],
+        claude_version: None,
+        codex_version: None,
+    };
+    let prepared = PreparedImage {
+        id: ID.into(),
+        prepared_at: now(),
+        farhelm_version: farhelm_proto::BUILD_VERSION.into(),
+        source_image: ID.into(),
+        facts: crate::environment::recipes::PreparedInstallFacts {
+            home: "/home/ubuntu".into(),
+            farhelm_path: "/home/ubuntu/.local/lib/farhelm/farhelm".into(),
+            state_dir: "/home/ubuntu/.local/state/farhelm".into(),
+            farhelm_version: farhelm_proto::BUILD_VERSION.into(),
+        },
+        login: ContainerUser {
+            name: "ubuntu".into(),
+            home: "/home/ubuntu".into(),
+            uid: 1000,
+        },
+    };
+    (image, prepared)
+}
+
+/// No launch can happen at an unavailable container host, so its line must not
+/// promise that the next one renews an old image. Specified: a prepared image
+/// from another Farhelm version reads "Farhelm updated. Preparation runs at
+/// next launch" while the host is available, and "Farhelm updated" alone with
+/// the reason kept beside it while it is not.
+#[farhelm_testtrace::test]
+async fn an_unavailable_place_promises_no_renewal_of_an_old_image() {
+    let (_directory, provider, _commands, place) = fixture().await;
+    provider
+        .edit("dev", place, |state| {
+            let (image, prepared) = image_pair();
+            state.image = Some(image);
+            state.prepared = Some(PreparedImage {
+                farhelm_version: "0.0.1".into(),
+                ..prepared
+            });
+        })
+        .await
+        .unwrap();
+    let (recipe, saved) = provider
+        .0
+        .store
+        .tensorlake_recipe_row("dev")
+        .await
+        .unwrap()
+        .unwrap();
+    let view = |unavailable: Option<&str>| {
+        provider.0.builds.place_view(
+            "dev",
+            &recipe.base,
+            &saved,
+            Place::PodmanHost(place),
+            unavailable.map(str::to_owned),
+        )
+    };
+    assert_eq!(
+        view(None).reason.as_deref(),
+        Some("Farhelm updated. Preparation runs at next launch")
+    );
+    let unavailable = view(Some("Podman is not installed"));
+    assert_eq!(unavailable.reason.as_deref(), Some("Farhelm updated"));
+    assert_eq!(
+        unavailable.unavailable_reason.as_deref(),
+        Some("Podman is not installed")
+    );
+    assert!(!unavailable.ready);
+}
+
 /// Why this matters: the check that admits a preparation confirms one
 /// registry entry's settings and place claim. Looking the host up again by
 /// its ID for the first ownership write can pick up different settings: a
