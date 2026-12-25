@@ -185,7 +185,8 @@ The merged list and the viewer marks are the session list module's.
 **Tunnels**
 
 - R-05VEM: Successful session deletion or replacement closes its tunnel listeners and relays (failed deletion keeps
-  them); shutdown closes them before host connections.
+  them), also when the answer comes late or only a complete session list from the host shows the session gone. Shutdown
+  closes them before host connections.
 - R-6VNWV: Tunnel consent is `preferences.tunnel_consent` (nullable); only true authorizes publishing a tunnel.
 - R-YMWAA: Revoking consent (false or null) closes all tunnel listeners and relays before replying, in an owned task; a
   failed database write keeps prior consent and resources.
@@ -661,11 +662,25 @@ enforced_by: test:crates/farhelm-helm/src/downloads.rs::auth_and_native_capabili
 ### R-05VEM: Tunnels follow the session
 
 Closing covers the old session's listeners and admitted relays. Weak application references keep an idle listener from
-retaining the helm.
+retaining the helm. A lost Delete answer closes nothing by itself. The tunnels close once a complete list from the host
+no longer holds the session, whoever deleted it. A list cut at its cap, a failed or discarded refresh, a disconnected
+host, and a host that has reconnected but not yet delivered a complete list prove nothing and keep them. After the user
+adopts a new installation, its first complete list closes the old installation's tunnels the same way.
 
 enforced_by: test:crates/farhelm-helm/src/tunnels.rs::failed_delete_preserves_and_successful_delete_closes_active_relay,
 test:crates/farhelm-helm/src/tunnels.rs::replacement_closes_old_tunnel_after_the_new_session_exists,
-test:crates/farhelm-helm/src/tunnels.rs::busy_port_reuse_scoped_close_and_shutdown_release_ports, review
+test:crates/farhelm-helm/src/tunnels.rs::busy_port_reuse_scoped_close_and_shutdown_release_ports,
+test:crates/farhelm-helm/src/tunnels.rs::a_lost_delete_answer_closes_the_tunnel_at_the_next_complete_list,
+test:crates/farhelm-helm/src/tunnels.rs::a_session_deleted_elsewhere_ends_its_tunnel_and_active_relay,
+test:crates/farhelm-helm/src/tunnels.rs::a_cut_or_failed_list_or_a_disconnect_keeps_the_tunnel,
+test:crates/farhelm-helm/src/tunnels.rs::a_create_past_the_cap_keeps_the_tunnel_of_the_session_it_pushes_out,
+test:crates/farhelm-helm/src/tunnels.rs::a_returned_host_without_an_identity_proves_nothing_before_a_complete_list,
+test:crates/farhelm-helm/src/tunnels.rs::a_first_identity_keeps_the_tunnel_of_a_listed_session,
+test:crates/farhelm-helm/src/tunnels.rs::an_adopted_installations_first_list_closes_the_old_ones_tunnel,
+test:crates/farhelm-helm/src/tunnels.rs::an_older_list_keeps_the_tunnel_of_a_session_created_meanwhile,
+test:crates/farhelm-helm/src/tunnels.rs::stopping_and_restarting_the_agent_keeps_the_tunnel,
+test:crates/farhelm-helm/src/agent_requests.rs::an_environment_delete_answers_at_the_bound_and_its_late_answer_lands,
+review
 
 ### R-6VNWV: Tunnel consent
 

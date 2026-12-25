@@ -159,7 +159,10 @@ test:crates/farhelm-helm/src/tunnels.rs::ownership_checks_preserve_identityless_
 
 ### R-N6T5H: The tunnel mutation gate
 
-Deletion cleanup here means successful deletion's. The native opener may block in the OS.
+Deletion cleanup here means that of a successful deletion, and of a session that a late answer or its host's complete
+list shows gone (R-05VEM). Whether the list shows that is decided under the gate. Nothing waits for the gate while it
+holds a host's cache-write lock, as a refresh does while it commits its list: a configuration import holds the gate
+while it waits for those locks (R-DRTZS). The native opener may block in the OS.
 
 enforced_by: test:crates/farhelm-helm/src/tunnels.rs::creation_waiting_on_mutation_gate_cannot_use_stale_consent,
 test:crates/farhelm-helm/src/tunnels.rs::revocation_closes_while_native_opener_is_blocked

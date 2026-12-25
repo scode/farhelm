@@ -12463,6 +12463,39 @@ impl HelmStore {
             )
             .await
     }
+
+    /// Whether the host's cached list is whole and does not hold this session.
+    ///
+    /// `false` for a cache that was cut at the wire's cap, for a host without a
+    /// recorded identity (its list is never cached) and for a host that is not
+    /// registered: none of them says anything about a missing session. A caller
+    /// that wants to conclude that the session is gone must also know that the
+    /// cache comes from the current connection
+    /// ([`crate::manager::HostStatus::list_complete`]).
+    ///
+    /// One statement on purpose. A refresh commits a cut list together with its
+    /// flag, before the connection publishes either. Reading the flag and the
+    /// row apart could pair the old flag with the new rows, and report a session
+    /// as deleted that was only cut.
+    pub(crate) async fn complete_cache_lacks(&self, session: &SessionKey) -> anyhow::Result<bool> {
+        let session = session.clone();
+        self.conn
+            .call(
+                "complete cached list check task panicked",
+                move |conn: &mut Connection| -> anyhow::Result<bool> {
+                    conn.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM hosts WHERE id = ?1 AND NOT cache_truncated
+                                         AND host_identity IS NOT NULL)
+                                AND NOT EXISTS(SELECT 1 FROM session_cache
+                                               WHERE host_id = ?1 AND session_id = ?2)",
+                        rusqlite::params![session.host, session.session_id],
+                        |row| row.get(0),
+                    )
+                    .context("checking one host's complete cached list for a session")
+                },
+            )
+            .await
+    }
 }
 
 #[cfg(test)]

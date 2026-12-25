@@ -1,11 +1,14 @@
 //! Desktop-only loopback listeners have session lifetime, not request lifetime.
 //!
 //! Consent remains authoritative in helm.db. The mutation gate orders publication,
-//! revocation and successful deletion; it never covers relay bytes or the OS opener.
+//! revocation and the end of a session, whether a Delete reports it or the host's
+//! session list shows it ([`watch`]). It never covers relay bytes or the OS opener.
+//! Nothing may wait for the gate while it holds a host's cache-write lock: a
+//! configuration import holds the gate while it waits for those locks (R-DRTZS).
 //! Accepted sockets resolve the current client again so reconnects recover without
 //! redirecting an existing listener onto a different host or known installation.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -165,8 +168,25 @@ impl TunnelManager {
             .map(|entry| entry.owner.host)
     }
 
-    /// Caller holds mutation through this close and the successful-delete cache tail.
-    pub(crate) async fn close_session_locked(&self, session: &SessionKey) {
+    /// Every session with a tunnel, each once.
+    fn sessions(&self) -> HashSet<SessionKey> {
+        self.prune();
+        self.listeners
+            .lock()
+            .expect("tunnel listeners poisoned")
+            .entries
+            .values()
+            .map(|entry| entry.session.clone())
+            .collect()
+    }
+
+    /// Close the session's listeners and relays, and say whether there were any,
+    /// so that the caller can wake the feed, as opening a tunnel does. The wake
+    /// does not refresh a tunnel list that the window already shows: that list is
+    /// not pushed (R-SHJD9).
+    ///
+    /// Caller holds mutation through this close and, for a delete, the cache tail.
+    pub(crate) async fn close_session_locked(&self, session: &SessionKey) -> bool {
         let entries = {
             let mut listeners = self.listeners.lock().expect("tunnel listeners poisoned");
             let ids: Vec<_> = listeners
@@ -179,9 +199,11 @@ impl TunnelManager {
                 .filter_map(|id| listeners.entries.remove(&id))
                 .collect::<Vec<_>>()
         };
+        let any = !entries.is_empty();
         for entry in entries {
             entry.stop().await;
         }
+        any
     }
 
     /// Whole-host removal ends every local listener, including those for
@@ -239,6 +261,89 @@ impl Drop for TunnelManager {
             .entries
             .clear();
     }
+}
+
+/// Close the tunnels of sessions that no longer exist, for as long as the helm
+/// serves. Never returns; the serving loop drops it before [`TunnelManager::shutdown`].
+///
+/// A Delete closes its session's tunnels when its answer arrives, but the answer
+/// can be lost with the connection, and another client can delete the session
+/// without this helm. The port would then stay open, and shown, until Farhelm
+/// quits. The host's next complete session list settles it (R-05VEM).
+///
+/// This is a task of its own rather than a step of each host's refresh, because a
+/// refresh commits its list under the host's cache-write lock and closing needs
+/// the mutation gate (see the module docs). The feed coalesces changes, so a burst
+/// of them costs one pass, and a pass without tunnels does nothing.
+pub(crate) async fn watch(state: &AppState) {
+    // Subscribed before the first pass, so that a change during it is not missed.
+    let mut revisions = state.manager.events().subscribe();
+    loop {
+        revisions.borrow_and_update();
+        close_tunnels_of_gone_sessions(state).await;
+        if revisions.changed().await.is_err() {
+            // The state that the caller holds owns the feed, so this can't happen.
+            // If it did, there would be nothing left to watch.
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+/// One pass of [`watch`]. The gate is held throughout, because a tunnel is opened
+/// and a deleted session is forgotten under it: a session found gone here can't
+/// gain a tunnel before its old ones are closed.
+async fn close_tunnels_of_gone_sessions(state: &AppState) {
+    if state.tunnels.sessions().is_empty() {
+        return;
+    }
+    let _mutation = state.tunnels.mutation.lock().await;
+    let mut closed = false;
+    for session in state.tunnels.sessions() {
+        match session_is_gone(state, &session).await {
+            Ok(true) => closed |= state.tunnels.close_session_locked(&session).await,
+            Ok(false) => {}
+            // Keeping the tunnel is the harmless mistake. The next change tries again.
+            Err(error) => tracing::warn!(
+                host = session.host,
+                error = %format!("{error:#}"),
+                "could not check whether a tunnel's session still exists; keeping the tunnel"
+            ),
+        }
+    }
+    if closed {
+        state.manager.events().bump();
+    }
+}
+
+/// Whether the host has shown that it no longer has the session: its current
+/// connection delivered a complete list, and what the helm holds of the host's
+/// sessions is still whole and without this one.
+///
+/// Anything less keeps the session. A cut list, a failed or discarded refresh, a
+/// host that is down and one that has just come back all leave it possible that the
+/// session still runs, with its tunnel in use.
+async fn session_is_gone(state: &AppState, session: &SessionKey) -> anyhow::Result<bool> {
+    let Some(status) = state.manager.status(session.host) else {
+        // Removing a host closes its tunnels itself.
+        return Ok(false);
+    };
+    if !status.list_complete {
+        return Ok(false);
+    }
+    if let Some(live) = &status.live_sessions {
+        // A host without an identity, whose list lives only in this status. A
+        // create past the cap can have cut it since the complete list arrived.
+        return Ok(!status.list_truncated && live.iter().all(|row| row.id != session.session_id));
+    }
+    let gone = state.store.complete_cache_lacks(session).await?;
+    // The cache is read after the status. If the connection was replaced in
+    // between, the cache may be that of an installation the user has just adopted,
+    // emptied and not yet filled again.
+    let same_connection = state
+        .manager
+        .status(session.host)
+        .is_some_and(|now| now.incarnation == status.incarnation);
+    Ok(gone && same_connection)
 }
 
 /// Hold the original host and every known installation identity across reconnects.
@@ -1714,6 +1819,512 @@ mod tests {
                 .unwrap()
                 .contains(&crate::store::SessionKey::new(host, "replacement-session"))
         );
+    }
+
+    /// Runs [`watch`] beside a test as the serving loop does, until dropped.
+    struct Watching(JoinHandle<()>);
+
+    impl Drop for Watching {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+
+    fn watching(harness: &Harness) -> Watching {
+        let state = Arc::clone(&harness.state);
+        Watching(tokio::spawn(async move { watch(&state).await }))
+    }
+
+    /// Consent and open a tunnel for `session` to a port that nothing needs to serve.
+    async fn tunnel_to(harness: &Harness, session: &SessionKey) -> TunnelInfo {
+        consent(harness, json!(true)).await;
+        open_url(&harness.state, session, "http://localhost:5173/")
+            .await
+            .unwrap()
+            .tunnel
+    }
+
+    /// Make one pass of [`watch`] and require it to leave the session's tunnel open.
+    /// Called directly, because a watcher that has not run yet would keep it too.
+    async fn assert_pass_keeps(harness: &Harness, session: &SessionKey, evidence: &str) {
+        close_tunnels_of_gone_sessions(&harness.state).await;
+        let kept = harness.state.tunnels.list(session);
+        let [tunnel] = kept.as_slice() else {
+            panic!("{evidence}: the tunnel must stay open: {kept:?}");
+        };
+        TcpStream::connect((Ipv4Addr::LOCALHOST, tunnel.local_port))
+            .await
+            .unwrap_or_else(|error| panic!("{evidence}: the port must stay open: {error}"));
+    }
+
+    /// Make one pass of [`watch`] and require it to close the session's tunnel and
+    /// to wake the feed, as opening a tunnel and closing one by hand do.
+    ///
+    /// The host's last refresh must be over ([`Harness::refresh_to_completion`]), or
+    /// its own wake could pass for the one that this looks for.
+    async fn assert_pass_closes(harness: &Harness, session: &SessionKey, evidence: &str) {
+        // The fixture's unscripted local host retries by itself and wakes the feed too.
+        let local = rest_harness::local_id(&harness.store).await;
+        harness
+            .await_state(local, |state| {
+                matches!(state, crate::manager::HostState::Unreachable { .. })
+            })
+            .await;
+        let tunnel = harness.state.tunnels.list(session).pop().unwrap();
+        let mut events = harness.manager.events().subscribe();
+        events.borrow_and_update();
+        close_tunnels_of_gone_sessions(&harness.state).await;
+        assert!(
+            harness.state.tunnels.list(session).is_empty(),
+            "{evidence}: the tunnel must close"
+        );
+        assert!(events.has_changed().unwrap(), "{evidence}: the feed wakes");
+        assert!(
+            TcpStream::connect((Ipv4Addr::LOCALHOST, tunnel.local_port))
+                .await
+                .is_err(),
+            "{evidence}: the port must close"
+        );
+    }
+
+    /// Wait for a [`Watching`] to close every tunnel of the session. The list is read
+    /// only after a wake of the feed.
+    async fn await_closed(harness: &Harness, session: &SessionKey) {
+        let mut events = harness.manager.events().subscribe();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !harness.state.tunnels.list(session).is_empty() {
+                events.changed().await.unwrap();
+            }
+        })
+        .await
+        .expect("the watcher closes the tunnel of a session that is gone");
+    }
+
+    /// A Delete can succeed on the host while its answer is lost with the
+    /// connection. The session then disappears from the window, so nothing there
+    /// could close the port that still listens on the Mac (R-05VEM).
+    ///
+    /// Specified: with the watcher running, a Delete that was sent and lost its
+    /// connection reports a failure and closes no tunnel by itself, though it ends
+    /// the relay that ran over that connection. The tunnel stays while the
+    /// returned host still owes its list, and closes once a complete list without
+    /// the session arrives.
+    #[farhelm_testtrace::test]
+    async fn a_lost_delete_answer_closes_the_tunnel_at_the_next_complete_list() {
+        let (harness, host, mut reader, mut writer) = remote_peer().await;
+        let _watching = watching(&harness);
+        consent(&harness, json!(true)).await;
+        let (opened, mut socket, _) = live_socket(&harness, &mut reader, &mut writer).await;
+        let session = remote_key(&harness);
+        let state = Arc::clone(&harness.state);
+        let key = session.clone();
+        let deleting = tokio::spawn(async move {
+            crate::sessions::do_delete_session(
+                &state,
+                &key,
+                farhelm_proto::DeleteGuard::Unconditional,
+                None,
+            )
+            .await
+        });
+        assert!(matches!(
+            control(&mut reader).await,
+            ControlMsg::DeleteSession { .. }
+        ));
+        harness.fleet.edit(host, |script| script.sessions.clear());
+        let asked = harness.fleet.host_requests(host);
+        let held = harness.fleet.hold_next_list(host);
+        harness.fleet.kill_connection(host);
+        assert!(deleting.await.unwrap().is_err(), "the answer was lost");
+        let mut byte = [0];
+        let ended = tokio::time::timeout(Duration::from_secs(10), socket.read(&mut byte))
+            .await
+            .expect("the relay ends with its connection");
+        assert!(matches!(ended, Ok(0) | Err(_)), "{ended:?}");
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            harness.fleet.await_host_requests(host, asked + 1),
+        )
+        .await
+        .expect("the returned host is asked for its list");
+        assert_pass_keeps(&harness, &session, "a lost answer").await;
+
+        held.send(()).unwrap();
+        await_closed(&harness, &session).await;
+        assert!(
+            TcpStream::connect((Ipv4Addr::LOCALHOST, opened.tunnel.local_port))
+                .await
+                .is_err()
+        );
+    }
+
+    /// Another client, or an agent on the host, can delete a session without this
+    /// helm. Its tunnels must go as if the helm had deleted it, active streams
+    /// included, or a page would go on talking to a program nobody lists.
+    ///
+    /// Specified: on a host with an identity and on one without, with the watcher
+    /// running and the connection up throughout, a refresh whose complete list
+    /// lacks the session ends the active relay on both sides and closes the port.
+    #[farhelm_testtrace::test]
+    async fn a_session_deleted_elsewhere_ends_its_tunnel_and_active_relay() {
+        for identity in [Some("installation".to_string()), None] {
+            let (harness, host, mut reader, mut writer) = remote_peer_with_identity(identity).await;
+            let _watching = watching(&harness);
+            consent(&harness, json!(true)).await;
+            let (opened, mut socket, channel) =
+                live_socket(&harness, &mut reader, &mut writer).await;
+            harness.fleet.edit(host, |script| script.sessions.clear());
+            harness.manager.refresh_now(host);
+            assert_socket_closed(&mut socket).await;
+            assert_eq!(
+                control(&mut reader).await,
+                ControlMsg::CloseTcpRelay { channel }
+            );
+            await_closed(&harness, &remote_key(&harness)).await;
+            assert!(
+                TcpStream::connect((Ipv4Addr::LOCALHOST, opened.tunnel.local_port))
+                    .await
+                    .is_err()
+            );
+        }
+    }
+
+    /// A missing row proves a deletion only in a complete list. Closing on anything
+    /// less would cut off a page whose session still runs, for example each time a
+    /// laptop loses its network.
+    ///
+    /// Specified: on a host with an identity and on one without, a session that is
+    /// missing from a list cut at its cap keeps its tunnel, and so does one that was
+    /// deleted while the host refuses its list or is down. The host's next complete
+    /// list then closes the tunnel.
+    #[farhelm_testtrace::test]
+    async fn a_cut_or_failed_list_or_a_disconnect_keeps_the_tunnel() {
+        use crate::manager::{HostState, RefreshHealth};
+
+        #[derive(Clone, Copy, Debug)]
+        enum Evidence {
+            CutList,
+            FailedRefresh,
+            Disconnect,
+        }
+        for identity in [Some("installation".to_string()), None] {
+            for evidence in [
+                Evidence::CutList,
+                Evidence::FailedRefresh,
+                Evidence::Disconnect,
+            ] {
+                let case = format!("{evidence:?}, identity {identity:?}");
+                let (harness, host) = remote(Arc::new(|_| Ok(())), identity.clone()).await;
+                let session = remote_key(&harness);
+                tunnel_to(&harness, &session).await;
+                assert_pass_keeps(&harness, &session, "a listed session").await;
+
+                harness.fleet.edit(host, |script| {
+                    script.sessions.clear();
+                    script.truncated = matches!(evidence, Evidence::CutList);
+                    script.list_failure = matches!(evidence, Evidence::FailedRefresh);
+                });
+                match evidence {
+                    Evidence::CutList => {
+                        harness.refresh_to_completion(host).await;
+                        assert!(harness.manager.status(host).unwrap().list_truncated);
+                    }
+                    Evidence::FailedRefresh => {
+                        harness.refresh_to_completion(host).await;
+                        assert!(matches!(
+                            harness.manager.state(host),
+                            Some(HostState::Connected {
+                                last_refresh: RefreshHealth::Failed { .. },
+                                ..
+                            })
+                        ));
+                    }
+                    Evidence::Disconnect => {
+                        harness.fleet.take_down(host);
+                        harness
+                            .await_state(host, |state| {
+                                matches!(state, HostState::Unreachable { .. })
+                            })
+                            .await;
+                    }
+                }
+                assert_pass_keeps(&harness, &session, &case).await;
+
+                harness.fleet.edit(host, |script| {
+                    script.reachable = true;
+                    script.truncated = false;
+                    script.list_failure = false;
+                });
+                if let Evidence::Disconnect = evidence {
+                    harness.manager.retry_now(host).await.unwrap();
+                    harness.await_refreshed(host).await;
+                }
+                harness.refresh_to_completion(host).await;
+                assert_pass_closes(&harness, &session, &case).await;
+            }
+        }
+    }
+
+    /// The helm keeps only so many of a host's sessions. Creating one more pushes
+    /// the oldest out of what it holds, although the host's list was complete, so
+    /// that session is missing here and still runs there.
+    ///
+    /// Specified: on a host with an identity and on one without, whose complete list
+    /// fills the cap, the oldest session's tunnel survives a create that pushes the
+    /// session out of the recorded list.
+    #[farhelm_testtrace::test]
+    async fn a_create_past_the_cap_keeps_the_tunnel_of_the_session_it_pushes_out() {
+        for identity in [Some("installation".to_string()), None] {
+            let (harness, host) = remote(Arc::new(|_| Ok(())), identity.clone()).await;
+            let session = remote_key(&harness);
+            harness.fleet.edit(host, |script| {
+                script.sessions.extend(
+                    (1..farhelm_proto::LIST_SESSIONS_CAP)
+                        .map(|n| rest_harness::session(&format!("newer-{n:03}"), 2)),
+                );
+            });
+            harness.refresh_to_completion(host).await;
+            tunnel_to(&harness, &session).await;
+            record(&harness, host, "created-now").await;
+
+            let status = harness.manager.status(host).unwrap();
+            assert!(
+                status.list_complete,
+                "premise: {identity:?}: a complete list"
+            );
+            let still_held = match &status.live_sessions {
+                Some(live) => live.iter().any(|row| row.id == session.session_id),
+                None => harness.store.has_cached_session(&session).await.unwrap(),
+            };
+            assert!(
+                !still_held,
+                "premise: {identity:?}: the oldest was pushed out"
+            );
+            assert_pass_keeps(&harness, &session, "a create past the cap").await;
+        }
+    }
+
+    /// The helm publishes an empty list for a host without an identity as soon as
+    /// it connects, before the host said anything, and a refresh that succeeded can
+    /// still have been thrown away. Either could be misread as "the session is
+    /// gone" on every reconnect.
+    ///
+    /// Specified: after such a host reconnects, its tunnel stays while the first
+    /// list is held back, after that list failed, and after it was discarded because
+    /// a session was recorded meanwhile. After the next complete list a pass closes it.
+    #[farhelm_testtrace::test]
+    async fn a_returned_host_without_an_identity_proves_nothing_before_a_complete_list() {
+        use crate::manager::{HostState, RefreshHealth};
+
+        #[derive(Clone, Copy, Debug)]
+        enum FirstList {
+            Held,
+            Failed,
+            Discarded,
+        }
+        for first in [FirstList::Held, FirstList::Failed, FirstList::Discarded] {
+            let case = format!("first list {first:?}");
+            let (harness, host) = remote(Arc::new(|_| Ok(())), None).await;
+            let session = remote_key(&harness);
+            tunnel_to(&harness, &session).await;
+            harness.fleet.edit(host, |script| {
+                script.sessions.clear();
+                script.list_failure = matches!(first, FirstList::Failed);
+            });
+            let asked = harness.fleet.host_requests(host);
+            let held = harness.fleet.hold_next_list(host);
+            harness.fleet.kill_connection(host);
+            tokio::time::timeout(
+                Duration::from_secs(10),
+                harness.fleet.await_host_requests(host, asked + 1),
+            )
+            .await
+            .expect("the returned host is asked for its list");
+            let returned = harness.manager.status(host).unwrap();
+            assert!(
+                returned.client.is_some()
+                    && returned.live_sessions.is_some_and(|live| live.is_empty()),
+                "premise: connected, with an empty list that the host never sent"
+            );
+            assert_pass_keeps(&harness, &session, &case).await;
+
+            match first {
+                FirstList::Held => held.send(()).unwrap(),
+                FirstList::Failed => {
+                    held.send(()).unwrap();
+                    harness
+                        .await_state(host, |state| {
+                            matches!(
+                                state,
+                                HostState::Connected {
+                                    last_refresh: RefreshHealth::Failed { .. },
+                                    ..
+                                }
+                            )
+                        })
+                        .await;
+                    assert_pass_keeps(&harness, &session, &case).await;
+                    harness
+                        .fleet
+                        .edit(host, |script| script.list_failure = false);
+                }
+                FirstList::Discarded => {
+                    record(&harness, host, "recorded-meanwhile").await;
+                    // The next request's arrival proves that the first refresh is over.
+                    let next = harness.fleet.hold_next_list(host);
+                    harness.manager.refresh_now(host);
+                    held.send(()).unwrap();
+                    harness.fleet.await_host_requests(host, asked + 2).await;
+                    let live = harness.manager.status(host).unwrap().live_sessions.unwrap();
+                    assert_eq!(live.len(), 1, "premise: the first list was discarded");
+                    assert_pass_keeps(&harness, &session, &case).await;
+                    next.send(()).unwrap();
+                }
+            }
+            harness.refresh_to_completion(host).await;
+            assert_pass_closes(&harness, &session, &case).await;
+        }
+    }
+
+    /// Record a session as a create's reply does, under the host's current connection.
+    async fn record(harness: &Harness, host: HostId, id: &str) {
+        let (claim, _) = crate::sessions::host_client(&harness.state, host).unwrap();
+        harness
+            .manager
+            .remember_session(
+                &claim,
+                &crate::store::CachedRow::new(host, rest_harness::session(id, 2)).unwrap(),
+            )
+            .await
+            .unwrap();
+    }
+
+    /// A supervisor that starts to report an identity moves its sessions from the
+    /// connection's memory to the durable cache. The tunnel of a session that is
+    /// still there must not fall into the gap between the two.
+    ///
+    /// Specified: a host that reconnects and reports an identity for the first time
+    /// keeps the tunnel of a session that its first list holds, and closes it when a
+    /// later complete list does not.
+    #[farhelm_testtrace::test]
+    async fn a_first_identity_keeps_the_tunnel_of_a_listed_session() {
+        let (harness, host) = remote(Arc::new(|_| Ok(())), None).await;
+        let session = remote_key(&harness);
+        tunnel_to(&harness, &session).await;
+        let asked = harness.fleet.host_requests(host);
+        harness
+            .fleet
+            .edit(host, |script| script.identity = Some("installation".into()));
+        let held = harness.fleet.hold_next_list(host);
+        harness.fleet.kill_connection(host);
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            harness.fleet.await_host_requests(host, asked + 1),
+        )
+        .await
+        .expect("the returned host is asked for its list");
+        assert_pass_keeps(&harness, &session, "before the first list").await;
+        held.send(()).unwrap();
+        harness.await_refreshed_as(host, "installation", 1).await;
+        assert_pass_keeps(&harness, &session, "a first list with the session").await;
+
+        harness.fleet.edit(host, |script| script.sessions.clear());
+        harness.refresh_to_completion(host).await;
+        assert_pass_closes(&harness, &session, "a later list without it").await;
+    }
+
+    /// Adopting a new installation empties the old one's cache at once. Until the
+    /// new one has answered, that empty cache says nothing about any session.
+    ///
+    /// Specified: a tunnel survives the question about the changed identity and the
+    /// adoption itself, and closes with the new installation's first complete list,
+    /// which does not hold the old installation's session.
+    #[farhelm_testtrace::test]
+    async fn an_adopted_installations_first_list_closes_the_old_ones_tunnel() {
+        let (harness, host) = remote(Arc::new(|_| Ok(())), Some("installation".into())).await;
+        let session = remote_key(&harness);
+        tunnel_to(&harness, &session).await;
+        harness.fleet.edit(host, |script| {
+            script.identity = Some("reinstalled".into());
+            script.sessions = vec![rest_harness::session("other-session", 1)];
+        });
+        harness.fleet.kill_connection(host);
+        harness
+            .await_state(host, |state| {
+                matches!(state, crate::manager::HostState::IdentityMismatch { .. })
+            })
+            .await;
+        assert_pass_keeps(&harness, &session, "before the adoption").await;
+
+        let asked = harness.fleet.host_requests(host);
+        let held = harness.fleet.hold_next_list(host);
+        harness.manager.adopt(host, "reinstalled").await.unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            harness.fleet.await_host_requests(host, asked + 1),
+        )
+        .await
+        .expect("the adopted installation is asked for its list");
+        assert!(
+            harness.store.complete_cache_lacks(&session).await.unwrap(),
+            "premise: the emptied cache reads as a whole list without the session"
+        );
+        assert_pass_keeps(&harness, &session, "before the new list").await;
+        held.send(()).unwrap();
+        harness.await_refreshed_as(host, "reinstalled", 1).await;
+        harness.refresh_to_completion(host).await;
+        assert_pass_closes(&harness, &session, "the new list").await;
+    }
+
+    /// The user can open a tunnel right after creating a session, while the helm
+    /// still waits for a list it asked for earlier. That list can't know the session.
+    ///
+    /// Specified: on a host with an identity and on one without, the tunnel of a
+    /// session recorded while an older list was under way survives that list's arrival.
+    #[farhelm_testtrace::test]
+    async fn an_older_list_keeps_the_tunnel_of_a_session_created_meanwhile() {
+        for identity in [Some("installation".to_string()), None] {
+            let (harness, host) = remote(Arc::new(|_| Ok(())), identity).await;
+            let asked = harness.fleet.host_requests(host);
+            let held = harness.fleet.hold_next_list(host);
+            harness.manager.refresh_now(host);
+            harness.fleet.await_host_requests(host, asked + 1).await;
+            record(&harness, host, "new-session").await;
+            let session = SessionKey::new(host, "new-session");
+            tunnel_to(&harness, &session).await;
+
+            // The next request's arrival proves that the older list was handled.
+            let _next = harness.fleet.hold_next_list(host);
+            harness.manager.refresh_now(host);
+            held.send(()).unwrap();
+            harness.fleet.await_host_requests(host, asked + 2).await;
+            assert_pass_keeps(&harness, &session, "an older list").await;
+        }
+    }
+
+    /// Stop and Restart end and start the agent, not the session. The user's page,
+    /// and the port it was opened on, must outlast both (R-C5RDQ).
+    ///
+    /// Specified: a complete list that shows the session ended, and a later one that
+    /// shows it running again, both keep its tunnel.
+    #[farhelm_testtrace::test]
+    async fn stopping_and_restarting_the_agent_keeps_the_tunnel() {
+        use farhelm_proto::SessionStatus;
+
+        let (harness, host) = remote(Arc::new(|_| Ok(())), Some("installation".into())).await;
+        let session = remote_key(&harness);
+        tunnel_to(&harness, &session).await;
+        for status in [
+            SessionStatus::Exited { exit_code: Some(0) },
+            SessionStatus::Running,
+        ] {
+            let shown = format!("{status:?}");
+            harness
+                .fleet
+                .edit(host, |script| script.sessions[0].status = status);
+            harness.refresh_to_completion(host).await;
+            assert_pass_keeps(&harness, &session, &shown).await;
+        }
     }
 
     /// R-71PG1's embedded-helm listener contract and triage outcome

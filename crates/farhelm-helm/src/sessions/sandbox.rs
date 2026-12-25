@@ -244,7 +244,7 @@ pub(crate) const ENVIRONMENT_DELETE_REPLY_DEADLINE: std::time::Duration =
 /// reply bound, so it finishes, seal and destruction included, whether or not
 /// anyone still waits ([`environment_session_delete_carries_on`]).
 pub(super) async fn delete_environment_session(
-    state: &AppState,
+    state: &Arc<AppState>,
     key: &store::SessionKey,
     failed_run: Option<farhelm_proto::FailedRun>,
 ) -> anyhow::Result<farhelm_proto::SessionDeleteOutcome> {
@@ -312,7 +312,7 @@ pub(super) async fn delete_environment_session(
     match reply {
         Err(_elapsed) => {
             if let Some(receiver) = receiver {
-                observe_expired_delete_notice(state, key.clone(), receiver);
+                observe_expired_delete(Arc::clone(state), claim, key.clone(), receiver);
             }
             Err(anyhow::Error::new(EnvironmentUnasked::unconfirmed(
                 "this environment's own Farhelm did not answer in time; Farhelm cannot tell whether \
@@ -348,25 +348,36 @@ pub(super) async fn delete_environment_session(
     }
 }
 
-/// Keep the checkout location if the original non-final Delete answers after
-/// its inner deadline. The wait ends on reply or connection close and owns
-/// only the notice write. A late seal belongs to the listing-driven finisher.
-fn observe_expired_delete_notice(
-    state: &AppState,
+/// Finish a non-final Delete whose answer comes after its inner deadline, as a
+/// timely one is finished: forget the session, which closes its tunnels (R-05VEM),
+/// and keep the checkout location if the answer names one. `claim` is the one the
+/// request was made on, so an answer can't touch what a later connection knows.
+///
+/// The wait ends on reply or connection close, and holds neither the host's Delete
+/// turn nor its provisioning lock. An answer that is lost with the connection is
+/// settled by the host's next complete list. A late seal belongs to the
+/// listing-driven finisher.
+fn observe_expired_delete(
+    state: Arc<AppState>,
+    claim: crate::manager::SessionClaim,
     key: store::SessionKey,
     receiver: tokio::sync::oneshot::Receiver<farhelm_proto::ControlMsg>,
 ) {
-    let store = state.store.clone();
-    let events = Arc::clone(state.manager.events());
     tokio::spawn(async move {
-        if let Ok(farhelm_proto::ControlMsg::SessionDeletedOrSealed {
+        let Ok(farhelm_proto::ControlMsg::SessionDeletedOrSealed {
             outcome: farhelm_proto::SealOutcome::Deleted { .. },
-            notice: Some(detail),
+            notice,
             ..
         }) = receiver.await
-            && let Err(error) = store.record_late_delete(key, detail, events).await
-        {
-            warn!(%error, "could not record the late Delete notice");
+        else {
+            return;
+        };
+        forget_deleted_session(&state, &claim, &key.session_id).await;
+        if let Some(detail) = notice {
+            let events = Arc::clone(state.manager.events());
+            if let Err(error) = state.store.record_late_delete(key, detail, events).await {
+                warn!(%error, "could not record the late Delete notice");
+            }
         }
     });
 }

@@ -859,29 +859,6 @@
   tests included.
 - Execution: planned in `plans/queue/tests-gui-sessions.md`
 
-## tunnel-port-survives-lost-session-delete.md
-
-- Outcome: `fix code`
-- Assessment: A user deletes a session that had a local port forwarded, and the connection drops before the answer
-  arrives. The session is gone, but the port on the user's computer stays occupied until Farhelm quits; connections to
-  it are simply closed. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. In
-  crates/farhelm-helm/src/sessions.rs, delete_session_teardown returns early on an error, before forget_deleted_session,
-  which holds the only per-session tunnel close. The late-answer handler (sessions/sandbox.rs,
-  observe_expired_delete_notice) records only a notice, and the later refresh that drops the session closes no tunnel.
-  Other closes are only for a whole host, revoked consent, import and shutdown (hosts.rs:1817, preferences.rs:338,
-  config_routes.rs:447, lib.rs:1704). Each accepted connection looks its session up again and is dropped, so nothing
-  reaches a wrong target. R-05VEM requires a successful deletion to close the listener. Not verified: Not executed.
-  Bucket: `other`. 'other' fits: no wrong target and no exposure.
-- Decision: One question settled 25 findings: "Can these very rare cases stay as they are, although the result would
-  matter?" The maintainer chose "Fix the 13 where Farhelm would act wrongly or leave you stuck, leave the rest" on
-  2026-12-24: Fixes the cases where Farhelm acts on a machine or service it didn't check, weakens an approval, leaves an
-  agent running unseen, or loses your words or a control you need. Leaves lost notices after a double failure, very
-  narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
-  harmless twice in November. For this finding that means `fix code`.
-- Completion criteria: Close a session's tunnels when a late delete answer succeeds and when a complete refresh shows
-  the session gone. About 80 lines, tests included.
-- Execution: planned in `plans/queue/replies-match-session-changes.md`
-
 ## agent-creates-evict-recent-setups.md
 
 - Outcome: `fix spec+code`
