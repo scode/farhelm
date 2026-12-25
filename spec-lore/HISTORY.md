@@ -1609,6 +1609,11 @@ retired: R-976QA
   terminal streams and file transfers travel on their own connections, so their failures alone do not reset the window;
   source: P0648.1, P0648.2, P0649.1, P0650.1, P0651.1, P0652.1, P0652.2, P0652.3, P0653.1, P0653.2, P0653.3, P0654.1,
   P0655.1, P0656.1, P0657.1-P0657.3
+- 2026-12-24 (R-2N7QS, R-EYM56): the maintainer decided to correct rule texts that contradict each other. These two said
+  that the generic notice is the only report of a cut-off transfer, while R-6YTCT, R-DYVZK and the app report a cut-off
+  attachment upload by file name, because an attachment must never disappear silently (R-EDBS2). For those uploads it
+  overrides the choice of 2026-11-12 that nothing tracks its own fate across a reset. Source: triage outcome
+  `reset-upload-report-rules-conflict.md`, plan `rules-terminal-and-agents`.
 
 ## One GUI at a time
 

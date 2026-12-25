@@ -1263,10 +1263,6 @@ consequences.
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
-- [`trailing-r-pryfd-summary-omits-warning-fields.md`](trailing-r-pryfd-summary-omits-warning-fields.md) — Spec text:
-  `CONTRACT/attachments.md` `R-PRYFD` summary omits the required refused-count and free-slot warning fields from its
-  detail and narrows outstanding uploads (queued/checking/uploading) to "in-flight".
-
 - [`trailing-manifests-omit-grok-and-delete-consent.md`](trailing-manifests-omit-grok-and-delete-consent.md) — Spec
   routing: `session_list/CONTRACT.md` omits `harness-grok`, `sessions-restart`, and `crates/farhelm-proto/src/launch`
   after adding `R-BW23J`, `hosts/CONTRACT.md` omits `destructive-consent`, and it, `hosts/terminal/CONTRACT.md` and
@@ -1765,10 +1761,6 @@ consequences.
   announcement batch waits for another modal to close, `R-6MZVY` that it stays pending until a later start or reset; the
   code (`welcome.rs:177`) does only the latter.
 
-- [`fault-count-forgotten-while-link-down.md`](fault-count-forgotten-while-link-down.md) — `stream_changed`
-  (`terminal/attached.rs:1224`) leaves the 15 s fault-forgetting timer running through a link drop, against `R-QN2WF`;
-  the module docs say this is intended, and the direct-agent surface does the same.
-
 - [`wheel-dead-on-disconnected-terminal.md`](wheel-dead-on-disconnected-terminal.md) — `AttachedTerminal::press`
   (`terminal/attached.rs`) gives a drag to a program that can't hear it when the program had mouse reporting on and the
   terminal is not live, so the kept text can't be selected, and the notice's advice can't work.
@@ -1783,10 +1775,6 @@ consequences.
 - [`changed-path-click-test-draws-first.md`](changed-path-click-test-draws-first.md) — Test gap:
   `a_click_right_after_output_changed_the_path_is_judged_on_the_new_text` (`terminal/files/tests.rs:1373`) lets GPUI
   draw before the click, so the guards it names (`R-M5XPE`) never decide.
-
-- [`reset-upload-report-rules-conflict.md`](reset-upload-report-rules-conflict.md) — `hand_over()`
-  (`terminal/attachments.rs:1073`) carries cut-off uploads across a reset and reports each, as `R-6YTCT` requires, while
-  `R-2N7QS` and `R-EYM56` allow only the generic notice.
 
 - [`open-url-lost-answer-says-retry-free.md`](open-url-lost-answer-says-retry-free.md) —
   `connection_lost_after_queueing` (`agent_relay.rs:528`) answers a lost open-url as `Unavailable`, which means a retry
