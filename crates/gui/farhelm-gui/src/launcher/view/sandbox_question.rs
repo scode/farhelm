@@ -31,14 +31,12 @@ use farhelm_proto::environment::{CreationOwnership, CreationScope};
 use farhelm_proto::recipes::RecipeView;
 use farhelm_proto::ui_channel::{Availability, Collection};
 use farhelm_proto::{RecipePlaceView, session_requests::EnvironmentCreateBody};
-use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Window, div,
-};
+use gpui::{Context, Window};
 
 use super::Launcher;
 use crate::components::{HoverHelp, Tier};
 use crate::environment_ui::{CreationQuestion, ProviderUi};
-use crate::focus::{self, Mark};
+use crate::focus::Mark;
 use crate::host_text::{HostSentence, HostText};
 use crate::launcher::request::Refusal;
 use crate::prompt::{self, Answer, Inline, Question};
@@ -190,26 +188,6 @@ impl Launcher {
             .as_ref()
             .and_then(|state| state.inline.as_ref())
     }
-}
-
-/// Paging back to the terms can leave focus on a button outside the
-/// notices viewport. The first activation then reveals the button. Only
-/// a fresh press in view can answer the question (R-G9KB0).
-pub(super) fn scrollable_question(inline: &Inline<CreationScope>) -> AnyElement {
-    div()
-        .capture_key_down(|event, window, cx| {
-            if !event.is_held
-                && !event.keystroke.modifiers.modified()
-                && matches!(event.keystroke.key.as_str(), "enter" | "space")
-                && let Some(focused) = window.focused(cx)
-                && focus::fully_clipped(&focused, window, cx)
-            {
-                cx.stop_propagation();
-                focus::reveal_control(&focused, window, cx);
-            }
-        })
-        .child(inline.clone())
-        .into_any_element()
 }
 
 /// The launcher keeps its own answers and starts on Cancel. Only the

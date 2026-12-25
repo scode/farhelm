@@ -265,9 +265,10 @@ use std::rc::Rc;
 use farhelm_helm_client::{Collections, PathError};
 use farhelm_proto::ui_channel::{Availability, Collection, CollectionMeta, SessionRow};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement,
-    IntoElement, ListAlignment, ListState, ParentElement, Pixels, Render, Role, ScrollHandle,
-    StatefulInteractiveElement, Styled, Subscription, WeakEntity, WeakFocusHandle, Window, div, px,
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle, InteractiveElement,
+    IntoElement, ListAlignment, ListOffset, ListState, ParentElement, Pixels, Render, Role,
+    ScrollHandle, StatefulInteractiveElement, Styled, Subscription, WeakEntity, WeakFocusHandle,
+    Window, div, px,
 };
 
 use crate::actions::Dismiss;
@@ -805,6 +806,37 @@ impl SessionList {
             self.rows.scroll_to_reveal_item(ix);
             cx.notify();
         }
+    }
+
+    /// Bring `answer`, the drawn bounds of a button in `key`'s row, into the list's view, and return whether it was out
+    /// of view. For an answer of a question drawn in the row, which must not be given while the user can't see it
+    /// (R-G9KB0).
+    ///
+    /// A row that is wholly out of view goes to the top of the view. [`Self::reveal_row`]'s shorter scroll would work
+    /// from the rows' heights, and those are estimates with no room for a question once the listing has changed
+    /// ([`ROW_HEIGHT_HINT`]), so it could stop with the answer still hidden. A row that is partly in view scrolls by
+    /// what the button and its focus ring lack. In a list too short for the row and its question, the first press can
+    /// bring in the row alone, and the next one then scrolls on to the answer.
+    fn reveal_answer(&mut self, key: &str, answer: Bounds<Pixels>, cx: &mut Context<Self>) -> bool {
+        let view = self.rows.viewport_bounds();
+        if answer.intersects(&view) {
+            return false;
+        }
+        if self.row_in_view(key) {
+            let answer = answer.dilate(focus::REVEAL_MARGIN);
+            self.rows.scroll_by(if answer.top() < view.top() {
+                answer.top() - view.top()
+            } else {
+                answer.bottom() - view.bottom()
+            });
+        } else if let Some(ix) = self.entries.iter().position(|(listed, _)| listed == key) {
+            self.rows.scroll_to(ListOffset {
+                item_ix: ix,
+                offset_in_item: px(0.),
+            });
+        }
+        cx.notify();
+        true
     }
 
     /// Whether `key`'s row is at least partly inside the list's view as last drawn. A row past the view's edges, or one

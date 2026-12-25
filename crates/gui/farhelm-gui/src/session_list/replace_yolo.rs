@@ -51,10 +51,11 @@ use farhelm_proto::LaunchPermission;
 use farhelm_proto::session_requests::CreateSessionBody;
 use farhelm_proto::ui_channel::{HostView, SessionRow};
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext as _, Entity, Global, IntoElement,
-    ParentElement as _, Styled as _, Window, div, px,
+    AnyElement, AnyWindowHandle, App, AppContext as _, Entity, Global, InteractiveElement as _,
+    IntoElement, ParentElement as _, Styled as _, Window, div, px,
 };
 
+use crate::components;
 use crate::focus::{self, Mark};
 use crate::host_text::HostText;
 use crate::hosts::identity;
@@ -312,15 +313,34 @@ fn host_name(row: &SessionRow, host: Option<&HostView>) -> HostText {
 /// what is above and below it, as the old `.yolo-confirmation`'s margin was. It sits on the window's ground rather than
 /// on the row's fill: on the selected row's accent fill the question's red wash and ordinary ink would lose their
 /// contrast. `None` while the row has no open question, so the spacing goes when the question closes.
+///
+/// The list keeps drawing a scrolled-away row that holds focus, so its answers go on taking keys. Enter or Space on one
+/// out of view then only brings it back, as every other inline question's does (R-G9KB0). The prompt can't see to that
+/// itself here, because only the list can scroll its rows (R-7XZJY).
 pub(super) fn row_question(key: &str, cx: &App) -> Option<impl IntoElement> {
     let question = shown(key, Surface::Row, cx)?;
+    let key = key.to_owned();
     Some(
-        div().py(px(8.)).px(px(14.)).child(
-            div()
-                .bg(theme::color(theme::palette(cx).bg_0))
-                .rounded(metrics::RADIUS_MD)
-                .child(question),
-        ),
+        div()
+            .py(px(8.))
+            .px(px(14.))
+            // Capture, to get there before the focused button's own Enter and Space.
+            .capture_key_down(move |event, window, cx| {
+                if components::activates_a_button(event)
+                    && let Some(focused) = window.focused(cx)
+                    && let Some(answer) = focus::control_bounds(&focused, window, cx)
+                    && let Some(list) = super::window_list(window, cx)
+                    && list.update(cx, |list, cx| list.reveal_answer(&key, answer, cx))
+                {
+                    cx.stop_propagation();
+                }
+            })
+            .child(
+                div()
+                    .bg(theme::color(theme::palette(cx).bg_0))
+                    .rounded(metrics::RADIUS_MD)
+                    .child(question),
+            ),
     )
 }
 

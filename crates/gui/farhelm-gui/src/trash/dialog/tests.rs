@@ -1751,9 +1751,13 @@ fn top(cx: &mut VisualTestContext, id: &str) -> Pixels {
 /// the region's top or below; Page Down scrolls it back up, and End at least as far as focus had and on to the end,
 /// where the question's band ends at the region's bottom; Page Up scrolls it back down; focus stays on Delete
 /// permanently throughout, and the region draws no stop of its own while its answers can take focus.
+///
+/// Paging can also take the answer that holds focus out of view, and Enter used to delete everything in Trash from
+/// there (R-G9KB0). Specified, in a window short enough for that: with Delete permanently scrolled wholly out of view
+/// by Home, Enter sends nothing and brings it back whole, and so does Space; the next Space deletes on both hosts.
 #[gpui::test]
 fn page_keys_scroll_the_global_questions_region_from_its_focused_answer(cx: &mut TestAppContext) {
-    let (_helm, _, cx) = opened(cx);
+    let (mut helm, _, cx) = opened(cx);
     cx.simulate_resize(size(px(720.), px(400.)));
     test_support::settle(cx);
     test_support::click(cx, "trash-delete-all");
@@ -1805,6 +1809,42 @@ fn page_keys_scroll_the_global_questions_region_from_its_focused_answer(cx: &mut
         None,
         "and the region is no stop while its answers can take focus"
     );
+
+    cx.simulate_resize(size(px(720.), px(260.)));
+    test_support::settle(cx);
+    take(&mut helm);
+    let answer = |cx: &mut VisualTestContext| {
+        node(&frame(cx), "prompt-confirm")
+            .expect("the answer stays drawn")
+            .clone()
+    };
+    for key in ["enter", "space"] {
+        test_support::keys(cx, "home");
+        let hidden = answer(cx);
+        assert!(
+            hidden.visible_bounds.is_empty(),
+            "the premise: Home scrolled the answer out of view: {:?}",
+            hidden.visible_bounds
+        );
+        assert_eq!(focused_id(cx).as_deref(), Some("prompt-confirm"));
+        test_support::keys(cx, key);
+        assert_eq!(
+            deletes(&take(&mut helm)),
+            [],
+            "{key} on an answer out of view deletes nothing"
+        );
+        let back = answer(cx);
+        assert_eq!(
+            back.visible_bounds, back.bounds,
+            "{key} brought the whole answer back into view"
+        );
+    }
+    test_support::keys(cx, "space");
+    let hosts: Vec<_> = deletes(&take(&mut helm))
+        .into_iter()
+        .map(|(host, _)| host)
+        .collect();
+    assert_eq!(hosts, [1, 2], "the next press deletes, on each host");
 }
 
 // ---- Fonts, with the real text system ------------------------------------------------------------------------------
