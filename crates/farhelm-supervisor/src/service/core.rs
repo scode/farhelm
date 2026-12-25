@@ -36926,6 +36926,37 @@ exit 1
         }
     }
 
+    /// A checkout folder inside a ready checkout is refused, whichever
+    /// repository is being checked out. Cleaning up a ready checkout deletes
+    /// its whole tree, so a checkout made in there was lost either way: one of
+    /// the same repository in its own launch's background work, and another
+    /// repository's at the next launch of the ready one.
+    #[farhelm_testtrace::test]
+    async fn checkout_folders_in_or_below_a_ready_checkout_are_refused_for_any_repository() {
+        use crate::working_copies::SPARE_DIR_NAME;
+        let state = StateDir::new();
+        let home = tempfile::tempdir().unwrap();
+        let disk = home.path().canonicalize().unwrap();
+        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+            .await
+            .unwrap();
+        let spare = disk.join("work").join(SPARE_DIR_NAME).join("acme/bar");
+        std::fs::create_dir_all(spare.join(".git")).unwrap();
+        for configured in [spare.clone(), spare.join("checkouts")] {
+            for repo in [("acme", "bar"), ("other", "tool")] {
+                assert_reserved_root_refused(
+                    &sup,
+                    repo,
+                    &configured,
+                    &configured,
+                    SPARE_DIR_NAME,
+                    &disk,
+                )
+                .await;
+            }
+        }
+    }
+
     /// Only the folders themselves are Farhelm's. An ordinary checkout folder
     /// gets a trash folder as soon as a checkout in it is deleted, so
     /// refusing a folder for containing one would break it for good; and a
