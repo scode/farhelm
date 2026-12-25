@@ -6721,10 +6721,12 @@ mod tests {
     /// Why: a plan is confirmed some time after it was made, and a sandbox
     /// suspended in between must not be dialed by the confirmed run.
     ///
-    /// Spec: a setup planned while the sandbox ran (one probe), confirmed
-    /// after it was found suspended, refuses before writing changed install
-    /// paths or dialing again. Reconciliation of new paths would replace the
-    /// actor that carries the suspension observation.
+    /// Spec: a setup and an Update planned while the sandbox ran (one probe
+    /// each), confirmed after it was found suspended, refuse before writing
+    /// changed install paths or dialing again. Reconciliation of new paths
+    /// would replace the actor that carries the suspension observation. The
+    /// setup is refused at the confirmation itself; the Update is accepted and
+    /// its run fails.
     #[farhelm_testtrace::test]
     async fn a_plan_made_while_running_does_not_run_once_suspended() {
         let sandboxes = SwitchedSandboxes::new(crate::tensorlake::api::SandboxStatus::Running);
@@ -6752,7 +6754,8 @@ mod tests {
         let ProbeResponse::Provisionable { probe_id, plan, .. } = planned else {
             panic!("an absent supervisor must be offered setup: {planned:?}")
         };
-        assert_eq!(backend.probes.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let update = service.plan_update(host).await.unwrap();
+        assert_eq!(backend.probes.load(std::sync::atomic::Ordering::SeqCst), 2);
 
         let before = stored_row(&harness.store, host).await;
         assert_ne!(before.remote_farhelm.as_deref(), plan.farhelm_path.to_str());
@@ -6770,6 +6773,24 @@ mod tests {
             format!("{refusal:#}").contains("resume the sandbox first"),
             "{refusal:#}"
         );
+        service
+            .start_update(
+                host,
+                ProvisionRequest {
+                    probe_id: update.probe_id,
+                },
+            )
+            .await
+            .unwrap();
+        let updated = wait_finished(&service, host).await;
+        assert_eq!(updated.status, RunStatus::Failed, "{updated:?}");
+        assert!(
+            updated
+                .message
+                .as_deref()
+                .is_some_and(|message| message.contains("resume the sandbox first")),
+            "{updated:?}"
+        );
         let after = stored_row(&harness.store, host).await;
         assert_eq!(after.remote_farhelm, before.remote_farhelm);
         assert_eq!(after.remote_state_dir, before.remote_state_dir);
@@ -6779,8 +6800,8 @@ mod tests {
         ));
         assert_eq!(
             backend.probes.load(std::sync::atomic::Ordering::SeqCst),
-            1,
-            "the confirmed run probed nothing"
+            2,
+            "neither confirmed run probed anything"
         );
         assert!(backend.operations.lock().unwrap().is_empty());
     }
@@ -6812,8 +6833,48 @@ mod tests {
     /// Add host can register an owned supervisor only after a person
     /// confirms takeover. The agent gets a remedy that works before the
     /// host has a row in Hosts.
+    ///
+    /// The confirmation has to reach the supervisor, which is what moves
+    /// control: the first hello after it asks to take over from the owner the
+    /// person saw, on the installation they saw, even when an earlier dial
+    /// failed. It counts once: the person agreed to replace the owner they
+    /// were shown, so a later connection asks for nothing.
     #[farhelm_testtrace::test]
     async fn takeover_discovery_waits_for_one_user_confirmation() {
+        use farhelm_proto::io::{FrameReader, FrameWriter, read_hello};
+
+        /// A supervisor that accepts one connection's hello as the owned
+        /// installation, hands over what the helm said about itself, and keeps
+        /// the connection up until the fleet drops it.
+        fn owned_supervisor() -> (
+            tokio::io::DuplexStream,
+            tokio::sync::oneshot::Receiver<farhelm_proto::HelmHello>,
+        ) {
+            let (client, server) = tokio::io::duplex(4096);
+            let (heard, hello) = tokio::sync::oneshot::channel();
+            tokio::spawn(async move {
+                let (reader, writer) = tokio::io::split(server);
+                let mut reader = FrameReader::new(reader);
+                let mut writer = FrameWriter::new(writer);
+                let request = read_hello(&mut reader).await.unwrap();
+                let ControlMsg::Hello {
+                    helm: Some(helm), ..
+                } = request
+                else {
+                    panic!("a helm introduces itself: {request:?}");
+                };
+                let mut reply = ControlMsg::hello("supervisor");
+                let ControlMsg::Hello { host_identity, .. } = &mut reply else {
+                    unreachable!("hello constructor");
+                };
+                *host_identity = Some("owned-installation".into());
+                writer.write_control(&reply).await.unwrap();
+                let _ = heard.send(helm);
+                while let Ok(Some(_)) = reader.read_frame().await {}
+            });
+            (client, hello)
+        }
+
         let harness = harness().await;
         let root = tempfile::tempdir().unwrap();
         let backend = FakeBackend::absent(root.path().to_path_buf());
@@ -6850,6 +6911,7 @@ mod tests {
         };
         assert_eq!(displayed, owner);
         assert_eq!(harness.store.list_hosts().await.unwrap().len(), 1);
+        harness.fleet.take_down_next_host();
         let response = service
             .confirm_takeover(ProvisionRequest {
                 probe_id: probe_id.clone(),
@@ -6880,6 +6942,44 @@ mod tests {
             Some(ProvisioningRequestError::UnknownPlan)
         ));
         assert!(backend.operations.lock().unwrap().is_empty());
+
+        harness
+            .await_state(host_id, |state| {
+                matches!(state, HostState::Unreachable { .. })
+            })
+            .await;
+        let (peer, hello) = owned_supervisor();
+        harness.fleet.edit(host_id, |script| {
+            script.reachable = true;
+            script.identity = Some("owned-installation".into());
+            script.peer = Some(peer);
+        });
+        assert!(harness.manager.retry_now(host_id).await.unwrap());
+        let asked = tokio::time::timeout(Duration::from_secs(30), hello)
+            .await
+            .expect("the retry reaches the supervisor")
+            .unwrap();
+        assert_eq!(asked.take_over.as_ref(), Some(&owner.owner_revision));
+        assert_eq!(
+            asked.expected_host_identity.as_deref(),
+            Some("owned-installation")
+        );
+        harness.await_refreshed(host_id).await;
+
+        let (peer, hello) = owned_supervisor();
+        harness
+            .fleet
+            .edit(host_id, |script| script.peer = Some(peer));
+        harness.fleet.kill_connection(host_id);
+        let again = tokio::time::timeout(Duration::from_secs(30), hello)
+            .await
+            .expect("the helm reconnects")
+            .unwrap();
+        assert_eq!(again.take_over, None, "the confirmation was already used");
+        assert_eq!(
+            again.expected_host_identity.as_deref(),
+            Some("owned-installation")
+        );
     }
 
     /// Take over needs the host's install identity. Both entrances must
@@ -16877,6 +16977,13 @@ if gate.exists():
 
     /// Step transitions publish feed revisions and retain running/pending,
     /// completed/skipped/degraded, and failed states for rereads.
+    ///
+    /// Why the revision is measured between the first step and the second: a
+    /// screen rereads the run only when the feed moves, and registering and
+    /// connecting the host move it too. Between these two points, with the
+    /// connection settled, the steps' own changes are the only cause this test
+    /// adds, so a run that stopped announcing them would leave the screen on a
+    /// step long finished, and fails here.
     #[farhelm_testtrace::test]
     async fn per_step_progress_and_feed_transitions_are_observable() {
         let harness = harness().await;
@@ -16916,8 +17023,26 @@ if gate.exists():
         );
         revisions.changed().await.unwrap();
         assert!(*revisions.borrow_and_update() > initial_revision);
+        harness.await_refreshed(accepted.host_id).await;
+        let at_second_step = Arc::new(Mutex::new(None));
+        *backend.on_operation.lock().unwrap() = Some(("upload-farhelm", {
+            let feed = harness.manager.events().subscribe();
+            let at_second_step = Arc::clone(&at_second_step);
+            Box::new(move || *at_second_step.lock().unwrap() = Some(*feed.borrow()))
+        }));
+        let during_first_step = *revisions.borrow_and_update();
         backend.release.notify_one();
         let completed = wait_finished(&provisioner, accepted.host_id).await;
+        let at_second_step = at_second_step
+            .lock()
+            .unwrap()
+            .expect("the upload is the second step");
+        // Two changes lie between the samples, and each moves the feed by one.
+        assert!(
+            at_second_step >= during_first_step + 2,
+            "the end of one step and the start of the next must both reach the feed: \
+             {during_first_step} to {at_second_step}"
+        );
         assert!(
             completed
                 .steps

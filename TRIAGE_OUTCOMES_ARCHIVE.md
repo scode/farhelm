@@ -76728,3 +76728,61 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Completion criteria: Add an unconnected case with a changed peer to the existing test. About 55 lines, tests included.
 - Execution: Fixed as decided. Change `vnwzzulqurry`, bookmark `plan/tests-host-setup/04-offline-uninstall-test`,
   [#6525](https://github.com/scode/farhelm/pull/6525/changes).
+
+## stale-update-plan-lifecycle-check-untested.md
+
+- Outcome: `fix code`
+- Assessment: If you open the update question and the sandbox is suspended or deleted before you confirm, Farhelm must
+  refuse. If that recheck were lost, it could start updating a host that should be left alone, and no test would notice.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The recheck is
+  require_provisionable_lifecycle in crates/farhelm-helm/src/provisioning/service.rs (about :3397). The lifecycle tests
+  in provisioning.rs (:5630-5722, :5727-5790, :5806-5872) cover new update plans and older setup plans only. I looked at
+  every test that confirms an update; none changes the host's lifecycle between plan and confirm. R-WP8W5 says
+  'including when rechecking a plan made before the seal'; R-C4QBW is related. Not verified: Whether a later guard would
+  still refuse if this one were removed was not run. Bucket: `other`. Fits `other`.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Add an update-plan case to the existing test that confirms an older setup plan. About 40 lines,
+  tests included.
+- Execution: Fixed as decided. Change `tpxnsyskrnwq`, bookmark `plan/tests-host-setup/05-confirmation-tests`,
+  [#6526](https://github.com/scode/farhelm/pull/6526/changes).
+
+## add-host-takeover-test-omits-request.md
+
+- Outcome: `fix code`
+- Assessment: When you add a host that another Farhelm controls and confirm taking it over, control must move to you. If
+  the confirmation stopped doing that, the test would still pass. Confirmed. Checked on main (`230cbcdb1`) by reading
+  the code, not reproduced. takeover_discovery_waits_for_one_user_confirmation
+  (crates/farhelm-helm/src/provisioning.rs:5893-5960) checks the reply, the saved host and that the confirmation works
+  once, but not that a takeover was requested. The request is made in provisioning/service.rs (about :1608-1612) and
+  armed in manager.rs (about :3763-3777). The only other test caller is the opt-in macOS test (macos_real_tests.rs:744).
+  R-T95MM cites this test. Bucket: `other`. Fits `other`.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Let the test's fake host answer and assert that the connection asked to take over exactly once.
+  About 40 lines, tests included.
+- Execution: Fixed as decided. Change `tpxnsyskrnwq`, bookmark `plan/tests-host-setup/05-confirmation-tests`,
+  [#6526](https://github.com/scode/farhelm/pull/6526/changes).
+
+## step-progress-test-ignores-feed.md
+
+- Outcome: `fix code`
+- Assessment: While a host is being set up, each step should tick over on screen as it happens. If a change broke those
+  live updates, so that the list stood still until something else refreshed it, this test would still pass. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-helm/src/provisioning.rs:14228-14268
+  takes the feed revision before the probe and the start of the run. Starting a run already raises the revision
+  (service.rs, about 2917), so the assertion holds without the raise in set_step (service.rs, about 4228-4246).
+  ui_channel_tests.rs covers part of the path, but through set_step_for_test. Not verified: Judged from source, not by
+  removing the update. Bucket: `other`. `other` is right: the product works today.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Take the revision once the run is admitted and assert that a step change alone raises it. About
+  15 lines, tests included.
+- Execution: Fixed as decided. Change `tpxnsyskrnwq`, bookmark `plan/tests-host-setup/05-confirmation-tests`,
+  [#6526](https://github.com/scode/farhelm/pull/6526/changes).
