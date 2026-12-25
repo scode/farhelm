@@ -2955,25 +2955,9 @@ consequences.
   `the_report_file_shape_is_pinned` (`hook_report.rs:1017`) never sets `transcript_path`, `agent_id` or
   `ancestry_ended`, so renaming one passes and older reports would silently lose it (`R-HP63B`, `R-1Q22S`).
 
-- [`session-outcome-policy-test-not-exhaustive.md`](session-outcome-policy-test-not-exhaustive.md) — Test gap:
-  `transition_policy_covers_every_state_and_transition` (`supervisor/src/store.rs:8248`) claims to be exhaustive but is
-  a hand-written list missing 12 of 36 pairs, and a new variant would still compile.
-
-- [`upgraded-schema-constraints-unchecked.md`](upgraded-schema-constraints-unchecked.md) — Test gap:
-  `migrated_and_fresh_schemas_agree` (`supervisor/src/store.rs:9323`) never probes the owner-record CHECK or the
-  `failed_before_host` 0/1 CHECK, so an upgrade step that lost either would pass.
-
-- [`sealed-refusal-cannot-be-read-back.md`](sealed-refusal-cannot-be-read-back.md) — `error_kind_from_column`
-  (`supervisor/src/store.rs:1129`) has no arm for `sealed`, and the test that claims to try every `ErrorKind`
-  (`store.rs:14516`) omits `Sealed` and `TakenOver`; no shipped path writes `sealed` yet.
-
 - [`failed-delete-test-runs-test-only-code.md`](failed-delete-test-runs-test-only-code.md) — Test gap:
   `a_failed_delete_leaves_both_the_session_and_its_reservation` (`supervisor/src/store.rs:14956`) runs a test-only
   delete, so the shipped `delete_session_archiving_memberships` is unchecked (`R-GYT7W`).
-
-- [`schema-migration-test-skips-command.md`](schema-migration-test-skips-command.md) — Test gap:
-  `schema_25_drops_profile_snapshots_and_keeps_the_session` (`supervisor/src/store.rs:16959`) promises the command and
-  the rest of the row survive but asserts only the conversation and the dropped columns.
 
 - [`refused-archive-trust-test-reads-early.md`](refused-archive-trust-test-reads-early.md) — Test gap:
   `claude_trust_survives_a_refused_archive` (`service/teardown.rs:2444`) reads `.claude.json` without waiting for the
