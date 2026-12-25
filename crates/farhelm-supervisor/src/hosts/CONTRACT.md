@@ -1,6 +1,6 @@
 +++
 summary = "Terminal host processes (and agent host sockets/stop): private socket dirs, socket names, starting a host, the client tag, connecting (always takes over), discovery, verified signalling, and stop-terminal-hosts."
-depends = ["crates/agent-host","crates/farhelm-common","crates/farhelm-supervisor/src/procs","crates/terminal-host"]
+depends = ["crates/agent-host","crates/farhelm-common","crates/farhelm-supervisor/src/hosts/terminal","crates/farhelm-supervisor/src/procs","crates/terminal-host"]
 exports = ["crates/farhelm-supervisor/src/hosts/terminal"]
 implements = ["terminal-core","terminal-tabs","durability-and-upgrades","install-local","session-creation","process-cleanup","host-operation-waits","hosts-provisioning","direct-agents","security"]
 implements_rules = ["R-6HGQG"]

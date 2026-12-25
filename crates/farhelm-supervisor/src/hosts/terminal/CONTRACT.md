@@ -1,8 +1,8 @@
 +++
 summary = "Each terminal host's supervisor-side runtime: snapshot restore before adoption, replay by delivered_end, checkpoints, input epochs, the unacked-input bound, reconnect limit, kill-root pinning, and how supervisor verbs probe a host."
 depends = ["crates/farhelm-supervisor/src/grid","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/store","crates/farhelm-terminal-emulator","crates/terminal-host"]
-implements = ["terminal-core","terminal-tabs","session-status-row","durability-and-upgrades","process-cleanup","session-view"]
-implements_rules = ["R-9BG71"]
+implements = ["terminal-core","terminal-tabs","session-status-row","durability-and-upgrades","process-cleanup","session-view","sessions-delete","sessions-restart","session-creation","direct-agents"]
+implements_rules = ["R-9BG71","R-B6ZV0"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/hosts/terminal.rs"
