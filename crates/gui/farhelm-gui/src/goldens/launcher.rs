@@ -914,10 +914,10 @@ pub(super) fn launcher_replace_setup(state: &SceneState, window: &mut Window, cx
 }
 
 /// An experimental integration chosen in New, marked the way R-X7A0R asks: the Experimental badge on its chip and on
-/// its recent setup in the wide pane, or on its search result in the narrow popover (inverse rather than amber on the
-/// chosen chip and the marked or highlighted row, whose accent fill amber cannot be read on), and the amber
-/// warning callout right under the agent choices. No other scene chooses such an agent, so without these nothing pins
-/// how the callout and the badges on those rows look.
+/// its recent setup in the wide pane, or on its search result in the narrow popover, and the amber warning callout right
+/// under the agent choices. The setup or result is highlighted from the keyboard, so that the pictures hold its badge
+/// in inverse, as on the chosen chip: amber cannot be read on their accent fill. No other scene chooses such an agent,
+/// so without these nothing pins how the callout and the badges on those rows look.
 pub(super) fn launcher_experimental_setup(
     state: &SceneState,
     narrow: bool,
@@ -2243,10 +2243,23 @@ fn experimental_history() -> serde_json::Value {
     })
 }
 
-/// Capture once the callout and the row's badge both paint. The narrow scene types `antigravity` first, so the
-/// popover lists the agent type's result; the wide scene's row is the recent setup the pane lists first.
+/// The row the experimental scenes picture, once it is drawn. The wide pane lists the recent setup first. The narrow
+/// popover's result is known by its name, since its place follows the search order.
+fn experimental_row(nodes: &[gpui::DriverNode], narrow: bool) -> Option<&gpui::DriverNode> {
+    nodes.iter().find(|node| {
+        let id = node.element_id.as_deref().unwrap_or_default();
+        if narrow {
+            id.starts_with("launcher-search-option-")
+                && node.label.as_deref() == Some("Harness: Antigravity (Farhelm) · Experimental")
+        } else {
+            id == "launcher-recent-0"
+        }
+    })
+}
+
+/// Wait until the callout and the row's badge both paint, then go on to highlight the row. The narrow scene types
+/// `antigravity` first, so the popover lists the agent type's result.
 fn show_experimental(state: &SceneState, narrow: bool, window: &mut Window, cx: &mut App) {
-    const RESULT: &str = "Harness: Antigravity (Farhelm) · Experimental";
     if narrow {
         let launcher =
             entry::open_launcher(window, cx).expect("the launcher is ready for the agent query");
@@ -2256,35 +2269,57 @@ fn show_experimental(state: &SceneState, narrow: bool, window: &mut Window, cx: 
         }
     }
     let nodes = window.driver_nodes();
-    let row = if narrow {
-        nodes
-            .iter()
-            .find(|node| {
-                node.label.as_deref() == Some(RESULT)
-                    && node
-                        .element_id
-                        .as_deref()
-                        .is_some_and(|id| id.starts_with("launcher-search-option-"))
-            })
-            .and_then(|node| node.element_id.as_deref().map(str::to_owned))
-    } else {
-        Some("launcher-recent-0".to_owned())
-    };
+    let row = experimental_row(nodes, narrow).and_then(|node| node.element_id.as_deref());
     let badged = row.is_some_and(|row| {
-        nodes
+        texts_within(nodes, row)
             .iter()
-            .any(|node| node.element_id.as_deref() == Some(row.as_str()))
-            && texts_within(nodes, &row).iter().any(|line| {
-                line.text.as_ref() == EXPERIMENTAL_WORD && !line.visible_bounds.is_empty()
-            })
+            .any(|line| line.text.as_ref() == EXPERIMENTAL_WORD && !line.visible_bounds.is_empty())
     });
     let warned = nodes.iter().any(|node| {
         node.element_id.as_deref() == Some("launcher-experimental-note")
             && !node.visible_bounds.is_empty()
     });
-    if !(badged && warned) {
-        state.after.set(Some(answer_new_reads));
-    }
+    state.after.set(Some(if badged && warned {
+        highlight_experimental
+    } else {
+        answer_new_reads
+    }));
+}
+
+/// Move the highlight onto the badged row. This is a stage of its own because it must run once: a key press on every
+/// redraw would keep moving the highlight, and the scene would never settle.
+fn highlight_experimental(
+    _: &Entity<SessionList>,
+    state: &SceneState,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let launcher = entry::open_launcher(window, cx).expect("the scene keeps its launcher open");
+    assert!(
+        launcher
+            .read(cx)
+            .search_for_golden()
+            .focus_handle(cx)
+            .is_focused(window),
+        "the premise: Down goes to the command field"
+    );
+    press_down(window, cx);
+    state.after.set(Some(expect_experimental));
+}
+
+/// Refuse a capture whose badged row is not the highlighted one, which would picture the amber badge again.
+fn expect_experimental(
+    _: &Entity<SessionList>,
+    state: &SceneState,
+    window: &mut Window,
+    _: &mut App,
+) {
+    let narrow = launcher_scene(state) == (LauncherScene::Experimental { narrow: true });
+    let row = experimental_row(window.driver_nodes(), narrow);
+    assert!(
+        row.is_some_and(|node| node.selected == Some(true)),
+        "one Down highlights the experimental row"
+    );
 }
 
 /// The badge's word, as the launcher draws it.
