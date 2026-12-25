@@ -810,13 +810,17 @@ cancels the turn (R-DBDAA).
 
 A built-in (`/clear`, `/model <choice>`, `/effort <choice>`) runs only while the surface is live and connected (not
 ended, failed, lost or inert) and the agent is ready, and is never queued as a prompt is: while it is not, the draft
-stays and a note says why. Each of them acts on the agent's protocol session, which a starting agent does not have yet,
-so while it starts the note asks the user to try again once it is ready. A running turn does not hold a built-in back;
-the supervisor refuses to open a new conversation mid-turn but still discards prompts it holds (R-BWGME). The menu row
-names that loss. The host discards its queue and reports the count (R-QHC43); the app keeps no count of its own, and its
-uncertain-send note stays visible across stream refreshes separately from upload notices. An agent's own command and any
-other `/` text are prompts, sent as any prompt is. `/clear` keeps the attachment chips for the next prompt and follows
-the newest rows, so the cleared conversation opens at its bottom; a snapshot alone never sets following (R-Q76YA).
+stays and a note says why. Farhelm's `/clear` also runs, by key or click, only once a frame showing the current
+connection's conversation has been on screen (R-G9KB0, R-TS3VJ), uncovered by the reconnect card or the inert veil.
+Until then the draft and chips stay, and a key press gets a note saying why. R-5NHH8's allowance for early input doesn't
+apply, because `/clear` discards waiting prompts (R-YT23K). Each built-in acts on the agent's protocol session, which a
+starting agent does not have yet, so while it starts the note asks the user to try again once it is ready. A running
+turn does not hold a built-in back; the supervisor refuses to open a new conversation mid-turn but still discards
+prompts it holds (R-BWGME). The menu row names that loss. The host discards its queue and reports the count (R-QHC43);
+the app keeps no count of its own, and its uncertain-send note stays visible across stream refreshes separately from
+upload notices. An agent's own command and any other `/` text are prompts, sent as any prompt is. `/clear` keeps the
+attachment chips for the next prompt and follows the newest rows, so the cleared conversation opens at its bottom; a
+snapshot alone never sets following (R-Q76YA).
 
 The menu and an open form (R-YC4WY) are never up together: an open menu counts as the user being busy, so a form
 arriving then waits on the activity line, and a `/` typed under a form that opened by itself puts the form away and
@@ -909,6 +913,9 @@ test:tests.rs::a_click_on_a_menu_a_turn_just_moved_runs_nothing,
 test:tests.rs::a_click_on_rows_moved_and_moved_back_in_unshown_frames_runs_nothing,
 test:tests.rs::a_click_on_a_menu_back_from_hidden_in_an_unshown_frame_runs_nothing,
 test:tests.rs::a_click_over_a_reconnect_in_an_unshown_frame_runs_nothing,
+test:tests.rs::enter_on_clear_over_a_reconnect_in_an_unshown_frame_runs_nothing,
+test:tests.rs::enter_on_clear_after_only_a_covered_frame_runs_nothing,
+test:tests.rs::a_frame_covered_before_it_went_up_does_not_let_clear_run,
 test:tests.rs::a_click_after_a_reconnect_replaced_an_unshown_frame_runs_nothing,
 test:tests.rs::a_click_on_a_row_drawn_before_a_reattach_runs_nothing,
 test:tests.rs::a_click_on_a_row_drawn_before_the_new_snapshot_runs_nothing,

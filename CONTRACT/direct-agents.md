@@ -134,9 +134,10 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   built-in always lists first and runs on a typed name plus Enter unless an agent command was explicitly picked,
   completed, or recalled. Farhelm's `/clear` discards all waiting prompts atomically on the host without confirmation,
   which its menu row warns about, reporting one count of discarded prompts and attachment references once persisted,
-  even if a fresh conversation is refused or fails (and refuses without discarding while starting or disconnected). It
-  starts a fresh conversation only when idle and ready (limits and recovery in detail). A strip on the editor's top edge
-  shows the settings the agent reports, as Model, Effort and Permissions, and never what the launch asked for (detail).
+  even if a fresh conversation is refused or fails (and refuses without discarding while starting, disconnected, or
+  until the connected conversation has been on screen). It starts a fresh conversation only when idle and ready (limits
+  and recovery in detail). A strip on the editor's top edge shows the settings the agent reports, as Model, Effort and
+  Permissions, and never what the launch asked for (detail).
 
 **Durability and the transcript**
 
@@ -867,13 +868,15 @@ review
 
 ### R-QHC43: The slash-command menu
 
-While the agent starts or the app is not connected, the app refuses Farhelm's `/clear` and nothing is discarded; the
-draft and the host's queue stay as they were. On a ready agent the host discards every prompt waiting in its queue at
-once, saves that, and only then reports one count of the prompts and attachment references it discarded. The menu row
-warns about the discard. The count survives an immediate conversation switch within the same run of the supervisor.
-Uploaded files stay on the host and chips still in the editor stay there. A prompt already taken for delivery cannot be
-recalled. A prompt still on its way from the app when `/clear` is sent may reach the host before or after the discard;
-if a reconnect leaves it unaccounted for, the app names it as uncertain and leaves it out of the editor.
+While the agent starts, while the app is not connected, and after each connect or reconnect until the conversation has
+been on screen uncovered (`crates/gui/farhelm-gui/src/direct_agent/INTERNALS.md`, R-51AQN), the app refuses Farhelm's
+`/clear` and nothing is discarded; the draft and the host's queue stay as they were. On a ready agent the host discards
+every prompt waiting in its queue at once, saves that, and only then reports one count of the prompts and attachment
+references it discarded. The menu row warns about the discard. The count survives an immediate conversation switch
+within the same run of the supervisor. Uploaded files stay on the host and chips still in the editor stay there. A
+prompt already taken for delivery cannot be recalled. A prompt still on its way from the app when `/clear` is sent may
+reach the host before or after the discard; if a reconnect leaves it unaccounted for, the app names it as uncertain and
+leaves it out of the editor.
 
 A turn, a permission request or a form waiting for the user, an unanswered setting change or a clear already in progress
 prevents starting another conversation. The discard still stands. The command neither cancels work nor answers a
@@ -930,6 +933,7 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::every_command_row_is_name
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_uncertain_send_stays_visible_beside_an_upload_failure,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::clear_leaves_the_count_to_the_host,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_refused_clear_keeps_the_draft_and_the_upload_warning,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::enter_on_clear_over_a_reconnect_in_an_unshown_frame_runs_nothing,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_hidden_agent_clear_never_runs_the_builtin,
 test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_withdrawn_agent_clear_never_runs_the_builtin,
 test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_busy_clear_discards_without_ending_the_turn,
