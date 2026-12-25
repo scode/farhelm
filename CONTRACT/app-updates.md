@@ -499,7 +499,7 @@ Hover wording explains the readout's check or restart action.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/update_readout/view/tests.rs::the_spinner_runs_only_while_something_spins_and_stands_still_under_reduced_motion,
-review
+test:crates/gui/farhelm-gui/src/update_readout/view/tests.rs::update_answers_are_announced_per_request, review
 
 ### R-KQ5YV: Unjoined automatic work is quiet
 

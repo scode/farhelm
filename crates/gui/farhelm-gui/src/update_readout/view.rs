@@ -16,6 +16,7 @@
 //! - **The inline status** after either: Checking… or Installing…, Up to date for about five seconds, or Check failed,
 //!   a button that dismisses it. While an update waits, progress gets a ring of its own, since the toggle has no glyph
 //!   to spin.
+//! - **The announcement** beside them, which only a screen reader meets ([`announcement`]).
 //!
 //! Without an updater there is no readout at all: the header keeps its plain build text (`sidebar/header.rs`), so a
 //! devbuild, an agent build and the Linux app draw exactly what they drew before.
@@ -25,9 +26,9 @@
 //! hand-off (`CHECK_FOCUS_HANDOFF`); GPUI keeps focus on a handle for as long as some drawn element tracks it.
 //!
 //! Not ported, each recorded in the parity file: the hover transitions (the change is instant, as every ported hover
-//! is); the screen-reader live region and the hidden "Update ready" announcement (a known gap); closing the menu when
-//! the status beside it changed width (the old menu was placed from a snapshot; a popover follows its toggle); focus
-//! moving to the Settings gear after a dismissal (R-S0XCJ now sends focus home); opening the menu with an arrow key.
+//! is); closing the menu when the status beside it changed width (the old menu was placed from a snapshot; a popover
+//! follows its toggle); focus moving to the Settings gear after a dismissal (R-S0XCJ now sends focus home); opening the
+//! menu with an arrow key.
 
 use std::time::Duration;
 
@@ -37,10 +38,11 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Transformation, Window, div,
     prelude::FluentBuilder as _, px, radians, svg,
 };
+use gpui_component::live_region::LiveRegion;
 
 use super::{
     InlineFeedback, InlineStatus, Readout, ReadoutControl, ReadoutMark, WARNING_MARK,
-    inline_presentation, readout_control, readout_marks,
+    announce_update_ready, inline_presentation, readout_control, readout_marks,
 };
 use crate::assets::{self, Icon};
 use crate::components::{
@@ -512,7 +514,24 @@ impl Render for VersionReadout {
                     .child(control_element),
             )
             .children(self.status(&readout, cx))
+            .child(announcement(&readout, presentation.shown))
     }
+}
+
+/// What a screen reader hears about a check: the words `shown` beside the version, or "Update ready" for the user's own
+/// finished update, which on screen only the red pill says. The region takes no room and shows nothing itself. It is
+/// always drawn, empty when there is nothing to say, and its id carries the request, so that a second check with the
+/// same answer is a new node and is heard again.
+fn announcement(readout: &Readout, shown: Option<InlineStatus>) -> LiveRegion {
+    let words = match shown {
+        Some(shown) => shown.text(),
+        None if announce_update_ready(readout) => "Update ready",
+        None => "",
+    };
+    LiveRegion::new(("app-update-announcement", readout.notice_id), words)
+        .absolute()
+        .size_0()
+        .overflow_hidden()
 }
 
 /// The version text: this window's build, in the monospace face, cut short with an ellipsis.

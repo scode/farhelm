@@ -10,12 +10,15 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AppContext as _, Entity, FocusHandle, IntoElement as _, Modifiers, ParentElement as _,
-    Styled as _, TestAppContext, VisualTestContext, div, point, px,
+    AppContext as _, Element as _, Entity, FocusHandle, IntoElement as _, Modifiers,
+    ParentElement as _, Role, Styled as _, TestAppContext, VisualTestContext, accesskit, div,
+    point, px,
 };
 
 use super::reminder::{ARROW_ROOM, BURST_TICKS};
-use super::{Look, RELEASE_NOTES_URL, UP_TO_DATE_FOR, VersionReadout, check_look, toggle_look};
+use super::{
+    Look, RELEASE_NOTES_URL, UP_TO_DATE_FOR, VersionReadout, announcement, check_look, toggle_look,
+};
 use crate::desktop::updates::fake::{Feed, Seen, fake_host, readout_saying};
 use crate::desktop::updates::{self, Updater};
 use crate::test_support;
@@ -84,9 +87,14 @@ fn publish(cx: &mut VisualTestContext, feed: &Feed, readout: Readout) {
     test_support::settle(cx);
 }
 
-/// The words painted in the window now.
+/// The words that can be seen in the window now. The announcement paints the status words too, clipped to nothing;
+/// counting those would let a test pass with nothing on screen.
 fn painted(cx: &mut VisualTestContext) -> Vec<String> {
-    crate::session_list::tests::painted(&test_support::frame(cx))
+    let mut nodes = test_support::frame(cx);
+    for node in &mut nodes {
+        node.texts.retain(|text| !text.visible_bounds.is_empty());
+    }
+    crate::session_list::tests::painted(&nodes)
 }
 
 /// Whether `words` are painted now.
@@ -795,6 +803,58 @@ fn check_failed_stays_until_dismissed_or_the_next_check(cx: &mut TestAppContext)
         drawn(cx, "app-update-failure"),
         "a new check's failure shows again"
     );
+}
+
+/// A screen reader hears each step and result of a check without moving to the version, and hears an answer again when a
+/// second check gives the same one (R-CN3TN, R-2F4JF, R-6JCBQ). Specified: the region is polite and its value, which
+/// macOS reads out, holds the words that show, or "Update ready" for a user's finished update but not for one that
+/// arrived by itself. It is drawn, empty, while nothing shows and after a dismissal, never seen on screen, and a new
+/// node for each request.
+#[gpui::test]
+fn update_answers_are_announced_per_request(cx: &mut TestAppContext) {
+    let failed = |id| readout_in(Activity::Failed("offline".into()), false, id);
+    let ready = |by_user| Readout {
+        user_update_ready: by_user,
+        ..readout_in(Activity::Idle, true, 3)
+    };
+    let up_to_date = Activity::UpToDate("1.2.3".into());
+    for (readout, words) in [
+        (readout_in(Activity::Checking, false, 1), Some("Checking…")),
+        (
+            readout_in(Activity::Installing("1.2.4".into()), false, 1),
+            Some("Installing…"),
+        ),
+        (readout_in(up_to_date, false, 1), Some("Up to date")),
+        (failed(1), Some("Check failed")),
+        (ready(true), Some("Update ready")),
+        (ready(false), None),
+    ] {
+        let mut node = accesskit::Node::new(Role::Status);
+        announcement(&readout, inline_presentation(&readout, None).shown)
+            .write_a11y_info(&mut node);
+        assert_eq!(node.live(), Some(accesskit::Live::Polite), "{words:?}");
+        assert_eq!(node.value(), words);
+    }
+
+    let (cx, _readout, feed, _seen, _other) = open(cx, readout_in(Activity::Idle, false, 1));
+    let heard = |cx: &mut VisualTestContext, id: u64| {
+        let region = format!("app-update-announcement-{id}");
+        let mut nodes = test_support::frame(cx).into_iter();
+        let node = nodes.find(|node| node.element_id.as_deref() == Some(region.as_str()));
+        node.expect("the region is always drawn")
+            .value
+            .map(String::from)
+    };
+    assert_eq!(heard(cx, 1), None, "mounted while nothing shows");
+    publish(cx, &feed, failed(1));
+    assert_eq!(heard(cx, 1).as_deref(), Some("Check failed"));
+    test_support::click(cx, "app-update-failure");
+    assert_eq!(heard(cx, 1), None, "nothing more to hear once dismissed");
+    publish(cx, &feed, failed(2));
+    assert_eq!(heard(cx, 2).as_deref(), Some("Check failed"), "a new node");
+    publish(cx, &feed, ready(true));
+    assert_eq!(heard(cx, 3).as_deref(), Some("Update ready"));
+    assert!(!shows(cx, "Update ready"), "heard, not seen");
 }
 
 /// A failed restart is said in the hover only (R-ZD7S5), so nothing joins the readout for it. Specified: with the

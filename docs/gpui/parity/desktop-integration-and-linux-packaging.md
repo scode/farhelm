@@ -429,12 +429,11 @@ superseded: the bridge drives the app by its controls rather than by pixels; typ
   sidebar's top row below them keeps its room for the lights.
 - **The version readout changes at once.** Its hover and focus brightening and the glyph's quarter turn happen
   instantly, where the old sheet faded the color over 150 ms and turned the glyph over 300 ms: no GPUI component
-  animates a hover. The status words carry the readout's hover (a status mark needs one; the old status had none), and
-  the screen-reader live region and hidden "Update ready" announcement are not built (a known gap). Closing the update
-  menu when the status beside it changed width is not ported (the old menu was placed from a snapshot; a GPUI popover
-  follows its toggle), nor is moving focus to the Settings gear after Check failed is dismissed (R-S0XCJ now sends focus
-  home), nor opening the menu with an arrow key. Its keyboard focus ring is the shared control ring, 1 px outside the
-  control, where the old sheet drew the readout's ring 2 px out.
+  animates a hover. The status words carry the readout's hover (a status mark needs one; the old status had none).
+  Closing the update menu when the status beside it changed width is not ported (the old menu was placed from a
+  snapshot; a GPUI popover follows its toggle), nor is moving focus to the Settings gear after Check failed is dismissed
+  (R-S0XCJ now sends focus home), nor opening the menu with an arrow key. Its keyboard focus ring is the shared control
+  ring, 1 px outside the control, where the old sheet drew the readout's ring 2 px out.
 - **The Linux window draws a title bar of its own where the compositor draws none.** R-ZF97Y says the Linux window
   layout keeps its appearance and gains no drag or zoom; under GNOME's Mutter, which draws no decorations, the window
   would otherwise have no title bar at all and could not be moved with the pointer (settled by the migration's
