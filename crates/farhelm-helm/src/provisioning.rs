@@ -11091,29 +11091,41 @@ if gate.exists():
     }
 
     /// Why this matters: the probe dials the destination afresh, and a
-    /// machine that answers without the identity on record may not be the
-    /// one whose sessions were just checked; uninstall removes files, so an
-    /// unverified peer is not good enough. Likewise a unit systemd loads from
-    /// somewhere other than the planned path is not the one uninstall would
-    /// remove, and could start the supervisor again afterwards.
+    /// machine that answers with another identity than the one on record, or
+    /// with none, may not be the one whose sessions were just checked;
+    /// uninstall removes files, so an unverified peer is not good enough.
+    /// Likewise a unit systemd loads from somewhere other than the planned
+    /// path is not the one uninstall would remove, and could start the
+    /// supervisor again afterwards.
     ///
-    /// Spec: with a recorded identity, a probe reporting no identity is
-    /// refused; a unit whose loaded fragment is not the planned unit file is
-    /// refused; neither acts on the host. The identity refusal points to Retry
-    /// and the host list, which can explain the state after reconnecting.
+    /// Spec (R-G0382): with a recorded identity, a probe reporting no identity
+    /// or a different one is refused before uninstall looks at the installed
+    /// files; a unit whose loaded fragment is not the planned unit file is
+    /// refused (R-ESM6M); none of them acts on the host. The identity refusal
+    /// points to Retry and the host list, which can explain the state after
+    /// reconnecting.
     #[farhelm_testtrace::test]
     async fn uninstall_refuses_an_unverified_peer_and_a_foreign_unit() {
         let (_harness, host, root, backend, service) = uninstall_fixture(Vec::new(), false).await;
 
-        if let Some(repeat) = backend.repeat_probe.lock().unwrap().as_mut() {
-            repeat.identity = None;
+        for reported in [None, Some("another-installation")] {
+            if let Some(repeat) = backend.repeat_probe.lock().unwrap().as_mut() {
+                repeat.identity = reported.map(str::to_string);
+            }
+            let unverified = refusal_text(service.plan_uninstall(host).await.unwrap_err());
+            assert!(
+                unverified.contains("Choose retry") && unverified.contains("host list"),
+                "{reported:?}: {unverified}"
+            );
+            assert!(
+                !unverified.contains("no identity"),
+                "{reported:?}: {unverified}"
+            );
+            assert!(
+                backend.operations.lock().unwrap().is_empty(),
+                "{reported:?}: the refusal comes before the installed files are looked at"
+            );
         }
-        let unverified = refusal_text(service.plan_uninstall(host).await.unwrap_err());
-        assert!(
-            unverified.contains("Choose retry") && unverified.contains("host list"),
-            "{unverified}"
-        );
-        assert!(!unverified.contains("no identity"), "{unverified}");
         if let Some(repeat) = backend.repeat_probe.lock().unwrap().as_mut() {
             repeat.identity = Some(UNINSTALL_IDENTITY.to_string());
         }
