@@ -1323,10 +1323,6 @@ consequences.
   — Spec manifests: moving shared/parent-implemented report-admission rules into `service/core/vendor/INTERNALS.md`
   (`#5461`) made them unrouted when editing `service/core.rs`.
 
-- [`trailing-r-a6jec-summary-reverted-unsupported-setting-exception.md`](trailing-r-a6jec-summary-reverted-unsupported-setting-exception.md)
-  — Spec text: tightening `R-A6JEC` (`direct_agent/CONTRACT.md:242`) in `#5463` reverted `#5383`'s summary fix for the
-  unsupported model/effort warning exception (also absent from `### R-A6JEC` detail).
-
 - [`trailing-hosts-terminal-split-breaks-grid-and-agent-kind-routing.md`](trailing-hosts-terminal-split-breaks-grid-and-agent-kind-routing.md)
   — Spec manifests: `#5461` omitted `hosts/terminal` from `depends` in `grid/CONTRACT.md` (`grid_stream.rs`) and
   `agent_kind/CONTRACT.md` (`agent_screen.rs`), breaking terminal-runtime contract routing.
@@ -1832,18 +1828,6 @@ consequences.
 - [`closed-run-carry-test-never-closes.md`](closed-run-carry-test-never-closes.md) — Test gap:
   `a_restart_carries_the_prompts_still_held` (`direct_agent/runtime/tests.rs:3559`) never closes the run, and no test
   covers an event after the close or a clear that changes conversation during a Restart.
-
-- [`missing-socket-rules-contradict.md`](missing-socket-rules-contradict.md) — Spec text: `R-HR1TV` calls a host absent
-  when its socket file is missing, while `R-HQRVS` never judges a socket gone while a live process names it; the code
-  (`host_handover.rs:1259`) follows the first.
-
-- [`grok-build-parent-correction-untested.md`](grok-build-parent-correction-untested.md) — Test gap:
-  `grok_parent_corrects_a_child_first_selection` (`hook_identity.rs:3616`) and its unit test cover only the retired Grok
-  type, so nothing tests `R-5JY58`'s correction for Grok Build 2.x.
-
-- [`snapshot-reader-accepts-impossible-cells.md`](snapshot-reader-accepts-impossible-cells.md) — `Reader::cell`
-  (`snapshot/v1/wire.rs:609`) accepts control characters, letters as combining marks and impossible flag combinations,
-  although `R-2YXHK` allows only cells that live output can make.
 
 - [`failed-chat-delete-ends-unreadable-tab.md`](failed-chat-delete-ends-unreadable-tab.md) — `still_alive_for_delete`
   (`service/core.rs:15018`) lets a failed chat's Delete or Replace go ahead over an unreadable shell tab when the row

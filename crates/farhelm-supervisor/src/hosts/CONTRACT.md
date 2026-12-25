@@ -103,8 +103,9 @@ part. Agent hosts (`crates/agent-host`) keep their sockets in a directory of the
 - R-K6QFQ: Each host has exactly one owning connection inside the supervisor.
 - R-ESHTV: Connect outcomes: a missing socket is gone; refusals are gone only after 3 s of them; `Busy` is retried,
   never gone; anything else unusable (unknown version, malformed, no answer in 5 s) is unavailable.
-- R-HQRVS: A socket is never judged gone, and an unavailable host never lacks a pid, while a live same-user process's
-  command line ends with `--socket <a path with that socket's name>`.
+- R-HQRVS: Connecting to a socket never judges it gone, nor (unless its process search fails) reports an unavailable
+  host without a pid, while a live same-user process's command line ends with
+  `--socket <a path with that socket's name>`.
 - R-BXHPM: That process search compares only the socket's file name, whatever the directory's spelling, and its result
   is only a candidate: a signal needs the exact spelling.
 - R-0XTY9: Unacknowledged input to a host stays within 256 KiB; input whose fate a disconnect left unknown is reported,
@@ -296,11 +297,16 @@ test:client/tests.rs::a_refusing_socket_is_gone_only_after_the_refusal_window,
 test:client/tests.rs::a_busy_host_is_retried_and_never_gone, test:client/tests.rs::incompatible_answers_are_unavailable,
 test:client/tests.rs::a_silent_host_times_out_naming_its_peer
 
-### R-HQRVS: Never gone while a process serves the socket
+### R-HQRVS: Connecting never judges a served socket gone
 
-A socket is never judged gone, and an unavailable host never lacks a pid, while the process table shows a live process
-of the same user whose command line ends with `--socket <an absolute path with that socket's file name>` (rows the walk
-cannot read, and command lines that cannot be read, are passed over).
+Connecting to a socket never judges it gone, nor reports an unavailable host without a pid, while the process table
+shows a live process of the same user whose command line ends with
+`--socket <an absolute path with that socket's file name>` (rows the walk cannot read, and command lines that cannot be
+read, are passed over). A search that fails or runs out of time never makes a socket gone, but leaves the unavailable
+host without a pid. This covers only what connecting decides; removing a gone socket's file searches again (R-T7MEZ). A
+starting supervisor that finds no live host carrying a main terminal's tag, and finds the socket file its row names
+missing, takes the host as absent without this search
+(`crates/farhelm-supervisor/src/service/core/host_handover/INTERNALS.md`, R-HR1TV).
 
 Why: a stopped or wedged host stops accepting; connections that time out fill its backlog, after which Linux answers
 `EAGAIN` and macOS refuses, as if nothing listened.

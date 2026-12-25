@@ -656,14 +656,14 @@ is the runtime they start, the stream it serves, and the direct agent's side of 
 
 **The protocol**
 
-- R-A6JEC: Apply mode, model and effort before the first turn and after `/clear`. Save the active pair on an accepted
-  `/model` or `/effort`. When plain Restart carries it, its exact IDs replace both launch selectors (an absent ID leaves
-  that setting to the agent), and a fallback at Restart or `/clear` updates it only when setup finishes normally. Warn
-  when any setting answer, the user's own included, reports another value or omits the requested choice, or, for the
-  user's own mode change, does not say which mode is active. A named start continues by resume or load or fails
-  (uncontinuable runs capture nothing new and withdraw Restart of that launch; unusable or >128 B opening IDs, a resume
-  or load answered with another conversation, and a protocol version other than 1 fail; load replay, superseded changes
-  and answer order in detail).
+- R-A6JEC: Apply mode, model and effort before the first turn and after `/clear` (a model or effort the agent does not
+  offer is a warning: R-ZE9PQ). Save the active pair on an accepted `/model` or `/effort`. When plain Restart carries
+  it, its exact IDs replace both launch selectors (an absent ID leaves that setting to the agent), and a fallback at
+  Restart or `/clear` updates it only when setup finishes normally. Warn when any setting answer, the user's own
+  included, reports another value or omits the requested choice, or, for the user's own mode change, does not say which
+  mode is active. A named start continues by resume or load or fails (uncontinuable runs capture nothing new and
+  withdraw Restart of that launch; unusable or >128 B opening IDs, a resume or load answered with another conversation,
+  and a protocol version other than 1 fail; load replay, superseded changes and answer order in detail).
 - R-GB1W8: Unhandled agent updates show once as a dim notice, unhandled agent requests are refused (except under a
   waiting request's ID, R-FW5K0), and non-protocol output is noticed a few times then skipped, though a broken JSON line
   can count as lost output, which is always noticed, or make later permission requests be cancelled (R-2G0T3; detail).
@@ -1401,19 +1401,19 @@ each setting missing from that conversation's current menu, carry its saved ID i
 choice's label as a launch's selector may be. A launch's own effort waits the same way behind a model it changes: it is
 judged when its turn comes, against the configuration the model's answer reports. A launch's own selectors match by
 choice ID first, then by label ignoring ASCII case. Effort is sent although it looks current until that answer reports
-the options, whatever the agent reports before it; one not offered then is a warning, leaving the agent's own. An answer
-to any setting change (a launch's or a clear's setup step, or the user's own) that reports the option at another value,
-or omits the option or the value, is a warning saying what the agent reports, and the session keeps what it reported. A
-bare success to the user's own permission mode change made with `session/set_config_option` is a warning too, saying
-that the agent did not confirm the mode. R-3CZP5 says when such a switch still counts as made, and that a
-`session/set_mode` request saved by an earlier supervisor is confirmed by any success. For settings other than the
-permission mode, an answer that lists the option without a current value but still offers the requested value counts as
-accepting it. Guarded needs explicit confirmation (R-3CZP5). A permission mode change never saves the model and effort
-or triggers a fallback for that pair, whatever category the agent gives it. A change superseded by a later pending
-change of the same option is not judged. Answers are assumed to come in request order (accepted gap): one answered after
-a later change can warn about the later value. The launch's other modes are not set again: the new conversation starts
-in the agent's own. The runtime reports the new conversation for capture by the rule above, so Restart continues it, and
-a run whose agent can continue no conversation still captures nothing.
+the options, whatever the agent reports before it; a model or effort not offered when its turn comes is a warning,
+leaving the agent's own. An answer to any setting change (a launch's or a clear's setup step, or the user's own) that
+reports the option at another value, or omits the option or the value, is a warning saying what the agent reports, and
+the session keeps what it reported. A bare success to the user's own permission mode change made with
+`session/set_config_option` is a warning too, saying that the agent did not confirm the mode. R-3CZP5 says when such a
+switch still counts as made, and that a `session/set_mode` request saved by an earlier supervisor is confirmed by any
+success. For settings other than the permission mode, an answer that lists the option without a current value but still
+offers the requested value counts as accepting it. Guarded needs explicit confirmation (R-3CZP5). A permission mode
+change never saves the model and effort or triggers a fallback for that pair, whatever category the agent gives it. A
+change superseded by a later pending change of the same option is not judged. Answers are assumed to come in request
+order (accepted gap): one answered after a later change can warn about the later value. The launch's other modes are not
+set again: the new conversation starts in the agent's own. The runtime reports the new conversation for capture by the
+rule above, so Restart continues it, and a run whose agent can continue no conversation still captures nothing.
 
 While a form waits for the user (R-FW5K0), a mode or setting change is refused and saves nothing (R-HCKBW).
 

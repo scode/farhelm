@@ -222,8 +222,13 @@ test:crates/farhelm/tests/e2e/host_restarts.rs::an_unconfirmed_host_launch_is_fo
 
 ### R-HR1TV: When a host row's host is absent
 
-Socket names are drawn fresh per launch. A launch never reached a host when it is unconfirmed with no launch record. The
-session is then reconciled as a vanished terminal's.
+Socket names are drawn fresh per launch. A launch never reached a host when it is unconfirmed with no launch record.
+When no live host carries the row's tag and the file of the socket it names is missing, the host is absent without a
+search for its process: once a host has bound its socket, only removal from outside takes the file away while it runs,
+which is outside every guarantee (R-EQ4P1). A start its supervisor did not finish may not have bound its socket yet, and
+for the row's own launch this check does not look for one (accepted: `CONTRACT/durability-and-upgrades.md`, R-XJFA6; for
+tabs: R-NCAFY). The session of an absent host is reconciled as a vanished terminal's. R-HQRVS's process search belongs
+to connecting to a socket and to removing a gone one's file (R-T7MEZ).
 
 enforced_by: test:crates/farhelm/tests/e2e/host_restarts.rs::a_killed_host_is_absent_and_its_session_recorded_as_exited
 

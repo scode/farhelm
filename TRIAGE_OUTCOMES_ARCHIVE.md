@@ -80307,3 +80307,98 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `mvulmtlylrxu`, bookmark
   `plan/rules-terminal-and-agents/06-agent-requests`,
   [#6611](https://github.com/scode/farhelm/pull/6611/changes).
+
+## trailing-r-a6jec-summary-reverted-unsupported-setting-exception.md
+
+- Outcome: `fix spec`
+- Assessment: If a chosen model or effort isn't available, Farhelm warns and starts anyway. The one-line summary of the
+  rule no longer says so, and a developer reading only that line could make such a start fail. The product behaves
+  correctly. Partly correct. Checked on main (`230cbcdb1`) by reading the code, not reproduced. 71c257c55 (#5383) added
+  the exception to R-A6JEC's summary, and 26f15b72e (#5463) removed it. The summary was rewritten again in b664e66ff
+  (#5752) and still begins "Apply mode, model and effort before the first turn and after `/clear`", with no exception
+  for a choice the agent doesn't offer. Corrected: the finding says that the rule's detail never states the exception,
+  but since b26a3c635 (#5556, 2026-12-14) it says for effort "one not offered then is a warning, leaving the agent's
+  own", and it covers both settings for Restart and `/clear`. Only a launch's own model is left to R-ZE9PQ, which states
+  it in full. Bucket: `other`. `other` is right: no effect on users.
+- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
+  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
+  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
+  For this finding that means `fix spec`. Rules to change: R-A6JEC.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Add "(one
+  the agent does not offer is a warning: R-ZE9PQ)" to the summary, and name the model in the detail sentence about
+  effort. No code change.
+- Execution: Fixed as decided. Change `rlkpmylnzrnr`, bookmark
+  `plan/rules-terminal-and-agents/07-supervisor-texts`,
+  [#6612](https://github.com/scode/farhelm/pull/6612/changes).
+
+## grok-build-parent-correction-untested.md
+
+- Outcome: `fix spec`
+- Assessment: If a Grok started inside a Grok session reports first, Farhelm should switch back to the outer
+  conversation so that Restart resumes the right one. The only full test of this uses an old Grok version that can no
+  longer be started. For the current one, nobody has shown whether it works. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. R-5JY58 cites grok_parent_corrects_a_child_first_selection (hook_identity.rs:3616),
+  whose doc says 'A nested old Grok', and a procs.rs unit test that calls grok_corridor with unified=false
+  (procs.rs:3115-3187). R-WCS3E makes Grok Build 2.x the only Grok for new launches. Its end-to-end tests
+  (hook_identity.rs:4059, 4152, 4193, 4229) start no nested Grok. For 2.x the reporter is a Node backend below the grok
+  process (procs/grok.rs:6-7), and a correction needs the outer backend among the nested one's recorded ancestors. A
+  search of the Grok rules and .agents/real-agent-tui.md found nothing that says so. Not verified: Whether a real Grok
+  Build runs its shell tool below the outer backend, and so whether the switch back can work at all. Only a real process
+  tree would show it. That no other test exists rests on a text search. Bucket: `other`. other is right today. If a real
+  process tree showed that the switch can't work, resuming the wrong conversation could move it to high.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix spec`. Rules to change: R-5JY58.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Either say
+  in the rule that the tests cover only the old Grok and that the current one is unproven, or add a nested private
+  backend to the current Grok's fixture and test the switch. The test would rest on an unverified process tree until
+  someone records a real one. No code change.
+- Execution: Fixed as decided. Change `rlkpmylnzrnr`, bookmark
+  `plan/rules-terminal-and-agents/07-supervisor-texts`,
+  [#6612](https://github.com/scode/farhelm/pull/6612/changes).
+
+## missing-socket-rules-contradict.md
+
+- Outcome: `fix spec`
+- Assessment: One of Farhelm's rules says that a terminal is never taken for ended while its process runs. Another says
+  that it counts as ended when its connection file is missing. Someone changing this code could follow the wrong one and
+  make a running agent show as ended, or add checks nobody wants. Confirmed. Checked on main (`230cbcdb1`) by reading
+  the code, not reproduced. R-HQRVS (hosts/CONTRACT.md): 'A socket is never judged gone ... while the process table
+  shows a live process'. R-HR1TV (service/core/host_handover/INTERNALS.md): absent when 'its named socket is unserved or
+  missing'. The code follows each in its own place: confirm_with_process in hosts/client.rs searches for the process,
+  and by_named_socket in host_handover.rs reads NotFound as absent with no search. R-EQ4P1 makes outside removal
+  unsupported and asks for no code. R-ESHTV also says plainly that a missing socket file is gone. Bucket: `other`. other
+  is right for spec text.
+- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
+  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
+  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
+  For this finding that means `fix spec`. Rules to change: R-HR1TV, R-HQRVS.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Say in
+  R-HR1TV that the startup check of a row's named socket makes no process search, because a missing file means outside
+  removal (R-EQ4P1), and limit R-HQRVS to what connecting to a socket decides. No code change.
+- Execution: Fixed as decided. Change `rlkpmylnzrnr`, bookmark
+  `plan/rules-terminal-and-agents/07-supervisor-texts`,
+  [#6612](https://github.com/scode/farhelm/pull/6612/changes).
+
+## snapshot-reader-accepts-impossible-cells.md
+
+- Outcome: `fix spec`
+- Assessment: The rules say a saved terminal screen can only hold contents a real program could have produced. The
+  loader accepts some impossible combinations, so a reader would trust a check that does not exist. Farhelm itself never
+  writes such a screen. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. Reader::cell
+  (crates/farhelm-terminal-emulator/src/snapshot/v1/wire.rs ~609-667) checks characters, counts, known flag bits, colors
+  and links, but not whether the flag combination can occur. R-2YXHK says fixups "must hold only cells live output can
+  make". The fuzz test's own documentation says the reader must cope with flags no output combines, which contradicts
+  the rule. Not verified: Whether any impossible combination leads to more than odd drawing; I found none. Bucket:
+  `other`. `other` is right: no route in shipped code.
+- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
+  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
+  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
+  For this finding that means `fix spec`. Rules to change: R-2YXHK.
+- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Narrow the
+  rule to what the version 1 reader checks. Alternative: reject impossible combinations in the reader, which is more
+  work and could refuse existing saved screens. No code change.
+- Execution: Fixed as decided. Change `rlkpmylnzrnr`, bookmark
+  `plan/rules-terminal-and-agents/07-supervisor-texts`,
+  [#6612](https://github.com/scode/farhelm/pull/6612/changes).

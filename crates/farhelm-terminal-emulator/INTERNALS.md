@@ -16,7 +16,8 @@ change only together with their patch files (`vendor/README.md`).
   rule before any host-journal output is replayed.
 - R-VT1NV: Before any of a version 1 stream is fed, it must hold only sequences version 1 writes, and the work replaying
   it must stay within a limit set by the stream's length and the grids' size.
-- R-2YXHK: Snapshot fixups must hold only cells live output can make.
+- R-2YXHK: The version 1 snapshot reader checks each value of a fixup against version 1's fixed limits, not whether live
+  output could make the cell.
 
 ## Rules
 
@@ -67,7 +68,13 @@ enforced_by: test:tests/snapshot.rs::streams_with_sequences_version_1_never_writ
 test:tests/snapshot.rs::streams_that_would_take_too_much_work_are_refused,
 test:src/snapshot/v1/replay.rs::everything_else_is_refused
 
-### R-2YXHK: Fixups hold only live-made cells
+### R-2YXHK: What the version 1 reader refuses in a fixup
+
+The limits are in `src/snapshot/v1/mod.rs`, "Layout" and "Reading"; where "Reading" speaks of a cell no live output can
+make, it means only the cases it lists. The reader does not check whether live output could store the characters it
+reads or combine the flags. A corrupt or forged blob with such a cell is therefore restored instead of costing R-4QTDA's
+typed error, and the emulator must survive it. Farhelm writes no such cell, and version 1's reading rules are frozen
+(R-N3SAM).
 
 enforced_by: test:tests/snapshot.rs::fixups_at_version_1_s_limits_restore_whole,
-test:tests/snapshot.rs::malformed_v1_blobs_are_refused
+test:tests/snapshot.rs::malformed_v1_blobs_are_refused, test:tests/snapshot_fuzz.rs::crafted_fixup_blobs_never_panic
