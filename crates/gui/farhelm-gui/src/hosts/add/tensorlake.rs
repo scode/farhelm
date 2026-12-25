@@ -12,11 +12,12 @@
 //!   Tensorlake reads it once per opening. Until it answers the body says "Loading Tensorlake settings…"; a failed
 //!   read, or one that could not be sent, shows why with Retry, which reads again.
 //! - **No key, no form.** Without a saved key the body says so and offers "Open Settings → Tensorlake", which opens
-//!   Settings at the API key field over Add host. Closing Settings returns focus to that button, and that return reads
-//!   the account again, so a key saved meanwhile brings up the form; the old dialog read its account again when Settings
-//!   closed too. The no-key line stays up while that read is out, so focus stays on the button until the answer; an
-//!   answer with a key moves focus to Name, as the old dialog's remount did, unless the user moved on since Settings
-//!   closed. Focus reaching the button any other way reads nothing.
+//!   Settings at the API key field over Add host. While the body asks for a key, any close of Settings reads the
+//!   account again, so a key saved meanwhile brings up the form; the old dialog read its account again when Settings
+//!   closed too. The read follows [`settings::Closings`] and not the button's focus: on macOS a click does not focus
+//!   the button, so closing Settings need not return focus to it (R-DK175). The no-key line stays up while that read is
+//!   out, so the button keeps focus it had until the answer; an answer with a key moves focus to Name, as the old
+//!   dialog's remount did, unless the user moved on since Settings closed.
 //! - **Name and Recipe.** Name is the host's name in the rail and on session rows. Recipe chooses from the pushed
 //!   recipe catalog, which it follows while open, and shows the chosen recipe's summary below, the words Settings →
 //!   Recipes shows for it ([`crate::settings::recipe_summary`]). A chosen recipe that leaves the catalog stays chosen
@@ -177,11 +178,8 @@ pub(super) struct TensorlakeForm {
     name: DraftInput,
     /// The chosen recipe's name, or `None` before a choice.
     recipe: Option<SharedString>,
-    /// "Open Settings → Tensorlake"'s focus handle: Settings returns focus to it when it closes.
+    /// "Open Settings → Tensorlake"'s focus handle, which Settings gets as its opener.
     open_settings: FocusHandle,
-    /// Set when "Open Settings → Tensorlake" opened Settings, and taken when focus comes back to the button, which is
-    /// how the form learns that Settings closed and reads the account again (the module docs).
-    settings_open: bool,
     /// The moment Settings closed, while the read it started is out: an answer with a key moves focus to Name through
     /// it (the module docs).
     returned: Option<Mark>,
@@ -194,6 +192,7 @@ pub(super) struct TensorlakeForm {
     /// The Add host dialog the form is drawn in: a close the editor answers for (its leave question's Save or Discard)
     /// closes it.
     dialog: WeakEntity<AddHostDialog>,
+    /// Reads the account again when Settings closes while a key is missing (the module docs).
     _settings_closed: Subscription,
     /// Redraws the recipe choice when the pushed catalog changes.
     _store: ObservingCurrent,
@@ -230,8 +229,8 @@ impl TensorlakeForm {
             cx,
         );
         let open_settings = cx.focus_handle().tab_stop(true);
-        let settings_closed = cx.on_focus(&open_settings, window, |form, _, cx| {
-            if std::mem::take(&mut form.settings_open) {
+        let settings_closed = cx.observe_global::<settings::Closings>(|form, cx| {
+            if matches!(form.account, Account::MissingKey) {
                 // Settings closing is the user's last action, which a later focus move is judged against.
                 form.returned = Some(Mark::take(cx));
                 form.read_account(cx);
@@ -249,7 +248,6 @@ impl TensorlakeForm {
             name,
             recipe,
             open_settings,
-            settings_open: false,
             returned: None,
             window: window.window_handle(),
             editor: None,
@@ -275,11 +273,10 @@ impl TensorlakeForm {
     }
 
     /// Read the account. The first read and a Retry show "Loading Tensorlake settings…" until it answers; a read again
-    /// after Settings closed keeps the account it had on screen meanwhile, so focus stays on "Open Settings →
-    /// Tensorlake", where closing Settings put it, rather than falling to the next control when the button would give
-    /// way to the loading line, and its answer with a key moves focus to Name (the module docs). A read that cannot be
-    /// sent (no UI session, which the dialog does not outlive in practice) shows why, with Retry, rather than loading
-    /// for good.
+    /// after Settings closed keeps the account it had on screen meanwhile, so when "Open Settings → Tensorlake" has
+    /// focus it keeps it, rather than focus falling to the next control when the button would give way to the loading
+    /// line, and its answer with a key moves focus to Name (the module docs). A read that cannot be sent (no UI
+    /// session, which the dialog does not outlive in practice) shows why, with Retry, rather than loading for good.
     fn read_account(&mut self, cx: &mut Context<Self>) {
         let form = cx.weak_entity();
         let sent = read_tensorlake_account(cx, move |read, cx| {
@@ -666,9 +663,8 @@ impl TensorlakeForm {
     }
 
     /// The body without a key saved: why, and the way to the key field in Settings → Tensorlake.
-    fn no_key(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn no_key(&self, cx: &App) -> Vec<AnyElement> {
         let palette = theme::palette(cx);
-        let form = cx.weak_entity();
         let opener = self.open_settings.clone();
         vec![
             help(tensorlake_add::NEED_API_KEY, palette),
@@ -685,12 +681,7 @@ impl TensorlakeForm {
                     .focus(&self.open_settings)
                     .on_click(move |_, window, cx| {
                         let mark = Mark::take(cx);
-                        if Link::TensorlakeKey
-                            .open(&opener, &mark, window, cx)
-                            .is_some()
-                        {
-                            let _ = form.update(cx, |form, _| form.settings_open = true);
-                        }
+                        let _ = Link::TensorlakeKey.open(&opener, &mark, window, cx);
                     }),
                 )
                 .into_any_element(),

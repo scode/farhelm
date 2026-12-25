@@ -219,7 +219,7 @@ fn without_a_key_the_body_opens_settings_and_reads_the_account_again_when_it_clo
     );
     assert!(
         helm.commands().is_empty(),
-        "only a return from Settings reads the account again"
+        "only closing Settings reads the account again"
     );
 
     click(cx, "add-tensorlake-open-settings");
@@ -255,26 +255,33 @@ fn without_a_key_the_body_opens_settings_and_reads_the_account_again_when_it_clo
 /// dialog, where the focus coordinator moves no focus on the page's behalf. R-JAXZF and R-DK175 return focus to where
 /// it was before Settings opened, so to the "Open Settings → Tensorlake" button only when the button held focus then:
 /// on macOS the click leaves it unfocused, and focus goes back to the Add host control that held it, never out of Add
-/// host to the page.
+/// host to the page. That is also why Add host must notice a key saved there without relying on the button's focus:
+/// it once did, and on a Mac it kept asking for a key the user had just saved.
 ///
 /// Specified: with no key saved and focus on the sandbox tab, a click on "Open Settings → Tensorlake" opens Settings
 /// over Add host with focus on the API key field (R-9BKQW, R-Y8MF7); Escape closes Settings with Add host still open
 /// and focus on the sandbox tab under macOS's click rule, and on the button under Linux's, which the click focused.
+/// Under both, the close sends one account read, and an answer with a key shows the form with focus in Name.
 #[gpui::test]
 fn closing_settings_opened_from_add_host_returns_focus_where_it_was_in_add_host(
     cx: &mut TestAppContext,
 ) {
     let (mut helm, cx, _) = open_rail_with(cx, Vec::new());
     open_dialog(cx);
-    let read = choose_tensorlake(cx, &mut helm);
-    helm.reply(read, 200, Some(account(false)));
-    cx.run_until_parked();
-    let before = focused_id(cx);
-    assert!(
-        before.is_some() && before.as_deref() != Some("add-tensorlake-open-settings"),
-        "the premise: focus is on another Add host control: {before:?}"
-    );
     for click_focuses in [false, true] {
+        // Each round starts with a form of its own, without a key. The tab is clicked under the rule that focuses it,
+        // so both rounds open Settings from the same place; the round's own rule applies to the button's click.
+        cx.update(|_, cx| crate::focus::set_click_focuses_controls(true, cx));
+        click(cx, SSH_TAB);
+        let read = choose_tensorlake(cx, &mut helm);
+        helm.reply(read, 200, Some(account(false)));
+        cx.run_until_parked();
+        let before = focused_id(cx);
+        assert_eq!(
+            before.as_deref(),
+            Some(SANDBOX_TAB),
+            "the premise: focus is on the sandbox tab"
+        );
         cx.update(|_, cx| crate::focus::set_click_focuses_controls(click_focuses, cx));
         click(cx, "add-tensorlake-open-settings");
         assert!(
@@ -296,20 +303,20 @@ fn closing_settings_opened_from_add_host_returns_focus_where_it_was_in_add_host(
         let expected = if click_focuses {
             Some("add-tensorlake-open-settings".to_owned())
         } else {
-            before.clone()
+            before
         };
         assert_eq!(
             focused_id(cx),
             expected,
             "click rule focusing controls: {click_focuses}"
         );
-        // Answer whatever the close sent, so the second round starts with nothing pending; which reads go out here is
-        // not this test's subject.
-        for command in helm.commands() {
-            let body = (command.path == "/api/tensorlake").then(|| account(false));
-            helm.reply(command.id, 200, body);
-        }
+        let (again, _) = one_command(&mut helm, Method::Get, "/api/tensorlake");
+        helm.reply(again, 200, Some(account(true)));
         cx.run_until_parked();
+        assert!(
+            focus_in(cx, "add-tensorlake-name"),
+            "the saved key brought up the form, click rule focusing controls: {click_focuses}"
+        );
     }
 }
 
