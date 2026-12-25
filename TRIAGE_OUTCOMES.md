@@ -273,28 +273,6 @@
   connection, as the queued plan does for the clear command. About 70 lines, tests included.
 - Execution: planned in `plans/queue/stop-first-then-clear.md`
 
-## trailing-macos-modifier-dedup-drops-post-focus-press.md
-
-- Outcome: `fix code`
-- Assessment: On a Mac you hold Right Option to dictate for the first time and the system asks for microphone access,
-  which takes you out of Farhelm. After you allow it and come back, the next press of the key does nothing, and only the
-  second one starts dictation. With Left Command as your dictation key, the same can happen after switching away with
-  Cmd+Tab. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. Modifier events that match the
-  last one seen are dropped (vendor/gpui_platform_macos/src/window.rs:3304-3317, 3337-3349), and neither saved value is
-  cleared when the window gains or loses focus (window_did_change_key_status, 3575-3661). A release made in another app
-  is never seen, so the next identical press looks like a repeat. After that the release arrives alone and starts
-  nothing (voice/mod.rs:248-285). Farhelm resets its own tracking on losing focus for exactly this reason
-  (focus.rs:607-612). The test at window.rs:4511 checks only the comparison. Not verified: Whether macOS sends the
-  window a modifier event of its own when it becomes active, which would hide the problem, needs a try on a Mac. How the
-  permission prompt affects focus was also not observed. Bucket: `high`. `other` is arguable, since pressing again
-  works. Failing right after granting the permission makes a bad first impression, which supports `high`.
-- Decision: One question settled 24 findings: "Should these separate, ordinary bugs be fixed?" The maintainer chose "Fix
-  them all" on 2026-12-24: Right-to-left wrapping is the largest, at about 250 lines. For this finding that means
-  `fix code`.
-- Completion criteria: Clear the saved modifier state when the window's focus changes, in the vendored file and its
-  patch, with a test of the clearing. About 30 lines, tests included.
-- Execution: planned in `plans/queue/keyboards-type-their-letters.md`
-
 ## trailing-voice-overlay-readiness-missing-aria-live.md
 
 - Outcome: `fix code`

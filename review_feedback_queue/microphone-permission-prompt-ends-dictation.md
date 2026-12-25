@@ -31,9 +31,6 @@ would make this recur, is also unverified.
 Fix: remember that this capture was waiting for permission. When it ends that way, say "Microphone access granted. Hold
 the key again to dictate." after a grant, and give the existing System Settings advice after a refusal.
 
-Related: `trailing-macos-modifier-dedup-drops-post-focus-press.md`. After the same prompt, the next press of the key may
-be ignored as well, so a user may need a third attempt.
-
 Confidence: confirmed from source for both outcomes; the premise above decides which one a user sees. Suggested bucket:
 `other`, `high` if it turns out to recur after updates.
 
