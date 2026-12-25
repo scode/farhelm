@@ -941,6 +941,11 @@ retired: R-976QA
   outcomes `double-click-launch-answers-its-warning.md` and `double-click-delete-session-deletes-sandbox.md`, executed
   by the `questions-need-a-fresh-click` plan. The same decision stops such a click from closing a further tab (R-Z8SP5);
   source: triage outcome `second-close-click-ends-next-tab.md`.
+- 2026-12-24 (R-R42A3): the gap in what an approval card tells a screen reader shrank. Values that wrap, the text inside
+  the command, wrapper and message boxes, and the reason an answer was refused are now read out, because each is drawn
+  as a host sentence, which has an accessible name. That came with the fix for right-to-left text (R-V21EK). The rest of
+  the gap stays on the list; source: triage outcome `approval-hides-right-to-left-prompt.md`, planned in
+  `approvals-show-hidden-text`.
 
 ## Input that arrives before the screen catches up
 

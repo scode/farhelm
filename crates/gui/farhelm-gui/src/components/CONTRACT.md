@@ -65,8 +65,10 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
   literal, though a choice still matches its escaped ID.
 - R-9KBGZ: A compared identity shows only visible (graphic) ASCII other than `<`, `(` and `)` as itself (spaces are
   escaped); its compact form is named in full.
-- R-V21EK: A host value drawn alone is its own text element; a `HostSentence` puts each host value in a left-to-right
-  isolate.
+- R-V21EK: A host value drawn alone is its own text element or a `HostSentence` of its own; where it wraps on an
+  approval card it is always the sentence, as it is on a directly integrated agent's surface (R-67S0N). A `HostSentence`
+  puts each host value in a left-to-right isolate, except that an approval card's prose drawn alone keeps its own
+  direction inside its isolate.
 - R-N9C6S: Host text meets the app's words only through a `HostSentence`.
 - R-95RYK: Hover help names a host value only through host sentences, drawn escaped and described escaped.
 - R-TRNS6: A dialog title names a host value only through a host sentence, drawn and named escaped.
@@ -218,11 +220,21 @@ test:crates/gui/farhelm-gui/src/host_text.rs::an_abbreviated_identity_keeps_esca
 ### R-V21EK: Direction isolation
 
 Direction isolation is the host-text element's too, so a right-to-left value reorders only within itself. A host value
-drawn alone is its own text element. A host sentence (`HostSentence`) is one text element, so it wraps between words,
-with each host value inside a left-to-right isolate (U+2066 … U+2069).
+drawn alone is its own text element or a host sentence of its own. It has to be the sentence where it wraps on an
+approval card, and on a directly integrated agent's surface (R-67S0N). A host sentence (`HostSentence`) is one text
+element, so it wraps between words, with each host value inside a left-to-right isolate (U+2066 … U+2069).
+
+An approval card's wrapping values need the isolate: without it, Linux draws a wrapped right-to-left line outside its
+box. Accepted there until the desktop app ships for Linux: the wrapped lines of a right-to-left text stand in reverse
+order. The card's prose drawn alone (messages, names, titles and the reason an answer was refused) goes in an isolate
+that takes the direction of the value's first letter (U+2068), the direction it has when drawn alone. Left to right, the
+words around a file name in a Hebrew or Arabic message would trade places, and the card would say something the user did
+not agree to. Commands, flags and addresses stay left to right.
 
 enforced_by: test:crates/gui/farhelm-gui/src/host_text.rs::a_sentence_wraps_between_words_not_at_its_parts,
-test:crates/gui/farhelm-gui/src/host_text.rs::a_right_to_left_host_part_reorders_only_within_its_isolate
+test:crates/gui/farhelm-gui/src/host_text.rs::a_right_to_left_host_part_reorders_only_within_its_isolate,
+test:crates/gui/farhelm-gui/src/host_text.rs::a_wrapped_right_to_left_value_stays_inside_its_box,
+test:crates/gui/farhelm-gui/src/approvals/card_tests.rs::every_value_that_can_wrap_is_isolated_and_read_out
 
 ### R-N9C6S: No other concatenation
 

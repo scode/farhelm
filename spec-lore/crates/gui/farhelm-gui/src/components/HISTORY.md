@@ -30,6 +30,16 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   judges custom agents and templates saved earlier. The planner kept that test as it was for refusing and stripping, and
   gave showing one that reads the whole string; source: triage outcome `invisible-characters-unescaped-in-approvals.md`,
   planned in `approvals-show-hidden-text`.
+- 2026-12-24 (R-V21EK): the maintainer decided to make long Hebrew and Arabic text in approvals visible now, "about 20
+  lines", and to leave proper right-to-left wrapping for before a Linux release. The planner took the left-to-right
+  isolate that a host sentence already has, because GPUI's wrapping expects glyphs from left to right and the Linux
+  shaper gives those of a right-to-left line from right to left. The price is that the wrapped lines of such a text
+  stand in reverse order. Building it showed a second price: left to right, a Hebrew message that names two files shows
+  them swapped, even on one line and on macOS. So prose on a card has an isolate that goes by the value's first letter,
+  which keeps the direction it had before, and only commands, flags and addresses are left to right. The rule now also
+  says where a value on its own has to be a host sentence; a directly integrated agent's surface already did that, and
+  other places may. Source: triage outcome `approval-hides-right-to-left-prompt.md`, planned in
+  `approvals-show-hidden-text`.
 
 ## How the port compared with the old app
 

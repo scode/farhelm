@@ -30,7 +30,7 @@ use gpui::{
 use super::card::{CardState, NARROW_WIDTH, card};
 use super::model::{Card, Fact, TRUSTED_WORKSPACE, TunnelOffer, facts, sentence_case};
 use crate::host_text::HostText;
-use crate::host_text::tests::paints_isolated;
+use crate::host_text::tests::{painted_words, paints_isolated};
 use crate::layers;
 use crate::test_support::{self, frame};
 
@@ -149,6 +149,15 @@ fn painted(nodes: &[DriverNode], id: &str) -> Vec<String> {
         .collect()
 }
 
+/// The painted strings inside `id` as words on screen: a value drawn as a sentence of its own is painted between a pair
+/// of isolates, which draw as nothing and are left out here.
+fn painted_as_words(nodes: &[DriverNode], id: &str) -> Vec<String> {
+    painted(nodes, id)
+        .iter()
+        .map(|line| painted_words(line))
+        .collect()
+}
+
 /// The node with id `id`.
 fn node<'a>(nodes: &'a [DriverNode], id: &str) -> &'a DriverNode {
     nodes
@@ -254,7 +263,7 @@ fn the_card_paints_its_badge_heading_count_from_line_facts_and_answers(cx: &mut 
     }));
     let cx = open(cx, drawn);
     let nodes = frame(cx);
-    let texts = painted(&nodes, "approval-req-1-card");
+    let texts = painted_as_words(&nodes, "approval-req-1-card");
     for expected in [
         "Agent request",
         "Start a new session",
@@ -308,7 +317,7 @@ fn the_card_paints_its_badge_heading_count_from_line_facts_and_answers(cx: &mut 
         "the From line shows the bare ID shortened: {texts:?}"
     );
     assert_eq!(
-        painted(&nodes, "approval-req-1-box-0"),
+        painted_as_words(&nodes, "approval-req-1-box-0"),
         ["claude"],
         "the command's box holds the command"
     );
@@ -375,7 +384,7 @@ fn the_command_box_shows_a_carriage_return_before_a_newline(cx: &mut TestAppCont
     }));
     let cx = open(cx, drawn);
     assert_eq!(
-        painted(&frame(cx), "approval-req-1-box-0"),
+        painted_as_words(&frame(cx), "approval-req-1-box-0"),
         [r"echo A \<U+000D>", "echo B"]
     );
 }
@@ -688,8 +697,92 @@ fn a_refused_answer_shows_its_reason_as_an_alert(cx: &mut TestAppContext) {
         Some(Role::Alert)
     );
     assert_eq!(
-        painted(&nodes, "approval-req-1-refusal"),
+        painted_as_words(&nodes, "approval-req-1-refusal"),
         [escaped("setting not\u{202e} saved")]
+    );
+}
+
+/// Why this matters: on Linux, a long Hebrew or Arabic value drawn as bare text ran outside its box, so a card asked the
+/// user to allow text it didn't show (R-V21EK). A sentence of its own keeps each value inside, and it also gives the
+/// value a name, without which a screen reader got nothing of what these parts say (R-R6TZG). Real glyph positions are
+/// checked beside the shaper, in [`crate::host_text`]'s tests.
+///
+/// Specified, on a launch with Hebrew and a hidden character in each: the title, the permission flags, every line of the
+/// message's box and the refusal's reason are each painted escaped inside an isolate and exposed as one label with the
+/// same escaped text. The flags' isolate runs left to right, and those of the words an agent wrote to be read go by
+/// their first letter, so that a sentence keeps its order around a file name. An empty line of the message is drawn as
+/// space only and exposes nothing.
+#[gpui::test]
+fn every_value_that_can_wrap_is_isolated_and_read_out(cx: &mut TestAppContext) {
+    let value = |word: &str| format!("\u{5e9}\u{5dc}\u{5d5}\u{5dd} {word}\u{202e}");
+    let mut approval = launch("build");
+    let ApprovalAction::Launch {
+        verb,
+        host_name,
+        cwd,
+        mut launch,
+        ..
+    } = approval.action
+    else {
+        panic!("expected a launch approval");
+    };
+    let SessionLaunch::Agent { selection, .. } = &mut launch else {
+        panic!("expected a structured launch approval");
+    };
+    selection.permissions = Some(LaunchPermission::Custom);
+    selection.permission_flags = Some(vec![value("flag")]);
+    approval.action = ApprovalAction::LaunchWithPrompt {
+        verb,
+        host_name,
+        cwd,
+        repo: None,
+        title: Some(value("title")),
+        launch,
+        source: None,
+        prompt: format!("{}\n\n{}", value("first"), value("last")),
+    };
+    // The flags are shown as shell words, so the expected text is the row's own.
+    let flags = facts(&approval.action)
+        .iter()
+        .find_map(|fact| match fact {
+            Fact::Value("permission flags", text) => Some(text.raw().to_owned()),
+            _ => None,
+        })
+        .expect("premise: custom flags have a row");
+    let drawn = Rc::new(RefCell::new(Drawn {
+        approval,
+        width: 660.,
+        busy: false,
+        refusal: Some(HostText::from_host(value("refused"))),
+        pressed: Rc::default(),
+    }));
+    let nodes = frame(open(cx, drawn));
+    let (left_to_right, first_letter) = ('\u{2066}', '\u{2068}');
+    for (id, raw, isolate) in [
+        ("approval-req-1-fact-title", value("title"), first_letter),
+        ("approval-req-1-fact-permission flags", flags, left_to_right),
+        ("approval-req-1-box-1-line-0", value("first"), first_letter),
+        ("approval-req-1-box-1-line-2", value("last"), first_letter),
+        (
+            "approval-req-1-refusal-reason",
+            value("refused"),
+            first_letter,
+        ),
+    ] {
+        let shown = escaped(&raw);
+        let texts = painted(&nodes, id);
+        assert_eq!(texts.len(), 1, "{id} is one text: {texts:?}");
+        assert!(paints_isolated(&texts[0], &shown), "{id}: {texts:?}");
+        assert!(texts[0].starts_with(isolate), "{id}: {texts:?}");
+        let label = node(&nodes, id);
+        assert_eq!(label.role, Some(Role::Label), "{id}");
+        assert_eq!(label.label.as_deref(), Some(shown.as_str()), "{id}");
+    }
+    assert!(
+        !nodes
+            .iter()
+            .any(|node| node.element_id.as_deref() == Some("approval-req-1-box-1-line-1")),
+        "an empty line has nothing to read out"
     );
 }
 

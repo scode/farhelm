@@ -171,11 +171,9 @@ The known differences, each a known gap until fixed:
 - Approval cards under a layer opened over the raised tunnel warning (R-1Q5TH, R-PB8A8): while such a layer is up, its
   veil covers the cards, so they are not usable.
 - Some approval text reaches no assistive technology (R-R6TZG). On an approval card: the "Agent request" badge, the
-  count of waiting requests, values that wrap or are drawn as a chip (names, titles, a link's URL, permission flags, and
-  choices such as the agent, the model or a template's permission mode; rows in Farhelm's own words and a launch's
-  Permissions row are exposed), the text inside the command, resume command, wrapper and prompt boxes (only each box's
-  label is exposed), the fixed notes, and the reason an answer was refused. In an agent's Add host request: who asks and
-  the details Add approves.
+  count of waiting requests, a template's permission mode, which is drawn as a chip (rows in Farhelm's own words and a
+  launch's Permissions row are exposed), the field name of a value that wraps (the value itself is exposed), and the
+  fixed notes. In an agent's Add host request: who asks and the details Add approves.
 
 enforced_by: review
 

@@ -17,18 +17,23 @@
 //!
 //! Direction isolation comes in two shapes. A host value drawn alone ([`element`], [`marked`]) is its own text element,
 //! which GPUI shapes as a bidirectional paragraph of its own, so right-to-left letters in a session title reorder only
-//! within that title. A sentence that mixes the app's words with host text ([`HostSentence`]) is one text element, so it
-//! wraps at word boundaries like the old app's inline text, and each host value in it sits inside a left-to-right
-//! isolate (U+2066 … U+2069), the Unicode form of the old app's `dir="ltr"` `unicode-bidi: isolate` spans. The isolate is
-//! load-bearing: GPUI applies the bidirectional algorithm to a whole text element across its runs (cosmic-text on Linux,
-//! one CoreText line on macOS), so without it a right-to-left value would reorder the app's words around it, and a
-//! sentence that starts with one would turn right-to-left as a whole. The isolate holds because the shared table escapes
-//! every direction control and paragraph separator a host could write, so no host value can close its isolate early or
-//! end the paragraph. Host text never meets the app's words in a string any other way. The sentence is exposed to
-//! assistive technology as one label whose name is made of the same escaped parts, without the isolates. One
-//! consequence the old app had too: a value that mixes directions ("אבג abc") takes its direction from its own first
-//! letter when drawn alone, but is always left-to-right in a sentence, so its two halves can trade places between a
-//! row and a dialog that names it.
+//! within that title. NOTE: on Linux, GPUI draws a wrapped line that starts in Hebrew or Arabic outside its box, so
+//! that shape is safe only for a value that stays on one line. A value that can wrap is drawn as a sentence of its own,
+//! as an approval card does (R-V21EK). A sentence that mixes the app's words with host text ([`HostSentence`]) is one
+//! text element, so it wraps at word boundaries like the old app's inline text, and each host value in it sits inside a
+//! left-to-right isolate (U+2066 … U+2069), the Unicode form of the old app's `dir="ltr"` `unicode-bidi: isolate`
+//! spans. The isolate is load-bearing: GPUI applies the bidirectional algorithm to a whole text element across its runs
+//! (cosmic-text on Linux, one CoreText line on macOS), so without it a right-to-left value would reorder the app's
+//! words around it, and a sentence that starts with one would turn right-to-left as a whole. The isolate holds because
+//! the shared table escapes every direction control and paragraph separator a host could write, so no host value can
+//! close its isolate early or end the paragraph. Host text never meets the app's words in a string any other way. The
+//! sentence is exposed to assistive technology as one label whose name is made of the same escaped parts, without the
+//! isolates. One consequence the old app had too: a value that mixes directions ("אבג abc") takes its direction from
+//! its own first letter when drawn alone, but is always left-to-right in a sentence, so its two halves can trade places
+//! between a row and a dialog that names it. Prose drawn as a sentence of its own must not lose its direction that way:
+//! "delete src and not docs" in Hebrew would show the two names swapped. An approval card draws its messages, names and
+//! reasons with [`HostSentence::by_first_letter`], whose isolate (U+2068) takes the direction the value would have
+//! alone, while the line around it still runs left to right, as GPUI's wrapping needs.
 //!
 //! Typography is separate from trust. A technical host value inside a sentence (a destination, an executable path, a
 //! version) is set in the monospace face with [`HostSentence::mono`], as the old app's `MonoPeer` runs were, and is
@@ -421,10 +426,10 @@ impl Emphasis {
 ///
 /// One text element is what lets the sentence break between words wherever the line runs out, with no wrapped line
 /// starting on the space after a host value; a row of one element per part could only wrap whole parts, so it broke
-/// early at part boundaries. Each host value is drawn as its escaped presentation inside a left-to-right isolate, which
-/// is what keeps a right-to-left value from reordering the app's words around it (the module docs say why that holds).
-/// The drawn string is never named: the accessible name has no isolates. The text carries no id of its own, so a screen
-/// reader reads the sentence once, by its name.
+/// early at part boundaries. Each host value is drawn as its escaped presentation inside an isolate, left to right
+/// unless [`HostSentence::by_first_letter`] says otherwise, which is what keeps a right-to-left value from reordering
+/// the app's words around it (the module docs say why that holds). The drawn string is never named: the accessible name
+/// has no isolates. The text carries no id of its own, so a screen reader reads the sentence once, by its name.
 ///
 /// A clone draws the same parts under the same id, so two clones drawn in one frame are two nodes with one id; a
 /// sentence is cloned to be kept (inside a frozen [`Question`](crate::prompt::Question), say), not to be drawn twice.
@@ -438,6 +443,8 @@ pub struct HostSentence {
     parts: Vec<Part>,
     underlined_query: Option<(String, bool)>,
     named_by_parent: bool,
+    /// Whether each host value takes its direction from its own first letter ([`HostSentence::by_first_letter`]).
+    by_first_letter: bool,
     /// How many characters fit on a line of the column it is drawn in, if it is ([`HostSentence::in_column`]). Kept small
     /// for the same reason `links` is boxed.
     column: Option<u16>,
@@ -475,6 +482,7 @@ impl HostSentence {
             parts: Vec::new(),
             underlined_query: None,
             named_by_parent: false,
+            by_first_letter: false,
             column: None,
             links: None,
         }
@@ -492,6 +500,18 @@ impl HostSentence {
     /// launcher's rows do.
     pub(crate) fn named_by_parent(mut self) -> Self {
         self.named_by_parent = true;
+        self
+    }
+
+    /// Let each host value run in the direction of its own first letter, as it does drawn alone ([`element`]), instead
+    /// of always left to right. For prose the user reads for its meaning, where the words around a file name in a Hebrew
+    /// or Arabic sentence would otherwise trade places. A command, a flag or an address keeps the default: those read
+    /// left to right whatever letter they start with.
+    ///
+    /// The value stays as isolated as in any sentence, and the line itself stays left to right. So GPUI can wrap it on
+    /// Linux, though the wrapped rows of a right-to-left value stand in reverse order (R-V21EK).
+    pub(crate) fn by_first_letter(mut self) -> Self {
+        self.by_first_letter = true;
         self
     }
 
@@ -787,7 +807,7 @@ impl HostSentence {
                 end = start;
             }
             let mut prefix = text[..end].to_owned();
-            if prefix.contains(LRI) && !prefix.contains(PDI) {
+            if prefix.contains(OPENERS) && !prefix.contains(PDI) {
                 prefix.push(PDI);
             }
             prefix.push('…');
@@ -904,7 +924,7 @@ impl HostSentence {
 
     /// The string the sentence draws, the byte ranges in it set in the monospace face, the ranges drawn with an
     /// [`Emphasis`], and each link's range, in link order: the app's words as they are, and every host value as its
-    /// escaped presentation inside [`LRI`] … [`PDI`]. Drawing only, never a name or a value.
+    /// escaped presentation inside [`LRI`] (or [`FSI`]) … [`PDI`]. Drawing only, never a name or a value.
     ///
     /// The isolate opens before any spaces the app's words end with, so those spaces sit inside it, still spaces in
     /// the same place. GPUI keeps a line break only where a glyph starts, and on macOS an isolate opened right after
@@ -923,6 +943,7 @@ impl HostSentence {
         EmphasizedRanges,
         Vec<Range<usize>>,
     ) {
+        let opener = if self.by_first_letter { FSI } else { LRI };
         let mut text = String::new();
         let mut mono = Vec::new();
         let mut emphasized = Vec::new();
@@ -939,7 +960,7 @@ impl HostSentence {
                 }
                 Part::Host(value) | Part::Mono(value) | Part::Emphasized(value, _) => value,
             };
-            text.insert(text.trim_end_matches(' ').len(), LRI);
+            text.insert(text.trim_end_matches(' ').len(), opener);
             let start = text.len();
             starts[index] = start;
             text.push_str(&value.presentation());
@@ -1281,7 +1302,7 @@ const MARK_BYTES: usize = 3;
 /// a host value can't bring its own, since it would be drawn as an escape.
 fn column_breaks(text: &str, cells: usize) -> Vec<(usize, char)> {
     // The isolates around a host value touch its first and last word.
-    let shown = |c: &char| !matches!(*c, LRI | PDI);
+    let shown = |c: &char| !is_isolate(*c);
     let list = text.contains(", ") && !text.split(", ").any(|item| item.contains(' '));
     let mut marks = Vec::new();
     let mut at = 0;
@@ -1373,7 +1394,7 @@ pub(crate) fn column_segments(text: &str) -> Vec<ColumnSegment> {
     // The word that `at` is in and how many characters it has on screen, as `column_breaks` counts them.
     let mut words = text.split(' ').scan(0, |start, word| {
         *start += word.len() + 1;
-        let shown = word.chars().filter(|c| !matches!(*c, LRI | PDI)).count();
+        let shown = word.chars().filter(|c| !is_isolate(*c)).count();
         Some((*start, shown))
     });
     let mut word = words.next().unwrap_or_default();
@@ -1412,9 +1433,19 @@ type EmphasizedRanges = Vec<(Range<usize>, Emphasis)>;
 /// LEFT-TO-RIGHT ISOLATE, which opens a host part, with the spaces before it, in a sentence's drawn string
 /// ([`HostSentence::drawn_with_links`]). It and [`PDI`] are default-ignorable, so the shaper draws them as nothing.
 const LRI: char = '\u{2066}';
-/// POP DIRECTIONAL ISOLATE, which closes the isolate [`LRI`] opened. A host value cannot hold one of its own, since
-/// the shared table escapes it.
+/// FIRST STRONG ISOLATE, which opens a host part in place of [`LRI`] where the value keeps its own direction
+/// ([`HostSentence::by_first_letter`]).
+const FSI: char = '\u{2068}';
+/// What can open a host part's isolate.
+const OPENERS: [char; 2] = [LRI, FSI];
+/// POP DIRECTIONAL ISOLATE, which closes the isolate [`LRI`] or [`FSI`] opened. A host value cannot hold one of its own,
+/// since the shared table escapes it.
 const PDI: char = '\u{2069}';
+
+/// Whether `ch` opens or closes a host part's isolate in a drawn string. No other character there can be one of these.
+fn is_isolate(ch: char) -> bool {
+    ch == PDI || OPENERS.contains(&ch)
+}
 
 /// Highlight ranges refer to the source's UTF-8 bytes. A lowercased character can occupy a different number of
 /// bytes or expand into two characters, so substring offsets in the folded text cannot be passed to StyledText.
@@ -1904,16 +1935,16 @@ pub(crate) mod tests {
     pub(crate) fn painted_words(painted: &str) -> String {
         let mut words = String::new();
         let mut rest = painted;
-        while let Some(open) = rest.find(LRI) {
-            let (before, after) = (&rest[..open], &rest[open + LRI.len_utf8()..]);
+        while let Some((open, opener)) = rest.char_indices().find(|(_, ch)| OPENERS.contains(ch)) {
+            let (before, after) = (&rest[..open], &rest[open + opener.len_utf8()..]);
             words.push_str(before);
-            match after.find([LRI, PDI]) {
+            match after.find(is_isolate) {
                 Some(close) if after[close..].starts_with(PDI) => {
                     words.push_str(&after[..close]);
                     rest = &after[close + PDI.len_utf8()..];
                 }
                 _ => {
-                    words.push(LRI);
+                    words.push(opener);
                     rest = after;
                 }
             }
@@ -1926,9 +1957,9 @@ pub(crate) mod tests {
     /// as a sentence does: escaped, inside its isolate, which also holds the spaces the app's words before it end
     /// with. A test that finds this knows the value was drawn escaped and could not reorder the words around it.
     pub(crate) fn paints_isolated(painted: &str, shown: &str) -> bool {
-        painted.match_indices(LRI).any(|(at, _)| {
-            let inside = &painted[at + LRI.len_utf8()..];
-            inside.find([LRI, PDI]).is_some_and(|close| {
+        painted.match_indices(OPENERS).any(|(at, opener)| {
+            let inside = &painted[at + opener.len()..];
+            inside.find(is_isolate).is_some_and(|close| {
                 inside[close..].starts_with(PDI)
                     && inside[..close]
                         .strip_suffix(shown)
@@ -2289,15 +2320,14 @@ pub(crate) mod tests {
         }
     }
 
-    /// `text` shaped in `window` in the interface face, as a sentence with no monospace part is, wrapped at `width`
-    /// when given; the byte index each wrapped line after the first starts at.
-    fn wrap_breaks(
+    /// `text` shaped in `window` in the interface face, as a sentence with no monospace part is, and wrapped at `width`.
+    fn wrapped(
         cx: &mut gpui::HeadlessAppContext,
         window: gpui::AnyWindowHandle,
         text: &SharedString,
         width: gpui::Pixels,
-    ) -> Vec<usize> {
-        let shaped = cx
+    ) -> gpui::WrappedLine {
+        let mut shaped = cx
             .update_window(window, |_, window, _| {
                 window
                     .text_system()
@@ -2312,7 +2342,17 @@ pub(crate) mod tests {
             })
             .unwrap();
         assert_eq!(shaped.len(), 1, "premise: {text:?} holds no hard break");
-        let line = &shaped[0];
+        shaped.remove(0)
+    }
+
+    /// The byte index each wrapped line after the first starts at, with `text` [`wrapped`] at `width`.
+    fn wrap_breaks(
+        cx: &mut gpui::HeadlessAppContext,
+        window: gpui::AnyWindowHandle,
+        text: &SharedString,
+        width: gpui::Pixels,
+    ) -> Vec<usize> {
+        let line = wrapped(cx, window, text, width);
         line.wrap_boundaries()
             .iter()
             .map(|at| line.unwrapped_layout.runs[at.run_ix].glyphs[at.glyph_ix].index)
@@ -2698,53 +2738,58 @@ pub(crate) mod tests {
         check_column_breaks(&mut cx, window);
     }
 
-    /// The isolates-draw-nothing check: an all-left-to-right sentence is as wide drawn as its words alone (within half a
-    /// pixel, for kerning the isolate may interrupt), and every glyph the shaper made for an isolate rasterizes to
-    /// nothing, so no box or other mark shows at a value's edges. The width comparison carries the check on both
-    /// platforms: CoreText makes no glyph at an isolate and the Linux shaper turns it into a zero-width space, so the
-    /// raster loop only guards against a future shaper drawing a visible mark there.
+    /// The isolates-draw-nothing check: an all-left-to-right sentence, with either kind of isolate, is as wide drawn as
+    /// its words alone (within half a pixel, for kerning the isolate may interrupt), and every glyph the shaper made for
+    /// an isolate rasterizes to nothing, so no box or other mark shows at a value's edges. The width comparison carries
+    /// the check on both platforms: CoreText makes no glyph at an isolate and the Linux shaper turns it into a
+    /// zero-width space, so the raster loop only guards against a future shaper drawing a visible mark there.
     fn check_isolates_draw_nothing(
         cx: &mut gpui::HeadlessAppContext,
         window: gpui::AnyWindowHandle,
         text_system: &dyn gpui::PlatformTextSystem,
     ) {
-        let (text, _, _) = mid_sentence_host("flow").drawn();
-        let drawn = shape(cx, window, &text);
-        let words = shape(cx, window, &painted_words(&text));
-        assert!(
-            (f32::from(drawn.width) - f32::from(words.width)).abs() < 0.5,
-            "the isolates take no width: {:?} drawn, {:?} without them",
-            drawn.width,
-            words.width
-        );
-        let isolates: Vec<usize> = text
-            .char_indices()
-            .filter(|(_, ch)| matches!(*ch, LRI | PDI))
-            .map(|(at, _)| at)
-            .collect();
-        for run in &drawn.runs {
-            for glyph in run
-                .glyphs
-                .iter()
-                .filter(|glyph| isolates.contains(&glyph.index))
-            {
-                let bounds = text_system
-                    .glyph_raster_bounds(&gpui::RenderGlyphParams {
-                        font_id: run.font_id,
-                        glyph_id: glyph.id,
-                        font_size: gpui::px(FLOW_SIZE),
-                        subpixel_variant: gpui::Point::default(),
-                        scale_factor: 2.,
-                        is_emoji: glyph.is_emoji,
-                        subpixel_rendering: false,
-                        dilation: 0,
-                    })
-                    .unwrap();
-                assert!(
-                    bounds.size.width.0 == 0 || bounds.size.height.0 == 0,
-                    "the isolate at byte {} draws a glyph {bounds:?}",
-                    glyph.index
-                );
+        for sentence in [
+            mid_sentence_host("flow"),
+            mid_sentence_host("flow").by_first_letter(),
+        ] {
+            let (text, _, _) = sentence.drawn();
+            let drawn = shape(cx, window, &text);
+            let words = shape(cx, window, &painted_words(&text));
+            assert!(
+                (f32::from(drawn.width) - f32::from(words.width)).abs() < 0.5,
+                "the isolates take no width: {:?} drawn, {:?} without them",
+                drawn.width,
+                words.width
+            );
+            let isolates: Vec<usize> = text
+                .char_indices()
+                .filter(|(_, ch)| is_isolate(*ch))
+                .map(|(at, _)| at)
+                .collect();
+            for run in &drawn.runs {
+                for glyph in run
+                    .glyphs
+                    .iter()
+                    .filter(|glyph| isolates.contains(&glyph.index))
+                {
+                    let bounds = text_system
+                        .glyph_raster_bounds(&gpui::RenderGlyphParams {
+                            font_id: run.font_id,
+                            glyph_id: glyph.id,
+                            font_size: gpui::px(FLOW_SIZE),
+                            subpixel_variant: gpui::Point::default(),
+                            scale_factor: 2.,
+                            is_emoji: glyph.is_emoji,
+                            subpixel_rendering: false,
+                            dilation: 0,
+                        })
+                        .unwrap();
+                    assert!(
+                        bounds.size.width.0 == 0 || bounds.size.height.0 == 0,
+                        "the isolate at byte {} draws a glyph {bounds:?}",
+                        glyph.index
+                    );
+                }
             }
         }
     }
@@ -2821,6 +2866,38 @@ pub(crate) mod tests {
         }
     }
 
+    /// The own-direction check, on drawn strings shaped in `window`. "Delete src and not docs" in Hebrew, read from the
+    /// right as such a line is, says so only while `docs` is drawn left of `src`. Specified: a sentence whose value goes
+    /// by its first letter ([`HostSentence::by_first_letter`]) draws the two names in that order, as the value alone
+    /// does, and keeps the app's words after it on its right; a value that starts with a Latin word runs left to right.
+    /// Premise: in the plain left-to-right isolate the names trade places.
+    fn check_own_direction(cx: &mut gpui::HeadlessAppContext, window: gpui::AnyWindowHandle) {
+        let sentence = |value: &str| {
+            HostSentence::new("own")
+                .host(&HostText::from_host(value))
+                .text(" asks")
+        };
+        let hebrew = "מחק את src ולא את docs";
+        let (forced, _, _) = sentence(hebrew).drawn();
+        assert!(
+            drawn_left_of(cx, window, &forced, "src", "docs"),
+            "premise: left to right swaps the names in {forced:?}"
+        );
+        assert!(
+            drawn_left_of(cx, window, hebrew, "docs", "src"),
+            "premise: alone, the value runs right to left"
+        );
+        let (own, _, _) = sentence(hebrew).by_first_letter().drawn();
+        assert!(drawn_left_of(cx, window, &own, "docs", "src"), "{own:?}");
+        assert!(drawn_left_of(cx, window, &own, "src", "asks"), "{own:?}");
+
+        let (latin, _, _) = sentence("Delete אבג now").by_first_letter().drawn();
+        assert!(
+            drawn_left_of(cx, window, &latin, "Delete", "now"),
+            "{latin:?}"
+        );
+    }
+
     /// Why this matters: a sentence laid out as one element per part could only wrap whole parts, so in a narrow place
     /// (the sidebar row's question, a dialog summary) it broke early at the host value and started the next line on
     /// the space after it. The old app's inline text broke between words, and that is the behavior being ported.
@@ -2837,13 +2914,141 @@ pub(crate) mod tests {
     /// element, across its runs, so the escape table alone does not keep a right-to-left host value from reordering
     /// the app's words around it. The isolates do, and they must draw as nothing.
     ///
-    /// Specification: with the Linux engine, [`check_isolation`] and [`check_isolates_draw_nothing`] hold.
+    /// Specification: with the Linux engine, [`check_isolation`], [`check_own_direction`] and
+    /// [`check_isolates_draw_nothing`] hold.
     #[test]
     fn a_right_to_left_host_part_reorders_only_within_its_isolate() {
         let text_system = linux_text_system();
         let (mut cx, window, _) = draw_real(text_system.clone(), || FlowView);
         check_isolation(&mut cx, window);
+        check_own_direction(&mut cx, window);
         check_isolates_draw_nothing(&mut cx, window, &*text_system);
+    }
+
+    /// One long line in each right-to-left script, with the digits and punctuation of ordinary prose, and one that names
+    /// files, as messages to a coding agent do.
+    const RIGHT_TO_LEFT: [(&str, &str); 3] = [
+        (
+            "hebrew",
+            "נא לעדכן את כל 12 הקבצים בתיקייה, להריץ את הבדיקות ולמחוק את הגרסאות הישנות לפני סיום העבודה.",
+        ),
+        (
+            "arabic",
+            "يرجى تحديث جميع الملفات في المجلد (12 ملفا) وتشغيل الاختبارات ثم حذف النسخ القديمة قبل نهاية العمل.",
+        ),
+        (
+            "mixed",
+            "מחק את src/old.rs ולא את docs/old.md, הרץ את cargo test ועדכן את README.md לפני סיום העבודה.",
+        ),
+    ];
+
+    /// The width [`RightToLeftView`] draws at: a small part of each line, so it has to wrap several times.
+    const NARROW_BOX: gpui::Pixels = px(200.);
+
+    /// Draws each [`RIGHT_TO_LEFT`] line as a sentence of its own in a narrow box, as an approval card draws a value
+    /// that can wrap: under its id left to right, as a command is, and under its id and `-prose` by its first letter.
+    struct RightToLeftView;
+
+    impl gpui::Render for RightToLeftView {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            div()
+                .font_family(assets::UI_FONT)
+                .text_size(gpui::px(FLOW_SIZE))
+                .line_height(gpui::px(FLOW_LINE))
+                .children(RIGHT_TO_LEFT.map(|(id, line)| {
+                    let value = HostText::from_host(line);
+                    div()
+                        .w(NARROW_BOX)
+                        .child(HostSentence::new(id).host(&value))
+                        .child(
+                            HostSentence::new(format!("{id}-prose"))
+                                .host(&value)
+                                .by_first_letter(),
+                        )
+                }))
+        }
+    }
+
+    /// Where a box `width` wide draws each glyph of `text`: its row, and its left and right edge from the box's left
+    /// edge. This crate can't read a painted frame's glyphs, so it places the shaper's as GPUI does when it paints a
+    /// wrapped line (`paint_line` in `vendor/gpui/src/text_system/line.rs`): each row starts at the box's left edge with
+    /// the glyph it breaks at, and the others keep their distance from that one.
+    fn placed(
+        cx: &mut gpui::HeadlessAppContext,
+        window: gpui::AnyWindowHandle,
+        text: &SharedString,
+        width: gpui::Pixels,
+    ) -> Vec<(usize, gpui::Pixels, gpui::Pixels)> {
+        let line = wrapped(cx, window, text, width);
+        let layout = &line.unwrapped_layout;
+        let mut breaks = line.wrap_boundaries().iter().peekable();
+        let (mut row, mut start) = (0, px(0.));
+        let mut glyphs: Vec<(usize, gpui::Pixels, gpui::Pixels)> = Vec::new();
+        for (run_ix, run) in layout.runs.iter().enumerate() {
+            for (glyph_ix, glyph) in run.glyphs.iter().enumerate() {
+                if breaks
+                    .next_if(|at| (at.run_ix, at.glyph_ix) == (run_ix, glyph_ix))
+                    .is_some()
+                {
+                    row += 1;
+                    start = glyph.position.x;
+                }
+                glyphs.push((row, glyph.position.x, start));
+            }
+        }
+        // A glyph ends where its neighbor to the right starts, whichever way the shaper lists them.
+        let mut edges: Vec<gpui::Pixels> = glyphs.iter().map(|(_, x, _)| *x).collect();
+        edges.push(layout.width);
+        edges.sort_by(|a, b| a.partial_cmp(b).expect("a position is a number"));
+        glyphs
+            .into_iter()
+            .map(|(row, x, start)| {
+                let end = edges.iter().find(|edge| **edge > x).copied().unwrap_or(x);
+                (row, x - start, end - start)
+            })
+            .collect()
+    }
+
+    /// Why this matters: an approval asks the user to allow what the card shows. On Linux a wrapped line that starts in
+    /// Hebrew or Arabic was drawn almost entirely outside its box, where no scrolling reaches it. The shaper lists such
+    /// a line's glyphs from the right, and GPUI's wrapping expects them from the left. Inside a sentence's isolate the
+    /// line itself runs left to right, and GPUI gets the order it expects (R-V21EK).
+    ///
+    /// Specified, with the Linux engine, for one long line in each script and one that names files, in a 200-pixel box:
+    /// drawn as a sentence of its own, with either kind of isolate, it is as tall as its wrapped rows, there is more
+    /// than one, and every glyph lies inside the box. The premise,
+    /// checked first: without the isolate most of the glyphs lie outside. If that stops holding, the shaper or GPUI has
+    /// learned to wrap right-to-left text, and the isolate may no longer be needed.
+    #[test]
+    fn a_wrapped_right_to_left_value_stays_inside_its_box() {
+        let (mut cx, window, nodes) = draw_real(linux_text_system(), || RightToLeftView);
+        let outside = |glyphs: &[(usize, gpui::Pixels, gpui::Pixels)]| {
+            glyphs
+                .iter()
+                .filter(|(_, left, right)| *left < px(-0.5) || *right > NARROW_BOX + px(0.5))
+                .count()
+        };
+        for (id, line) in RIGHT_TO_LEFT {
+            let bare = placed(&mut cx, window, &SharedString::from(line), NARROW_BOX);
+            assert!(
+                outside(&bare) > bare.len() / 2,
+                "premise: {id} without the isolate leaves the box: {bare:?}"
+            );
+            for id in [id.to_owned(), format!("{id}-prose")] {
+                let (_, texts) = painted(&nodes, &id);
+                assert_eq!(texts.len(), 1, "{id} paints one text: {texts:?}");
+                assert_eq!(texts[0].bounds.size.width, NARROW_BOX, "premise: {id}");
+                let glyphs = placed(&mut cx, window, &texts[0].text, NARROW_BOX);
+                let rows = glyphs.last().map_or(0, |(row, ..)| row + 1);
+                assert!(rows > 1, "{id} wraps");
+                assert_eq!(
+                    f32::from(texts[0].bounds.size.height),
+                    rows as f32 * FLOW_LINE,
+                    "{id} is drawn as tall as its rows"
+                );
+                assert_eq!(outside(&glyphs), 0, "{id} leaves the box: {glyphs:?}");
+            }
+        }
     }
 
     /// Why this matters: on macOS GPUI shapes a whole line as one CoreText line, so a sentence keeps right-to-left
@@ -2851,7 +3056,8 @@ pub(crate) mod tests {
     /// break before. The Linux engine's tests prove none of that for a Mac, where the maintainer runs Farhelm.
     ///
     /// Specification: with macOS's own text system and the bundled fonts, [`check_flow`],
-    /// [`check_break_before_value`], [`check_isolation`] and [`check_isolates_draw_nothing`] hold.
+    /// [`check_break_before_value`], [`check_isolation`], [`check_own_direction`] and [`check_isolates_draw_nothing`]
+    /// hold.
     #[cfg(target_os = "macos")]
     #[test]
     fn on_macos_core_text_keeps_a_sentence_flowing_and_its_host_parts_isolated() {
@@ -2861,6 +3067,7 @@ pub(crate) mod tests {
         check_flow(&mut cx, window, &nodes);
         check_break_before_value(&mut cx, window);
         check_isolation(&mut cx, window);
+        check_own_direction(&mut cx, window);
         check_isolates_draw_nothing(&mut cx, window, &*text_system);
         check_column_breaks(&mut cx, window);
     }
