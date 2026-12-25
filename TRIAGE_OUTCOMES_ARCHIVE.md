@@ -78301,3 +78301,23 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Completion criteria: Complete one refresh before the first change. About 3 lines, tests included.
 - Execution: Fixed as decided. Change `vwtxvyqqmvnq`, bookmark `plan/tests-helm-connections/08-flicker-alert-baseline`,
   [#6560](https://github.com/scode/farhelm/pull/6560/changes).
+
+## environment-launch-wait-untested-for-create.md
+
+- Outcome: `fix code`
+- Assessment: An agent can create a session from a template that first builds a sandbox, which may take up to half an
+  hour, and Farhelm waits that long. No test checks this for the ordinary create command. If the wait were lost, the
+  agent would be told that the outcome is unknown while the sandbox was still being built. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. lib.rs `may_launch_environment` includes Create.
+  `create_environment_has_its_own_tag_and_the_launch_wait` asserts it for CreateEnvironment and Clone only, although its
+  text also names `create`. A search of all crates finds no assertion for Create. agent_relay.rs:725-726 adds
+  `agent_environment_launch`, whose only other mentions are its definition and default in core.rs, so no test sets it.
+  R-VG710 names this test plus review. Bucket: `other`. `other` is right: the behavior is correct.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Add the ordinary create to the test's positive cases (about 15 lines). A relay test with a short
+  wait is optional and adds about 50 more. About 15 lines, tests included.
+- Execution: Fixed as decided. Change `qrqztszsvzss`, bookmark `plan/tests-helm-connections/09-create-launch-wait`,
+  [#6561](https://github.com/scode/farhelm/pull/6561/changes).
