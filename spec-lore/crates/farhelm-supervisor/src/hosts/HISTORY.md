@@ -74,3 +74,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   tabs now ends one whose handle still holds its adopted process, both when the guard looks and when the kill root is
   taken; checking only the first would have refused a tab that went silent in between, which the same consent covers;
   source: plan deletes-finish-or-say-why, PR 6, and `spec-lore/HISTORY.md`, "Destructive consent".
+- 2026-12-25 (R-KQHJK): a create whose agent host may be left after its start failed ended that host without reading it,
+  so the sweep had no root and an agent that hid its marker was missed where no scope holds it. The maintainer had such
+  rare cases fixed where Farhelm would leave an agent running unseen. The host's child is now pinned before the host is
+  ended, as a failed Restart's is, and a session kept afterwards keeps the child for its Restart and Delete. Unlike a
+  Restart, a create still ends a host whose child cannot be read: it has no earlier run to go back to, and Delete
+  refuses while such a host stays (R-1P2ZG); source: triage of `failed-direct-create-skips-pinning-agent`, plan
+  direct-history-survives-restart, PR 4.

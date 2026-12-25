@@ -282,7 +282,9 @@ impl Failing {
         self.sweep_fails.store(false, Ordering::SeqCst);
         self.armed.store(false, Ordering::SeqCst);
         std::fs::write(self.tree.join("plain"), b"").unwrap();
-        let _ = std::fs::remove_file(self.state.path().join("refuse-host-starts"));
+        for flag in ["refuse-host-starts", "lose-host-starts"] {
+            let _ = std::fs::remove_file(self.state.path().join(flag));
+        }
         sql(&self.state, "DROP TRIGGER IF EXISTS refuse_confirm;");
     }
 
@@ -509,7 +511,9 @@ fn sql(state: &StateDir, statement: &str) {
 /// The test host program behind a script that counts each start in
 /// `host-starts` and records a profile the launch's shim would have written,
 /// as a trailing Codex launch's does; while `refuse-host-starts` exists it
-/// refuses the start, as a host that cannot start does.
+/// refuses the start, as a host that cannot start does. While
+/// `lose-host-starts` exists it names its socket in `lost-socket`, waits for
+/// a [`LostStart`] to serve it, and dies without reporting readiness.
 fn host_program(state: &StateDir) -> PathBuf {
     let dir = state.path().display();
     executable(
@@ -526,6 +530,12 @@ fn host_program(state: &StateDir) -> PathBuf {
              \x20 cat > /dev/null\n\
              \x20 echo 'host: refused by the test' >&2\n\
              \x20 exit 1\n\
+             fi\n\
+             if [ -e {dir}/lose-host-starts ]; then\n\
+             \x20 printf %s \"$4\" > {dir}/lost-socket.tmp\n\
+             \x20 /bin/mv {dir}/lost-socket.tmp {dir}/lost-socket\n\
+             \x20 while [ ! -S \"$4\" ]; do /bin/sleep 0.01; done\n\
+             \x20 kill -9 $$\n\
              fi\n\
              exec {binary} \"$@\"\n",
             binary = shell_words::quote(
@@ -1086,6 +1096,276 @@ async fn a_terminal_restart_that_loses_to_a_delete_ends_the_agent_it_started() {
         message.contains("the new agent was torn back down"),
         "{message}"
     );
+}
+
+/// A create of a directly integrated agent whose agent host never reports
+/// ready, though it serves its socket and its agent runs: what a create meets
+/// when the start runs out of time. The host is a stand-in, because a real
+/// one ends on the shutdown a lost start asks for before the rollback looks.
+/// It goes away once the rollback ends it. Its agent is one that only a sweep
+/// rooted at it can reach.
+struct LostStart {
+    failing: Failing,
+    reading: Reading,
+    /// The launch record, with its text, that the end of the host spoiled.
+    spoiled: Arc<std::sync::Mutex<Option<(PathBuf, String)>>>,
+    /// The stand-in once it serves, until the rollback ends it.
+    host: Arc<std::sync::Mutex<Option<LostHost>>>,
+}
+
+/// The stand-in of a [`LostStart`] and its socket.
+type LostHost = (
+    crate::direct_agent::runtime::tests::StandInAgentHost,
+    PathBuf,
+);
+
+/// What comes of reading the agent of a [`LostStart`] from its host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    /// It is pinned.
+    Pinned,
+    /// The host names a child that cannot be pinned.
+    Unpinnable,
+    /// The host names its agent, and is gone before the agent is pinned.
+    HostGone,
+}
+
+impl LostStart {
+    /// `sweep_fails` is [`Failing`]'s. With `spoil_record` the launch record
+    /// cannot be read once the host has ended, so the end of the start, unlike
+    /// the host's, cannot be confirmed.
+    async fn new(sweep_fails: bool, reading: Reading, spoil_record: bool) -> Self {
+        let spoiled: Arc<std::sync::Mutex<Option<(PathBuf, String)>>> = Arc::default();
+        let host: Arc<std::sync::Mutex<Option<LostHost>>> = Arc::default();
+        let (spoils, ends) = (Arc::clone(&spoiled), Arc::clone(&host));
+        let failing = Failing::new(
+            Kind::Direct,
+            Confirmation::Refused,
+            ScopeManager::disabled(),
+            sweep_fails,
+            FaultHooks {
+                agent_host_shutdown_fault: Some(Arc::new(move || {
+                    let Some((host, socket)) = ends.lock().unwrap().take() else {
+                        return Ok(());
+                    };
+                    host.task.abort();
+                    std::fs::remove_file(&socket).expect("remove the stand-in's socket");
+                    if spoil_record {
+                        let state = socket.ancestors().nth(2).expect("the state directory");
+                        let record = std::fs::read_dir(state.join("launch"))
+                            .expect("the launch directory")
+                            .map(|entry| entry.expect("a launch file").path())
+                            .find(|path| path.extension().is_some_and(|ext| ext == "host"))
+                            .expect("premise: the start was recorded");
+                        let text = std::fs::read_to_string(&record).expect("the record");
+                        std::fs::write(&record, "spoiled").expect("spoil the record");
+                        *spoils.lock().unwrap() = Some((record, text));
+                    }
+                    Ok(())
+                })),
+
+                ..FaultHooks::default()
+            },
+        )
+        .await;
+        std::fs::write(failing.state.path().join("lose-host-starts"), b"").unwrap();
+        LostStart {
+            failing,
+            reading,
+            spoiled,
+            host,
+        }
+    }
+
+    /// Run the create, expected to fail: its message, and its agent's tree
+    /// with whether the agent ran when the create returned.
+    async fn fail(&self) -> (String, LostAgent) {
+        use crate::direct_agent::runtime::tests::StandInAgentHost;
+
+        // In a process group of its own: the test must not share one with a
+        // tree that gets killed.
+        let process = std::os::unix::process::CommandExt::process_group(
+            std::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg(unmarked_tree_script(&self.failing.tree))
+                .env_clear()
+                .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+                .stdin(std::process::Stdio::null()),
+            0,
+        )
+        .spawn()
+        .expect("start the host's agent");
+        let tree = self.failing.left_tree().await;
+        let named = self.failing.state.path().join("lost-socket");
+        let serve = async {
+            super::host_terminals::poll_until("the host's start", || named.exists()).await;
+            let socket = PathBuf::from(std::fs::read_to_string(&named).unwrap());
+            let rows = self.failing.sup.store.load_all().await.unwrap();
+            let [row] = &rows[..] else {
+                panic!("premise: only the new session: {rows:?}");
+            };
+            let tag = crate::hosts::tag::HostTag {
+                session_id: row.id.clone(),
+                created_ns: crate::hosts::tag::creation_stamp(),
+                role: crate::hosts::tag::HostRole::Agent { generation: 0 },
+            };
+            let (tag, agent) = (tag.encode().unwrap(), process.id());
+            let host = match self.reading {
+                Reading::Pinned => StandInAgentHost::serve(&socket, tag, agent),
+                Reading::Unpinnable => StandInAgentHost::unpinnable(&socket, tag),
+                Reading::HostGone => {
+                    StandInAgentHost::dying_before_its_child_is_read(&socket, tag, agent)
+                }
+            };
+            *self.host.lock().unwrap() = Some((host, socket));
+        };
+        let ((message, _), ()) = tokio::join!(self.failing.refused_create(), serve);
+        assert!(
+            message.contains("starting the session's agent host"),
+            "premise: {message}"
+        );
+        let host = self.host.lock().unwrap().take();
+        assert!(
+            host.is_none_or(|(_, socket)| !socket.exists()),
+            "no host is left: {message}"
+        );
+        (message, LostAgent { process, tree })
+    }
+
+    /// End every fault, the spoiled launch record included.
+    fn heal(&self) {
+        self.failing.heal();
+        if let Some((record, text)) = self.spoiled.lock().unwrap().take() {
+            std::fs::write(record, text).unwrap();
+        }
+    }
+}
+
+/// The agent of a [`LostStart`], which this test started itself and so has to
+/// collect once it ended.
+struct LostAgent {
+    process: std::process::Child,
+    tree: UnmarkedTree,
+}
+
+impl LostAgent {
+    /// Assert that the agent and its child have ended. Never a blocking wait:
+    /// an agent the sweep missed must fail the check, not hang the test.
+    fn assert_reaped(&mut self, what: &str) {
+        let _ = self.process.try_wait();
+        self.tree.assert_reaped(what);
+    }
+}
+
+/// Why: a create whose agent host came up too late for its start ended that
+/// host, which only hangs the agent up, and then looked for processes by
+/// marker alone. On a launch with no scope an agent that ignores the hangup
+/// and hides its marker ran on, with the session dropped as if nothing was
+/// left (R-KQHJK, R-FPGPW, R-SB991).
+///
+/// Specified: a create of a directly integrated agent whose host serves but
+/// never reports ready fails with such an agent running. The agent and its
+/// child have ended when it fails, and no session is left.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_lost_agent_host_start_ends_the_agent_it_had_running() {
+    let lost = LostStart::new(false, Reading::Pinned, false).await;
+    let (message, mut agent) = lost.fail().await;
+    agent.assert_reaped(&message);
+    assert!(
+        !message.contains("may still be running") && !message.contains(TITLE),
+        "nothing is left: {message}"
+    );
+    assert!(lost.failing.sup.sessions.lock().await.is_empty());
+    assert!(
+        (lost.failing.sup.store.load_all().await)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// Why: once its host has ended, an agent that hides its marker is reached
+/// only from the process the failed create had read. A kept session that
+/// forgot it would delete as if nothing ran (R-KQHJK, R-SB991).
+///
+/// Specified: as in `a_lost_agent_host_start_ends_the_agent_it_had_running`,
+/// but the sweep fails and the agent runs on. The session is kept as a failed
+/// one or, when the end of the start could not be confirmed either, as a
+/// launch that may still run, whose Stop is refused and stops nothing
+/// (R-Y0HXW, R-2ABHP). Its Delete then succeeds, and the agent and its child
+/// have ended when it returns.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_session_kept_after_a_lost_agent_host_start_deletes_its_agent() {
+    for start_unconfirmed in [false, true] {
+        let what = format!("start unconfirmed: {start_unconfirmed}");
+        let lost = LostStart::new(true, Reading::Pinned, start_unconfirmed).await;
+        let failing = &lost.failing;
+        let (message, mut agent) = lost.fail().await;
+        agent.tree.assert_running(&format!("{what}: premise"));
+        let shown = if start_unconfirmed {
+            let shown = failing.listed().await;
+            let row = failing.sup.store.session(&shown.id).await.unwrap().unwrap();
+            assert_eq!(row.outcome, LastOutcome::Launching, "{what}: {message}");
+            let stopped = failing
+                .send(ControlMsg::StopSession {
+                    req_id: 4,
+                    session_id: shown.id.clone(),
+                    failed_run: shown.failed_run_guard(),
+                    refuse_if_tabs_open: true,
+                    refuse_if_agent_running: false,
+                })
+                .await;
+            assert!(
+                matches!(
+                    &stopped,
+                    ControlMsg::Error { kind: ErrorKind::Conflict, message, .. }
+                        if message.contains("this session's latest launch was never confirmed")
+                ),
+                "{what}: {stopped:?}"
+            );
+            agent.tree.assert_running(&format!("{what}: after Stop"));
+            shown
+        } else {
+            failing.assert_kept(&message).await
+        };
+        lost.heal();
+        failing.assert_deletes_and_frees_the_key(&shown).await;
+        agent.assert_reaped(&what);
+    }
+}
+
+/// Why: a failed create that cannot read its agent process has nothing to
+/// sweep from, and finding nothing by marker does not show that the agent
+/// ended (R-TMNM3). A Restart leaves such a host running for its session; a
+/// failed create must not, since Delete refuses while the host stays
+/// (R-FPGPW, R-1P2ZG).
+///
+/// Specified: as in `a_lost_agent_host_start_ends_the_agent_it_had_running`,
+/// but the agent cannot be read, either because its process cannot be pinned
+/// or because the host goes away first, which leaves the agent running. No
+/// host is left all the same, the failure says that the agent could not be
+/// checked on and why, and the session is kept as a failed one that can be
+/// deleted.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_lost_agent_host_start_whose_agent_cannot_be_read_keeps_the_session() {
+    for (reading, why) in [
+        (Reading::Unpinnable, "the child could not be read"),
+        (
+            Reading::HostGone,
+            "stopped answering before its child was read",
+        ),
+    ] {
+        let lost = LostStart::new(false, reading, false).await;
+        let (message, agent) = lost.fail().await;
+        agent.tree.assert_running(&format!("{reading:?}: premise"));
+        assert!(
+            message.contains("could not check whether the new agent is still running")
+                && message.contains(why),
+            "{reading:?}: {message}"
+        );
+        let shown = lost.failing.assert_kept(&message).await;
+        lost.heal();
+        lost.failing.assert_deletes_and_frees_the_key(&shown).await;
+    }
 }
 
 /// What a user does next with a kept session.

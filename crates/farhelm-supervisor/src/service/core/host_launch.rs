@@ -363,13 +363,14 @@ pub(super) enum HostLeft {
 /// ([`Supervisor::end_host_tagged_for`]). The two are independent: a child
 /// can outlive a host confirmed ended, and can be known although its host's
 /// end is not confirmed.
+#[derive(Debug, PartialEq, Eq)]
 pub(super) struct EndedStart {
     /// `Err` with why the host may still run.
     pub(super) ended: Result<(), String>,
     /// The host's child as pinned just before the end, not rechecked since,
     /// for the caller's process sweep to start from. `Ok(None)` when it had
     /// ended, or when no host of this session answered for one; `Err` with
-    /// why when the host said it runs and it could not be read.
+    /// why when it could not be read, though it may run.
     pub(super) child: Result<Option<ProcessRoot>, String>,
 }
 
@@ -847,8 +848,8 @@ impl Supervisor {
     /// ignores that, and hides its marker, is reachable only from this root
     /// (R-KQHJK, R-SB991).
     ///
-    /// Unlike [`Self::end_agent_host_rooted`], a child that runs but cannot
-    /// be read does not keep the host running. A failed start leaves no
+    /// Unlike with [`Self::end_agent_host_rooted`], a child that runs but
+    /// cannot be read does not keep the host running. A failed start leaves no
     /// terminal host behind it (R-FPGPW, R-RZQAY), so the host is ended
     /// anyway and [`EndedStart::child`] says that the cleanup cannot be
     /// confirmed (R-TMNM3).

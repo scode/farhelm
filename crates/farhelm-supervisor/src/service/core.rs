@@ -4258,12 +4258,12 @@ enum FailedStart {
     /// the create may roll back from; otherwise it says what may be left, as
     /// the context the retained launching record's error carries.
     ///
-    /// `child` is the agent process the rollback roots its sweep at: a new
-    /// terminal host's child, read just before that host was ended, or why
-    /// it could not be read, which leaves the cleanup unconfirmed (R-KQHJK,
-    /// R-TMNM3). `Ok(None)` when no terminal host answered for a running
-    /// one, and always for a directly integrated agent, whose failed start
-    /// reads none.
+    /// `child` is the agent process the rollback roots its sweep at: the new
+    /// host's child, read just before that host was ended, or why it could
+    /// not be read, which leaves the cleanup unconfirmed (R-KQHJK, R-TMNM3).
+    /// `Ok(None)` when no host was left, when the one that was had no running
+    /// child, or when a terminal host no longer answered, which does not say
+    /// that its child ended.
     Terminal {
         artifacts: LaunchArtifacts,
         error: anyhow::Error,

@@ -13943,28 +13943,6 @@
   risk accepting late ones. No code change.
 - Execution: planned in `plans/queue/rules-sessions-and-launching.md`
 
-## failed-direct-create-skips-pinning-agent.md
-
-- Outcome: `fix code`
-- Assessment: Starting a new session fails partway on a Mac. If the agent had already started a program that detached
-  itself and hid its Farhelm marking, that program could keep running after Farhelm reports the failure. Partly correct.
-  Checked on main (`230cbcdb1`) by reading the code, not reproduced. Confirmed difference: create ends the host with
-  `end_agent_host` (service/core/direct_agents.rs:1835) and sweeps with no process root (service/core.rs around 12680),
-  while Restart uses `end_agent_host_rooted` (direct_agents.rs:3772). Terminal create has the same shape (core.rs around
-  12594). Corrected: current R-KQHJK does describe this rollback as having no root. Linux launches now require a systemd
-  scope (d448a7cae, #6104), which catches such processes, so only macOS or older launches are exposed. Not verified:
-  Whether any shipped agent leaves a process that both hides its marker and survives its host. Not run. Bucket: `other`.
-  `other` fits while the harm is unproven. It would be `highest` if a shipped agent were shown to survive this cleanup.
-- Decision: One question settled 25 findings: "Can these very rare cases stay as they are, although the result would
-  matter?" The maintainer chose "Fix the 13 where Farhelm would act wrongly or leave you stuck, leave the rest" on
-  2026-12-24: Fixes the cases where Farhelm acts on a machine or service it didn't check, weakens an approval, leaves an
-  agent running unseen, or loses your words or a control you need. Leaves lost notices after a double failure, very
-  narrow moments, and what you accepted before. Retry on a failed sandbox deletion is among the 13; you called it
-  harmless twice in November. For this finding that means `fix code`.
-- Completion criteria: Read and pin the agent's process before ending the host on a failed create, then sweep from it,
-  as Restart does. About 60 lines, tests included.
-- Execution: planned in `plans/queue/direct-history-survives-restart.md`
-
 ## closed-run-carry-test-never-closes.md
 
 - Outcome: `fix code`
