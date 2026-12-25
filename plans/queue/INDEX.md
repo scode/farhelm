@@ -17,7 +17,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [held] `keep-typed-messages.md` — Bring back under Up every message an agent in the Farhelm interface never read, and keep a set-aside draft across session switches. (after `chat-answers-match-the-screen.md`, `failed-restart-keeps-conversation.md`)
 - [in-flight 994aba] `failed-restart-keeps-conversation.md` — Keep the conversation in the Farhelm interface when a Restart fails, and refuse a bulk Replace that would lose an unsaved one.
 - [in-flight bc64de] `removed-credentials-stay-removed.md` — Make sure that withdrawn credentials leave their hosts, also after interrupted deliveries and take-overs, and clean up copies already left behind.
-- [pending] `trust-stays-with-its-machine.md` — Keep trust, remembered commands and host names with the machine they were given to.
+- [in-flight 640fa9] `trust-stays-with-its-machine.md` — Keep trust, remembered commands and host names with the machine they were given to.
 - [pending] `paste-flags-and-proxy-secrets.md` — Strip a paste's hidden interrupt characters, refuse a Claude settings flag Farhelm would override, and mask every proxy password.
 - [pending] `deletes-spare-what-you-use.md` — Keep nested archives, nested checkouts and recipe base snapshots when something around them is deleted.
 - [pending] `restored-backup-keeps-newer-work.md` — After an older supervisor database is restored, keep newer attachments and recognize agents that still run from a later Restart.
