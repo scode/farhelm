@@ -365,7 +365,8 @@ fn issue_notice(issue: &CheckoutTrashIssue) -> Notice {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Snapshot {
     /// The hosts collection is read and available. While it is not, nothing may be cleaned (the dialog says why), and
-    /// counts are not claimed complete.
+    /// the count's words say that hosts are still being checked, or, once the helm gave an error for it
+    /// ([`Snapshot::hosts_error`]), that they couldn't be ([`Known`]).
     pub hosts_known: bool,
     /// Why the hosts collection is unavailable, when the helm said.
     pub hosts_error: Option<HostText>,
@@ -408,6 +409,21 @@ impl Snapshot {
         };
         self.hosts_known && targets.iter().all(gone)
     }
+}
+
+/// How complete the count of reachable hosts' trash is, which picks its words ([`Snapshot::summary`]). Not to be
+/// confused with whether the listings are settled enough to delete from, which is [`Snapshot::all_ready`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Known {
+    /// Something could not be checked: the hosts themselves, a host's last read, or an entry a host listed as
+    /// unchecked. It wins over a read that is out, because it is already true whatever that read answers, and because
+    /// words that gave way to every recheck of a failing host would flip back and forth.
+    Failed,
+    /// Nothing failed, but a first answer is still awaited: the hosts collection's, or a reachable host's.
+    Checking,
+    /// Every reachable host has answered. A later read of one changes nothing until it answers, since the listing held
+    /// from the last answer still stands.
+    Complete,
 }
 
 /// One host in a [`Snapshot`].
@@ -533,8 +549,9 @@ impl Snapshot {
         )
     }
 
-    /// Whether every reachable host answered with a settled listing within the batch limit: until then the count is a
-    /// lower bound and says so.
+    /// Whether every reachable host answered with a settled listing within the batch limit, which the global Delete all
+    /// waits for (R-ADFJ2, R-61PDF). A recheck of a host already listed makes this false until it answers, so it does
+    /// not say whether the count is complete ([`Snapshot::known`] does).
     pub(crate) fn all_ready(&self) -> bool {
         self.hosts_known
             && self.reachable().all(|host| {
@@ -569,20 +586,36 @@ impl Snapshot {
         (!batches.is_empty()).then_some(batches)
     }
 
-    /// Whether the can is drawn open, and the words for what it holds (the old `sidebar_summary`): "empty", "3
-    /// trashed checkouts", or a count qualified as partial when some entries or hosts couldn't be checked.
+    /// How complete [`Snapshot::count`] is (see [`Known`]).
+    fn known(&self) -> Known {
+        let failed = self
+            .reachable()
+            .any(|host| matches!(host.listing, Some(Err(_))));
+        if failed || self.count().1 || (!self.hosts_known && self.hosts_error.is_some()) {
+            Known::Failed
+        } else if !self.hosts_known || self.reachable().any(|host| host.listing.is_none()) {
+            Known::Checking
+        } else {
+            Known::Complete
+        }
+    }
+
+    /// Whether the can is drawn open, and the words for what it holds (after the old `sidebar_summary`): "empty", "3
+    /// trashed checkouts", or a count qualified as what was found so far, while hosts are still being checked for the
+    /// first time or when some entries or hosts couldn't be checked. While nothing is found yet, the words say only
+    /// that hosts are being checked.
     pub(crate) fn summary(&self) -> (bool, String) {
         let (count, unchecked) = self.count();
         let full = count > 0 || unchecked;
-        let words = if !self.all_ready() || unchecked {
-            format!(
-                "{count} trashed {} found (some entries or hosts couldn't be checked)",
-                checkouts(count)
-            )
-        } else if count == 0 {
-            "empty".to_owned()
-        } else {
-            format!("{count} trashed {}", checkouts(count))
+        let counted = format!("{count} trashed {}", checkouts(count));
+        let words = match self.known() {
+            Known::Failed => {
+                format!("{counted} found (some entries or hosts couldn't be checked)")
+            }
+            Known::Checking if count == 0 => "checking hosts".to_owned(),
+            Known::Checking => format!("{counted} found so far (still checking hosts)"),
+            Known::Complete if count == 0 => "empty".to_owned(),
+            Known::Complete => counted,
         };
         (full, words)
     }
@@ -613,7 +646,12 @@ impl Snapshot {
     /// long list of hosts in front of the pointer would push it past the cut.
     pub(crate) fn help(&self) -> HostSentence {
         let (_, summary) = self.summary();
-        let (count, unchecked) = self.count();
+        let (count, _) = self.count();
+        // A host over the batch limit offers no delete at all, so the help doesn't offer one either.
+        let over_limit = self
+            .reachable()
+            .filter_map(HostSnapshot::listed)
+            .any(|listing| selection_size(listing) > MAX_SELECTION);
         let mut help = HostSentence::new("checkout-trash-help");
         if self.has_refusals() {
             help = help.text("Some checkouts could not be deleted. Open the trash to see why. ");
@@ -633,7 +671,7 @@ impl Snapshot {
                 help = help.text(". ");
             }
         }
-        help.text(if !self.all_ready() || unchecked {
+        help.text(if self.known() != Known::Complete || over_limit {
             format!("Trash: {summary}. Click to open.")
         } else if count == 0 {
             "Trash: empty. When you delete the last session using a managed checkout, its folder moves here instead \
