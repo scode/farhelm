@@ -1714,10 +1714,6 @@ consequences.
   `host_values_over_the_length_limit_are_refused_everywhere` (`farhelm-helm/src/store.rs:23507`) searches for `xx`,
   which its path fixture never contains, so an error echoing a path would pass.
 
-- [`spare-record-limit-test-uses-invalid-json.md`](spare-record-limit-test-uses-invalid-json.md) — Test gap:
-  `oversized_record_and_incomplete_namespace_scan_fail_closed` (`spare_checkouts.rs:1336`) pads the record with NUL
-  bytes, which JSON parsing refuses anyway, so removing the 16 MiB limit would not fail it.
-
 - [`long-prompt-file-refused-as-not-utf-eight.md`](long-prompt-file-refused-as-not-utf-eight.md) — `read_initial_prompt`
   (`farhelm/src/main.rs:1264`) cuts a prompt file at 64 KiB before decoding it, so a too-long file with non-ASCII text
   can be refused as not UTF-8 and the limit is never named.

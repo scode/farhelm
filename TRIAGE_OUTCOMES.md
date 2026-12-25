@@ -2909,24 +2909,6 @@
 - Completion criteria: Build the path from the letter x. About 2 lines, tests included.
 - Execution: planned in `plans/queue/tests-helm-store.md`
 
-## spare-record-limit-test-uses-invalid-json.md
-
-- Outcome: `fix code`
-- Assessment: Farhelm refuses to read an oversized record of its ready checkouts. It does so today, but the test uses a
-  file that is also garbage and would be refused anyway, so losing the limit would go unnoticed. Confirmed. Checked on
-  main (`230cbcdb1`) by reading the code, not reproduced. The test at
-  crates/farhelm-supervisor/src/spare_checkouts.rs:1336 grows the file with set_len, which pads it with zero bytes and
-  makes it invalid JSON, and asserts only is_err. The limit is checked at about line 187 (R-RX9VA).
-  spare_build.rs:327-334 has the right pattern: pad with spaces and check the message. Not verified: No mutation was
-  run. Bucket: `other`. `other` is right: test only, the product is correct today.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Pad with spaces and assert the error message, as the neighbouring file does. About 8 lines, tests
-  included.
-- Execution: planned in `plans/queue/tests-supervisor-store.md`
-
 ## long-prompt-file-refused-as-not-utf-eight.md
 
 - Outcome: `fix code`
