@@ -120,6 +120,7 @@ Beyond R-EJQPF (a folder from a host's history stays bound to its installation),
 dropdown.
 
 enforced_by: test:folder_default_tests.rs::a_recent_folder_from_the_folder_list_refuses_launch_on_a_retargeted_host,
+test:folder_default_tests.rs::a_recent_folder_click_after_a_retarget_keeps_the_offering_installation,
 test:draft_tests.rs::a_history_folder_stays_on_its_installation
 
 ### R-0ASCM: Folder labels

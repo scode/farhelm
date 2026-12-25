@@ -33,7 +33,7 @@ use gpui::{
 use super::Launcher;
 use super::field_list::{Drawn, FieldList};
 use crate::components::{HoverHelp, OptionRow, Role, Vertical, option_heading};
-use crate::launcher::draft::{Field, Mode};
+use crate::launcher::draft::{Field, Install, Mode};
 use crate::launcher::entry::local_host;
 use crate::prompt::ActionFrame;
 use crate::theme::{self, metrics};
@@ -48,8 +48,10 @@ const FOLDER_LIST: &str = "launcher-folder-list";
 /// One row of the folder list, in its keyboard order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum FolderChoice {
-    /// A recent folder, as the user typed it when it launched.
-    Recent(String),
+    /// A recent folder, as the user typed it when it launched, and the installation whose history offered it. The row
+    /// carries the installation because the host can start naming another one between the frame that offered the row
+    /// and the click on it: the folder must stay bound to the machine the user saw it listed for (R-CK99T, R-GTHSB).
+    Recent { folder: String, install: Install },
     /// `~` on the chosen host.
     Home,
     /// `~` on this machine: the local host becomes the target.
@@ -122,24 +124,23 @@ pub(in crate::launcher) fn tail_label(path: &str) -> String {
 impl Launcher {
     /// The list's rows now, in keyboard order: the recent folders, Home, and Local home unless the host is held.
     pub(super) fn folder_choices(&self, cx: &App) -> Vec<FolderChoice> {
-        let folders = self
-            .launch_history(cx)
-            .map(|history| {
+        let mut choices = Vec::new();
+        // The history is only ever the chosen host's current installation's, so the host's row names who offers it.
+        if let Some((history, host)) = self.launch_history(cx).zip(self.chosen_host(cx)) {
+            let install = Install::of(host);
+            let recent = recent_folders(
                 history
                     .folders
                     .iter()
-                    .map(|folder| folder.display_cwd.as_str())
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        let mut choices: Vec<FolderChoice> = recent_folders(
-            folders,
-            self.draft.folder.value(),
-            self.folder_list.filtering,
-        )
-        .into_iter()
-        .map(|folder| FolderChoice::Recent(folder.to_owned()))
-        .collect();
+                    .map(|folder| folder.display_cwd.as_str()),
+                self.draft.folder.value(),
+                self.folder_list.filtering,
+            );
+            choices.extend(recent.into_iter().map(|folder| FolderChoice::Recent {
+                folder: folder.to_owned(),
+                install: install.clone(),
+            }));
+        }
         choices.push(FolderChoice::Home);
         if !self.draft.holds(Field::Host) {
             choices.push(FolderChoice::LocalHome);
@@ -257,8 +258,10 @@ impl Launcher {
         self.folder_list.list.close(window, cx);
         self.folder_picked();
         match choice {
-            // A recent folder is this host's history, and stays bound to its installation.
-            FolderChoice::Recent(folder) => self.take_history_folder(folder, cx),
+            // Bound to the installation that offered the row, which the host may no longer name; Launch then refuses.
+            FolderChoice::Recent { folder, install } => {
+                self.draft.take_history_folder(folder, install)
+            }
             FolderChoice::Home => self.draft.edit_folder("~".to_owned()),
             FolderChoice::LocalHome => {
                 // `folder_choices` offers Local home only where the host is not held; the guard stays so a release build
@@ -287,6 +290,18 @@ impl Launcher {
     pub(in crate::launcher) fn folder_field_list_for_tests(&mut self) -> &mut FieldList {
         &mut self.folder_list.list
     }
+
+    /// What a click on row `index` does, as the row offers it now. Taking it apart from the click lets a test change
+    /// the host in between, which stands for a click that lands before the next frame shows the change.
+    #[cfg(test)]
+    pub(in crate::launcher) fn folder_row_click_for_tests(
+        &self,
+        index: usize,
+        cx: &App,
+    ) -> impl FnOnce(&mut Launcher, &mut Window, &mut Context<Launcher>) + use<> {
+        let choice = self.folder_choices(cx)[index].clone();
+        move |launcher, window, cx| launcher.choose_folder(choice, window, cx)
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -311,7 +326,7 @@ fn draw_folder_rows(
         vec![option_heading("launcher-folder-recent", "Recent", palette)];
     if !choices
         .iter()
-        .any(|choice| matches!(choice, FolderChoice::Recent(_)))
+        .any(|choice| matches!(choice, FolderChoice::Recent { .. }))
     {
         children.push(
             div()
@@ -347,7 +362,7 @@ fn draw_folder_rows(
         let id = format!("launcher-folder-{index}");
         // A recent folder's hover help is its whole path, escaped, as the old row's tooltip was.
         let (label, help, content): (SharedString, HoverHelp, AnyElement) = match &choice {
-            FolderChoice::Recent(folder) => {
+            FolderChoice::Recent { folder, .. } => {
                 let spelled = escaped(folder);
                 (
                     spelled.clone().into(),

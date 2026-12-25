@@ -55,8 +55,8 @@ What the launcher and history refresh rely on for remembered setups, saved folde
 
 Beyond R-EJQPF (a folder from a host's history stays bound to its installation), the claim holds after the setup or
 saved folder is applied, not only while it is offered; the refusal is `FOLDER_INSTALLATION_MOVED`, checked by
-`LaunchDraft::refusal` in `crates/gui/farhelm-gui/src/launcher/request.rs`, and the same installation reconnecting keeps
-the claim valid.
+`LaunchDraft::launch_refusal` in `crates/gui/farhelm-gui/src/launcher/request.rs`, and the same installation
+reconnecting keeps the claim valid.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::a_recent_setups_folder_refuses_launch_on_a_retargeted_host,
@@ -70,6 +70,7 @@ history of launches into new environments does not depend on the host's installa
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::enter_refuses_a_folder_from_the_previous_installation,
+test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::a_recent_folder_click_after_a_retarget_keeps_the_offering_installation,
 test:crates/gui/farhelm-gui/src/launcher/environment_recents_tests.rs::a_past_model_from_environment_history_survives_host_retargeting
 
 ### R-M1HSH: No trust state in the launcher

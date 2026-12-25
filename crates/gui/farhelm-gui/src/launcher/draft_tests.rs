@@ -1209,10 +1209,11 @@ fn host_one(identity: &str) -> farhelm_proto::ui_channel::HostView {
 }
 
 /// A folder taken from host 1's history while it named installation `a` refuses Launch once the row names `b`, or is
-/// gone, and an explicit choice of the host, a typed folder, or a managed checkout ends the refusal. Why: R-YX48Z and
-/// R-EJQPF: a path on two installations can hold different work, so a folder taken on one must not launch on the other
-/// (old `remembered_destination_survives_only_same_install_reconnections` and `destination-authority.spec.ts`, "applied
-/// … retains installation authority through Launch").
+/// gone, and an explicit choice of the host or a typed folder ends the refusal. A managed checkout puts the folder
+/// aside, so nothing is refused meanwhile, but coming back to the folder is not choosing it again: it is refused as
+/// before. Why: R-YX48Z and R-EJQPF: a path on two installations can hold different work, so a folder taken on one must
+/// not launch on the other (old `remembered_destination_survives_only_same_install_reconnections` and
+/// `destination-authority.spec.ts`, "applied … retains installation authority through Launch").
 #[test]
 fn a_history_folder_stays_on_its_installation() {
     let mut draft = new_draft();
@@ -1240,12 +1241,35 @@ fn a_history_folder_stays_on_its_installation() {
         !typed.folder_installation_moved(&[host_one("b")]),
         "the folder typed"
     );
-    let mut checkout = draft.clone();
-    checkout.choose_destination(DestinationKind::Checkout);
-    assert!(
-        !checkout.folder_installation_moved(&[host_one("b")]),
-        "a managed checkout"
-    );
+    // Both ways into a managed checkout: the Where row, and a repository taken from the search.
+    let into_checkout: [fn(&mut LaunchDraft); 2] = [
+        |draft| draft.choose_destination(DestinationKind::Checkout),
+        |draft| {
+            draft.choose_repository(farhelm_proto::GithubRepo {
+                owner: "acme".into(),
+                name: "bar".into(),
+            })
+        },
+    ];
+    for enter in into_checkout {
+        let mut detour = draft.clone();
+        enter(&mut detour);
+        assert_eq!(detour.destination_kind(), DestinationKind::Checkout);
+        assert!(
+            !detour.folder_installation_moved(&[host_one("b")]),
+            "a managed checkout"
+        );
+        detour.choose_destination(DestinationKind::Folder);
+        assert_eq!(detour.folder.value(), "/srv/work");
+        assert!(
+            !detour.folder_installation_moved(&[host_one("a")]),
+            "same install, back from the checkout"
+        );
+        assert!(
+            detour.folder_installation_moved(&[host_one("b")]),
+            "retargeted, back from the checkout"
+        );
+    }
 }
 
 /// New's default decided for installation `a` is decided again once the row names `b`, while the folder is still that

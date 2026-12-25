@@ -4,7 +4,7 @@ depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-p
 wire_depends = ["crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/tensorlake","crates/farhelm-helm/src/ui_channel"]
 exports = ["crates/gui/farhelm-gui/src/launcher/launch","crates/gui/farhelm-gui/src/launcher/model","crates/gui/farhelm-gui/src/launcher/recents"]
 implements = ["launcher-composer","launcher-flow","launch-agent-options","session-creation","checkouts","environments-sandbox-sessions","environments-containers","sessions-restart","sessions-lifecycle","session-identity","destructive-consent","keyboard-focus","desktop-chrome-and-ui","harness-custom","agent-cli-launch","tensorlake-hosts","templates-quick-launch","agent-integration","templates","harness-shells","direct-agents","session-view","harness-grok","harness-antigravity","harness-cursor","harness-goose","harness-omp","harness-opencode","harness-pi","session-status-row","security","durability-and-upgrades","helm-connection"]
-implements_rules = ["R-VBYPY","R-045QW","R-BVTTT","R-R541Y","R-3PHWN","R-1Q83D","R-9BKQW"]
+implements_rules = ["R-VBYPY","R-045QW","R-BVTTT","R-R541Y","R-3PHWN","R-1Q83D","R-9BKQW","R-505C2"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/launcher.rs"

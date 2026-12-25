@@ -581,14 +581,6 @@ consequences.
   (launcher/draft.rs:625) and Browse (view/browse.rs:138) leave folder_install empty, so a refused launch reopened after
   its host was adopted onto another machine starts in the same-named folder there (R-YX48Z, R-EJQPF).
 
-- [`checkout-detour-drops-folder-machine-check.md`](checkout-detour-drops-folder-machine-check.md) — choose_destination
-  and choose_repository (launcher/draft.rs:1296, 1336) clear a history folder's installation but keep its path, so after
-  a return to Folder a launch on an adopted host is no longer refused (R-EJQPF, R-AQDRR).
-
-- [`recent-folder-click-binds-live-machine.md`](recent-folder-click-binds-live-machine.md) — A click in the launcher's
-  folder dropdown binds the folder to the live host row (launcher/view/history.rs:389), not the installation that
-  offered it, so the wrong-machine refusal is off for that folder (R-CK99T, R-GTHSB).
-
 - [`pasted-line-endings-lock-prompt.md`](pasted-line-endings-lock-prompt.md) — The launcher
   (launcher/view/shown_text.rs:173) and the template editor (templates/editor.rs:495) lock an initial prompt the user is
   writing once it holds a pasted \r, a joined emoji or a ZWNJ; clearing it is the only way to edit.
