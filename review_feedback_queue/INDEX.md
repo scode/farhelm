@@ -3485,10 +3485,6 @@ consequences.
   `the_report_file_shape_is_pinned` (`hook_report.rs:1017`) never sets `transcript_path`, `agent_id` or
   `ancestry_ended`, so renaming one passes and older reports would silently lose it (`R-HP63B`, `R-1Q22S`).
 
-- [`slash-command-triggers-silent-hook-warning.md`](slash-command-triggers-silent-hook-warning.md) — `submits_a_line`
-  counts any Enter (`service/capture.rs:262`), so in Codex, Muse or Antigravity a first line that is a slash command
-  raises a false silent-hook warning a minute later (`R-C7QWK`, `R-JWRWJ` need the same change).
-
 - [`older-supervisor-says-database-needs-upgrade.md`](older-supervisor-says-database-needs-upgrade.md) — `apply_schema`
   (`supervisor/src/store.rs:1825`) checks the missing right to migrate before the direction, so an older supervisor
   beside a newer one says the newer database 'needs upgrading' to the older version.

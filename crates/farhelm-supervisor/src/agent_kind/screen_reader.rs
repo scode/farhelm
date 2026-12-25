@@ -431,6 +431,11 @@ pub(crate) trait ScreenReader: Sync {
     /// Whether this reader recognizes its agent's screens at all. When it
     /// does, an unanchored reading is a fallback worth logging: the
     /// agent's UI no longer looks like what the rules were written for.
+    ///
+    /// Answering true also promises that the agent at work reads anchored
+    /// `Working`. For an agent that reports only with a prompt, the wait for
+    /// that report starts at such a reading (`capture::timed_from_seen_work`,
+    /// R-JWRWJ), so a reader without it would silence the warning for good.
     fn has_screen_rules(&self) -> bool {
         false
     }

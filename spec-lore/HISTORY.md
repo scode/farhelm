@@ -9,6 +9,13 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-24 (R-C7QWK, R-TPNTJ, R-AX2Y8): the maintainer decided that a message that says something untrue is corrected,
+  the silent-hook warning among them: a command such as `/model` is an Enter too and brings no report. Until then the
+  minute started at the Enter for every agent, and an agent that had exited could still get the warning. The outcome
+  allowed waiting until the agent is seen working, ignoring lines that start with a slash, or softer wording. The plan
+  chose to wait, at the cost that a turn too short to be sampled leaves the clock idle, and softer wording only where
+  Farhelm cannot see the agent work. Source: triage outcome `slash-command-triggers-silent-hook-warning.md`, plan
+  `status-follows-the-agent`.
 - 2026-12-24 (R-4WQD3): the maintainer decided that work a directly integrated agent finished while its supervisor was
   away turns the session unseen, and accepted that its age then counts from when Farhelm read it, and that a question
   asked in that time keeps the older saved time. The gap for work still going on when the supervisor returns was added

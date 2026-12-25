@@ -16,12 +16,14 @@ notifications-alerts part; Delete's own notices are in the sessions-delete part.
 
 - R-KNZ9K: When Farhelm loses track of a session's agent conversation in a way that matters later, it says so as a
   notification on that session, not only in a log.
-- R-C7QWK: A silent-hook notification fires a minute after the user's first qualifying Enter if the conversation hook
-  has not reported, for agents that report by their first prompt (qualifying Enter and accepted gap in detail).
+- R-C7QWK: A silent-hook notification fires a minute after the user's first qualifying Enter, or after the agent is then
+  first seen working where it reports only with a prompt and Farhelm can see that, if the conversation hook has not
+  reported and the agent has not exited, for agents that report by their first prompt (qualifying Enter and accepted
+  gaps in detail).
 - R-FYSQJ: For Grok and Antigravity (TUI), the silent-hook timer starts only when Farhelm verified its own hook files
   for that launch.
-- R-AX2Y8: After a supervisor restart, a hooked launch restarts its silent-hook clock at the next qualifying Enter;
-  launches stored before this behavior stay unchecked.
+- R-AX2Y8: After a supervisor restart, a hooked launch's silent-hook clock starts over and waits for the next qualifying
+  Enter (R-C7QWK); launches stored before this behavior stay unchecked.
 - R-QCJFR: Only a launch with a resume command can receive the silent conversation hook warning.
 - R-X8YP0: A launch carrying an earlier capture gets no silent-hook warning.
 - R-4JYT3: A missing conversation report cannot take away Restart for a launch that already has Resume off.
@@ -39,8 +41,9 @@ notifications-alerts part; Delete's own notices are in the sessions-delete part.
 - R-S25PS: Each session-tracking notification says what happened and what the user can do, or what they lose; it never
   points at a log.
 - R-TPNTJ: The silent-hook warning names the agent and its normal report timing and says Restart cannot resume until the
-  report arrives (more in detail). For Grok Build 2.x, the warning and Restart's explanation both distinguish the
-  conversation ID from the saved records, and only a missing ID report triggers the warning.
+  report arrives (more in detail). It calls a report due with the first prompt overdue only when Farhelm saw the agent
+  work. For Grok Build 2.x, the warning and Restart's explanation both distinguish the conversation ID from the saved
+  records, and only a missing ID report triggers the warning.
 - R-7WX44: There is at most one notification of each such problem per launch of the session's agent.
 - R-W6C2T: The never-reported and Restart-stopped-offering warnings resolve when Restart can resume that launch again;
   other kinds and older launches' notices stay.
@@ -147,19 +150,29 @@ enforced_by: review
 ### R-C7QWK: The silent-hook notification
 
 The notification covers a launch whose conversation hook should have reported which conversation the agent is in and has
-not, a minute after the first Enter the user sent it once the agent started. The terminal still accepts input during
-checkout preparation; those lines, newlines inside a bracketed paste or from Shift+Enter, and Enter while the latest
-screen reading shows a recognized dialog leave the timer idle. With no screen reading yet, the ordinary Enter rule
-applies. This notification is for agents that report by their first prompt: Pi and OMP report only after their first
-reply, which can take as long as the first turn, and do not get it.
+not, a minute after the first Enter the user sent it once the agent started. For an agent that reports only with its
+first prompt, that Enter may have sent a command the agent answers by itself, such as `/model`, so the minute starts
+when the agent is first seen working after it. Where Farhelm does not recognize that agent's working screen, the minute
+still starts at the Enter, and the notification can follow such a command (its wording: R-TPNTJ). A launch whose agent
+has exited gets none. The terminal still accepts input during checkout preparation; those lines, newlines inside a
+bracketed paste or from Shift+Enter, and Enter while the latest screen reading shows a recognized dialog leave the timer
+idle. With no screen reading yet, the ordinary Enter rule applies. This notification is for agents that report by their
+first prompt: Pi and OMP report only after their first reply, which can take as long as the first turn, and do not get
+it.
 
-Accepted gap: an outdated dialog reading can defer the clock to the next Enter.
+Accepted gaps: an outdated dialog reading can defer the clock to the next Enter, and for an agent timed from its work, a
+turn too short to be sampled, or on a screen Farhelm does not recognize as working, leaves it idle until a later turn is
+seen. In the other direction, any work Farhelm recognizes after the Enter starts the minute, also work that was already
+under way or that a command started, so the notification can still follow such a command.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/capture.rs::hooked_launches_warn_once_after_input,
 test:crates/farhelm-supervisor/src/service/capture.rs::only_a_real_enter_submits_a_line,
 test:crates/farhelm-supervisor/src/service/grid_stream/tests.rs::a_bracketed_paste_is_wrapped_once,
 test:crates/farhelm-supervisor/src/service/capture.rs::a_dialog_enter_waits_for_the_next_prompt_enter,
-test:crates/farhelm-supervisor/src/service/capture.rs::a_silent_hook_does_not_notify_for_an_agent_that_reports_after_its_reply
+test:crates/farhelm-supervisor/src/service/capture.rs::a_silent_hook_does_not_notify_for_an_agent_that_reports_after_its_reply,
+test:crates/farhelm-supervisor/src/service/capture.rs::a_submitted_command_is_no_missing_report_where_work_can_be_seen,
+test:crates/farhelm-supervisor/src/service/capture.rs::an_ended_launch_gets_no_silent_hook_warning,
+test:crates/farhelm-supervisor/src/service/capture.rs::exec_failure_after_handoff_suppresses_the_hook_warning
 
 ### R-FYSQJ: Grok and Antigravity start the timer only on verified hook files
 
@@ -169,9 +182,9 @@ enforced_by: review
 
 ### R-AX2Y8: The silent-hook clock across a supervisor restart
 
-A launch that received the hook starts its clock at the next qualifying Enter after the supervisor restarts or the
-launch is relaunched, rather than recovering the time of an earlier Enter. Launches stored before this behavior was
-introduced stay unchecked: they never get the silent-hook warning.
+A launch that received the hook starts its clock over once the supervisor restarts or the launch is relaunched, from the
+next qualifying Enter as R-C7QWK describes, rather than recovering the time of an earlier Enter. Launches stored before
+this behavior was introduced stay unchecked: they never get the silent-hook warning.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/capture.rs::a_reloaded_hook_warns_after_new_input_and_keeps_one_notification
@@ -262,10 +275,12 @@ review
 ### R-TPNTJ: The silent-hook warning's wording
 
 The warning names the agent and when it normally reports its conversation, using the same timing as Restart's
-explanation, and says Restart cannot resume until that report arrives. For Grok Build 2.x both explanations distinguish
-the ID from the saved records (R-S249S). Only a missing ID report triggers this warning. For agents whose hooks are
-passed as launch arguments, it asks users of custom commands to check that they pass on `{farhelm_args}`. Grok and
-Antigravity's warning invites feedback from the help (?) menu, as it does for ordinary launches of the other agents.
+explanation, and says Restart cannot resume until that report arrives. Where the agent reports only with its first
+prompt and the clock started at the Enter alone (R-C7QWK), the user may have sent only a command, so the warning does
+not say that the report should have arrived. For Grok Build 2.x both explanations distinguish the ID from the saved
+records (R-S249S). Only a missing ID report triggers this warning. For agents whose hooks are passed as launch
+arguments, it asks users of custom commands to check that they pass on `{farhelm_args}`. Grok and Antigravity's warning
+invites feedback from the help (?) menu, as it does for ordinary launches of the other agents.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/notifications.rs::silent_hook_advice_follows_each_eligible_agents_restart_timing

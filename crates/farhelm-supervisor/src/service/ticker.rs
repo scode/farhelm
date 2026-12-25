@@ -159,7 +159,7 @@ use crate::store::LastOutcome;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use terminal_host::protocol::Size;
 use tokio::sync::oneshot;
 use tracing::{debug, error, warn};
@@ -493,6 +493,17 @@ pub(crate) struct ActivitySample {
     /// (R-89R2Z); run-scoped like [`Self::reading`], so a restart or a
     /// supervisor restart starts from no baseline again.
     direct_state: Option<ScreenState>,
+    /// When a sample first recognized the agent working after the launch's
+    /// first submitted line, which is where the silent-hook clock starts for
+    /// an agent that reports only with a prompt (`capture::silent_hook_clock`,
+    /// R-JWRWJ).
+    ///
+    /// An instant is the right shape here although the status must not use
+    /// one (see the type's docs): this measures how long a report has been
+    /// missing, not whether the terminal is still producing output. Kept with
+    /// the sample so that a relaunch or a supervisor restart drops it along
+    /// with the screen it was read from.
+    pub(crate) work_after_input: Option<Instant>,
 }
 
 impl ActivitySample {
@@ -699,6 +710,30 @@ impl ActivitySample {
             changed,
             prior,
             fresh,
+        }
+    }
+
+    /// Remember the first sample that shows the agent working after its
+    /// launch's first submitted line, for the silent-hook clock
+    /// ([`Self::work_after_input`]). `submitted` says whether that line had
+    /// been noted before this sample's screen was captured, so a sample that
+    /// the line may have come after counts for nothing. Work that was under
+    /// way before the line and still shows in the next sample does count:
+    /// nothing on the screen tells it from the line's own.
+    ///
+    /// Only recognized work counts. A changing screen is no evidence here,
+    /// since the menu that a command such as `/model` opens changes it too.
+    pub(crate) fn note_work_after_input(
+        &mut self,
+        submitted: bool,
+        observation: &Observation,
+        at: Instant,
+    ) {
+        let working = observation
+            .fresh
+            .is_some_and(|reading| reading.anchored && reading.state == ScreenState::Working);
+        if submitted && working {
+            self.work_after_input.get_or_insert(at);
         }
     }
 
@@ -1626,6 +1661,14 @@ async fn sample_terminals(
         // alternative would resample whatever the ticker was cut off at,
         // forever, every time a shutdown landed on the same entry.
         *cursor = Some(entry.info.id.clone());
+        // Read before the text, so that a line submitted in between waits for
+        // the next sample instead of claiming a screen from before it.
+        let submitted = entry
+            .run
+            .first_input
+            .lock()
+            .expect("first-input mutex poisoned")
+            .is_some();
         let tail = terminal.screen_tail(SAMPLE_TAIL_BYTES);
         // Read after the text: a resize that lands between the two is then
         // noted with this sample, and the redraw still falls within the
@@ -1653,6 +1696,7 @@ async fn sample_terminals(
                 trust_changed | activity.observe_permission(entry.info.launch.agent_type(), &tail);
             activity.note_size(size);
             let observation = activity.observe_screen(reader, &tail, &title);
+            activity.note_work_after_input(submitted, &observation, Instant::now());
             let report = activity.note_fallback(&observation, reader.has_screen_rules());
             (observation, report, permission_changed)
         };
@@ -4272,6 +4316,104 @@ mod tests {
         sample_pass(&sup, &mut cursor, SAMPLE_TAIL_BUDGET, &mut stop).await;
         assert_eq!(classify(&sup, "still").await, SessionStatus::Idle);
         assert_eq!(stamp_of(&sup, "still").await, before);
+    }
+
+    /// The first recognized work after the launch's first submitted line is
+    /// remembered with its time and not moved by later work; changed text,
+    /// a rest and a sample taken before the line are passed over.
+    ///
+    /// Why it matters: this time starts the wait for a report that Codex and
+    /// Muse send only with a prompt. `/model` also changes the screen, so
+    /// counting changes would bring the false warning back (R-JWRWJ).
+    #[farhelm_testtrace::test]
+    fn only_recognized_work_after_a_submitted_line_starts_the_report_wait() {
+        const IDLE: &str = "output\n› Ask Codex to do anything\n  status line\n  ? for shortcuts";
+        const SPINNER: &str = "⠋ task | codex";
+        let at = Instant::now();
+        let mut sample = ActivitySample::default();
+        let codex = reader_for(AgentKind::Codex);
+        let generic = reader_for(AgentKind::Generic);
+        for (second, reader, text, title, submitted, expected, what) in [
+            (0, codex, IDLE, SPINNER, false, None, "work before the line"),
+            (1, codex, IDLE, "codex", true, None, "a composer at rest"),
+            (2, generic, "a menu", "", true, None, "changed text"),
+            (
+                3,
+                generic,
+                "a menu moves",
+                "",
+                true,
+                None,
+                "more changed text",
+            ),
+            (4, codex, IDLE, SPINNER, true, Some(4), "recognized work"),
+            (5, codex, IDLE, SPINNER, true, Some(4), "later work"),
+        ] {
+            let observed = sample.observe_screen(reader, text, title);
+            sample.note_work_after_input(submitted, &observed, at + Duration::from_secs(second));
+            assert_eq!(
+                sample.work_after_input,
+                expected.map(|second| at + Duration::from_secs(second)),
+                "{what}: {observed:?}"
+            );
+        }
+        let activity = std::sync::Mutex::new(sample);
+        let next = ActivitySample::replacement(&activity);
+        assert_eq!(
+            next.lock().unwrap().work_after_input,
+            None,
+            "a relaunch waits anew"
+        );
+    }
+
+    /// The sampler applies that to a real terminal: a Codex screen at work
+    /// starts the wait only in a pass after the launch's first submitted line
+    /// was noted.
+    ///
+    /// Why it matters: the bare sample above is told whether a line was
+    /// submitted. Here the sampler reads that from the session itself, which
+    /// is the link a broken warning would go missing on.
+    #[farhelm_testtrace::test]
+    async fn a_sampled_codex_at_work_starts_the_report_wait_once_a_line_was_submitted() {
+        let state = StateDir::new();
+        let sup = supervisor_with(&state, SupervisorSeams::default()).await;
+        install_live_session_of_kind(
+            &sup,
+            "codex",
+            "printf '\\033]0;⠋ task | codex\\007output\\n› Ask Codex to do anything\\n  footer'; sleep 600",
+            AgentKind::Codex,
+        )
+        .await;
+        wait_for_terminal_frame(
+            &sup,
+            "codex",
+            "output\n› Ask Codex to do anything\n  footer",
+        )
+        .await;
+        let entry = sup.sessions.lock().await["codex"].clone();
+        let mut cursor = None;
+        let (_stop_tx, mut stop) = oneshot::channel();
+        sample_pass(&sup, &mut cursor, SAMPLE_TAIL_BUDGET, &mut stop).await;
+        {
+            let sample = entry.run.activity.lock().unwrap();
+            assert!(
+                sample.reading.anchored && sample.reading.state == ScreenState::Working,
+                "fixture premise: the sampler recognizes work: {:?}",
+                sample.reading
+            );
+            assert_eq!(sample.work_after_input, None);
+        }
+        *entry.run.first_input.lock().unwrap() = Some(Instant::now());
+        sample_pass(&sup, &mut cursor, SAMPLE_TAIL_BUDGET, &mut stop).await;
+        assert!(
+            entry
+                .run
+                .activity
+                .lock()
+                .unwrap()
+                .work_after_input
+                .is_some()
+        );
     }
 
     /// A resize silences only change counting: a rewrapped screen that the

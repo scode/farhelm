@@ -21,6 +21,13 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   `--settings` hook, and shows where following either leads: Claude's native binary is named after its version and npm
   installs run under `node`, and the injected hook is a vendor detail that may change on its own; source: I0444.5
 
+## The silent-hook warning
+
+- 2026-12-24 (R-JWRWJ): the 65 seconds start at the first recognized work after the Enter for Codex and Muse, and an
+  ended launch is passed over. The clock used to start at the Enter for every agent, so typing only `/model` in a new
+  session led to a false warning. Ignoring lines that start with a slash was the cheaper alternative and was not taken.
+  Source: triage outcome `slash-command-triggers-silent-hook-warning.md`, plan `status-follows-the-agent`.
+
 ## Vendor observations
 
 - undated (R-R4BC1, R-HAQ7A): Claude Code 2.1.310 was observed reporting the current conversation on `Stop` before and

@@ -70794,3 +70794,26 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   downtime still becomes unread. About 90 lines, tests included. The rule states the behavior.
 - Execution: Fixed as decided. Change `knlttnzl`, bookmark `plan/status-follows-the-agent/04-direct-activity`,
   [#6375](https://github.com/scode/farhelm/pull/6375/changes).
+
+## slash-command-triggers-silent-hook-warning.md
+
+- Outcome: `fix spec+code`
+- Assessment: You open a new Codex session, type a command such as one to pick the model, and think for a minute before
+  writing your first prompt. Farhelm warns that Codex should have reported its conversation by now and asks for
+  feedback, although nothing is wrong. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  capture.rs:226-236 and 262-267 start the clock at any Enter not on a dialog. capture.rs:380-425 then checks only for a
+  stored conversation and a startup error, not whether a prompt was sent or the agent has exited. The text in
+  notifications.rs:221-258 says the agent reports 'once you submit your first prompt, so it should have by now', which
+  is untrue here. R-MV6RX, R-K9YVJ and R-XW9NN say these agents report at the first prompt. R-C7QWK and R-JWRWJ define
+  the clock as the first Enter, so the code follows their letter. Not verified: That no other slash command triggers a
+  report in current Codex, Muse or Antigravity. Not run. Bucket: `other`. other is right for the harm, since nothing is
+  lost; it is the finding in this batch users are most likely to meet.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix spec+code`. Rules to change: R-C7QWK, R-JWRWJ.
+- Completion criteria: Start the clock when the agent is first seen working after an Enter, and skip launches that have
+  exited. A cheaper alternative is to ignore lines that start with a slash; the cheapest is softer wording. About 70
+  lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `tqrpskmz`, bookmark `plan/status-follows-the-agent/05-silent-hook-clock`,
+  [#6377](https://github.com/scode/farhelm/pull/6377/changes).

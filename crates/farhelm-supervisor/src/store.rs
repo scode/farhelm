@@ -1670,7 +1670,8 @@ pub(crate) enum NotificationAdmission {
     Once {
         unless_captured: bool,
     },
-    /// A startup error means no agent could receive the submitted prompt.
+    /// Refused for a launch that has ended, whatever ended it: its agent can
+    /// report nothing any more (R-C7QWK).
     HookSilent,
     RefreshChanged,
 }
@@ -7323,7 +7324,7 @@ fn record_notification_within(
     recorded_at: i64,
     admission: NotificationAdmission,
 ) -> anyhow::Result<bool> {
-    let (unless_captured, refresh_changed, unless_launch_failed) = match admission {
+    let (unless_captured, refresh_changed, unless_ended) = match admission {
         NotificationAdmission::Once { unless_captured } => (unless_captured, false, false),
         NotificationAdmission::HookSilent => (true, false, true),
         NotificationAdmission::RefreshChanged => (false, true, false),
@@ -7336,8 +7337,8 @@ fn record_notification_within(
                          AND (resolved_at IS NOT NULL OR (?7 AND text <> ?5)) \
                          AND EXISTS (SELECT 1 FROM sessions WHERE id = ?1 AND generation = ?2 \
                                      AND (?6 = 0 OR captured_conversation IS NULL) \
-                                     AND (?8 = 0 OR outcome_state <> 'error'))",
-                        rusqlite::params![id, generation, kind, recorded_at, text, unless_captured, refresh_changed, unless_launch_failed],
+                                     AND (?8 = 0 OR outcome_state IN ('launching', 'running', 'stop_requested')))",
+                        rusqlite::params![id, generation, kind, recorded_at, text, unless_captured, refresh_changed, unless_ended],
                     ).context("refreshing a session notification")?;
     // Reopening adds no row, so it must not trim history.
     if reopened > 0 {
@@ -7354,7 +7355,7 @@ fn record_notification_within(
                              WHERE EXISTS (SELECT 1 FROM sessions \
                                            WHERE id = ?1 AND generation = ?2 \
                                            AND (?6 = 0 OR captured_conversation IS NULL) \
-                                           AND (?7 = 0 OR outcome_state <> 'error'))",
+                                           AND (?7 = 0 OR outcome_state IN ('launching', 'running', 'stop_requested')))",
             rusqlite::params![
                 id,
                 generation,
@@ -7362,7 +7363,7 @@ fn record_notification_within(
                 recorded_at,
                 text,
                 unless_captured,
-                unless_launch_failed
+                unless_ended
             ],
         )
         .context("recording a session notification")?;
