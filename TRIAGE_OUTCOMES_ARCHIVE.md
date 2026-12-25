@@ -78090,3 +78090,43 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `qtqlyoryuuqk`, bookmark
   `plan/tests-supervisor-stops/04-terminal-tests`,
   [#6680](https://github.com/scode/farhelm/pull/6680/changes).
+
+## transfer-redirect-test-lacks-location.md
+
+- Outcome: `fix code`
+- Assessment: Nothing goes wrong for you today. The app deliberately never lets its own service send your files or
+  sign-in secret on to another address. The test meant to guard that would still pass if the protection were removed.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The client sets redirect::Policy::none()
+  (crates/farhelm-helm-client/src/transfers.rs, serve). The 302 case in a_refusal_carries_the_helms_status_and_words
+  uses answer(), which writes only Content-Length and Connection (transfers/tests.rs:106-115, 459-498). No Location
+  header appears anywhere in the test file, so a client that follows redirects would return the 302 unchanged as well.
+  Not verified: That the redirect layer returns a 302 without a target unchanged is taken from the finding's reading of
+  its source. Bucket: `other`. other is right: the shipped client does not follow redirects.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Answer with a redirect whose target is a second stub server, and assert that the second one never
+  gets a connection. About 30 lines, tests included.
+- Execution: Fixed as decided. Change `lzpynxnxzpwm`, bookmark `plan/tests-helm-connections/01-transfer-failures`,
+  [#6553](https://github.com/scode/farhelm/pull/6553/changes).
+
+## export-write-failure-cleanup-untested.md
+
+- Outcome: `fix code`
+- Assessment: Nothing goes wrong for you today. When an export cannot be written, the app removes its hidden temporary
+  copy, which may hold unencrypted credentials. If a later change broke that, no test would notice and the copy would
+  stay in your folder. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. R-BX66A names
+  a_failed_export_leaves_the_destination_alone as its enforcement. Its three cases (a 500 answer, a cut-short body, a
+  dropped connection; crates/farhelm-helm-client/src/transfers/tests.rs, around 905) all fail before export_config
+  reaches write_private_atomically, so the remove_file branch never runs. The success test
+  an_export_is_written_whole_and_private does not reach it either. Not verified: Not confirmed by a mutation run.
+  Bucket: `other`. other is right: the shipped cleanup is correct by reading.
+- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
+  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
+  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
+  `fix code`.
+- Completion criteria: Export a valid body to a destination that is a non-empty directory, so the final rename fails,
+  and assert the error, the untouched directory and no leftover file. About 35 lines, tests included.
+- Execution: Fixed as decided. Change `lzpynxnxzpwm`, bookmark `plan/tests-helm-connections/01-transfer-failures`,
+  [#6553](https://github.com/scode/farhelm/pull/6553/changes).

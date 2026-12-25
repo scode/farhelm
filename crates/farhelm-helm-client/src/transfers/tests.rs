@@ -36,6 +36,9 @@ enum Script {
     Answer(u16, &'static str),
     /// Like `Answer`, with one more header line.
     Marked(u16, &'static str, &'static str),
+    /// A 302 whose `Location` is the root of the server at this address. Without a target, an HTTP client hands a
+    /// redirect back whether or not it follows redirects, so only one with a target shows which it does.
+    Redirect(SocketAddr),
     /// Any bytes as the body, framed by `Content-Length`.
     Bytes(u16, Vec<u8>),
     /// A 200 with a chunked body, as the helm streams a relayed file (it promises no length, since the file may change
@@ -74,11 +77,17 @@ impl Stub {
                         .unwrap();
                 }
                 Script::Marked(status, header, body) => {
-                    let head = format!("HTTP/1.1 {status} X\r\n");
-                    let answer = answer(status, body.as_bytes());
-                    let rest = &answer[head.len()..];
-                    let marked = [head.as_bytes(), header.as_bytes(), b"\r\n", rest].concat();
-                    socket.write_all(&marked).await.unwrap();
+                    socket
+                        .write_all(&answer_with(status, header, body.as_bytes()))
+                        .await
+                        .unwrap();
+                }
+                Script::Redirect(target) => {
+                    let location = format!("Location: http://{target}/");
+                    socket
+                        .write_all(&answer_with(302, &location, b"moved"))
+                        .await
+                        .unwrap();
                 }
                 Script::Bytes(status, body) => {
                     // A client that stops at its cap closes mid-body, so this write may fail.
@@ -124,6 +133,19 @@ fn answer(status: u16, body: &[u8]) -> Vec<u8> {
     .into_bytes();
     answer.extend_from_slice(body);
     answer
+}
+
+/// Like [`answer`], with one more header line right after the status line.
+fn answer_with(status: u16, header: &str, body: &[u8]) -> Vec<u8> {
+    let plain = answer(status, body);
+    let status_line = format!("HTTP/1.1 {status} X\r\n").len();
+    [
+        &plain[..status_line],
+        header.as_bytes(),
+        b"\r\n",
+        &plain[status_line..],
+    ]
+    .concat()
 }
 
 /// A 200 answer carrying `body` chunked, in 16 KiB chunks, closing the connection after it; with `whole` false, it
@@ -482,8 +504,7 @@ async fn upload_streams_the_whole_file_with_its_content_length() {
 
 /// The helm's refusal reaches the GUI as its status and its own words, trimmed, because those words are what make
 /// the failure line actionable. For an upload, a 4xx means nothing was published, while a 5xx cannot promise that:
-/// the helm also answers 5xx when its supervisor connection dies during the commit. A status the helm never sends
-/// (a redirect, which the client does not follow) promises nothing either.
+/// the helm also answers 5xx when its supervisor connection dies during the commit.
 #[tokio::test]
 async fn a_refusal_carries_the_helms_status_and_words() {
     bounded(async {
@@ -493,7 +514,6 @@ async fn a_refusal_carries_the_helms_status_and_words() {
         for (status, outcome) in [
             (404, UploadOutcome::NotPublished),
             (500, UploadOutcome::Unknown),
-            (302, UploadOutcome::Unknown),
         ] {
             let stub = Stub::start(Script::Answer(
                 status,
@@ -514,6 +534,42 @@ async fn a_refusal_carries_the_helms_status_and_words() {
             assert_eq!(error.upload_outcome(), outcome);
             stub.request().await;
         }
+    })
+    .await;
+}
+
+/// Why: a redirect can only lead away from the helm, which is always loopback and never sends one. A client that
+/// followed it would contact whatever server it names and take that server's answer for the helm's, here a finished
+/// upload.
+/// Specified: a 302 is a refusal like any other status, with an unknown upload outcome because the helm promises
+/// nothing by it, and the server it names never gets a connection. That server would answer a followed redirect with a
+/// valid upload at once, so a client that follows fails here without a wait.
+#[tokio::test]
+async fn a_redirect_is_refused_and_never_followed() {
+    bounded(async {
+        let elsewhere = Stub::start(Script::Answer(200, r#"{"path":"/att/s1/a.txt"}"#)).await;
+        let stub = Stub::start(Script::Redirect(elsewhere.addr)).await;
+        let error = spawn(endpoint(stub.addr))
+            .upload_bytes("s1", b"hello".to_vec(), "a.txt")
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error,
+            TransferError::Refused {
+                status: 302,
+                message: "moved".into()
+            }
+        );
+        assert_eq!(error.upload_outcome(), UploadOutcome::Unknown);
+        stub.request().await;
+
+        // A stub serves its first connection only, so if this one is served, no other came before it.
+        let mut own = TcpStream::connect(elsewhere.addr).await.unwrap();
+        own.write_all(b"GET /from-the-test HTTP/1.1\r\n\r\n")
+            .await
+            .unwrap();
+        let first = elsewhere.request().await.head;
+        assert!(first.starts_with("GET /from-the-test "), "{first}");
     })
     .await;
 }
@@ -992,6 +1048,43 @@ async fn a_failed_export_leaves_the_destination_alone() {
             assert_eq!(std::fs::read(&destination).unwrap(), b"older export");
             assert_eq!(entries(dir.path()), ["farhelm.tar.gz"]);
         }
+    })
+    .await;
+}
+
+/// Why: a bundle may hold credentials in the clear, so a partial file left beside the chosen name would keep them there
+/// unencrypted, and the user would never know to delete it (R-BX66A). The failures in
+/// `a_failed_export_leaves_the_destination_alone` all come before that file exists; here it is on disk, complete, when
+/// the last step fails.
+/// Specified: when a valid bundle cannot be renamed over its destination, here a folder with a file in it, the export
+/// says that the file could not be saved, the folder keeps what it held, and nothing else is left beside it.
+#[tokio::test]
+async fn an_export_that_cannot_be_put_in_place_leaves_nothing_behind() {
+    bounded(async {
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("farhelm.tar.gz");
+        std::fs::create_dir(&destination).unwrap();
+        std::fs::write(destination.join("notes.txt"), b"mine").unwrap();
+
+        let stub = Stub::start(Script::Bytes(200, b"a bundle".to_vec())).await;
+        let error = spawn(endpoint(stub.addr))
+            .export_config(false, false, destination.clone())
+            .await
+            .unwrap_err();
+        // The words are the rename's own. A partial file that could not even be created fails as `NotSaved` too, and
+        // would leave the cleanup untested.
+        assert!(
+            matches!(&error, TransferError::NotSaved(reason) if reason.contains("Is a directory")),
+            "{error:?}"
+        );
+        stub.request().await;
+
+        assert_eq!(entries(dir.path()), ["farhelm.tar.gz"]);
+        assert_eq!(entries(&destination), ["notes.txt"]);
+        assert_eq!(
+            std::fs::read(destination.join("notes.txt")).unwrap(),
+            b"mine"
+        );
     })
     .await;
 }
