@@ -9375,30 +9375,6 @@
   after the plan `keep-dictated-speech`, which changes the same code. (With `voice-blur-and-tab-switch-untested.md`.)
 - Execution: planned in `plans/queue/voice-stops-and-sends.md`
 
-## import-refusal-reason-below-fold.md
-
-- Outcome: `fix code`
-- Assessment: You import settings in a small window and Farhelm refuses. The reason is added at the end of a long
-  scrolling message, so you may see the dialog come back with no visible explanation until you scroll. Confirmed.
-  Checked on main (`230cbcdb1`) by reading the code, not reproduced. prompt.rs (about 1172-1181) draws the reason last
-  inside the scrolling body, and settling scrolls nothing. The next answer is accepted once the wording is drawn,
-  whether or not the reason is in view. The import question (settings/transfer.rs:836-920) is 560 wide and its body can
-  be scrolled by keyboard. The minimum window is 720x560 (bootstrap.rs:64). A pinned area for notices already exists
-  (DialogFrame::notices). R-45WFZ speaks of "each refusal, whose reason must be on screen". Paths under
-  crates/gui/farhelm-gui/src/. Not verified: The heights were estimated from source, not rendered, so how much content
-  it takes to hide the reason is not established. Bucket: `other`. `other` is right: the reason is reachable and nothing
-  is lost.
-- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
-  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
-  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
-  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
-  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
-  versus extreme complexity tradeoff."
-- Completion criteria: Draw the reason in the dialog's pinned notice area, or scroll it into view when it arrives.
-  approval-refusal-reason-below-fold.md is a similar queued finding and may share the fix. About 50 lines, tests
-  included.
-- Execution: planned in `plans/queue/config-transfer-is-safe.md`
-
 ## restart-with-keeps-recovery-card.md
 
 - Outcome: `fix code`

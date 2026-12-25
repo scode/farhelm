@@ -292,7 +292,7 @@ fn the_question_closes_when_its_host_is_gone(cx: &mut TestAppContext) {
 }
 
 /// R-A06TZ: "A region whose content holds nothing focusable gets its own tab stop
-/// with an accessible name." The removal question's body (the destination, what removing does, and a refusal's reason)
+/// with an accessible name." The removal question's body (the destination and what removing does)
 /// is text, and a keyboard user must be able to scroll it into view before answering (the old app's "remove-host
 /// scrollports have keyboard entry points" and "the remove-host explanation is keyboard-scrollable"). Specified: the
 /// menu's Remove opens the question with focus on Remove, and Tab from there reaches the body's stop, a region named

@@ -2654,6 +2654,99 @@ fn a_failing_confirming_answer_keeps_a_centered_question_up_with_the_reason(
     }
 }
 
+/// Why this matters: the answers of a refused question work again once its reason is on screen (R-VMEW7), so a reason
+/// that arrives below the fold lets the user press the same answer again without learning why the last press did
+/// nothing. A helm's own words can be long, and must not push the answers out of view either (R-GN61V).
+///
+/// Specified, in the smallest window the app allows, for a centered question whose body is taller than the window: a
+/// one-line reason is drawn whole, above the answers. A reason too long for its region starts at the region's top, and
+/// the answers stay whole in the window. The region is then reachable by Tab under its own name, and End shows the
+/// reason's last line.
+#[gpui::test]
+fn a_centered_refusal_shows_its_reason_beside_the_answers(cx: &mut TestAppContext) {
+    const NOTICES: &str = "prompt-notices";
+    let cx = open(cx, |_, _| div().into_any_element());
+    cx.simulate_resize(crate::bootstrap::MIN_WINDOW_SIZE);
+    settle(cx);
+    let window = gpui::Bounds::new(gpui::Point::default(), crate::bootstrap::MIN_WINDOW_SIZE);
+    let within = |inner: gpui::Bounds<gpui::Pixels>, outer: gpui::Bounds<gpui::Pixels>| {
+        inner.top() >= outer.top()
+            && inner.bottom() <= outer.bottom()
+            && inner.left() >= outer.left()
+            && inner.right() <= outer.right()
+    };
+    for long in [false, true] {
+        let (attempts, built): (Attempts, Built) = Default::default();
+        let started = attempts.clone();
+        let layer = cx.update(|window, cx| {
+            let mark = Mark::take(cx);
+            prompt::ask_fallible(
+                bulk(&["alpha"], 60, &built),
+                None,
+                &mark,
+                move |_, attempt, _, _| started.borrow_mut().push(attempt),
+                window,
+                cx,
+            )
+        });
+        settle(cx);
+        let layer = layer.expect("the question opened");
+        assert!(
+            bounds(cx, "listed-59").bottom() > bounds(cx, "prompt-body").bottom(),
+            "the premise: the body is taller than the window"
+        );
+        keys(cx, "enter");
+        let words = if long {
+            "word ".repeat(1_500)
+        } else {
+            "it is in use".to_owned()
+        };
+        settle_attempt(
+            cx,
+            &attempts,
+            Some(HostSentence::new("prompt-reason").host(&HostText::from_host(words))),
+        );
+        let (reason, region) = (bounds(cx, "prompt-refusal"), bounds(cx, NOTICES));
+        let answers = bounds(cx, "prompt-confirm");
+        assert!(
+            within(region, window),
+            "long: {long}: {region:?} in {window:?}"
+        );
+        assert!(
+            within(answers, window) && answers.top() >= region.bottom(),
+            "long: {long}: the answers are whole, under the reason: {answers:?}"
+        );
+        if long {
+            assert_eq!(
+                reason.top(),
+                region.top(),
+                "the reason shows from its start"
+            );
+            assert!(
+                reason.bottom() > region.bottom(),
+                "the premise: the reason is taller than its region"
+            );
+            assert_eq!(focused_id(cx).as_deref(), Some("prompt-cancel"));
+            keys(cx, "shift-tab");
+            assert_eq!(focused_id(cx).as_deref(), Some("prompt-notices-stop"));
+            assert_eq!(
+                label(cx, "prompt-notices-stop").as_deref(),
+                Some("Error details")
+            );
+            keys(cx, "end");
+            assert_eq!(
+                bounds(cx, "prompt-refusal").bottom(),
+                region.bottom(),
+                "End shows the reason's last line"
+            );
+        } else {
+            assert!(within(reason, region), "{reason:?} is whole in {region:?}");
+        }
+        keys(cx, "escape");
+        assert!(!is_open(cx, layer), "Escape closed it");
+    }
+}
+
 /// Why this matters: a refusal re-arms the answers of a question that still looks busy on screen until the next frame.
 /// Focus may be on a consequential answer by then: on Remove after input the busy question took (R-53Q3V), or on the
 /// permanent answer after Shift-Tab. An Enter or click already on its way would then remove the host again, or stop

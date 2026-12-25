@@ -154,8 +154,9 @@
 //!
 //! NOTE: A recorded deviation from the old host remove dialog's look. Its refusal sat below the explanation in the
 //! body's ink, and its summary turned into a red "Farhelm refused this action" once there was one. A question's
-//! summary is frozen, so the centered question draws a failed attempt's reason below its body in the inline question's
-//! amber instead.
+//! summary is frozen, so the centered question draws a failed attempt's reason in the inline question's amber instead,
+//! pinned above the answers ([`DialogFrame::notices`]). At the end of the scrolling body it could arrive below the
+//! fold, while the answers that wait for it to be on screen (R-45WFZ) armed anyway.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -558,11 +559,11 @@ impl<T: Clone + 'static> Question<T> {
         self
     }
 
-    /// Give the question's text (its lines, the body and a failed attempt's reason) a keyboard scroll stop named
-    /// `label`, for a question whose text can run past the dialog: the bulk Stop and Delete question lists a row per
-    /// session ("Sessions affected", the old dialog's name for that region). The answers authorize what the text lists,
-    /// so a keyboard user must be able to scroll it into view before answering, and R-FSJA7
-    /// keeps Tab within a modal's "visible, enabled controls and keyboard scroll regions".
+    /// Give the question's text (its lines and the body) a keyboard scroll stop named `label`, for a question whose
+    /// text can run past the dialog: the bulk Stop and Delete question lists a row per session ("Sessions affected",
+    /// the old dialog's name for that region). The answers authorize what the text lists, so a keyboard user must be
+    /// able to scroll it into view before answering, and R-FSJA7 keeps Tab within a modal's "visible, enabled controls
+    /// and keyboard scroll regions".
     ///
     /// It is the dialog frame's stop ([`DialogFrame::scroll_stop`]), under the frame's rule: present whenever the text
     /// holds no tab stop, overflowing or not, as the old app's scroll region was, and absent while a control in the
@@ -936,13 +937,14 @@ impl<T: Clone + 'static> Prompt<T> {
         cx.notify();
     }
 
-    /// Why the last attempt failed, as the inline and centered questions draw it below their text: amber 12-pixel
-    /// text, the old launcher's `.yolo-confirmation-error` (the centered question's look is a recorded deviation; see
-    /// the module docs).
+    /// Why the last attempt failed, as the inline question draws it below its text and the centered one pinned above
+    /// its answers: amber 12-pixel text, the old launcher's `.yolo-confirmation-error` (the centered question's look is
+    /// a recorded deviation; see the module docs).
     fn reason(&self, cx: &App) -> Option<gpui::Div> {
         let palette = theme::palette(cx);
         self.reason.clone().map(|reason| {
             div()
+                .debug_selector(|| "prompt-refusal".into())
                 .text_size(metrics::TEXT_SM)
                 .text_color(theme::color(palette.warn_bright))
                 .child(reason)
@@ -1043,6 +1045,9 @@ impl<T: Clone + 'static> Prompt<T> {
         true
     }
 }
+
+/// What a screen reader calls the scroll stop of a centered question's refusal.
+const REASON_STOP: &str = "Error details";
 
 impl<T: Clone + 'static> Render for Prompt<T> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1196,9 +1201,13 @@ impl<T: Clone + 'static> Render for Prompt<T> {
             .text_color(theme::color(palette.fg_0))
             .children(body_lines(&question.lines))
             .children(self.link())
-            .children(self.body.clone())
-            .children(self.reason(cx));
+            .children(self.body.clone());
         let mut frame = DialogFrame::new("prompt", question.title.clone(), body, answers);
+        if let Some(reason) = self.reason(cx) {
+            // A long reason (a helm's own words) scrolls in its region, from the keyboard too, and leaves the answers
+            // in view.
+            frame = frame.notices(reason).notices_stop(REASON_STOP);
+        }
         if let Some(summary) = &question.summary {
             frame = frame.summary(summary.clone());
         }
