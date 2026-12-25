@@ -78437,3 +78437,21 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `xpxpuxyzvpvk`, bookmark
   `plan/settings-pages-keep-edits/03-discard-during-close-save`,
   [#6544](https://github.com/scode/farhelm/pull/6544/changes).
+
+## trailing-custom-agent-discard-while-busy.md
+
+- Outcome: `fix code`
+- Assessment: You press Save on a custom agent and then Discard almost at once. Discard can still act although a save is
+  on its way, so the form shows the old values while the new ones are being saved. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. settings/custom_agents.rs, discard_shown (about :766-777), checks
+  only that the edit is the one shown. edit_revision (:405) leaves out saving and deleting. Save, asking to delete and
+  deleting all check for work in progress; Discard is the one that does not. The button is not offered once the next
+  frame is drawn, so the window is one frame. Bucket: `other`. other is right: a one-frame window.
+- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
+  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
+  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
+- Completion criteria: Make Discard do nothing while a save or deletion is out, like the page's other actions, with a
+  test. About 30 lines, tests included.
+- Execution: Fixed as decided. Change `qlqltwrolxyy`, bookmark
+  `plan/settings-pages-keep-edits/04-custom-agent-discard`,
+  [#6546](https://github.com/scode/farhelm/pull/6546/changes).
