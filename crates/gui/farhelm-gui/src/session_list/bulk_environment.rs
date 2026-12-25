@@ -558,6 +558,25 @@ impl SessionList {
         }
     }
 
+    /// The marked sessions `drawn` was to act on that the list no longer shows ([`marking::hidden`]), as opposed to
+    /// ones the user unmarked, ones that are gone and ones it already listed as skipped.
+    fn hidden_targets<'a>(
+        &mut self,
+        drawn: &'a DrawnEnvAction,
+        collections: &Collections,
+        cx: &App,
+    ) -> Vec<&'a Row> {
+        let shown = self.shown_now(collections, cx);
+        let marks = &self.current.current(cx).marks;
+        drawn
+            .rows
+            .iter()
+            .filter(|row| {
+                row.eligibility.is_ok() && marking::hidden(&row.key, &shown, marks, collections)
+            })
+            .collect()
+    }
+
     /// Keep the drawn guards for a silent send. A question that does open gets the latest
     /// consequences, on the same terms as any subsequent reword.
     fn after_activity(
@@ -579,6 +598,17 @@ impl SessionList {
             return;
         }
         let action = self.recheck(drawn, collections, cx);
+        // What is left of the action no longer knows these sessions, so this is the last chance to report them. Only a
+        // host with no other session left is certain to get nothing, whatever the user answers next. While one is left,
+        // its row or its question's answer decides what happens to the host, and nothing is said about the hidden one.
+        let skipped = {
+            let kept: HashSet<_> = action.groups().iter().map(|group| group.id).collect();
+            self.hidden_targets(drawn, collections, cx)
+                .into_iter()
+                .filter(|row| !kept.contains(&row.host))
+                .count()
+        };
+        bulk::report_skipped(drawn.verb.name(), skipped, cx);
         if !action.offered() {
             action.explain(None, cx);
             return;
@@ -633,6 +663,10 @@ impl SessionList {
 
     /// Confirm may beat a deferred reword. Drop any newly ineligible host, never consult a
     /// newer row for consent, and finish a refused host locally without holding up the others.
+    ///
+    /// Sessions the list stopped showing while the question was open are counted in a window notice, unless their host
+    /// gets its Suspend anyway for a listed one. Those freeze like the rest, so they only hear of a failure. Resume
+    /// has no check and no question for a session to leave during, so it reports nothing.
     fn send_environments(&mut self, drawn: DrawnEnvAction, cx: &mut Context<Self>) {
         let Some(store) =
             session::current_store(cx).filter(|store| store.entity_id() == drawn.store)
@@ -654,6 +688,13 @@ impl SessionList {
                 hosts.push(group);
             }
         }
+        let (covered, skipped): (Vec<_>, Vec<_>) = self
+            .hidden_targets(&drawn, store.read(cx).collections(), cx)
+            .into_iter()
+            .partition(|row| hosts.iter().any(|group| group.id == row.host));
+        if action.verb != Verb::Resume {
+            bulk::report_skipped(action.verb.name(), skipped.len(), cx);
+        }
         let id = self.accept_environments(keys, hosts.iter().map(|group| group.id), cx);
         for group in hosts {
             let targets = group
@@ -667,10 +708,16 @@ impl SessionList {
             let list = cx.weak_entity();
             let host = group.id;
             let store_id = action.store;
+            let along = covered
+                .iter()
+                .filter(|row| row.host == host)
+                .map(|row| row.key.clone())
+                .collect();
             dispatch::send(
                 action.verb,
                 host,
                 targets,
+                along,
                 move |cx| {
                     if session::current_store(cx).is_some_and(|store| store.entity_id() == store_id)
                     {

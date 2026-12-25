@@ -21,10 +21,11 @@ use super::bulk::{
     CHANGED_WHILE_ASKING, CHANGED_WHILE_WAITING, DELETE_ID, ENVIRONMENT_FROZEN, NONE_CAN_START,
     REPLACE_WOULD_END, START_HELP, START_ID, START_LABEL, STOP_ID,
 };
+use super::bulk_tests::skip_notices;
 use super::environment_tests::{
     Provider, connected, deleting, environment_host, push_host, registry, suspended_at,
 };
-use super::host_rail::tests::hover_help;
+use super::host_rail::tests::{filtered, hover_help};
 use super::lifecycle_tests::{PERMANENT_REPLACE_ANSWER, drawn_inside, refuse_for_yolo};
 use super::marking::{COUNT_ID, Gesture};
 use super::marking_tests::{
@@ -877,6 +878,51 @@ fn a_session_unmarked_while_the_question_is_open_is_not_sent(cx: &mut TestAppCon
         ["/api/sessions/a/replace"]
     );
     assert_eq!(label_of(cx, "session-outcome-b"), None);
+}
+
+/// Why this matters: Restart/Replace asks through the same question as Stop and Delete, so a session a filter hides while
+/// it is open would drop out just as silently (R-G7ACS). One that left the question with a line on its own row is
+/// explained already.
+///
+/// Specified: of a, b and c, all asked about, a starts running again and leaves with its line, and a filter then hides a
+/// and b. Confirm sends c's Replace alone and says that one session was skipped.
+#[gpui::test]
+fn a_session_hidden_while_the_question_is_open_is_reported(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open_list(
+        cx,
+        snapshot(
+            &[
+                (unresumable("a"), 1),
+                (unresumable("b"), 1),
+                (unresumable("c").host(3), 1),
+            ],
+            false,
+        ),
+    );
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b", "session-row-c"]);
+    press(cx);
+    assert_eq!(listed(cx), ["a", "b", "c"], "the premise");
+    push(
+        &mut fake,
+        &["a", "b", "c"],
+        &[(unresumable_running("a"), 1)],
+        cx,
+    );
+    assert_eq!(listed(cx), ["b", "c"], "the premise: a left with a line");
+    fake.push(change(filtered(&["c"], 3, 1), &[], &["a", "b"]));
+    test_support::settle(cx);
+    settle_queries(&mut fake);
+    confirm(cx);
+    assert_eq!(
+        paths(&settle_queries(&mut fake)),
+        ["/api/sessions/c/replace"]
+    );
+    assert!(stored(&list, "b", cx), "b stays marked");
+    assert_eq!(
+        skip_notices(cx),
+        ["Restart/Replace skipped 1 session because the list no longer shows it."]
+    );
 }
 
 /// A listed session's failed run is replaced by another that failed with the same words, with a resumable or not as

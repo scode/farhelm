@@ -35,7 +35,8 @@
 //!   until the new words are on screen every answer but Cancel does nothing. A listing that proves a target gone
 //!   removes it, and one that only leaves it out (filtered, cut, failed) does not. A Restart/Replace target can also
 //!   leave while its session is listed ("Asks only about tabs" below). A question with no target left closes. Cancel,
-//!   Close and Escape keep the marks.
+//!   Close and Escape keep the marks. Targets that Confirm drops because the list stopped showing them are counted in a
+//!   window notice ([`report_skipped`]).
 //! - **Focus.** Cancel, Close and Escape return focus to where it was before the question opened (R-0Q647, following
 //!   R-DK175), and Confirm sends it to "N marked" (R-WDCMN), which stays while the batch runs. For the bar's own Stop
 //!   or Delete that is the pressed button where the click focused it (Linux's click rule) and wherever focus already
@@ -157,7 +158,7 @@ use gpui::{
 };
 
 use super::bulk_environment::AskedEnv;
-use super::environment::{Environment, StopDisposition, stop_disposition};
+use super::environment::{Environment, StopDisposition, Verb, stop_disposition};
 use super::environment_delete::{self, Lane};
 use super::row_marks::{self, Locality};
 use super::status::{self, EndedWords, Live};
@@ -168,6 +169,7 @@ use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, HostText, Line};
 use crate::hosts::identity;
 use crate::layers;
+use crate::notices::{self, Notice, SkippedSessions, SkippedWhy};
 use crate::operations::{NotStarted, OpKey, Work};
 use crate::prompt::{self, Answer, Question};
 use crate::session;
@@ -218,13 +220,40 @@ pub(super) fn leave_line(key: &str, work: Work, label: &str, reason: &str, cx: &
     operations.update(cx, |operations, cx| {
         let key = OpKey::session(key);
         let verb = match work {
-            Work::Suspend => "Suspend",
-            Work::Resume => "Resume",
-            Work::StopAndSuspend => "Stop and suspend",
+            Work::Suspend => Verb::Suspend.name(),
+            Work::Resume => Verb::Resume.name(),
+            Work::StopAndSuspend => Verb::StopAndSuspend.name(),
             _ => return operations.note(&key, work, words, cx),
         };
         operations.skipped(&key, work, words, format!("{verb}: {reason}"), cx)
     });
+}
+
+/// Tell the user in the window that `action` skipped `count` of the sessions it was to cover, because the list shows
+/// them no longer or could not be read (R-G7ACS). Their rows can't say it: they aren't there. Nothing is posted for
+/// none.
+///
+/// The callers count only sessions that [`marking::hidden`] accepts and that no request of the action covers.
+pub(super) fn report_skipped(action: &'static str, count: usize, cx: &mut App) {
+    if count == 0 {
+        return;
+    }
+    let read =
+        session::current_store(cx).is_some_and(|store| listing_read(store.read(cx).collections()));
+    let why = if read {
+        SkippedWhy::NoLongerShown
+    } else {
+        SkippedWhy::ListUnread
+    };
+    let skipped = SkippedSessions::new(action, count, why);
+    notices::post(Notice::SessionsSkipped(Rc::new(skipped)), cx);
+}
+
+/// Whether `collections` hold a session listing the helm could read.
+fn listing_read(collections: &Collections) -> bool {
+    collections
+        .meta(Collection::Sessions)
+        .is_some_and(|meta| meta.availability == Availability::Available)
 }
 
 // ---- What a target is ------------------------------------------------------------------------------------------------
@@ -252,6 +281,17 @@ impl Lifecycle {
 enum Action {
     Lifecycle(Lifecycle),
     Start,
+}
+
+impl Action {
+    /// The action by the name of its button. A Restart/Replace keeps both verbs, since a session it skipped was going
+    /// to get one or the other.
+    fn label(self) -> &'static str {
+        match self {
+            Action::Lifecycle(action) => action.label(),
+            Action::Start => START_LABEL,
+        }
+    }
 }
 
 /// One target as a bulk Stop, Delete or Restart/Replace drew it: what its row in the question shows and what its
@@ -915,7 +955,8 @@ struct Batch {
     /// while its last request is in flight, with nothing left queued, and goes when that request settles.
     queues: HashMap<i64, VecDeque<Queued>>,
     /// For each host whose whole environment the batch deletes, every session that one Delete stands for, its sender
-    /// included. The others sent nothing, so this is how they learn that it was refused ([`SessionList::share_refusal`]).
+    /// included, and also one the list stopped showing before the answer. The others sent nothing, so this is how they
+    /// learn that it was refused ([`SessionList::share_refusal`]).
     shared: HashMap<i64, Vec<String>>,
 }
 
@@ -1161,10 +1202,7 @@ impl SessionList {
     /// Whether the list as a whole shows no session now: Hosts is open in its place, or `collections` hold no listing
     /// the helm could read. No mark counts then, however the sessions themselves are doing (R-PTEYX).
     pub(super) fn list_out_of_sight(&mut self, collections: &Collections, cx: &App) -> bool {
-        self.current.current(cx).hosts_shown
-            || collections
-                .meta(Collection::Sessions)
-                .is_none_or(|meta| meta.availability != Availability::Available)
+        self.current.current(cx).hosts_shown || !listing_read(collections)
     }
 
     /// The marked sessions the last frame showed that the list still shows, by `collections` as they are now. A push
@@ -1238,7 +1276,7 @@ impl SessionList {
         if asks {
             self.ask_bulk(Action::Lifecycle(action), targets.into(), &mark, window, cx);
         } else {
-            self.run_batch(targets, mark, window, cx);
+            self.run_batch(targets, Vec::new(), mark, window, cx);
         }
     }
 
@@ -1263,7 +1301,9 @@ impl SessionList {
             None,
             mark,
             move |targets, window, cx| {
-                let _ = list.update(cx, |list, cx| list.confirm_bulk(targets, window, cx));
+                let _ = list.update(cx, |list, cx| {
+                    list.confirm_bulk(action, targets, window, cx)
+                });
             },
             window,
             cx,
@@ -1303,17 +1343,32 @@ impl SessionList {
     /// An answer can land after a listing changed and before the question was reworded for it. A Restart/Replace target
     /// that the reword would have dropped is dropped here instead, with the same line, and so keeps its mark. The later
     /// check at its turn ([`Target::changed_since_press`]) would leave a line about waiting, and clear the mark.
-    fn confirm_bulk(&mut self, targets: Targets, window: &mut Window, cx: &mut Context<Self>) {
+    ///
+    /// A target the list only stopped showing is dropped without a line, since it has no row to carry one. A notice then
+    /// says how many were skipped ([`report_skipped`]), leaving out those that a whole-environment Delete sent for a
+    /// listed session takes along. It comes after the batch is admitted, since only then is it known which Deletes go.
+    fn confirm_bulk(
+        &mut self,
+        action: Action,
+        targets: Targets,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mark = Mark::take(cx);
         self.current.current(cx).bulk.question = None;
         let mut admitted = Vec::with_capacity(targets.len());
+        let mut hidden = Vec::new();
         if let Some(store) = session::current_store(cx) {
             let shown = self.shown_now(store.read(cx).collections(), cx);
             for target in targets.iter() {
-                if !marking::still_marked(&target.key, &shown, &self.current.current(cx).marks) {
+                let collections = store.read(cx).collections();
+                let marks = &self.current.current(cx).marks;
+                if !marking::still_marked(&target.key, &shown, marks) {
+                    if marking::hidden(&target.key, &shown, marks, collections) {
+                        hidden.push(target.clone());
+                    }
                     continue;
                 }
-                let collections = store.read(cx).collections();
                 let left = collections
                     .get::<SessionRow>(&target.key)
                     .and_then(|row| target.refrozen(row, collections).err());
@@ -1326,7 +1381,8 @@ impl SessionList {
         // Before the batch runs: a batch that finishes at once hands focus on from the count as the bar goes.
         let count = self.marking.count_focus().clone();
         focus::focus_control(&count, &mark, window, cx);
-        self.run_batch(admitted, mark, window, cx);
+        let skipped = self.run_batch(admitted, hidden, mark, window, cx);
+        report_skipped(action.label(), skipped, cx);
     }
 
     // ---- Running -----------------------------------------------------------------------------------------------------
@@ -1337,13 +1393,19 @@ impl SessionList {
     /// Delete destroys them with everything else in it. The batch still clears their marks, and a refusal of that Delete
     /// goes on all their rows ([`Batch::shared`]). `mark` is the press or the answer that let the batch run
     /// ([`Queued::mark`]).
+    ///
+    /// `hidden` are targets the answer covered but the list no longer shows. They get no request, no hold and no place
+    /// in the batch, so they keep their marks. One whose environment the batch deletes whole goes with it all the same,
+    /// so it is among the sessions a refusal of that Delete reaches. Returns how many of the others there are: sessions
+    /// that were to be acted on and to which nothing happens.
     fn run_batch(
         &mut self,
         targets: Vec<Target>,
+        hidden: Vec<Target>,
         mark: Mark,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> usize {
         let mut hosts: Vec<i64> = Vec::new();
         let mut queues: HashMap<i64, VecDeque<Queued>> = HashMap::new();
         let mut wholes: HashSet<i64> = HashSet::new();
@@ -1378,10 +1440,19 @@ impl SessionList {
                 .or_default()
                 .push_back(Queued { target, mark });
         }
+        let mut skipped = 0;
+        for target in hidden {
+            if target.whole() && wholes.contains(&target.host) {
+                shared.entry(target.host).or_default().push(target.key);
+            } else {
+                skipped += 1;
+            }
+        }
         let id = self.accept_batch(keys, queues, shared, cx);
         for host in hosts {
             self.advance(id, host, window, cx);
         }
+        skipped
     }
 
     /// Each environment request represents a whole host. Its empty queue tracks just the outstanding reply.
@@ -1688,7 +1759,7 @@ impl SessionList {
             let count = self.marking.count_focus().clone();
             focus::focus_control(&count, &mark, window, cx);
         }
-        self.run_batch(targets, mark, window, cx);
+        self.run_batch(targets, Vec::new(), mark, window, cx);
     }
 
     // ---- Rewording -----------------------------------------------------------------------------------------------------

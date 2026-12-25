@@ -55,6 +55,7 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use farhelm_helm_client::Collections;
 use farhelm_proto::SessionMuteRequest;
 use farhelm_proto::ui_channel::SessionRow;
 use gpui::{
@@ -254,6 +255,19 @@ enum Choice {
 /// what they did is easy to undo.
 pub(super) fn still_marked(key: &str, displayed: &[impl AsRef<str>], marks: &Marks) -> bool {
     marks.contains(key) && displayed.iter().any(|shown| shown.as_ref() == key)
+}
+
+/// Whether a bulk action skips the session `key` only because the list doesn't show it (`shown`): it is still marked
+/// and may still exist. A session proven gone or unmarked is left out for a reason the user can see or gave.
+pub(super) fn hidden(
+    key: &str,
+    shown: &[String],
+    marks: &Marks,
+    collections: &Collections,
+) -> bool {
+    marks.contains(key)
+        && !shown.iter().any(|shown| shown == key)
+        && !session::listing_proves_gone(collections, key)
 }
 
 /// The targets of `drawn` still shown (`displayed`) and still marked when the action runs ([`still_marked`]), with

@@ -17,6 +17,7 @@ use super::{
     SessionList,
     availability::Blocker,
     bulk_environment::DrawnEnvAction,
+    bulk_tests::skip_notices,
     environment::Verb,
     environment_tests::{
         Provider, connected, environment_host, idle, listing, push_host, suspended_at,
@@ -994,7 +995,8 @@ fn an_activity_read_protects_marks_from_an_older_completion(cx: &mut TestAppCont
 }
 
 /// A filtered omission leaves the question intact. Confirm must not turn a promised Stop
-/// into a freeze by sending just the visible sibling to the same host.
+/// into a freeze by sending just the visible sibling to the same host. The sibling's row says so, and a notice counts
+/// the hidden session, whose Stop was withheld too (R-G7ACS).
 #[gpui::test]
 fn filtering_a_stop_target_withholds_its_host(cx: &mut TestAppContext) {
     let (mut fake, list, cx) = open(
@@ -1024,6 +1026,10 @@ fn filtering_a_stop_target_withholds_its_host(cx: &mut TestAppContext) {
             .unwrap()
             .contains("selection changed")
     );
+    assert_eq!(
+        skip_notices(cx),
+        ["Stop and suspend skipped 1 session because the list no longer shows it."]
+    );
 }
 
 /// Push the sessions list with `gone` filtered out of `shown`, as the helm does when a session stops matching the
@@ -1049,7 +1055,8 @@ fn assert_selection_changed(key: &str, cx: &mut VisualTestContext) {
 /// to stop, with its tab still open and nothing on screen to say so (R-KS7NC).
 ///
 /// Specified: with two marked sessions on one host, one leaves the filtered list during the check and is now idle with
-/// a tab. No question opens and nothing is sent. The other stays marked and says that the selection changed.
+/// a tab. No question opens and nothing is sent. The other stays marked and says that the selection changed. A window
+/// notice says that one session was skipped, since the hidden one has no row to say it.
 #[gpui::test]
 fn a_stop_target_filtered_out_during_the_check_withholds_its_host(cx: &mut TestAppContext) {
     let (mut fake, list, cx) = open(
@@ -1068,6 +1075,10 @@ fn a_stop_target_filtered_out_during_the_check_withholds_its_host(cx: &mut TestA
     assert!(commands(&mut fake).is_empty());
     assert!(stored(&list, "a", cx));
     assert_selection_changed("a", cx);
+    assert_eq!(
+        skip_notices(cx),
+        ["Stop and suspend skipped 1 session because the list no longer shows it."]
+    );
 }
 
 /// Why this matters: a session can also stop being a target while it stays listed and marked: a session from an old
@@ -1188,10 +1199,12 @@ fn a_withheld_host_leaves_the_others_going(cx: &mut TestAppContext) {
 }
 
 /// Why this matters: a host whose only selected session leaves has no row left to explain anything on. A question
-/// about it would name nothing, so the other hosts go on as if it had never been selected.
+/// about it would name nothing, so the other hosts go on without it, and only a window notice can say that this one was
+/// left alone (R-G7ACS).
 ///
 /// Specified: with one session on each of two hosts, the first one's leaves the filtered list during the check and the
-/// second host is quiet. No question opens, and one request goes out, for the second host.
+/// second host is quiet. No question opens, one request goes out, for the second host, and a notice says that one
+/// session was skipped.
 #[gpui::test]
 fn a_host_that_loses_its_only_target_asks_nothing(cx: &mut TestAppContext) {
     let (mut fake, list, cx) = open(
@@ -1208,6 +1221,220 @@ fn a_host_that_loses_its_only_target_asks_nothing(cx: &mut TestAppContext) {
     answer(&mut fake, second, &[session("b").host(3)], cx);
     assert!(!drawn(cx, "prompt-confirm"));
     wave(&mut fake, Method::Post, ["/api/hosts/3/stop-and-suspend"]);
+    assert_eq!(
+        skip_notices(cx),
+        ["Stop and suspend skipped 1 session because the list no longer shows it."]
+    );
+}
+
+/// Why this matters: when the only marked session leaves during the check, the Suspend ends with nothing on screen, and
+/// a billed sandbox keeps running (R-G7ACS).
+///
+/// Specified: the one marked session leaves the filtered list during a Suspend's check. No question opens, nothing is
+/// sent, its mark stays, and a notice says that one session was skipped.
+#[gpui::test]
+fn the_only_session_leaving_during_the_check_is_reported(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[(idle("a"), 0), (idle("b"), 0)],
+        &fleet()[..2],
+        false,
+        &["session-row-b"],
+    );
+    begin(&list, Verb::Suspend, cx);
+    let [read] = wave(&mut fake, Method::Get, [READ]);
+    filter_out(&mut fake, &["a"], "b", cx);
+    answer(&mut fake, read, &[idle("a"), idle("b")], cx);
+    assert!(!drawn(cx, "prompt-confirm"));
+    assert!(commands(&mut fake).is_empty());
+    assert!(stored(&list, "b", cx));
+    assert_eq!(skip_notices(cx), [SUSPEND_SKIPPED_ONE]);
+}
+
+/// Suspend's notice about one session that left the list.
+const SUSPEND_SKIPPED_ONE: &str = "Suspend skipped 1 session because the list no longer shows it.";
+
+/// Why this matters: while another session of the host is still in the action, whether the host is suspended depends on
+/// the answer, so a notice about the hidden one could turn out false. The rows that stay say what becomes of the host
+/// (R-G7ACS).
+///
+/// Specified: of two marked sessions on one host, one leaves the filtered list during the check, and a question opens
+/// about the other. No notice is posted then, nor once the question is confirmed or cancelled, as `confirmed` says.
+fn a_sibling_left_in_the_action_leaves_no_notice(cx: &mut TestAppContext, confirmed: bool) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[(session("a"), 0), (session("b"), 0)],
+        &fleet()[..2],
+        false,
+        &PAIR,
+    );
+    begin(&list, Verb::Suspend, cx);
+    let [read] = wave(&mut fake, Method::Get, [READ]);
+    filter_out(&mut fake, &["a"], "b", cx);
+    assert!(!drawn(cx, "session-row-b"), "the premise: b is hidden");
+    answer(&mut fake, read, &[session("a"), session("b")], cx);
+    assert!(
+        drawn(cx, "prompt-confirm"),
+        "the premise: a running agent asks"
+    );
+    assert_eq!(skip_notices(cx), [""; 0]);
+    if confirmed {
+        click(cx, "prompt-confirm");
+        wave(&mut fake, Method::Post, ["/api/hosts/2/suspend"]);
+    } else {
+        click(cx, "prompt-cancel");
+        assert!(commands(&mut fake).is_empty());
+    }
+    assert_eq!(skip_notices(cx), [""; 0]);
+}
+
+/// [`a_sibling_left_in_the_action_leaves_no_notice`], confirmed.
+#[gpui::test]
+fn a_session_hidden_during_the_check_beside_a_suspended_one_is_not_counted(
+    cx: &mut TestAppContext,
+) {
+    a_sibling_left_in_the_action_leaves_no_notice(cx, true);
+}
+
+/// [`a_sibling_left_in_the_action_leaves_no_notice`], cancelled.
+#[gpui::test]
+fn a_session_hidden_during_the_check_is_not_counted_after_cancel(cx: &mut TestAppContext) {
+    a_sibling_left_in_the_action_leaves_no_notice(cx, false);
+}
+
+/// Start a Suspend of running a and b on host 2 and of running c on host 3, let the question open, and hide b. Every
+/// session is running, so the question asks about both hosts.
+fn ask_then_hide_b(
+    cx: &mut TestAppContext,
+) -> (FakeHelm, Entity<SessionList>, &mut VisualTestContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[
+            (session("a"), 0),
+            (session("b"), 0),
+            (session("c").host(3), 0),
+        ],
+        &fleet(),
+        false,
+        &["session-row-a", "session-row-b", "session-row-c"],
+    );
+    begin(&list, Verb::Suspend, cx);
+    let [first, second] = wave(&mut fake, Method::Get, [READ, "/api/sessions?host=3"]);
+    answer(&mut fake, first, &[session("a"), session("b")], cx);
+    answer(&mut fake, second, &[session("c").host(3)], cx);
+    assert!(drawn(cx, "prompt-confirm"), "the premise");
+    filter_out(&mut fake, &["a", "c"], "b", cx);
+    assert!(drawn(cx, "prompt-confirm"), "a filter removes no target");
+    (fake, list, cx)
+}
+
+/// Why this matters: a host's Suspend freezes every session on it, the hidden one included, so counting it as skipped
+/// would be false. If the Suspend fails, its row has to say so like the others, once it is back (R-G7ACS, R-87FAP).
+///
+/// Specified: with b hidden while the question is open, confirming sends both hosts' Suspends and posts no notice. b's
+/// host refuses. Shown again, b gives the same reason as a and is still marked.
+#[gpui::test]
+fn a_hidden_session_hears_of_its_hosts_failed_suspend(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = ask_then_hide_b(cx);
+    click(cx, "prompt-confirm");
+    let [first, second] = wave(
+        &mut fake,
+        Method::Post,
+        ["/api/hosts/2/suspend", "/api/hosts/3/suspend"],
+    );
+    assert_eq!(skip_notices(cx), [""; 0]);
+    fake.reply(first.id, 502, Some(json!("the provider refused")));
+    fake.reply(second.id, 200, None);
+    settle(cx);
+    push(&mut fake, &["a", "b", "c"], &[(session("b"), 0)], cx);
+    for key in ["a", "b"] {
+        let line = outcome_line(key, cx).expect("the row says why");
+        assert!(line.contains("the provider refused"), "{key}: {line}");
+    }
+    assert!(!stored(&list, "a", cx) && stored(&list, "b", cx));
+    assert_eq!(skip_notices(cx), [""; 0]);
+}
+
+/// Why this matters: the sessions sent lose their old line when they are held, but a hidden one is not held. Left
+/// alone, it would still say that its Suspend was refused after this one has suspended it (R-87FAP).
+///
+/// Specified: as above, with b already saying that an earlier Suspend was refused. Both hosts are suspended this time,
+/// and b, shown again, says nothing.
+#[gpui::test]
+fn a_hidden_session_loses_an_old_failure_once_its_host_is_suspended(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) = ask_then_hide_b(cx);
+    let failed = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let operations = crate::session::current_operations(cx).unwrap();
+            operations.read(cx).failure(&OpKey::session("b")).is_some()
+        })
+    };
+    cx.update(|_, cx| {
+        super::bulk::leave_line("b", Work::Suspend, "", "the provider refused", cx);
+    });
+    assert!(failed(cx), "the premise: b has an old line");
+    click(cx, "prompt-confirm");
+    let sent = wave(
+        &mut fake,
+        Method::Post,
+        ["/api/hosts/2/suspend", "/api/hosts/3/suspend"],
+    );
+    for post in sent {
+        fake.reply(post.id, 200, None);
+    }
+    settle(cx);
+    assert!(!failed(cx));
+}
+
+/// Why this matters: a busy session holds back its whole host at the last moment, so the hidden one beside it isn't
+/// suspended after all and has no row to say so (R-G7ACS).
+///
+/// Specified: as above, with a's Rename in flight at the answer. Only the other host's Suspend goes out. a says it was
+/// not started, and a notice says that one session was skipped.
+#[gpui::test]
+fn a_hidden_session_counts_when_a_busy_sibling_holds_its_host_back(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) = ask_then_hide_b(cx);
+    cx.update(|_, cx| super::bulk::hold("a", Work::Rename, cx).unwrap());
+    click(cx, "prompt-confirm");
+    wave(&mut fake, Method::Post, ["/api/hosts/3/suspend"]);
+    let line = outcome_line("a", cx).expect("a says why");
+    assert!(line.contains("not started"), "{line}");
+    assert_eq!(skip_notices(cx), [SUSPEND_SKIPPED_ONE]);
+}
+
+/// Why this matters: the question already told the user which sessions it skips, so a notice counting one of them would
+/// be about something they never asked for (R-G7ACS).
+///
+/// Specified: a question about c lists b as skipped, because b's host was suspended meanwhile. A filter then hides b.
+/// Confirming suspends c's host and posts no notice.
+#[gpui::test]
+fn a_session_listed_as_skipped_is_not_counted_once_hidden(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[
+            (session("a").host(1), 0),
+            (session("b"), 0),
+            (session("c").host(3), 0),
+        ],
+        &fleet(),
+        false,
+        &["session-row-b", "session-row-c"],
+    );
+    begin(&list, Verb::Suspend, cx);
+    let [first, second] = wave(&mut fake, Method::Get, [READ, "/api/sessions?host=3"]);
+    push_host(
+        &mut fake,
+        &environment_host(Provider::Sandbox, suspended_at(1)),
+        cx,
+    );
+    answer(&mut fake, first, &[session("b")], cx);
+    answer(&mut fake, second, &[session("c").host(3)], cx);
+    assert!(label_of(cx, "bulk-env-skip-b").is_some(), "the premise");
+    filter_out(&mut fake, &["a", "c"], "b", cx);
+    assert!(!drawn(cx, "session-row-b"), "the premise: b is hidden");
+    click(cx, "prompt-confirm");
+    wave(&mut fake, Method::Post, ["/api/hosts/3/suspend"]);
+    assert_eq!(skip_notices(cx), [""; 0]);
 }
 
 /// The line `key`'s row shows, `None` without one.

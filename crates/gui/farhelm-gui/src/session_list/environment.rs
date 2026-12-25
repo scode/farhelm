@@ -406,6 +406,17 @@ pub(crate) enum Verb {
     StopAndSuspend,
 }
 
+impl Verb {
+    /// The action by the name of its button, for a line or a notice about it.
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Verb::Suspend => "Suspend",
+            Verb::Resume => "Resume",
+            Verb::StopAndSuspend => "Stop and suspend",
+        }
+    }
+}
+
 /// One environment request as the click froze it: the session it was asked from, its host, the verb, and Stop's
 /// preconditions from the clicked row (used by Stop and suspend alone).
 #[derive(Clone, Debug, PartialEq, Eq)]

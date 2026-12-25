@@ -1087,6 +1087,10 @@ retired: R-CVE73
   was on screen was guarded, which is shorter than a person can react, so a Cmd+W meant for a tab whose shell had just
   exited could end the session unasked. Source: triage outcome `cmd-w-after-tab-exit-deletes-session.md`, executed by
   plan `always-ask-before-hidden-loss`.
+- 2026-12-24 (R-G7ACS): the maintainer decided that an action that is dropped always says so where the user acted, or in
+  the notifications. A bulk action now reports in one window notice how many listed sessions were skipped because the
+  list no longer showed them or could not be read. Updating the question's count as sessions leave was the accepted
+  alternative; source: triage outcome `bulk-confirm-silently-skips-hidden-sessions.md`.
 
 ## Keyboard focus rulebook
 

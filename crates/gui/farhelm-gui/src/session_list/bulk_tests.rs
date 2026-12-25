@@ -13,7 +13,8 @@ use farhelm_helm_client::collections::decode_changes;
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
 use farhelm_proto::ProviderKind;
 use farhelm_proto::ui_channel::{
-    Collection, CollectionChanges, CollectionState, HostView, Preferences, SessionRow,
+    Availability, Collection, CollectionChanges, CollectionMeta, CollectionState, HostView,
+    Preferences, SessionRow,
 };
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
@@ -26,6 +27,7 @@ use super::environment_delete_tests::SANDBOX_SESSION_LINE;
 use super::environment_tests::{
     Provider, connected, deleting, environment_host, push_host, registry, suspended_at,
 };
+use super::groups_tests::group;
 use super::host_rail::tests::{filtered, hover_help};
 use super::marking::{CLEAR_ID, COUNT_ID, MENU_ID, MENU_TOGGLE_ID};
 use super::marking_tests::{
@@ -44,6 +46,7 @@ use crate::components::Role;
 use crate::environment_ui::ProviderUi;
 use crate::focus;
 use crate::layers;
+use crate::notices::{self, Notice};
 use crate::operations::{HelmMarker, OpKey, Work};
 use crate::session;
 use crate::terminal::tunnels;
@@ -147,6 +150,26 @@ fn status_words(cx: &mut VisualTestContext, key: &str) -> Vec<String> {
     texts_within(&frame(cx), &format!("bulk-target-word-{key}"))
         .into_iter()
         .map(|text| text.text.to_string())
+        .collect()
+}
+
+/// What each window notice about skipped sessions says, oldest first. Read from the drawn banner, whose words must be a
+/// node of their own for a screen reader to find them (R-R6TZG), so a notice posted but not drawn fails here.
+pub(super) fn skip_notices(cx: &mut VisualTestContext) -> Vec<String> {
+    skipped_keys(cx)
+        .into_iter()
+        .map(|key| label_of(cx, &format!("skipped-sessions-{key}")).expect("the banner is drawn"))
+        .collect()
+}
+
+/// The identity of each posted notice about skipped sessions, oldest first: what its banner's ids end with.
+fn skipped_keys(cx: &mut VisualTestContext) -> Vec<u64> {
+    cx.update(|_, cx| notices::posted(cx))
+        .iter()
+        .filter_map(|notice| match notice {
+            Notice::SessionsSkipped(skipped) => Some(skipped.key()),
+            _ => None,
+        })
         .collect()
 }
 
@@ -1556,7 +1579,8 @@ fn an_ended_failed_agent_requires_a_fresh_bulk_answer(cx: &mut TestAppContext) {
 /// and c unmarked, b exiting rewords b's row to "Delete anyway:" with focus still on Confirm; a complete listing
 /// without d removes d's row ("Delete 2 sessions?"); a filtered listing that leaves a out keeps a's row; once the new
 /// words are on screen, Confirm sends b's Delete alone, with the reworded row's `only_if_nothing_alive`, since a is no
-/// longer shown.
+/// longer shown. A window notice then says that one session was skipped: a, which is only hidden, and not d, which is
+/// gone.
 #[gpui::test]
 fn a_changed_target_rewords_the_question_which_never_gains_one(cx: &mut TestAppContext) {
     let unmanaged = |key| session(key).unmanaged();
@@ -1630,6 +1654,141 @@ fn a_changed_target_rewords_the_question_which_never_gains_one(cx: &mut TestAppC
         owned(&lifecycle(fake.commands()).0),
         [delete("/api/sessions/b?only_if_nothing_alive=true")]
     );
+    assert_eq!(
+        skip_notices(cx),
+        ["Delete skipped 1 session because the list no longer shows it."]
+    );
+}
+
+/// Open the Delete question about ended a and b, the only marked sessions, change the listing to `meta` without `gone`,
+/// and confirm. Asserts that nothing is sent, and returns the skip notices.
+///
+/// The two are on hosts of their own with a tab each, so that Delete asks. A listing that failed keeps its last rows on
+/// screen, but nothing may act on them (R-PTEYX).
+fn confirm_with_both_hidden(
+    cx: &mut TestAppContext,
+    meta: CollectionMeta,
+    gone: &[&str],
+) -> Vec<String> {
+    let row = |key: &'static str| ended(key).unmanaged().grouped(10);
+    let mut state = snapshot(
+        &[(session("o"), 0), (row("a"), 1), (row("b").host(3), 1)],
+        false,
+    );
+    state[0].meta.session_groups = vec![group(10, "Review", 2, false)];
+    let (mut fake, list, cx) = open_list(cx, state);
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    test_support::click(cx, DELETE_ID);
+    test_support::settle(cx);
+    assert_eq!(question_rows(cx), ["a", "b"], "the premise");
+    let failed = meta.availability != Availability::Available;
+    fake.push(change(meta, &[], gone));
+    test_support::settle(cx);
+    for row in ["session-row-a", "session-row-b"] {
+        assert_eq!(drawn(cx, row), failed, "the premise: {row}");
+    }
+    assert_eq!(question_rows(cx), ["a", "b"], "the question keeps both");
+    test_support::click(cx, "prompt-confirm");
+    test_support::settle(cx);
+    assert!(lifecycle(fake.commands()).0.is_empty());
+    assert!(!drawn(cx, "prompt"));
+    assert!(
+        stored(&list, "a", cx) && stored(&list, "b", cx),
+        "both stay marked"
+    );
+    skip_notices(cx)
+}
+
+/// Why this matters: with every session gone from the list, Confirm sends nothing at all, and a question that just
+/// closes looks as if it had worked (R-G7ACS).
+///
+/// Specified: a filter hides both sessions of an open Delete question. Confirming it sends nothing, keeps both marks
+/// and says that two sessions were skipped.
+#[gpui::test]
+fn confirming_after_a_filter_hid_every_target_says_so(cx: &mut TestAppContext) {
+    assert_eq!(
+        confirm_with_both_hidden(cx, filtered(&["o"], 3, 1), &["a", "b"]),
+        ["Delete skipped 2 sessions because the list no longer shows them."]
+    );
+}
+
+/// Why this matters: collapsing a group hides its sessions without the helm leaving them out, so only what the list
+/// drew can tell. The collapse can come from another window (R-G7ACS, R-PTEYX).
+///
+/// Specified: as for a filter, with the two sessions' group collapsing while the question is open.
+#[gpui::test]
+fn confirming_after_the_targets_group_collapsed_says_so(cx: &mut TestAppContext) {
+    let mut meta = listing_meta(&["o", "a", "b"], 3, false);
+    meta.session_groups = vec![group(10, "Review", 2, true)];
+    assert_eq!(
+        confirm_with_both_hidden(cx, meta, &[]),
+        ["Delete skipped 2 sessions because the list no longer shows them."]
+    );
+}
+
+/// Why this matters: when the helm can't read its sessions, "the list no longer shows them" would send the user looking
+/// for a filter (R-G7ACS).
+///
+/// Specified: as for a filter, with the listing failing while the question is open. The notice gives that reason.
+#[gpui::test]
+fn confirming_after_the_listing_failed_says_so(cx: &mut TestAppContext) {
+    let mut meta = listing_meta(&["o", "a", "b"], 3, false);
+    meta.availability = Availability::Unavailable {
+        error: "the helm could not read its sessions".into(),
+    };
+    assert_eq!(
+        confirm_with_both_hidden(cx, meta, &[]),
+        ["Delete skipped 2 sessions because Farhelm couldn't load the session list."]
+    );
+}
+
+/// Why this matters: equal notices are merged, so a second action that skipped as many sessions would leave the first
+/// banner standing as if nothing new had happened (R-G7ACS, as R-HNHN8 has it for interrupted uploads).
+///
+/// Specified: two Delete questions are confirmed one after the other, each with the same two sessions hidden. Two
+/// banners show, and dismissing the first leaves the second.
+#[gpui::test]
+fn each_action_that_skips_sessions_shows_its_own_notice(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) = open_list(
+        cx,
+        snapshot(
+            &[
+                (session("o"), 0),
+                (ended("a").unmanaged(), 1),
+                (ended("b").unmanaged(), 1),
+            ],
+            false,
+        ),
+    );
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    let rows = [(ended("a").unmanaged(), 1), (ended("b").unmanaged(), 1)];
+    for _ in 0..2 {
+        push(&mut fake, &["o", "a", "b"], &rows, cx);
+        test_support::click(cx, DELETE_ID);
+        test_support::settle(cx);
+        assert_eq!(question_rows(cx), ["a", "b"], "the premise");
+        fake.push(change(filtered(&["o"], 3, 1), &[], &["a", "b"]));
+        test_support::settle(cx);
+        test_support::click(cx, "prompt-confirm");
+        test_support::settle(cx);
+    }
+    let text = "Delete skipped 2 sessions because the list no longer shows them.";
+    assert_eq!(skip_notices(cx), [text, text]);
+
+    let keys = skipped_keys(cx);
+    let first = format!("notice-dismiss-skipped-sessions-{}", keys[0]);
+    let at = frame(cx)
+        .into_iter()
+        .find(|node| node.element_id.as_deref() == Some(&first))
+        .expect("the first banner has its own Dismiss")
+        .bounds
+        .center();
+    test_support::show_next_frame(cx);
+    cx.simulate_click(at, Modifiers::none());
+    test_support::settle(cx);
+    assert_eq!(skipped_keys(cx), keys[1..]);
 }
 
 /// Why this matters: a listing can change a target while the user is pressing Confirm, and the click runs only when the
@@ -2381,21 +2540,30 @@ fn an_unconnected_environments_marked_sessions_share_one_whole_delete(cx: &mut T
 }
 
 /// Mark a and b, both running on a suspended sandbox, ask to delete them and confirm, with `before_confirm` run while
-/// the question is open. Returns the one request that goes out: a's Delete of the whole sandbox.
-fn confirm_shared_delete(
+/// the question is open. Returns the requests that go out.
+fn answer_shared_delete(
     cx: &mut TestAppContext,
-    before_confirm: impl FnOnce(&mut VisualTestContext),
-) -> (FakeHelm, FakeCommand, &mut VisualTestContext) {
+    before_confirm: impl FnOnce(&mut FakeHelm, &mut VisualTestContext),
+) -> (FakeHelm, Vec<FakeCommand>, &mut VisualTestContext) {
     let host = environment_host(Provider::Sandbox, suspended_at(0));
     let (mut fake, cx) =
         open_environment(cx, &[(session("a"), 0), (session("b"), 0)], false, &host);
     toggle(cx, &["session-row-a", "session-row-b"]);
     test_support::click(cx, DELETE_ID);
     test_support::settle(cx);
-    before_confirm(cx);
+    before_confirm(&mut fake, cx);
     test_support::click(cx, "prompt-confirm");
     test_support::settle(cx);
-    let mut sent = sent_deletes(&mut fake);
+    let sent = sent_deletes(&mut fake);
+    (fake, sent, cx)
+}
+
+/// [`answer_shared_delete`] where one request goes out, which it returns: a's Delete of the whole sandbox.
+fn confirm_shared_delete(
+    cx: &mut TestAppContext,
+    before_confirm: impl FnOnce(&mut FakeHelm, &mut VisualTestContext),
+) -> (FakeHelm, FakeCommand, &mut VisualTestContext) {
+    let (fake, mut sent, cx) = answer_shared_delete(cx, before_confirm);
     assert_eq!(
         owned(&sent),
         [delete("/api/sessions/a?delete_sandbox=true")],
@@ -2412,7 +2580,7 @@ fn confirm_shared_delete(
 /// gone.
 #[gpui::test]
 fn a_refused_shared_delete_says_so_on_every_session(cx: &mut TestAppContext) {
-    let (mut fake, sent, cx) = confirm_shared_delete(cx, |_| {});
+    let (mut fake, sent, cx) = confirm_shared_delete(cx, |_, _| {});
     let refusal = "another operation is running in this sandbox";
     fake.reply(sent.id, 409, Some(json!(refusal)));
     test_support::settle(cx);
@@ -2433,7 +2601,7 @@ fn a_refused_shared_delete_says_so_on_every_session(cx: &mut TestAppContext) {
 /// has ended.
 #[gpui::test]
 fn a_refused_shared_delete_outlives_other_work_on_a_session(cx: &mut TestAppContext) {
-    let (mut fake, sent, cx) = confirm_shared_delete(cx, |cx| {
+    let (mut fake, sent, cx) = confirm_shared_delete(cx, |_, cx| {
         cx.update(|_, cx| super::bulk::hold("b", Work::Rename, cx).unwrap())
     });
     assert_eq!(in_flight(cx, "b"), Some(Work::Rename), "the premise");
@@ -2449,13 +2617,72 @@ fn a_refused_shared_delete_outlives_other_work_on_a_session(cx: &mut TestAppCont
     assert_eq!(line(cx).as_deref(), Some(refusal));
 }
 
+/// Hide b from the list, as a filter would, while the shared Delete's question is open.
+fn hide_b(fake: &mut FakeHelm, cx: &mut VisualTestContext) {
+    fake.push(change(filtered(&["o", "a"], 3, 2), &[], &["b"]));
+    test_support::settle(cx);
+    assert!(!drawn(cx, "session-row-b"), "the premise: b is hidden");
+}
+
+/// Why this matters: the whole sandbox goes with one Delete, b included, so a notice that b was skipped would be false.
+/// If that Delete is refused, b's row must say so like a's, once it is back (R-G7ACS, R-87FAP).
+///
+/// Specified: with a and b sharing the sandbox, b is hidden while the question is open. Confirming sends the one Delete
+/// and posts no notice. It is refused: a says so and loses its mark, and b, shown again, says so and is still marked.
+#[gpui::test]
+fn a_shared_delete_covers_a_hidden_session_and_tells_it_of_a_refusal(cx: &mut TestAppContext) {
+    let (mut fake, sent, cx) = confirm_shared_delete(cx, hide_b);
+    assert_eq!(skip_notices(cx), [""; 0]);
+    let refusal = "another operation is running in this sandbox";
+    fake.reply(sent.id, 409, Some(json!(refusal)));
+    test_support::settle(cx);
+    assert_eq!(
+        count(cx),
+        None,
+        "a's mark is gone and b's doesn't count while hidden"
+    );
+    push(&mut fake, &["o", "a", "b"], &[(session("b"), 0)], cx);
+    for key in ["a", "b"] {
+        assert_eq!(
+            label_of(cx, &format!("session-outcome-{key}")).as_deref(),
+            Some(refusal),
+            "{key}"
+        );
+    }
+    assert_eq!(
+        count(cx).as_deref(),
+        Some("1 marked"),
+        "b's mark was not the batch's"
+    );
+}
+
+/// Why this matters: the session that would have sent the shared Delete can be busy, and then the sandbox stays. b was
+/// to go with it and has no row to say that it didn't (R-G7ACS).
+///
+/// Specified: as above, with a's Rename in flight at the answer. Nothing is sent, a says it was not started, and a
+/// notice says that one session was skipped.
+#[gpui::test]
+fn a_hidden_session_counts_when_the_shared_delete_cannot_go(cx: &mut TestAppContext) {
+    let (_fake, sent, cx) = answer_shared_delete(cx, |fake, cx| {
+        hide_b(fake, cx);
+        cx.update(|_, cx| super::bulk::hold("a", Work::Rename, cx).unwrap());
+    });
+    assert!(sent.is_empty(), "{:?}", paths(&sent));
+    let line = label_of(cx, "session-outcome-a").expect("a says why");
+    assert!(line.contains("not started"), "{line}");
+    assert_eq!(
+        skip_notices(cx),
+        ["Delete skipped 1 session because the list no longer shows it."]
+    );
+}
+
 /// Why this matters: the helm's 504 says that the Delete carries on, so a failure on any of the rows would invite the
 /// user to delete again (R-P529B). What follows comes from the host's state, the same for all of them.
 ///
 /// Specified, with a sending the Delete for a and b: a 504 leaves no line on either row and clears both marks.
 #[gpui::test]
 fn a_shared_delete_that_carries_on_leaves_no_line(cx: &mut TestAppContext) {
-    let (mut fake, sent, cx) = confirm_shared_delete(cx, |_| {});
+    let (mut fake, sent, cx) = confirm_shared_delete(cx, |_, _| {});
     fake.reply(sent.id, 504, Some(json!("still deleting after 20 seconds")));
     test_support::settle(cx);
     for key in ["a", "b"] {

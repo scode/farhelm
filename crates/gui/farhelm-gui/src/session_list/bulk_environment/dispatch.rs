@@ -23,10 +23,16 @@ const ROUTE: &str = "POST /api/hosts/[host]/stop-and-suspend";
 
 /// Submit one nonempty group whose session keys the caller already holds. The batch counts this host
 /// once, after all its keys are free. A UI reset drops the batch with the operations it was waiting on.
+///
+/// `along` are marked sessions of the same host that the user agreed to suspend too, but that the list has stopped
+/// showing. The request reaches them through the host, without naming them. They are not held, so there is nothing to
+/// release. As it goes out it clears their last line, as the holds did for the others, and if it fails they get the
+/// line the others get, for when the list shows them again (R-87FAP).
 pub(super) fn send(
     verb: Verb,
     host: i64,
     targets: Vec<HostStopSessionTarget>,
+    along: Vec<String>,
     done: impl FnOnce(&mut App) + Clone + 'static,
     cx: &mut App,
 ) {
@@ -38,6 +44,7 @@ pub(super) fn send(
     let owner = OpKey::session(first);
     let work = super::work(verb);
     let sent = ids.clone();
+    let unsent = along.clone();
     let finished = done.clone();
     let started = store.update(cx, |operations, cx| {
         // No observer can see a free key between release and start in this update.
@@ -48,19 +55,23 @@ pub(super) fn send(
                 operations.start(&owner, command, cx, move |settled, cx| {
                     if let Some(store) = session::current_operations(cx) {
                         store.update(cx, |operations, cx| {
-                            settle(host, work, &sent, &settled.outcome, operations, cx);
+                            settle(host, work, &sent, &along, &settled.outcome, operations, cx);
                         });
                     }
                     finished(cx);
                 })
             });
+        for id in &unsent {
+            operations.forget(&OpKey::session(id), cx);
+        }
         if let Err(error) = &result {
             tracing::warn!(?error, "could not start a held environment request");
             for id in ids.iter() {
-                let key = OpKey::session(id);
-                operations.release(&key, cx);
+                operations.release(&OpKey::session(id), cx);
+            }
+            for id in ids.iter().chain(&unsent) {
                 operations.note(
-                    &key,
+                    &OpKey::session(id),
                     work,
                     HostText::from_host("Farhelm couldn't send the request. Try again."),
                     cx,
@@ -96,11 +107,13 @@ fn command(
 }
 
 /// The operation store has settled only the first key. Apply the route's outcome to all submitted keys,
-/// including that one, without consulting the current listing or accepting keys supplied by the reply.
+/// including that one, without consulting the current listing or accepting keys supplied by the reply. The sessions
+/// `along` were not submitted and hear only of a refusal.
 fn settle(
     host: i64,
     work: Work,
     ids: &[String],
+    along: &[String],
     outcome: &Outcome,
     operations: &mut Operations,
     cx: &mut Context<Operations>,
@@ -143,6 +156,13 @@ fn settle(
                 Some(Err(error)) => operations.note(&key, work, error.clone(), cx),
                 None => operations.forget(&key, cx),
             },
+        }
+    }
+    if let Outcome::Refused(error) = outcome
+        && error.status != CARRIES_ON
+    {
+        for id in along {
+            operations.note(&OpKey::session(id), work, error.words.clone(), cx);
         }
     }
 }

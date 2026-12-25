@@ -70,6 +70,9 @@ pub enum Notice {
     /// Export & import could not say so itself. Withdrawn once the user starts the same thing again, and once more
     /// when that try's file is chosen, or it would still say that nothing was exported or imported beside the result.
     TransferDropped(DroppedTransfer),
+    /// A bulk action went out without sessions it was to cover, because the list stopped showing them after the user
+    /// asked for it (R-G7ACS). A row the list doesn't show has nowhere to say so.
+    SessionsSkipped(Rc<SkippedSessions>),
 }
 
 /// Which file choice Settings dropped, and why.
@@ -150,6 +153,7 @@ impl Notice {
             Notice::UpgradeHighlightsOptOutFailed => {
                 "Couldn't turn off What's new popups. Try again under Settings → App.".into()
             }
+            Notice::SessionsSkipped(skipped) => skipped.text(),
         }
     }
 }
@@ -321,6 +325,63 @@ impl DownloadEnd {
                 }
             }
         }
+    }
+}
+
+/// Why a bulk action skipped the sessions of a [`SkippedSessions`] notice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum SkippedWhy {
+    /// The list as read no longer shows them: a filter, a collapsed group or Hosts hides them.
+    NoLongerShown,
+    /// The helm could not read its sessions, so the list shows none at all.
+    ListUnread,
+}
+
+/// The sessions one bulk action skipped. Each occurrence has its own identity, because [`post`] merges equal notices:
+/// a second action that skips as many sessions for the same reason is news of its own, as a second interrupted upload
+/// is (R-HNHN8).
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub struct SkippedSessions {
+    occurrence: u64,
+    /// The action by the name of its button.
+    action: &'static str,
+    count: usize,
+    why: SkippedWhy,
+}
+
+impl SkippedSessions {
+    /// `count` sessions, at least one, that `action` skipped.
+    pub(crate) fn new(action: &'static str, count: usize, why: SkippedWhy) -> Self {
+        Self {
+            occurrence: next_occurrence(),
+            action,
+            count,
+            why,
+        }
+    }
+
+    /// The banner's text and its Dismiss button keep this identity across redraws.
+    pub(crate) fn key(&self) -> u64 {
+        self.occurrence
+    }
+
+    /// The whole message. It names no session: the list can't lead the user to one it doesn't show.
+    fn text(&self) -> SharedString {
+        let one = self.count == 1;
+        let (noun, them) = if one {
+            ("session", "it")
+        } else {
+            ("sessions", "them")
+        };
+        let because = match self.why {
+            SkippedWhy::NoLongerShown => format!("the list no longer shows {them}"),
+            SkippedWhy::ListUnread => "Farhelm couldn't load the session list".to_owned(),
+        };
+        format!(
+            "{} skipped {} {noun} because {because}.",
+            self.action, self.count
+        )
+        .into()
     }
 }
 
