@@ -100,6 +100,53 @@ pub(super) fn record(
     Ok(true)
 }
 
+/// Forget what new containers on `host` were last made with, because the user
+/// accepted another installation there. Runs in the adoption's transaction.
+///
+/// Its recent setups stop being offered, and it is no longer the container
+/// host New starts on by memory, as an ordinary host's recent setups and
+/// default do not follow the entry to a new identity either (R-505C2).
+///
+/// The setups' rows stay, only without their reusable selection, like a raw
+/// command's: the row is what recognizes a replay of the same create (see
+/// [`record`]), so deleting it would let a late replay bring the setup back.
+/// `target_json` decides which rows are the host's. `origin_host_id` does not:
+/// it names the container's own entry, never the host it ran on.
+pub(super) fn forget_container_host(
+    tx: &rusqlite::Transaction<'_>,
+    host: HostId,
+) -> anyhow::Result<()> {
+    let mut statement = tx.prepare(
+        "SELECT admission_order, target_json FROM environment_launch_history
+         WHERE selection_json IS NOT NULL",
+    )?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(statement);
+    for (order, target) in rows {
+        // The reader skips a target it cannot decode, so nothing can offer it.
+        let Ok(target) = serde_json::from_str::<LaunchTarget>(&target) else {
+            tracing::warn!("a stored environment launch intent no longer decodes");
+            continue;
+        };
+        if target.place().container_host() == Some(host) {
+            tx.execute(
+                "UPDATE environment_launch_history SET selection_json = NULL
+                 WHERE admission_order = ?1",
+                [order],
+            )?;
+        }
+    }
+    tx.execute(
+        "UPDATE preferences SET last_container_host = NULL WHERE last_container_host = ?1",
+        [host],
+    )?;
+    Ok(())
+}
+
 impl HelmStore {
     /// Return reusable environment choices even after their original host was
     /// deleted. The origin host is diagnostic, while target owns launch authority.

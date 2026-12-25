@@ -86,11 +86,6 @@ consequences.
   (`settings/credentials/editor.rs:255`) destroys a write-only saved token on one click, next to Cancel and Save, while
   recipe and custom agent Delete ask first (may be intended).
 
-- [`container-template-follows-host-to-new-machine.md`](container-template-follows-host-to-new-machine.md) —
-  `Place::PodmanHost` holds only the host row's id (`templates/apply.rs:297`), so after adoption of a new identity a
-  container template launches on the new machine unasked, recipe credentials included; recent setups follow too
-  (`R-505C2`).
-
 - [`failed-voice-upload-loses-recording.md`](failed-voice-upload-loses-recording.md) — `finished()` and `hand_over()`
   (`terminal/attachments.rs:1019`, `:1073`) keep no copy of a recording's bytes, so a failed upload or a session switch
   loses up to ten minutes of speech (borderline `highest`/`high`).

@@ -6525,6 +6525,51 @@ fn template_row_is(
     })
 }
 
+/// Take the place away from every template that starts containers on `host`,
+/// because the user accepted another installation there. Runs in the
+/// adoption's transaction.
+///
+/// A template names its container host by registry ID, which adoption keeps, so
+/// the template would otherwise start containers on the new machine unasked and
+/// hand it the recipe's credentials. Pointing it at host 0, as an import does
+/// for a host it does not know, makes it say that its container host is
+/// unavailable until the user picks one again (R-43XN2). The rest of what the
+/// user wrote stays.
+///
+/// A template that no longer decodes is left alone: it cannot be applied, and
+/// refusing the adoption over it would strand the host.
+fn park_container_templates(tx: &rusqlite::Transaction<'_>, host: HostId) -> anyhow::Result<()> {
+    let mut statement = tx.prepare("SELECT name, fields_json FROM launch_templates")?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(statement);
+    for (name, json) in rows {
+        let Ok(mut fields) = serde_json::from_str::<farhelm_proto::launcher::TemplateFields>(&json)
+        else {
+            tracing::warn!(
+                template = name.as_str(),
+                "a launch template that could not be read was left as it is by a host adoption"
+            );
+            continue;
+        };
+        let Some(target) = fields
+            .target
+            .take_if(|target| target.place().container_host() == Some(host))
+        else {
+            continue;
+        };
+        fields.target = Some(config_bundle::remap_target(target, |_| None));
+        tx.execute(
+            "UPDATE launch_templates SET fields_json = ?2 WHERE name = ?1",
+            rusqlite::params![name, serde_json::to_string(&fields)?],
+        )?;
+    }
+    Ok(())
+}
+
 impl HelmStore {
     /// Access the real connection to gate store work or inject database
     /// failures in tests. Release the mutex before awaiting store work:
@@ -10217,6 +10262,13 @@ impl HelmStore {
     /// has received nothing. Delivery warnings held in memory are the
     /// connection manager's to clear on adoption.
     ///
+    /// What new containers on this host were set up with does not follow the
+    /// entry either. Its container templates lose their place
+    /// ([`park_container_templates`]), and its recent container setups and its
+    /// place as the last container host used are forgotten
+    /// ([`environment_history::forget_container_host`]). Existing containers
+    /// and their own entries are untouched.
+    ///
     /// The predecessor's create-history partitions ARE purged with its
     /// cache: their identity key prevents accidental display on the
     /// successor, but retaining every retired identity would make repeated
@@ -10332,6 +10384,10 @@ impl HelmStore {
                             format!("purging retired identity partitions from {table}")
                         })?;
                     }
+                    park_container_templates(&tx, host)
+                        .context("disabling the superseded installation's container templates")?;
+                    environment_history::forget_container_host(&tx, host)
+                        .context("forgetting the superseded installation's container setups")?;
                     podman::release_unused_place_claim(&tx, host)
                         .context("releasing the superseded installation's unused container host claim")?;
                     tx.commit().context("committing identity adoption")?;
@@ -12997,6 +13053,263 @@ mod tests {
         assert!(!record_environment_home(&store, first, "identity-a", &original, &target).await);
         assert_eq!(marker_window(), before);
         assert!(store.environment_launch_history().await.unwrap().is_empty());
+    }
+
+    /// The launch target of a new container made from recipe `agent` on `host`.
+    fn container_target(host: HostId) -> farhelm_proto::LaunchTarget {
+        farhelm_proto::LaunchTarget::Environment {
+            recipe: "agent".into(),
+            place: farhelm_proto::Place::PodmanHost(host),
+        }
+    }
+
+    /// Save a template that also carries a prompt, so a test sees whether the
+    /// rest of it survives a change to its target.
+    async fn put_target_template(
+        store: &HelmStore,
+        name: &str,
+        target: Option<farhelm_proto::LaunchTarget>,
+    ) -> farhelm_proto::launcher::LaunchTemplate {
+        let template = farhelm_proto::launcher::LaunchTemplate {
+            name: name.into(),
+            fields: farhelm_proto::launcher::TemplateFields {
+                prompt: Some(format!("prompt of {name}")),
+                target,
+                ..Default::default()
+            },
+        };
+        store.put_launch_template(template.clone()).await.unwrap();
+        template
+    }
+
+    /// Spec (R-43XN2, R-9E7MH, R-505C2): accepting a new identity for a
+    /// container host points that host's templates at no host, stops offering
+    /// its recent setups and forgets it as the last container host used.
+    /// Templates and setups for another container host and for Tensorlake
+    /// stay, including a setup whose create was recorded under the adopted
+    /// entry itself. A replay of a forgotten create does not bring it back.
+    ///
+    /// Why: templates and setups name the host by its registry ID, which
+    /// adoption keeps. One that followed the entry would start a container,
+    /// with the recipe's credentials, on a machine it was not made for.
+    #[farhelm_testtrace::test]
+    async fn adoption_parks_container_templates_and_forgets_container_setups() {
+        let (_dir, store) = fresh_store().await;
+        let host = host_with_identity(&store, "containers.example", "identity-old").await;
+        let other = host_with_identity(&store, "other.example", "identity-other").await;
+        let origin = host_with_identity(&store, "container-1.example", "identity-origin").await;
+        let sandbox = farhelm_proto::LaunchTarget::Environment {
+            recipe: "agent".into(),
+            place: farhelm_proto::Place::TensorlakeAccount,
+        };
+        let mut mine = put_target_template(&store, "mine", Some(container_target(host))).await;
+        let elsewhere =
+            put_target_template(&store, "elsewhere", Some(container_target(other))).await;
+        let in_sandbox = put_target_template(&store, "sandbox", Some(sandbox.clone())).await;
+        let untargeted = put_target_template(&store, "untargeted", None).await;
+
+        for (entry_host, identity, name, target) in [
+            (origin, "identity-origin", "in-sandbox", sandbox.clone()),
+            (host, "identity-old", "elsewhere", container_target(other)),
+            (origin, "identity-origin", "mine", container_target(host)),
+        ] {
+            assert!(
+                record_environment_home(&store, entry_host, identity, &session(name, 100), &target)
+                    .await
+            );
+        }
+        assert_eq!(
+            store.preferences().await.unwrap().last_places,
+            [farhelm_proto::Place::PodmanHost(host)],
+            "premise: the adopted host was the last container host used"
+        );
+
+        store
+            .adopt_identity(
+                host,
+                &dialed_as(&store, host).await,
+                "identity-old",
+                "identity-new",
+            )
+            .await
+            .unwrap();
+
+        mine.fields.target = Some(container_target(0));
+        assert_eq!(
+            store.launch_templates().await.unwrap(),
+            [elsewhere, mine, in_sandbox, untargeted],
+            "only the adopted host's template loses its place, and nothing else of it"
+        );
+        let offered = || async {
+            store
+                .environment_launch_history()
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|entry| entry.target.unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(offered().await, [container_target(other), sandbox.clone()]);
+        assert!(store.preferences().await.unwrap().last_places.is_empty());
+
+        // The container's own entry still holds its ordinary admissions, which
+        // would stop the replay before it reached the kept setup row. They are
+        // removed here so that only that row can recognize it, as after an
+        // adoption of the container's entry.
+        assert_ne!(
+            store
+                .conn
+                .lock()
+                .execute(
+                    "DELETE FROM create_history_sessions WHERE host_id = ?1",
+                    [origin],
+                )
+                .unwrap(),
+            0,
+            "premise: the ordinary admissions were what a replay met first"
+        );
+        assert!(
+            !record_environment_home(
+                &store,
+                origin,
+                "identity-origin",
+                &session("mine", 100),
+                &container_target(host),
+            )
+            .await,
+            "the forgotten create is still recognized as recorded"
+        );
+        assert_eq!(offered().await, [container_target(other), sandbox]);
+        assert!(store.preferences().await.unwrap().last_places.is_empty());
+    }
+
+    /// Spec: adoption clears the last container host used only when it is the
+    /// adopted one, and a template this build cannot read neither blocks the
+    /// adoption nor is changed by it.
+    ///
+    /// Why: another host's memory is still the user's own, and an adoption
+    /// refused over an unrelated broken row would leave the host unusable
+    /// until the user found and deleted that template.
+    #[farhelm_testtrace::test]
+    async fn adoption_keeps_another_default_and_passes_an_unreadable_template() {
+        let (_dir, store) = fresh_store().await;
+        let host = host_with_identity(&store, "containers.example", "identity-old").await;
+        let other = host_with_identity(&store, "other.example", "identity-other").await;
+        assert!(
+            record_environment_home(
+                &store,
+                other,
+                "identity-other",
+                &session("elsewhere", 100),
+                &container_target(other),
+            )
+            .await
+        );
+        put_target_template(&store, "mine", Some(container_target(host))).await;
+        let unreadable = r#"{"no_such_field":true}"#;
+        store
+            .conn
+            .lock()
+            .execute(
+                "INSERT INTO launch_templates (name, fields_json, updated_at) VALUES ('broken', ?1, 0)",
+                [unreadable],
+            )
+            .unwrap();
+        assert!(
+            store.launch_templates().await.is_err(),
+            "premise: this build cannot read the template"
+        );
+
+        store
+            .adopt_identity(
+                host,
+                &dialed_as(&store, host).await,
+                "identity-old",
+                "identity-new",
+            )
+            .await
+            .expect("an unreadable template does not block the adoption");
+
+        assert_eq!(
+            store.preferences().await.unwrap().last_places,
+            [farhelm_proto::Place::PodmanHost(other)]
+        );
+        let stored = |name: &str| {
+            store
+                .conn
+                .lock()
+                .query_row(
+                    "SELECT fields_json FROM launch_templates WHERE name = ?1",
+                    [name],
+                    |row| row.get::<_, String>(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(stored("broken"), unreadable);
+        let mine: farhelm_proto::launcher::TemplateFields =
+            serde_json::from_str(&stored("mine")).unwrap();
+        assert_eq!(
+            mine.target,
+            Some(container_target(0)),
+            "a readable template beside it is still parked"
+        );
+    }
+
+    /// Spec: an adoption that fails partway changes no template, setup or
+    /// remembered container host.
+    ///
+    /// Why: these are cleared in the adoption's own transaction, so the user
+    /// never loses them to an identity that was not accepted. The failure is
+    /// forced at clearing the remembered host, the last write of the three.
+    #[farhelm_testtrace::test]
+    async fn a_failed_adoption_keeps_container_templates_and_setups() {
+        let (_dir, store) = fresh_store().await;
+        let host = host_with_identity(&store, "containers.example", "identity-old").await;
+        put_target_template(&store, "mine", Some(container_target(host))).await;
+        assert!(
+            record_environment_home(
+                &store,
+                host,
+                "identity-old",
+                &session("mine", 100),
+                &container_target(host),
+            )
+            .await
+        );
+        let templates = store.launch_templates().await.unwrap();
+        let setups = store.environment_launch_history().await.unwrap();
+        let preferences = store.preferences().await.unwrap();
+        assert_eq!(setups.len(), 1, "premise: a setup is offered");
+        assert_eq!(
+            preferences.last_places,
+            [farhelm_proto::Place::PodmanHost(host)]
+        );
+        store
+            .conn
+            .lock()
+            .execute_batch(
+                "CREATE TEMP TRIGGER abort_default_clear AFTER UPDATE OF last_container_host ON main.preferences
+                 BEGIN SELECT RAISE(ABORT, 'forced failure after the last clearing write'); END;",
+            )
+            .unwrap();
+
+        store
+            .adopt_identity(
+                host,
+                &dialed_as(&store, host).await,
+                "identity-old",
+                "identity-new",
+            )
+            .await
+            .expect_err("the forced failure must fail the whole adoption");
+
+        assert_eq!(
+            recorded_identity(&store, host).await.as_deref(),
+            Some("identity-old")
+        );
+        assert_eq!(store.launch_templates().await.unwrap(), templates);
+        assert_eq!(store.environment_launch_history().await.unwrap(), setups);
+        assert_eq!(store.preferences().await.unwrap(), preferences);
     }
 
     /// The independent source key survives adoption even when the ordinary

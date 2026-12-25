@@ -93,8 +93,8 @@ credentials in the environments-credentials part.
   session-create reply.
 - R-S1AE1: Failed cleanup and interrupted container launches stay discoverable for explicit deletion; nothing resumes an
   interrupted launch at helm startup.
-- R-9E7MH: Recent setups keep the recipe, container host, explicit agent and repository-or-home intent after Delete;
-  applying one creates a fresh environment.
+- R-9E7MH: Recent setups keep the recipe, container host, explicit agent and repository-or-home intent after Delete,
+  until a new identity is adopted for that host (R-505C2); applying one creates a fresh environment.
 
 **Clone, Restart and Replace**
 
@@ -465,9 +465,12 @@ test:crates/farhelm-helm/src/environment/podman/tests.rs::lost_session_create_re
 
 Recent setups retain the recipe, the container host when applicable, the explicit agent selection and the
 repository-or-home intent after Delete removes the environment. Applying one creates a fresh environment. A missing
-recipe or container host stays unavailable until the user changes that choice.
+recipe or container host stays unavailable until the user changes that choice. Adopting a new identity for a container
+host removes its recent container setups and forgets it as the last container host used (R-505C2). It can still be the
+default as the first usable host (R-2D97P).
 
-enforced_by: review
+enforced_by: test:crates/farhelm-helm/src/store.rs::adoption_parks_container_templates_and_forgets_container_setups,
+review
 
 ### R-AZ03K: Clone of a container session
 

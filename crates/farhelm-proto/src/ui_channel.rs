@@ -815,7 +815,7 @@ pub struct Preferences {
     /// Maintained from the captured launch intent of admitted creates,
     /// including raw commands. A place whose host is gone stays listed until
     /// another launch replaces it, so a reader checks it against the places it
-    /// offers.
+    /// offers. Adopting a new identity for a place's host removes it (R-505C2).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub last_places: Vec<crate::Place>,
     /// Only a saved `false` prevents the helm from updating eligible remote hosts without a window.

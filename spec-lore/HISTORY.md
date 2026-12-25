@@ -1644,6 +1644,11 @@ retired: R-M5WZD
   refuses Save when the new agent type offers no Custom (R-BKGDB). Clearing them in the editor was the rejected
   alternative; source: triage outcome `trailing-template-switch-custom-flags.md`, planned in the
   `launcher-and-template-fixes` plan.
+- 2026-12-24 (R-43XN2, R-9E7MH): the maintainer decided that a container host's templates are disabled when a new
+  machine is accepted for it ("Disable such templates when a new machine is accepted"). The rule used to name only
+  missing recipes and places as inapplicable, and did not say what happens to a template whose host entry became another
+  machine. Recent container setups and the remembered container host already fell under R-505C2 and now follow it;
+  source: triage outcome `container-template-follows-host-to-new-machine.md`
 
 ## Settings and shared preferences
 

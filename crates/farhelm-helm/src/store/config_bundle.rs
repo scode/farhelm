@@ -1256,8 +1256,12 @@ fn scrub_templates(tx: &Transaction<'_>, hosts: &ScrubbedHosts) -> anyhow::Resul
     Ok(local)
 }
 
-/// A stored launch target with its place moved through `map`.
-fn remap_target(target: LaunchTarget, map: impl FnOnce(HostId) -> Option<HostId>) -> LaunchTarget {
+/// A stored launch target with its place moved through `map`; see
+/// [`farhelm_proto::Place::remap_host_id`] for what an unmapped host becomes.
+pub(super) fn remap_target(
+    target: LaunchTarget,
+    map: impl FnOnce(HostId) -> Option<HostId>,
+) -> LaunchTarget {
     match target {
         LaunchTarget::Environment { recipe, place } => LaunchTarget::Environment {
             recipe,
