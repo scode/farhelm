@@ -1125,6 +1125,207 @@ fn a_header_chosen_from_the_keyboard_opens_its_card_and_pauses_the_answers(
     assert_eq!(body, json!({ "answer": "deny" }));
 }
 
+// ---- Presses and focus -----------------------------------------------------------------------------------------------
+
+/// A create request `a` whose card has each kind of scrolling text a press could focus: a folder too long for its line,
+/// and a command and a prompt too long for their boxes. It also has the From line's Copy button and the answers. The one
+/// other Copy button, beside a session's ID, is only on cards about an existing session, such as [`stop`]'s.
+fn everything_pressable() -> PendingApproval {
+    let prompt: Vec<String> = (1..=20).map(|line| format!("Line {line}")).collect();
+    let mut approval = create_with_prompt(
+        "a",
+        &format!("/srv/{}", "nested-folder/".repeat(12)),
+        &prompt.join("\n"),
+    );
+    let ApprovalAction::LaunchWithPrompt { launch, .. } = &mut approval.action else {
+        unreachable!("create_with_prompt makes a launch with a prompt");
+    };
+    // Without its resume command, so that the card's two boxes are the command and the message.
+    let SessionLaunch::Command(mut command) = long_command() else {
+        unreachable!("long_command is a command launch");
+    };
+    command.resume = None;
+    *launch = SessionLaunch::Command(command);
+    approval
+}
+
+/// Click the middle of what the last frame drew as `id`, found in the driver's record because a scroll stop has no
+/// debug selector for [`click`] to look up.
+fn click_drawn(cx: &mut VisualTestContext, id: &str) {
+    let at = drawn_at(&frame(cx), id).center();
+    cx.simulate_click(at, Modifiers::none());
+    settle(cx);
+}
+
+/// Press Tab until the element drawn as `id` holds focus; fails if it never does. Bounded well above the number of
+/// stops on a card.
+fn tab_to(cx: &mut VisualTestContext, id: &str) {
+    for _ in 0..30 {
+        if focused_id(cx).as_deref() == Some(id) {
+            return;
+        }
+        keys(cx, "tab");
+    }
+    panic!("Tab never reached {id}");
+}
+
+/// Why this matters (R-EN4P4): a card can go at any moment, and focus left on it moves to the nearest control of a
+/// dialog underneath. When a click focused what it pressed, as it does on Linux, answering a card over a Delete question
+/// put focus on Delete, and the next Enter deleted. Everything on a card that a press can hit has to leave focus alone,
+/// since any one of them would open the same way to Delete.
+///
+/// Specified, where a click focuses controls: with a first request whose folder, command and message overflow, a second
+/// one waiting and the late-answer notice up, a click on the overflowing folder, on each scrolling box, on the card's
+/// Copy ID, on its bare heading, on the notice's Dismiss, on the waiting header, and then on the session ID's Copy
+/// button and the answer of the card that opens leaves focus where it was; so does each of the cards going. It holds
+/// with focus in the stand-in terminal and no dialog, and with focus on the first of two controls of an open dialog.
+///
+/// Focus also stays put when a click misses, so the test checks that the scrolling text is in view where it clicks.
+#[gpui::test]
+fn a_press_on_a_card_leaves_the_keyboard_where_it_was(cx: &mut TestAppContext) {
+    let both = [everything_pressable(), stop("b", "other")];
+    let (mut helm, cx, terminal) = open(cx, &both);
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(true, cx));
+
+    for over_dialog in [false, true] {
+        let held = if over_dialog {
+            let (cancel, delete) = (test_support::handle(cx), test_support::handle(cx));
+            test_support::open_dialog(
+                cx,
+                vec![("cancel", cancel.clone()), ("delete", delete)],
+                &cancel,
+            );
+            push(&mut helm, &both, &[]);
+            cancel
+        } else {
+            terminal.clone()
+        };
+        cx.update(|_, cx| notices::post(Notice::LateAnswer { always: false }, cx));
+        settle(cx);
+        cx.executor().advance_clock(ARM_DELAY);
+        settle(cx);
+        assert!(
+            focused(cx, &held),
+            "premise: focus is off the card, over a dialog: {over_dialog}"
+        );
+        let nodes = frame(cx);
+        for (scrolls, of) in [
+            ("approval-a-fact-folder", "Folder"),
+            ("approval-a-box-0", "Command"),
+            ("approval-a-box-1", "Initial prompt"),
+        ] {
+            assert!(
+                more(&nodes, &format!("{scrolls}-more"), of).is_some(),
+                "premise: {scrolls} has more than it shows, so it is a scroll stop"
+            );
+            assert!(
+                drawn_at(&nodes, "approval-a-body").contains(&drawn_at(&nodes, scrolls).center()),
+                "premise: the middle of {scrolls} is in view, so the click below reaches it"
+            );
+        }
+        for pressed in [
+            "approval-a-fact-folder",
+            "approval-a-box-0",
+            "approval-a-box-1",
+            "approval-a-from-copy",
+            "approval-a-heading",
+            "approval-late-dismiss",
+            "approval-b-waiting",
+        ] {
+            click_drawn(cx, pressed);
+            assert!(
+                focused(cx, &held),
+                "a click on {pressed} moved focus to {:?}, over a dialog: {over_dialog}",
+                focused_id(cx)
+            );
+        }
+        assert_eq!(
+            expanded(cx).as_deref(),
+            Some("b"),
+            "premise: the click on the waiting header chose it"
+        );
+        click_drawn(cx, "approval-b-fact-session id-copy");
+        assert!(
+            focused(cx, &held),
+            "a click on the session ID's Copy button moved focus to {:?}, over a dialog: {over_dialog}",
+            focused_id(cx)
+        );
+        cx.executor().advance_clock(ARM_DELAY);
+        settle(cx);
+        click(cx, "approval-b-answer-deny");
+        let (command, body) = one_command(&mut helm, Method::Post, "/api/approvals/b");
+        assert_eq!(body, json!({ "answer": "deny" }), "the click answered");
+        assert!(focused(cx, &held), "and moved no focus");
+        // As the helm does: the request goes before the reply to the answer that ended it.
+        push(&mut helm, &[], &["a", "b"]);
+        helm.reply(command, 204, None);
+        settle(cx);
+        assert!(!drawn(cx), "premise: the cards are gone");
+        assert!(focused(cx, &held), "the cards going moved no focus either");
+    }
+}
+
+/// Why this matters: leaving focus alone on a press must not take a card's controls out of the keyboard's reach (every
+/// control and scrolling region is a tab stop: R-MC09V, R-A06TZ), or a keyboard user could neither read a long command
+/// nor answer. Specified, on Linux's click rule and with no dialog: Tab reaches the message's box, where Page Down
+/// scrolls its text; Tab reaches Deny, where Enter answers; and on a new card Space on Deny answers too.
+#[gpui::test]
+fn a_card_still_scrolls_and_answers_from_the_keyboard(cx: &mut TestAppContext) {
+    let (mut helm, cx, _terminal) = open(cx, &[everything_pressable()]);
+    tab_to(cx, "approval-a-box-1");
+    let before = rows_out_of_view(&frame(cx), "approval-a-box-1");
+    keys(cx, "pagedown");
+    let after = rows_out_of_view(&frame(cx), "approval-a-box-1");
+    assert!(
+        after < before,
+        "Page Down scrolled the box: {before} lines below the fold, then {after}"
+    );
+
+    tab_to(cx, "approval-a-answer-deny");
+    keys(cx, "enter");
+    let (_, body) = one_command(&mut helm, Method::Post, "/api/approvals/a");
+    assert_eq!(body, json!({ "answer": "deny" }), "Enter answered");
+
+    push(&mut helm, &[stop("b", "box")], &["a"]);
+    settle(cx);
+    cx.executor().advance_clock(ARM_DELAY);
+    settle(cx);
+    tab_to(cx, "approval-b-answer-deny");
+    keys(cx, "space");
+    let (_, body) = one_command(&mut helm, Method::Post, "/api/approvals/b");
+    assert_eq!(body, json!({ "answer": "deny" }), "Space answered");
+}
+
+/// Why this matters: the Add host dialog a card opens names the control in use as where focus returns, and since a click
+/// no longer focuses the card's button, that has to be where the user came from and not a card that may be gone
+/// (R-EN4P4, R-DK175). Specified, where a click focuses controls: with focus in the stand-in terminal, a click on an
+/// agent's host add opens the dialog; Escape answers Deny, and once the helm took it the dialog is gone and focus is
+/// back in the terminal.
+#[gpui::test]
+fn add_host_opened_with_a_click_returns_focus_to_where_it_was(cx: &mut TestAppContext) {
+    let mut add = stop("add-1", "build");
+    add.action = ApprovalAction::HostAdd {
+        destination: "ops@new.example".to_owned(),
+        alias: Some("newbox".to_owned()),
+        tailscale: false,
+    };
+    let (mut helm, cx, terminal) = open(cx, &[add]);
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(true, cx));
+    click(cx, "approval-add-1-answer-allow");
+    assert!(any_open(cx), "premise: the click opened Add host");
+    assert!(
+        !focused(cx, &terminal),
+        "premise: the dialog took the keyboard"
+    );
+    keys(cx, "escape");
+    let (command, body) = one_command(&mut helm, Method::Post, "/api/approvals/add-1");
+    assert_eq!(body, json!({ "answer": "deny" }));
+    helm.reply(command, 204, None);
+    settle(cx);
+    assert!(!any_open(cx), "premise: the dialog closed");
+    assert!(focused(cx, &terminal), "focus is back where it was");
+}
+
 // ---- What is out of view --------------------------------------------------------------------------------------------
 
 /// How tall a box draws one row of its text: 1.6 times the card's 16 pixels, rounded to the test window's half pixels,

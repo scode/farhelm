@@ -66343,3 +66343,22 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Completion criteria: One added condition; about 40 lines with a test. Covered by a test.
 - Execution: Fixed as decided. Change `nnyoupsu`, bookmark `plan/restored-backup-keeps-newer-work/03-refused-retry`,
   [#6183](https://github.com/scode/farhelm/pull/6183/changes).
+
+## linux-card-answer-moves-focus-to-delete.md
+
+- Outcome: `fix code`
+- Assessment: A “Delete sandbox” question is open, safely starting on Cancel. An approval card appears and you click
+  Deny. The keyboard silently moves to Delete, so your next Enter deletes the machine. Confirmed from source and layout
+  arithmetic, not on a rendered window. Unlikely, but can't be undone. Checked on main (`c755f4a1f`) by source
+  inspection, not reproduced.
+- Decision: One question settled 21 findings: "When a click or key lands on something other than what you aimed at,
+  should Farhelm ignore it?" The maintainer chose "Ignore stray input everywhere" on 2026-12-24: Fix all 21 with a
+  handful of small shared guards: a press counts only for what it began on, the second half of a double-click never
+  answers a question, a menu closes if its items change, and a held key counts only where it was first pressed. About 12
+  small changes, roughly 1,300 lines with tests. On the council's opinion they wrote: "As a principle, it is clearly
+  correct. The only reason we would not fix something like this is if the consequences are tiny and it's a ton of
+  complexity to actually make it completely correct."
+- Completion criteria: Clicking a card button leaves the keyboard where it was; about 45 lines. Covered by a test. If
+  this turns out to need a lot of complexity for a tiny consequence, block and bring it back.
+- Execution: Fixed as decided. Change `krqzyyyt`, bookmark `plan/card-presses-hit-their-target/01-card-keeps-focus`,
+  [#6184](https://github.com/scode/farhelm/pull/6184/changes).

@@ -776,6 +776,7 @@ pub(crate) fn scroll_stop_on(
         focus,
         scroll,
         Axis::Vertical,
+        focus::OnPress::Focus,
         role,
         label,
         ring,
@@ -786,9 +787,13 @@ pub(crate) fn scroll_stop_on(
 
 /// The same scroll keys apply to a clipped single line as to a tall region (R-KNSJK, R-2ZY9Q).
 /// The caller picks the axis so a wide child in a vertical region can't redirect its keys.
+///
+/// `press` is what a press on the stop does to focus. It is [`focus::OnPress::Focus`] for every stop but an approval
+/// card's, which pass [`focus::OnPress::Keep`] so that a click there can't leave focus on a card that is about to go
+/// (R-PQ114, R-EN4P4). Both count as a text field for Tab reach.
 #[allow(
     clippy::too_many_arguments,
-    reason = "the parts of scroll_stop_on plus the direction of scrolling"
+    reason = "the parts of scroll_stop_on plus the direction of scrolling and the press rule"
 )]
 pub(crate) fn scroll_stop_on_axis(
     stop: Stateful<Div>,
@@ -796,6 +801,7 @@ pub(crate) fn scroll_stop_on_axis(
     focus: &FocusHandle,
     scroll: &ScrollHandle,
     axis: Axis,
+    press: focus::OnPress,
     role: Role,
     label: SharedString,
     ring: Ring,
@@ -803,7 +809,7 @@ pub(crate) fn scroll_stop_on_axis(
     cx: &mut App,
 ) -> Stateful<Div> {
     let stop = with_scroll_keys(stop, focus, scroll, axis);
-    focus_stop(stop, id, focus, role, label, ring, window, cx)
+    stop_pressed(stop, id, focus, role, label, ring, press, window, cx)
 }
 
 /// Let the stop that `focus` focuses scroll `scroll` along `axis` with the scroll keys.
@@ -832,9 +838,9 @@ fn with_scroll_keys(
 /// [`scroll_stop_on_axis`] does, each one would trap them. The caller stops the pan at the edges. Left and Right are
 /// taken there too, so holding one down never starts to move something else.
 ///
-/// Unlike any other stop, it doesn't take focus when it is pressed. It is part of what `region` shows, so a press on it
-/// is one on the region, and in the transcript that keeps the prompt editor ready to type in. Only if Tab had already
-/// focused it does a press leave focus there, as on any focused control.
+/// It doesn't take focus when it is pressed. It is part of what `region` shows, so a press on it is one on the region,
+/// and in the transcript that keeps the prompt editor ready to type in. Only if Tab had already focused it does a press
+/// leave focus there, as on any focused control.
 #[allow(
     clippy::too_many_arguments,
     reason = "the parts of scroll_stop_on plus what pans"

@@ -192,8 +192,8 @@ Extension points: reported, the whole directory. An area may add, without a requ
   (Minimize, Maximize, which reads Restore while the window is maximized, and Close, in
   `crates/gui/farhelm-gui/src/desktop/linux_title_bar.rs`) are under it too: a click on one leaves keyboard focus where
   it was, as a compositor's title buttons do, through `Button::keeps_focus_on_press` and
-  `IconButton::keeps_focus_on_press`, on Linux only, while Tab still reaches them (decided with the migration's
-  orchestrator on 2026-11-14);
+  `IconButton::keeps_focus_on_press`, while Tab still reaches them (decided with the migration's orchestrator on
+  2026-11-14);
 - or an additive builder method on an existing control, built the way its siblings are;
 - or a keyboard stop for a place where focus rests, through `focus_stop` in `components/mod.rs` with a focus handle the
   area owns, a role, a label and a `Ring`, as the session pane's interrupted card is to be: the scroll stop's ring, role

@@ -77,3 +77,7 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   after a space included, and that where Farhelm has no record of where an older prompt's name ends, every such
   character the name could hold goes in escaped, the user's own included (R-67S0N, R-51AQN); source: PR 01 of the
   `prompt-history-drafts` plan.
+- 2026-12-24 (R-PQ114): an approval card's scrolling boxes and values stopped taking focus from a press, following the
+  maintainer's decision "Ignore stray input everywhere" and, for the cards, "Clicking a card button leaves the keyboard
+  where it was" (R-EN4P4); source: the triage outcome `linux-card-answer-moves-focus-to-delete.md` and the
+  `card-presses-hit-their-target` plan.

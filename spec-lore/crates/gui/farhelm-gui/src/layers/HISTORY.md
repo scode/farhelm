@@ -83,3 +83,14 @@ retired: R-3EVZS
 - 2026-12-22 (R-DBKX9, R-KB711, R-X7RG1): popovers take a dismissal hook as dialogs do, so that a direct agent's slash
   menu can tell Escape from every other close (R-51AQN). A close reason remembered by the layer manager was rejected:
   the hook already ran for exactly the closes the user aims at a layer.
+
+## Presses on an approval card
+
+- 2026-12-24 (R-EN4P4, R-YNWCW): the maintainer decided "Ignore stray input everywhere" ("a press counts only for what
+  it began on, the second half of a double-click never answers a question, a menu closes if its items change, and a held
+  key counts only where it was first pressed"), and for the approval cards that "Clicking a card button leaves the
+  keyboard where it was". Until then a press on Linux focused the card's button, and focus recovery moved to the nearest
+  control of the question underneath once the card went, which could be Delete. A focus recovery that remembers the
+  dialog's last control was not chosen: it is larger, and the keyboard would still be on the card while it is up. The
+  card's scrolling text follows the same rule because a click there led to Delete the same way; source: the triage
+  outcome `linux-card-answer-moves-focus-to-delete.md` and the `card-presses-hit-their-target` plan.

@@ -1189,8 +1189,10 @@ pub enum OnPress {
     /// only, a plain Tab skips it. A pop-up control (a select or combo box) must therefore not use this kind, or it
     /// drops out of Tab's order there.
     Control,
-    /// A button whose activation decides whether to move focus. Pressing an expanded submenu trigger keeps focus
-    /// wherever it was, including in the child. The trigger still follows the platform's button Tab order.
+    /// A button that a press leaves unfocused on every platform. It still follows the platform's button Tab order,
+    /// which is what sets it apart from [`OnPress::Keep`]. An expanded submenu's trigger is one, so that focus stays
+    /// wherever it was, including in the child; so is a button drawn with
+    /// [`Button::keeps_focus_on_press`](crate::components::Button::keeps_focus_on_press).
     KeepControl,
     /// An element that takes focus whenever it is pressed, with any mouse button and on every platform: a terminal,
     /// which a click types into, a pop-up control, or a dialog whose empty space takes focus (the dialogs R-K8WN2 does
@@ -1201,7 +1203,9 @@ pub enum OnPress {
     /// Only a press that gave focus to nothing inside the element focuses it ([`press_was_taken`]): the innermost
     /// element a press focuses wins, as on a web page, so a click into a dialog's text field leaves the field focused.
     Focus,
-    /// A press leaves focus where it is: a layer's container, whose empty space keeps focus on the control in use.
+    /// A press leaves focus where it is: a layer's container, whose empty space keeps focus on the control in use. A
+    /// tab stop of this kind (a reply table's, an approval card's text) counts as a text field for [`TabReach`], as one
+    /// of the [`OnPress::Focus`] kind does.
     Keep,
 }
 
