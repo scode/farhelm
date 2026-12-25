@@ -2227,6 +2227,12 @@ retired: R-M5WZD
   the session's terminal is gone, the maintainer decided "Discard it, and name this as an accepted gap". Such reports
   used to wait for good, and kept Replace of several sessions refusing the session. Source: planning question of
   `agents-start-behind-wrappers`, triage outcome `trailing-stale-report-file-terminal-less-spin-loop.md`.
+- 2026-12-24 (R-BPTZ2): the maintainer accepted, for agents in a terminal too, that a conversation change during Restart
+  can make it refuse after the agent was stopped; source: triage outcome `restart-races-conversation-switch.md`.
+- 2026-12-24 (R-AZTQ6, R-75ND8, R-3XDE5, R-Q6EV7): the maintainer accepted that a Grok conversation started or loaded
+  after the clock was set back is ignored. The old root spec said that competing selections fail closed without "a
+  general event log or clock-recovery protocol" (until commit `b14f3355c`), and the rule had lost it; source: triage
+  outcome `grok-clock-step-back-keeps-old-conversation.md`.
 
 ## Launch templates
 

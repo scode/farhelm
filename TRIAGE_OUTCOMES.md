@@ -724,28 +724,6 @@
   No code change.
 - Execution: planned in `plans/queue/rules-reach-their-code.md`
 
-## trailing-r-p529b-and-r-kfy26-dropped-obligations.md
-
-- Outcome: `fix spec`
-- Assessment: The app behaves correctly. The written rules no longer say plainly what happens when you restart with
-  changed settings and the agent had saved no conversation (your changed settings start fresh), so a later change could
-  break that without contradicting any rule. Partly correct. Checked on main (`230cbcdb1`) by reading the code, not
-  reproduced. Both were shortened in 26f15b72e (#5463); I read the old text in its diff. R-KFY26
-  (CONTRACT/sessions-restart.md:24, 181): confirmed. The old summary said `(Restart with: the replacement launch's)`;
-  neither summary nor detail says it now, though the test restart_with_starts_the_replacement_when_nothing_was_saved is
-  still cited. R-P529B (crates/gui/farhelm-gui/src/session_list/CONTRACT.md:163, detail 527-535): partly. The summary
-  still says to drop the pending operation and follow pushes, but its `(detail)` pointer leads to nothing about that
-  answer. The two obligations it lost survive elsewhere: no late count in R-1CJK0's detail, no immediate whole-sandbox
-  offer in R-6T8VQ, both for containers in R-19PR4. Bucket: `other`. `other` is right: text only.
-- Decision: One question settled 61 findings: "Should the places where Farhelm's written rules are wrong or contradict
-  each other be corrected?" The maintainer chose "Correct them all" on 2026-12-24: Changes to the rules only, except one
-  that also touches code. If a rule and the app disagree and the app looks wrong, it comes back to you as a question.
-  For this finding that means `fix spec`. Rules to change: R-P529B, R-KFY26.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Restore the
-  replacement-launch clause in R-KFY26's detail, and give R-P529B's detail a sentence that points to R-1CJK0, R-6T8VQ
-  and R-19PR4. No code change.
-- Execution: planned in `plans/queue/rules-sessions-and-launching.md`
-
 ## trailing-hosts-terminal-split-omits-depends-and-implements.md
 
 - Outcome: `fix spec`
@@ -2422,49 +2400,6 @@
 - Completion criteria: Map the folder to --cwd and the placement to --recipe, reword the folder reason so it reads after
   an option name, and extend the existing test. About 30 lines, tests included.
 - Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
-
-## restart-races-conversation-switch.md
-
-- Outcome: `fix spec`
-- Assessment: You clear the conversation inside an agent just as you restart its session. Farhelm may stop the agent and
-  then refuse the Restart. Usually a second Restart works, but right after a clear in Codex, Restart may no longer be
-  offered. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. core.rs:13347 collects waiting
-  reports, then takes its snapshot near core.rs:13530 and stops the agent. If another pass records the new conversation
-  meanwhile, store.rs:5230-5234 refuses the relaunch, and core.rs:14119-14127 reports that nothing was relaunched.
-  R-BPTZ2 accepts resuming the earlier conversation, but describes a refusal after the stop only for directly integrated
-  agents, also after its latest edit in 922007e57 (#5451). R-75ND8 accepts gaps with 'an earlier conversation or none'.
-  The agent's own conversation record is not touched. Not verified: The case with no Restart offered afterward rests on
-  the finding's reading of the Codex and Grok code, which I did not re-read. Not run. Bucket: `other`. other is right: a
-  window of seconds, and the conversation stays in the agent's own history.
-- Decision: One question settled 18 findings: "Is this behavior fine, so that Farhelm's written rules should just say
-  so?" The maintainer chose "Change two in the app, accept the rest" on 2026-12-24: The unread mark survives a restart
-  (about 80 lines), and files saved on a Mac get the normal warning for downloads (about 40 lines). The other 16 are
-  written into the rules, with the reason. For this finding that means `fix spec`. Rules to change: R-BPTZ2.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Say in
-  R-BPTZ2 that this refusal after the stop is accepted for terminal agents too, because comparing once more just before
-  the stop would only narrow the window. No code change.
-- Execution: planned in `plans/queue/rules-sessions-and-launching.md`
-
-## grok-clock-step-back-keeps-old-conversation.md
-
-- Outcome: `fix spec`
-- Assessment: While you use Grok, the computer's clock is set back and you then start a new conversation. Farhelm
-  ignores the change because it looks older, so a later restart brings back the earlier conversation instead of the new
-  one. Partly correct. Checked on main (`230cbcdb1`) by reading the code, not reproduced. merge_report in
-  crates/farhelm-supervisor/src/agent_kind/grok.rs (~210-262) accepts a different conversation only with a strictly
-  newer time, and later reports for the refused conversation cannot fix it. The time comes from Grok's report
-  (crates/farhelm/src/hook.rs ~818-855). The code path is confirmed; the harm depends on how Grok makes that time. Not
-  verified: Whether Grok uses the wall clock for this time. The refused conversation should still exist in Grok's own
-  history; I did not check that. Bucket: `other`. `other` fits while the premise is unverified. The same finding was in
-  `highest` in October, because resuming the wrong conversation counts as lost work.
-- Decision: One question settled 18 findings: "Is this behavior fine, so that Farhelm's written rules should just say
-  so?" The maintainer chose "Change two in the app, accept the rest" on 2026-12-24: The unread mark survives a restart
-  (about 80 lines), and files saved on a Mac get the normal warning for downloads (about 40 lines). The other 16 are
-  written into the rules, with the reason. For this finding that means `fix spec`. Rules to change: R-AZTQ6.
-- Completion criteria: The governing rule states this behavior and why it is accepted or what it really is. Restore the
-  earlier acceptance and its reason to the ordering rule: ordering reports by arrival after the clock moved back would
-  risk accepting late ones. No code change.
-- Execution: planned in `plans/queue/rules-sessions-and-launching.md`
 
 ## closed-run-carry-test-never-closes.md
 
