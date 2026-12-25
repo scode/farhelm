@@ -276,10 +276,6 @@ consequences.
   request fence (`service/handlers.rs:1371`) never checks the owner again, so it runs after another Farhelm takes the
   host over, and the take-over itself can release the fence.
 
-- [`paste-keeps-hidden-interrupt-character.md`](paste-keeps-hidden-interrupt-character.md) — `PasteText`
-  (`grid_input.rs:576`) removes only ESC, so a Ctrl+C hidden in pasted text reaches the terminal and can make bash or
-  zsh run the lines after it without Enter (shown publicly for other terminals, CVE-2026-26982).
-
 - [`refused-retry-marks-running-session-failed.md`](refused-retry-marks-running-session-failed.md) —
   `settle_create_refusal_retaining_session` (`supervisor/src/store.rs:4627`) ignores the generation, so a refused create
   retry can record 'no host left' on a restarted session (several faults; `R-XJFA6` may accept it).

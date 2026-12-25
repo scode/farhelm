@@ -1607,8 +1607,9 @@ pub enum GridInput {
     Text { data: String },
     /// One part of a paste. The supervisor wraps the whole paste, from the
     /// first part through the one with `last` set, in bracketed-paste markers
-    /// when the program asked for them, and converts every CRLF and LF to CR,
-    /// so a pasted line ends the way a typed Enter does. Parts split only at
+    /// when the program asked for them, drops ASCII control characters other
+    /// than tab and line endings (R-DMFXM), and converts every CRLF and LF to
+    /// CR, so a pasted line ends the way a typed Enter does. Parts split only at
     /// character boundaries and never between a CR and its LF, and arrive with
     /// no other input between them. A paste is written only once its last part
     /// has arrived; one cut short is dropped whole (module docs, "Client to

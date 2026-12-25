@@ -13,7 +13,8 @@
 //! R-Y35VV promise Shift+Enter's and Escape's behavior), and they are byte for byte what
 //! Farhelm's terminals sent before this encoder existed, when the browser's
 //! xterm.js encoded input, so programs read the keys and clicks they always
-//! have. The key and mouse encodings are ported from xterm.js 6.0.0 (each
+//! have. Pastes are an exception: they lose more control characters than they
+//! did then. The key and mouse encodings are ported from xterm.js 6.0.0 (each
 //! ported function says what it came from), and the checked-in key and mouse
 //! tables pin them:
 //!
@@ -38,11 +39,12 @@
 //!   table pins the encoding, not those filters; the client's own tables pin
 //!   them.
 //! - **Text** is written as is, as UTF-8.
-//! - **Paste**: Farhelm's own paste sanitizing (`paste-sanitizer.js`'s
-//!   `sanitizePastedText`, which drops ESC so the text cannot end a
-//!   bracketed paste), then every CRLF and LF as CR, then bracketed paste
-//!   markers when the program set mode 2004, over the whole paste from its
-//!   first part to the one marked `last`.
+//! - **Paste**: Farhelm's own paste sanitizing (dropping every ASCII control
+//!   character but tab and line endings, so the text can neither end a
+//!   bracketed paste nor interrupt the shell reading it, R-DMFXM), then
+//!   every CRLF and LF as CR, then bracketed paste markers when the program
+//!   set mode 2004, over the whole paste from its first part to the one
+//!   marked `last`.
 //! - **Mouse**: the reporting modes the emulator tracks (1000, 1002, 1003)
 //!   in the default encoding (with its byte limit) and SGR 1006, by
 //!   Farhelm's mouse table (`tests/fixtures/grid-mouse.jsonl`). On the
@@ -590,6 +592,14 @@ fn utf16_len(text: &str) -> usize {
 ///   terminal; the desktop app sends the text as it is and leaves the
 ///   sanitizing to this encoder. The supervisor writes the markers, so the
 ///   guarantee that pasted text stays inside them belongs here.
+/// - Every other ASCII control character except tab, CR and LF goes too,
+///   DEL included (R-DMFXM), since the terminal driver can act on one before
+///   the program sees it. A hidden Ctrl+C is the case that matters: the
+///   driver discards the unread start of the paste and interrupts the shell,
+///   which can then read the rest as typed commands even though both markers
+///   were sent. This applies without bracketed paste too. Bytes of 0x80 and
+///   up always pass: they only occur inside multi-byte UTF-8 characters (the
+///   C1 controls among them, which the driver does not act on).
 /// - Conversion is `text.replace(/\r?\n/g, "\r")`, as in xterm.js: every
 ///   CRLF and every lone LF becomes one CR, so a pasted line ends the way a
 ///   typed Enter does.
@@ -608,7 +618,8 @@ struct PasteText {
     /// bytes say whether it is one. Never empty except as "nothing held".
     held: Vec<u8>,
     /// The last byte passed on was a CR from the text, so an LF next belongs
-    /// to it and is dropped.
+    /// to it and is dropped. A dropped control character leaves this alone,
+    /// so one hidden inside a CRLF does not turn it into two line endings.
     after_cr: bool,
 }
 
@@ -652,11 +663,16 @@ impl PasteText {
         }
     }
 
-    /// Pass one sanitized byte on, converting line endings.
+    /// Pass one byte on, converting line endings and dropping the control
+    /// characters a paste must not carry. Every byte a paste passes on comes
+    /// through here (ESC is already gone by then), so this is the one place
+    /// that decides what a program can receive from a paste.
     fn emit(&mut self, byte: u8, out: &mut Vec<u8>) {
         match byte {
             b'\n' if self.after_cr => {}
             b'\n' => out.push(b'\r'),
+            b'\t' | b'\r' => out.push(byte),
+            control if control.is_ascii_control() => return,
             other => out.push(other),
         }
         self.after_cr = byte == b'\r';
