@@ -387,13 +387,17 @@ pub(super) fn release_unused_place_claim(conn: &Connection, host: HostId) -> any
     Ok(())
 }
 
-/// Inspect the same ownership facts for retargeting and place-identity claims.
-/// An unreadable recipe state is a store failure, so it cannot permit a claim.
+/// Inspect the same ownership facts for removal, uninstall, retargeting and
+/// place-identity claims. An unreadable recipe state is a store failure, so it
+/// cannot permit a claim.
 ///
-/// The reason is shown to the user for a removal, an address change and a Tailscale setting change
-/// alike, so it names none of them. It is whole sentences, because
-/// [`refuse_referenced_place_retarget`] adds one after it.
-fn referenced_place_reason(conn: &Connection, host: HostId) -> anyhow::Result<Option<String>> {
+/// The reason is shown to the user for a removal, an uninstall, an address change and a Tailscale
+/// setting change alike, so it says what to clean up and not which of them was refused. It is whole
+/// sentences, because [`refuse_referenced_place_retarget`] adds one after it.
+pub(super) fn referenced_place_reason(
+    conn: &Connection,
+    host: HostId,
+) -> anyhow::Result<Option<String>> {
     let mut statement =
         conn.prepare("SELECT tensorlake_sandbox FROM hosts WHERE place_host = ?1 ORDER BY id")?;
     let names = statement
@@ -430,7 +434,7 @@ fn referenced_place_reason(conn: &Connection, host: HostId) -> anyhow::Result<Op
         }
     }
     Ok((!recipes.is_empty()).then(|| format!(
-        "This host still has recipe images or helpers for {}. Clean them up on this host first.",
+        "This host still has recipe images or build containers for {}. Clean them up on this host first.",
         recipes.join(", ")
     )))
 }

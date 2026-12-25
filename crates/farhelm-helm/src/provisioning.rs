@@ -9071,6 +9071,10 @@ master.touch()
     /// An accepted run uses one fresh pin for the setup master and every backend step: the pin confirmation prepared,
     /// never the planning pin, which may name another setup master for the same peer.
     /// Either kind of drift refuses before querying sessions or changing the registered host.
+    ///
+    /// The setup check can also wait minutes for the user to sign in, and a session launch can put a container on the
+    /// host meanwhile. Such a container refuses at the end of the confirmation (R-S6JK2), when the host has only been
+    /// looked at.
     #[farhelm_testtrace::test]
     async fn tailscale_uninstall_pins_the_confirmed_peer_or_refuses_peer_drift() {
         use std::os::unix::fs::PermissionsExt;
@@ -9083,7 +9087,9 @@ master.touch()
             "policy",
             "sessions-peer",
             "during-sign-in",
+            "container-during-sign-in",
         ] {
+            let container = change == "container-during-sign-in";
             // Keep the simulated setup master within macOS's Unix socket limit as well.
             let root = tempfile::Builder::new()
                 .prefix("f")
@@ -9208,7 +9214,8 @@ if gate.exists():
             if change == "sessions-peer" {
                 reconnect_uninstall_fixture(&harness, host, &changed).await;
             }
-            let gate = (change == "during-sign-in")
+            let gate = change
+                .ends_with("during-sign-in")
                 .then(|| tokio::net::UnixListener::bind(root.path().join("setup-check")).unwrap());
             let mut list_requests = harness.fleet.host_requests(host);
             std::fs::remove_file(&receipt).unwrap();
@@ -9237,7 +9244,11 @@ if gate.exists():
                         .expect("confirmation reached its pinned setup check")
                         .unwrap();
                 assert_eq!(harness.fleet.host_requests(host), list_requests + 1);
-                reconnect_uninstall_fixture(&harness, host, &changed).await;
+                if container {
+                    register_container_on(&harness, host).await;
+                } else {
+                    reconnect_uninstall_fixture(&harness, host, &changed).await;
+                }
                 list_requests = harness.fleet.host_requests(host);
                 held_check.write_all(b"1").await.unwrap();
             }
@@ -9245,23 +9256,33 @@ if gate.exists():
             let steps: &[&str] = if change != "none" {
                 let view = wait_finished(&service, host).await;
                 assert_eq!(view.status, RunStatus::Failed, "{view:?}");
-                let reason = if matches!(change, "sessions-peer" | "during-sign-in") {
+                let reason = if container {
+                    "farhelm-sess-kept"
+                } else if matches!(change, "sessions-peer" | "during-sign-in") {
                     "The sessions connection reaches a different Tailscale peer"
                 } else {
                     "The Tailscale peer changed"
                 };
-                let message = view.message.as_deref().expect("peer drift refusal");
+                let message = view.message.as_deref().expect("a refusal in words");
                 assert!(
                     message.contains(reason),
                     "{change}: expected {reason:?} in the refusal"
                 );
-                assert_eq!(harness.fleet.host_requests(host), list_requests);
-                assert_eq!(receipt.exists(), change == "during-sign-in");
+                // The container case finishes the check, which asks for the sessions once more.
+                assert_eq!(
+                    harness.fleet.host_requests(host),
+                    list_requests + usize::from(container)
+                );
+                assert_eq!(receipt.exists(), change.ends_with("during-sign-in"));
                 assert_eq!(
                     stored_row(&harness.store, host).await.entry_uuid,
                     row.entry_uuid
                 );
-                &[]
+                if container {
+                    &["probe", "inspect", "inspect-uninstall"]
+                } else {
+                    &[]
+                }
             } else {
                 wait_forgotten(&harness, host).await;
                 assert_eq!(harness.fleet.host_requests(host), list_requests + 2);
@@ -9827,7 +9848,10 @@ if gate.exists():
     /// Spec: a host frozen in identity mismatch is refused even when its
     /// unit file is absent, the case that otherwise lets an unconnected
     /// host continue. The typed refusal offers Remove without acting on the host
-    /// and points to the host list instead of quoting ambiguous identities.
+    /// and points to the host list instead of quoting ambiguous identities. It
+    /// stays that refusal when a container refers to the host, because a
+    /// reinstalled machine's containers may be gone, and Remove is where the
+    /// user finds out what is left to do.
     #[farhelm_testtrace::test]
     async fn uninstall_refuses_a_host_with_an_identity_problem() {
         let recorded = "identity  old";
@@ -9879,6 +9903,14 @@ if gate.exists():
         assert!(refusal.contains("host list shows the recorded and reported identities"));
         assert!(refusal.contains("remove it from the list instead"));
         assert!(!refusal.contains("identity-mismatch"), "{refusal}");
+
+        register_container_on(&harness, host).await;
+        let with_container = service.plan_uninstall(host).await.unwrap_err();
+        assert!(matches!(
+            with_container.downcast_ref::<ProvisioningRequestError>(),
+            Some(ProvisioningRequestError::RemoveInstead(_))
+        ));
+        assert_eq!(refusal_text(with_container), refusal);
         assert!(backend.operations.lock().unwrap().is_empty());
     }
 
@@ -10226,6 +10258,110 @@ if gate.exists():
                 .any(|row| row.id == host)
         );
         assert!(!service.memory.lock().await.busy.contains(&host));
+    }
+
+    /// Register a container on `place`, as a launch does before the container
+    /// exists. One row is enough to keep the host from being forgotten.
+    async fn register_container_on(harness: &Harness, place: HostId) {
+        harness
+            .store
+            .register_pending_session_container(
+                "farhelm-sess-kept".into(),
+                "dev".into(),
+                place,
+                None,
+            )
+            .await
+            .unwrap();
+    }
+
+    /// Why this matters: a container host cannot be forgotten while something
+    /// refers to it, which is uninstall's last step. Finding that out there
+    /// leaves the host listed with Farhelm already deleted from it, and trying
+    /// again fails the same way.
+    ///
+    /// Spec: choosing uninstall on a container host that a container refers to
+    /// is refused in the words Remove uses, with no offer to Remove, which
+    /// would refuse too. The host is not asked anything, not even for the
+    /// session running there, which would refuse uninstall as well. The same
+    /// holds once it is not connected, where the container is still what
+    /// stands in the way.
+    #[farhelm_testtrace::test]
+    async fn uninstall_refuses_a_host_that_containers_refer_to() {
+        let running = uninstall_session("busy", farhelm_proto::SessionStatus::Running, 0);
+        let (harness, host, _root, backend, service) =
+            uninstall_fixture(vec![running], false).await;
+        register_container_on(&harness, host).await;
+        let remove = harness
+            .store
+            .remove_ssh_host(host)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(remove.contains("farhelm-sess-kept"), "{remove}");
+        for connected in [true, false] {
+            if !connected {
+                harness.fleet.edit(host, |script| script.reachable = false);
+                harness.fleet.kill_connection(host);
+                harness
+                    .await_state(host, |state| matches!(state, HostState::Unreachable { .. }))
+                    .await;
+            }
+            let asked = harness.fleet.host_requests(host);
+            let error = service.plan_uninstall(host).await.unwrap_err();
+            assert_eq!(harness.fleet.host_requests(host), asked);
+            match error.downcast_ref::<ProvisioningRequestError>() {
+                Some(ProvisioningRequestError::Refused(text)) => {
+                    assert_eq!(*text, remove, "connected: {connected}");
+                }
+                _ => panic!("connected: {connected}: expected a plain refusal, got {error:#}"),
+            }
+        }
+        assert!(backend.operations.lock().unwrap().is_empty());
+    }
+
+    /// Why this matters: a launch can put a container on the host while the
+    /// confirmation sits on screen, and the plan it was made from no longer
+    /// holds.
+    ///
+    /// Spec: a container registered between planning and confirmation fails the
+    /// run at its first step with the refusal naming it. No host action runs
+    /// and the host stays registered.
+    #[farhelm_testtrace::test]
+    async fn a_container_registered_after_planning_fails_the_run_before_any_change() {
+        let (harness, host, _root, backend, service) = uninstall_fixture(Vec::new(), false).await;
+        let preview = service.plan_uninstall(host).await.unwrap();
+        register_container_on(&harness, host).await;
+        backend.operations.lock().unwrap().clear();
+
+        service
+            .start_uninstall(
+                host,
+                ProvisionRequest {
+                    probe_id: preview.probe_id,
+                },
+            )
+            .await
+            .unwrap();
+        let view = wait_finished(&service, host).await;
+
+        assert_eq!(view.status, RunStatus::Failed, "{view:?}");
+        assert!(
+            view.message
+                .as_deref()
+                .is_some_and(|message| message.contains("farhelm-sess-kept")),
+            "{view:?}"
+        );
+        assert!(backend.operations.lock().unwrap().is_empty());
+        assert!(
+            harness
+                .store
+                .list_hosts()
+                .await
+                .unwrap()
+                .iter()
+                .any(|row| row.id == host)
+        );
     }
 
     /// Why this matters: a run can fail partway (an ssh drop, a host

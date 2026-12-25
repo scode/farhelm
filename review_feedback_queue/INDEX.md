@@ -626,10 +626,6 @@ consequences.
   step looks a Tailscale node name up again (`provisioning/backend.rs:1090`), so if the name moves to another machine
   mid-run, the rest runs there; only Uninstall pins the peer (`R-HG9BC`; `R-MXNY1` may accept it).
 
-- [`uninstall-ignores-containers-until-last-step.md`](uninstall-ignores-containers-until-last-step.md) — Uninstall does
-  not check for containers on the host (`provisioning/service.rs:2446`): it stops the supervisor and deletes the
-  program, then fails at the last step because containers block removal, leaving a listed host without Farhelm.
-
 - [`older-protocol-host-hides-other-owner.md`](older-protocol-host-hides-other-owner.md) — A protocol refusal never
   reports the owner, so Update (automatic by default) replaces the supervisor of a host another Farhelm owns
   (`provisioning/service.rs:3745`) and locks that Farhelm out (`R-QPEP8`).

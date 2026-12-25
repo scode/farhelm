@@ -1770,8 +1770,8 @@ async fn recipe_artifacts_keep_their_place_reachable_until_cleanup() {
         let reason = attempt.unwrap_err().to_string();
         assert!(
             reason.starts_with(
-                "This host still has recipe images or helpers for dev. Clean them up on this host \
-                 first."
+                "This host still has recipe images or build containers for dev. Clean them up on \
+                 this host first."
             ),
             "{reason}"
         );

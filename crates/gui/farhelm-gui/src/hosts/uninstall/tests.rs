@@ -388,12 +388,13 @@ fn a_plan_with_unchecked_sessions_warns_above_its_steps(cx: &mut TestAppContext)
 
 // ---- Refusals --------------------------------------------------------------------------------------------------------
 
-/// R-SJSYW and R-X4H7J: uninstall refuses, naming them, while the host has sessions or tabs, a host it cannot check, a
-/// foreign supervisor path and a symlinked lib directory, and (R-RZVT2) "when the host list already
-/// shows incompatible versions, an unverified or changed identity, or two entries reaching the same machine, uninstall's
-/// refusal also explains the remedy and offers Remove". The helm words every refusal and marks the ones that offer
-/// Remove; the GUI's part is to show the words in the host refusal dialog and Remove exactly for the marker (the old
-/// "uninstall and Update planning refusals open framed dialogs", and the reference screen `host-uninstall-refusal`).
+/// R-SJSYW and R-X4H7J: uninstall refuses, naming them, while the host has sessions or tabs, or containers or recipe
+/// images on it, a host it cannot check, a foreign supervisor path and a symlinked lib directory, and (R-RZVT2) "when
+/// the host list already shows incompatible versions, an unverified or changed identity, or two entries reaching the
+/// same machine, uninstall's refusal also explains the remedy and offers Remove". The helm words every refusal and
+/// marks the ones that offer Remove; the GUI's part is to show the words in the host refusal dialog and Remove exactly
+/// for the marker (the old "uninstall and Update planning refusals open framed dialogs", and the reference screen
+/// `host-uninstall-refusal`).
 /// Specified: a refused plan opens "Uninstall Farhelm · build-box" with the helm's words and Close focused, no Remove,
 /// and nothing under the row; a refusal marked "remove instead" offers Remove, which opens Remove host's confirmation.
 #[gpui::test]

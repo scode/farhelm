@@ -1003,7 +1003,9 @@ test:/crates/farhelm-helm/src/provisioning.rs::a_retry_after_the_lib_directory_i
 
 Beyond R-SJSYW (Uninstall refuses while sessions or tabs run, and checks again at confirmation): planning again and
 requiring the same plan means one piece of code decides every fact the plan rests on. The confirmation check does not
-lock out new sessions (R-K8PV2).
+lock out new sessions (R-K8PV2), or new containers and recipe images. Accepted gap: one registered after that check
+makes the run fail at its last step, with Farhelm already removed, and choosing uninstall again is refused until it is
+cleaned up (R-S6JK2).
 
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning.rs::a_session_started_after_planning_fails_the_run_before_any_change

@@ -725,6 +725,10 @@ retired: R-CVE73
   not the one attempt, so the next status check tries again. Before, the refusal used it up. The maintainer approved the
   wording the same day; source: triage outcome `container-auto-start-spent-on-busy-host.md`, "Fix all, and let a
   container host's address change".
+- 2026-12-24 (R-S6JK2, R-RZVT2, R-X4H7J): the maintainer decided that Uninstall asks for containers and recipe images
+  before it does anything, with the same refusal Remove gives. Before, that was found only at the last step, after
+  Farhelm was gone from the host. The maintainer approved the wording the same day; source: triage outcome
+  `uninstall-ignores-containers-until-last-step.md`, "Fix all, and let a container host's address change".
 
 ## Cleanup on quit
 

@@ -1271,7 +1271,10 @@ pub(crate) async fn set_tailscale(
             {
                 crate::ssh::tailscale::destination_host(destination)?;
             }
-            state.store.check_ssh_tailscale_edit(host).await?;
+            // Before the connection is parked for the edit.
+            if let Some(reason) = state.store.referenced_place_reason(host).await? {
+                anyhow::bail!(reason);
+            }
             let routing = state.manager.ssh_route_lock(host).write_owned();
             tokio::pin!(routing);
             // Queue the writer before retiring the old check. A fleet wake can otherwise
