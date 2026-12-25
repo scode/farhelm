@@ -857,7 +857,9 @@ fault_hooks! {
     /// (`Supervisor::restart_session_named`). Tests write the transcript from
     /// here, which places a save after any check the Restart could have made
     /// before the stop; the old agent's own stop handling cannot be relied on
-    /// to do it, since the sweep may end it with SIGKILL. `None` in production.
+    /// to do it, since the sweep may end it with SIGKILL. The old terminal's
+    /// history has not been read yet either, so a test can also hold back the
+    /// agent's last output until here. `None` in production.
     restart_stopped: Arc<dyn Fn() + Send + Sync>,
     /// See [`HostStartInterrupt`]. `None` in production.
     host_start_interrupt: HostStartInterrupt,

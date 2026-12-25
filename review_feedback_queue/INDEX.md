@@ -1739,10 +1739,6 @@ consequences.
   (`grid_output.rs:541`) could swap mouse modes or always send Off unnoticed; the `mouse-modes` fixture written for it
   is unused.
 
-- [`restart-seed-wait-untested.md`](restart-seed-wait-untested.md) — Test gap: `R-E956A` cites two tests
-  (`host_relaunches.rs:1786` and a direct `history_seed` call), but neither depends on the wait in `restart_seed`, nor
-  on its five-second bound.
-
 - [`omp-permission-test-checks-helper.md`](omp-permission-test-checks-helper.md) — Test evidence:
   `omp_approval_mode_witness_rejects_wrong_shapes` (`structured_launches.rs:2908`), cited by `R-Z7D9B`, never runs
   launch code and expects `yolo` as the default where the product uses `write`.

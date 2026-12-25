@@ -38,9 +38,9 @@ CONTRACT.
   settle: earlier ones are left to a later start and to Delete, so a wedged one never holds a Restart up, and the held
   host's own is R-5S878's (a directly integrated agent's settle is R-BQ832's).
 - R-9QPBX: Restart never settles a tab's launch record, and its sweep spares tab-marked processes.
-- R-E956A: Terminal Restart encodes scrollback after stop once caught up (or at 5 s) on the blocking pool (R-817Q5,
-  R-KTME5); direct agents copy their runtime's transcript before stopping with no wait, or read the newest settled
-  host's within a time limit (R-BQ832).
+- R-E956A: Terminal Restart encodes scrollback after stop once caught up and the exit record is processed (or at 5 s) on
+  the blocking pool (R-817Q5, R-KTME5); direct agents copy their runtime's transcript before stopping with no wait, or
+  read the newest settled host's within a time limit (R-BQ832).
 - R-PDDWJ: Beyond R-TK73X, the new launch starts in a new host through the create's start, at the previous size, seeded
   (when there is a seed) with the old history fitted to `MAX_SNAPSHOT` by dropping the oldest.
 - R-5S878: Once the new launch is published, Restart ends the old host and, once its end is confirmed, removes its
@@ -238,7 +238,8 @@ enforced_by:
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_host_that_hangs_or_hangs_up_is_not_read_now,
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_old_host_that_hangs_up_refuses_the_restart_for_now,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::the_seed_can_hold_what_the_old_program_printed_as_it_stopped,
-test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_restart_seed_holds_the_history_and_gives_the_emulator_back
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_restart_seed_holds_the_history_and_gives_the_emulator_back,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_restart_waits_for_the_stopped_programs_last_output
 
 ### R-PDDWJ: The new host and its seed
 
