@@ -5008,6 +5008,86 @@ class DiffSinceTest(unittest.TestCase):
         self.assertIn("website/CONTRACT.md", data_real["newly_routed"])
         self.assertIn("website/INTERNALS.md", data_real["newly_routed"])
 
+    NOTED_RULES = {"R-1SE55": "Restart keeps the conversation.", "R-2SE55": "Sessions expire."}
+
+    def noted_website(self, contract_rules: dict[str, str] | None, part: str) -> tuple[str, str]:
+        """Commit a `website` that implements sessions and marks `website/notes/` as bookkeeping, then an edit of the
+        part's second rule, which `website` neither cites nor enforces. Returns the two commits, `<base>` and `<prev>`.
+
+        `part` is the sessions part (built from NOTED_RULES) and `contract_rules` the rules of the website's CONTRACT.
+        Checks the premise of the tests below: the review at `<prev>` listed that CONTRACT by its rule titles only,
+        and because of the part.
+        """
+        files = base_files()
+        files["CONTRACT/sessions.md"] = part
+        files["website/CONTRACT.md"] = spec(
+            "Website", contract_rules,
+            'summary = "Docs site."\nimplements = ["sessions"]\n\n[[bookkeeping]]\npath = "website/notes/"\n'
+            'reason = "notes"\n\n[[docs]]\npage = "website/docs/sessions.mdx"\nparts = ["sessions"]',
+        )
+        files["website/notes/README.md"] = "# Notes\n"
+        files["website/check.py"] = "def test_restart(): pass\n"
+        self.assertEqual(check_errors(files), "", "premise: the fixture is check-clean")
+        self.repo.write(files)
+        base = self.repo.commit("a website that keeps notes")
+        self.repo.write({"CONTRACT/sessions.md": part.replace("Expiry detail.", "Revised.")})
+        prev = self.repo.commit("edit the other rule")
+        code, out, err = self.repo.cli("--json", "--diff", f"{base}..{prev}")
+        self.assertEqual(code, 0, err)
+        reviewed = {e["path"]: e for e in json.loads(out)["entries"]}["website/CONTRACT.md"]
+        self.assertEqual((reviewed["tier"], reviewed["reason"]), ("index", "implements changed part sessions"))
+        return base, prev
+
+    def test_bookkeeping_follow_up_does_not_hide_a_module_that_needs_heavier_reading(self):
+        """A bookkeeping file in the same follow-up does not hide that a changed rule makes a module required reading.
+
+        Why: `newly_routed` decides whether the follow-up review may be put off until the final one. A changed rule
+        makes the module's CONTRACT heavier under the reason it already had, so the only new reason was the note's
+        "owner", and the module passed for a bookkeeping addition. Spec: `website` cites the first rule of a part it
+        implements. A follow-up that adds a note there leaves `newly_routed` empty, although the note makes the
+        CONTRACT heavier too. One that also edits the first rule reports the CONTRACT, and not the INTERNALS, which
+        only the note brought in.
+        """
+        part = spec("Sessions", self.NOTED_RULES, details={"R-1SE55": "Restart detail.", "R-2SE55": "Expiry detail."})
+        base, prev = self.noted_website({"R-9WEB1": "Explains R-1SE55."}, part)
+        self.repo.write({"website/notes/one.md": "a note\n"})
+        note = self.repo.commit("add a note")
+        code, data, err = self.diff_since(f"{base}..{note}", prev)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(data["newly_routed"], [])
+        self.assertEqual({e["path"]: e for e in data["entries"]}["website/CONTRACT.md"]["tier"], "summary")
+
+        part = part.replace("Expiry detail.", "Revised.").replace("Restart detail.", "Revised too.")
+        self.repo.write({"CONTRACT/sessions.md": part})
+        head = self.repo.commit("edit the rule it cites")
+        code, data, err = self.diff_since(f"{base}..{head}", prev)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(data["newly_routed"], ["website/CONTRACT.md"])
+        contract = {e["path"]: e for e in data["entries"]}["website/CONTRACT.md"]
+        self.assertIn("(newly routed since ", " ".join([contract["reason"], *contract["also_reasons"]]))
+
+    def test_bookkeeping_follow_up_does_not_hide_heavier_reading_only_the_older_mapping_asks_for(self):
+        """The same holds when the follow-up removes what made the module's CONTRACT required reading.
+
+        Why: a listing under the older manifests and rules exists so that an edit cannot take the affected module out
+        of its own review, and a note beside that edit must not do it either. Spec: the first rule is enforced by a
+        test in `website`, whose CONTRACT does not cite it. A follow-up takes the test out of the rule and adds a
+        note. Only the older rule text makes the CONTRACT required reading, and it is reported as newly routed.
+        """
+        enforced = "enforced_by: test:website/check.py::test_restart"
+        part = spec("Sessions", self.NOTED_RULES, details={"R-2SE55": "Expiry detail."}).replace(
+            "enforced_by: review", enforced, 1
+        )
+        base, prev = self.noted_website(None, part)
+        self.repo.write({
+            "CONTRACT/sessions.md": part.replace("Expiry detail.", "Revised.").replace(enforced, "enforced_by: review"),
+            "website/notes/one.md": "a note\n",
+        })
+        head = self.repo.commit("drop the enforcing test, add a note")
+        code, data, err = self.diff_since(f"{base}..{head}", prev)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(data["newly_routed"], ["website/CONTRACT.md"])
+
     def test_empty_interdiff_and_shard_composition_and_usage_errors(self):
         """No-op interdiffs, `--shard` composition, error handling, and backward compatibility without `--since`.
 
