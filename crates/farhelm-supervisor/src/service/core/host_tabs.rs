@@ -836,8 +836,8 @@ impl Supervisor {
         match ended {
             Ok(()) => remove_tab_record(record).await,
             Err(why) => left_behind.push(format!(
-                "its terminal host, which keeps its record so that deleting the session ends it \
-                 ({why})"
+                "its terminal host, which keeps its record so that deleting the session may still \
+                 end it ({why})"
             )),
         }
         if let Err(why) = swept {
@@ -958,22 +958,26 @@ async fn remove_tab_record(record: &Path) {
 /// as for a startup placeholder, it depends on what the host does when a
 /// Delete asks it. One that answers and only has a screen this build can't
 /// restore is identified and ended by any such Delete too. Over one that does
-/// not answer, every Delete the app offers once the agent has ended refuses
-/// (R-1P2ZG), so the advice names the Delete that does work, one while the
-/// agent runs, which ends the process serving the socket (R-JTD92). Stop puts
-/// this text in its notice too, right after it ended the agent, which is why
-/// the advice says to restart it.
+/// not answer, or whose tag this build can't read, every Delete the app offers
+/// once the agent has ended refuses (R-JTD92, R-1P2ZG), so the advice names
+/// the Delete that does work, one while the agent runs, which ends the process
+/// serving the socket. Stop puts this text in its notice too, right after it
+/// ended the agent, which is why the advice says to restart it.
 ///
 /// Any of these Deletes needs the process to be known and refuses over another
 /// terminal's host, a record it cannot read or a child it cannot pin
 /// (R-EEMBV, R-M9NRD). It would be wrong to send the user there for a reason
-/// that may be one of those, so such a reason gets no advice.
+/// that may be one of those, so such a reason gets no advice. The unreadable
+/// record is known for what it is, and the refused close says so in its own
+/// words instead of asking here. The advice goes by this tab alone. Delete
+/// reads every record of the session, so another one that is damaged can
+/// still make it refuse, which is why neither advice promises the end.
 fn unreadable_tab_way_out(
     host: &HostTerminal,
     reason: &Unavailability,
     peer_known: bool,
 ) -> &'static str {
-    const ANY_DELETE: &str = "; deleting the session ends it";
+    const ANY_DELETE: &str = ". Deleting the session may end it";
     if host.adopted_process().is_some() {
         return ANY_DELETE;
     }
@@ -982,6 +986,7 @@ fn unreadable_tab_way_out(
     }
     match reason {
         Unavailability::Unidentified(_)
+        | Unavailability::UnreadableTabRecord(_)
         | Unavailability::NotScanned(_)
         | Unavailability::ChildUnpinned { .. } => "",
         Unavailability::Snapshot(_) => ANY_DELETE,
@@ -991,8 +996,9 @@ fn unreadable_tab_way_out(
         | Unavailability::Unstable
         | Unavailability::Replaced
         | Unavailability::ShutdownUnconfirmed
-        | Unavailability::EmulatorLost => {
-            "; to end it, delete the session while it is running (restart it first if it has \
+        | Unavailability::EmulatorLost
+        | Unavailability::UnreadableTag(_) => {
+            ". You can try deleting the session while it's running (restart it first if it has \
              ended)"
         }
     }
@@ -1012,6 +1018,8 @@ impl Supervisor {
     ///   one that is the agent's own runtime as well is refused.
     /// - **A host that cannot be read** is refused: whether its shell runs
     ///   cannot be told (the plan's D-16), and only Delete ends such a host.
+    ///   Over a tab whose record cannot be read Delete refuses too, so that
+    ///   refusal names the record instead.
     /// - **Only if dead**, for the reap: the runtime must have processed the
     ///   host's exit record (or seen its host end), checked again here under
     ///   the claim, unless an earlier close could not confirm the host ended.
@@ -1060,15 +1068,23 @@ impl Supervisor {
         if let Liveness::Unavailable { reason, peer } = tab.host.liveness()
             && !tab.end_failed
         {
-            return Err(RequestError::new(
-                ErrorKind::Conflict,
-                format!(
-                    "terminal tab {}'s terminal host cannot be read ({reason}), so it is left as \
-                     it is{}",
-                    truncate_for_error(tab_id),
+            let shown_id = truncate_for_error(tab_id);
+            let refusal = match &reason {
+                // Names the record because Delete refuses over it as well
+                // (R-M9NRD), so nothing in the app ends this tab. Repairing
+                // the record lets Delete work at once, but Close only after
+                // the supervisor's next start, the one time it is read here.
+                Unavailability::UnreadableTabRecord(error) => format!(
+                    "terminal tab {shown_id}'s saved record was damaged or unreadable when \
+                     Farhelm last started on this host ({error}), so Farhelm left it alone. \
+                     Deleting the session won't work either while that record can't be read"
+                ),
+                _ => format!(
+                    "terminal tab {shown_id} can't be read ({reason}), so Farhelm left it alone{}",
                     unreadable_tab_way_out(&tab.host, &reason, peer.is_some())
                 ),
-            ));
+            };
+            return Err(RequestError::new(ErrorKind::Conflict, refusal));
         }
         let closed = self.close_host_tab(entry, &tab, only_if_dead).await;
         if closed.is_ok() {
@@ -1457,7 +1473,8 @@ struct Pending {
 /// - anything that may run and cannot be used, a tag naming anything else,
 ///   a start that cannot be settled, or a record that cannot be read, is a
 ///   placeholder, which lists the tab and refuses its close (its session's
-///   Delete settles it from the record).
+///   Delete settles it from the record, and so refuses too while the record
+///   cannot be read, R-M9NRD).
 ///
 /// Never fails. Every record whose socket the scan found nothing at is
 /// settled, all at once ([`settle_tab`] says what that costs).
@@ -1509,9 +1526,7 @@ pub(super) async fn adopt_tab_hosts(
                 HostTab::placeholder(
                     &tab_id,
                     &path,
-                    Unavailability::Unidentified(format!(
-                        "its launch record cannot be read, so its socket is not known: {why}"
-                    )),
+                    Unavailability::UnreadableTabRecord(why),
                     None,
                 )
             }
@@ -1761,7 +1776,7 @@ async fn settle_tab(
                 connection.peer(),
             ),
             Err(unreadable) => placeholder(
-                Unavailability::Unidentified(format!("its tag cannot be read: {unreadable}")),
+                Unavailability::UnreadableTag(unreadable.to_string()),
                 connection.peer(),
             ),
         },
@@ -1900,8 +1915,8 @@ mod tests {
     /// Specified: a tab whose handle holds its adopted process is ended by
     /// any Delete. For one without, a startup placeholder or a runtime whose
     /// process was never named, the advice names a Delete while the agent
-    /// runs when the host merely did not answer and its process is known, any
-    /// Delete when the host answered with a screen that can't be restored,
+    /// runs when the host merely did not answer, or its tag can't be read, and
+    /// its process is known, any Delete when the host answered with a screen that can't be restored,
     /// and nothing when the process is unknown or the reason does not say
     /// whose host it is.
     #[farhelm_testtrace::test]
@@ -1911,22 +1926,25 @@ mod tests {
         let held = HostTerminal::gone_for_test(this).unavailable_again(Unavailability::Busy, None);
         assert_eq!(
             unreadable_tab_way_out(&held, &Unavailability::Busy, false),
-            "; deleting the session ends it"
+            ". Deleting the session may end it"
         );
 
         let never_adopted = HostTerminal::unavailable(socket, Unavailability::Busy, Some(this));
         let advice =
             |reason, peer_known| unreadable_tab_way_out(&never_adopted, &reason, peer_known);
-        let while_it_runs = "; to end it, delete the session while it is running (restart it \
+        let while_it_runs = ". You can try deleting the session while it's running (restart it \
                              first if it has ended)";
         assert_eq!(advice(Unavailability::Busy, true), while_it_runs);
         assert_eq!(advice(Unavailability::Busy, false), "");
+        let unread_tag = || Unavailability::UnreadableTag("a newer release's".into());
+        assert_eq!(advice(unread_tag(), true), while_it_runs);
+        assert_eq!(advice(unread_tag(), false), "");
         let unread_screen = || {
             Unavailability::Snapshot(farhelm_terminal_emulator::SnapshotError::UnknownVersion(9))
         };
         assert_eq!(
             advice(unread_screen(), true),
-            "; deleting the session ends it"
+            ". Deleting the session may end it"
         );
         assert_eq!(advice(unread_screen(), false), "");
         let never_named = HostTerminal::unnamed_for_test(Unavailability::Busy);
@@ -1940,11 +1958,15 @@ mod tests {
         );
         for reason in [
             Unavailability::Unidentified("tagged for another terminal".into()),
+            Unavailability::UnreadableTabRecord("damaged".into()),
             Unavailability::NotScanned("no scan".into()),
             Unavailability::ChildUnpinned { pid: 2 },
         ] {
             assert_eq!(advice(reason.clone(), true), "", "{reason:?}");
         }
+        // The placeholder's address is the record's path, so a retry would
+        // look for a host where there is none (R-NN9S9).
+        assert!(!Unavailability::UnreadableTabRecord("damaged".into()).may_pass());
     }
 
     /// The tab `tab_id` stamped `created_ns` whose runtime is `host`.

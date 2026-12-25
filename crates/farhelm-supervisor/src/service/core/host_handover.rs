@@ -1685,9 +1685,7 @@ pub(super) fn unavailability(why: &WhyUnavailable) -> Unavailability {
         WhyUnavailable::Connect(reason) => Unavailability::Connect(reason.clone()),
         WhyUnavailable::Busy => Unavailability::Busy,
         WhyUnavailable::Info(error) => Unavailability::Request(error.clone()),
-        WhyUnavailable::Tag { tag, .. } => {
-            Unavailability::Unidentified(format!("its tag cannot be read: {tag}"))
-        }
+        WhyUnavailable::Tag { tag, .. } => Unavailability::UnreadableTag(tag.to_string()),
     }
 }
 

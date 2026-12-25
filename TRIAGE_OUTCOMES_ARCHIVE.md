@@ -70106,3 +70106,23 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `muyyyzsuvquk`, bookmark
   `plan/tab-closes-ask-and-report/05-no-terminal-during-yolo`,
   [#6341](https://github.com/scode/farhelm/pull/6341/changes).
+
+## damaged-tab-close-advice-cannot-work.md
+
+- Outcome: `fix spec+code`
+- Assessment: A shell tab's saved record is damaged, so the tab cannot be closed. Farhelm tells you deleting the session
+  will end it, but Delete refuses because of the same damaged record. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. Close answers any unavailable tab with "so it is left as it is; deleting the session
+  ends it" (service/core/host_tabs.rs:1012-1023). An unreadable record becomes such a tab (around 1457-1468). Delete
+  then fails reading the same record (session_hosts.rs around 437-443), as R-M9NRD requires. R-06A3M in
+  host_handover/CONTRACT.md repeats the wrong promise. Not verified: Not run; how a record gets damaged in practice was
+  not established. Bucket: `other`. `other` fits: wrong advice after rare file damage, with nothing lost.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix spec+code`. Rules to change: R-06A3M.
+- Completion criteria: Give tabs with an unreadable record their own message that says the record is damaged and names
+  it, and correct the sentence in R-06A3M. About 40 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `ztsnyvnoqpvq`, bookmark
+  `plan/tab-closes-ask-and-report/06-damaged-tab-record`,
+  [#6342](https://github.com/scode/farhelm/pull/6342/changes).

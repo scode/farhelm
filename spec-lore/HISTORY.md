@@ -1069,6 +1069,13 @@ retired: R-CVE73
   over the very tab they had just agreed to close, and only a Restart first got rid of it; source: triage outcome
   `trailing-hung-shell-tab-blocks-close-and-delete.md` and the maintainer's planning answers of 2026-12-24 for the
   `deletes-finish-or-say-why` plan.
+- 2026-12-24 (R-06A3M): the maintainer decided that a refused close of a tab whose record is damaged says so and names
+  the record, and that the rule stops promising that Delete ends such a tab (the triage outcome
+  `damaged-tab-close-advice-cannot-work`). Delete reads the same record and refuses as well (R-M9NRD). Close says of a
+  tab whose process Farhelm knows only that Delete may end it, because a damaged record elsewhere in the session makes
+  Delete refuse too. For a host that does not answer, or whose tag cannot be read, it names a Delete while the agent
+  runs; the `deletes-finish-or-say-why` plan chose that for a host that does not answer. Source: triage and planning
+  answers for the `tab-closes-ask-and-report` plan.
 - 2026-12-24 (R-CR7XB, R-0CP42, R-3VXG8, R-9H18Q): the maintainer decided that Replace asks while the session has an
   open terminal tab even with Skip session confirmations on ("Replace asks when tabs are open, as Delete does"), from
   its menu, the top row and the recovery card. Before, the switch skipped every Replace question, and the card replaced
