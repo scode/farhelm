@@ -1078,8 +1078,8 @@ impl Core {
             // count stderr too, so stderr written while the line was coming
             // puts its real start earlier than this. Later only errs toward
             // giving up on an adopted clear (`Delivery::Inherited`).
-            // Only read for a line this piece drops, which is never one
-            // being skipped.
+            // Only read for a line this piece drops or completes, which is
+            // never one being skipped.
             let line_start = at.saturating_sub(self.stdout.partial.len() as u64);
             at += len as u64;
             self.offset = at;
@@ -1097,7 +1097,7 @@ impl Core {
                 self.dropped_line(head, line_start, now_ms);
             }
             for line in lines {
-                self.on_stdout_line(&line, now_ms);
+                self.on_stdout_line(&line, Some(line_start), now_ms);
             }
         }
     }
@@ -1113,7 +1113,15 @@ impl Core {
         }
     }
 
-    fn on_stdout_line(&mut self, line: &[u8], now_ms: u64) {
+    /// Hand the driver one line of stdout, unless it is blank.
+    ///
+    /// `start` is the output position it began at, as near as
+    /// [`Self::on_stdout`] can place it. Should the line be a damaged
+    /// message, that says which of the driver's requests it cannot have
+    /// answered ([`Self::unsent_through`]). `None` marks the unfinished last
+    /// line of a stdout that closed, which never counts as lost output
+    /// ([`DirectAgentDriver::on_line`]).
+    fn on_stdout_line(&mut self, line: &[u8], start: Option<u64>, now_ms: u64) {
         if line.iter().all(u8::is_ascii_whitespace) {
             return;
         }
@@ -1125,8 +1133,15 @@ impl Core {
         let mut out = self.output_effects(now_ms);
         // A single host record can contain several replies. Each needs
         // its own position, stable even if replay splits the record.
-        self.driver
-            .on_line(line, &self.plan, now_ms, &mut out, self.offset);
+        let unsent = start.map(|start| self.unsent_through(start));
+        self.driver.on_line(
+            line,
+            unsent.as_deref(),
+            &self.plan,
+            now_ms,
+            &mut out,
+            self.offset,
+        );
         self.apply(out, now_ms);
     }
 
@@ -1346,7 +1361,7 @@ impl Core {
                 if let Some(line) = last
                     && opened
                 {
-                    self.on_stdout_line(&line, now_ms);
+                    self.on_stdout_line(&line, None, now_ms);
                 }
                 // Whether the agent still lives is known only once its exit
                 // arrives or the grace runs out ([`Self::settle_closed_output`]).

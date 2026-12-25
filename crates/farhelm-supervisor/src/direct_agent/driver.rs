@@ -406,9 +406,21 @@ pub(crate) trait DirectAgentDriver: Send {
     fn begin(&mut self, plan: &LaunchPlan, out: &mut Effects);
     /// One line of stdout without its newline. `end_offset` is the host's
     /// output position after the line, including the newline if present.
+    ///
+    /// A line can be a message too damaged to read. If the driver may have
+    /// been waiting for it, or the agent waits for its answer, the line is
+    /// lost output and is handled as [`Self::on_gap`] handles it, with
+    /// `unsent` counted from where the line began, as for
+    /// [`Self::on_dropped`]. The driver warns viewers itself, since only it
+    /// can tell that the line was damaged.
+    ///
+    /// `unsent` is `None` for the unfinished last line that stdout closed
+    /// on. What waits is then settled by the agent's exit or the error for a
+    /// closed stdout, so a damaged one is never lost output.
     fn on_line(
         &mut self,
         line: &[u8],
+        unsent: Option<&[OutboundKind]>,
         plan: &LaunchPlan,
         now_ms: u64,
         out: &mut Effects,
@@ -429,8 +441,9 @@ pub(crate) trait DirectAgentDriver: Send {
     /// Output was lost (an `OutputGap`): whatever the driver was waiting
     /// for may have gone with it, unless the request it waits for has not
     /// reached the agent yet. Anything the agent said unasked may have gone
-    /// too, whatever was still unsent. A driver may also run this for a dropped
-    /// stdout line it cannot rule out ([`Self::on_dropped`]). `unsent`
+    /// too, whatever was still unsent. A driver may also run this for a
+    /// stdout line that was dropped ([`Self::on_dropped`]) or too damaged to
+    /// read ([`Self::on_line`]) and that it cannot rule out. `unsent`
     /// lists the kinds of the messages that wait to be handed to this
     /// connection, oldest first, together with any an earlier connection
     /// handed over that the host's `Info` at the latest reconnect proved

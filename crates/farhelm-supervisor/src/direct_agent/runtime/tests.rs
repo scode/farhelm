@@ -6320,6 +6320,96 @@ fn an_overlong_answer_to_a_clear_ends_the_clear() {
     }
 }
 
+/// Why: a clear waits for the agent's answer to its `session/new`, and a
+/// damaged answer used to leave it waiting for good, with every prompt held
+/// and Restart refused (R-2G0T3, R-BWGME). But a damaged line that came
+/// before the agent got the request cannot be its answer. Giving up on the
+/// clear then would let the request go out anyway, and the agent open a
+/// conversation the session no longer expects (R-650Q4).
+///
+/// Specified: once the clear's request was handed to the agent, a damaged
+/// answer warns that a message was ignored and that the conversation was not
+/// cleared, with no `OutputGap`, and the session stays in `s1`. With the
+/// request still unsent, a damaged line only warns that a message was
+/// ignored, and the agent's later answer switches the session to `s2`.
+#[test]
+fn a_damaged_answer_to_a_clear_ends_the_clear_only_once_it_was_sent() {
+    let damaged =
+        b"{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"sessionId\":\"s2\",\"note\":\"\\ud83d\"}}\n";
+    for handed_over in [true, false] {
+        let mut core = idle_with_history();
+        core.on_input(DirectAgentInput::NewConversation, 5)
+            .expect("an idle session clears");
+        core.assign(1_000);
+        let (start, _) = core.next_unsent().expect("the clear's session/new");
+        if handed_over {
+            core.mark_sent(start);
+        }
+        core.take_fresh();
+        stdout(&mut core, damaged, 6);
+        let events = core.take_fresh();
+        let said = warnings(&events);
+        assert_eq!(
+            said[0],
+            "Farhelm ignored an unreadable message from the agent."
+        );
+        assert_eq!(
+            said.iter().any(|text| text.contains("not cleared")),
+            handed_over,
+            "{said:?}"
+        );
+        assert!(!events.contains(&DirectAgentOutput::OutputGap { omitted: None }));
+        stdout(&mut core, first_clear_answer(true), 7);
+        assert_eq!(
+            saved_conversation(&mut core).as_deref(),
+            Some(if handed_over { "s1" } else { "s2" })
+        );
+    }
+}
+
+/// Why: an agent stopped in the middle of writing a message leaves an
+/// unfinished last line. Its exit already settles everything that waits, so
+/// taking that line for a damaged answer would add nothing but a wrong
+/// ending: a Guarded clear cut short after its new conversation opened fails
+/// the session, and an ordinary exit would read as an error (R-N0Z5E,
+/// R-2G0T3).
+///
+/// Specified: in a Guarded clear whose new conversation has opened, the
+/// unfinished line `{"jsonrpc"`, the closing of stdout and the agent's exit
+/// leave the session Exited. The same line with its newline fails the run,
+/// so the two are told apart by the line being finished.
+#[test]
+fn an_unfinished_last_line_is_no_damaged_message() {
+    use crate::direct_agent::checkpoint::tests::clearing_core;
+    for finished in [false, true] {
+        let mut core = clearing_core(true);
+        let (start, _) = core.next_unsent().expect("the clear's mode switch");
+        core.mark_sent(start);
+        stdout(&mut core, b"{\"jsonrpc\"", 1_021);
+        if finished {
+            stdout(&mut core, b"\n", 1_022);
+            assert!(
+                failed_for_lost_clear_setup(&core),
+                "{:?}",
+                core.status().phase
+            );
+            continue;
+        }
+        core.on_stream_closed(Stream::Stdout, 1_022);
+        assert!(!failed_for_lost_clear_setup(&core));
+        core.on_exited(ChildExit::Code(0), 1_023);
+        assert_eq!(
+            DirectStatus {
+                link: Link::Connected,
+                core: Some(core.status()),
+                refused_before: false,
+            }
+            .session_status(),
+            SessionStatus::Exited { exit_code: Some(0) }
+        );
+    }
+}
+
 /// Why: a clear's setup steps wait on the agent's answer too; one dropped
 /// for running past the bound must end the wait the way a journal gap
 /// does (R-2G0T3), rather than leave the clear setting up for good. For a

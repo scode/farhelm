@@ -594,32 +594,6 @@
   rows are missing, keep the message under Up instead of in the box, as for a take-back. About 40 lines, tests included.
 - Execution: planned in `plans/queue/keep-typed-messages.md`
 
-## trailing-broken-line-permission-request-unanswered.md
-
-- Outcome: `fix spec+code`
-- Assessment: You work with an agent in the Farhelm interface and it asks permission for an edit whose text contains one
-  damaged character, such as half an emoji. Farhelm can't read the message and skips it with at most a brief notice, so
-  you never see the question and the agent waits forever. You have to cancel or restart to go on; if the damaged message
-  was the end of a turn, cancelling doesn't help and only Restart does. Confirmed. Checked on main (`230cbcdb1`) by
-  reading the code, not reproduced. A line that starts as JSON but doesn't parse only clears the kept tool actions and
-  shows a notice (crates/farhelm-supervisor/src/direct_agent/acp.rs:5067-5078). An over-long line is checked first:
-  unless it is a plain notification, it counts as lost output and recovery runs (acp.rs:5477-5498, 5357-5475), so the
-  turn can be cancelled and changes are given up. The damaged line's envelope could be checked the same way but isn't.
-  R-2G0T3 states the current treatment on purpose: such a line has 'the effect of a notification dropped past 4 MiB'.
-  The later note's correction about cancelling follows from the turn not being marked uncertain. Not verified: Whether
-  any shipped agent writes such a line for a request or an answer. The code's own comment treats half an emoji in a diff
-  as a real cause. Bucket: `high`. high is defensible because the session hangs without an explanation; other if
-  likelihood weighs more, since no agent was seen doing it.
-- Decision: One question settled 29 findings: "Should one slow, failed or oversized thing be kept from breaking or
-  blocking everything around it?" The maintainer chose "Fix all" on 2026-12-24: Farhelm retries a failed check before
-  giving up, does slow work without holding up other actions, and refuses an oversized request instead of dropping the
-  connection. Whatever it does to be faster falls back to the slower way when it fails. For this finding that means
-  `fix spec+code`. Rules to change: R-2G0T3, R-GB1W8.
-- Completion criteria: Send a damaged line that isn't clearly a notification through the same recovery as an over-long
-  one, and add that to R-2G0T3. Alternatively, or as well, repair half an emoji before parsing, which keeps the message
-  and avoids the loss. About 70 lines, tests included. The rule states the behavior.
-- Execution: planned in `plans/queue/direct-approvals-show-the-action.md`
-
 ## trailing-retracting-missing-before-clear.md
 
 - Outcome: `fix spec+code`

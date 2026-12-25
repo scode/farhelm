@@ -425,10 +425,6 @@ consequences.
   reconnect whose snapshot omits earlier rows, a prompt the agent may have run returns to the editor as "not received"
   (`direct_agent/view.rs:596`, `:2997`), inviting a second run; `R-A70GF` and `R-6A50T` disagree about it.
 
-- [`trailing-broken-line-permission-request-unanswered.md`](trailing-broken-line-permission-request-unanswered.md) — A
-  `session/request_permission` or an answer on a line that does not parse is skipped like a notification
-  (`direct_agent/acp.rs:4722`), so the agent waits forever while the session shows Working.
-
 - [`trailing-retracting-missing-before-clear.md`](trailing-retracting-missing-before-clear.md) — `Retracting` lacks
   `before_clear` tracking in `run_slash`, so this viewer's own `/clear` after Escape retraction followed by reconnect
   can put a pre-`/clear` prompt back into the empty editor with `UNSENT_TEXT`.
