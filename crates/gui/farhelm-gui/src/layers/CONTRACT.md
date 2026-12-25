@@ -3,7 +3,7 @@ summary = "The layer manager and notices: the one owner of overlays (dialogs, po
 depends = ["crates/farhelm-helm-client","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/desktop","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/store"]
 wire_depends = ["crates/farhelm-helm/src/notices","crates/farhelm-helm/src/ui_channel"]
 implements = ["keyboard-focus","desktop-chrome-and-ui","agent-cli-approvals","terminal-links","file-links","notifications-alerts","notifications-notices","hosts-ui","helm-connection","launcher-flow","templates-quick-launch","session-status-row","open-url-and-tunnels","direct-agents","session-list","session-view","checkouts-trash"]
-implements_rules = ["R-GP73S","R-6VHWT","R-E34JP"]
+implements_rules = ["R-GP73S","R-6VHWT","R-E34JP","R-BBMQG"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/layers_tests.rs"

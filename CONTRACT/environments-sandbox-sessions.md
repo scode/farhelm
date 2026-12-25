@@ -171,7 +171,7 @@ Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessi
 - R-9DAVH: A session's sandbox Delete, the whole-sandbox Delete and Retry each answer within 20 seconds and carry on
   past that.
 - R-1CJK0: A session Delete still running at 20 s answers that it may still delete the session (and sandbox); the list
-  later shows the outcome.
+  later shows the outcome, and the notices bell the reason if it failed or could not be confirmed.
 - R-6T8VQ: A late "nothing decided" does not offer the whole-sandbox Delete at once; the next Delete offers it once the
   sandbox shows not connected.
 - R-AJ1SR: A late whole-sandbox Delete shows the sandbox as being deleted; a later failure shows Retry only if the seal
@@ -813,7 +813,7 @@ test:crates/farhelm-helm/src/agent_requests.rs::a_whole_environment_delete_answe
 ### R-1CJK0: A slow session Delete
 
 The list then shows how it ended, without the count of other sessions the sandbox holds. A Delete that decided nothing
-leaves the session listed to delete again.
+leaves the session listed to delete again, with the reason in the notices bell (R-CP3RF).
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::an_environment_delete_answers_at_the_bound_and_its_late_answer_lands,

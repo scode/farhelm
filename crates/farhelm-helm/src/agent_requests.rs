@@ -1137,9 +1137,10 @@ fn transport_outcome(error: &anyhow::Error, mutating: bool) -> Option<AgentOutco
 /// performing it.
 ///
 /// Attached as anyhow context at the read itself, and consulted by
-/// [`transport_outcome`], which is the only reader. Clone, delete and prompt
+/// [`transport_outcome`], and for the user's Replace by
+/// `sessions::outcome_is_unconfirmed`. Clone, delete, prompt and Replace
 /// gather source or target facts before dispatch. Without this marker a
-/// supervisor that mishandles that read would tell the agent its mutation
+/// supervisor that mishandles that read would tell the caller its mutation
 /// might have happened — the one thing that is certainly untrue at that
 /// point, since nothing has been sent to any target yet.
 ///
@@ -1152,7 +1153,7 @@ fn transport_outcome(error: &anyhow::Error, mutating: bool) -> Option<AgentOutco
 /// source could not be read" from "your clone could not be created".
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
-struct ReadOnlyPhase(&'static str);
+pub(crate) struct ReadOnlyPhase(pub(crate) &'static str);
 
 /// Whether `origin`'s connection is still the one this host row is served
 /// by.
@@ -8658,7 +8659,8 @@ mod tests {
             notices.iter().any(|notice| notice.host == Some(host)
                 && notice.content
                     == crate::notices::NoticeContent::LateDelete {
-                        detail: detail.into()
+                        detail: detail.into(),
+                        problem: None,
                     }),
             "{notices:?}"
         );
@@ -21416,7 +21418,8 @@ mod tests {
         /// the bound.
         const SESSION_DELETE_CARRIES_ON: &str = "deleting this session did not finish within 20 \
              seconds; it may still delete the session, along with the environment if this was its \
-             last session, and the session list will show the result";
+             last session. The session list will show the result, and if Delete fails or can't be \
+             confirmed, Notifications will say why";
 
         /// The 504 of a warned whole-environment Delete still running at the
         /// bound.
@@ -21675,8 +21678,10 @@ mod tests {
                             notices.into_iter().find(|notice| {
                                 notice.host == Some(owned)
                                     && matches!(&notice.content,
-                                        farhelm_proto::notices::NoticeContent::LateDelete { detail }
-                                        if detail == CHECKOUT_NOTICE)
+                                        farhelm_proto::notices::NoticeContent::LateDelete {
+                                            detail,
+                                            problem: None,
+                                        } if detail == CHECKOUT_NOTICE)
                             })
                         },
                         || "the environment's checkout notice did not reach the feed".into(),
@@ -21727,6 +21732,177 @@ mod tests {
             assert!(registered(&h, owned).await, "the environment stays");
         }
 
+        /// Why: the 504 told the user that this Delete may still finish, so
+        /// one that does not must say so in the notices bell, and must say
+        /// honestly whether the session may be gone. Most of these endings
+        /// come from the helm itself, and a user who reads "failed" where the
+        /// request was sent, or "could not be confirmed" where nothing ever
+        /// left, would act on something untrue (R-068V0, R-T9JPD).
+        ///
+        /// Spec: for each way the Delete of one session can end without
+        /// success after its 504 at `HOST_REPLY_BOUND`, the bell gains a
+        /// notice under the environment's host with the session's title.
+        /// While it waited for its host's turn, the environment stopped being
+        /// connected, or the turn never came: failed, saying that nothing was
+        /// deleted, with the environment's supervisor never asked. The
+        /// environment sealed but its destruction failed: failed, with the
+        /// provider's reason. The connection ended, or the reply deadline
+        /// passed, with the request at the supervisor: unconfirmed, saying
+        /// that Farhelm cannot tell. Each says which of these it was.
+        #[farhelm_testtrace::test]
+        async fn a_late_environment_delete_that_does_not_succeed_says_why_in_the_bell() {
+            use farhelm_proto::notices::{LateAction, LateOutcome, LateProblem, NoticeContent};
+
+            #[derive(Clone, Copy, Debug, PartialEq)]
+            enum End {
+                NotConnected,
+                NoTurn,
+                DestructionFailed,
+                ConnectionLost,
+                NoAnswer,
+            }
+            for (end, outcome, words) in [
+                (
+                    End::NotConnected,
+                    LateOutcome::Failed,
+                    "cannot reach this environment's own Farhelm right now, so nothing was deleted",
+                ),
+                (
+                    End::NoTurn,
+                    LateOutcome::Failed,
+                    "nothing was deleted: This host is busy",
+                ),
+                (
+                    End::DestructionFailed,
+                    LateOutcome::Failed,
+                    "refused the removal",
+                ),
+                (
+                    End::ConnectionLost,
+                    LateOutcome::Unconfirmed,
+                    "ended before it answered, so Farhelm cannot tell whether the session was deleted",
+                ),
+                (
+                    End::NoAnswer,
+                    LateOutcome::Unconfirmed,
+                    "did not answer in time; Farhelm cannot tell whether the session was deleted",
+                ),
+            ] {
+                let (h, _, _, containers) = container_fleet().await;
+                let destruction = hold_destruction(&containers);
+                containers
+                    .fail_destroy
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                let (client_side, peer) = tokio::io::duplex(64 * 1024);
+                // Only the sealing answer is ever sent; the other requests
+                // that arrive stay unanswered.
+                let (answer, release) = if end == End::DestructionFailed {
+                    (Answer::Sealed, None)
+                } else {
+                    (
+                        Answer::Deleted(1),
+                        Some(Arc::new(tokio::sync::Notify::new())),
+                    )
+                };
+                let (seen, arrived) = spawn_seal_responder_holding(peer, answer, release);
+                let mut one = session("one", 50);
+                one.title = "Fix the build".into();
+                let owned = owned_environment(
+                    &h,
+                    farhelm_proto::ProviderKind::Podman,
+                    client_side,
+                    vec![one, session("two", 51)],
+                )
+                .await;
+                let never_asked = matches!(end, End::NotConnected | End::NoTurn);
+                let mut turn = None;
+                if never_asked {
+                    turn = Some(h.manager.environment_delete_turn(owned).await);
+                }
+
+                tokio::time::pause();
+                let call = spawn_environment_delete(&h, owned, "one", ENVIRONMENT_DELETE);
+                if end == End::DestructionFailed {
+                    premise(&destruction.entered, "the seal's destruction began").await;
+                } else if !never_asked {
+                    premise(&arrived, "the Delete reached the environment's supervisor").await;
+                }
+                carries_on_at_the_bound(call, SESSION_DELETE_CARRIES_ON).await;
+                assert!(
+                    h.store.notices().await.unwrap().notices.is_empty(),
+                    "{end:?}: nothing to report before the Delete ends"
+                );
+
+                // The two deadlines count from the start of the request, so a
+                // whole one more is enough to pass it.
+                match end {
+                    End::NoTurn => {
+                        tokio::time::advance(crate::sessions::ENVIRONMENT_DELETE_TURN_WAIT).await;
+                    }
+                    End::NoAnswer => {
+                        tokio::time::advance(crate::sessions::ENVIRONMENT_DELETE_REPLY_DEADLINE)
+                            .await;
+                    }
+                    End::NotConnected | End::DestructionFailed | End::ConnectionLost => {}
+                }
+                tokio::time::resume();
+                match end {
+                    End::NotConnected => {
+                        assert!(
+                            h.manager
+                                .hold_connection(
+                                    owned,
+                                    HostState::Stopped {
+                                        start_failed: None,
+                                        waiting_for_place: false,
+                                    },
+                                )
+                                .await
+                        );
+                        drop(turn.take());
+                    }
+                    End::DestructionFailed => destruction.release.notify_one(),
+                    End::ConnectionLost => h.fleet.kill_connection(owned),
+                    End::NoTurn | End::NoAnswer => {}
+                }
+
+                let (detail, problem) = poll_until(
+                    || async {
+                        let notices = h.store.notices().await.unwrap().notices;
+                        notices.into_iter().find_map(|notice| match notice.content {
+                            NoticeContent::LateDelete { detail, problem }
+                                if notice.host == Some(owned) =>
+                            {
+                                Some((detail, problem))
+                            }
+                            _ => None,
+                        })
+                    },
+                    || format!("{end:?}: the reason did not reach the feed"),
+                )
+                .await;
+                assert_eq!(
+                    problem,
+                    Some(LateProblem {
+                        action: LateAction::Delete,
+                        outcome,
+                        session_title: "Fix the build".into(),
+                    }),
+                    "{end:?}: {detail}"
+                );
+                assert!(detail.contains(words), "{end:?}: {detail}");
+                if outcome == LateOutcome::Unconfirmed {
+                    assert!(!detail.contains("nothing was deleted"), "{detail}");
+                }
+                assert_eq!(
+                    seen.lock().unwrap().is_empty(),
+                    never_asked,
+                    "{end:?}: whether the environment's supervisor was asked"
+                );
+                assert!(registered(&h, owned).await, "{end:?}: the host stays");
+            }
+        }
+
         /// Why: the warned whole-environment Delete destroys the machine
         /// through host removal's provider calls, which can outlast the GUI's
         /// channel watchdog; it must answer at the bound, show the host as
@@ -21738,7 +21914,8 @@ mod tests {
         /// shows `Deleting` with no failure, still registered and its
         /// provisioning lock held, and its supervisor is never asked. Once
         /// released: a destruction that succeeds forgets the host; one that
-        /// fails leaves the host registered and no longer `Deleting`.
+        /// fails leaves the host registered and no longer `Deleting`. Neither
+        /// adds a notice to the bell (R-3575J).
         #[farhelm_testtrace::test]
         async fn a_whole_environment_delete_answers_at_the_bound_and_carries_on() {
             for fails in [false, true] {
@@ -21786,6 +21963,10 @@ mod tests {
                 } else {
                     await_unregistered(&h, owned).await;
                 }
+                assert!(
+                    h.store.notices().await.unwrap().notices.is_empty(),
+                    "fails {fails}: the bell reports only the Delete of one session"
+                );
                 assert_eq!(destroys(&containers), 1, "fails {fails}");
                 assert!(
                     seen.lock().unwrap().is_empty(),

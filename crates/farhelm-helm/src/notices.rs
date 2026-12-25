@@ -10,6 +10,7 @@ use crate::{AppState, http_error, manager};
 use anyhow::Context;
 use axum::extract::State;
 use axum::response::IntoResponse;
+use farhelm_proto::notices::{LateAction, LateProblem};
 use farhelm_proto::{CheckoutTrashListing, LIST_SESSIONS_CAP};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -375,6 +376,21 @@ fn reconcile_condition(
     Ok(true)
 }
 
+/// Bound the text a late Delete or Replace problem saves, which can carry an arbitrarily long message from a
+/// supervisor. Both ends survive, because a failed Replace names its two sessions at the start and says what to do about
+/// them at the end.
+fn bounded_late_text(text: &str) -> String {
+    /// Kept at each end: ample for two session IDs and the words around them.
+    const EDGE: usize = 1000;
+    let length = text.chars().count();
+    if length <= 2 * EDGE {
+        return text.to_owned();
+    }
+    let head: String = text.chars().take(EDGE).collect();
+    let tail: String = text.chars().skip(length - EDGE).collect();
+    format!("{head} … {tail}")
+}
+
 /// First observation time for a new notice. Recurrences keep the existing date.
 fn raised_now() -> i64 {
     std::time::SystemTime::now()
@@ -588,7 +604,10 @@ impl HelmStore {
     ) -> anyhow::Result<()> {
         self.conn()
             .call("late Delete notice task panicked", move |conn| {
-                let content = serde_json::to_string(&NoticeContent::LateDelete { detail })?;
+                let content = serde_json::to_string(&NoticeContent::LateDelete {
+                    detail,
+                    problem: None,
+                })?;
                 let changed = conn.execute(
                     "INSERT INTO notices (host_id, kind, condition_key, raised_at, read, resolved, content)
                      VALUES (?1, 'late_delete', ?2, ?3, 0, 0, ?4)
@@ -598,6 +617,48 @@ impl HelmStore {
                 if changed != 0 {
                     events.bump();
                 }
+                Ok(())
+            })
+            .await
+    }
+
+    /// Persist why a Delete or Replace that outlasted its reply deadline failed or could not be confirmed (R-068V0),
+    /// then wake the feed.
+    ///
+    /// Each action on a session has one such notice, under a condition key apart from the cleanup notice's
+    /// ([`Self::record_late_delete`]), so neither can hide the other. A newer problem replaces the older as a new row:
+    /// closing a panel that showed the old one marks the old ID read, which must not acknowledge the new one.
+    pub(crate) async fn record_late_problem(
+        &self,
+        key: crate::store::SessionKey,
+        detail: String,
+        problem: LateProblem,
+        events: Arc<manager::FleetEvents>,
+    ) -> anyhow::Result<()> {
+        self.conn()
+            .call("late Delete or Replace problem task panicked", move |conn| {
+                let action = match problem.action {
+                    LateAction::Delete => "delete",
+                    LateAction::Replace => "replace",
+                };
+                let content = serde_json::to_string(&NoticeContent::LateDelete {
+                    detail: bounded_late_text(&detail),
+                    problem: Some(LateProblem {
+                        session_title: bounded_late_text(&problem.session_title),
+                        ..problem
+                    }),
+                })?;
+                conn.execute(
+                    "INSERT OR REPLACE INTO notices (host_id, kind, condition_key, raised_at, read, resolved, content)
+                     VALUES (?1, 'late_delete', ?2, ?3, 0, 0, ?4)",
+                    rusqlite::params![
+                        key.host,
+                        format!("{action}-problem:{}", key.session_id),
+                        raised_now(),
+                        content
+                    ],
+                )?;
+                events.bump();
                 Ok(())
             })
             .await
@@ -673,8 +734,8 @@ pub(crate) async fn marks(
             let tx = conn.transaction()?;
             let changed = {
                 let sql = match body.action {
-                    // A late Delete is an event. Once read, it has no active
-                    // condition to resolve and is available to Clear resolved.
+                    // A late Delete or Replace is an event. Once read, it has no
+                    // active condition to resolve and is available to Clear resolved.
                     MarkAction::Read => {
                         "UPDATE notices SET read = 1,
                         resolved = CASE WHEN kind = 'late_delete' THEN 1 ELSE resolved END
@@ -711,6 +772,7 @@ pub(crate) mod tests {
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
+    use farhelm_proto::notices::LateOutcome;
     use farhelm_proto::{ArchivedCheckout, CheckoutTrashIssue, CheckoutTrashStuck, ControlMsg};
     use futures_util::FutureExt;
     use tower::ServiceExt;
@@ -1142,6 +1204,177 @@ pub(crate) mod tests {
         assert!(harness.store.notices().await.unwrap().notices[0].resolved);
         mark(&harness, "clear_resolved", &ids).await;
         assert!(harness.store.notices().await.unwrap().notices.is_empty());
+    }
+
+    /// Record that `action` on session `id` of `host` ended with `outcome`. The session is titled "Title of `id`".
+    async fn record_problem(
+        harness: &rest_harness::Harness,
+        host: HostId,
+        id: &str,
+        (action, outcome): (LateAction, LateOutcome),
+        detail: &str,
+    ) {
+        harness
+            .store
+            .record_late_problem(
+                crate::store::SessionKey::new(host, id),
+                detail.into(),
+                LateProblem {
+                    action,
+                    outcome,
+                    session_title: format!("Title of {id}"),
+                },
+                Arc::clone(harness.manager.events()),
+            )
+            .await
+            .unwrap();
+    }
+
+    /// The panel marks what it showed as read when it closes. If a second Delete of the same session failed while the
+    /// panel was open, that mark must not silence the new failure, which nobody has seen (R-068V0, R-T383X).
+    ///
+    /// Specified: a second failure of the same action on the same session replaces the first as an unread notice with a
+    /// new, higher ID, and marking the first ID read afterwards leaves it unread. Marking its own ID read also resolves
+    /// it, so that Clear resolved can remove it.
+    #[farhelm_testtrace::test]
+    async fn a_mark_for_an_older_late_failure_leaves_a_newer_one_unread() {
+        let harness = FleetBuilder::new().await.start().await;
+        let host = rest_harness::local_id(&harness.store).await;
+        let failed = (LateAction::Delete, LateOutcome::Failed);
+        record_problem(&harness, host, "s", failed, "first reason").await;
+        let first = harness.store.notices().await.unwrap().notices.remove(0);
+        record_problem(&harness, host, "s", failed, "second reason").await;
+
+        mark(&harness, "read", &[first.id]).await;
+        let notices = harness.store.notices().await.unwrap().notices;
+        let [second] = notices.as_slice() else {
+            panic!("the newer failure replaces the older: {notices:?}");
+        };
+        assert!(second.id > first.id, "{first:?} then {second:?}");
+        assert!(!second.read && !second.resolved, "{second:?}");
+        assert!(
+            matches!(&second.content, NoticeContent::LateDelete { detail, .. } if detail == "second reason"),
+            "{second:?}"
+        );
+
+        mark(&harness, "read", &[second.id]).await;
+        let notices = harness.store.notices().await.unwrap().notices;
+        assert!(notices[0].read && notices[0].resolved, "{notices:?}");
+    }
+
+    /// A Delete can fail, be sent again, and then succeed but leave a checkout behind. The notice that says where the
+    /// checkout is must reach the user, even though the bell already holds one about the same session (R-068V0).
+    ///
+    /// Specified: a cleanup notice, an unsuccessful Delete and an unsuccessful Replace of one session are each kept, in
+    /// whichever order they come, as is an unsuccessful Delete of another session on the same host, and each problem
+    /// names its own session.
+    #[farhelm_testtrace::test]
+    async fn late_problems_and_cleanup_notices_never_hide_each_other() {
+        for cleanup_first in [false, true] {
+            let harness = FleetBuilder::new().await.start().await;
+            let host = rest_harness::local_id(&harness.store).await;
+            let record_cleanup = || {
+                harness.store.record_late_delete(
+                    crate::store::SessionKey::new(host, "one"),
+                    "Checkout left at /work/left".into(),
+                    Arc::clone(harness.manager.events()),
+                )
+            };
+            if cleanup_first {
+                record_cleanup().await.unwrap();
+            }
+            for (id, action, outcome) in [
+                ("one", LateAction::Delete, LateOutcome::Failed),
+                ("one", LateAction::Replace, LateOutcome::Unconfirmed),
+                ("two", LateAction::Delete, LateOutcome::Failed),
+            ] {
+                record_problem(&harness, host, id, (action, outcome), "a reason").await;
+            }
+            if !cleanup_first {
+                record_cleanup().await.unwrap();
+            }
+
+            let mut titles: Vec<Option<String>> = harness
+                .store
+                .notices()
+                .await
+                .unwrap()
+                .notices
+                .into_iter()
+                .map(|notice| match notice.content {
+                    NoticeContent::LateDelete { problem, .. } => {
+                        problem.map(|problem| problem.session_title)
+                    }
+                    other => panic!("unexpected notice {other:?}"),
+                })
+                .collect();
+            titles.sort();
+            assert_eq!(
+                titles,
+                [
+                    None,
+                    Some("Title of one".to_owned()),
+                    Some("Title of one".to_owned()),
+                    Some("Title of two".to_owned())
+                ],
+                "cleanup first: {cleanup_first}"
+            );
+        }
+    }
+
+    /// A supervisor's message can be of any length, but a failed Replace tells the user which two sessions it left at
+    /// the start of its text and what to do about them at the end, with that message between (R-WBB7X). Cutting the text
+    /// at either end would lose what the user needs.
+    ///
+    /// Specified: a Replace problem with a 100,000-character supervisor message is saved in a small fraction of that,
+    /// still beginning with both session IDs and ending with the closing instruction. An ordinary one is saved whole.
+    #[farhelm_testtrace::test]
+    async fn a_long_late_failure_keeps_both_ends_of_its_text() {
+        let harness = FleetBuilder::new().await.start().await;
+        let host = rest_harness::local_id(&harness.store).await;
+        let head = "created replacement session 019a-new but whether the original 019a-old was removed is unknown after ";
+        let tail = "; the replacement exists — check 019a-old before deleting it or retrying";
+        for (middle, whole) in [("é".repeat(100_000), false), ("a lost answer".into(), true)] {
+            let detail = format!("{head}{middle}{tail}");
+            let problem = (LateAction::Replace, LateOutcome::Unconfirmed);
+            record_problem(&harness, host, "019a-old", problem, &detail).await;
+            let notice = harness.store.notices().await.unwrap().notices.remove(0);
+            let NoticeContent::LateDelete { detail: saved, .. } = notice.content else {
+                panic!("{notice:?}");
+            };
+            assert!(saved.starts_with(head) && saved.ends_with(tail), "{saved}");
+            assert!(saved.chars().count() < 3_000, "{}", saved.chars().count());
+            assert_eq!(saved == detail, whole);
+        }
+    }
+
+    /// The bell keeps notices across updates, and one row that does not decode empties every client's panel. A late
+    /// Delete notice saved before notices could report a problem has no such field.
+    ///
+    /// Specified: a stored late Delete notice with only its kind and detail reads as the cleanup notice it was, with no
+    /// problem.
+    #[farhelm_testtrace::test]
+    async fn a_late_delete_notice_saved_without_a_problem_still_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = HelmStore::open(&dir.path().join("helm.db")).await.unwrap();
+        let host = rest_harness::local_id(&store).await;
+        store
+            .connection_for_test()
+            .lock()
+            .execute(
+                "INSERT INTO notices (host_id, kind, condition_key, raised_at, read, resolved, content)
+                 VALUES (?1, 'late_delete', 'former', 1, 0, 0,
+                     '{\"kind\":\"late_delete\",\"detail\":\"Checkout left at /work/left\"}')",
+                [host],
+            )
+            .unwrap();
+        assert_eq!(
+            store.notices().await.unwrap().notices[0].content,
+            NoticeContent::LateDelete {
+                detail: "Checkout left at /work/left".into(),
+                problem: None,
+            }
+        );
     }
 
     /// Helm schema 104 rebuilt the notices table to admit blocked-agent notices. Users' notices and read marks must

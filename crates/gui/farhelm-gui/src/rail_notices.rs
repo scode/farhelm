@@ -39,14 +39,17 @@
 //! - **An announcement notice opens the pending batch.** The action closes the panel through its normal read-mark
 //!   path. The Announcements dialog names the bell, which gets focus back when it closes only if the bell held focus
 //!   before the panel opened (R-DK175).
+//! - **A Delete or Replace that ended after its reply** is reported here (R-BBMQG): its cleanup details, or that it
+//!   failed or could not be confirmed, with the session's title and why.
 //!
-//! Host names, checkout names, repositories and reasons are host text, drawn through the host-text element.
+//! Host names, session titles, checkout names, repositories and reasons are host text, drawn through the host-text
+//! element.
 //!
 //! [`Expansion`]: crate::session_list::host_rail::expansion::Expansion
 
 use farhelm_helm_client::{ApiPath, Method};
 use farhelm_proto::LIST_SESSIONS_CAP;
-use farhelm_proto::notices::{Notice, NoticeContent};
+use farhelm_proto::notices::{LateAction, LateOutcome, LateProblem, Notice, NoticeContent};
 use farhelm_proto::ui_channel::{Availability, Collection, HostView};
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
@@ -656,11 +659,12 @@ impl Actions {
     }
 }
 
-/// An event notice that is a bold title and one line of host-written detail below it, greyed once resolved: a late
-/// Delete's cleanup details, or a blocked agent's reason.
-fn detail_entry(
+/// A Delete or Replace that ended after its reply: a bold title, the session's title for one that did not succeed, and
+/// the detail below, greyed once resolved.
+fn late_entry(
     notice: &Notice,
     title: HostSentence,
+    problem: Option<&LateProblem>,
     detail: &str,
     palette: &Palette,
 ) -> gpui::Stateful<gpui::Div> {
@@ -676,16 +680,33 @@ fn detail_entry(
                 content.text_color(theme::color(palette.fg_1))
             })
             .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+            .children(problem.map(|problem| {
+                HostSentence::new(format!("{ENTRY_ID_PREFIX}{}-session", notice.id))
+                    .text("Session: ")
+                    .host(&HostText::from_host(problem.session_title.as_str()))
+            }))
             .child(host_text::element(&HostText::from_host(detail))),
     )
+}
+
+/// How a late Delete or Replace notice's title begins, before its host's name. An unconfirmed outcome is never called a
+/// failure, since the operation may have completed.
+fn late_title(problem: Option<&LateProblem>) -> &'static str {
+    match problem.map(|problem| (problem.action, problem.outcome)) {
+        None => "Session deleted on ",
+        Some((LateAction::Delete, LateOutcome::Failed)) => "Delete failed on ",
+        Some((LateAction::Delete, LateOutcome::Unconfirmed)) => "Could not confirm Delete on ",
+        Some((LateAction::Replace, LateOutcome::Failed)) => "Replace failed on ",
+        Some((LateAction::Replace, LateOutcome::Unconfirmed)) => "Could not confirm Replace on ",
+    }
 }
 
 /// Draw one record and the actions appropriate to its condition. A trash cleanup notice (`.rail-notice`) shows the host
 /// and what happened, the checkout's repository and last measured size, the reason in red (greyed with the rest once
 /// resolved), when it last failed (to the minute, in the viewer's local time), and for an unresolved notice the promise
 /// of a retry at the host's supervisor restart with Retry now beside Open Trash. Session limits and historical login
-/// PATH notices offer Send feedback. A late Delete carries the host’s cleanup details, and an agent's blocked report
-/// (`farhelm agent notify`) names its session and host above the agent's reason.
+/// PATH notices offer Send feedback. A late Delete carries the host’s cleanup details; one that did not succeed, or
+/// such a Replace, says so in its title and names its session above the reason.
 /// A host the registry does not list is named "Unknown host", as the old panel said;
 /// trash reports keep their original host name while the registry load is pending.
 #[allow(
@@ -728,14 +749,15 @@ fn entry(
             );
         }
         NoticeContent::NewAnnouncement => return announcement_entry(notice, button, palette),
-        NoticeContent::LateDelete { detail } => {
+        NoticeContent::LateDelete { detail, problem } => {
+            let problem = problem.as_ref();
             let title = HostSentence::new(format!("{ENTRY_ID_PREFIX}{}-title", notice.id))
-                .text("Session deleted on ");
+                .text(late_title(problem));
             let title = match &host {
                 Some(host) => title.host(host),
                 None => title.text("Unknown host"),
             };
-            return detail_entry(notice, title, detail, palette);
+            return late_entry(notice, title, problem, detail, palette);
         }
     };
     let actions = Actions::of(notice, checkout_id, trash_snapshot);

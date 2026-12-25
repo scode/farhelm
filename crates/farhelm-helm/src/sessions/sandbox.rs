@@ -139,20 +139,68 @@ pub(crate) async fn create_environment_session(
 /// The route answers within the host reply bound, so the marker reaches the
 /// caller only when this is decided in time: at once when the helm is not
 /// connected, which is the common case, or when the connection ends early.
-/// One decided later (a connection that ends after the bound, or the reply
-/// deadline below) reaches only the helm's log, and the caller has the
-/// bound's 504 instead ([`environment_session_delete_carries_on`]).
+/// For one decided later (a connection that ends after the bound, or the reply
+/// deadline below) the caller has the bound's 504 instead
+/// ([`environment_session_delete_carries_on`]), and the text goes to the
+/// notices bell.
 #[derive(Debug, thiserror::Error)]
-#[error("{0}")]
-pub(crate) struct EnvironmentUnasked(String);
+#[error("{text}")]
+pub(crate) struct EnvironmentUnasked {
+    text: String,
+    may_have_deleted: bool,
+}
+
+impl EnvironmentUnasked {
+    /// The request never reached the environment's supervisor. `text` must say
+    /// that nothing was deleted.
+    fn nothing_deleted(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            may_have_deleted: false,
+        }
+    }
+
+    /// The request was sent and no usable answer came. `text` must not claim
+    /// either outcome.
+    fn unconfirmed(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            may_have_deleted: true,
+        }
+    }
+
+    /// Judge a request that ended in `error` rather than in an answer from the
+    /// environment's supervisor. Only one that was never sent is known to have
+    /// deleted nothing.
+    pub(super) fn after(error: &anyhow::Error) -> Self {
+        let lost = crate::find_cause::<crate::SupervisorTransportError>(error);
+        if matches!(lost, Some(crate::SupervisorTransportError::NotSent)) {
+            Self::nothing_deleted(format!(
+                "the request was not sent to this environment's own Farhelm, so nothing was \
+                 deleted: {error:#}"
+            ))
+        } else {
+            Self::unconfirmed(format!(
+                "the connection to this environment's own Farhelm ended before it answered, \
+                 so Farhelm cannot tell whether the session was deleted: {error:#}"
+            ))
+        }
+    }
+
+    /// Whether the session, or with it the environment, may be deleted after
+    /// all.
+    pub(super) fn may_have_deleted(&self) -> bool {
+        self.may_have_deleted
+    }
+}
 
 /// How long the helm waits for its turn among a host's environment session
 /// Deletes before answering "busy" (`ConnectionManager::environment_delete_turn`).
 /// A turn lasts one supervisor request, so a whole queue of a bulk Delete's
 /// sessions fits; a turn held longer means something is wrong, and the Delete
 /// gives up rather than wait without a bound. The route's own reply comes
-/// sooner, at the host reply bound, so a "busy" decided here reaches only the
-/// helm's log and the session stays listed.
+/// sooner, at the host reply bound, so the user reads a "busy" decided here in
+/// the notices bell, and the session stays listed.
 pub(crate) const ENVIRONMENT_DELETE_TURN_WAIT: std::time::Duration =
     std::time::Duration::from_secs(60);
 
@@ -208,6 +256,9 @@ pub(super) async fn delete_environment_session(
             "this session no longer belongs to a disposable environment".into(),
         )));
     }
+    /// "Busy" is decided before the request is sent. Say so, because a client
+    /// can read it in the notices bell long after it asked.
+    const BUSY: &str = "nothing was deleted";
     // An agent inside an environment can't launch another one (R-53E06), so
     // no launch wait can hold this Delete up.
     let _denied = state.approvals.deny_session(key, LaunchWaits::Keep);
@@ -216,8 +267,9 @@ pub(super) async fn delete_environment_session(
         state.manager.environment_delete_turn(key.host),
     )
     .await
-    .map_err(|_| anyhow::Error::new(lifecycle::HostBusy))?;
-    let provisioning = lifecycle::provision_lock_or_busy(&state.manager, key.host)?;
+    .map_err(|_| anyhow::Error::new(lifecycle::HostBusy))
+    .context(BUSY)?;
+    let provisioning = lifecycle::provision_lock_or_busy(&state.manager, key.host).context(BUSY)?;
     let row = crate::hosts::registry_row(state, key.host).await?;
     if !row.is_session_owned() || !row.kind.removal_deletes_machine() {
         return Err(anyhow::Error::new(SupervisorError::helm(
@@ -234,10 +286,9 @@ pub(super) async fn delete_environment_session(
         .status(key.host)
         .ok_or_else(|| anyhow::Error::new(crate::store::HostStoreError::HostNotFound(key.host)))?;
     let Some(client) = status.client.clone() else {
-        return Err(anyhow::Error::new(EnvironmentUnasked(
+        return Err(anyhow::Error::new(EnvironmentUnasked::nothing_deleted(
             "Farhelm cannot reach this environment's own Farhelm right now, so nothing was \
-             deleted"
-                .into(),
+             deleted",
         )));
     };
     let claim = crate::manager::SessionClaim {
@@ -262,20 +313,14 @@ pub(super) async fn delete_environment_session(
             if let Some(receiver) = receiver {
                 observe_expired_delete_notice(state, key.clone(), receiver);
             }
-            Err(anyhow::Error::new(EnvironmentUnasked(
+            Err(anyhow::Error::new(EnvironmentUnasked::unconfirmed(
                 "this environment's own Farhelm did not answer in time; Farhelm cannot tell whether \
-                 the session was deleted"
-                    .into(),
+                 the session was deleted",
             )))
         }
         Ok(Err(error)) => {
             if !crate::error_kind_is_a_supervisor_reply(&error) {
-                // The request was not sent, or its connection ended before
-                // the answer: nothing this side knows was decided.
-                return Err(anyhow::Error::new(EnvironmentUnasked(format!(
-                    "the connection to this environment's own Farhelm ended before it answered, \
-                     so Farhelm cannot tell whether the session was deleted: {error:#}"
-                ))));
+                return Err(anyhow::Error::new(EnvironmentUnasked::after(&error)));
             }
             if crate::error_kind(&error) == ErrorKind::NotFound {
                 // An unsealed supervisor without the session: an earlier
@@ -470,7 +515,8 @@ pub(super) fn user_only_delete() -> anyhow::Error {
 /// Farhelm to answer. A late `Deleted` takes the session out of the session
 /// list, and a late `Sealed` shows the host being deleted and then gone (or
 /// its failure, with Retry); a late "unasked", "busy" or other refusal decided
-/// nothing, which "may" covers, and leaves the session listed to delete again.
+/// nothing, which "may" covers, and leaves the session listed to delete again,
+/// with the reason in the notices bell ([`retain_late_report`]).
 /// What the bound loses is the count of sessions left and the "unasked"
 /// marker, so the warned whole-environment Delete is no longer offered at
 /// once; the next Delete offers it from the pushed host state once the host
@@ -478,8 +524,8 @@ pub(super) fn user_only_delete() -> anyhow::Error {
 pub(super) fn environment_session_delete_carries_on() -> String {
     format!(
         "deleting this session did not finish within {} seconds; it may still delete the session, \
-         along with the environment if this was its last session, and the session list will show \
-         the result",
+         along with the environment if this was its last session. The session list will show the \
+         result, and if Delete fails or can't be confirmed, Notifications will say why",
         HOST_REPLY_BOUND.as_secs()
     )
 }

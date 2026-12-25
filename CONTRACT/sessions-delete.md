@@ -41,12 +41,14 @@ parts, and the notices bell in the notifications-notices part.
 
 **Late and agent-requested Delete notices**
 
-- R-CP3RF: If Delete or Replace already answered with a timeout, the checkout notice appears in the rail's notices bell
-  once the host reports the removal outcome.
+- R-CP3RF: If Delete or Replace already answered with a timeout, its checkout notice, or the reason it failed or could
+  not be confirmed, appears in the rail's notices bell once the operation ends (a whole-environment Delete follows
+  `crates/farhelm-helm/src/environment/CONTRACT.md`, R-3575J).
 - R-3SVK0: An agent-requested Delete (`farhelm agent delete`) always puts its Delete notices in the notices bell as well
   as in the agent's answer, even when its reply is timely.
 - R-BBMQG: A late or agent-requested Delete notice in the bell names the host and shows the cleanup details (checkout
-  left behind with path and reason, unconfirmed container stop).
+  left behind with path and reason, unconfirmed container stop), or, for a late one, names the session and says that the
+  Delete or Replace failed or could not be confirmed, and why.
 - R-FN8KY: Reading a late or agent-requested Delete notice marks it resolved so it can be cleared.
 
 **After a failed Delete**
@@ -175,11 +177,14 @@ test:crates/gui/farhelm-gui/src/session_list/delete_notice_tests.rs::the_band_su
 test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::the_band_keeps_a_count_until_its_environment_moves_on,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_bulk_delete_names_every_folder_it_left_behind
 
-### R-CP3RF: A timed-out Delete's checkout notice reaches the bell
+### R-CP3RF: A timed-out Delete's outcome reaches the bell
 
-A late Delete notice is the notice of a Delete whose result arrived after the client stopped waiting.
+A late Delete notice is the notice of a Delete or Replace that ended after the client stopped waiting, a failed or
+unconfirmed one included.
 
-enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_keeps_its_checkout_notice_in_the_feed
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_keeps_its_checkout_notice_in_the_feed,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_or_replace_failure_reaches_the_feed,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_or_replace_that_lost_its_answer_is_unconfirmed
 
 ### R-3SVK0: Agent-requested Delete notices always reach the bell
 
@@ -192,11 +197,14 @@ enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::agent_delete_preser
 
 ### R-BBMQG: What a late or agent-requested Delete notice shows
 
-Beyond R-3SVK0 (when an agent-requested Delete's notice is saved) and R-CP3RF (a late one): such a notice names the host
-and shows the Delete's cleanup details, including the path and reason for any checkout left behind and any container
-whose stop could not be confirmed.
+Beyond R-3SVK0 (when an agent-requested Delete's notice is saved) and R-CP3RF (a late one): such a notice names the
+host. If the Delete or Replace failed, it names the session, says so and gives the reason; if its outcome could not be
+confirmed, it says that instead and never calls it a failure. Otherwise it shows the Delete's cleanup details, including
+the path and reason for any checkout left behind and any container whose stop could not be confirmed.
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::late_delete_and_replace_notices_say_how_they_ended_and_name_the_session,
+review
 
 ### R-FN8KY: Reading a Delete notice resolves it
 

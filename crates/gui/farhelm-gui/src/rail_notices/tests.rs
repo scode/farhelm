@@ -368,6 +368,81 @@ fn session_limit_notices_explain_the_two_lists_and_open_feedback(cx: &mut TestAp
     assert_eq!(focused_id(cx).as_deref(), Some(BELL_ID));
 }
 
+/// The bell is where a user who has moved on learns how a Delete or Replace ended, and it can hold several of them, so
+/// each must say what happened to which session (R-BBMQG). A notice that called an unconfirmed outcome a failure would
+/// claim that a session still exists when it may not.
+///
+/// Specified: a cleanup notice is titled "Session deleted on" its host. A failed one says "Delete failed on" or
+/// "Replace failed on", and an unconfirmed one "Could not confirm Delete on" or "Could not confirm Replace on", each
+/// with the session's title. Every one shows its detail.
+#[gpui::test]
+fn late_delete_and_replace_notices_say_how_they_ended_and_name_the_session(
+    cx: &mut TestAppContext,
+) {
+    let late = |id: i64, ended: Option<(&str, &str)>| {
+        let mut content = json!({ "kind": "late_delete", "detail": format!("Reason {id}.") });
+        if let Some((action, outcome)) = ended {
+            content["problem"] = json!({
+                "action": action, "outcome": outcome, "session_title": format!("Fix build {id}")
+            });
+        }
+        json!({
+            "id": id, "host": 2, "raised_at": id, "read": false, "resolved": false,
+            "content": content
+        })
+    };
+    let (mut fake, cx) = open(cx, &[]);
+    cx.simulate_resize(size(px(1200.), px(800.)));
+    test_support::settle(cx);
+    open_panel(cx);
+    for (id, ended, title) in [
+        (1, None, "Session deleted on build-box"),
+        (2, Some(("delete", "failed")), "Delete failed on build-box"),
+        (
+            3,
+            Some(("delete", "unconfirmed")),
+            "Could not confirm Delete on build-box",
+        ),
+        (
+            4,
+            Some(("replace", "failed")),
+            "Replace failed on build-box",
+        ),
+        (
+            5,
+            Some(("replace", "unconfirmed")),
+            "Could not confirm Replace on build-box",
+        ),
+    ] {
+        // One at a time, so none is scrolled out of the panel.
+        let held = notices(&[late(id, ended)]);
+        fake.push(CollectionChanges {
+            collection: Collection::Notices,
+            meta: held.meta,
+            upsert: held.entries,
+            remove: if id > 1 {
+                vec![(id - 1).to_string()]
+            } else {
+                Vec::new()
+            },
+        });
+        test_support::settle(cx);
+        let nodes = frame(cx);
+        assert_eq!(
+            node(&nodes, &format!("rail-notice-{id}-title")).and_then(|node| node.label.as_deref()),
+            Some(title)
+        );
+        let session = ended.map(|_| format!("Session: Fix build {id}"));
+        assert_eq!(
+            node(&nodes, &format!("rail-notice-{id}-session"))
+                .and_then(|node| node.label.as_deref()),
+            session.as_deref()
+        );
+        let texts = painted(&nodes).join(" ");
+        assert!(texts.contains(&format!("Reason {id}.")), "{texts}");
+    }
+}
+
 /// The old notice recorded a fallback but no cause. Even after resolution it should
 /// explain that earlier launch without guessing at a timeout and still open feedback.
 #[gpui::test]

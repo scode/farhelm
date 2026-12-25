@@ -66665,3 +66665,30 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `mwxnpnmotuuv`, bookmark
   `plan/deletes-finish-or-say-why/08-keep-notices`,
   [#6215](https://github.com/scode/farhelm/pull/6215/changes).
+
+## late-delete-replace-failure-only-logged.md
+
+- Outcome: `fix spec+code`
+- Assessment: You delete or replace a session on a busy machine and it takes longer than 20 seconds. Farhelm says it is
+  still running and that the list will show the result. If it then fails, you are never told. The session goes on saying
+  that Delete is running, or you are left with both the old and the new session and no explanation. Confirmed. Checked
+  on main (`230cbcdb1`) by reading the code, not reproduced. await_host_reply answers at 20 s and hands the rest to
+  log_late_failure, which only logs (crates/farhelm-helm/src/sessions.rs:4021-4105). Delete and Replace send their late
+  notice only on success (sessions.rs:4294, 5454). The text promises 'The session list will show its result'
+  (sessions.rs:4266). The app keeps the refusal line until the session's next operation
+  (crates/gui/farhelm-gui/src/session_list/outcome.rs, module documentation). Deletes on one host queue behind a
+  directory lock held through each teardown (crates/farhelm-supervisor/src/service/handlers.rs:1389-1400), so deleting
+  several sessions can pass 20 s. Not verified: Not run. Bucket: `high`. `high` is borderline; `other` is defensible
+  because nothing is lost and a second Delete shows the reason.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix spec+code`. In their feedback on the council's
+  opinion, which doesn't change the scope, they added: "The only reason not to fix any such things would be a
+  rarity/consequence versus extreme complexity tradeoff." Rules to change: R-068V0.
+- Completion criteria: Put a late failure of Delete or Replace into the notices bell, the way a late success notice
+  already gets there. Replacing the stale line on the session would be a further step. About 120 lines, tests included.
+  The rule states the behavior.
+- Execution: Fixed as decided. Change `nlplxnmympkm`, bookmark
+  `plan/deletes-finish-or-say-why/09-late-failures`,
+  [#6216](https://github.com/scode/farhelm/pull/6216/changes).

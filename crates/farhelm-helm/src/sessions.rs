@@ -67,6 +67,7 @@ use anyhow::Context;
 use axum::extract::{Path as AxPath, Query, State};
 use axum::http::HeaderValue;
 use axum::response::IntoResponse;
+use farhelm_proto::notices::{LateAction, LateOutcome, LateProblem};
 use farhelm_proto::ui_channel::HelmMarker;
 use farhelm_proto::{ErrorKind, LaunchRequest, SessionLaunch};
 use serde::{Deserialize, Serialize};
@@ -76,7 +77,7 @@ use tracing::warn;
 pub(crate) mod groups;
 mod sandbox;
 #[cfg(test)]
-pub(crate) use sandbox::ENVIRONMENT_DELETE_REPLY_DEADLINE;
+pub(crate) use sandbox::{ENVIRONMENT_DELETE_REPLY_DEADLINE, ENVIRONMENT_DELETE_TURN_WAIT};
 pub(crate) use sandbox::{
     EnvironmentConsent, EnvironmentUnasked, finish_seal_locked, retry_environment_delete,
     spawn_seal_finisher,
@@ -3895,10 +3896,12 @@ pub(crate) async fn rename_session(
 /// these routes' only client, sends no intent keys (a settled decision: the
 /// GUI writes no retry keys), so a Replace the user sends again after a
 /// timed-out one may leave a duplicate replacement. That risk is accepted
-/// rather than guarded here. A reply the work produces after the bound (a
-/// Replace's partial-failure words, a Stop's notice about tabs it could not
-/// close) reaches only the log; the pushed session list still shows what
-/// happened to the sessions.
+/// rather than guarded here. When a Replace or the Delete of one session ends
+/// after the bound, its cleanup notice, or why it failed or could not be
+/// confirmed, goes to the notices bell ([`retain_late_report`]). Any other
+/// reply the work produces after the bound (a Stop's notice about tabs it
+/// could not close, say) reaches only the log; the pushed session list still
+/// shows what happened to the sessions.
 ///
 /// The trash routes are bounded too: a listing drops its read, and a cleanup
 /// runs on past the bound, the checkouts a late answer accepts showing in
@@ -3951,11 +3954,12 @@ pub(crate) async fn rename_session(
 /// can wait a minute for its host's turn and four for the environment's own
 /// Farhelm, and the other two make host removal's provider calls. Each
 /// carries on past the bound: the session list shows a late `Deleted`, and
-/// the host's state a late seal, destruction or Retry. What the bound gives up
-/// is a late reply's own content, such as the count of sessions an environment
-/// keeps, a late "nothing decided" marker, and a late failure of the
-/// whole-environment Delete, which reaches only the log, as host removal's
-/// does.
+/// the host's state a late seal, destruction or Retry. The notices bell gives
+/// the reason when the Delete of one session fails late or cannot be
+/// confirmed. What the bound gives up is a late reply's own content, such as
+/// the count of sessions an environment keeps, a late "nothing decided"
+/// marker, and a late failure of the whole-environment Delete, which reaches
+/// only the log, as host removal's does.
 ///
 /// Only the HTTP routes are bounded. Every other caller of the shared work
 /// (`do_delete_session`, `do_rename_session`, `do_stop_session`,
@@ -4004,6 +4008,8 @@ pub(crate) async fn within_host_reply_bound(
 /// happened. Work that has to tell its sender why it failed records that
 /// itself before it returns, as a Resume carrying a request tag does on its
 /// host's entry in the hosts list (`crate::tensorlake::lifecycle::bounded`).
+/// A Delete or Replace must do so only when the reply was late, so it uses
+/// [`await_reply_or_expiry`] instead.
 pub(crate) async fn within_host_reply_bound_saying(
     work: impl std::future::Future<Output = axum::response::Response> + Send + 'static,
     timed_out: String,
@@ -4025,31 +4031,51 @@ async fn within_host_reply_bound_marked(
 /// A tab request polls here inline, so it is still cancellable until a timeout
 /// commits the helm to finishing it. Other callers already own their tasks.
 async fn await_host_reply(
+    task: impl std::future::Future<Output = Result<axum::response::Response, tokio::task::JoinError>>
+    + Send
+    + Unpin
+    + 'static,
+    timed_out: String,
+    timeout_marker: Option<HelmMarker>,
+) -> axum::response::Response {
+    let (mut response, expired) = await_reply_or_expiry(task, timed_out).await;
+    if expired && let Some(marker) = timeout_marker {
+        let (name, value) = marker.header();
+        response
+            .headers_mut()
+            .insert(name, HeaderValue::from_static(value));
+    }
+    response
+}
+
+/// The wait under every bounded route, answering with the reply and whether
+/// [`HOST_REPLY_BOUND`] expired, in which case the reply is the helm's own 504
+/// and the work goes on.
+///
+/// The status alone cannot tell a caller which it got, since the work can
+/// answer in time with a 504 of its own (a supervisor's `Timeout` refusal).
+async fn await_reply_or_expiry(
     mut task: impl std::future::Future<
         Output = Result<axum::response::Response, tokio::task::JoinError>,
     > + Send
     + Unpin
     + 'static,
     timed_out: String,
-    timeout_marker: Option<HelmMarker>,
-) -> axum::response::Response {
+) -> (axum::response::Response, bool) {
     match tokio::time::timeout(HOST_REPLY_BOUND, &mut task).await {
-        Ok(Ok(response)) => response,
+        Ok(Ok(response)) => (response, false),
         Ok(Err(join)) if join.is_panic() => std::panic::resume_unwind(join.into_panic()),
-        Ok(Err(join)) => http_error(anyhow::anyhow!("the request's task was cancelled: {join}")),
+        Ok(Err(join)) => (
+            http_error(anyhow::anyhow!("the request's task was cancelled: {join}")),
+            false,
+        ),
         Err(_elapsed) => {
             tokio::spawn(log_late_failure(task));
-            let mut response = http_error(anyhow::Error::new(SupervisorError::helm(
+            let response = http_error(anyhow::Error::new(SupervisorError::helm(
                 ErrorKind::Timeout,
                 timed_out,
             )));
-            if let Some(marker) = timeout_marker {
-                let (name, value) = marker.header();
-                response
-                    .headers_mut()
-                    .insert(name, HeaderValue::from_static(value));
-            }
-            response
+            (response, true)
         }
     }
 }
@@ -4060,8 +4086,10 @@ fn log_excerpt(text: &str) -> String {
     text.chars().take(400).collect()
 }
 
-/// Keep the eventual failure of work that outlasted the helm's reply bound.
-/// The caller already has its reply, so only the helm's log gets the reason.
+/// Log the eventual failure of work that outlasted the helm's reply bound.
+/// The caller already has its reply, so for most work the helm's log is the
+/// only place that gets the reason. A Delete or Replace also puts it in the
+/// notices bell ([`retain_late_report`]).
 async fn log_late_failure(
     task: impl std::future::Future<Output = Result<axum::response::Response, tokio::task::JoinError>>,
 ) {
@@ -4268,16 +4296,14 @@ pub(crate) async fn delete_session(
     let timed_out = if environment {
         sandbox::environment_session_delete_carries_on()
     } else {
-        format!(
-            "the host did not answer within {} seconds; Delete is still running. The session list will show its result. If the checkout is left behind, look for its location in the notices bell.",
-            HOST_REPLY_BOUND.as_secs()
-        )
+        still_running_text(LateAction::Delete)
     };
-    let (send_notice, late_notice) = tokio::sync::oneshot::channel();
+    let (send_report, late_report) = tokio::sync::oneshot::channel();
     let request_state = Arc::clone(&state);
+    let session_title = listed_title(&state, &key).await;
     let delete_key = key;
-    let response = within_host_reply_bound_saying(
-        async move {
+    let (response, expired) = await_reply_or_expiry(
+        tokio::spawn(async move {
             let result = if environment {
                 sandbox::delete_environment_session(&request_state, &delete_key, query.failed_run)
                     .await
@@ -4287,39 +4313,184 @@ pub(crate) async fn delete_session(
             match result {
                 Ok(outcome) => {
                     if let Some(notice) = outcome.notice.clone() {
-                        let _ = send_notice.send((delete_key, notice));
+                        let _ = send_report.send(LateReport::cleanup(delete_key, notice));
                     }
                     axum::Json(outcome).into_response()
                 }
-                Err(e) => http_error(e),
+                Err(error) => {
+                    if let Some(report) =
+                        LateReport::problem(delete_key, session_title, LateAction::Delete, &error)
+                    {
+                        let _ = send_report.send(report);
+                    }
+                    http_error(error)
+                }
             }
-        },
+        }),
         timed_out,
     )
     .await;
-    retain_late_checkout_notice(state, response, late_notice)
-}
-
-/// A timely result carries its own notice. After the reply deadline the bell
-/// owns the detail, tied to the session whose Delete released the checkout.
-fn retain_late_checkout_notice(
-    state: Arc<AppState>,
-    response: axum::response::Response,
-    late_notice: tokio::sync::oneshot::Receiver<(store::SessionKey, String)>,
-) -> axum::response::Response {
-    if response.status() == axum::http::StatusCode::GATEWAY_TIMEOUT {
-        tokio::spawn(async move {
-            if let Ok((key, detail)) = late_notice.await
-                && let Err(error) = state
-                    .store
-                    .record_late_delete(key, detail, Arc::clone(state.manager.events()))
-                    .await
-            {
-                warn!(%error, "could not record the late Delete notice");
-            }
-        });
+    if expired {
+        retain_late_report(state, late_report);
     }
     response
+}
+
+/// The text of the 504 an ordinary Delete or Replace answers when it is still
+/// running at the host reply bound. It names the two places where the outcome
+/// can still show: the session list, and the notices bell for what only a
+/// timely reply would have said ([`retain_late_report`]).
+fn still_running_text(action: LateAction) -> String {
+    let action = match action {
+        LateAction::Delete => "Delete",
+        LateAction::Replace => "Replace",
+    };
+    format!(
+        "the host did not answer within {} seconds; {action} is still running. The session list \
+         will show its result. If {action} fails or can't be confirmed, Notifications will say \
+         why. If the checkout is left behind, look for its location there.",
+        HOST_REPLY_BOUND.as_secs()
+    )
+}
+
+/// The title the helm lists for a session, or its ID where it lists none. For
+/// text that has to name the session after it is gone or renamed, so read it
+/// before the operation that text is about.
+async fn listed_title(state: &AppState, key: &store::SessionKey) -> String {
+    let cached = state
+        .store
+        .cached_session(key.host, &key.session_id)
+        .await
+        .ok()
+        .flatten()
+        .map(|info| info.title);
+    // A host without an identity has no cache, only its live list.
+    let live = || {
+        state
+            .manager
+            .status(key.host)?
+            .live_sessions?
+            .iter()
+            .find(|info| info.id == key.session_id)
+            .map(|info| info.title.clone())
+    };
+    cached
+        .or_else(live)
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| key.session_id.clone())
+}
+
+/// What a Delete or Replace has to tell the user besides whether it worked:
+/// the removal's cleanup notice, or why the operation did not succeed. A timely
+/// reply says it itself. Past the reply deadline this goes to the notices bell
+/// ([`retain_late_report`]).
+struct LateReport {
+    /// The session the user acted on, which for Replace is the original.
+    key: store::SessionKey,
+    detail: String,
+    /// `None` when the operation succeeded and `detail` is about its cleanup.
+    problem: Option<LateProblem>,
+}
+
+impl LateReport {
+    /// A finished removal's cleanup notice, such as a checkout it left behind.
+    fn cleanup(key: store::SessionKey, notice: String) -> Self {
+        Self {
+            key,
+            detail: notice,
+            problem: None,
+        }
+    }
+
+    /// Why `action` did not succeed, in the words a timely reply would have
+    /// used, or `None` where the user has nothing to learn: a Delete of a
+    /// session that no longer exists has nothing left to delete (R-068V0). A
+    /// Replace whose original is gone did not do what was asked, so it reports
+    /// that like any other failure.
+    fn problem(
+        key: store::SessionKey,
+        session_title: String,
+        action: LateAction,
+        error: &anyhow::Error,
+    ) -> Option<Self> {
+        if action == LateAction::Delete && crate::error_kind(error) == ErrorKind::NotFound {
+            return None;
+        }
+        let outcome = if outcome_is_unconfirmed(error) {
+            LateOutcome::Unconfirmed
+        } else {
+            LateOutcome::Failed
+        };
+        Some(Self {
+            key,
+            detail: format!("{error:#}"),
+            problem: Some(LateProblem {
+                action,
+                outcome,
+                session_title,
+            }),
+        })
+    }
+}
+
+/// Whether a Delete or Replace that ended in `error` may have taken effect
+/// after all: its request was sent, or may have been, and no usable answer
+/// came. A refusal, a request that never left, and a failure before any
+/// request that changes something are all known not to have completed the
+/// operation, though a refused Delete may have done part of it (R-QV14R).
+///
+/// Where the operation itself judged that, its own type decides, because the
+/// text it carries was written for that judgment.
+fn outcome_is_unconfirmed(error: &anyhow::Error) -> bool {
+    use crate::SupervisorTransportError as Lost;
+    if crate::find_cause::<ReplaceUnconfirmed>(error).is_some() {
+        return true;
+    }
+    if let Some(unasked) = crate::find_cause::<EnvironmentUnasked>(error) {
+        return unasked.may_have_deleted();
+    }
+    if crate::find_cause::<crate::agent_requests::ReadOnlyPhase>(error).is_some() {
+        return false;
+    }
+    match crate::find_cause::<Lost>(error) {
+        Some(
+            Lost::SentUnanswered | Lost::SentWrongReply { .. } | Lost::SentInvalidReply { .. },
+        ) => true,
+        Some(Lost::NotSent) | None => false,
+    }
+}
+
+/// Put the report of a Delete or Replace whose reply deadline expired into the
+/// notices bell once the operation ends (R-068V0). Only for an expired reply:
+/// a timely one carried the same text to the client. An operation that ends
+/// with nothing to report drops the sender, and this writes nothing.
+fn retain_late_report(
+    state: Arc<AppState>,
+    late_report: tokio::sync::oneshot::Receiver<LateReport>,
+) {
+    tokio::spawn(async move {
+        let Ok(LateReport {
+            key,
+            detail,
+            problem,
+        }) = late_report.await
+        else {
+            return;
+        };
+        let events = Arc::clone(state.manager.events());
+        let recorded = match problem {
+            None => state.store.record_late_delete(key, detail, events).await,
+            Some(problem) => {
+                state
+                    .store
+                    .record_late_problem(key, detail, problem, events)
+                    .await
+            }
+        };
+        if let Err(error) = recorded {
+            warn!(%error, "could not record the late Delete or Replace notice");
+        }
+    });
 }
 
 /// Delete through the same approval denial, teardown and local cleanup for
@@ -5020,16 +5191,27 @@ pub(crate) async fn do_replace_session(
                         binding.handle.name()
                     )));
                 }
-                Err(error.context(format!(
-                    "Replace did not finish. Environment {} and its files were retained",
-                    binding.handle.name()
-                )))
+                let retained = environment_retained(binding.handle.name(), &error);
+                Err(error.context(retained))
             } else {
                 Err(error)
             }
         }
         success => success,
     }
+}
+
+/// What a Replace in the environment `name` that ended in `error` says before
+/// the error's own words: that the environment is still there. It must not say
+/// that Replace did not finish when that is unknown, since the words can stand
+/// in a notice that says so (R-WBB7X).
+fn environment_retained(name: &str, error: &anyhow::Error) -> String {
+    let ended = if outcome_is_unconfirmed(error) {
+        "Farhelm could not confirm that Replace finished"
+    } else {
+        "Replace did not finish"
+    };
+    format!("{ended}. Environment {name} and its files were kept")
 }
 
 /// Ordinary create-then-remove replacement. Its internal source deletion is
@@ -5133,8 +5315,13 @@ async fn replace_session_inner(
     // source that has vanished from its own host's list is refused the same
     // way regardless of which form of replace was asked for; only the
     // FIELDS the create half launches with, resolved right below, differ.
+    // Losing this read's answer leaves nothing in doubt, unlike losing the
+    // create's or the removal's, so its failure is marked as a read's.
     let source = manager::drain_sessions(&client, claim.host)
-        .await?
+        .await
+        .context(crate::agent_requests::ReadOnlyPhase(
+            "could not read the session to replace",
+        ))?
         .sessions
         .into_iter()
         .map(store::CachedRow::into_info)
@@ -5282,7 +5469,19 @@ async fn replace_session_inner(
             request_fingerprint: None,
         },
     )
-    .await?;
+    .await
+    // The transport error alone names neither session, and the user may read
+    // it in the bell, long after sending Replace. The removal is sent only
+    // after an accepted create, so the original's fate is known.
+    .map_err(|error| {
+        if !outcome_is_unconfirmed(&error) {
+            return error;
+        }
+        error.context(format!(
+            "the original session {id} was not removed, but its replacement may have started; \
+             check the session list before replacing it again"
+        ))
+    })?;
     finish_replacement(state, &claim, &client, id, created, guard, bulk).await
 }
 
@@ -5305,6 +5504,16 @@ fn replacement_result_check(id: &str) -> CreatedSessionCheck {
         .into())
     })
 }
+
+/// A Replace that created the replacement and then got no usable answer about
+/// removing the original, so whether the original still exists is unknown.
+///
+/// Typed so that a notice about it can say the outcome is unconfirmed rather
+/// than failed ([`outcome_is_unconfirmed`]); a client's timely reply is an
+/// ordinary internal error with this text.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+struct ReplaceUnconfirmed(String);
 
 /// Replace's delete half: remove the source only after its replacement has
 /// passed acceptance, carrying the source's viewer state over first, and
@@ -5394,24 +5603,23 @@ async fn finish_replacement(
                     crate::find_cause::<crate::SupervisorTransportError>(&delete_error),
                     Some(crate::SupervisorTransportError::NotSent)
                 );
-            let message = if refusal_is_definite {
-                format!(
-                    "created replacement session {} but could not remove the original {id}: \
-                 {delete_error:#}; both sessions still exist",
-                    created.id
-                )
+            return Err(if refusal_is_definite {
+                anyhow::Error::new(SupervisorError::helm(
+                    ErrorKind::Internal,
+                    format!(
+                        "created replacement session {} but could not remove the original {id}: \
+                         {delete_error:#}; both sessions still exist",
+                        created.id
+                    ),
+                ))
             } else {
-                format!(
+                anyhow::Error::new(ReplaceUnconfirmed(format!(
                     "created replacement session {} but whether the original {id} was removed is \
-                 unknown after {delete_error:#}; the replacement exists — check {id} before \
-                 deleting it or retrying",
+                     unknown after {delete_error:#}; the replacement exists — check {id} before \
+                     deleting it or retrying",
                     created.id
-                )
-            };
-            return Err(anyhow::Error::new(SupervisorError::helm(
-                ErrorKind::Internal,
-                message,
-            )));
+                )))
+            });
         }
     };
     forget_deleted_session(state, claim, id).await;
@@ -5446,13 +5654,14 @@ pub(crate) async fn replace_session(
     // source. A disconnect between them must not leave the old session behind,
     // and neither may the reply bound (see `HOST_REPLY_BOUND`), which ends
     // only the wait: both halves still run, and the pushed list shows them.
-    let (send_notice, late_notice) = tokio::sync::oneshot::channel();
+    let (send_report, late_report) = tokio::sync::oneshot::channel();
     let request_state = Arc::clone(&state);
-    let response = within_host_reply_bound(async move {
+    let work = tokio::spawn(async move {
         let key = match resolve_session_ref(&request_state, &id).await {
             Ok(key) => key,
             Err(error) => return http_error(error),
         };
+        let session_title = listed_title(&request_state, &key).await;
         let guard = match delete_guard(
             req.only_if_nothing_alive,
             req.only_if_agent_ended,
@@ -5482,18 +5691,29 @@ pub(crate) async fn replace_session(
                 delete_notice,
             }) => {
                 if let Some(notice) = delete_notice.clone() {
-                    let _ = send_notice.send((key, notice));
+                    let _ = send_report.send(LateReport::cleanup(key, notice));
                 }
                 match qualify_session_info(&entry_uuid, session) {
                     Ok(session) => replace_reply(session, delete_notice),
                     Err(error) => http_error(error),
                 }
             }
-            Err(e) => http_error(e),
+            Err(error) => {
+                if let Some(report) =
+                    LateReport::problem(key, session_title, LateAction::Replace, &error)
+                {
+                    let _ = send_report.send(report);
+                }
+                http_error(error)
+            }
         }
-    })
-    .await;
-    retain_late_checkout_notice(state, response, late_notice)
+    });
+    let (response, expired) =
+        await_reply_or_expiry(work, still_running_text(LateAction::Replace)).await;
+    if expired {
+        retain_late_report(state, late_report);
+    }
+    response
 }
 
 /// The replace endpoint's success body ([`farhelm_proto::SessionReplaceReply`]): the new session's own JSON, plus a
