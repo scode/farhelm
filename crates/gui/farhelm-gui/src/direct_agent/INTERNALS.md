@@ -92,9 +92,9 @@ links are found and followed.
   beside the closed line unless inert (detail).
 - R-F8PMQ: The editor's draft, chips and recordings are kept per UI session and session key, with the command name
   Farhelm wrote into the draft and the slash-command menu's pick over it, and a view made again opens on them; a history
-  walk keeps the draft it set aside, never the entry it shows, and leaving a walk without restoring it saves a non-empty
-  set-aside draft to the view's prompt history (detail). What the user filled into a waiting form (R-YC4WY) is kept
-  beside it, for that form only.
+  walk leaves out entries without text (blank text counts as none) and keeps the draft it set aside, never the entry it
+  shows, and leaving a walk without restoring it saves a non-empty set-aside draft to the view's prompt history
+  (detail). What the user filled into a waiting form (R-YC4WY) is kept beside it, for that form only.
 - R-2TX7X: What a form asks, holds and may send (R-YC4WY) is a model without GPUI (`question.rs`), which guesses nothing
   about how fields relate and tells no answer from an empty one. The view alone decides when a key or click may send.
 - R-04EA0: Track the instruction dictation inserts as a byte range of the draft it went into, never of an entry a
@@ -152,13 +152,13 @@ to send or arm, goes on to close a tooltip or put focus help away (R-X7RG1, R-MJ
 One retraction waits at a time, and presses while it waits send nothing more. The queue update that names its id as
 retracted confirms it, and the next draw puts the prompt's text and attachments back in the editor, a `/command` kept a
 prompt (R-51AQN), but only into an empty editor: text, chips or an upload under way (R-1S9PD) started meanwhile are
-never overwritten or joined, so the prompt is then named beside them and kept in the prompt history as text alone, the
-note saying how many attached files to add again. An update that drops the prompt without naming it (it went to the
-agent, or a clear discarded it) ends the wait with nothing restored, and one naming a prompt this view did not ask for
-restores nothing either. Two viewers that ask for the same prompt at once both get it back: the supervisor removes it
-once and names it in the one update both receive. A reconnect cuts the wait off, and since a rebuilt queue's ids are
-fresh (R-ACCKR) the new snapshot settles it by the prompt's own ID. Still held, it never went and the user can press
-again. In the transcript, it went to the agent and nothing comes back. In neither, it was taken back and its
+never overwritten or joined, so the prompt is then named beside them and its text, if it has any, kept in the prompt
+history, the note saying how many attached files to add again. An update that drops the prompt without naming it (it
+went to the agent, or a clear discarded it) ends the wait with nothing restored, and one naming a prompt this view did
+not ask for restores nothing either. Two viewers that ask for the same prompt at once both get it back: the supervisor
+removes it once and names it in the one update both receive. A reconnect cuts the wait off, and since a rebuilt queue's
+ids are fresh (R-ACCKR) the new snapshot settles it by the prompt's own ID. Still held, it never went and the user can
+press again. In the transcript, it went to the agent and nothing comes back. In neither, it was taken back and its
 confirmation lost, or its row is gone: only a snapshot showing the whole transcript of this conversation rules the
 second out, and only then does it come back into the editor. Any other is named, and so is any prompt without an ID,
 even one still held (R-A70GF's accepted gap), and kept in the prompt history, never put back, since Enter could run it
@@ -1148,10 +1148,10 @@ Submission never waits for uploads. Each completed upload gives the draft a remo
 remaining chips' raw host paths as attachments and clears the chips, leaving outstanding uploads for the next draft.
 Removing a chip drops its path from the prompt and leaves the uploaded file alone. Refuse a kept draft with more than 32
 chips by count, leaving it intact. A handed-back prompt's attachments (taken back, refused or cut off) come back as
-chips only into an editor with no text, chips or uploads under way and no history walk under way (a walk's entry can
-read empty while the draft it set aside does not, R-F8PMQ); otherwise none come back, its text goes to the prompt
-history, and the note says how many files to attach again (R-DBDAA, R-A70GF). An attachment count refusal never says the
-prompt is too long.
+chips only into an editor with no text, chips or uploads under way and no history walk under way (the editor then shows
+an entry, not the draft the walk set aside, R-F8PMQ); otherwise none come back, its text goes to the prompt history, and
+the note says how many files to attach again (R-DBDAA, R-A70GF). An attachment count refusal never says the prompt is
+too long.
 
 The terminal set alone routes carried upload notices once a remembered tab's restore settles (R-6YTCT, R-P79B4). Only
 when no shell tab is chosen does it hand them to the direct-agent surface.
@@ -1185,16 +1185,17 @@ the current UI session, with the agent command name Farhelm wrote into it (Tab's
 retracted) while that name is intact (R-51AQN), and the slash-command menu's pick (the open menu's highlighted row, or a
 pick it lost when the editor went, an outside press closed it, or a history walk closed the hidden menu) while the draft
 is still the text it was picked over (R-51AQN); the editor is seeded from it when made. A reset makes a new UI session,
-which finds nothing (R-PFA82). A history walk shows entries without touching the kept draft; stepping back out of the
-walk (Down past the newest entry, or either arrow when the history emptied under the walk) restores the set-aside draft,
-its recordings, its intact command record and its lost pick into the editor without adding it to the prompt history.
-Leaving a walk any other way — sending a prompt, running a built-in, clearing a non-empty shown entry with Ctrl+C,
-editing a shown entry, or pasting over a shown entry's escaped command name — appends a non-empty set-aside draft to the
-view's in-memory prompt history (not `drafts::PromptDrafts`, matching a draft cleared with Ctrl+C) with its intact
-completed command record and without attachment chips, recordings or a lost slash-menu pick. On Ctrl+C over a non-empty
-shown entry, the shown entry is appended first and the set-aside draft after it, so Up recalls the set-aside draft
-before that entry: next, unless prompts the host holds or that are still on their way, which the history lists after
-kept drafts, come first.
+which finds nothing (R-PFA82). A history walk shows entries without touching the kept draft, and leaves out an entry
+with no text or only blank text, such as a prompt that had only files, since it would look like an empty editor;
+stepping back out of the walk (Down past the newest entry, or either arrow when the history emptied under the walk)
+restores the set-aside draft, its recordings, its intact command record and its lost pick into the editor without adding
+it to the prompt history. Leaving a walk any other way — sending a prompt, running a built-in, clearing a non-empty
+shown entry with Ctrl+C, editing a shown entry, or pasting over a shown entry's escaped command name — appends a
+non-empty set-aside draft to the view's in-memory prompt history (not `drafts::PromptDrafts`, matching a draft cleared
+with Ctrl+C) with its intact completed command record and without attachment chips, recordings or a lost slash-menu
+pick. On Ctrl+C over a non-empty shown entry, the shown entry is appended first and the set-aside draft after it, so Up
+recalls the set-aside draft before that entry: next, unless prompts the host holds or that are still on their way, which
+the history lists after kept drafts, come first.
 
 What the user entered in a waiting form (R-YC4WY) is kept in the same place and for as long, with whether the form was
 open and what became of the last answer to it. It holds the whole form it belongs to and comes back only for a form that
@@ -1234,7 +1235,8 @@ test:tests.rs::a_set_aside_draft_keeps_no_lost_pick_in_the_history,
 test:tests.rs::stepping_back_out_of_a_walk_adds_nothing_to_the_history,
 test:tests.rs::a_refused_send_keeps_the_walk_and_its_draft,
 test:tests.rs::a_refused_built_in_keeps_the_walk_and_its_draft,
-test:tests.rs::ctrl_c_over_an_empty_recalled_entry_keeps_the_walk
+test:tests.rs::up_passes_over_messages_that_had_only_files,
+test:tests.rs::arrows_choose_the_answer_after_a_message_that_had_only_files
 
 ### R-2TX7X: A form's answers are judged apart from its drawing
 

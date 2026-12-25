@@ -90,10 +90,6 @@ consequences.
   (`direct_agent/view.rs:1972`) drops an arrow pick when Ctrl+C saves the draft, so the agent's `/clear` recalled with
   Up runs Farhelm's and discards queued prompts (`R-F8PMQ` may accept it).
 
-- [`history-walk-blocks-permission-arrows.md`](history-walk-blocks-permission-arrows.md) — `vertical`
-  (`direct_agent/view.rs:4523`) skips the answer pick during a history walk but `submit` does not, so with an
-  attachments-only prompt recalled, Down then Enter can approve instead of reject.
-
 - [`replace-with-opens-other-sessions-launch.md`](replace-with-opens-other-sessions-launch.md) — open_replace_with and
   open_restart_with (launcher/entry.rs:271, 304) bring back any waiting launch before looking at the chosen session, so
   Replace with on B can open A's dialog, unnamed, and delete A (R-VXX1F; R-G2CDR covers only New and Clone).

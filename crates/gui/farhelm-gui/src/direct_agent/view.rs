@@ -93,13 +93,14 @@
 //! has the prompt's ID, and is named otherwise, as is any prompt without an ID ([`DirectAgentView::settle_stale`]).
 //!
 //! A prompt handed back (taken back, refused, or cut off as above) goes into the editor only when the editor is empty:
-//! no text, no chips, no upload under way, and no history walk, whose shown entry can read empty while the draft it set
-//! aside does not. Otherwise its text goes to the prompt history and a note names it. The history keeps text alone, so
-//! its attachments do not come back, and the note says how many to attach again ([`DirectAgentView::put_back`]).
+//! no text, no chips, no upload under way, and no history walk, since the editor then shows an entry, not the draft the
+//! walk set aside. Otherwise its text goes to the prompt history and a note names it. The history keeps text alone, so
+//! its attachments do not come back, and the note says how many to attach again ([`DirectAgentView::put_back`]). A
+//! prompt that had only files leaves the history nothing to recall ([`recallable`]), so its note offers no Up.
 //! Prompts can come back one at a time with draws between them, so a note takes over the count of the one it replaces
-//! ([`Unsent::in_history`]), and none that is only in the history goes uncounted. The exception is the note a closed
-//! run leaves, which speaks only for the prompts lost with that run. A note that quotes a prompt gives the count before
-//! the quote, since the note is cut to two lines ([`before_quote`]).
+//! ([`Unsent::outside_editor`]), and none that isn't in the editor goes uncounted. The exception is the note a closed run
+//! leaves, which speaks only for the prompts lost with that run. A note that quotes a prompt gives the count before the
+//! quote, since the note is cut to two lines ([`before_quote`]).
 //!
 //! The note over a prompt put back in the editor says it is back there, so it goes once that stops being true: when the
 //! editor is left with no text and no chips (typing, Ctrl+C, removing chips, or dispatching `/model` or `/effort`),
@@ -155,10 +156,10 @@
 //!
 //! Up on the editor's first line steps back through the prompt history (the transcript's prompts, the drafts kept
 //! there and the prompts handed back that found the editor taken, then what the supervisor holds and what is still on
-//! its way) and Down on its last line forward again, back to the draft the user left. A walk whose entries have all
-//! gone (a held prompt taken back by another viewer, or dropped by a failed run) ends on either arrow, back to that
-//! draft. Leaving a walk any other way (sending the entry, running a built-in, Ctrl+C over it, typing or a paste that
-//! ends it) keeps that draft in the prompt history instead, as Ctrl+C keeps a draft it clears
+//! its way, each only if it has text) and Down on its last line forward again, back to the draft the user left. A walk
+//! whose entries have all gone (a held prompt taken back by another viewer, or dropped by a failed run) ends on either
+//! arrow, back to that draft. Leaving a walk any other way (sending the entry, running a built-in, Ctrl+C over it,
+//! typing or a paste that ends it) keeps that draft in the prompt history instead, as Ctrl+C keeps a draft it clears
 //! (`DirectAgentView::end_history_walk`, R-F8PMQ).
 //! A prompt that went out comes back as a prompt, which Enter sends again until its leading name is edited, even when
 //! it reads as a built-in; a kept draft comes back as the text it was (`slash::put_back`, R-51AQN). The draft and
@@ -943,52 +944,92 @@ pub(crate) const REFUSED_TEXT: &str = "The host rejected this prompt. It's back 
 /// asked for it.
 pub(crate) const RETRACTED_TEXT: &str = "Removed from the queue and restored to the editor.";
 
-/// Said after a put-back prompt's note when more prompts than it came back (`more`): those went to the prompt history,
-/// so the count says Up has them, unless `closed` says that a calm line has taken the editor's place. `lead` is why the
-/// prompt put back came back, which its note says. When the others came back for another reason the words say which, so
-/// a refused prompt is never read as one the user took back; for mixed reasons they say only that they came back.
+/// Said after a put-back prompt's note when more prompts than it came back (`more`): what became of those
+/// ([`came_back_text`]). `lead` is why the prompt put back came back, which its note says. When the others came back for
+/// another reason the words say which, so a refused prompt is never read as one the user took back; for mixed reasons
+/// they say only that they came back.
 ///
-/// The prompt history keeps text alone, so the words also say how many attachments those others carried, for the user
-/// to attach again. A note that quotes a prompt counts the others before the quote instead ([`before_quote`]).
+/// A note that quotes a prompt counts the others before the quote instead ([`before_quote`]).
 pub(crate) fn more_unsent_text(lead: HandedBack, more: More, closed: bool) -> String {
-    let lost = lost_files_text(more);
-    let hint = up_hint(closed);
-    let count = more.count;
-    let verb = if count == 1 { "is" } else { "are" };
-    match more.why {
-        Some(why) if lead == why => {
-            format!(" {count} more {verb} in the prompt history{hint}{lost}.")
-        }
-        Some(why) => format!(
-            " {count} more, {}, {verb} in the prompt history{hint}{lost}.",
-            handed_back_text(why)
-        ),
-        None => format!(" {count} more came back to the prompt history{hint}{lost}."),
-    }
+    let reason = more.why.filter(|why| *why != lead);
+    let words = came_back_text(&format!("{} more", more.count), reason, more, closed);
+    format!(" {words}")
 }
 
-/// The key that recalls the prompts a note counts, while there is an editor to recall them into.
-fn up_hint(closed: bool) -> &'static str {
-    if closed { "" } else { " (Up)" }
-}
-
-/// Count the other prompts in history once the lead prompt or the editor itself is gone ([`Unsent::Others`]).
+/// Count the other prompts that came back once the lead prompt or the editor itself is gone ([`Unsent::Others`]).
 /// Without the original notice, the count itself has to say why they came back and how many files to attach again.
 /// The count can outlive a closed run, so check at draw time whether the closed line still takes the editor's place.
 fn others_unsent_text(more: More, closed: bool) -> String {
-    let hint = up_hint(closed);
-    let lost = lost_files_text(more);
-    let (prompts, verb) = match more.count {
-        1 => ("1 prompt".to_owned(), "is"),
-        count => (format!("{count} prompts"), "are"),
+    let prompts = match more.count {
+        1 => "1 prompt".to_owned(),
+        count => format!("{count} prompts"),
     };
-    match more.why {
-        Some(why) => format!(
-            "{prompts}, {}, {verb} in the prompt history{hint}{lost}.",
-            handed_back_text(why)
-        ),
-        None => format!("{prompts} came back to the prompt history{hint}{lost}."),
+    came_back_text(&prompts, more.why, more, closed)
+}
+
+/// The sentence on where `more`'s prompts are now, `subject` being how the note counts them and `reason` why they came
+/// back, if the note has to say it. The prompt history keeps text alone, so the words also say how many attachments the
+/// prompts carried, for the user to attach again.
+///
+/// Up has only the prompts with text ([`recallable`]). One that had only files must never be counted as in the history,
+/// or the user would press Up for it and be shown some other prompt (R-A70GF, R-F8PMQ). While `closed`, a calm line has
+/// taken the editor's place, so the words offer neither Up nor attaching again.
+fn came_back_text(subject: &str, reason: Option<HandedBack>, more: More, closed: bool) -> String {
+    let reason = reason.map_or(String::new(), |why| format!(", {},", handed_back_text(why)));
+    let up = if closed { "" } else { " (Up)" };
+    let is = |count| if count == 1 { "is" } else { "are" };
+    let files = files_text(more.files);
+    match (more.with_text, more.count - more.with_text) {
+        (_, 0) => {
+            let place = match more.why {
+                Some(_) => format!("{} in", is(more.count)),
+                None => "came back to".to_owned(),
+            };
+            let lost = match (more.count, more.files) {
+                (_, 0) => String::new(),
+                (1, _) => format!(" without its {files}"),
+                (_, _) => format!(" without their {files}"),
+            };
+            format!("{subject}{reason} {place} the prompt history{up}{lost}.")
+        }
+        (0, _) => {
+            let again = match (closed, more.files) {
+                (true, _) => "",
+                (false, 1) => " Re-attach it to send it again.",
+                (false, _) => " Re-attach them to send them again.",
+            };
+            // For mixed reasons nothing else in the note says that these came back.
+            let came = if more.why.is_some() {
+                "had"
+            } else {
+                "came back with"
+            };
+            format!("{subject}{reason} {came} no text, only {files}.{again}")
+        }
+        (text, bare) => {
+            // One file is a file-only prompt's own, since each of those has at least one.
+            let rest = if more.files == 1 {
+                format!("{bare} had only 1 file, which wasn't restored")
+            } else {
+                format!(
+                    "{bare} had no text. {} attached files weren't restored",
+                    more.files
+                )
+            };
+            format!(
+                "{subject}{reason} came back: {text} {} in the prompt history{up}, and {rest}.",
+                is(text)
+            )
+        }
     }
+}
+
+/// Whether the prompt history has anything to show for a prompt or draft with this text: any text that isn't blank. A
+/// prompt sent with files alone has none, and a blank entry would look like an empty editor in the middle of a walk
+/// (R-F8PMQ). The history ([`DirectAgentView::history_entries`]) and the notes that say what Up recalls both ask here,
+/// so a note never offers an entry the history leaves out.
+fn recallable(text: &str) -> bool {
+    !text.trim().is_empty()
 }
 
 /// Why a prompt came back, in the words the notes counting prompts in the prompt history use.
@@ -997,16 +1038,6 @@ fn handed_back_text(why: HandedBack) -> &'static str {
         HandedBack::Retracted => "taken back from the queue",
         HandedBack::Refused => "rejected by the host",
         HandedBack::CutOff => "unconfirmed when the connection dropped",
-    }
-}
-
-/// " without its 1 file" or " without their N files" for the attachments `more`'s prompts lost on their way to the
-/// prompt history, which keeps text alone; empty when they carried none.
-fn lost_files_text(more: More) -> String {
-    match (more.count, more.files) {
-        (_, 0) => String::new(),
-        (1, files) => format!(" without its {}", files_text(files)),
-        (_, files) => format!(" without their {}", files_text(files)),
     }
 }
 
@@ -1034,10 +1065,10 @@ pub(crate) const REFUSED_NAMED_TEXT: &str = "Rejected by the host";
 /// that room and can push the quote out of view ([`before_quote`]).
 pub(crate) const UNSENT_NAMED_TEXT: &str = "Connection dropped before confirmation";
 
-/// What a note says first about the prompt it quotes, when that prompt and any it counts are in the prompt history. The
-/// rest of the words before the quote are the same for all of them ([`before_quote`]).
+/// What a note says first about the prompt it quotes, when that prompt and any it counts are not in the editor. The rest
+/// of the words before the quote are the same for all of them ([`before_quote`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Lead {
+enum Lead {
     /// It was handed back beside a draft, or may have reached the agent ([`Unsent::Named`]).
     HandedBack(HandedBack),
     /// Another run replaced the one it was typed for ([`Unsent::Replaced`]). `waiting` says that it was already on its
@@ -1045,18 +1076,21 @@ pub(crate) enum Lead {
     Restarted { waiting: bool },
 }
 
-/// Everything a note says before it quotes a prompt that came back: the `lead`, how many `others` came back, and what
-/// the user can do about them. The prompt history keeps text alone, so it gives the `files` that all of them carried,
-/// for the user to attach again.
+/// Everything a note says before it quotes `prompt`, which came back: the `lead`, how many others (`more`) came back,
+/// and what the user can do about them. The prompt history keeps text alone, so it gives the files that all of them
+/// carried, for the user to attach again.
 ///
 /// The note is cut to two lines, so a count after the quote would be lost behind a long prompt, and with it that other
 /// prompts came back at all (R-A70GF). It says only that they came back, which holds whatever their reasons were, so a
 /// reason that differs from the quoted prompt's needs no words of its own. The count comes before the hints as well: in
 /// the narrowest pane these words alone can fill the two lines, and then only the count is sure to show.
 ///
+/// Up is offered only for the prompts that have text ([`recallable`]), and where some had only files the words say for
+/// how many it works, since it would show the user a different prompt in place of the others (R-A70GF).
+///
 /// While `closed`, no editor is drawn, so Up does nothing and no file can be attached; the words leave both out. They
 /// return with the editor, since the note is drawn anew each time.
-pub(crate) fn before_quote(lead: Lead, others: usize, files: usize, closed: bool) -> String {
+fn before_quote(lead: Lead, prompt: &Handed, more: More, closed: bool) -> String {
     let (words, hints_up) = match lead {
         Lead::HandedBack(HandedBack::Retracted) => (RETRACTED_NAMED_TEXT, true),
         Lead::HandedBack(HandedBack::Refused) => (REFUSED_NAMED_TEXT, true),
@@ -1064,6 +1098,9 @@ pub(crate) fn before_quote(lead: Lead, others: usize, files: usize, closed: bool
         Lead::Restarted { waiting: true } => (REPLACED_UNSENT_TEXT, false),
         Lead::Restarted { waiting: false } => (REPLACED_UNCONFIRMED_TEXT, false),
     };
+    let others = more.count;
+    let files = prompt.1.len() + more.files;
+    let with_text = usize::from(recallable(&prompt.0)) + more.with_text;
     // Only the Restart words already say "this prompt". After the others, a bare "more" would leave the note saying
     // nothing of prompts once the quote is out of view.
     let count = match (others, lead) {
@@ -1074,19 +1111,29 @@ pub(crate) fn before_quote(lead: Lead, others: usize, files: usize, closed: bool
     };
     // For a prompt alone the other leads say nothing of Up, which leaves more of the quote in view. Beside a count, Up
     // tells where the others went.
-    let hints_up = hints_up || others > 0;
+    let hints_up = (hints_up || others > 0) && with_text > 0;
     let hint = if closed {
         String::new()
-    } else {
-        match (hints_up, files) {
-            (true, 0) => format!(" (Up recalls {})", if others == 0 { "it" } else { "them" }),
-            (true, _) => format!(
-                " (press Up to recall, then {})",
-                reattach_text(others, files)
-            ),
-            (false, 0) => String::new(),
-            (false, _) => format!(" ({})", reattach_text(others, files)),
+    } else if !hints_up {
+        match files {
+            0 => String::new(),
+            _ => format!(" ({})", reattach_text(others, files)),
         }
+    } else if files == 0 {
+        format!(" (Up recalls {})", if others == 0 { "it" } else { "them" })
+    } else {
+        // Up works for only some of them. This is the one place that has to say so: a prompt can't be sent with neither
+        // text nor files, so where one has no text there are files to attach.
+        // "Then" would say that the files go with the recalled text, so it's only for when they do.
+        let (which, then) = match with_text {
+            all if all == others + 1 => (String::new(), "then"),
+            1 => (" the one with text".to_owned(), "and"),
+            some => (format!(" the {some} with text"), "and"),
+        };
+        format!(
+            " (press Up to recall{which}, {then} {})",
+            reattach_text(others, files)
+        )
     };
     format!("{words}{count}{hint}: ")
 }
@@ -1423,16 +1470,20 @@ struct Restore {
     attachments: Vec<(HostText, String)>,
     /// Why it came back, which the note says.
     why: HandedBack,
-    /// The prompts handed back with it, which went to the prompt history; the note counts them.
+    /// The prompts handed back with it, whose text, where they had any, went to the prompt history; the note counts
+    /// them.
     more: More,
 }
 
-/// The prompts handed back beside another one, which went to the prompt history rather than the editor, as the note
-/// counts them ([`more_unsent_text`], [`before_quote`]).
+/// The prompts handed back beside another one, which did not go into the editor, as the note counts them
+/// ([`more_unsent_text`], [`before_quote`]). The prompt history has the text of those that had any.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct More {
     /// How many there are.
     pub(crate) count: usize,
+    /// How many of them have text, which Up recalls ([`recallable`]). The others had only files, so nothing of them is
+    /// in the prompt history, and the note must not send the user there for them (R-A70GF).
+    pub(crate) with_text: usize,
     /// Why they came back, when they all came back for the same reason; `None` for mixed reasons (or none at all).
     pub(crate) why: Option<HandedBack>,
     /// How many attachments they carried. The prompt history keeps text alone, so none of them comes back, and the
@@ -1441,18 +1492,14 @@ pub(crate) struct More {
 }
 
 impl More {
-    /// One prompt, handed back for `why` with `files` attachments.
-    fn one(why: HandedBack, files: usize) -> Self {
-        Self {
+    /// Count one more prompt, handed back for `why`: its `text`, and how many attachments it had.
+    fn add(&mut self, why: HandedBack, text: &str, files: usize) {
+        self.join(Self {
             count: 1,
+            with_text: usize::from(recallable(text)),
             why: Some(why),
             files,
-        }
-    }
-
-    /// Count one more prompt, handed back for `why` with `files` attachments.
-    fn add(&mut self, why: HandedBack, files: usize) {
-        self.join(Self::one(why, files));
+        });
     }
 
     /// Count `other`'s prompts too, keeping a shared reason only while every prompt counted has it.
@@ -1466,6 +1513,7 @@ impl More {
             None
         };
         self.count += other.count;
+        self.with_text += other.with_text;
         self.files += other.files;
     }
 }
@@ -1503,29 +1551,28 @@ enum EscTarget {
 /// attachments alone, or of blank lines and attachments, is named by its attachments ([`with_prompt`]). Nothing here
 /// goes back to the editor or the prompt history.
 ///
-/// A note stays up until the user's next send, and more prompts can come back meanwhile. Only the count then says that
-/// those are in the prompt history, so it only ever grows: a prompt that joins them is added to the note
-/// ([`Self::count`]), and a note that takes this one's place takes its prompts over ([`Self::in_history`]). A closed
-/// run's note ([`Self::Dropped`]) is the exception: it replaces any other, count included, and counts only prompts lost
-/// with the run (R-A70GF).
+/// A note stays up until the user's next send, and more prompts can come back meanwhile. Only the count then says what
+/// became of those, so it only ever grows: a prompt that joins them is added to the note ([`Self::count`]), and a note
+/// that takes this one's place takes its prompts over ([`Self::outside_editor`]). A closed run's note
+/// ([`Self::Dropped`]) is the exception: it replaces any other, count included, and counts only prompts lost with the run
+/// (R-A70GF).
 enum Unsent {
-    /// A handed-back prompt put back in the editor, attachments included; `more` others went to the prompt history
-    /// without their attachments. Never left for a lone taken-back prompt, which the user asked for.
+    /// A handed-back prompt put back in the editor, attachments included; of `more` others the prompt history has
+    /// the text alone, where they had any. Never left for a lone taken-back prompt, which the user asked for.
     ///
     /// The note says the prompt "is back in the editor". Once the draft no longer justifies that claim or the
     /// closed line replaces the editor, [`put_back_gone`] retires it (R-A70GF).
     Restored { why: HandedBack, more: More },
-    /// What is left of [`Unsent::Restored`] once its prompt or the editor is gone. The others handed back with it are
-    /// still only in the prompt history, so the note keeps counting them ([`others_unsent_text`]).
+    /// What is left of [`Unsent::Restored`] once its prompt or the editor is gone. Nothing else speaks for the others
+    /// handed back with it, so the note keeps counting them ([`others_unsent_text`]).
     Others(More),
     /// A handed-back prompt named because the editor already held a draft, or because it may have reached the agent
-    /// already: it and `more` others went to the prompt history, text only, and `files` counts the attachments none of
-    /// them got back, its own and theirs.
+    /// already. The text it and `more` others had went to the prompt history, and the note says how many attachments
+    /// all of them lost ([`before_quote`]).
     Named {
         why: HandedBack,
         prompt: Handed,
         more: More,
-        files: usize,
     },
     /// The first prompt lost to the agent's exit, or to its failed or lost session, and how many `others` were lost
     /// with it. Nothing keeps the text of any of them, so what this note shows is all that is left, and the count is
@@ -1535,8 +1582,8 @@ enum Unsent {
         prompt: Handed,
         others: usize,
     },
-    /// A prompt typed for a run that another run replaced. It and `more` others went to the prompt history, text only,
-    /// and the note says how many attachments all of them lost ([`before_quote`]).
+    /// A prompt typed for a run that another run replaced. The text it and `more` others had went to the prompt
+    /// history, and the note says how many attachments all of them lost ([`before_quote`]).
     Replaced {
         /// Why it had come back, for the count of a later note that takes this one's place.
         why: HandedBack,
@@ -1549,22 +1596,19 @@ enum Unsent {
 }
 
 impl Unsent {
-    /// The prompts this note speaks for that are only in the prompt history, the one it names included, for a note that
-    /// replaces it to count. A put-back prompt is the editor's, and a dropped one never went to the history.
-    fn in_history(&self) -> More {
-        let (why, files, more) = match self {
+    /// The prompts this note speaks for that are not in the editor, the one it names included, for a note that replaces
+    /// it to count. A put-back prompt is the editor's, and a dropped one is gone for good, which its own note says.
+    fn outside_editor(&self) -> More {
+        let (why, prompt, more) = match self {
             Self::Restored { more, .. } | Self::Others(more) => return *more,
             Self::Dropped { .. } => return More::default(),
-            // `files` is already the total for all of them.
-            Self::Named {
-                why, more, files, ..
-            } => (*why, *files, More { files: 0, ..*more }),
-            Self::Replaced {
+            Self::Named { why, prompt, more }
+            | Self::Replaced {
                 why, prompt, more, ..
-            } => (*why, prompt.1.len(), *more),
+            } => (*why, prompt, *more),
         };
         let mut all = more;
-        all.add(why, files);
+        all.add(why, &prompt.0, prompt.1.len());
         all
     }
 
@@ -1572,13 +1616,10 @@ impl Unsent {
     /// which counts only prompts whose text is gone and so gives way to a new one.
     fn count(&mut self, others: More) -> bool {
         match self {
-            Self::Restored { more, .. } | Self::Others(more) | Self::Replaced { more, .. } => {
-                more.join(others);
-            }
-            Self::Named { more, files, .. } => {
-                more.join(others);
-                *files += others.files;
-            }
+            Self::Restored { more, .. }
+            | Self::Others(more)
+            | Self::Named { more, .. }
+            | Self::Replaced { more, .. } => more.join(others),
             Self::Dropped { .. } => return false,
         }
         true
@@ -3299,8 +3340,8 @@ impl DirectAgentView {
         };
         let mut more = More::default();
         for ((text, attachments), _) in prompts {
+            more.add(why, &text, attachments.len());
             self.cleared.push(Kept::Prompt(text));
-            more.add(why, attachments.len());
         }
         self.hand_back(Restore {
             text,
@@ -3369,8 +3410,10 @@ impl DirectAgentView {
             self.restore = Some(restore);
             return;
         };
+        waiting
+            .more
+            .add(restore.why, &restore.text, restore.attachments.len());
         self.cleared.push(Kept::Prompt(restore.text));
-        waiting.more.add(restore.why, restore.attachments.len());
         waiting.more.join(restore.more);
     }
 
@@ -3423,7 +3466,9 @@ impl DirectAgentView {
             self.cleared.push(Kept::Prompt(text.clone()));
             if let Some(waiting) = self.restore.as_mut() {
                 // The note a waiting prompt will leave counts this one too.
-                waiting.more.add(HandedBack::CutOff, attachments.len());
+                waiting
+                    .more
+                    .add(HandedBack::CutOff, &text, attachments.len());
             } else {
                 self.name_in_history(HandedBack::CutOff, (text, attachments), More::default());
             }
@@ -3433,18 +3478,12 @@ impl DirectAgentView {
     /// Speak for `prompt`, handed back for `why`, and for the `more` handed back with it, all of which just went to the
     /// prompt history: in the count of the note already up, or in a note of their own that names it.
     fn name_in_history(&mut self, why: HandedBack, prompt: Handed, more: More) {
-        let files = prompt.1.len() + more.files;
         let mut all = more;
-        all.add(why, prompt.1.len());
+        all.add(why, &prompt.0, prompt.1.len());
         if self.unsent.as_mut().is_some_and(|note| note.count(all)) {
             return;
         }
-        self.unsent = Some(Unsent::Named {
-            why,
-            prompt,
-            more,
-            files,
-        });
+        self.unsent = Some(Unsent::Named { why, prompt, more });
     }
 
     /// Settle the prompts a reattach cut off against the new snapshot ([`Self::settle_stale`]) and return those it
@@ -3523,13 +3562,13 @@ impl DirectAgentView {
             if named.is_none() {
                 named = Some((HandedBack::CutOff, false, prompt));
             } else {
-                more.add(HandedBack::CutOff, prompt.1.len());
+                more.add(HandedBack::CutOff, &prompt.0, prompt.1.len());
             }
         }
         self.in_flight = kept;
         if let Some((why, waiting, prompt)) = named {
             if let Some(note) = &self.unsent {
-                more.join(note.in_history());
+                more.join(note.outside_editor());
             }
             self.unsent = Some(Unsent::Replaced {
                 why,
@@ -4790,14 +4829,17 @@ impl DirectAgentView {
 
     /// The prompt history, oldest first: the transcript's prompts, the drafts the user cleared or a history walk left
     /// behind and the prompts handed back that found the editor taken, then the prompts the supervisor holds and those
-    /// on their way, with a repeat right after itself shown once. Each entry is as the editor shows it, with the record
-    /// of a command name Farhelm wrote into it ([`slash::Completed`]), so that sending it again sends what it meant: a
-    /// kept draft brings the record it had when kept, a prompt that went out one that keeps it a prompt
-    /// ([`Self::read_back`]), and a kept draft without a record stays typed text, recorded only where its first word
-    /// had to be escaped ([`slash::put_back_draft`]). A repeat is one that matches in both: a raw name and the user's
-    /// literal notation for it look the same in the editor, and a sent `/clear` and a typed one too, and only the
-    /// record says which of the two to send or run. So the same text can show twice in a row when the two differ that
-    /// way, or only in their record's origin (a kept draft Tab completed after the same prompt sent).
+    /// on their way, with a repeat right after itself shown once. An entry without text, such as a prompt sent with
+    /// files alone, is left out ([`recallable`]): a walk stopped on one looks like an empty editor, and the arrows
+    /// would go on walking the history while a waiting permission request asks for them (R-F8PMQ, R-N40W8). Each entry
+    /// is as the editor shows it, with the record of a command name Farhelm wrote into it ([`slash::Completed`]), so
+    /// that sending it again sends what it meant: a kept draft brings the record it had when kept, a prompt that went
+    /// out one that keeps it a prompt ([`Self::read_back`]), and a kept draft without a record stays typed text,
+    /// recorded only where its first word had to be escaped ([`slash::put_back_draft`]). A repeat is one that matches
+    /// in both: a raw name and the user's literal notation for it look the same in the editor, and a sent `/clear` and
+    /// a typed one too, and only the record says which of the two to send or run. So the same text can show twice in a
+    /// row when the two differ that way, or only in their record's origin (a kept draft Tab completed after the same
+    /// prompt sent).
     fn history_entries(&self, cx: &App) -> Vec<(String, Option<slash::Completed>)> {
         let mut entries: Vec<(String, Option<slash::Completed>)> = self
             .transcript
@@ -4823,6 +4865,8 @@ impl DirectAgentView {
                 .iter()
                 .map(|in_flight| self.read_back(&in_flight.text, cx)),
         );
+        // Blank entries go first, so that the same prompt on either side of one still shows once.
+        entries.retain(|(text, _)| recallable(text));
         // Text alone would merge a prompt sent with an agent's raw name into the user's literal notation for it right
         // after it (or before it), and recalling one would then send the other's text: the hidden character for text
         // the user typed as visible notation, or the reverse.
@@ -5379,7 +5423,7 @@ impl DirectAgentView {
     /// confirmed taken back from the queue, one it refused, or one a reattach cut off unconfirmed (R-A70GF, R-ATSYP).
     ///
     /// It goes into the editor, attachments as chips, only when the editor is empty: no text, no chips, no upload
-    /// under way and no history walk, whose shown entry may read empty while the draft it set aside does not. Text
+    /// under way and no history walk, since the editor then shows an entry, not the draft the walk set aside. Text
     /// landing beside files added meanwhile would go out with them on the next Enter, as one prompt the user never
     /// wrote, and anything the user started is theirs (R-RBT5F). Otherwise the editor is left as the user
     /// has it, the prompt's text goes to the prompt history, and a note names it. The prompt history keeps text alone,
@@ -5405,9 +5449,8 @@ impl DirectAgentView {
             why,
             mut more,
         } = restore;
-        // A history walk shows an entry, not the user's draft, and an entry can be empty (a prompt of attachments
-        // alone), so the editor reading empty says nothing about the draft the walk set aside. A walk counts as an
-        // occupied editor.
+        // A walk counts as an occupied editor: it shows an entry, not the draft it set aside, so what the editor reads
+        // says nothing about that draft.
         let empty = self.history.is_none()
             && state.text(cx).is_empty()
             && self.chips.is_empty()
@@ -5425,7 +5468,7 @@ impl DirectAgentView {
             }
             self.keep_current_ranges(cx);
             if let Some(note) = &self.unsent {
-                more.join(note.in_history());
+                more.join(note.outside_editor());
             }
             if why != HandedBack::Retracted || more.count > 0 {
                 self.unsent = Some(Unsent::Restored { why, more });
@@ -5712,7 +5755,7 @@ impl DirectAgentView {
             record.instruction = (!text.is_empty()).then_some(start..draft.len());
         };
         if let Some(walk) = &mut self.history {
-            // The recalled entry may itself be empty. Leave the walk on that entry and update the user's
+            // The editor shows a recalled entry, not the user's draft. Leave the walk on that entry and update the
             // actual draft, which Down and a remount must both recover.
             if walk.draft.is_empty() {
                 walk.completed = completed;
@@ -9218,14 +9261,9 @@ impl DirectAgentView {
                     }
                 }
                 Unsent::Others(more) => sentence.text(others_unsent_text(*more, closed)),
-                Unsent::Named {
-                    why,
-                    prompt,
-                    more,
-                    files,
-                } => {
+                Unsent::Named { why, prompt, more } => {
                     let lead = Lead::HandedBack(*why);
-                    let words = before_quote(lead, more.count, *files, closed);
+                    let words = before_quote(lead, prompt, *more, closed);
                     named_prompt(sentence.text(words), prompt)
                 }
                 Unsent::Dropped {
@@ -9240,8 +9278,7 @@ impl DirectAgentView {
                     ..
                 } => {
                     let lead = Lead::Restarted { waiting: *waiting };
-                    let files = prompt.1.len() + more.files;
-                    let words = before_quote(lead, more.count, files, closed);
+                    let words = before_quote(lead, prompt, *more, closed);
                     named_prompt(sentence.text(words), prompt)
                 }
             };
@@ -10400,6 +10437,7 @@ mod history_exit_tests {
     fn only_the_part_of_the_notice_about_the_editor_retires() {
         let more = More {
             count: 2,
+            with_text: 2,
             files: 3,
             why: None,
         };

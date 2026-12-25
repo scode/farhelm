@@ -659,5 +659,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   uncovered. The rule had only asked that the frame last shown was drawn over it, which a frame under the card met.
   Source: triage outcome `trailing-clear-click-admitted-under-reconnect-card.md` ("Ignore stray input everywhere"), plan
   `chat-answers-match-the-screen`.
+- 2026-12-24 (R-F8PMQ, R-A70GF, R-1S9PD): the maintainer decided to leave messages that had only files out of the Up
+  history. Such an entry looked like an empty editor, and the arrows walked the history there while a waiting permission
+  request offered them for its answers. The alternative was to let the arrows reach the answers during a walk, which
+  would have left Up stopping on entries with nothing to recall. Source: triage outcome
+  `history-walk-blocks-permission-arrows.md` ("Ignore stray input everywhere"), plan `chat-answers-match-the-screen`.
 
 retired: R-89Q4W

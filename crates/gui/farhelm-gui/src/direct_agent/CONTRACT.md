@@ -47,10 +47,11 @@ part's; how the surface keeps them is in `INTERNALS.md`.
   reattach the snapshot settles it: put back (a cut-off retraction only if it never went), named beside a draft, or
   uncertain after `/clear`; new runs and closed sessions drop it with a note naming the first and counting the rest. A
   put-back note retires when the editor empties (no text or chips), when the closed status line replaces the editor, on
-  `/clear`, or when an edit or paste ends a walk without chips (keep the count of others in history, omitting Up while
-  closed, unless a closed run's dropped-prompt warning takes precedence). Refused setting changes, and setting changes
-  leaving chips, keep it, and setting changes leave all other notes intact (gaps in detail). A note that quotes a prompt
-  gives any count of others first and, while closed, offers neither Up nor re-attaching.
+  `/clear`, or when an edit or paste ends a walk without chips (keep the count of the others, omitting Up while closed,
+  unless a closed run's dropped-prompt warning takes precedence). Refused setting changes, and setting changes leaving
+  chips, keep it, and setting changes leave all other notes intact (gaps in detail). A note that quotes a prompt gives
+  any count of others first and, while closed, offers neither Up nor re-attaching. No note says that a prompt that had
+  only files is in the history or that Up recalls it.
 - R-48NJ4: An undecodable binary frame or a catch-up shape breach (each attachment starts with its one snapshot) is a
   protocol fault the surface restarts on the terminal's fault ladder, ending on a red "Agent stream error" band.
 - R-67S0N: Beyond R-TVR0D, all agent/host text renders via the host-text element; completions and restored command names
@@ -154,27 +155,29 @@ attachment's snapshot can settle it: it was delivered if the snapshot's transcri
 snapshot's queue does; the rest are unsent, and the surface puts the oldest of them back in an empty editor (no text,
 attachment chips, upload or history walk under way: chips alone are a draft it never overwrites) with its attachment
 chips, each under the name it showed when sent, its recordings (R-Q6JN1) and a note, or otherwise names it in the note,
-and keeps the others in the prompt history with a count in the note, so the user decides whether to send each again. The
-prompt history keeps text alone, so the note says how many attached files did not come back, except that a note quoting
-a prompt leaves that out on a closed surface, which takes no files (R-1S9PD). A note that quotes a prompt and counts
-others gives the count first, since the note is cut to two lines and a long prompt would hide it. In a narrow pane the
-words before the quote can then push the quote out of view, leaving it to the note's accessible name. On a closed
-surface no note offers Up or re-attaching. A retraction the reattach cut off is settled more strictly, since its prompt
-may have gone to the agent since: it goes back to the editor (its chips named after their host files, since the host's
-queue doesn't carry the names the app showed) only when the snapshot shows the whole transcript of this conversation
-with no prompt of its ID there or in the queue. A prompt shown in either needs nothing. Any other is named, or, when the
-run is closed, named as dropped. A `/clear` from another viewer during the reconnect starts a conversation whose
-transcript cannot show a prompt sent before it, so such a retraction then comes back into the editor under the
-unconfirmed note though it went: an accepted gap. A prompt still on its way when the supervisor echoes or queues a later
-one sent on the same attachment was refused, since the supervisor handles one attachment's input in order
-(`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`, R-HCKBW): it is handed back the same way, with a note saying
-the host did not take it. This covers a refusal dropped past the backlog. A later prompt's refusal says nothing about an
-earlier one, which may have run, since a refusal can overtake that prompt's answer (R-HCKBW). Prompts handed back one
-after another, for whatever reasons, share one note, which accounts for each that is only in the prompt history, except
-when their own run closes, where the note speaks only for the prompts lost with it (below). A later refusal and the
-recovery note remain independently readable beside the editor even with the transcript scrolled away. An outstanding
-send predating a dispatched `/clear` could itself have been discarded. When neither sent nor held in the snapshot, name
-it in the uncertainty note even for an empty editor and leave the draft alone.
+and keeps the others in the prompt history with a count in the note, so the user decides whether to send each again. A
+prompt that had files but no text has nothing for the history to recall (R-F8PMQ): a note still names or counts it and
+its files, but never says that it is in the history or that Up recalls it. The prompt history keeps text alone, so the
+note says how many attached files did not come back, except that a note quoting a prompt leaves that out on a closed
+surface, which takes no files (R-1S9PD). A note that quotes a prompt and counts others gives the count first, since the
+note is cut to two lines and a long prompt would hide it. In a narrow pane the words before the quote can then push the
+quote out of view, leaving it to the note's accessible name. On a closed surface no note offers Up or re-attaching. A
+retraction the reattach cut off is settled more strictly, since its prompt may have gone to the agent since: it goes
+back to the editor (its chips named after their host files, since the host's queue doesn't carry the names the app
+showed) only when the snapshot shows the whole transcript of this conversation with no prompt of its ID there or in the
+queue. A prompt shown in either needs nothing. Any other is named, or, when the run is closed, named as dropped. A
+`/clear` from another viewer during the reconnect starts a conversation whose transcript cannot show a prompt sent
+before it, so such a retraction then comes back into the editor under the unconfirmed note though it went: an accepted
+gap. A prompt still on its way when the supervisor echoes or queues a later one sent on the same attachment was refused,
+since the supervisor handles one attachment's input in order (`crates/farhelm-supervisor/src/direct_agent/CONTRACT.md`,
+R-HCKBW): it is handed back the same way, with a note saying the host did not take it. This covers a refusal dropped
+past the backlog. A later prompt's refusal says nothing about an earlier one, which may have run, since a refusal can
+overtake that prompt's answer (R-HCKBW). Prompts handed back one after another, for whatever reasons, share one note,
+which accounts for each that is not back in the editor, except when their own run closes, where the note speaks only for
+the prompts lost with it (below). A later refusal and the recovery note remain independently readable beside the editor
+even with the transcript scrolled away. An outstanding send predating a dispatched `/clear` could itself have been
+discarded. When neither sent nor held in the snapshot, name it in the uncertainty note even for an empty editor and
+leave the draft alone.
 
 Accepted gap: a prompt saved without an ID can't be looked up, so its cut-off take-back is always named, or named as
 dropped on a closed run, even if the queue still lists it.
@@ -204,10 +207,10 @@ chips remain, since they belong to the next prompt, R-QHC43), or when an edit—
 whether or not the text changes—ends a history walk onto a recalled entry with no attachment chips (leaving the
 set-aside draft out of the editor, R-F8PMQ; stepping back out of a walk with `Down` keeps the note). Uploads still under
 way do not hold the note. The note also retires when the closed status line replaces the editor (R-F20D9), even with a
-kept draft or visible chips. When that note also counted other prompts handed back to the prompt history, retiring it
-keeps that standalone count (and its lost-attachment count) rather than clearing the note. On a closed surface the
-standalone count omits the Up hint. A warning naming a prompt dropped because its run closed still takes precedence over
-that count. A Restart's note adds the count to its own.
+kept draft or visible chips. When that note also counted other prompts handed back, retiring it keeps that standalone
+count (and its lost-attachment count) rather than clearing the note. On a closed surface the standalone count omits the
+Up hint. A warning naming a prompt dropped because its run closed still takes precedence over that count. A Restart's
+note adds the count to its own.
 
 A setting change such as `/model` or `/effort` sends no prompt and settles none, so if it is refused it leaves every
 note this rule describes in place, and if it is dispatched it leaves every note in place except a put-back note when the
@@ -244,6 +247,7 @@ test:tests.rs::a_replacement_run_drops_a_prompt_still_waiting_to_be_put_back,
 test:tests.rs::a_refused_prompt_comes_back_once_a_later_one_settles,
 test:tests.rs::a_dropped_refusal_holds_escape_back_but_not_ctrl_c, test:tests.rs::a_refused_prompt_comes_back_at_once,
 test:tests.rs::refusals_arriving_one_by_one_are_all_accounted_for,
+test:tests.rs::a_note_offers_up_only_for_the_messages_that_had_text,
 test:tests.rs::a_later_prompts_refusal_leaves_an_earlier_one_sending,
 test:tests.rs::a_refusal_names_the_right_one_of_two_identical_prompts,
 test:tests.rs::another_windows_identical_prompt_settles_nothing,
