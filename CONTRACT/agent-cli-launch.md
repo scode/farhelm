@@ -239,6 +239,8 @@ enforced_by: test:crates/farhelm/src/main.rs::contradicting_or_repeated_launch_f
 enforced_by: test:crates/farhelm/src/main.rs::removed_profile_selectors_are_refused_by_name,
 test:crates/farhelm/src/main.rs::agent_restart_refuses_the_removed_mode_flag_by_name,
 test:crates/farhelm/src/main.rs::an_unknown_launch_choice_lists_the_choices,
+test:crates/farhelm-proto/src/launch.rs::refusals_of_retired_agents_leave_the_flag_to_the_command_line,
+test:crates/farhelm-helm/src/agent_launch.rs::a_retired_agent_flag_is_refused_with_the_option_to_use_instead,
 test:crates/farhelm/tests/e2e/agent_listing_real_stack.rs::grok_generations_survive_adoption_without_permitting_old_launches,
 test:crates/farhelm/tests/e2e/agent_listing_real_stack.rs::retired_cursor_sessions_survive_adoption_without_permitting_new_launches
 

@@ -800,7 +800,11 @@ fn an_old_grok_declaration_needs_explicit_repair(cx: &mut TestAppContext) {
     click(cx, "templates-remove-yolo");
     assert_eq!(draft(cx).fields.yolo, None);
     click(cx, "templates-save");
-    assert!(painted(cx).contains("Change or remove the agent type"));
+    let shown = painted(cx);
+    assert!(
+        shown.contains("Choose Grok Build 2.x instead.") && !shown.contains("--agent"),
+        "the app has no command line to type the option into: {shown}"
+    );
     assert!(saves(&mut helm).is_empty());
 
     click(cx, "templates-agent");

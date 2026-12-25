@@ -1465,10 +1465,6 @@ consequences.
   making `requires_grok_build` false so neither `shim_grok_version_ok` nor `check_grok_restart_version` ever runs
   against the real `grok` binary.
 
-- [`trailing-grok-require-offered-leaks-cli-flag.md`](trailing-grok-require-offered-leaks-cli-flag.md) —
-  `LaunchHarness::require_offered` hardcodes "For Grok Build 2.x use --agent grok-build." and is rendered verbatim
-  across seven desktop GUI launcher and template error/tooltip surfaces.
-
 - [`trailing-manifests-omit-grok-and-delete-consent.md`](trailing-manifests-omit-grok-and-delete-consent.md) — Spec
   routing: `session_list/CONTRACT.md` omits `harness-grok`, `sessions-restart`, and `crates/farhelm-proto/src/launch`
   after adding `R-BW23J`, `hosts/CONTRACT.md` omits `destructive-consent`, and it, `hosts/terminal/CONTRACT.md` and

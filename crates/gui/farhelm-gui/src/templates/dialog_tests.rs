@@ -628,7 +628,8 @@ fn a_cursor_quick_launch_mark_can_be_cleared(cx: &mut TestAppContext) {
     check_unbinding(cx, LaunchHarness::Cursor);
 }
 
-/// Clearing the binding writes just the preference. An obsolete choice cannot be marked anew.
+/// Clearing the binding writes just the preference. An obsolete choice cannot be marked anew, and the help that says
+/// why names no command-line option, which nobody can pass here.
 fn check_unbinding(cx: &mut TestAppContext, retired: LaunchHarness) {
     let saved = template(
         "old",
@@ -640,6 +641,19 @@ fn check_unbinding(cx: &mut TestAppContext, retired: LaunchHarness) {
     let (mut helm, cx) = open_header(cx, &[saved], Some("old"));
     click(cx, "templates-button");
     assert_eq!(bolt_lit(cx, "old"), Some(true));
+    let at = test_support::center(cx, "template-bolt-old");
+    cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    test_support::check(cx);
+    test_support::advance(cx, crate::layers::HOVER_DELAY);
+    cx.update(|window, cx| {
+        let help = &crate::layers::shown_tooltip(window, cx)
+            .expect("the bolt's help")
+            .text;
+        assert!(
+            help.contains(&retired.require_offered().unwrap_err()) && !help.contains("--agent"),
+            "{help}"
+        );
+    });
     click(cx, "template-bolt-old");
     let (id, body) = one_write(&mut helm);
     assert_eq!(body, serde_json::json!({"quick_launch_template": null}));

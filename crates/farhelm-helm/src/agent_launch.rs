@@ -279,7 +279,16 @@ fn resolve_with(
     if flags.fields.name.is_some() {
         flags.fields.name_kind = Some(TemplateNameKind::Fixed);
     }
-    let state = apply_template(&state, &flags, &context).map_err(flag_refusal)?;
+    let state = apply_template(&state, &flags, &context).map_err(|mut refusal| {
+        // The shared refusal of a retired agent type names no flag, because the app shows it too. This caller passed
+        // one, so say what to pass instead (R-BA5NJ).
+        if refusal.field == "agent type"
+            && let Some(word) = edits.agent.and_then(LaunchHarness::replacement_flag_value)
+        {
+            refusal.reason = format!("{} The option for it is --agent {word}.", refusal.reason);
+        }
+        flag_refusal(refusal)
+    })?;
 
     let (cwd, github_repo) = match state.destination {
         Some(TemplateDestination::Folder(folder)) if !folder.is_empty() => (folder, None),
@@ -612,6 +621,85 @@ mod tests {
                 "{refusal}"
             );
         }
+    }
+
+    /// A retired agent type named by `--agent` is refused with the option to pass instead, when there is one.
+    ///
+    /// Why: the shared refusal names no option, since the app shows it, but an agent can act only on what the message
+    /// tells it to type (R-BA5NJ). Specified: the replacement is named for a create, for one into a new environment
+    /// (`--recipe`, and a template that targets a recipe) and for a spawn. Cursor's refusal has no replacement but
+    /// still names `--agent`. An old template names the template and its field, and no option, because its agent type
+    /// was not passed as a flag.
+    #[farhelm_testtrace::test]
+    fn a_retired_agent_flag_is_refused_with_the_option_to_use_instead() {
+        let place = farhelm_proto::Place::PodmanHost(7);
+        let placement = Placement {
+            known_hosts: &[],
+            known_recipes: &["box".to_string()],
+            known_places: &[place],
+            custom_agents: &[],
+        };
+        // What `--recipe box` puts in the edits, once the helm has picked the place, and what a template stores.
+        let in_box = farhelm_proto::LaunchTarget::Environment {
+            recipe: "box".into(),
+            place,
+        };
+        let stored = [
+            template(
+                "in-box",
+                TemplateFields {
+                    target: Some(in_box.clone()),
+                    ..Default::default()
+                },
+            ),
+            template(
+                "old",
+                TemplateFields {
+                    agent: Some(LaunchHarness::Grok),
+                    ..Default::default()
+                },
+            ),
+        ];
+        let flags = |agent, target: Option<farhelm_proto::LaunchTarget>| TemplateFields {
+            agent: Some(agent),
+            target,
+            destination: folder("/work"),
+            ..Default::default()
+        };
+        let placed = |templates: &[String], edits: &TemplateFields| {
+            message(resolve_placed(&stored, templates, edits, &placement, false).unwrap_err())
+        };
+        let plain = |spawn| {
+            let edits = flags(LaunchHarness::Grok, None);
+            message(resolve(&stored, &[], &edits, &[], &[], spawn, false).unwrap_err())
+        };
+        for refusal in [
+            plain(false),
+            plain(true),
+            placed(&[], &flags(LaunchHarness::Grok, Some(in_box))),
+            placed(&["in-box".into()], &flags(LaunchHarness::Grok, None)),
+        ] {
+            assert_eq!(
+                refusal,
+                "--agent Grok (old) is no longer offered. Change or remove the agent type. Choose Grok Build 2.x \
+                 instead. The option for it is --agent grok-build."
+            );
+        }
+
+        let cursor = placed(&[], &flags(LaunchHarness::Cursor, None));
+        assert!(
+            cursor.starts_with("--agent Cursor is no longer offered")
+                && !cursor.contains("The option for it"),
+            "{cursor}"
+        );
+        let old = placed(&["old".into()], &TemplateFields::default());
+        assert!(
+            old.contains("\"old\"")
+                && old.contains("its agent type Grok (old)")
+                && old.contains("Choose Grok Build 2.x instead.")
+                && !old.contains("--agent"),
+            "{old}"
+        );
     }
 
     fn template(name: &str, fields: TemplateFields) -> LaunchTemplate {

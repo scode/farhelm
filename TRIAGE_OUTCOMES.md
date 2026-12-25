@@ -1854,26 +1854,6 @@
   small test seam. Alternatively, make the runner's probe as strict as the product's. About 45 lines, tests included.
 - Execution: planned in `plans/queue/tests-real-agents.md`
 
-## trailing-grok-require-offered-leaks-cli-flag.md
-
-- Outcome: `fix code`
-- Assessment: Someone opens an old Grok template, or clones an old Grok session, in the app. The error or tooltip tells
-  them to use a command-line option, although they only need to pick Grok Build 2.x from the agent list. Confirmed.
-  Checked on main (`230cbcdb1`) by reading the code, not reproduced. launch.rs:193-204 always adds " For Grok Build 2.x
-  use --agent grok-build." for old Grok. The app shows that text from launcher/request.rs:352, templates/dialog.rs:894,
-  templates/editor/rows.rs:423 and templates/fields.rs:241, and through `check_template_shape` (launcher.rs:683) and
-  template application (launcher.rs:987). The finding's line numbers have moved; the behavior is the same. R-BA5NJ wants
-  the option named for command-line refusals only, and the helm (launches.rs:1345 and 1449, sessions.rs:2889) uses the
-  same function. Bucket: `other`. `other` is right: the message already says to change the agent type.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Give the shared refusal neutral words ("choose Grok Build 2.x instead") and add the option only
-  where a command line or agent asked. Alternatively, pass the kind of surface to one function. About 45 lines, tests
-  included.
-- Execution: planned in `plans/queue/agents-start-behind-wrappers.md`
-
 ## trailing-manifests-omit-grok-and-delete-consent.md
 
 - Outcome: `fix spec`
