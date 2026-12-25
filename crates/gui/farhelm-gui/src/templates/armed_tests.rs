@@ -741,7 +741,7 @@ fn the_pill_shows_chips_the_word_and_its_candidates(cx: &mut TestAppContext) {
     );
 
     keys(main.cx, "tab");
-    assert_eq!(main.state().0.last(), Some(&Entry::Word("web".into())));
+    assert_eq!(main.state().0.last(), Some(&Entry::Completed("web".into())));
     assert!(!main.text().contains("web-a<U+200B>"), "no word, no names");
 
     main.helm.push(change(templates(

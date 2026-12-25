@@ -35,8 +35,9 @@ in the root parts `templates` and `templates-quick-launch`.
 
 - R-H3AH3: A completed sequence resolves through its own copy of the bindings taken when the prefix was accepted, so an
   unbound reference stays unbound.
-- R-S2VJ4: Typed sequence references stay apart from exact-name references, and every typed word resolves before any
-  binding, so an unknown or ambiguous word wins over an unbound key.
+- R-S2VJ4: Typed sequence words stay apart from exact-name references, which include a name completed with Tab, and
+  every typed word resolves before any of those or any binding, so an unknown or ambiguous word wins over an unbound
+  key.
 - R-B5FWY: Typed template names match case-sensitive exact, then unique Unicode-lowercase exact, then unique lowercase
   prefix; an ambiguity reports every competitor in the winning tier.
 - R-6TN6J: An exact-name reference whose template is gone is refused, so a renamed or deleted captured binding cannot
@@ -52,8 +53,9 @@ in the root parts `templates` and `templates-quick-launch`.
   key) also cancel a sequence; commits without a key-down are dropped while armed.
 - R-SG8P5: The sequence pill is the layer manager's display-only amber pill with a halo, anchored to the main pane in
   every connected state and 9 pixels lower in the Mac window while a session is open.
-- R-NX9XK: The sequence pill's candidates and Tab read the store's template names on every draw, have none while the
-  templates collection is unavailable, and never decide what Enter launches.
+- R-NX9XK: The sequence pill's candidates and Tab read the store's template names on every draw and have none while the
+  templates collection is unavailable; the candidates never decide what Enter launches, and a name Tab completed is
+  matched exactly at Enter (R-S2VJ4).
 - R-NHPWW: The sequence pill fades in once per armed sequence at full size, without scaling, and never animates its
   entrance under reduced motion.
 - R-S4VRW: Enter queues the word and resolves: an empty sequence opens nothing, an unbound key opens Templates and other
@@ -246,10 +248,12 @@ test:sequence_tests.rs::enter_applies_in_order_through_the_captured_bindings
 
 ### R-S2VJ4: Typed words resolve before bindings
 
-Typed references keep the entered word, or Tab's full name, apart from exact-name references, and every typed word is
-resolved before any binding, so an unknown or ambiguous word wins over an unbound key.
+Typed references keep the entered word apart from exact-name references. A name completed with Tab is an exact-name
+reference. Every typed word is resolved before any exact name or binding, so an unknown or ambiguous word wins over a
+missing completed name and over an unbound key.
 
-enforced_by: test:sequence_tests.rs::a_word_refusal_wins_over_any_key_refusal
+enforced_by: test:sequence_tests.rs::a_word_refusal_wins_over_any_key_refusal,
+test:sequence_tests.rs::an_unknown_word_wins_over_a_missing_completed_name
 
 ### R-B5FWY: Typed template matching tiers
 
@@ -258,7 +262,8 @@ test:sequence_tests.rs::the_candidate_cap_never_limits_ambiguity
 
 ### R-6TN6J: A gone name is refused
 
-enforced_by: test:sequence_tests.rs::a_missing_captured_name_refuses_the_whole_sequence
+enforced_by: test:sequence_tests.rs::a_missing_captured_name_refuses_the_whole_sequence,
+test:sequence_tests.rs::a_completed_name_is_exact_at_enter
 
 ### R-66PF9: Where the sequence prefix works
 

@@ -268,7 +268,7 @@ fn tab_completes_in_the_launchers_sequence_and_enter_applies_it(cx: &mut TestApp
         .expect("the sequence is armed");
     assert_eq!(
         sequence.entries(),
-        [super::sequence::Entry::Word("partial".into())],
+        [super::sequence::Entry::Completed("partial".into())],
         "Tab queued the full name"
     );
     assert_eq!(sequence.word(), "", "and the word is gone");

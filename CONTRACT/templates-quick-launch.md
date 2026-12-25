@@ -97,7 +97,8 @@ terminal-core part.
 - R-93XYS: In a sequence, the number and ⚡ chords queue templates, as does a bare number key unless it types into a
   word in progress; printable characters build a word that Space queues (list in detail).
 - R-NRR41: Tab queues the full template name when the advisory catalog is available and the word uniquely identifies one
-  (an exact match beats prefixes); otherwise Tab does nothing.
+  (an exact match beats prefixes); otherwise Tab does nothing. At Enter a completed name matches only a template with
+  exactly that name.
 - R-4SWP9: With both `my project` and `myproject` stored, `my project` is reachable only by number key or the launcher;
   no quoting or cycling exists.
 - R-P0EZP: Typed words resolve as case-sensitive exact, then unique case-insensitive exact, then unique case-insensitive
@@ -116,7 +117,7 @@ terminal-core part.
 - R-CST41: A non-modal amber pill shows queued chips and the word, takes no focus or pointer input, fades in, and sits
   centered on the main area (a little lower on the Mac while a session is open) or at its bottom over the launcher.
 - R-RJXBB: While a word is typed, up to five matching names from the current template list show below the pill (exact
-  first), follow template changes live, and never decide what Enter launches.
+  first), follow template changes live, and never decide what Enter launches unless Tab completes one (R-NRR41).
 - R-APRGK: A sequence has no timeout; Escape, a click, a window switch, a dialog or any non-sequence key cancels it
   (lone modifiers do not).
 - R-22S0V: Repeated held keys add nothing to a sequence and never launch again or start one, and the key that ends a
@@ -445,10 +446,12 @@ test:crates/gui/farhelm-gui/src/templates/sequence_tests.rs::backspace_edits_onl
 ### R-NRR41: Tab completes a name
 
 Tab also does nothing while the advisory catalog (R-RJXBB) is loading or unavailable, or when the word is empty, unknown
-or ambiguous. Tab can queue an existing name containing spaces as one entry.
+or ambiguous. Tab can queue an existing name containing spaces as one entry. If no template has exactly the completed
+name at Enter, the whole sequence is refused and no other template stands in for it.
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/sequence_tests.rs::tab_needs_known_names_and_a_word,
-test:crates/gui/farhelm-gui/src/templates/sequence_tests.rs::tab_completes_only_a_unique_match
+test:crates/gui/farhelm-gui/src/templates/sequence_tests.rs::tab_completes_only_a_unique_match,
+test:crates/gui/farhelm-gui/src/templates/sequence_tests.rs::a_completed_name_is_exact_at_enter
 
 ### R-4SWP9: Names a sequence cannot type
 
@@ -532,8 +535,8 @@ test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::the_pill_fades_in_once
 While a word is in progress, a list below the pill shows at most five matching template names, exact matches before
 prefixes and catalog order within each tier; non-matches are absent. The names come from the app's current template list
 each time the pill draws, so a template added or renamed while the pill is up shows at once; while the helm reports the
-templates unavailable there are no candidates and Tab does nothing. Candidates and Tab are advisory: they never gate
-Enter or decide what Enter launches.
+templates unavailable there are no candidates and Tab does nothing. Candidates are advisory: they never gate Enter or
+decide what Enter launches. Only a name completed with Tab is fixed (R-NRR41).
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::the_pill_shows_chips_the_word_and_its_candidates,
 test:crates/gui/farhelm-gui/src/templates/sequence_tests.rs::matching_names_are_ordered_by_tier_then_catalog, review
