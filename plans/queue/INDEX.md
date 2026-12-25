@@ -8,7 +8,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `launcher-lists-stay-steady.md` — Keep clicks, Enter and highlights in the launcher's side column and the switcher on the row you chose, and explain refused rows. (after `launch-answers-tell-the-truth.md`)
 - [complete] `tests-supervisor-stops.md` — Make the tests of uploads, Delete, cleanup and conversation reports on a host catch the mistakes they are named after. (after `restored-backup-keeps-newer-work.md`, `tests-supervisor-sessions.md`)
 - [complete] `tests-helm-connections.md` — Make twelve tests of the app's and hosts' connections catch the faults they were written for. (after `config-transfer-is-safe.md`, `ssh-sign-in-completes.md`, `containers-leave-nothing-behind.md`)
-- [landing d89d4a] `tests-host-setup.md` — Recheck a Linux host before a confirmed setup or Update, and repair tests of host setup, Update and Uninstall.
 - [complete] `tests-gui-hosts-and-settings.md` — Close Trash's Delete all question once everything it names is gone, and make ten tests of hosts and settings check what they claim.
 - [complete] `tests-launcher-and-templates.md` — Keep a quick launch's suggested name selected when the session is renamed, and repair launcher and template tests.
 - [complete] `tests-helm-store.md` — Repair twelve tests for saved hosts, settings import, containers and sandboxes that miss the faults they are meant to catch.
