@@ -32,9 +32,10 @@
 //!
 //! The menu's Remove asks the removal confirmation, or with "Remove hosts without asking" on goes ahead at once
 //! ([`remove`]). A removal asked through the confirmation reports a refusal inside it, which stays up through the
-//! request, and so does one that was not started at all (the host busy, a session launch in flight). Only a Remove that
-//! asked nothing reports outside a question: a refusal under its row, like any refused work on a host, and a Remove
-//! not started at the top of the panel.
+//! request, and so does one that was not started at all (the host busy, a session launch in flight). A removal the helm
+//! says carries on closes the question: a machine's row shows the deletion, and an SSH host's row keeps the helm's
+//! words, whether or not the removal asked. Only a Remove that asked nothing reports outside a question: a refusal
+//! under its row, like any refused work on a host, and a Remove not started at the top of the panel.
 //!
 //! The menu's Uninstall removes Farhelm from an SSH host ([`uninstall`]): it asks the helm for a plan, shows it for
 //! confirmation, and shows the run in the host's row like a setup's. Once the run has forgotten the host, a one-line

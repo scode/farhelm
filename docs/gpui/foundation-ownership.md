@@ -1113,7 +1113,8 @@ Extension points: reported, the whole file: owned by the sidebar-and-session-vie
 environment sessions' Suspend, Resume and Stop and suspend, and shared with settings-and-hosts, whose Hosts panel's
 Suspend and Resume (`hosts/lifecycle.rs`) read a host's activity through it (`read_activity`), send its commands
 (`suspend_command`, `resume_command`) and read the helm's answer that the change carries on past its bound
-(`CARRIES_ON`). Another area's change follows the pattern already there, and the review gate judges it.
+(`CARRIES_ON`), which its removals and deletions (`hosts/remove.rs`, `hosts/remedies.rs`) read too. Another area's
+change follows the pattern already there, and the review gate judges it.
 
 Lint exceptions: none.
 

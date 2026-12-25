@@ -133,6 +133,14 @@ fn push_sandbox(helm: &mut FakeHelm, state: HostStateView) {
     });
 }
 
+/// Whether the operation store holds no failure under host `id`'s key, so that nothing shows it later either.
+fn nothing_recorded(cx: &mut VisualTestContext, id: &'static str) -> bool {
+    cx.update(|_, cx| {
+        session::current_operations(cx)
+            .is_some_and(|operations| operations.read(cx).failure(&OpKey::host(id)).is_none())
+    })
+}
+
 /// The labels of the open question's answers, in their drawn order.
 fn answers(cx: &mut VisualTestContext) -> Vec<String> {
     frame(cx)
@@ -385,27 +393,44 @@ fn delete_sandbox_always_asks_naming_the_sandbox_and_what_goes_with_it(cx: &mut 
     assert_eq!(work(cx, "4"), Some(Work::RemoveHost));
 }
 
-/// Why this matters: the helm answers a deletion within its reply bound, and one still running then is refused with
-/// "the removal carries on"; that is an ordinary refusal of this attempt, shown where any refusal of the question
-/// shows, while the pushed hosts list shows how the deletion ends.
+/// Why this matters: a deletion still running at the helm's reply bound destroys the machine all the same. A question
+/// that stayed up saying it couldn't, beside a Cancel that promises to keep the host, would be wrong about an
+/// irreversible action (R-TRBNN). A real refusal still has to stay where the user answered.
 ///
-/// Specified: a 504 to Delete sandbox keeps the question up with "Farhelm refused this action:" and the helm's words.
+/// Specified: a 409 to Delete sandbox keeps the question up with the helm's words. Pressed again, the question stays up
+/// while the helm pushes the host as being deleted. Answered 504, it closes with nothing under the row and nothing
+/// recorded under the host's key, and the row reads "Deleting…".
 #[gpui::test]
-fn a_deletion_the_helm_answers_at_its_bound_shows_in_the_question(cx: &mut TestAppContext) {
+fn a_deletion_the_helm_answers_at_its_bound_closes_the_question(cx: &mut TestAppContext) {
     let (mut helm, cx) = panel(cx, connected(), Vec::new());
     click(cx, "host-menu-toggle-4");
     click(cx, "host-menu-delete");
     click(cx, "prompt-confirm");
-    let (id, _) = one_command(&mut helm, Method::Delete, "/api/hosts/4");
-    let words = "removing the host did not finish within 20 seconds; the removal carries on, and the hosts list will \
-                 show the result";
-    helm.reply(id, 504, Some(json!(words)));
+    let (refused, _) = one_command(&mut helm, Method::Delete, "/api/hosts/4");
+    let busy = "host 4 is busy with a setup";
+    helm.reply(refused, 409, Some(json!(busy)));
     settle(cx);
-    assert!(any_open(cx), "the question stays up");
+    assert!(any_open(cx), "a refusal keeps the question up");
     assert_eq!(
         label(cx, "host-remove-refused"),
-        Some(format!("Couldn't remove this host: {words}"))
+        Some(format!("Couldn't remove this host: {busy}"))
     );
+
+    click(cx, "prompt-confirm");
+    let (late, _) = one_command(&mut helm, Method::Delete, "/api/hosts/4");
+    push_sandbox(&mut helm, HostStateView::Deleting { failure: None });
+    settle(cx);
+    assert!(any_open(cx), "the question waits for the helm's answer");
+    let words = "Removing this host didn't finish within 20 seconds. It's still in progress, and Hosts will show the result.";
+    helm.reply(late, 504, Some(json!(words)));
+    settle(cx);
+    assert!(
+        !any_open(cx),
+        "the deletion carries on, so the question closed"
+    );
+    assert_eq!(label(cx, "host-error-4"), None, "the row shows no failure");
+    assert!(nothing_recorded(cx, "4"));
+    assert_eq!(label(cx, "host-status-4").as_deref(), Some("Deleting…"));
 }
 
 /// The helm's reason in a refusal that offers to forget `gpubox`'s sandbox.
@@ -601,15 +626,14 @@ fn delete_sandbox_refuses_during_a_launch(cx: &mut TestAppContext) {
 
 /// Why this matters: a failed deletion may leave a sandbox and its snapshots billing, and its remedy reads "Retry to
 /// delete it again", so the menu's Retry must delete again rather than reconnect to a sealed Farhelm; the helm answers
-/// it within its reply bound, so a deletion still running then is an ordinary refusal of this attempt.
+/// it within its reply bound, so a deletion still running then has not failed again and must not read as if it had.
 ///
 /// Specified: on `gpubox` shown "Delete failed", the row's details say Farhelm could not finish deleting the sandbox
 /// and its snapshots with the provider's reason; Retry is described "Finish the deletion" and sends
-/// `POST /api/hosts/4/retry-delete` under the host's key; a 504 opens "Retry host · gpubox" with the helm's words.
+/// `POST /api/hosts/4/retry-delete` under the host's key. A 504 opens nothing and leaves nothing under the row or
+/// recorded under the host's key, while a 500 to the next Retry opens "Retry host · gpubox" with the helm's words.
 #[gpui::test]
-fn retry_on_a_failed_deletion_deletes_again_and_a_late_answer_is_a_refusal(
-    cx: &mut TestAppContext,
-) {
+fn retry_on_a_failed_deletion_deletes_again_and_a_late_answer_carries_on(cx: &mut TestAppContext) {
     let failed = HostStateView::Deleting {
         failure: Some("Tensorlake refused the termination".into()),
     };
@@ -635,11 +659,21 @@ fn retry_on_a_failed_deletion_deletes_again_and_a_late_answer_is_a_refusal(
                  hosts list will show the result";
     helm.reply(id, 504, Some(json!(words)));
     settle(cx);
+    assert!(!any_open(cx), "the 504 is no failure");
+    assert_eq!(label(cx, "host-error-4"), None, "the row shows no failure");
+    assert!(nothing_recorded(cx, "4"));
+
+    click(cx, "host-menu-toggle-4");
+    click(cx, "host-menu-retry");
+    let (id, _) = one_command(&mut helm, Method::Post, "/api/hosts/4/retry-delete");
+    let failure = "the helm's database refused";
+    helm.reply(id, 500, Some(json!(failure)));
+    settle(cx);
     assert_eq!(
         label(cx, "host-refusal-title").as_deref(),
         Some("Retry host · gpubox")
     );
-    assert_eq!(label(cx, "host-refusal-reason").as_deref(), Some(words));
+    assert_eq!(label(cx, "host-refusal-reason").as_deref(), Some(failure));
 }
 
 // ---- A sandbox's Re-run --------------------------------------------------------------------------------------------
@@ -998,8 +1032,7 @@ fn the_rows_resume_sends_the_hosts_resume_and_a_late_answer_is_no_failure(cx: &m
     settle(cx);
     assert!(!any_open(cx), "the 504 is no failure");
     assert!(
-        cx.update(|_, cx| session::current_operations(cx)
-            .is_some_and(|operations| operations.read(cx).failure(&OpKey::host("4")).is_none())),
+        nothing_recorded(cx, "4"),
         "nothing recorded under the host's key"
     );
     push_sandbox(&mut helm, resuming());
@@ -1175,8 +1208,7 @@ fn the_menus_resume_shows_a_refusal_in_the_refusal_dialog(cx: &mut TestAppContex
     helm.reply(id, 409, Some(json!("Tensorlake refused the resume")));
     settle(cx);
     assert!(
-        cx.update(|_, cx| session::current_operations(cx)
-            .is_some_and(|operations| operations.read(cx).failure(&OpKey::host("4")).is_none())),
+        nothing_recorded(cx, "4"),
         "shown in the dialog, so not again under the row"
     );
     assert_eq!(
@@ -1339,8 +1371,7 @@ fn suspend_goes_at_once_when_every_session_there_is_idle(cx: &mut TestAppContext
     settle(cx);
     assert!(!any_open(cx), "the 504 is no failure");
     assert!(
-        cx.update(|_, cx| session::current_operations(cx)
-            .is_some_and(|operations| operations.read(cx).failure(&OpKey::host("4")).is_none())),
+        nothing_recorded(cx, "4"),
         "nothing recorded under the host's key"
     );
     push_sandbox(

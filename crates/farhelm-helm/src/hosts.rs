@@ -1803,9 +1803,9 @@ pub(crate) async fn registry_row(state: &AppState, host: HostId) -> anyhow::Resu
 ///
 /// So the reply comes within the host reply bound
 /// (`crate::sessions::HOST_REPLY_BOUND`), as the GUI's ordered channel needs:
-/// past it the reply says the removal carries on. The removal itself runs on
-/// a task of its own, so it finishes whether or not anyone still waits, which
-/// also gives this handler the ownership through actor teardown that
+/// past it the reply says the removal is still in progress. The removal itself
+/// runs on a task of its own, so it finishes whether or not anyone still waits,
+/// which also gives this handler the ownership through actor teardown that
 /// [`remove_host_for`] asks of its caller. A late success shows in the pushed
 /// hosts list, which no longer names the host. A sealed host keeps the latest
 /// failure in its seal record. An unsealed host returns to its ordinary state,
@@ -1863,8 +1863,8 @@ pub(crate) async fn remove_host(
             }
         },
         format!(
-            "removing the host did not finish within {} seconds; the removal carries on, and \
-             the hosts list will show the result",
+            "Removing this host didn't finish within {} seconds. It's still in progress, and Hosts \
+             will show the result.",
             crate::sessions::HOST_REPLY_BOUND.as_secs()
         ),
     )

@@ -2029,10 +2029,6 @@ consequences.
   on every draw (`hosts/menu.rs:311`), so items move as the host changes and a click aimed at Settings can start Update,
   which asks nothing.
 
-- [`slow-machine-deletion-reported-as-refused.md`](slow-machine-deletion-reported-as-refused.md) — A Delete sandbox or
-  container still running after 20 seconds is shown as "Couldn't remove this host" with a "Keep this host" Cancel
-  (`hosts/remove.rs:399`), though the deletion goes on (`R-KJ5VF`).
-
 - [`commands-permission-help-untested.md`](commands-permission-help-untested.md) — Test gap:
   `each_permissions_help_follows_its_switch` (`hosts/settings/tests.rs:1532`) never checks the help of 'Run farhelm
   commands without asking', so swapping its on and off texts would pass.

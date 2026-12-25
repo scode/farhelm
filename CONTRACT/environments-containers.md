@@ -588,7 +588,7 @@ container was already known to be sealed when that Delete began; otherwise the r
 (R-19PR4, R-0Z07M).
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::retry_on_a_failed_deletion_deletes_again_and_a_late_answer_is_a_refusal,
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::retry_on_a_failed_deletion_deletes_again_and_a_late_answer_carries_on,
 review
 
 ### R-19PR4: Container Deletes answer within 20 seconds

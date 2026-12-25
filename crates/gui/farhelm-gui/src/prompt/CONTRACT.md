@@ -97,7 +97,8 @@ never on what is current when the answer arrives.
   close it instead (R-D49ES), and a refused sandbox removal that offers to forget the entry (R-ZSN74) is replaced by
   that question (R-TRBNN).
 - R-TRBNN: The host remove confirmation stays up through its request and shows the helm's refusal; a refusal that offers
-  to forget the entry (R-ZSN74) replaces it with that question, unless the user has moved on.
+  to forget the entry (R-ZSN74) replaces it with that question, unless the user has moved on; the helm's answer that the
+  removal carries on is no refusal and closes it (accepted gap in detail).
 - R-VMEW7: A focused answer keeps focus while busy unless moved; after a refusal, inline questions keep focus and
   centered ones move it to Cancel (R-HJR7J); once settled, Escape or fresh Enter on Cancel dismisses immediately, while
   non-Cancel answers wait until a frame showing the refusal is on screen before a fresh press retries or runs them
@@ -441,12 +442,19 @@ test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_sandbox_no_key_can
 ### R-TRBNN: Host remove is fallible
 
 The host remove confirmation is a fallible-answer question: it stays up through its request and shows the helm's
-refusal. If the user has moved on, the first question stays with the reason, and pressing its answer again asks.
+refusal. If the user has moved on, the first question stays with the reason, and pressing its answer again asks. When
+the helm answers at its reply bound that the removal carries on, the question closes, as R-GYPW2 allows for an answer
+that leaves the outcome open. The hosts list then shows a machine being deleted, and an SSH host's row keeps the helm's
+words. How a failure after that answer shows, for a machine being deleted, is R-A7P8K's. Accepted gap: when an SSH
+host's removal fails after that answer, the reason reaches only the helm's log, and the row goes on saying that the
+removal is in progress, because such a host has no state of being deleted that its row could show.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_failing_confirming_answer_keeps_a_centered_question_up_with_the_reason,
 test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_sandbox_no_key_can_confirm_is_forgotten_only_after_a_second_question,
-test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::the_offer_to_forget_waits_for_a_user_who_moved_on
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::the_offer_to_forget_waits_for_a_user_who_moved_on,
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_deletion_the_helm_answers_at_its_bound_closes_the_question,
+test:crates/gui/farhelm-gui/src/hosts/remove/tests.rs::a_late_removal_closes_the_question_and_says_so_under_the_row
 
 ### R-VMEW7: Focus during an attempt
 

@@ -1182,9 +1182,9 @@ async fn missing_preparation_payload_refuses_publication_and_cleans_helper() {
 /// deletion still finishes. Specified: for a registered session container
 /// whose `podman rm` is held, with the clock paused, `DELETE /api/hosts/{id}`
 /// answers 504 at `HOST_REPLY_BOUND` (to the timer's millisecond) saying the
-/// removal carries on, with the row still registered and the container still
-/// there. Released, the removal deletes the container and forgets the row on
-/// its own.
+/// removal is still in progress, with the row still registered and the
+/// container still there. Released, the removal deletes the container and
+/// forgets the row on its own.
 #[farhelm_testtrace::test]
 async fn a_container_host_removal_answers_at_the_reply_bound_and_finishes_after() {
     const CONTAINER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -1241,7 +1241,10 @@ async fn a_container_host_removal_answers_at_the_reply_bound_and_finishes_after(
     let body = axum::body::to_bytes(response.into_body(), 1 << 20)
         .await
         .unwrap();
-    assert!(String::from_utf8_lossy(&body).contains("the removal carries on"));
+    assert_eq!(
+        String::from_utf8_lossy(&body),
+        "Removing this host didn't finish within 20 seconds. It's still in progress, and Hosts will show the result."
+    );
     assert!(
         registered(&f).await,
         "the row stays while the container is held"

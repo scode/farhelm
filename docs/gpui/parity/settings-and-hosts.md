@@ -834,8 +834,9 @@ Replacing tests, in `crates/gui/farhelm-gui/src/hosts/remove/tests.rs` unless na
   `cancel_after_a_refusal_returns_focus_to_the_rows_toggle`;
   `a_permanent_answer_whose_removal_the_helm_refuses_keeps_the_question_up` (the preference stays on, and pressing the
   answer again saves nothing more); with the preference on,
-  `without_asking_a_refused_removal_shows_under_the_hosts_row`. The helm's success closing the question without a host
-  list, `the_helms_success_closes_the_question_without_a_host_list`. A refused permanent answer,
+  `without_asking_a_refused_removal_shows_under_the_hosts_row`. An answer that the removal carries on, which is no
+  refusal, `a_late_removal_closes_the_question_and_says_so_under_the_row`. The helm's success closing the question
+  without a host list, `the_helms_success_closes_the_question_without_a_host_list`. A refused permanent answer,
   `a_refused_permanent_answer_shows_on_the_panels_line` and, refused by the operation store while another preference
   save was in flight, `a_permanent_answer_refused_by_another_preference_save_says_so`.
 - A Remove refused before anything is sent: `a_session_launch_in_flight_refuses_remove_with_a_reason` (a launch, a
@@ -852,10 +853,10 @@ Replacing tests, in `crates/gui/farhelm-gui/src/hosts/remove/tests.rs` unless na
   the sandbox and what goes with it, then the request,
   `delete_sandbox_always_asks_naming_the_sandbox_and_what_goes_with_it`; a container's own words,
   `a_containers_menu_offers_delete_container_in_its_own_words`; focus starting on Cancel for both, see Deviations,
-  `a_machines_deletion_starts_on_cancel_and_enter_keeps_it`; the helm's answer at its bound shown in the question,
-  `a_deletion_the_helm_answers_at_its_bound_shows_in_the_question`; refused during a launch,
-  `delete_sandbox_refuses_during_a_launch`; a failed deletion's Retry deleting again, its 504 an ordinary refusal,
-  `retry_on_a_failed_deletion_deletes_again_and_a_late_answer_is_a_refusal`; which kinds delete their machine,
+  `a_machines_deletion_starts_on_cancel_and_enter_keeps_it`; the helm's answer at its bound closing the question,
+  `a_deletion_the_helm_answers_at_its_bound_closes_the_question`; refused during a launch,
+  `delete_sandbox_refuses_during_a_launch`; a failed deletion's Retry deleting again, its 504 no refusal,
+  `retry_on_a_failed_deletion_deletes_again_and_a_late_answer_carries_on`; which kinds delete their machine,
   `offers/tests.rs` `each_kind_decides_its_own_offers`.
 - End to end, over the scripted backend's fake hosts: `scripts/gui-e2e-smoke.py`'s step 44 (Cancel, Remove, the
   permanent answer, and a removal without asking).
@@ -2087,8 +2088,8 @@ Where the port does not match the old app, and why. Each stays until the work na
   holds no control to reach.
 - **Delete sandbox's question names the machine in its body, not the destination.** The body's first line is the
   sandbox's own name, as the old dialog showed; for a container it is the container's name, where the old dialog showed
-  the destination. The title names the host as its row does. Its 504 at the helm's reply bound ("the removal carries
-  on") shows in the question as any refusal does; the old dialog had no bound.
+  the destination. The title names the host as its row does. Its 504 at the helm's reply bound closes the question,
+  because the deletion is still running and the host's row shows it; the old dialog had no bound.
 - **Delete sandbox's and Delete container's questions start on Cancel.** The old dialog started on its confirming answer
   for every host, Delete included, so Enter deleted the machine. R-4PAGG starts a confirmation that irreversibly deletes
   a disposable sandbox or container host on Cancel, since a deletion takes every session and file in the machine with

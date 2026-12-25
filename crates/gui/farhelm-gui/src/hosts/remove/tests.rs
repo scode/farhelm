@@ -1,8 +1,8 @@
 //! Tests of removing a host from its menu over the helm client's fake: the confirmation (what it shows, its answers'
 //! order, where focus starts and returns, its body's keyboard stop), what each answer sends and under which key, the
 //! question staying up through its request, Enter on the question itself, removal without asking, where a refused
-//! removal shows (inside the question, or under the row without one), and the two refusals before anything is sent (a
-//! session launch in flight, the host busy).
+//! removal shows (inside the question, or under the row without one), a removal the helm says carries on, and the two
+//! refusals before anything is sent (a session launch in flight, the host busy).
 //!
 //! The Hosts panel runs over the reference screens' three hosts (the local host as 1, `build-box` as 2 at
 //! `dev@build-box`, `gpu-1` as 3), in a sidebar-wide column so a menu opens beside its row, and Remove is reached by
@@ -569,6 +569,47 @@ fn without_asking_a_refused_removal_shows_under_the_hosts_row(cx: &mut TestAppCo
     settle(cx);
     assert_eq!(label(cx, "host-error-2").as_deref(), Some(BUSY));
     assert!(!any_open(cx));
+}
+
+/// An SSH host's removal can outlast the helm's reply bound too. Its question has nothing left to ask then and closes,
+/// but its row has no "being deleted" state to show, so without the helm's words the user would see an unchanged host
+/// and no reason. Specified: with the question asked, a 504 to Remove closes it and shows the helm's words alone under
+/// `build-box`, without the refusal's "Couldn't remove this host:". With "Remove hosts without asking" on, the 504 shows
+/// the same words there.
+#[gpui::test]
+fn a_late_removal_closes_the_question_and_says_so_under_the_row(cx: &mut TestAppContext) {
+    let words = "Removing this host didn't finish within 20 seconds. It's still in progress, and Hosts will show the result.";
+    let (mut helm, cx) = open_hosts(cx, vec![preferences(false)]);
+    for asks in [true, false] {
+        press_remove(cx);
+        assert_eq!(any_open(cx), asks, "the premise: whether Remove asks");
+        if asks {
+            click(cx, "prompt-confirm");
+        }
+        let commands = helm.commands();
+        assert_eq!(commands.len(), 1, "the premise: the removal went out");
+        assert_eq!(
+            label(cx, "host-error-2"),
+            None,
+            "the premise: the row shows no earlier answer"
+        );
+        helm.reply(commands[0].id, 504, Some(json!(words)));
+        settle(cx);
+        assert!(!any_open(cx), "asked {asks}: no question is left open");
+        assert_eq!(
+            label(cx, "host-error-2").as_deref(),
+            Some(words),
+            "asked {asks}: the row shows the helm's words alone"
+        );
+        let on = preferences(true);
+        helm.push(CollectionChanges {
+            collection: on.collection,
+            meta: on.meta,
+            upsert: on.entries,
+            remove: Vec::new(),
+        });
+        settle(cx);
+    }
 }
 
 /// "Remove, don't ask again" is the old app's permanent answer: it removes this host and turns on the shared preference
