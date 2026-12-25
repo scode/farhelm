@@ -878,6 +878,9 @@ impl HostCredentialsSection {
     /// rather than at the end of a page the user may have scrolled away from. A save can commit before first contact
     /// records the identity, yet the push can beat the reply. Keep the result of that save separate from the
     /// instruction to reopen the form before making further changes.
+    ///
+    /// The form freezes both when a known host is replaced and when a host reports its first ID, and the words tell the
+    /// two apart: claiming a replacement when a new host merely came online is a false alarm about its identity.
     pub(crate) fn outcome_lines(&self, cx: &App) -> Vec<AnyElement> {
         let palette = theme::palette(cx);
         let line = |id: &'static str, role: Role, ink| {
@@ -896,20 +899,32 @@ impl HostCredentialsSection {
             .as_ref()
             .filter(|_| !self.saving && !self.touched());
         let error = self.error(cx);
-        if error.is_some() || self.identity_changed {
+        let refused = error.is_some();
+        if refused || self.identity_changed {
             let mut sentence = HostSentence::new("host-credentials-error-text");
             sentence = match error {
                 Some(reason) => sentence.host(reason),
-                None => {
-                    sentence.text("This host was replaced or reinstalled while settings were open.")
-                }
+                // The form froze because the host has an ID now, but only a host that had one before was replaced.
+                None => sentence.text(if self.expected_identity.is_some() {
+                    "This host was replaced or reinstalled while settings were open."
+                } else {
+                    super::FIRST_CONTACT
+                }),
             };
             // Even an unrelated refusal can arrive after the identity push. The form still needs reopening.
             if self.identity_changed {
+                // The helm may refuse a save because of the first contact itself, saying that the identity changed, and
+                // that alone would read like a replacement.
+                if refused && self.expected_identity.is_none() {
+                    sentence = sentence.text(" ").text(super::FIRST_CONTACT);
+                }
                 sentence = sentence.text(if shown.is_some() {
                     " Reopen Host settings to review the current credentials."
-                } else {
+                } else if self.expected_identity.is_some() {
                     " Reopen Host settings to configure credentials for the current host."
+                } else {
+                    // "The current host" would suggest that there had been another one.
+                    " Reopen Host settings to configure its credentials."
                 });
             }
             lines.push(
@@ -946,11 +961,13 @@ impl HostCredentialsSection {
             .into_any_element()
         };
         match shown {
-            Some(Saved::Sent) => lines.push(status(if self.identity_changed {
-                "Saved and delivered before the host changed."
-            } else {
-                "Credentials saved and sent to this host"
-            })),
+            Some(Saved::Sent) => lines.push(status(
+                match (self.identity_changed, &self.expected_identity) {
+                    (true, Some(_)) => "Saved and delivered before the host changed.",
+                    (true, None) => "Credentials saved and delivered.",
+                    (false, _) => "Credentials saved and sent to this host",
+                },
+            )),
             Some(Saved::Unconfirmed) => {
                 lines.push(status(
                     "Credentials saved, but delivery to the host couldn't be confirmed.",

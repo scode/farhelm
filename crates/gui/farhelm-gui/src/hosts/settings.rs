@@ -162,6 +162,10 @@ const FOOTER_NOTE_WITH_CREDENTIALS: &str =
 /// and Use default) are the shared field's ([`CheckoutField`]).
 const FOLDER_NOTE: &str = "Leave blank to use the default from Settings → Checkouts. ~ expands to this host's home \
                            folder. Changes apply to new checkouts only — existing ones stay where they are.";
+/// What Credentials and Tunnels say when the host reported its first ID while they were open. Both bind their draft to
+/// the ID they opened with, so they freeze here as they do for a replaced host (R-KRECB, R-1Z8ZE), but nothing about
+/// the host changed: Farhelm only learned who it is.
+const FIRST_CONTACT: &str = "This host connected for the first time while settings were open.";
 /// The close controls' shared hover help, the old dialog's.
 const CLOSE_HELP: &str = "Close host settings";
 /// The appearance picker's name for [`Refused`], the stem of its line ids (`-error`, `-busy`).

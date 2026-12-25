@@ -2548,28 +2548,6 @@
   versions back in the hint. No code change.
 - Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
-## trailing-host-credentials-first-contact-replaced-alert.md
-
-- Outcome: `fix code`
-- Assessment: You add a host that has never connected and open its settings to fill in credentials. When it connects for
-  the first time, a red message says the host was replaced or reinstalled while settings were open, which did not
-  happen. You have to reopen the settings, and may worry that something is wrong with the machine. Confirmed. Checked on
-  main (`230cbcdb1`) by reading the code, not reproduced. crates/gui/farhelm-gui/src/hosts/settings/credentials.rs:
-  `pushed()` sets `identity_changed` whenever the pushed identity differs from the expected one, so no-identity to first
-  identity counts. `outcome_lines` (about :900) then says "This host was replaced or reinstalled while settings were
-  open." in the danger color, and about :946 "Saved and delivered before the host changed." The tunnels page has a
-  milder form (hosts/settings/tunnels.rs:67, 339, 383-384: "Reopen Host settings to configure tunnels for the new host
-  identity."). The test at hosts/settings/tests.rs about :1937 checks only the "Reopen Host settings" part. Freezing the
-  form is required (R-VJ0D4, R-KRECB, R-1Z8ZE); only the words are wrong. Bucket: `other`. `other` is right: nothing is
-  lost or exposed, only the explanation is false.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Word first contact separately from replacement on the credentials and tunnels pages, for example
-  that the host connected for the first time and the settings must be reopened. About 60 lines, tests included.
-- Execution: planned in `plans/queue/host-settings-keep-edits.md`
-
 ## trailing-host-credentials-save-frame-omits-discard-offer.md
 
 - Outcome: `fix code`
