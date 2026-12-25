@@ -503,3 +503,6 @@ cited rule; nothing here is a current rule.
   before format 5 saved the lost-output warning as a plain one, which has to be told by its text. Source: triage outcome
   `trailing-old-checkpoint-output-gap-ignored.md` ("Accept six, fix the outdated approval"), plan
   `chat-answers-match-the-screen`.
+- 2026-12-24 (R-A6JEC, R-BQ832): a `session/load` replay a Restart interrupts is one more load that never finishes, so
+  the transcript set aside for it is the one carried, as the maintainer decided for R-TK73X (`spec-lore/HISTORY.md`).
+  Source: triage outcome `restart-during-load-drops-set-aside-history.md`, plan `direct-history-survives-restart`.

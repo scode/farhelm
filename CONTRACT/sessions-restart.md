@@ -281,10 +281,12 @@ A directly integrated agent has no terminal to replace. When its protocol can re
 run's transcript stays and a subtle separator line marks where the new run begins; a tool call the previous run left
 unfinished shows as cancelled above it, since the process that ran it is gone. When it can only load the conversation,
 the agent replays the conversation itself, and that replay replaces the carried transcript, separator included, so
-nothing shows twice. The new run's own warnings from before the replay, such as those naming the prompts the previous
-run still had waiting, or input lost while Farhelm recovered the run, show again after the replay, ahead of anything the
-new run then sends. A previous run that left no transcript but had prompts waiting carries only those warnings, with no
-separator above them.
+nothing shows twice. A Restart that interrupts such a replay carries the transcript the replay was replacing, not the
+partial replay, and then shows the interrupted run's own warnings, below the new separator when there is a transcript to
+separate. The new run's own warnings from before the replay, such as those naming the prompts the previous run still had
+waiting, those carried from an interrupted replay, or input lost while Farhelm recovered the run, show again after the
+replay, ahead of anything the new run then sends. A previous run that left no transcript but had prompts waiting carries
+only those warnings, with no separator above them.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_starts_a_new_host_that_keeps_the_history_on_a_blank_screen,
@@ -294,7 +296,8 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_resta
 test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_closes_the_earlier_runs_open_tool_calls_and_drops_its_state_updates,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_restart_closes_the_earlier_runs_open_tool_calls,
 test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_load_issues_the_restarts_warnings_again_after_its_replay,
-test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_names_each_prompt_its_run_still_held
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_names_each_prompt_its_run_still_held,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_restart_during_a_load_carries_the_history_set_aside
 
 ### R-KZ016: A failed new terminal
 

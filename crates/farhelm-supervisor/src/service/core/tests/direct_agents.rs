@@ -1890,6 +1890,7 @@ fn a_restarts_carried_transcript_matches_what_it_resumes() {
     let separated = [transcript.clone(), vec![separator()]].concat();
     let run = |conversation: Option<&str>| CarriedRun {
         transcript: transcript.clone(),
+        warnings: Vec::new(),
         conversation: conversation.map(str::to_string),
         queued: Vec::new(),
     };
@@ -1984,6 +1985,7 @@ fn a_restart_closes_the_earlier_runs_open_tool_calls_and_drops_its_state_updates
             started("open-1"),
             exited.clone(),
         ],
+        warnings: Vec::new(),
         conversation: Some("c-1".to_string()),
         queued: Vec::new(),
     };
@@ -2016,9 +2018,11 @@ fn a_restart_closes_the_earlier_runs_open_tool_calls_and_drops_its_state_updates
 /// its transcript, tidied, the Restart separator, and then one warning per
 /// held prompt, oldest first, each naming the prompt as a driver's drop
 /// does and saying the agent was restarted: the new run's first events, so
-/// that a `session/load` can issue them again after its replay. A run
-/// holding none carries no warning; one holding a prompt and no transcript
-/// carries its warning alone, with no separator dividing nothing from it.
+/// that a `session/load` can issue them again after its replay. A run whose
+/// own `session/load` the Restart interrupted has its warnings between the
+/// separator and those. A run holding none carries no warning; one holding a
+/// prompt, or a warning of its own, and no transcript carries that alone,
+/// with no separator dividing nothing from it.
 #[farhelm_testtrace::test]
 fn a_restart_names_each_prompt_its_run_still_held() {
     use crate::direct_agent::runtime::CarriedRun;
@@ -2038,6 +2042,7 @@ fn a_restart_names_each_prompt_its_run_still_held() {
     };
     let run = |queued: Vec<QueuedPrompt>| CarriedRun {
         transcript: vec![before.clone()],
+        warnings: Vec::new(),
         conversation: Some("c-1".to_string()),
         queued,
     };
@@ -2045,6 +2050,8 @@ fn a_restart_names_each_prompt_its_run_still_held() {
         kind: NoticeKind::Warning,
         text: text.to_string(),
     };
+    let alone =
+        || warning("A queued prompt was not delivered (\"alone\"): the agent was restarted");
 
     let carried = restart_carry(
         Some(run(vec![
@@ -2070,18 +2077,34 @@ fn a_restart_names_each_prompt_its_run_still_held() {
     );
     assert_eq!(
         restart_carry(Some(run(Vec::new())), false, "c-1", |_| true).expect("carried"),
-        vec![before, separator()]
+        vec![before.clone(), separator()]
     );
     let empty = CarriedRun {
         transcript: Vec::new(),
-        conversation: Some("c-1".to_string()),
-        queued: vec![held(6, "alone", &[])],
+        ..run(vec![held(6, "alone", &[])])
     };
     assert_eq!(
         restart_carry(Some(empty), false, "c-1", |_| true).expect("carried"),
-        vec![warning(
-            "A queued prompt was not delivered (\"alone\"): the agent was restarted"
-        )]
+        vec![alone()]
+    );
+
+    let own = || warning("the interrupted run's own");
+    let interrupted = CarriedRun {
+        warnings: vec![own()],
+        ..run(vec![held(7, "alone", &[])])
+    };
+    assert_eq!(
+        restart_carry(Some(interrupted), false, "c-1", |_| true).expect("carried"),
+        vec![before.clone(), separator(), own(), alone()]
+    );
+    let warnings_only = CarriedRun {
+        transcript: Vec::new(),
+        warnings: vec![own()],
+        ..run(Vec::new())
+    };
+    assert_eq!(
+        restart_carry(Some(warnings_only), false, "c-1", |_| true).expect("carried"),
+        vec![own()]
     );
 }
 

@@ -67674,3 +67674,29 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `xuvswlpnxmrt`, bookmark
   `plan/direct-history-survives-restart/01-settle-from-newest-state`,
   [#6258](https://github.com/scode/farhelm/pull/6258/changes).
+
+## restart-during-load-drops-set-aside-history.md
+
+- Outcome: `fix code`
+- Assessment: A chat-view agent is reloading an old conversation and gets stuck, so you press Restart again. The new run
+  shows only what had been reloaded so far, and the earlier conversation you could read before is gone from the screen.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  crates/farhelm-supervisor/src/direct_agent/runtime.rs:2378-2384: carried_run takes only the current transcript, never
+  the one set aside during a reload, although the checkpoint does save the set-aside one (2401). Restart uses
+  carried_run at service/core/direct_agents.rs:3447 and 3556-3563. R-A6JEC says a carried transcript stays, including
+  "one whose load never finishes because the agent ends or its output is lost". A reload is used only when the agent
+  does not offer resume or the resume fails. Not verified: Whether the shipped Antigravity agent offers resume, in which
+  case it normally skips this route, and how often a reload stalls. Bucket: `high`. `high` fits. It would look like
+  `highest` only if a shipped agent is shown to use the reload route and stall in it.
+- Decision: One question settled 16 findings: "Should Farhelm close the remaining gaps where something of yours is lost,
+  exposed, left running or left billing?" The maintainer chose "Close them all, and remember which key each sandbox
+  belongs to" on 2026-12-24: “Not found” counts as deleted only under a key that is known to reach the sandbox, build or
+  snapshot. Existing ones are checked once with the saved key. Saving a key that can't see some of them names those and
+  asks first. If the old key is gone for good, you can choose to forget an entry, after a warning that it may still cost
+  money. The size is a rough guess. For this finding that means `fix code`.
+- Completion criteria: While a set-aside transcript exists, carry that one into the new run and place the current run's
+  warnings after the new separator. The alternative is to carry both transcripts, which can repeat messages. About 80
+  lines, tests included.
+- Execution: Fixed as decided. Change `qklrpwutlsww`, bookmark
+  `plan/direct-history-survives-restart/02-restart-during-load`,
+  [#6259](https://github.com/scode/farhelm/pull/6259/changes).

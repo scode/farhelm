@@ -945,13 +945,17 @@ pub(super) fn direct_restart_may_stop(
 /// previous run's events and the new run's (R-TK73X), unless the run left
 /// no transcript: a separator with nothing above it would divide nothing.
 ///
-/// Prompts the run still held for its agent end with it: the new run starts
-/// with an empty queue, and the old agent is stopped after its runtime
-/// closed, so no driver drops them with its own warning. One warning per
-/// prompt follows the separator, or makes up the whole carried transcript
-/// when there is none, naming it as a driver's drop does
-/// ([`held_prompt_label`]), so the user knows which to send again
-/// (R-BQ832). They are the new run's first events, not the old run's last,
+/// Warnings follow it, or make up the whole carried transcript when there is
+/// no separator. First come the run's own, if the Restart interrupted its
+/// `session/load` ([`CarriedRun::warnings`]).
+///
+/// Then come the prompts the run still held for its agent, which end with
+/// it: the new run starts with an empty queue, and the old agent is stopped
+/// after its runtime closed, so no driver drops them with its own warning.
+/// One warning per prompt names it as a driver's drop does
+/// ([`held_prompt_label`]), so the user knows which to send again (R-BQ832).
+///
+/// All of them are the new run's first events, not the old run's last,
 /// because a `session/load` replay takes the carried transcript's place
 /// (`CONTRACT.md`, R-ACCKR): the runtime issues the new run's warnings
 /// again once the replay is done, and the old run's history it leaves to
@@ -994,6 +998,7 @@ pub(super) fn restart_carry(
             text: RESTART_SEPARATOR.to_string(),
         });
     }
+    carried.extend(run.warnings);
     carried.extend(run.queued.iter().map(|prompt| DirectAgentOutput::Notice {
         kind: NoticeKind::Warning,
         text: format!(
@@ -1409,10 +1414,10 @@ pub(crate) struct CarriedHost {
     /// connection, so if the host no longer answers when its turn comes, the
     /// verified signal may go to this process (R-FYA95).
     process: Option<HostProcess>,
-    /// Whether the run read there left anything to show: a transcript, or
-    /// prompts that never reached its agent. Only such a host is worth
-    /// keeping through the start. One without (a launch that failed before
-    /// its agent said anything) ends before the start like every other
+    /// Whether the run read there left anything to show: a transcript,
+    /// warnings, or prompts that never reached its agent. Only such a host is
+    /// worth keeping through the start. One without (a launch that failed
+    /// before its agent said anything) ends before the start like every other
     /// settled host ([`Supervisor::end_earlier_agent_hosts`]).
     has_history: bool,
 }
@@ -2771,7 +2776,7 @@ impl Supervisor {
         // Tidied here already, so that a run holding only what a Restart
         // never shows (its metadata, say) counts as one without history.
         run.transcript = tidy_carried(run.transcript);
-        let has_history = !(run.transcript.is_empty() && run.queued.is_empty());
+        let has_history = run.has_history();
         if let Some(old) = old {
             run.queued.extend(old.carried_run().queued);
         }
