@@ -2804,10 +2804,6 @@ consequences.
   (`service/handlers.rs:3921`) does not bound `OpenUrl`, and `HelmLink::upcall` never checks the frame size, so a
   request near 8 MiB drops the whole host connection.
 
-- [`oversized-checkout-launch-drops-host-connection.md`](oversized-checkout-launch-drops-host-connection.md) —
-  `request_with_receiver` (`farhelm-helm/src/client.rs:3058`) never checks the frame size, so a managed-checkout launch
-  with very large permission flags drops the host connection instead of being refused.
-
 - [`upward-message-rule-omits-tunnels.md`](upward-message-rule-omits-tunnels.md) — Spec text: `R-V4HZN`
   (`SHARED/agent-relay.md:145`) allows only agent requests and the change hint unprompted, contradicting `R-37Z8X`'s
   `TcpTunnelAccepted`; `farhelm-proto/src/lib.rs:291` omits `SessionsChanged`.

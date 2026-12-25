@@ -1690,6 +1690,30 @@ fn a_lost_race_takes_a_new_preview_and_sends_nothing(cx: &mut TestAppContext) {
     assert!(to(&after, "/api/sessions").is_empty(), "nothing sent again");
 }
 
+/// A new checkout's options can make its create too large for the connection to the host. The helm checks the size in
+/// one place for every kind of request and doesn't mark this refusal as proof that nothing was accepted, so the
+/// launcher adds nothing about the folder. Specified: the refusal reads "Not launched." and then the helm's words
+/// alone, and no new preview or create goes out.
+#[gpui::test]
+fn a_checkout_create_too_large_to_send_shows_the_helms_words_alone(cx: &mut TestAppContext) {
+    let (mut helm, cx) = checkout_open(cx);
+    edit(cx, |draft| draft.choose_repository(repo("acme", "bar")));
+    answer_preview(&mut helm, cx, 200, preview_reply("/work/bar-1", "bar-1", 3));
+    test_support::click(cx, "launcher-launch");
+    let creates = to(&sent(&mut helm, cx), "/api/sessions");
+    let [create] = &creates[..] else {
+        panic!("one create, not {}", creates.len());
+    };
+    let words =
+        "Farhelm didn't send this request because it's too large for the connection to the host";
+    helm.reply(create.id, 400, Some(json!(words)));
+    settle(cx);
+    assert_eq!(shown_refusal(cx), Some(format!("Not launched. {words}")));
+    let after = sent(&mut helm, cx);
+    assert!(to(&after, PREVIEW).is_empty(), "no new preview");
+    assert!(to(&after, "/api/sessions").is_empty(), "nothing sent again");
+}
+
 /// Submit the inline setup with a repository already chosen and its preview refused for lack of a folder.
 /// This is the state the launcher has to recover from after either a save or a CLI change.
 fn submit_inline_setup(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext, u64) {

@@ -266,6 +266,13 @@ const UPLOAD_ENQUEUE_FRAMES: usize = 4;
 /// case this constant exists for.
 const AGENT_ANSWER_SLOTS: usize = 4;
 
+/// The refusal of a request whose frame no connection could carry (R-T8BX6).
+///
+/// It has no final period: messages that go on after a refusal's words, such
+/// as a failed environment launch's, add their own.
+pub(crate) const REQUEST_TOO_LARGE: &str =
+    "Farhelm didn't send this request because it's too large for the connection to the host";
+
 /// Source of [`SupervisorClient::connection_id`] values.
 ///
 /// Process-wide and never reused, which is the whole requirement: the id
@@ -3064,6 +3071,10 @@ impl SupervisorClient {
     /// process" and "the target may have done it and lost the answer" is
     /// the difference between a free retry and one that can stop a session
     /// somebody has since restarted. Both used to be one untyped string.
+    ///
+    /// A request over the frame ceiling is refused before the enqueue with a
+    /// helm-origin [`SupervisorError`] (R-T8BX6), not a transport error: the
+    /// connection is fine and carries on.
     async fn request(&self, req_id: u64, msg: ControlMsg) -> anyhow::Result<ControlMsg> {
         self.request_with_receiver(req_id, msg, &mut None).await
     }
@@ -3071,6 +3082,11 @@ impl SupervisorClient {
     /// Keep the correlated receiver with its caller once the writer owns the
     /// frame. Cancelling before enqueue leaves the slot empty. Cancelling the
     /// wait after enqueue lets the caller still consume that request's reply.
+    ///
+    /// A request whose frame is over the protocol's ceiling is refused here as
+    /// an invalid request, before anything is registered or queued (R-T8BX6).
+    /// Every correlated request passes through this method, so no request type
+    /// needs a size check of its own to keep the connection safe.
     async fn request_with_receiver(
         &self,
         req_id: u64,
@@ -3095,6 +3111,22 @@ impl SupervisorClient {
         // only that one unreachable id's answer.
         self.next_req
             .fetch_max(req_id.saturating_add(1), Ordering::Relaxed);
+        // Encoded before anything is reserved or registered, so an oversized
+        // request leaves no trace. The writer could not send it either, and
+        // it takes any write failure for a dead connection, which would end
+        // every other request and terminal on this host.
+        let frame = Frame::control(&msg);
+        if frame.exceeds_max_len() {
+            warn!(
+                req_id,
+                bytes = frame.encoded_len(),
+                "refused a request over the protocol's frame limit"
+            );
+            return Err(anyhow::Error::new(SupervisorError::helm(
+                ErrorKind::InvalidRequest,
+                REQUEST_TOO_LARGE.to_string(),
+            )));
+        }
         // Writer capacity is reserved BEFORE the pending entry is
         // registered, and that ordering is the whole point. The queue is
         // bounded, so sending can park; if it parks with the entry already
@@ -3119,7 +3151,7 @@ impl SupervisorClient {
             }
             pending.map.insert(req_id, tx);
         }
-        permit.send(Frame::control(&msg).into());
+        permit.send(frame.into());
         // Everything from here on is POST-ENQUEUE: the sender being dropped
         // means `fail_all` ran, or the whole connection went, with this
         // frame already in the writer's hands.
@@ -7713,6 +7745,77 @@ mod tests {
             "a request cancelled while waiting for queue capacity left its pending entry \
              behind; it would never be reaped"
         );
+    }
+
+    /// Spec: a request whose frame would exceed the protocol's ceiling is
+    /// refused as the helm's own invalid request. Nothing reaches the peer,
+    /// no pending entry stays behind, and the next request on the same
+    /// connection is answered.
+    ///
+    /// Why: the writer used to be the first to notice the size, and it treats
+    /// any write failure as a dead connection. One launch with megabytes of
+    /// options then dropped every open terminal on its host.
+    #[farhelm_testtrace::test]
+    async fn an_oversized_request_is_refused_and_the_connection_carries_on() {
+        let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
+        let peer = tokio::spawn(async move {
+            let (r, w) = tokio::io::split(peer_side);
+            let mut reader = FrameReader::new(r);
+            let mut writer = FrameWriter::new(w);
+            handshake(&mut reader, &mut writer, "supervisor")
+                .await
+                .unwrap();
+            // The first frame after the handshake: had any part of the
+            // oversized request been sent, it would not be this listing.
+            let request = parse_control(&reader.read_frame().await.unwrap().unwrap()).unwrap();
+            let ControlMsg::ListSessions { req_id } = request else {
+                panic!("expected only the listing to arrive, got {request:?}");
+            };
+            writer
+                .write_control(&ControlMsg::SessionList {
+                    sealed: false,
+                    req_id,
+                    sessions: vec![session("still-here")],
+                    truncated: false,
+                })
+                .await
+                .unwrap();
+            (reader, writer)
+        });
+        let (r, w) = tokio::io::split(client_side);
+        let client = SupervisorClient::start(r, w).await.unwrap();
+
+        let error = timeout(
+            Duration::from_secs(10),
+            client.rename_session(
+                "renamed",
+                &"x".repeat(farhelm_proto::MAX_FRAME_LEN as usize),
+                None,
+            ),
+        )
+        .await
+        .expect("the refusal must not wait for the peer")
+        .expect_err("a request past the frame ceiling must be refused");
+        let refusal = error
+            .downcast_ref::<SupervisorError>()
+            .expect("an ordinary typed refusal, not a transport failure");
+        assert_eq!(refusal.origin(), ErrorOrigin::Helm);
+        assert_eq!(refusal.kind(), ErrorKind::InvalidRequest);
+        assert_eq!(
+            refusal.to_string(),
+            "Farhelm didn't send this request because it's too large for the connection to the host"
+        );
+        assert!(
+            client.pending.lock().await.map.is_empty(),
+            "a refused request must not leave a reply slot behind"
+        );
+
+        let listing = timeout(Duration::from_secs(10), client.list_sessions())
+            .await
+            .expect("the connection still answers")
+            .unwrap();
+        assert_eq!(listing.sessions.len(), 1);
+        peer.await.unwrap();
     }
 
     /// An optional listing can expire after enqueue while the peer stays

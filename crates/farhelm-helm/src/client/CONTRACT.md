@@ -188,6 +188,8 @@ starts "Beyond R-..." adds only what the client does past that product rule.
   caller's order; only `CredentialFileSynced` means the content was applied, `CredentialFileBehind` returns the slot's
   last tried order, `CredentialFileReplaced` returns `Replaced`, a refusal keeps the supervisor's typed error, and no
   error carries the content.
+- R-T8BX6: A request to a supervisor whose frame would exceed the frame ceiling (R-069ZK) is refused as an invalid
+  request before anything is registered or sent; the host's connection and its other requests carry on.
 
 **Tunnels**
 
@@ -655,6 +657,12 @@ any other reply is a wrong-reply transport error. Using the open connection rath
 lets delivery work for a host that signed in interactively and for a server that allows one SSH session.
 
 enforced_by: test:/crates/farhelm-helm/src/client.rs::credential_file_sync_succeeds_only_on_its_own_reply
+
+### R-T8BX6: Oversized requests are refused before they are sent
+
+Why: the writer cannot send such a frame, and a writer failure ends the connection for every session on the host.
+
+enforced_by: test:/crates/farhelm-helm/src/client.rs::an_oversized_request_is_refused_and_the_connection_carries_on
 
 ### R-37Z8X: The helm picks every tunnel destination
 

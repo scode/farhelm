@@ -8144,27 +8144,6 @@
   test. About 25 lines, tests included.
 - Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
 
-## oversized-checkout-launch-drops-host-connection.md
-
-- Outcome: `fix code`
-- Assessment: You start an agent in a new GitHub checkout with more than a megabyte of text in its custom permission
-  options. Instead of saying that this is too large, Farhelm drops its connection to that machine and every open
-  terminal there, then reconnects. The sessions keep running. Confirmed. Checked on main (`230cbcdb1`) by reading the
-  code, not reproduced. request_with_receiver queues a request without checking its size
-  (crates/farhelm-helm/src/client.rs, ending near 3085). The writer treats any write error, including an oversized
-  frame, as a lost connection (client.rs:1955-1972; Frame::encode refuses above 8 MiB). The reply direction does check
-  (client.rs:1571). fresh_create_request_identity repeats the launch as an escaped string (sessions.rs:1389-1408). The
-  supervisor would refuse such a create at 64 KiB (R-34SJ0) if it arrived. Not verified: The sizes at which it happens
-  are the finding's arithmetic, not observed. Bucket: `other`. other is right: absurd input, and it recovers by itself.
-- Decision: One question settled 29 findings: "Should one slow, failed or oversized thing be kept from breaking or
-  blocking everything around it?" The maintainer chose "Fix all" on 2026-12-24: Farhelm retries a failed check before
-  giving up, does slow work without holding up other actions, and refuses an oversized request instead of dropping the
-  connection. Whatever it does to be faster falls back to the slower way when it fails. For this finding that means
-  `fix code`.
-- Completion criteria: Check the frame's size before registering any request and return an ordinary 'too large' refusal,
-  which covers every request type. Or apply the shared 64 KiB check to every create. About 35 lines, tests included.
-- Execution: planned in `plans/queue/host-commands-do-not-wait.md`
-
 ## upward-message-rule-omits-tunnels.md
 
 - Outcome: `fix spec`
