@@ -14,7 +14,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [blocked] `direct-composer-keys.md` — Keep pasted text editable, make copying only copy in an agent's message box, and bring back lost hover help. (after `folders-stay-with-their-machine.md`)
 - [landing 96fadb] `direct-transcript-reads-right.md` — Show replies, tables, links and long edits in the Farhelm interface as the agent wrote them, with no false line about a turn.
 - [in-flight 36903c] `agents-start-behind-wrappers.md` — Stop sudo programs from being reported as stopped, keep late conversation reports, and correct launch and Restart messages. (after `restart-finds-the-conversation.md`)
-- [in-flight 4cea5c] `status-follows-the-agent.md` — Keep session dots, ages, sounds and alerts true to what the agent did, across resizes, restarts and late timers.
+- [complete] `status-follows-the-agent.md` — Keep session dots, ages, sounds and alerts true to what the agent did, across resizes, restarts and late timers.
 - [complete] `checkout-spares-never-block.md` — Keep ready checkouts from failing launches, go on preparing them after a failed cleanup, and keep sessions that ran.
 - [in-flight 9ff4f1] `ssh-sign-in-completes.md` — Show Tailscale's browser-check link during SSH sign-in, and fix jump hosts, late answers and setup on the wrong machine.
 - [in-flight 3f9b83] `host-uninstall-is-complete.md` — Make uninstall report truthfully, name what it leaves, stop only the right service and close tunnels.
