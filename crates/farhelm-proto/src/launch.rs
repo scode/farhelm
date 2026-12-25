@@ -2105,16 +2105,13 @@ mod tests {
     /// the choice is stored as text; if they differed, a remembered choice
     /// would no longer match what a launch records.
     ///
-    /// Specification: every permission's `wire_word` equals its serialized
-    /// JSON string.
+    /// Specification: for every permission (R-BCYZQ), `wire_word` equals its
+    /// serialized JSON string. A new permission joins this through
+    /// [`LaunchPermission::ALL`], which
+    /// `all_permissions_lists_every_variant_once` reminds its author to extend.
     #[farhelm_testtrace::test]
     fn permission_wire_words_match_serde() {
-        for permission in [
-            LaunchPermission::Yolo,
-            LaunchPermission::Approve,
-            LaunchPermission::SmartApprove,
-            LaunchPermission::Chat,
-        ] {
+        for permission in LaunchPermission::ALL {
             assert_eq!(
                 serde_json::to_value(permission).unwrap(),
                 serde_json::json!(permission.wire_word())

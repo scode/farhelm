@@ -1499,10 +1499,6 @@ consequences.
 - [`trailing-drift-codex-home-login-shell-escape.md`](trailing-drift-codex-home-login-shell-escape.md) — Private-home
   Codex drift cases regress CODEX_HOME isolation when login-shell startup files export CODEX_HOME.
 
-- [`trailing-e2e-codex-tests-leak-real-codex-home.md`](trailing-e2e-codex-tests-leak-real-codex-home.md) — Ordinary E2E
-  Codex tests using harness() leak orphaned profile files into real CODEX_HOME when login-shell startup files export
-  CODEX_HOME.
-
 - [`trailing-launcher-reset-choices-missing-busy-guard.md`](trailing-launcher-reset-choices-missing-busy-guard.md) —
   Launcher::reset_choices lacks the busy guard for in-flight YOLO/hook writes on pre-redraw clicks.
 
@@ -1887,14 +1883,6 @@ consequences.
 - [`startup-failure-excerpt-check-inert.md`](startup-failure-excerpt-check-inert.md) — Test gap: the last step of
   `an_unscoped_login_shell_startup_failure_classifies_as_error` (`session_lifecycle.rs:5106`) rereads a stored value
   that nothing in between could change.
-
-- [`default-launch-flag-test-misses-bypass.md`](default-launch-flag-test-misses-bypass.md) — Test gap:
-  `structured_launches.rs:1112` does not look for `--dangerously-skip-permissions` (Claude, Antigravity), Codex's `-m`
-  or Muse's `--reasoning-effort`.
-
-- [`structured-launch-test-never-restarts.md`](structured-launch-test-never-restarts.md) — Test gap:
-  `structured_launches.rs:1078` only sees refused Restarts, so no test found covers a restart that keeps a stored model,
-  effort or permission choice for Muse, Grok Build or Antigravity.
 
 - [`omp-permission-test-checks-helper.md`](omp-permission-test-checks-helper.md) — Test evidence:
   `omp_approval_mode_witness_rejects_wrong_shapes` (`structured_launches.rs:2908`), cited by `R-Z7D9B`, never runs
@@ -2941,10 +2929,6 @@ consequences.
 - [`voice-shortcut-can-take-undo.md`](voice-shortcut-can-take-undo.md) — `RESERVED_VOICE_SHORTCUTS`
   (`farhelm-proto/src/voice.rs:15`) leaves out Undo and Redo, so Cmd+Z can be saved for dictation and then starts the
   microphone in the prompt editor, against `R-AM5N4`.
-
-- [`permission-wire-word-test-skips-two.md`](permission-wire-word-test-skips-two.md) — Test gap:
-  `permission_wire_words_match_serde` (`farhelm-proto/src/launch.rs:2068`) claims every permission but checks only four,
-  leaving out Guarded and Custom.
 
 - [`agent-create-recipe-refusal-names-no-flag.md`](agent-create-recipe-refusal-names-no-flag.md) — `flag_for`
   (`agent_launch.rs:92`) has no entry for `host` or `folder`, so a mistyped `--recipe` or a non-home `--cwd` is refused

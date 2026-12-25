@@ -1897,28 +1897,6 @@
   from the docs. About 35 lines, tests included.
 - Execution: planned in `plans/queue/tests-real-agents.md`
 
-## trailing-e2e-codex-tests-leak-real-codex-home.md
-
-- Outcome: `fix code`
-- Assessment: This affects only people who run Farhelm's tests. If their shell startup files choose a Codex folder, each
-  run leaves four small settings files there. Codex ignores them, but they pile up in a folder the tests promise not to
-  touch. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. harness.rs passes a private Codex
-  folder through the launch environment (with_private_codex_home) and its docs say "no test can launch a Codex session
-  against the developer's own Codex home". Shell startup files run later and can override it, as codex_profile_seams'
-  own comment says (crates/farhelm/tests/e2e/structured_launches.rs). Three tests launch Codex through plain harness()
-  and never delete the session: structured_launches.rs:1078 (two sessions), :2348 and :2454. The fake Codex answers with
-  the folder it sees (CODEX_HOME_PROBE_ANSWER). login_shell_seams, with its private login home, is the fix the file
-  already uses elsewhere; its docs say such tests need it. The file's line numbers for the last two tests have moved.
-  Not verified: Not run with such a shell setup. Bucket: `other`. `other` is right: the harm stays in opt-in maintainer
-  tooling.
-- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
-  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
-  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
-  that means `fix code`.
-- Completion criteria: Start those three tests with the fixture's private login shell, and qualify the promise in the
-  harness's docs. About 20 lines, tests included.
-- Execution: planned in `plans/queue/tests-restart-and-launch.md`
-
 ## trailing-launcher-reset-choices-missing-busy-guard.md
 
 - Outcome: `fix code`
@@ -3794,45 +3772,6 @@
 - Completion criteria: After ending the terminal, run the existing observation helper and check the listed status as
   well as the stored one. About 12 lines, tests included.
 - Execution: planned in `plans/queue/tests-end-to-end.md`
-
-## default-launch-flag-test-misses-bypass.md
-
-- Outcome: `fix code`
-- Assessment: You start Claude or Antigravity with default choices, and Farhelm must not add options you did not pick.
-  It does not. The test for this has a list of forbidden options that lacks the one that turns off all permission checks
-  for these two agents. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The list at
-  crates/farhelm/tests/e2e/structured_launches.rs:1105-1117 has --model, --effort, --yolo, --force, --always-approve and
-  Codex's effort setting. assert_forwarded in the same file names --dangerously-skip-permissions for Claude and
-  Antigravity, -m for Codex's model and --reasoning-effort for Muse, and none of them is listed. The test builds the
-  command itself, so only something the supervisor added could go wrong here. Compiler tests cover the command the app
-  composes. Bucket: `other`. `other` is right: only a test is affected and the shipped code reads correct.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Add the three missing options to the list. About 5 lines, tests included.
-- Execution: planned in `plans/queue/tests-restart-and-launch.md`
-
-## structured-launch-test-never-restarts.md
-
-- Outcome: `fix code`
-- Assessment: You pick a model, effort and permissions, and a restart must keep them. Tests cover that for Claude and
-  Codex. The test whose name promises it for more agents only checks refused restarts, so a loss for Muse, Grok or
-  Antigravity could slip past the end-to-end tests. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
-  reproduced. structured_launches_forward_to_ready_processes_and_survive_a_fresh_generation
-  (crates/farhelm/tests/e2e/structured_launches.rs:1078-1236) only calls assert_restart_refused; its "generation 2" is
-  the fixture's launch counter across two sessions. Real restarts with choices exist for Claude (restart_with_resume.rs,
-  restart_with_claude_yolo_updates_live_and_future_restarts) and Codex (restart_onto_codex_thread, :1362). The
-  supervisor unit test helm_shaped_launches_get_the_restart_the_helm_composed_for, cited by R-72T7N, covers composed
-  restart commands. Not verified: Whether that unit test covers every setting for Muse, Grok and Antigravity; I did not
-  read it in full. Bucket: `other`. `other` is right: only a test is affected and the shipped code reads correct.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Smallest: rename the test and correct its description and the module header. Larger: restart real
-  Muse, Grok and Antigravity sessions, about 100 lines. About 15 lines, tests included.
-- Execution: planned in `plans/queue/tests-restart-and-launch.md`
 
 ## omp-permission-test-checks-helper.md
 
@@ -8839,24 +8778,6 @@
 - Completion criteria: Reserve Undo and Redo for both platforms and add them to the test's expected list. About 8 lines,
   tests included.
 - Execution: planned in `plans/queue/voice-stops-and-sends.md`
-
-## permission-wire-word-test-skips-two.md
-
-- Outcome: `fix code`
-- Assessment: Farhelm remembers a chosen permission mode by name. A test makes sure that the saved name matches the one
-  that launches record, but it leaves out Guarded and Custom. If one of those names drifted, a remembered choice could
-  be forgotten without a test noticing. Both are correct today. Confirmed. Checked on main (`230cbcdb1`) by reading the
-  code, not reproduced. launch.rs `permission_wire_words_match_serde` iterates Yolo, Approve, SmartApprove and Chat,
-  while its text says "every permission". `LaunchPermission::ALL` has six entries, and `wire_word` has arms for Guarded
-  and Custom. R-BCYZQ (CONTRACT/launch-agent-options.md) names this test as enforcement. Bucket: `other`. `other` is
-  right: only a test is incomplete.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Loop over the full list of permissions instead of a hand-written one. About 7 lines, tests
-  included.
-- Execution: planned in `plans/queue/tests-restart-and-launch.md`
 
 ## agent-create-recipe-refusal-names-no-flag.md
 
