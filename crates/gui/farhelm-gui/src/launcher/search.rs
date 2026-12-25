@@ -564,7 +564,7 @@ pub struct Inputs<'a> {
     pub custom_agents: &'a [&'a farhelm_proto::custom_agents::CustomAgent],
     /// Whether the catalog's read is still out, which a query for a model or an effort with no rows says ("Loading
     /// models…", "Loading efforts…") instead of warning that nothing matched. A failed read is not pending: there is
-    /// nothing to wait for, so it warns (R-PZ31S allows the loading reason only for a pending list).
+    /// nothing to wait for, so it warns (R-PZ31S).
     pub catalog_pending: bool,
     /// Every host the registry lists; the search leaves out session-owned ones itself, as the old one did.
     pub hosts: &'a [HostView],
@@ -575,6 +575,11 @@ pub struct Inputs<'a> {
     /// helm's launches into new environments; `None` with neither, which offers no saved folders, recent setups or
     /// past models.
     pub history: Option<&'a LaunchHistoryReply>,
+    /// How much of the chosen host's history `history` holds, which a `folder:` or `recent:` query with no rows says
+    /// instead of "no match" while it was not read (R-PZ31S).
+    pub host_history: HistoryState,
+    /// The same for the helm's launches into new environments, which only `recent:` searches.
+    pub environment_history: HistoryState,
     /// The chosen host as the rows of its own history name it; a new environment's setup names its own placement
     /// instead (`super::recents::placement`).
     pub host: Option<&'a HostText>,
@@ -582,6 +587,21 @@ pub struct Inputs<'a> {
     pub repositories: &'a [GithubRepo],
     /// The history read's state gives a `gh:` query the right explanation when there are no choices.
     pub repository_history: &'a RepositoryHistory,
+}
+
+/// How much of a launch history the search can answer from. The order is what a search over several histories reports:
+/// the larger of their states. A read still out comes last, because its answer may yet hold the match.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum HistoryState {
+    /// It was read, or there is none to read: with no rows, nothing matches.
+    Read,
+    /// The chosen host is not connected, and its history is read only over a connection.
+    NotConnected,
+    /// The last read failed. Nothing retries it by itself; choosing another host and back, a reconnect or reopening the
+    /// launcher does.
+    Failed,
+    /// The read is out.
+    Loading,
 }
 
 /// The launcher's single repository history read. A failure has no suggestions but has its own visible status.
@@ -1038,8 +1058,30 @@ fn empty_message(
             Scope::Model => ("No model matches", true),
             Scope::Effort => ("No effort matches", true),
             Scope::Perms => ("No permissions match", true),
-            Scope::Folder => ("No folder matches", true),
-            Scope::Recent => ("No recent setup matches", true),
+            Scope::Folder => match inputs.host_history {
+                HistoryState::Read => ("No folder matches", true),
+                HistoryState::NotConnected => (
+                    "This host isn't connected, so its recent folders can't be searched. Type a path instead.",
+                    true,
+                ),
+                HistoryState::Failed => {
+                    ("Couldn't load recent folders. Type a path instead.", true)
+                }
+                HistoryState::Loading => ("Loading recent folders…", false),
+            },
+            // Both histories hold recent setups, so "no match" is true only once both were read.
+            Scope::Recent => match inputs.host_history.max(inputs.environment_history) {
+                HistoryState::Read => ("No recent setup matches", true),
+                HistoryState::NotConnected => (
+                    "This host isn't connected, so its recent setups can't be searched.",
+                    true,
+                ),
+                HistoryState::Failed => (
+                    "Couldn't load all recent setups. Close this dialog and reopen it to try again.",
+                    true,
+                ),
+                HistoryState::Loading => ("Loading recent setups…", false),
+            },
             Scope::Github => {
                 return Some(repository_empty_message(value, inputs.repository_history));
             }

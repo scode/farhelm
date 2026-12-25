@@ -2391,6 +2391,239 @@ fn a_history_answer_preserves_the_arrow_choice(cx: &mut TestAppContext) {
     );
 }
 
+/// The line the results area shows in place of rows.
+fn search_message(cx: &mut VisualTestContext) -> Option<String> {
+    name_of(cx, "launcher-search-message")
+}
+
+/// Answer both of the launcher's history reads, the host's with `host` and the new environments' with `environments`;
+/// `None` refuses that read. Everything else is answered with no body.
+fn answer_histories(
+    helm: &mut farhelm_helm_client::fake::FakeHelm,
+    cx: &mut VisualTestContext,
+    host: Option<serde_json::Value>,
+    environments: Option<serde_json::Value>,
+) {
+    cx.run_until_parked();
+    let mut read = [false; 2];
+    for command in helm.commands() {
+        let answer = if command.path == "/api/environment-launch-history" {
+            read[1] = true;
+            &environments
+        } else if command.path.starts_with("/api/launch-history") {
+            read[0] = true;
+            &host
+        } else {
+            helm.reply(command.id, 200, None);
+            continue;
+        };
+        match answer {
+            Some(answer) => helm.reply(command.id, 200, Some(answer.clone())),
+            None => helm.reply(command.id, 500, None),
+        }
+    }
+    assert_eq!(
+        read, [true; 2],
+        "the premise: the launcher read both histories"
+    );
+    settle(cx);
+}
+
+/// While the histories are read, `folder:` and `recent:` say that they are loading; the answers replace the line, and
+/// offer their rows, without another key. Why: "No folder matches" during the read said that a folder the user had used
+/// was gone, and the user had to guess that typing again later would find it.
+#[gpui::test]
+fn a_history_search_says_loading_until_the_answer_arrives(cx: &mut TestAppContext) {
+    for (query, loading, miss) in [
+        (
+            "folder:nope",
+            "Loading recent folders…",
+            "No folder matches",
+        ),
+        (
+            "recent:nope",
+            "Loading recent setups…",
+            "No recent setup matches",
+        ),
+    ] {
+        let (mut helm, cx) = new_launcher(cx);
+        type_in(cx, query);
+        assert_eq!(search_message(cx).as_deref(), Some(loading));
+        answer_histories(
+            &mut helm,
+            cx,
+            Some(history(Vec::new())),
+            Some(serde_json::json!([])),
+        );
+        assert_eq!(search_message(cx).as_deref(), Some(miss));
+    }
+    let (mut helm, cx) = new_launcher(cx);
+    type_in(cx, "folder:project");
+    assert_eq!(
+        search_message(cx).as_deref(),
+        Some("Loading recent folders…")
+    );
+    answer_histories(
+        &mut helm,
+        cx,
+        Some(saved_folder("/work/project")),
+        Some(serde_json::json!([])),
+    );
+    assert_eq!(search_message(cx), None);
+    assert_eq!(
+        option_name(cx, 0).as_deref(),
+        Some("Use this path: /work/project")
+    );
+}
+
+/// A refused read of the host's history says that it failed, for both labels. A refused read of the launches into new
+/// environments says so for `recent:` alone, because folders never come from it. Why: a failure presented as "no match"
+/// hides that the search looked at nothing, and the user is told what works instead.
+#[gpui::test]
+fn a_failed_history_read_is_said_where_it_was_searched(cx: &mut TestAppContext) {
+    let recent_failed =
+        "Couldn't load all recent setups. Close this dialog and reopen it to try again.";
+    let read = || Some(history(Vec::new()));
+    let none = || Some(serde_json::json!([]));
+    for (host, environments, folder) in [
+        (
+            None,
+            none(),
+            "Couldn't load recent folders. Type a path instead.",
+        ),
+        (read(), None, "No folder matches"),
+    ] {
+        let (mut helm, cx) = new_launcher(cx);
+        answer_histories(&mut helm, cx, host, environments);
+        type_in(cx, "folder:nope");
+        assert_eq!(search_message(cx).as_deref(), Some(folder));
+        test_support::select_all_text(cx);
+        type_in(cx, "recent:nope");
+        assert_eq!(search_message(cx).as_deref(), Some(recent_failed));
+    }
+}
+
+/// With a host chosen that is not connected, both labels say that its history cannot be searched. With a new
+/// environment as the destination they never speak of the host chosen before while it is not connected, and still say
+/// "loading" for a connected one. With no host chosen there is no host's history to wait for. Why: the history is read
+/// only over a connection, so waiting or typing again finds nothing, but a launch into a new environment does not need
+/// that host at all (R-SM6K2). Where no host's read is out, `recent:` still says "loading" until the read of the setups
+/// in new environments is answered, because that read alone may hold the match.
+#[gpui::test]
+fn a_disconnected_host_is_named_only_as_the_destination(cx: &mut TestAppContext) {
+    let host2_offline = 1;
+    let misses = ("No folder matches", "No recent setup matches");
+    for (host, environment, (folder, recent)) in [
+        (
+            Some(host2_offline),
+            false,
+            (
+                "This host isn't connected, so its recent folders can't be searched. Type a path instead.",
+                "This host isn't connected, so its recent setups can't be searched.",
+            ),
+        ),
+        (Some(host2_offline), true, misses),
+        (
+            Some(0),
+            true,
+            ("Loading recent folders…", "Loading recent setups…"),
+        ),
+        (None, false, misses),
+    ] {
+        let mut opened = if environment {
+            super::environment_launch_tests::container_draft()
+        } else {
+            LaunchDraft::new(None, "~".into(), None)
+        };
+        opened.host = host.map(|position| position as i64 + 1);
+        let hosts = fixture_hosts(&[host.unwrap_or(0)]);
+        let mut window = cx.new_app();
+        let (mut helm, cx) = launcher_with_hosts(&mut window, opened, hosts);
+        read(cx, |launcher, _, cx| {
+            assert_eq!(launcher.draft.target.is_some(), environment, "the premise");
+            assert_eq!(
+                launcher.chosen_host(cx).is_some(),
+                host.is_some(),
+                "the premise"
+            );
+        });
+        cx.run_until_parked();
+        let sent = helm.commands();
+        let of_the_host = |path: &str| path.starts_with("/api/launch-history");
+        let asks_the_host = sent.iter().any(|command| of_the_host(&command.path));
+        assert_eq!(
+            asks_the_host,
+            host == Some(0),
+            "the premise: only a connected host's history is read"
+        );
+        test_support::click(cx, "launcher-search-row");
+        type_in(cx, "recent:nope");
+        assert_eq!(
+            search_message(cx).as_deref(),
+            Some("Loading recent setups…"),
+            "the setups in new environments are still being read"
+        );
+        // The helm answers in order, so with the connected host's read left out, nothing sent after it is answered
+        // either. The setups in new environments were asked for before it, so only the host's read is still out.
+        let mut environments_answered = false;
+        for command in sent {
+            if of_the_host(&command.path) {
+                break;
+            }
+            let environments = command.path == "/api/environment-launch-history";
+            environments_answered |= environments;
+            helm.reply(command.id, 200, environments.then(|| serde_json::json!([])));
+        }
+        assert!(
+            environments_answered,
+            "the premise: the new environments' setups are read"
+        );
+        settle(cx);
+        assert_eq!(search_message(cx).as_deref(), Some(recent));
+        test_support::select_all_text(cx);
+        type_in(cx, "folder:nope");
+        assert_eq!(search_message(cx).as_deref(), Some(folder));
+    }
+}
+
+/// A path typed under `folder:` can be taken while the chosen host is not connected. Why: the line that says its recent
+/// folders cannot be searched tells the user to type a path instead, so that has to work right there. Specified: with
+/// the path typed in place of the word, the results offer it, Enter takes it as the draft's folder, and the form's Folder
+/// field shows it.
+#[gpui::test]
+fn a_typed_path_replaces_a_folder_search_on_a_disconnected_host(cx: &mut TestAppContext) {
+    let host2_offline = 1;
+    let mut opened = LaunchDraft::new(None, "~".into(), None);
+    opened.host = Some(host2_offline + 1);
+    let hosts = fixture_hosts(&[host2_offline as usize]);
+    let (_helm, cx) = launcher_with_hosts(cx, opened, hosts);
+    test_support::click(cx, "launcher-search-row");
+    type_in(cx, "folder:app");
+    assert_eq!(
+        search_message(cx).as_deref(),
+        Some(
+            "This host isn't connected, so its recent folders can't be searched. Type a path instead."
+        ),
+        "the premise: the line that gives the advice"
+    );
+    test_support::select_all_text(cx);
+    type_in(cx, "folder:/srv/app");
+    assert_eq!(search_message(cx), None);
+    assert_eq!(
+        option_name(cx, 0).as_deref(),
+        Some("Use this path: /srv/app")
+    );
+    keys(cx, "enter");
+    settle(cx);
+    assert_eq!(draft(cx).folder.value(), "/srv/app");
+    assert_eq!(
+        read(cx, |launcher, _, cx| launcher.folder.text(cx).to_string()),
+        "/srv/app",
+        "the Folder field follows the draft"
+    );
+    assert_eq!(draft(cx).host, Some(host2_offline + 1));
+}
+
 /// A reconnect replaces the history underneath a query. Template choices belong to the helm catalog, so a
 /// reconnect between Down and Enter must leave the deliberately chosen template selected.
 #[gpui::test]

@@ -1339,9 +1339,9 @@ consequences.
   Antigravity chip (launcher/view/choices.rs:132) starts a setup read that swallows the launch press and is repeated on
   each Enter, so it never launches from there (R-YPHS5).
 
-- [`history-search-says-no-match-while-unread.md`](history-search-says-no-match-while-unread.md) — empty_message
-  (launcher/search.rs:975) has no loading, failed or not-connected case for launch history, so `recent:` and `folder:`
-  claim nothing matches when nothing was read (R-PZ31S, R-0GZCQ).
+- [`history-search-says-no-match-while-unread.md`](history-search-says-no-match-while-unread.md) — The recent setups
+  beside the form show no Recent group and no reason when the host is offline or its history was not read (recent_rows,
+  launcher/view/recents.rs; R-CHJ9S, R-0GZCQ).
 
 - [`recovery-preference-moved-on-test-cannot-fail.md`](recovery-preference-moved-on-test-cannot-fail.md) — Test gap:
   `a_recovery_preference_is_refused_once_the_user_moved_on` draws a frame that ends the preference first, so it passes

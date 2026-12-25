@@ -39,6 +39,12 @@ where a later entry describes one of those decisions at more length, it repeats 
   the lower row is a path of its own; the plan rejected that, because it breaks real cuts in the middle of a folder
   path. The answer "can't be read" counts because the supervisor gives it for a path below a file. Source: triage
   outcome `two-long-paths-joined-as-one.md`, plan `terminal-links-open-whole`.
+- 2026-12-24 (R-PZ31S): the maintainer decided that every message that says something untrue gets the smallest
+  correction that makes it true. Until then a `folder:` or `recent:` search said that nothing matched while the history
+  was still being read, after its read failed, and for a host that was not connected. It now says "no match" only of a
+  history that was read. A `recent:` search covers two histories, the host's and the launches into new environments, so
+  it waits for both. Source: triage outcome `history-search-says-no-match-while-unread.md`, plan
+  `launcher-finds-agents-and-models`.
 - 2026-12-24 (R-PZ31S): the maintainer decided that an effort word typed before the model list is read must not name the
   session, since what the user typed or chose last wins. Until then "high" and Enter named the session "high" and left
   the effort unchanged. The results now say that the efforts are loading. The outcome named only the loading case; the

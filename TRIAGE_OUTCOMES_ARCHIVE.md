@@ -82481,3 +82481,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   row, and add a loading text for the effort search. About 50 lines, tests included.
 - Execution: Fixed as decided. Change `kkmplqrmxsvn`, bookmark `plan/launcher-finds-agents-and-models/02-effort-words`,
   [#6650](https://github.com/scode/farhelm/pull/6650/changes).
+
+## history-search-says-no-match-while-unread.md
+
+- Outcome: `fix spec+code`
+- Assessment: You search the launcher for a folder or recent setup you know you used. If the host's history is still
+  loading or failed to load, it says that nothing matches, so you conclude the entry is gone. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. launcher/search.rs:950 `empty_message` has fixed no-match texts for
+  folders and recent setups. The search receives history as present or absent, without whether it is loading or failed.
+  launcher/view/history.rs gives nothing while history is unread, failed or the host is not connected, and
+  `follow_environment_history` drops errors. search_tests.rs `no_history_offers_no_history_rows` pins "No folder
+  matches" for that state. R-PZ31S and R-0GZCQ bear on it. Bucket: `other`. `other` is right: misleading, with nothing
+  lost.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix spec+code`. Rules to change: R-PZ31S.
+- Completion criteria: Pass the history's state to the search and say loading, failed or not connected instead of no
+  match, as repositories and templates do. About 90 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. The file stays queued, narrowed to the list of recent setups beside the form. Change
+  `zspsqyopquvp`, bookmark `plan/launcher-finds-agents-and-models/03-history-state`,
+  [#6682](https://github.com/scode/farhelm/pull/6682/changes).

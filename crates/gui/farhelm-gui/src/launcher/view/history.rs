@@ -18,7 +18,8 @@
 //! - **Read when asked, not followed.** The old browser app also re-read on every activity-feed notice and on a timer;
 //!   the desktop app has no feed; while the launcher is open its history changes only by an agent's or the command
 //!   line's launch, which it does not follow, so it is read on the changes above only. A failed read offers no history:
-//!   the folder list says it has no recent folders, which is what it says for a host with none.
+//!   the folder list says it has no recent folders, which is what it says for a host with none. The command field's
+//!   search tells the two apart ([`Launcher::host_history_state`]).
 //! - **New's folder default** (`LaunchDraft::folder_default`): New without the open session's folder starts in `~` and
 //!   waits for the first answer for its host, which seeds the folder the newest plain-folder launch started in
 //!   ([`remembered_folder`]); a failed read settles it on `~`. It is settled while drawing, and from the answer itself
@@ -31,7 +32,8 @@
 //!   /api/environment-launch-history`): helm-wide, kept after the disposable host is gone, and answered with no host
 //!   connected. The launcher reads it once, when it is first drawn, and merges it into the host's for the recent
 //!   setups alone ([`Launcher::recent_history`]); the folder list, New's folder default and the saved folders read the
-//!   host's history only, so an environment's home never becomes a host's folder. A failed read offers none of them.
+//!   host's history only, so an environment's home never becomes a host's folder. A failed read offers none of them,
+//!   and a `recent:` search says that it failed ([`Launcher::environment_history_state`]).
 //!   The old launcher also re-read it on every activity-feed notice, which the desktop app has not (the same deviation
 //!   as above).
 //! - **A staged run's hosts** (agent builds with a pins file only): the answer's launches and folders are replaced by
@@ -47,6 +49,7 @@ use gpui::{App, Context};
 use super::super::draft::Install;
 use super::super::entry::{open_session, session_folder};
 use super::super::recents::{merged, remembered_folder};
+use super::super::search::HistoryState;
 use super::Launcher;
 use super::recents::RecentSurface;
 use crate::operations;
@@ -88,6 +91,8 @@ pub(super) struct LaunchHistory {
     environment_asked: bool,
     /// That history's answer, newest first; `None` until it arrives, and after a failed read.
     environment: Option<Vec<LaunchHistoryEntry>>,
+    /// Whether that read failed, which only the search says: the recent setups just leave these launches out.
+    environment_failed: bool,
 }
 
 impl Launcher {
@@ -245,10 +250,11 @@ impl Launcher {
             cx,
             move |answer, cx| {
                 let _ = launcher.update(cx, |launcher, cx| {
-                    if let Ok(entries) = answer {
-                        launcher.history.environment = Some(entries);
-                        cx.notify();
+                    match answer {
+                        Ok(entries) => launcher.history.environment = Some(entries),
+                        Err(_) => launcher.history.environment_failed = true,
                     }
+                    cx.notify();
                 });
             },
         );
@@ -411,6 +417,43 @@ impl Launcher {
     /// the host connects, if the original press still needs a folder default.
     pub(super) fn history_wanted(&self, cx: &App) -> bool {
         self.history_key(cx).is_some()
+    }
+
+    /// What a search of the chosen host's history can answer from (R-PZ31S). With no host chosen, or a new environment
+    /// as the destination and the host chosen before not connected, there is no history to wait for. An answer already
+    /// read counts even after a later read on the same connection failed, since its rows are still offered.
+    ///
+    /// A read that could not be sent stays "loading". That needs a window without a live connection to the helm.
+    pub(super) fn host_history_state(&self, cx: &App) -> HistoryState {
+        if self.chosen_host(cx).is_none() {
+            return HistoryState::Read;
+        }
+        let Some(key) = self.history_key(cx) else {
+            return if self.draft.target.is_some() {
+                HistoryState::Read
+            } else {
+                HistoryState::NotConnected
+            };
+        };
+        if self.launch_history(cx).is_some() {
+            HistoryState::Read
+        } else if self.history.failed.as_ref() == Some(&key) {
+            HistoryState::Failed
+        } else {
+            HistoryState::Loading
+        }
+    }
+
+    /// What a search of the launches into new environments can answer from. The history is the helm's own, so no host's
+    /// connection bears on it (R-SM6K2).
+    pub(super) fn environment_history_state(&self) -> HistoryState {
+        if self.history.environment.is_some() {
+            HistoryState::Read
+        } else if self.history.environment_failed {
+            HistoryState::Failed
+        } else {
+            HistoryState::Loading
+        }
     }
 
     /// The chosen host's history, while the last answer is about it on its current connection.
