@@ -1467,10 +1467,14 @@ impl SpawnInputs<'_> {
 /// A successful readiness probe must not accidentally bless a rival process
 /// that won the local socket after our discovery-first spawn lost a race.
 fn ensure_managed_supervisor_running(supervisor: &mut Option<Child>) -> anyhow::Result<()> {
-    if let Some(child) = supervisor
-        && let Some(status) = child
-            .try_wait()
-            .context("monitoring the managed supervisor child during desktop startup")?
+    supervisor.as_mut().map_or(Ok(()), ensure_child_running)
+}
+
+/// Refuse startup if `child`, the supervisor this launch started, has exited.
+fn ensure_child_running(child: &mut Child) -> anyhow::Result<()> {
+    if let Some(status) = child
+        .try_wait()
+        .context("monitoring the managed supervisor child during desktop startup")?
     {
         bail!("the managed supervisor child exited during desktop startup with {status}");
     }
@@ -1493,7 +1497,7 @@ const MANAGED_SUPERVISOR_SERVING_WAIT: Duration =
 const LAUNCH_LOCK_WAIT: Duration = farhelm_helm::HELM_LOCK_WAIT;
 
 /// Wait until the supervisor child this app spawned answers, failing early if
-/// the child exits.
+/// the child exits. No other trouble ends the wait before `wait` is over.
 ///
 /// Without this, the embedded helm starts dialing at once and backs off
 /// (about 0, 1, 3, 7, 15 and 30 seconds) while a child that is waiting out a
@@ -1510,6 +1514,11 @@ const LAUNCH_LOCK_WAIT: Duration = farhelm_helm::HELM_LOCK_WAIT;
 /// a false alarm in every launch's log. Nothing here touches
 /// `supervisor.lock`; taking that lock to test it is exactly what could make
 /// the starting child find it held.
+///
+/// A probe that fails or does not finish counts as not answering yet: a child
+/// still in its startup sweeps has bound its socket but accepts nothing, which
+/// a probe reports as an error. The refusal at the deadline gives the last such
+/// error, the only hint it has of what was wrong (R-CDH7S).
 async fn await_managed_supervisor_serving<P, F>(
     child: &mut Child,
     wait: Duration,
@@ -1520,28 +1529,33 @@ where
     F: std::future::Future<Output = anyhow::Result<bool>>,
 {
     let deadline = tokio::time::Instant::now() + wait;
+    let mut last_error = None;
     loop {
-        // A probe error is checked against the child before it is
-        // reported: a child that just exited is the real cause, and the
-        // probe's own complaint about it (a hello cut short, or a removed
-        // program that will not spawn) would only hide that.
-        let answered = answers().await;
-        if let Some(status) = child
-            .try_wait()
-            .context("monitoring the managed supervisor child during desktop startup")?
-        {
-            bail!("the managed supervisor child exited during desktop startup with {status}");
+        // Cut off at the deadline, so one slow probe cannot stretch the wait.
+        let answered = tokio::time::timeout_at(deadline, answers()).await;
+        // The child comes before what the probe found: if it has exited, an
+        // answer comes from another supervisor, and its exit is what to report.
+        ensure_child_running(child)?;
+        match answered {
+            Ok(Ok(true)) => return Ok(()),
+            Ok(Ok(false)) => {}
+            Ok(Err(error)) => last_error = Some(error),
+            Err(_cut_off) => {}
         }
-        if answered? {
-            return Ok(());
-        }
+        let next = tokio::time::Instant::now() + Duration::from_millis(250);
+        tokio::time::sleep_until(next.min(deadline)).await;
         if tokio::time::Instant::now() >= deadline {
+            // It may have exited during the pause, which explains more than
+            // the time that ran out.
+            ensure_child_running(child)?;
+            let cause = last_error.map_or_else(String::new, |error| {
+                format!(". The last error while checking it: {error:#}")
+            });
             bail!(
-                "the managed local supervisor did not start serving within {} seconds",
+                "the managed local supervisor did not start serving within {} seconds{cause}",
                 wait.as_secs()
             );
         }
-        tokio::time::sleep(Duration::from_millis(250)).await;
     }
 }
 
@@ -3472,13 +3486,55 @@ mod tests {
         );
     }
 
-    /// A child that neither serves nor exits must not hold startup forever.
-    /// Pinned: the wait ends with an error that says it never started
-    /// serving.
+    /// A check that fails does not end the wait for the supervisor this
+    /// launch started.
+    ///
+    /// Why: a supervisor binds its socket before its startup sweeps and
+    /// accepts connections only after them, so a check in between fails. That
+    /// failure used to refuse the launch at once, beside a supervisor that was
+    /// about to serve. Spec: with a running child, a check that fails twice and
+    /// then answers ends the wait successfully on the third check.
+    #[farhelm_testtrace::test]
+    fn waiting_for_the_managed_supervisor_goes_on_after_a_failed_check() {
+        let mut child = stand_in_child("exec sleep 60");
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        let probes = std::cell::Cell::new(0);
+        runtime
+            .block_on(await_managed_supervisor_serving(
+                &mut child,
+                Duration::from_secs(60),
+                || {
+                    probes.set(probes.get() + 1);
+                    let answer = match probes.get() {
+                        1 | 2 => Err(anyhow::anyhow!("hello timed out")),
+                        _ => Ok(true),
+                    };
+                    async move { answer }
+                },
+            ))
+            .expect("a failed check is followed by another");
+        assert_eq!(probes.get(), 3);
+        end(child);
+    }
+
+    /// A child that neither serves nor exits must not hold startup forever,
+    /// whatever the checks run into.
+    ///
+    /// Why: the refusal at the deadline is all the user learns, and a failed
+    /// check no longer ends the wait, so its error has to be in it. Pinned: the
+    /// wait ends with an error that says the supervisor never started serving,
+    /// which gives the last failed check's whole error, also when a later check
+    /// only found nothing listening, and nothing about checks when none failed;
+    /// a check that never finishes is cut off, so the wait still ends near its
+    /// deadline. The clock is paused, so how many checks fit is exact.
     #[farhelm_testtrace::test]
     fn waiting_for_the_managed_supervisor_gives_up_after_the_wait() {
         let mut child = stand_in_child("exec sleep 60");
-        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .start_paused(true)
+            .build()
+            .expect("runtime");
         let error = runtime
             .block_on(await_managed_supervisor_serving(
                 &mut child,
@@ -3487,8 +3543,53 @@ mod tests {
             ))
             .expect_err("a child that never serves must fail startup");
         assert!(
-            format!("{error:#}").contains("did not start serving"),
+            format!("{error:#}").ends_with("did not start serving within 0 seconds"),
             "{error:#}"
+        );
+
+        let probes = std::cell::Cell::new(0);
+        let error = runtime
+            .block_on(await_managed_supervisor_serving(
+                &mut child,
+                Duration::from_millis(600),
+                || {
+                    probes.set(probes.get() + 1);
+                    let answer = match probes.get() {
+                        3 => Ok(false),
+                        nth => Err(anyhow::anyhow!("no hello").context(format!("check {nth}"))),
+                    };
+                    async move { answer }
+                },
+            ))
+            .expect_err("a child whose checks all fail must fail startup");
+        assert_eq!(probes.get(), 3, "a failure did not end the wait");
+        assert!(
+            format!("{error:#}").ends_with(
+                "did not start serving within 0 seconds. The last error while checking it: check 2: no hello"
+            ),
+            "{error:#}"
+        );
+
+        let now = || runtime.block_on(async { tokio::time::Instant::now() });
+        let started = now();
+        let error = runtime
+            .block_on(await_managed_supervisor_serving(
+                &mut child,
+                Duration::from_millis(300),
+                std::future::pending::<anyhow::Result<bool>>,
+            ))
+            .expect_err("a check that never finishes must fail startup");
+        assert!(
+            format!("{error:#}").ends_with("did not start serving within 0 seconds"),
+            "{error:#}"
+        );
+        assert!(
+            now() - started < Duration::from_secs(1),
+            "a check that never finishes stretched the wait"
+        );
+        assert!(
+            child.try_wait().expect("poll the stand-in").is_none(),
+            "the child is still running"
         );
         end(child);
     }
