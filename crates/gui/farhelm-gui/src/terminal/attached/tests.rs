@@ -55,7 +55,7 @@ const PILL_ROW: f32 = 30.;
 /// counting its runs. Its own root view rather than [`test_support::open`]'s scene because the test changes its size
 /// and reads its counts.
 struct Pane {
-    /// `None` once a test has taken the terminal out ([`Harness::close_terminal`]).
+    /// `None` once a test has taken the terminal out ([`Harness::close_terminal`], [`Harness::hide_terminal`]).
     owner: Option<Entity<AttachedTerminal>>,
     second: Option<Entity<AttachedTerminal>>,
     size: Rc<Cell<(f32, f32)>>,
@@ -344,6 +344,19 @@ impl Harness<'_> {
     pub(in crate::terminal) fn close_terminal(&mut self) {
         let pane = self.pane.clone();
         self.cx.update(|_, cx| {
+            pane.update(cx, |pane, cx| {
+                pane.owner = None;
+                cx.notify();
+            })
+        });
+    }
+
+    /// Put the terminal out of view as its set does for another tab: it is told and stops being drawn in one update.
+    /// One drawn in between would count as shown again.
+    pub(in crate::terminal) fn hide_terminal(&mut self) {
+        let (owner, pane) = (self.owner.clone(), self.pane.clone());
+        self.cx.update(|_, cx| {
+            owner.update(cx, |owner, cx| owner.tab_hidden(cx));
             pane.update(cx, |pane, cx| {
                 pane.owner = None;
                 cx.notify();

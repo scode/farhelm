@@ -2251,14 +2251,6 @@ consequences.
   `a_wrapper_prefix_that_does_not_parse_refuses_save` (`templates/editor_tests.rs:2324`) looks for "Wrapper prefix",
   which the field's label always paints, so any status text passes.
 
-- [`tab-switch-sends-no-focus-report.md`](tab-switch-sends-no-focus-report.md) — `tab_hidden`
-  (`terminal/attached.rs:1743`) leaves `window_focus` true, so a program in mode 1004 gets no focus-out when its tab is
-  left and no focus-in on return; the existing test uses a layout the product lacks.
-
-- [`scrollbar-stuck-after-tab-switch.md`](scrollbar-stuck-after-tab-switch.md) — `tab_hidden`
-  (`terminal/attached.rs:1743`) does not reset `pointer_over`, so a tab left by shortcut and returned to with the
-  pointer elsewhere keeps its scrollbar showing; cosmetic.
-
 - [`fault-count-forgotten-while-link-down.md`](fault-count-forgotten-while-link-down.md) — `stream_changed`
   (`terminal/attached.rs:1224`) leaves the 15 s fault-forgetting timer running through a link drop, against `R-QN2WF`;
   the module docs say this is intended, and the direct-agent surface does the same.

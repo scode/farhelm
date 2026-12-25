@@ -564,8 +564,8 @@ pub struct AttachedTerminal {
     /// window's activation changed ([`AttachedTerminal::window_focus`]). Kept so that a report due without a frame (a
     /// program that starts asking, a reconnect going live, while the window is hidden and draws nothing) can still be
     /// sent at once. A focus move asks for a frame, so in an active window this can lag one by a frame (a program that
-    /// starts asking in that gap hears the old state, then the correction); in an inactive window it is false wherever
-    /// focus sits.
+    /// starts asking in that gap hears the old state, then the correction); in an inactive window, and in a terminal
+    /// out of view, it is false wherever focus sits.
     window_focus: bool,
     /// The cursor blink's ticks, held while the cursor blinks (see the module docs, "Input").
     blink: Option<ticker::Blinking>,
@@ -1600,7 +1600,7 @@ impl AttachedTerminal {
 
     /// Whether the scrollbar is drawn (when there is history to scroll): while the pointer is over the grid's area,
     /// and for [`SCROLLBAR_HOLD`] after a scroll or the pointer leaving, as in the old app.
-    fn scrollbar_shown(&self) -> bool {
+    pub(super) fn scrollbar_shown(&self) -> bool {
         self.pointer_over || self.scrollbar_hold.is_some()
     }
 
@@ -1838,9 +1838,21 @@ impl AttachedTerminal {
     /// keeps its stream but loses its mouse listeners, so it could miss the drag or release of a press held across the
     /// switch, and a later release here would open the link. The frame still on screen can deliver one more press, which
     /// [`AttachedTerminal::press`] ignores for the same reason.
+    ///
+    /// Nothing draws it either, so nothing would notice that focus and the pointer have gone elsewhere. The program is
+    /// told here that it lost focus (R-CAP7W), and the hover ends here, or the scrollbar and an underlined link would
+    /// still show on return with the pointer long gone. The next draw works out the real focus and reports it, and
+    /// brings the hover back if the pointer is over the grid. Until then the hover listeners do nothing, since a move
+    /// can arrive through that last frame too.
     pub(super) fn tab_hidden(&mut self, cx: &mut Context<Self>) {
         self.hidden = true;
         self.cancel_gesture(cx);
+        self.window_focus = false;
+        self.report_focus(false, cx);
+        self.pointer_over = false;
+        self.hover_link_at(None, cx);
+        // A file link's check on the host ends with the hover (R-7V1TS), which the next draw sees to elsewhere.
+        self.follow_files(cx);
         // The frame its links were painted in is going (R-ESYF1).
         if let Some(view) = &self.committed {
             view.read(cx).painted_grid.set(None);
@@ -2077,8 +2089,11 @@ impl AttachedTerminal {
     /// that check exactly that on a Mac. The flip side: on headless Linux, where Mutter reports every window inactive,
     /// a program asking for reports always hears that it is unfocused, while the cursor (on the ticker's pin) shows
     /// the terminal focused. Only bridge runs there are affected, and none of them asks for reports today.
+    ///
+    /// A terminal out of view never holds it. Its handle can still be the focused one until the next frame, and a
+    /// window coming to the front before that frame would report focus that no later draw of this terminal takes back.
     fn focus_in_active_window(&self, window: &Window) -> bool {
-        self.focus.is_focused(window) && window.is_window_active()
+        !self.hidden && self.focus.is_focused(window) && window.is_window_active()
     }
 
     /// Record what an input method is composing: `Some(length)` while it composes, `None` once it commits or gives up.
@@ -2093,10 +2108,11 @@ impl AttachedTerminal {
     /// new attachment goes live. `focused` is [`AttachedTerminal::focus_in_active_window`], so switching to another app
     /// reports focus out, as a browser's blur did in the old app.
     ///
-    /// Called while drawing (a focus move redraws the whole window), from the window's activation observer, and where
-    /// the program starts asking or a new attachment goes live, with the focus last seen. Not only while drawing,
-    /// because a redraw is only a request for a frame: on macOS a window that is hidden (Cmd-H, minimized, fully
-    /// covered) draws none, so a report made only while drawing would miss the switch away and, the state being
+    /// Called while drawing (a focus move redraws the whole window), from the window's activation observer, as the
+    /// terminal goes out of view ([`AttachedTerminal::tab_hidden`]), and where the program starts asking or a new
+    /// attachment goes live, with the focus last seen. Not only while drawing, because a terminal out of view is not
+    /// drawn, and because a redraw is only a request for a frame: on macOS a window that is hidden (Cmd-H, minimized,
+    /// fully covered) draws none, so a report made only while drawing would miss the switch away and, the state being
     /// unchanged by the time it draws again, the switch back too.
     fn report_focus(&mut self, focused: bool, cx: &App) {
         let asking = self.is_live()
@@ -2688,6 +2704,9 @@ impl Render for AttachedTerminal {
             // over the terminal, keys or not.
             .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
             .on_hover(cx.listener(|owner, hovered: &bool, window, cx| {
+                if owner.hidden {
+                    return;
+                }
                 // The pointer did not leave: the link's own panel opened over it. Clearing the hover would close the
                 // panel, uncover the pointer and open it again on the next frame, without end. Hold the panel back
                 // instead, keeping the hover, until the pointer reaches another cell. Any panel is held back, and any
@@ -2974,26 +2993,29 @@ impl AttachedTerminal {
         }
     }
 
+    /// Where a pointer rests on the first place the screen shows `needle` ([`TerminalView::find_shown`]): the centre of
+    /// that cell in window coordinates, checked to map back to the same cell ([`AttachedTerminal::link_cell`] is the
+    /// inverse), so the destination display is anchored where a real pointer would have put it.
+    #[cfg(any(feature = "agent", test))]
+    pub(super) fn place_of(&self, needle: &str, cx: &App) -> Option<Point<Pixels>> {
+        let origin = self.grid_origin?;
+        let view = self.committed.as_ref()?.read(cx);
+        let (col, row) = view.find_shown(needle)?;
+        let placement = self.placement(view, cx)?;
+        let cell = self.cell(cx)?;
+        let position = gpui::point(
+            origin.x + px((f32::from(col) + 0.5) * cell.width),
+            origin.y + px((f32::from(row) + 0.5) * placement.cell_height - placement.lift),
+        );
+        (self.link_cell(position, cx) == Some((col, row))).then_some(position)
+    }
+
     /// Rest the hover on the middle of the first place the screen shows `needle` ([`TerminalView::find_shown`]), as
-    /// a pointer resting there would, and say whether the screen showed it. The position is the centre of that cell
-    /// in window coordinates, checked to map back to the same cell ([`AttachedTerminal::link_cell`] is the inverse),
-    /// so the destination display is anchored where a real pointer would have put it. For an agent build's staged
-    /// file hover ([`hover_staged_file`]); the hover lasts until the grid sees the pointer move or leave.
+    /// a pointer resting there would, and say whether the screen showed it. For an agent build's staged file hover
+    /// ([`hover_staged_file`]); the hover lasts until the grid sees the pointer move or leave.
     #[cfg(any(feature = "agent", test))]
     fn hover_text(&mut self, needle: &str, cx: &mut Context<Self>) -> bool {
-        let found = (|| {
-            let origin = self.grid_origin?;
-            let view = self.committed.as_ref()?.read(cx);
-            let (col, row) = view.find_shown(needle)?;
-            let placement = self.placement(view, cx)?;
-            let cell = self.cell(cx)?;
-            let position = gpui::point(
-                origin.x + px((f32::from(col) + 0.5) * cell.width),
-                origin.y + px((f32::from(row) + 0.5) * placement.cell_height - placement.lift),
-            );
-            (self.link_cell(position, cx) == Some((col, row))).then_some(position)
-        })();
-        match found {
+        match self.place_of(needle, cx) {
             Some(position) => {
                 self.hover_link_at(Some(position), cx);
                 true
@@ -4200,7 +4222,12 @@ impl AttachedTerminal {
     /// The pointer moved over the grid with no press under way: the view learns which link it rests on, and in motion
     /// mode the program hears the move, with no button (`-1`; the old app's `mousemove` without buttons).
     fn hover_moved(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
-        if event.pressed_button.is_some() || self.reporting != 0 || self.select.is_some() {
+        // A move can still come through the frame drawn before the tab changed ([`AttachedTerminal::tab_hidden`]).
+        if self.hidden
+            || event.pressed_button.is_some()
+            || self.reporting != 0
+            || self.select.is_some()
+        {
             return;
         }
         self.hover_link_at(Some(event.position), cx);

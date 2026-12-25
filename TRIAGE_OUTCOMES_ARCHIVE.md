@@ -75908,3 +75908,42 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   tests included.
 - Execution: Fixed as decided. Change `mulkrrloyuov`, bookmark `plan/terminal-scrolls-and-draws/01-wheel`,
   [#6512](https://github.com/scode/farhelm/pull/6512/changes).
+
+## tab-switch-sends-no-focus-report.md
+
+- Outcome: `fix code`
+- Assessment: You switch from the agent's terminal to a shell tab. The agent still believes you are looking at it, so
+  one that behaves differently when unwatched, for example by sending a notification only then, may stay quiet.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. tab_hidden in
+  crates/gui/farhelm-gui/src/terminal/attached.rs:1743-1751 touches neither window_focus nor report_focus. Focus is
+  worked out only while this terminal draws or when the window's activation changes, and a hidden tab is not drawn;
+  set.rs show_tab (1489-1502) and choose send nothing either. The module docs (attached.rs:219-220) say hiding reports
+  the loss; no spec rule was found that says so. Not verified: Clicking a tab may draw one unfocused frame first, which
+  would send the report by accident. Which agents act on the report was not checked. Bucket: `other`. Other fits: the
+  effect is a wrong hint to the agent, not a failure.
+- Decision: One question settled 26 findings: "Should the terminal's keys, links, scrolling and text be right in the
+  cases programs really use?" The maintainer chose "Fix all but the four that need a rare mode or a half-erased wide
+  character" on 2026-12-24: Those four are added to the written list of accepted differences, so that they aren't
+  reported again. A paste in the first moment after a reconnect waits until Farhelm knows how the program wants it. For
+  this finding that means `fix code`.
+- Completion criteria: In tab_hidden, record focus as lost and send the focus-lost report, with a test. Combine with
+  scrollbar-stuck-after-tab-switch.md. About 40 lines, tests included.
+- Execution: Fixed as decided. Change `zsqzupwlplyv`, bookmark `plan/terminal-scrolls-and-draws/02-hidden-tabs`,
+  [#6513](https://github.com/scode/farhelm/pull/6513/changes).
+
+## scrollbar-stuck-after-tab-switch.md
+
+- Outcome: `fix code`
+- Assessment: You switch tabs with the keyboard while the mouse rests over a terminal, move the mouse away, then come
+  back. The scrollbar is still showing although the mouse is elsewhere, until you move the mouse over the terminal and
+  off it again. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. scrollbar_shown
+  (crates/gui/farhelm-gui/src/terminal/attached.rs ~1548) uses pointer_over, which is set only in the hover listener
+  (~2554). tab_hidden (1743-1751) does not reset it, and GPUI's hover listener reports only changes
+  (vendor/gpui/src/elements/div.rs:3302-3345). Not verified: Not seen on screen. Bucket: `other`. Other fits: cosmetic.
+- Decision: One question settled 22 findings: "Should what's on screen catch up once the situation it describes is
+  over?" The maintainer chose "Fix them all" on 2026-12-24: A message is tied to what it is about and goes away with it.
+  For this finding that means `fix code`.
+- Completion criteria: Reset the hover state in tab_hidden, together with tab-switch-sends-no-focus-report.md. About 25
+  lines, tests included.
+- Execution: Fixed as decided. Change `zsqzupwlplyv`, bookmark `plan/terminal-scrolls-and-draws/02-hidden-tabs`,
+  [#6513](https://github.com/scode/farhelm/pull/6513/changes).
