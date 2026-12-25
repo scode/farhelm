@@ -407,7 +407,8 @@ enforced_by: test:crates/farhelm-helm/src/preferences.rs::template_shortcuts_val
 
 The two delete paths are the Templates dialog and the agent or command line.
 
-enforced_by: test:crates/gui/farhelm-gui/src/templates/shortcuts_tests.rs::a_rename_moves_only_the_old_names_key,
+enforced_by:
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_rename_saves_moves_the_mark_and_key_then_deletes_the_old_name,
 test:crates/farhelm-helm/src/store.rs::template_shortcuts_follow_both_delete_paths_not_undo
 
 ### R-9NHHZ: An agent's number-key writes

@@ -2918,10 +2918,6 @@ consequences.
   `a_wrapper_prefix_that_does_not_parse_refuses_save` (`templates/editor_tests.rs:2324`) looks for "Wrapper prefix",
   which the field's label always paints, so any status text passes.
 
-- [`interrupted-template-rename-cannot-resume.md`](interrupted-template-rename-cannot-resume.md) — A template rename
-  that stops after its first step (`templates/editor.rs:954`) can't be resumed, because Save refuses the name it just
-  stored; `keys_renamed` (`shortcuts.rs:146`) causes such a stop when the new name holds a leftover key.
-
 - [`incomplete-marked-template-help-promises-launch.md`](incomplete-marked-template-help-promises-launch.md) —
   `bolt_help` (`templates/shortcuts.rs:198`) and `quick_state` (`templates/editor.rs:1204`) promise an immediate launch
   for a marked but incomplete template, although the shortcut opens New (`R-4FH5Z`, `R-MMHY4`).

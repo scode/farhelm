@@ -61,7 +61,8 @@ save with focus kept on it (`templates::save_tests::launch_sends_nothing_while_t
 - `templates::dialog_tests::escape_from_the_key_menu_returns_focus_where_it_was` (the same case)
 - `templates::dialog_tests::closing_returns_focus_where_it_was_before_the_templates_button` ("unsaved departures support
   keep editing, discard and save before leaving", its closing)
-- `templates::shortcuts_tests::a_rename_moves_only_the_old_names_key` ("number keys move, follow rename")
+- `templates::editor_tests::a_rename_saves_moves_the_mark_and_key_then_deletes_the_old_name` ("number keys move, follow
+  rename")
 - `templates::shortcuts_tests::a_bolt_click_writes_what_the_drawn_bolt_meant` (the same case)
 - `templates::shortcuts_tests::writes_patch_only_their_own_field` (the same case)
 - `templates::shortcuts_tests::hover_help_names_the_behavior_and_the_choice` ("model-only number key opens New", the key
