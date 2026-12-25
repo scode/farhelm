@@ -3098,10 +3098,6 @@ consequences.
   (`settings/tensorlake_key.rs:371`) is not tied to the key it was about, so one key form keeps saying "The key works"
   after the other form replaced or cleared the key.
 
-- [`leftover-delete-buttons-keyed-by-position.md`](leftover-delete-buttons-keyed-by-position.md) — Leftover sandbox and
-  container Delete buttons are keyed by row index (`tensorlake_sandboxes.rs:436`, `containers.rs:451`), so focus or a
-  held press moves to another item when the list refreshes (`R-SAMRN`).
-
 - [`unreadable-ssh-key-test-missing-case.md`](unreadable-ssh-key-test-missing-case.md) — Test gap:
   `without_a_readable_ssh_key_build_is_unavailable_and_says_why` (`settings/recipe_tests.rs:1127`) claims to cover an
   unreadable key but checks only a missing one (`R-VBYPY`).

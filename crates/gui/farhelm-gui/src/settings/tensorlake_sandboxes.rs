@@ -39,6 +39,9 @@
 //!   words under the list, and the helm's answer at its bound (the cleanup carries on) is such a refusal; either way the
 //!   list is read again, which shows how the cleanup stands, unless the key changed meanwhile ("A key change retires
 //!   the old key's list").
+//! - **Focus follows the sandbox.** A row's ids come from its sandbox's id, so its Delete keeps focus when a read moves
+//!   the row (R-SAMRN, R-ZQ9X6). When a Delete goes away or becomes Cleaning up…, focus goes to Refresh instead of the
+//!   closest control, which can be another sandbox's Delete ([`choices::RefreshFocus`]).
 //! - **Plain commands.** Nothing here is a saved choice, so reads go out with [`crate::operations::read`] and Deletes
 //!   with [`crate::operations::send`]. Every name, state and reason is the helm's or Tensorlake's, drawn as host text.
 //! - **Times are the viewer's.** "None found · checked HH:MM" is the hours and minutes of the last answered read in the
@@ -54,9 +57,9 @@ use farhelm_helm_client::{Collections, Method};
 use farhelm_proto::tensorlake::{OrphanCleanup, OrphanDiscovery, OrphanSandbox, OrphanSandboxList};
 use farhelm_proto::ui_channel::{Availability, Collection, HostView};
 use gpui::{
-    App, Context, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    px,
+    AnyWindowHandle, App, Context, Div, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window, div, px,
 };
 use std::collections::HashSet;
 
@@ -67,6 +70,7 @@ use crate::components::{Button, HoverHelp, Tier};
 use crate::focus::Mark;
 use crate::host_text::{self, HostSentence, HostText};
 use crate::hosts::offers::HostKind;
+use crate::layers::LayerId;
 use crate::local_time::{self, Zone};
 use crate::prompt::{self, Answer, Inline, Question};
 use crate::session::{self, ObservingCurrent};
@@ -74,8 +78,8 @@ use crate::session_list::age;
 use crate::theme::{self, metrics};
 use crate::ticker;
 
-/// The list's element id; its parts are `-refresh`, `-status`, `-error` and `-delete-error` after it, and row `<n>`'s
-/// `tensorlake-sandbox-<n>`, with `-delete` and `-cleanup-error` after that.
+/// The list's element id; its parts are `-refresh`, `-status`, `-error` and `-delete-error` after it, and a row's
+/// `tensorlake-sandbox-<sandbox id>`, with `-details`, `-delete` and `-cleanup-error` after that.
 pub(super) const ID: &str = "tensorlake-sandboxes";
 const STATUS_ID: &str = "tensorlake-sandboxes-status";
 const ERROR_ID: &str = "tensorlake-sandboxes-error";
@@ -125,13 +129,19 @@ pub(super) struct Sandboxes {
     deleting: bool,
     /// The helm's words for the last refused Delete, until the next Delete is asked.
     delete_failure: Option<HostText>,
+    /// Refresh, where focus goes when an answer takes away the Delete that held it.
+    refresh_focus: choices::RefreshFocus,
     _account: Subscription,
     _fleet: ObservingCurrent,
 }
 
 impl Sandboxes {
-    /// The list over `account`, the opening's. It reads once the account says a key is saved.
-    pub(super) fn new(account: Entity<TensorlakeAccount>, cx: &mut Context<Self>) -> Self {
+    /// The list over `account`, the opening's, in the dialog `surface`. It reads once the account says a key is saved.
+    pub(super) fn new(
+        account: Entity<TensorlakeAccount>,
+        surface: Option<(AnyWindowHandle, LayerId)>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let observing = cx.observe(&account, |list: &mut Self, _, cx| list.follow_account(cx));
         let mut list = Sandboxes {
             account,
@@ -147,6 +157,7 @@ impl Sandboxes {
             asked: None,
             deleting: false,
             delete_failure: None,
+            refresh_focus: choices::RefreshFocus::new(surface, cx),
             _account: observing,
             _fleet: session::observe_current(cx, |list: &mut Self, cx| list.follow_fleet(cx)),
         };
@@ -254,6 +265,7 @@ impl Sandboxes {
                         list.answered(answer, cx);
                     } else if let Ok(answer) = answer {
                         list.forget_discoveries_in_cleanup(&answer.cleanups);
+                        list.refresh_focus.take_over(cx);
                         cx.notify();
                     }
                 });
@@ -285,6 +297,7 @@ impl Sandboxes {
             }
             Err(reason) => self.discovery_error = Some(reason),
         }
+        self.refresh_focus.take_over(cx);
         cx.notify();
     }
 
@@ -347,7 +360,7 @@ impl Sandboxes {
         // Deleting a sandbox cannot be undone, so focus starts on Cancel. No rule names this question's start; it
         // follows R-4PAGG's start for deleting a sandbox host.
         .starts_on_cancel();
-        self.question = Some(prompt::ask_inline(
+        let question = prompt::ask_inline(
             question,
             mark,
             move |row, _, cx| {
@@ -355,7 +368,11 @@ impl Sandboxes {
             },
             window,
             cx,
-        ));
+        );
+        // While the question was open focus was on its answers, so a read that took a Delete away moved nothing then.
+        // The answer gives focus back to where it was, which on macOS need not be this row's Delete.
+        question.on_answered(cx, |list, cx| list.refresh_focus.take_over(cx));
+        self.question = Some(question);
         cx.notify();
     }
 
@@ -400,6 +417,7 @@ impl Sandboxes {
                         Ok(_) => {
                             list.last_discovered.retain(|row| row.id != id);
                             list.cleanups.retain(|row| row.id != id);
+                            list.refresh_focus.take_over(cx);
                         }
                         Err(reason) => list.delete_failure = Some(reason),
                     }
@@ -446,9 +464,9 @@ impl Sandboxes {
 
     /// One row: the sandbox's name, its state with "from another helm" and its creation time (in `zone`, the viewer's),
     /// a failed cleanup's reason, and Delete, Retry cleanup or Cleaning up….
-    fn row(&self, row: &OrphanSandbox, index: usize, zone: Zone, cx: &Context<Self>) -> Div {
+    fn row(&self, row: &OrphanSandbox, zone: Zone, cx: &Context<Self>) -> Div {
         let palette = theme::palette(cx);
-        let id = format!("tensorlake-sandbox-{index}");
+        let id = format!("tensorlake-sandbox-{}", row.id);
         let mut details = HostSentence::new(SharedString::from(format!("{id}-details")))
             .host(&HostText::from_host(row.state.clone()));
         if row.from_another_helm {
@@ -562,6 +580,7 @@ impl Render for Sandboxes {
             )
             .tier(Tier::Neutral)
             .compact()
+            .focus(&self.refresh_focus.refresh)
             // Busy, not disabled, so a Refresh pressed by keyboard keeps focus while its read is out.
             .busy(self.deleting || self.checking)
             .on_click(move |_, _, cx| {
@@ -611,8 +630,7 @@ impl Render for Sandboxes {
                 self.last_discovered
                     .iter()
                     .chain(&self.cleanups)
-                    .enumerate()
-                    .map(|(index, row)| self.row(row, index, zone, cx).into_any_element()),
+                    .map(|row| self.row(row, zone, cx).into_any_element()),
             );
         div()
             .id(ID)
@@ -653,7 +671,7 @@ pub(crate) fn cleanup_key_refusal_for_golden(cx: &mut App) -> gpui::AnyView {
 
     let account = cx.new(TensorlakeAccount::new);
     cx.new(|cx| {
-        let mut list = Sandboxes::new(account, cx);
+        let mut list = Sandboxes::new(account, None, cx);
         list.key = Some((true, 0));
         list.cleanups.push(OrphanSandbox {
             id: "sb-3".into(),

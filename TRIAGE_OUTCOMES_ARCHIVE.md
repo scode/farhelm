@@ -67977,3 +67977,26 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `ryrqrsvw`, bookmark
   `plan/sandbox-setup-recovers/04-cleanup-refresh-words`,
   [#6218](https://github.com/scode/farhelm/pull/6218/changes).
+
+## leftover-delete-buttons-keyed-by-position.md
+
+- Outcome: `fix code`
+- Assessment: You move to the Delete button of one leftover sandbox or container in Settings and the list refreshes, so
+  another one takes its place in the list. Your keyboard focus is now on the other one's Delete button. The question
+  that follows does name the item and starts on Cancel, so a careful reader notices before anything is deleted.
+  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. settings/tensorlake_sandboxes.rs:446-448
+  builds the row id as `tensorlake-sandbox-{index}`; settings/containers.rs:442-451 uses `containers-leftover-{index}`
+  and `containers-leftover-{index}-delete`. The confirmation captures the drawn row, names it, and starts on Cancel, so
+  the wrong one is not deleted silently. Not verified: Not observed in a running app. Bucket: `other`. `other` fits: the
+  question names the item and starts on Cancel, so no wrong delete happens unnoticed. What settles it: R-SAMRN: "Element
+  ids are `(component, domain id)` pairs, never derived from indices." Also R-ZQ9X6: focus follows the thing. R-5NHH8
+  accepts only an action in the instant before the screen updates, not focus that stays on the wrong row.
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Build the ids from the sandbox's id, and from the place plus the container's id, and add a test
+  that a refresh does not move focus to another item's button. About 60 lines, tests included. Size gate: if the diff
+  goes over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog
+  fragment), execution blocks and brings the item back to the maintainer.
+- Execution: Fixed as decided. Change `woxlurzn`, bookmark
+  `plan/sandbox-setup-recovers/05-leftover-ids`,
+  [#6233](https://github.com/scode/farhelm/pull/6233/changes).

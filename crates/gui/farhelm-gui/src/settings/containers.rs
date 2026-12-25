@@ -40,6 +40,9 @@
 //!   before removing anything. While a Delete is out, Refresh and every Delete are unavailable, as in the old section. A
 //!   done Delete reads the leftovers again; a refusal, or the helm's answer that the host did not answer within its
 //!   bound, shows under the section with the helm's words and leaves the list as it was, so Delete can be tried again.
+//! - **Focus follows the container.** A leftover's ids come from its place and container id, so its Delete keeps focus
+//!   when a read moves the row (R-SAMRN, R-ZQ9X6). When a read drops the row, focus goes to Refresh instead of the
+//!   closest control, which can be another container's Delete ([`choices::RefreshFocus`]).
 //! - **A host that may end sessions at logout says so on its row**, with a button that prevents it ([`lingering`],
 //!   R-8A4M7). The launcher shows the same warning and shares the button's state, so that one request goes through the
 //!   operation store.
@@ -55,8 +58,9 @@ use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::environment::ContainerLeftoverView;
 use farhelm_proto::ui_channel::{Availability, Collection, ContainerCheckView, HostView};
 use gpui::{
-    App, Context, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    Role, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyWindowHandle, App, Context, Div, ElementId, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _, Window, div,
+    px,
 };
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -68,6 +72,7 @@ use crate::components::{Button, HoverHelp, Tier};
 use crate::focus::Mark;
 use crate::host_text::{self, HostSentence, HostText};
 use crate::hosts::offers::HostKind;
+use crate::layers::LayerId;
 use crate::prompt::{self, Answer, Inline, Question};
 use crate::session::{self, ObservingCurrent};
 use crate::theme::{self, metrics};
@@ -128,6 +133,8 @@ pub(super) struct Containers {
     deleting: bool,
     /// Why the last Delete did not finish, in the helm's words, until the next Delete is asked.
     failure: Option<HostText>,
+    /// Refresh, where focus goes when a read drops the row whose Delete held it.
+    refresh_focus: choices::RefreshFocus,
     /// Follows the store, to check the hosts that need it and end a superseded refusal ([`Containers::follow`]).
     _following: ObservingCurrent,
 }
@@ -152,8 +159,8 @@ impl Containers {
         ));
         self.ask(row, &Mark::take(cx), window, cx);
     }
-    /// The section, reading the leftovers and checking every container host now.
-    pub(super) fn new(cx: &mut Context<Self>) -> Self {
+    /// The section in the dialog `surface`, reading the leftovers and checking every container host now.
+    pub(super) fn new(surface: Option<(AnyWindowHandle, LayerId)>, cx: &mut Context<Self>) -> Self {
         let mut section = Containers {
             leftovers: None,
             leftover_error: None,
@@ -163,6 +170,7 @@ impl Containers {
             question: None,
             deleting: false,
             failure: None,
+            refresh_focus: choices::RefreshFocus::new(surface, cx),
             _following: session::observe_current(cx, |section: &mut Self, cx| section.follow(cx)),
         };
         section.start_round(cx);
@@ -285,6 +293,7 @@ impl Containers {
                             Ok(rows) => {
                                 section.leftovers = Some(rows);
                                 section.leftover_error = None;
+                                section.refresh_focus.take_over(cx);
                             }
                             Err(reason) => section.leftover_error = Some(reason),
                         }
@@ -333,7 +342,7 @@ impl Containers {
         // Deleting a container cannot be undone, so focus starts on Cancel. No rule names this question's start; it
         // follows R-4PAGG's start for deleting a container host.
         .starts_on_cancel();
-        self.question = Some(prompt::ask_inline(
+        let question = prompt::ask_inline(
             question,
             mark,
             move |row, _, cx| {
@@ -341,7 +350,11 @@ impl Containers {
             },
             window,
             cx,
-        ));
+        );
+        // While the question was open focus was on its answers, so a read that dropped a row moved nothing then. The
+        // answer gives focus back to where it was, which on macOS need not be this row's Delete.
+        question.on_answered(cx, |section, cx| section.refresh_focus.take_over(cx));
+        self.question = Some(question);
         cx.notify();
     }
 
@@ -449,15 +462,17 @@ impl Containers {
     }
 
     /// One leftover's row: its name and its Delete.
-    fn leftover_row(&self, row: &ContainerLeftoverView, index: usize, cx: &Context<Self>) -> Div {
+    fn leftover_row(&self, row: &ContainerLeftoverView, cx: &Context<Self>) -> Div {
         let weak = cx.weak_entity();
         let asked = row.clone();
+        let id = format!("containers-leftover-{}-{}", row.place.key(), row.id);
+        let delete = format!("{id}-delete");
         div()
             .flex()
             .items_center()
             .gap(px(ROW_GAP))
             .text_size(metrics::TEXT_MD)
-            .debug_selector(move || format!("containers-leftover-{index}"))
+            .debug_selector(move || id)
             .child(
                 div()
                     .flex_1()
@@ -466,7 +481,7 @@ impl Containers {
             )
             .child(
                 Button::new(
-                    format!("containers-leftover-{index}-delete"),
+                    delete,
                     "Delete",
                     HoverHelp::tooltip("Delete this container and all its processes and files"),
                     Role::Button,
@@ -511,6 +526,7 @@ impl Render for Containers {
             Role::Button,
         )
         .tier(Tier::Neutral)
+        .focus(&self.refresh_focus.refresh)
         .disabled(self.deleting)
         .on_click(move |_, _, cx| {
             let _ = weak.update(cx, |section, cx| section.refresh(cx));
@@ -555,8 +571,7 @@ impl Render for Containers {
             }
             (Some(rows), _) => rows
                 .iter()
-                .enumerate()
-                .map(|(index, row)| self.leftover_row(row, index, cx).into_any_element())
+                .map(|row| self.leftover_row(row, cx).into_any_element())
                 .collect(),
             (None, Some(_)) => Vec::new(),
         };

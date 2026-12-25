@@ -5767,6 +5767,56 @@ pub(super) fn reach(cx: &mut VisualTestContext, id: &str) {
     panic!("Tab never reached {id} in a frame with {focusable} focusable nodes");
 }
 
+/// What is in front of a leftover's row when an answer from the helm takes the row's Delete away, in the two leftover
+/// lists' focus tests: nothing, another dialog over Settings, or an inline Delete question. The question is about that
+/// row, or about another one whose Delete was clicked under macOS's rule, where a click takes no focus: closing it
+/// gives focus back to the first row's Delete all the same.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum InFront {
+    Nothing,
+    Dialog,
+    Question,
+    AnothersQuestion,
+}
+
+impl InFront {
+    pub(super) const ALL: [InFront; 4] = [
+        InFront::Nothing,
+        InFront::Dialog,
+        InFront::Question,
+        InFront::AnothersQuestion,
+    ];
+
+    /// Put this in front of the leftover whose Delete holds focus; `another` is the Delete of a different one.
+    pub(super) fn open(self, cx: &mut VisualTestContext, another: &'static str) {
+        match self {
+            InFront::Nothing => return,
+            InFront::Dialog => {
+                let button = test_support::handle(cx);
+                test_support::open_dialog(cx, vec![("over-settings", button.clone())], &button);
+            }
+            InFront::Question => keys(cx, "space"),
+            InFront::AnothersQuestion => {
+                cx.update(|_, cx| focus::set_click_focuses_controls(false, cx));
+                into_view(cx, another);
+                click(cx, another);
+            }
+        }
+        assert!(
+            drawn(cx, "over-settings") || drawn(cx, "prompt-confirm"),
+            "the premise: {self:?} is open, and focus went into it"
+        );
+    }
+
+    /// Close it again without agreeing to anything.
+    pub(super) fn close(self, cx: &mut VisualTestContext) {
+        if self != InFront::Nothing {
+            keys(cx, "escape");
+        }
+        assert!(!drawn(cx, "over-settings") && !drawn(cx, "prompt-confirm"));
+    }
+}
+
 /// Press Save, and return the one command it sent, which must be the settings' `PUT`: its id and body.
 fn save_ntfy(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> (u64, Value) {
     reach(cx, NOTIFICATIONS_SAVE);

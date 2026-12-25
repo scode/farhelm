@@ -61,7 +61,7 @@
 //! - **Where recovery goes for one frame.** An action that may remove the control holding focus, in a dialog whose rule
 //!   sends focus somewhere other than the closest remaining control, states that from the action with
 //!   [`recover_in_layer_to`]: the launcher's template shortcuts send it to the search box (R-RW94D). So does code
-//!   applying a pushed update that takes such a control away (a finished snapshot build's button). Whether the
+//!   applying an update that takes such a control away (a finished build's button, a leftover's Delete). Whether the
 //!   control survived is known only once the next frame is drawn, so the coordinator keeps the preference for that one
 //!   frame: the root view's element arms it while the frame is prepared and queues its end with `window.defer`
 //!   ([`arm_preferred`]), and the recovery GPUI runs in that frame's focus phase, when the frame no longer draws the
@@ -621,7 +621,7 @@ struct Preferred {
     target: WeakFocusHandle,
     /// The topmost layer's container when the preference was asked for: a recovery in any other layer ignores it.
     layer: WeakFocusHandle,
-    /// The mark of the user's action that asked for it, or one taken as a pushed update was applied: a key or click
+    /// The mark of the user's action that asked for it, or one taken as an update was applied: a key or click
     /// since leaves recovery its own choice (R-8E0C9).
     chosen: Mark,
     /// Whether the frame it speaks for is being drawn: set while that frame is prepared, which also queues the
@@ -841,7 +841,7 @@ pub fn focus_in_layer(target: &FocusHandle, chosen: &Mark, window: &mut Window, 
     }
 }
 
-/// Should the user's action just handled, or the pushed update just applied, remove the control holding focus inside the
+/// Should the user's action just handled, or the update just applied, remove the control holding focus inside the
 /// topmost layer, focus goes to `target` rather than to the closest remaining control (R-KR9GC's general recovery): the
 /// launcher's template shortcut whose edits retire the focused control sends focus to the launcher's search box this
 /// way. For an update there is no action to answer, so `chosen` is a mark taken as the update is applied (R-RW94D).
