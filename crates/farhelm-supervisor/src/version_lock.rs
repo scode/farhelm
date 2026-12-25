@@ -290,6 +290,13 @@ fn adoptable_fd(value: &OsStr, exe: &Path) -> Option<RawFd> {
 /// process, so it stays after this process exits; the descriptor is left
 /// open here and never unlocked.
 pub fn run_helper(exe: &Path, fd: RawFd) -> i32 {
+    run_helper_within(exe, fd, SHARED_WAIT)
+}
+
+/// [`run_helper`] with the wait for an exclusive holder passed in, so that a
+/// test of a version that stays held does not have to sit through
+/// [`SHARED_WAIT`].
+fn run_helper_within(exe: &Path, fd: RawFd, wait: Duration) -> i32 {
     if fd < 0 {
         return HELPER_RETRY;
     }
@@ -303,7 +310,7 @@ pub fn run_helper(exe: &Path, fd: RawFd) -> i32 {
         Ok(true) => {}
         _ => return HELPER_RETRY,
     }
-    match lock_shared_checked(&file, exe, SHARED_WAIT) {
+    match lock_shared_checked(&file, exe, wait) {
         Ok(Shared::Held) => HELPER_HELD,
         Ok(Shared::Unsupported(_)) => HELPER_UNSUPPORTED,
         Ok(Shared::Gone | Shared::Busy) | Err(_) => HELPER_RETRY,
@@ -424,8 +431,8 @@ mod tests {
     }
 
     /// The helper reports "retry" when what the forwarder opened is no
-    /// longer the program at the path, and when an exclusive holder does not
-    /// let go in time; both make the forwarder pick a version again.
+    /// longer the program at the path, and when it is handed no descriptor at
+    /// all; both make the forwarder pick a version again.
     #[farhelm_testtrace::test]
     fn the_helper_asks_for_a_retry_when_the_version_is_gone() {
         let root = tempfile::tempdir().expect("tempdir");
@@ -435,6 +442,25 @@ mod tests {
             .expect("rename away");
         assert_eq!(run_helper(&program, opened.as_raw_fd()), HELPER_RETRY);
         assert_eq!(run_helper(&program, -1), HELPER_RETRY);
+    }
+
+    /// The helper reports "retry" when an install or uninstall still holds
+    /// the version exclusively once the wait is over, so that the forwarder
+    /// chooses again (R-7340V). "Held" or "unsupported" would have it start a
+    /// version that is being deleted. The same call holds the version once the
+    /// other side lets go, so the lock was the reason, not the check that the
+    /// file is still the one at the path.
+    #[farhelm_testtrace::test]
+    fn the_helper_asks_for_a_retry_while_the_version_is_held_exclusively() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let program = fake_version(root.path(), "1.2.3");
+        let deleter = File::open(&program).expect("open");
+        deleter.try_lock().expect("exclusive");
+        let forwarder = File::open(&program).expect("open");
+        let helper = || run_helper_within(&program, forwarder.as_raw_fd(), Duration::ZERO);
+        assert_eq!(helper(), HELPER_RETRY);
+        drop(deleter);
+        assert_eq!(helper(), HELPER_HELD);
     }
 
     /// A descriptor handed down in the variable is adopted only when it is

@@ -156,6 +156,7 @@ exclusively held) closes descriptor 8 and chooses again, up to three times, then
 for a custom agent's conversation reporter and agent hooks (R-YMYVG).
 
 enforced_by: test:crates/farhelm-supervisor/src/version_lock.rs::the_helper_asks_for_a_retry_when_the_version_is_gone,
+test:crates/farhelm-supervisor/src/version_lock.rs::the_helper_asks_for_a_retry_while_the_version_is_held_exclusively,
 check:scripts/test-install-sh.sh
 
 ### R-N2MA1: A missing Installed version is chosen again

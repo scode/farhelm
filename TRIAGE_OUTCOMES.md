@@ -6077,45 +6077,6 @@
   code change.
 - Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
-## stale-installer-lock-cleanup-untested.md
-
-- Outcome: `fix code`
-- Assessment: An install that is killed leaves a hidden lock folder behind, and the next one removes it. If a change
-  broke that, every later install or update would refuse until you deleted the hidden folder yourself, and the tests
-  that claim to cover it could still pass. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  installation/install/tests.rs:861-882 (locks_held_by_others_refuse_before_anything_changes) promises in its doc that a
-  leftover lock folder is cleared, but its body checks only a held lock and an unmarked folder. The unit test in
-  installation/mod.rs:893-919 covers the marked case only inside 'if marked == Some(true)', and mark() errors are
-  ignored (about line 327). R-3WG6J and R-1172X cite the first test. The code reads right. Not verified: The installer's
-  shell tests were not read in full; the finding's search of them was not repeated beyond the folder's name. Bucket:
-  `other`. other is right for a test gap.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: In the install test, take the folder, abandon it, check that it is marked, then install and check
-  that the folder is gone. About 15 lines, tests included.
-- Execution: planned in `plans/queue/tests-installer-and-app.md`
-
-## installer-trash-folder-cleanup-untested.md
-
-- Outcome: `fix code`
-- Assessment: An update that is killed at the wrong moment leaves an old copy of Farhelm in a hidden folder, and the
-  next install deletes it. If that stopped working, hidden copies would pile up and take disk space, and no test would
-  notice. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  installation/install/tests.rs:725-758 (cleanup_touches_only_this_modules_own_leftovers) creates two trash folders that
-  must stay, and only a staging folder that must go. The stopped-update test has no stop between moving a version into
-  the trash and deleting it (prune in install.rs, about 931-945). A search finds no other test that uses the installer's
-  trash prefix. The rule for version folders (install.rs:1243) reads right. Bucket: `other`. other is right for a test
-  gap.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Add one trash folder of the right name with a version folder in it, and assert that it is gone.
-  About 8 lines, tests included.
-- Execution: planned in `plans/queue/tests-installer-and-app.md`
-
 ## installer-recovery-order-rules-contradict.md
 
 - Outcome: `fix spec`
@@ -6155,26 +6116,6 @@
   R-792JG that ~/Applications itself may be a link the user made, and that everything below it is opened without
   following links. The other shape, refusing the link, would lock out people who use one. No code change.
 - Execution: planned in `plans/queue/rules-hosts-and-app.md`
-
-## version-lock-busy-retry-untested.md
-
-- Outcome: `fix code`
-- Assessment: When you open a terminal while an old program version is being cleaned up, Farhelm should try again rather
-  than fail. That works today, but a change that broke the retry would go unnoticed because the test only covers a
-  version that is already gone. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. run_helper
-  (crates/farhelm-supervisor/src/version_lock.rs ~296-314) maps both Gone and Busy to the retry exit code.
-  the_helper_asks_for_a_retry_when_the_version_is_gone (~426-438) documents both cases but only renames the version
-  away. R-7340V cites this test for "still exclusively held". Correction:
-  an_exclusive_holder_makes_a_bounded_wait_report_busy already covers detecting Busy, so only the helper's mapping of it
-  is untested. Bucket: `other`. `other` is right: a test gap with correct product behavior.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Add a case that holds the lock exclusively and expects the retry code. The helper uses a fixed
-  wait, so either accept that wait in the test or pass the wait in. Alternative: narrow the test's comment and the
-  citation. About 20 lines, tests included.
-- Execution: planned in `plans/queue/tests-installer-and-app.md`
 
 ## linux-uninstall-ownership-tests-too-loose.md
 

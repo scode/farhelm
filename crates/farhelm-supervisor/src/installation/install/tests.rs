@@ -721,7 +721,10 @@ fn a_rebuild_never_moves_or_replaces_an_app_swapped_in_meanwhile() {
 /// exact names and contents, and puts back an app a killed rebuild left
 /// aside before removing its staging folder: a similar-looking folder of
 /// someone else's is never deleted, and the only copy of an app is never
-/// deleted with the staging folder that holds it.
+/// deleted with the staging folder that holds it. A trash folder that holds
+/// only version folders is what an install killed while it deleted old
+/// versions leaves, and it goes: only the next install or an uninstall clears
+/// it, and until then it keeps old programs on disk.
 #[farhelm_testtrace::test]
 fn cleanup_touches_only_this_modules_own_leftovers() {
     let home = Home::new();
@@ -729,6 +732,9 @@ fn cleanup_touches_only_this_modules_own_leftovers() {
     let hex = "0123456789abcdef0123456789abcdef";
     std::fs::create_dir_all(applications.join(".farhelm-trash.notes/keep")).unwrap();
     std::fs::create_dir_all(applications.join(format!(".farhelm-trash.{hex}/mine"))).unwrap();
+    let trash = applications.join(".farhelm-trash.fedcba9876543210fedcba9876543210");
+    std::fs::create_dir_all(trash.join("1.2.2")).unwrap();
+    std::fs::write(trash.join("1.2.2/farhelm"), b"an old version").unwrap();
     let previous = applications.join(format!(".farhelm-stage.{hex}/previous/Contents"));
     std::fs::create_dir_all(&previous).unwrap();
     std::fs::write(
@@ -750,6 +756,7 @@ fn cleanup_touches_only_this_modules_own_leftovers() {
             .is_dir(),
         "our name, but not our contents"
     );
+    assert!(!trash.exists(), "our name and our contents");
     assert!(!applications.join(format!(".farhelm-stage.{hex}")).exists());
     assert_eq!(
         std::fs::read(home.app().join("Contents/marker")).unwrap(),
@@ -856,7 +863,11 @@ fn an_older_installers_record_is_accepted_and_extended() {
 
 /// Another install or uninstall holding the installation lock, or an older
 /// tool's lock folder, refuses before anything changes; a lock folder a
-/// newer tool left behind when it died is cleared.
+/// newer tool left behind when it died is cleared, and the install goes on.
+///
+/// Why the last part: only the next install or uninstall clears that folder.
+/// Taken for an older tool's, it would stop both, and every update, until the
+/// user deleted a hidden folder by hand.
 #[farhelm_testtrace::test]
 fn locks_held_by_others_refuse_before_anything_changes() {
     let home = Home::new();
@@ -879,6 +890,29 @@ fn locks_held_by_others_refuse_before_anything_changes() {
     let refusal = home.install("1.2.4").expect_err("an older tool's folder");
     assert!(refusal.message.contains("remove"), "{refusal:?}");
     assert_eq!(home.read("Contents/Versions/installed"), "1.2.3\n");
+    std::fs::remove_dir(&folder).unwrap();
+
+    // What a killed install leaves: its folder, with neither the folder nor
+    // the installation lock held by anyone. Dropping the value as already
+    // released keeps the folder and still closes its descriptor. Forgetting
+    // it would keep that descriptor open, and with it the installation lock,
+    // whose descriptor it duplicates.
+    let lock =
+        crate::installation::lock_installation(&home.path().join("Applications"), Duration::ZERO)
+            .unwrap();
+    let mut abandoned = crate::installation::take_compat_lock_folder(&lock).unwrap();
+    abandoned.released = true;
+    drop(abandoned);
+    assert_eq!(
+        crate::installation::is_marked(lock.applications(), COMPAT_LOCK_FOLDER).unwrap(),
+        Some(true),
+        "a leftover lock folder must carry its mark; the volume that holds the test's temporary \
+         folder must support extended attributes"
+    );
+    drop(lock);
+    home.install("1.2.4").expect("a killed run's folder");
+    assert_eq!(home.read("Contents/Versions/installed"), "1.2.4\n");
+    assert!(!folder.exists(), "the leftover is gone");
 }
 
 /// Ownership approval does not bypass the floor for a known pre-versioned app.
