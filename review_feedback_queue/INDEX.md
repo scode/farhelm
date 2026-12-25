@@ -2314,18 +2314,6 @@ consequences.
   Maintainer test: `remote_macos_reboot_job_measurement` (`provisioning/tests/macos_real_tests.rs:1171`) can give its
   last observation a fraction of a second and panic, in the documented case where the job stays unloaded.
 
-- [`timeout-kill-test-asserts-only-text.md`](timeout-kill-test-asserts-only-text.md) — Test gap:
-  `child_capture_bounds_output_and_reaps_timeouts` (`provisioning.rs:9922`) promises that a timed-out or oversized
-  command is killed and reaped but asserts only the error text, so removing the kill would pass.
-
-- [`remote-update-test-accepts-skipped-install.md`](remote-update-test-accepts-skipped-install.md) — Test gap: the
-  remote leg of `real_provisioning_case` (`provisioning.rs:15612`) treats a Completed run as proof of an update, but
-  skipped upload and install steps also end Completed, so an update that changes nothing passes.
-
-- [`unit-guard-failure-cleanup-untested.md`](unit-guard-failure-cleanup-untested.md) — Test gap:
-  `teardown_guard_runs_on_failure` (`provisioning.rs:15880`) calls the clean-up before its planted failure, so it passes
-  even if clean-up on failure does nothing and test supervisors are left running.
-
 - [`replace-says-deleted-source-still-exists.md`](replace-says-deleted-source-still-exists.md) — On an ordinary host,
   `finish_replacement` (`sessions.rs:5344`, `:5372`) treats `NotFound` for Replace's source as a definite refusal and
   says 'both sessions still exist', though the source is gone (`R-WBB7X`).
