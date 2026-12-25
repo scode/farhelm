@@ -1572,6 +1572,10 @@ retired: R-976QA
   the address change when the saved name finds no machine was the rejected alternative, because a mistyped address could
   point the host at another machine; source: the answered question of the `trust-stays-with-its-machine` plan. The
   confirmed address change (R-ZXKT0) then narrowed the gap to hosts with no recorded machine and account.
+- 2026-12-24 (R-REZPK): the maintainer decided that adding, updating, removing and resuming a host work from its real
+  state and never leave the user stuck, so sign-in shows Tailscale's browser-check link and waits for the user. A host
+  can send any Tailscale link, and the maintainer decided that Farhelm shows it and says that the host sent it; source:
+  triage outcome `tailscale-ssh-browser-check-link-hidden.md`, planned in `ssh-sign-in-completes`.
 
 ## Host setup and provisioning
 

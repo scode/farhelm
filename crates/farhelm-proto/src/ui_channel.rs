@@ -1649,10 +1649,17 @@ pub struct SshQuestion {
     /// saved. Absent for every question about a host's stored address.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_address: Option<String>,
-    /// Host-supplied text, with original line breaks. The view escapes it before presenting it.
+    /// Host-supplied text, with original line breaks. The view escapes it before presenting it. With a `link`, this is
+    /// Farhelm's own explanation instead.
     pub prompt: String,
-    /// A security-key touch notice has no answer. The helper exits when SSH no longer needs the notice.
+    /// A notice has no answer, only Cancel, and goes once SSH no longer waits for what it names. There are two kinds: a
+    /// security-key touch, and with a `link`, Tailscale's browser check.
     pub notice: bool,
+    /// The address of a browser check that Tailscale wants before it lets the user in (R-REZPK). It was sent by the
+    /// host, so it is untrusted text like `prompt` and vouches for nothing. It has a field of its own because the view
+    /// must never look for links in `prompt`, where a host could put any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
     /// Display time in Unix milliseconds. The helm owns the actual monotonic expiry.
     pub expires_at: i64,
 }

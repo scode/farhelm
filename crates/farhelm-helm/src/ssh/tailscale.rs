@@ -1846,6 +1846,15 @@ mod tests {
             }
             assert!(batch.contains(&"BatchMode=yes".into()));
             assert!(interactive.contains(&"BatchMode=no".into()));
+            // Only the sign-in client reads the banner, where Tailscale's browser-check link arrives (R-9RGY3).
+            assert!(
+                interactive
+                    .windows(2)
+                    .any(|pair| pair == ["-o", "LogLevel=INFO"])
+            );
+            for quiet in [&batch, &exit] {
+                assert!(!quiet.iter().any(|arg| arg.starts_with("LogLevel")));
+            }
             assert!(exit.windows(2).any(|pair| pair == ["-O", "exit"]));
             assert_ne!(
                 access.control_socket(state, connection),

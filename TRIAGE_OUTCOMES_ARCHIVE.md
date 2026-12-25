@@ -71668,3 +71668,30 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   tests included.
 - Execution: Fixed as decided. Change `qkmnvxuz`, bookmark `plan/ssh-sign-in-completes/03-jump-helper-by-path`,
   [#6345](https://github.com/scode/farhelm/pull/6345/changes).
+
+## tailscale-ssh-browser-check-link-hidden.md
+
+- Outcome: `fix spec+code`
+- Assessment: You add a machine that uses Tailscale's own SSH, and Tailscale wants you to confirm in the browser first.
+  In a terminal you would see a link and open it. Farhelm shows only that it is connecting, gives up after 20 seconds,
+  puts the link inside the error text, and starts over with a new link. Confirmed. Checked on main (`230cbcdb1`) by
+  reading the code, not reproduced. Only askpass requests become questions; ssh's other output goes to a private tail
+  (crates/farhelm-helm/src/ssh_sign_in.rs:561-600, 699-725). With no question the attempt ends at the deadline
+  (ssh_sign_in.rs:703, 794-806), 20 s for sessions (crates/farhelm-helm/src/manager.rs:205). A live connection never
+  shows that output (R-SGMFC). Tailscale hosts must advertise SSH host keys, which ordinary SSH servers there may not
+  (R-FQ3VN), so Tailscale's own SSH is the typical case. Neither the hosts rules nor the docs mention the check. Not
+  verified: Tailscale's side, from general knowledge only: it prints the link and waits, its default access policy asks
+  for this check on your own devices, and a completed check lasts for some hours. If so, this is ordinary rather than
+  occasional. Whether finishing the check after Farhelm gave up lets the next try through. Bucket: `high`. `high` is
+  right, and it may be one of the more common problems in this batch if Tailscale's default policy asks for the check.
+- Decision: One question settled 26 findings: "Should adding, updating, removing and resuming a host work from the
+  host's real state, and never leave you stuck?" The maintainer chose "Fix all, and let a container host's address
+  change" on 2026-12-24: Includes a clearly worded “Forget this host” for a machine that is gone, which also drops
+  Farhelm's record of the containers and images there. If the machine only got a new address, you can enter it, and
+  Farhelm accepts it once it has confirmed the same machine and account. Nobody has worked out the size of that last
+  part. For this finding that means `fix spec+code`. Rules to change: R-REZPK, R-SGMFC.
+- Completion criteria: Recognize Tailscale's link while ssh waits, show it as a notice like the existing security-key
+  one, and allow the longer question time. Smaller: say in the timeout message that Tailscale wants a browser check, and
+  show the link clearly. About 180 lines, tests included. The rule states the behavior.
+- Execution: Fixed as decided. Change `ozolwzvn`, bookmark `plan/ssh-sign-in-completes/04-tailscale-browser-check`,
+  [#6346](https://github.com/scode/farhelm/pull/6346/changes).

@@ -12,11 +12,11 @@ use farhelm_proto::ui_channel::{SshConnectionPurpose, SshQuestion, SshQuestionTa
 use tokio::io::AsyncReadExt as _;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::process::{Child, Command};
-use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::{Mutex as AsyncMutex, watch};
 use tokio::time::{Instant, sleep_until, timeout_at};
 use uuid::Uuid;
 
-use crate::askpass::{self, Answer, Questions};
+use crate::askpass::{self, Answer, QuestionLease, Questions};
 use crate::diagnostic::CommandFailure;
 use crate::ssh::{self, SharedConnection, SshAccess};
 use crate::transport::{SshExit, SshObservation, SshSnapshot};
@@ -29,6 +29,14 @@ const DIAGNOSTIC_SETTLE: Duration = Duration::from_millis(100);
 /// sign-in that is: another entry for the same machine can share the socket.
 const TURN_TAKEN: &str = "Another SSH sign-in to the same machine hasn't finished. If a sign-in prompt is open, \
      finish or cancel it first, then try again.";
+
+/// Where Tailscale's own control server puts its browser checks. The slash belongs to it: without one,
+/// `https://login.tailscale.com.example/` would pass.
+const TAILSCALE_LOGIN: &str = "https://login.tailscale.com/";
+/// Any host can print any Tailscale link, such as one that adds a device to the user's network. So this says who sent
+/// it, and never that approving it confirms this connection (R-REZPK).
+const TAILSCALE_CHECK: &str = "The host sent a Tailscale link and is waiting. Approve it only if Tailscale asks about \
+     this SSH connection.";
 
 /// Failure after the user has been asked ends the retry ladder. A new sign-in starts on explicit Retry or an edit of
 /// the host's connection settings; the wait survives a helm restart (R-MX1T3).
@@ -85,6 +93,33 @@ impl Attempt {
         Self {
             new_address: Some(address.to_owned()),
             ..Self::for_host(host, SharedConnection::Provisioning)
+        }
+    }
+
+    /// Whatever this attempt shows the user, with a fresh id so that a late reply reaches nothing else. The app counts
+    /// down to `deadline`, which is also when the sign-in stops waiting.
+    fn question(
+        &self,
+        prompt: String,
+        notice: bool,
+        link: Option<String>,
+        deadline: Instant,
+    ) -> SshQuestion {
+        let left = deadline.saturating_duration_since(Instant::now());
+        SshQuestion {
+            id: Uuid::new_v4().to_string(),
+            attempt: self.id.clone(),
+            target: self.target.clone(),
+            purpose: match self.connection {
+                SharedConnection::Supervisor => SshConnectionPurpose::Sessions,
+                SharedConnection::Provisioning => SshConnectionPurpose::Setup,
+            },
+            startup: self.startup,
+            new_address: self.new_address.clone(),
+            prompt,
+            notice,
+            link,
+            expires_at: crate::manager::unix_millis() + left.as_millis() as i64,
         }
     }
 
@@ -588,12 +623,26 @@ fn observe_outside_config(config: &[u8], output: &SshObservation) {
     output.observe_chunk(&config[end..]);
 }
 
+/// The browser-check link in one line of SSH's stderr, if it has one. Tailscale's SSH server prints it and then waits.
+///
+/// Printable ASCII only, so that the address the user sees is the address that opens.
+fn tailscale_link(line: &[u8]) -> Option<String> {
+    let link = line
+        .split(u8::is_ascii_whitespace)
+        .find(|word| word.starts_with(TAILSCALE_LOGIN.as_bytes()))?;
+    link.iter()
+        .all(u8::is_ascii_graphic)
+        .then(|| String::from_utf8_lossy(link).into_owned())
+}
+
 /// Sign-in output has no tracing relay. Keep the same bounded tail as the
 /// supervisor dial and close the pipes on cancellation even if a proxy
 /// inherited them.
 struct SignInOutput {
     stderr: SshObservation,
     stdout: SshObservation,
+    /// Tailscale's newest browser-check link on stderr.
+    links: watch::Receiver<Option<String>>,
     drain: Option<tokio::task::JoinHandle<()>>,
 }
 
@@ -603,14 +652,15 @@ impl SignInOutput {
     fn new(child: &mut Child) -> Self {
         let stderr = SshObservation::new();
         let stdout = SshObservation::new();
+        let (found, links) = watch::channel(None);
         let drain = child.stderr.take().map(|pipe| {
             let out = child.stdout.take();
             let err_tail = stderr.clone();
             let out_tail = stdout.clone();
             tokio::spawn(async move {
-                tokio::join!(Self::read(pipe, err_tail), async {
+                tokio::join!(Self::read(pipe, err_tail, Some(found)), async {
                     if let Some(out) = out {
-                        Self::read(out, out_tail).await;
+                        Self::read(out, out_tail, None).await;
                     }
                 });
             })
@@ -618,16 +668,34 @@ impl SignInOutput {
         Self {
             stderr,
             stdout,
+            links,
             drain,
         }
     }
 
     /// Keep draining even when the diagnostic tail is full. A blocked
     /// SSH child cannot finish authenticating or leave us its master.
-    async fn read(mut pipe: impl tokio::io::AsyncRead + Unpin, tail: SshObservation) {
+    ///
+    /// Only stderr passes `links`: ssh prints a server's banner there. A line that was cut is skipped, because a
+    /// shortened address would be another address. A repeated link is no news.
+    async fn read(
+        mut pipe: impl tokio::io::AsyncRead + Unpin,
+        tail: SshObservation,
+        links: Option<watch::Sender<Option<String>>>,
+    ) {
         let mut bytes = [0u8; 4096];
         while let Ok(count @ 1..) = pipe.read(&mut bytes).await {
-            tail.observe_chunk(&bytes[..count]);
+            let lines = tail.observe_chunk(&bytes[..count]);
+            let Some(links) = &links else { continue };
+            for line in lines.iter().filter(|line| !line.truncated) {
+                if let Some(link) = tailscale_link(&line.bytes) {
+                    links.send_if_modified(|newest| {
+                        let news = newest.as_ref() != Some(&link);
+                        *newest = Some(link);
+                        news
+                    });
+                }
+            }
         }
     }
 
@@ -680,6 +748,20 @@ impl Drop for SignInOutput {
     }
 }
 
+const QUESTION_EXPIRED: &str = "SSH sign-in question expired";
+const QUESTION_CANCELLED: &str = "SSH sign-in cancelled";
+
+/// Wait for the user to cancel an open notice. A notice accepts no answer, so any reply to it is a Cancel. Without a
+/// notice there is nothing to cancel, and this never ends.
+async fn cancelled(notice: &mut Option<QuestionLease<'_>>) {
+    match notice {
+        Some(notice) => {
+            let _ = (&mut notice.reply).await;
+        }
+        None => std::future::pending().await,
+    }
+}
+
 /// The socket remains open until cancellation has signalled the process group. Giving a still-running ssh an EOF
 /// first could turn a cancelled prompt into an empty authenticator response.
 struct InteractiveChild {
@@ -693,8 +775,9 @@ struct InteractiveChild {
 
 impl InteractiveChild {
     fn new(mut child: Child) -> Self {
+        let output = SignInOutput::new(&mut child);
         Self {
-            output: SignInOutput::new(&mut child),
+            output,
             asked: false,
             child,
             helper: None,
@@ -720,6 +803,10 @@ impl InteractiveChild {
 
     /// Relay SSH's questions until it exits. `deadline` covers the time before the first question. A question replaces
     /// it with the question's lifetime, and once that has ended SSH has at least `connect_timeout` to go on (R-CGPVE).
+    ///
+    /// Askpass holds a connection for each of its questions, which ends with it. A browser check has none: ssh only
+    /// prints a link and waits. So its notice stays open across the loop, until ssh asks something else, prints another
+    /// link or exits (R-REZPK). Nothing says when the user has approved it; ssh just goes on.
     async fn run(
         &mut self,
         listener: UnixListener,
@@ -729,13 +816,43 @@ impl InteractiveChild {
         connect_timeout: Duration,
         on_question: &mut (dyn FnMut(bool) + Send),
     ) -> anyhow::Result<ExitStatus> {
+        let mut check: Option<QuestionLease<'_>> = None;
         loop {
             let (stream, _) = tokio::select! {
                 biased;
                 status = self.child.wait() => return status.context("waiting for the SSH sign-in client"),
-                _ = sleep_until(deadline) => return Err(self.expired()),
+                _ = sleep_until(deadline) => {
+                    let error = self.expired();
+                    if check.is_some() {
+                        self.step = QUESTION_EXPIRED;
+                    }
+                    return Err(error);
+                }
+                () = cancelled(&mut check) => {
+                    self.step = QUESTION_CANCELLED;
+                    return Err(SignInNeeded.into());
+                }
+                Ok(()) = self.output.links.changed() => {
+                    let link = self.output.links.borrow_and_update().clone();
+                    // A further link gets only what is left of the first one's time. Otherwise a host that keeps
+                    // printing new ones would keep this sign-in, and its gate, open for good.
+                    if check.take().is_none() {
+                        deadline = Instant::now() + QUESTION_LIFETIME;
+                    }
+                    self.asked = true;
+                    on_question(true);
+                    check = Some(questions.open(
+                        attempt.question(TAILSCALE_CHECK.to_owned(), true, link, deadline),
+                        deadline,
+                    ));
+                    continue;
+                }
                 accepted = listener.accept() => accepted.context("accepting the SSH sign-in helper")?,
             };
+            if check.take().is_some() {
+                deadline = deadline.max(Instant::now() + connect_timeout);
+                on_question(false);
+            }
             let stream = self.helper.insert(stream);
             let request = tokio::select! {
                 biased;
@@ -755,29 +872,13 @@ impl InteractiveChild {
             deadline = Instant::now() + QUESTION_LIFETIME;
             self.asked = true;
             on_question(true);
-            let mut question = questions.open(
-                SshQuestion {
-                    id: Uuid::new_v4().to_string(),
-                    attempt: attempt.id.clone(),
-                    target: attempt.target.clone(),
-                    purpose: match attempt.connection {
-                        SharedConnection::Supervisor => SshConnectionPurpose::Sessions,
-                        SharedConnection::Provisioning => SshConnectionPurpose::Setup,
-                    },
-                    startup: attempt.startup,
-                    new_address: attempt.new_address.clone(),
-                    prompt,
-                    notice,
-                    expires_at: crate::manager::unix_millis()
-                        + QUESTION_LIFETIME.as_millis() as i64,
-                },
-                deadline,
-            );
+            let mut question =
+                questions.open(attempt.question(prompt, notice, None, deadline), deadline);
             tokio::select! {
                 biased;
                 status = self.child.wait() => return status.context("waiting for the SSH sign-in client"),
                 _ = sleep_until(deadline) => {
-                    self.step = "SSH sign-in question expired";
+                    self.step = QUESTION_EXPIRED;
                     return Err(SignInNeeded.into());
                 }
                 ended = stream.read_u8() => {
@@ -792,7 +893,7 @@ impl InteractiveChild {
                         }
                     }
                     Ok(Answer::Cancel) => {
-                        self.step = "SSH sign-in cancelled";
+                        self.step = QUESTION_CANCELLED;
                         return Err(SignInNeeded.into());
                     }
                     Err(_) => return Err(SignInNeeded.into()),

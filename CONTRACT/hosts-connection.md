@@ -180,8 +180,9 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
 
 **SSH sign-in**
 
-- R-REZPK: Session sign-in can ask for a verification code, password, key passphrase or unknown host key's confirmation
-  through OpenSSH's askpass, and show a security-key notice; Tensorlake never prompts.
+- R-REZPK: Sign-in for sessions or setup can ask for a verification code, password, key passphrase or unknown host key's
+  confirmation through OpenSSH's askpass, and show a security-key notice or the link when Tailscale wants a browser
+  check; Tensorlake never prompts.
 - R-K0SBY: After a sign-in question is cancelled, expires after two minutes, or sign-in fails, the host waits for an
   explicit retry, even across a helm restart, while a failure before any question still retries automatically.
 - R-9AFPY: Farhelm sends answers to SSH without saving, logging or adding them to diagnostics. If SSH itself prints an
@@ -779,7 +780,23 @@ enforced_by: review
 
 The security-key presence notice appears when OpenSSH can show it. Tensorlake uses Farhelm's key without prompting.
 
-enforced_by: review
+Tailscale's own SSH server can want the user to confirm a connection in the browser. It sends a link and waits. When SSH
+prints an address starting with `https://login.tailscale.com/` during sign-in to an ordinary SSH host, Farhelm shows it
+as a notice with the whole address, **Open link** and **Cancel**, and opens it only when the user presses **Open link**.
+No other address is offered. The notice has a question's two minutes and counts as a question for R-K0SBY: if it is
+cancelled or expires, or sign-in fails after it, the host waits for an explicit retry. It closes when SSH asks something
+else or ends. A different link takes its place and gets only what is left of those two minutes, so a host that keeps
+printing links cannot hold a sign-in open.
+
+Accepted gaps: Farhelm cannot tell a connection check from another Tailscale link, such as one that adds a device to the
+user's network, so the notice says that the host sent the link and asks the user to approve only a check of this SSH
+connection. Links at other addresses, such as a self-hosted control server's, are not recognized.
+
+enforced_by: test:crates/farhelm-helm/src/ssh_sign_in/tests.rs::a_browser_check_is_shown_and_waited_for,
+test:crates/farhelm-helm/src/ssh_sign_in/tests.rs::whatever_ssh_does_next_replaces_a_browser_check,
+test:crates/farhelm-helm/src/ssh_sign_in/tests.rs::only_a_plain_tailscale_login_address_is_a_browser_check,
+test:crates/gui/farhelm-gui/src/sign_in/tests.rs::a_browser_check_shows_its_whole_link_and_opens_it_only_on_a_press,
+test:crates/farhelm-helm/src/ssh_sign_in/tests.rs::a_browser_check_link_is_read_whole_or_not_at_all, review
 
 ### R-K0SBY: After a failed sign-in
 
@@ -794,7 +811,8 @@ Why: a host whose sign-in the user cancelled must not ask again at every launch.
 enforced_by:
 test:crates/farhelm-helm/src/ssh_sign_in/tests.rs::cancellation_kills_the_owned_process_and_revokes_the_question,
 test:crates/farhelm-helm/src/manager.rs::a_restarted_helm_keeps_a_frozen_sign_in_waiting_for_retry,
-test:crates/farhelm-helm/src/manager.rs::an_edit_lifts_a_restored_sign_in_freeze, review
+test:crates/farhelm-helm/src/manager.rs::an_edit_lifts_a_restored_sign_in_freeze,
+test:crates/farhelm-helm/src/ssh_sign_in/tests.rs::a_browser_check_that_comes_to_nothing_waits_for_the_user, review
 
 ### R-9AFPY: Sign-in answers and SSH error text
 

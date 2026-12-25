@@ -45,8 +45,8 @@ their own records.
   omitted ordinary-access field stay compatible.
 - R-6Q91W: Build scripts run over one-shot ssh with connection sharing off, because builder names are reused and a
   shared master could reach a terminated sandbox.
-- R-DCCVX: Only the builder adds `LogLevel=ERROR`; host connections leave it out so ssh's stderr tail keeps the server's
-  disconnect reason.
+- R-DCCVX: For Tensorlake, only the builder adds `LogLevel=ERROR`; connections to sandbox hosts leave it out so ssh's
+  stderr tail keeps the server's disconnect reason.
 
 **Host rows**
 
@@ -362,12 +362,12 @@ sandbox, where a new channel hangs.
 enforced_by: test:crates/farhelm-helm/src/tensorlake/shell.rs::the_script_is_one_quoted_word_after_the_destination,
 test:crates/farhelm-helm/src/tensorlake/ssh.rs::options_name_farhelms_key_and_known_hosts_and_never_share
 
-### R-DCCVX: LogLevel only for builders
+### R-DCCVX: LogLevel=ERROR only for Tensorlake's builder
 
 `LogLevel=ERROR` drops the gateway's login banner from every builder command's stderr.
 
-OpenSSH logs the server's disconnect reason below `ERROR`. Host connections keep that evidence for diagnosis. R-SGMFC
-limits what reaches the user.
+OpenSSH logs the server's disconnect reason below `ERROR`. Connections to sandbox hosts keep that evidence for
+diagnosis. R-SGMFC limits what reaches the user.
 
 enforced_by: review
 

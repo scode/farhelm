@@ -5,21 +5,34 @@ use crate::session_list::tests::{listing, preferences_state};
 use crate::sign_in::tests::{questions, remote, startup_question};
 use crate::{local_time, session};
 use farhelm_helm_client::fake::FakeHelm;
-use farhelm_proto::ui_channel::{ConnectionStage, HostStateView, Preferences, SessionRow};
+use farhelm_proto::ui_channel::{
+    ConnectionStage, HostStateView, Preferences, SessionRow, SshQuestion,
+};
 use gpui::{
     AnyElement, App, AppContext as _, IntoElement, ParentElement as _, Styled as _, Window, div, px,
 };
 
 use super::{SceneState, session_at_age, session_lists_at};
 
-/// Two hosts share the frame. The left column pins both attention actions and the two key badges. The right pane
-/// keeps the unavailable session card's Sign in visible under the question.
+/// A scene whose question holds only what askpass can carry.
 fn setup(
     state: &SceneState,
     window: &mut Window,
     cx: &mut App,
     prompt: Option<&str>,
     notice: bool,
+) {
+    let question = prompt.map(|prompt| startup_question("golden-question", 2, prompt, notice));
+    setup_with(state, window, cx, question);
+}
+
+/// Two hosts share the frame. The left column pins both attention actions and the two key badges. The right pane
+/// keeps the unavailable session card's Sign in visible under the question.
+fn setup_with(
+    state: &SceneState,
+    window: &mut Window,
+    cx: &mut App,
+    question: Option<SshQuestion>,
 ) {
     let (mut helm, handle, events) = FakeHelm::new();
     let connection = session::start(handle, events, None, cx);
@@ -48,12 +61,7 @@ fn setup(
             ),
             remote(3, "bench-box", HostStateView::SignInNeeded),
         ]),
-        questions(
-            &prompt
-                .map(|prompt| startup_question("golden-question", 2, prompt, notice))
-                .into_iter()
-                .collect::<Vec<_>>(),
-        ),
+        questions(question.as_slice()),
     ]);
     let owner = crate::sign_in::SignIn::attach(window, cx);
     state
@@ -108,6 +116,18 @@ pub(super) fn sign_in_notice(state: &SceneState, window: &mut Window, cx: &mut A
         ),
         true,
     );
+}
+
+/// Tailscale's browser check: Farhelm's explanation, the whole address in the host's box, and Open link beside Cancel.
+pub(super) fn sign_in_link(state: &SceneState, window: &mut Window, cx: &mut App) {
+    let mut check = startup_question(
+        "golden-question",
+        2,
+        "The host sent a Tailscale link and is waiting. Approve it only if Tailscale asks about this SSH connection.",
+        true,
+    );
+    check.link = Some("https://login.tailscale.com/a/1a2b3c4d5e6f70".into());
+    setup_with(state, window, cx, Some(check));
 }
 
 /// The stopped host's session shows its Sign in action even when there is no question to draw.

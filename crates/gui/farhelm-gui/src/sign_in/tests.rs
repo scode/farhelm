@@ -55,6 +55,7 @@ pub(crate) fn question(id: &str, host: i64, prompt: &str, notice: bool) -> SshQu
         new_address: None,
         prompt: prompt.to_owned(),
         notice,
+        link: None,
         expires_at: i64::MAX,
     }
 }
@@ -615,4 +616,107 @@ fn a_new_address_question_shows_in_both_places_without_opening_the_popover(
         label(window.cx, "ssh-sign-in-purpose").as_deref(),
         Some("To check the new address dev@newbox")
     );
+}
+
+const LINK: &str = "https://login.tailscale.com/a/1a2b3c4d5e6f?next=%2Fssh&check=0123456789abcdef";
+
+fn browser_check(id: &str) -> SshQuestion {
+    SshQuestion {
+        link: Some(LINK.to_owned()),
+        ..question(
+            id,
+            2,
+            "The host sent a Tailscale link and is waiting.",
+            true,
+        )
+    }
+}
+
+/// The user judges a link by its address and decides with a press, so the notice shows all of it and opens exactly that.
+/// It starts on Cancel: a stray Enter must not open what a host sent (R-REZPK, R-DJG9G).
+#[gpui::test]
+fn a_browser_check_shows_its_whole_link_and_opens_it_only_on_a_press(cx: &mut TestAppContext) {
+    for by_keyboard in [false, true] {
+        let mut app = open(cx, &[browser_check(FIRST)], connected());
+        assert_eq!(label(app.cx, ANSWER).as_deref(), Some("Answer"));
+        click(app.cx, ANSWER);
+        assert_eq!(focused_id(app.cx).as_deref(), Some("ssh-sign-in-cancel"));
+        assert_eq!(
+            label(app.cx, "ssh-sign-in-question-0").as_deref(),
+            Some(LINK),
+            "the whole address"
+        );
+        assert_eq!(
+            label(app.cx, "ssh-sign-in-explanation").as_deref(),
+            Some("The host sent a Tailscale link and is waiting.")
+        );
+        assert!(
+            label(app.cx, "ssh-sign-in-send").is_none(),
+            "there is nothing to answer"
+        );
+        assert_ne!(
+            app.cx.opened_url().as_deref(),
+            Some(LINK),
+            "showing it opens nothing"
+        );
+        if by_keyboard {
+            keys(app.cx, "tab");
+            assert_eq!(focused_id(app.cx).as_deref(), Some("ssh-sign-in-open-link"));
+            keys(app.cx, "enter");
+        } else {
+            click(app.cx, "ssh-sign-in-open-link");
+        }
+        assert_eq!(app.cx.opened_url().as_deref(), Some(LINK));
+        assert!(
+            any_open(app.cx),
+            "the notice stays until SSH goes on, for a second try and for Cancel"
+        );
+        assert!(
+            !app.helm
+                .commands()
+                .iter()
+                .any(|command| command.path.contains("/ssh-questions/")),
+            "opening the link is no answer"
+        );
+        // Overwrite the last opened address, so the next round can tell its own.
+        app.cx.update(|_, cx| cx.open_url("about:blank"));
+        publish(&mut app.helm, &[], &[FIRST], app.cx);
+    }
+}
+
+/// Enter on the notice as it appears is Cancel, never the link.
+#[gpui::test]
+fn enter_on_a_new_browser_check_opens_nothing(cx: &mut TestAppContext) {
+    let mut check = browser_check(FIRST);
+    check.startup = true;
+    let mut app = open(cx, &[check], connecting(0, None));
+    assert_eq!(
+        focused_id(app.cx).as_deref(),
+        Some("ssh-sign-in-cancel"),
+        "premise: a startup notice opens on its own"
+    );
+    keys(app.cx, "enter");
+    assert_eq!(app.cx.opened_url(), None);
+    let command = app
+        .helm
+        .commands()
+        .into_iter()
+        .find(|command| command.path == format!("/api/ssh-questions/{FIRST}"))
+        .expect("Enter pressed Cancel");
+    assert_eq!(command.body, Some(json!({ "action": "cancel" })));
+}
+
+/// The touch notice hands focus to the same sign-in's next question, because the touch happens outside Farhelm. A
+/// browser check starts with a press in this window, so what follows it waits in the sidebar (R-AMC9A, R-8E0C9).
+#[gpui::test]
+fn a_question_after_a_browser_check_waits_in_the_sidebar(cx: &mut TestAppContext) {
+    let check = browser_check(FIRST);
+    let mut followup = question(SECOND, 2, "Password:", false);
+    followup.attempt = check.attempt.clone();
+    let mut app = open(cx, &[check], connected());
+    click(app.cx, ANSWER);
+    assert_eq!(focused_id(app.cx).as_deref(), Some("ssh-sign-in-cancel"));
+    publish(&mut app.helm, &[followup], &[FIRST], app.cx);
+    assert!(!any_open(app.cx));
+    assert_eq!(label(app.cx, ANSWER).as_deref(), Some("Answer"));
 }

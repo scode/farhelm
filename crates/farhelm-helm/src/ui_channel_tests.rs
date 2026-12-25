@@ -2872,6 +2872,7 @@ async fn ssh_answers_reach_only_the_waiting_attempt() {
         new_address: None,
         prompt: "Verification code:".into(),
         notice: false,
+        link: None,
         expires_at: crate::manager::unix_millis() + 120_000,
     };
     let mut pending = questions.open(

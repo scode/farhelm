@@ -1,4 +1,5 @@
-//! One SSH question's form, shared by the attention popover, Add host and the Destination field in Host settings.
+//! One SSH question's form, shared by the attention popover, Add host and the Destination field in Host settings. It also
+//! shows the two notices that take no answer: a security-key touch and Tailscale's browser check.
 
 use std::rc::Rc;
 
@@ -59,7 +60,8 @@ impl SignInForm {
         }
     }
 
-    /// A question starts in its answer field. A display-only notice starts on its one action.
+    /// A question starts in its answer field. A notice starts on Cancel, also when it has a link to open: opening one a
+    /// host sent is never the key press that happens to come next (R-DJG9G).
     pub(crate) fn first_stop(&self, cx: &App) -> FocusHandle {
         self.field
             .as_ref()
@@ -208,11 +210,31 @@ impl Render for SignInForm {
                 let _ = weak.update(cx, |this, cx| this.submit(false, window, cx));
             })
         });
+        let open = self.question.link.clone().map(|link| {
+            Button::new(
+                "ssh-sign-in-open-link",
+                "Open link",
+                HoverHelp::tooltip("Open this link in your browser"),
+                Role::Link,
+            )
+            .tier(Tier::Primary)
+            .disabled(self.sending)
+            .on_click(move |_, _, cx| cx.open_url(&link))
+        });
+        // The box holds what the host sent: SSH's prompt, or the whole address of a browser check. With an address, the
+        // prompt is Farhelm's own explanation and stands outside the box.
+        let (explanation, sent) = match &self.question.link {
+            Some(link) => (Some(self.question.prompt.clone()), link),
+            None => (None, &self.question.prompt),
+        };
         div()
             .min_w_0()
             .flex()
             .flex_col()
             .gap(px(8.))
+            .children(
+                explanation.map(|words| HostSentence::new("ssh-sign-in-explanation").text(words)),
+            )
             .child(
                 div()
                     .id("ssh-sign-in-question")
@@ -221,16 +243,10 @@ impl Render for SignInForm {
                     .p(px(8.))
                     .rounded(metrics::RADIUS_SM)
                     .bg(theme::color(palette.bg_1))
-                    .children(
-                        self.question
-                            .prompt
-                            .split('\n')
-                            .enumerate()
-                            .map(|(index, line)| {
-                                HostSentence::new(format!("ssh-sign-in-question-{index}"))
-                                    .mono(&HostText::from_host(line))
-                            }),
-                    ),
+                    .children(sent.split('\n').enumerate().map(|(index, line)| {
+                        HostSentence::new(format!("ssh-sign-in-question-{index}"))
+                            .mono(&HostText::from_host(line))
+                    })),
             )
             .children(field)
             .children(self.problem.as_ref().map(|problem| {
@@ -242,7 +258,8 @@ impl Render for SignInForm {
                     .justify_end()
                     .gap(px(8.))
                     .child(cancel)
-                    .children(send),
+                    .children(send)
+                    .children(open),
             )
     }
 }

@@ -309,7 +309,9 @@ impl SignIn {
         let id = question.id.clone();
         let attempt = question.attempt.clone();
         let host = question.target.host();
-        let notice = question.notice;
+        // A browser check is a notice too, but takes no part in the touch notice's handoff below: opening its link is
+        // input in this window, after which the next question waits anyway (R-8E0C9).
+        let touch = question.notice && question.link.is_none();
         let purpose = question.purpose;
         let new_address = question.new_address.as_deref().map(HostText::from_host);
         let container = cx.focus_handle();
@@ -393,7 +395,7 @@ impl SignIn {
             }
             // Touching a security key is outside the app. Carry this mark to that attempt's next question even though
             // no Send button was pressed. A new attempt on this host still needs fresh input to open.
-            self.intent = notice.then_some((
+            self.intent = touch.then_some((
                 Intent::Followup(Followup {
                     previous: id,
                     attempt,

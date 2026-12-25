@@ -203,13 +203,45 @@ impl StandIn {
         );
     }
 
-    /// Let a stand-in in `late` mode, which waits after its answer, finish signing in.
+    /// Let a stand-in that waits (`late` after its answer, the `check` modes after their link) go on.
     fn finish(&self) {
         std::fs::write(self.dir.path().join("finish"), "").unwrap();
     }
+
+    /// Have a stand-in that waits in a `check` mode print more.
+    fn print(&self, words: &str) {
+        // Written whole under another name first, so the stand-in never reads a part of it.
+        let ready = self.dir.path().join("more-next");
+        std::fs::write(&ready, words).unwrap();
+        std::fs::rename(ready, self.dir.path().join("more")).unwrap();
+    }
+
+    /// Drive the sign-in until exactly one question is open and it fits.
+    async fn until_shown(
+        &self,
+        mut run: std::pin::Pin<&mut impl Future<Output = anyhow::Result<()>>>,
+        fits: impl Fn(&SshQuestion) -> bool,
+    ) -> SshQuestion {
+        let mut changed = self.changed.clone();
+        timeout(TEST_WAIT * 2, async {
+            loop {
+                if let [question] = &self.questions.list()[..]
+                    && fits(question)
+                {
+                    return question.clone();
+                }
+                tokio::select! {
+                    result = run.as_mut() => panic!("SSH ended early: {result:?}"),
+                    ready = changed.changed() => ready.unwrap(),
+                }
+            }
+        })
+        .await
+        .expect("the expected question should open")
+    }
 }
 
-const STAND_IN: &str = r#"#!/usr/bin/env python3
+const STAND_IN: &str = r##"#!/usr/bin/env python3
 import os
 from pathlib import Path
 import socket
@@ -221,10 +253,10 @@ root = Path(__file__).parent
 mode = (root / "mode").read_text()
 if "-O" in sys.argv:
     # As with the real client, there is no connection to reuse before the login is through.
-    if not (root / ("finish" if mode == "late" else "ran")).exists():
+    if not (root / ("finish" if mode in ("late", "check", "check-code") else "ran")).exists():
         print("expected absence", file=sys.stderr)
         sys.exit(255)
-    if mode in ("recovered", "late"):
+    if mode in ("recovered", "late", "check", "check-code"):
         sys.exit(0)
     print("final socket failure", file=sys.stderr)
     sys.exit(255)
@@ -262,6 +294,24 @@ assert sys.argv[-1] == "true" and "BatchMode=no" in sys.argv
 if mode == "early":
     print("before the question", file=sys.stderr)
     sys.exit(255)
+if mode.startswith("check"):
+    print("# Tailscale SSH requires an additional check.", file=sys.stderr)
+    print("# To authenticate, visit: https://login.tailscale.com/a/fixture1", file=sys.stderr)
+    for _ in range(6000):
+        if (root / "finish").exists():
+            break
+        more = root / "more"
+        if more.exists():
+            print(more.read_text(), file=sys.stderr)
+            more.unlink()
+        time.sleep(0.01)
+    else:
+        sys.exit("the test never let the login finish")
+    if mode == "check":
+        sys.exit(0)
+    if mode == "check-refused":
+        print("denied by policy", file=sys.stderr)
+        sys.exit(255)
 if mode == "early-exit":
     print("x" * 200, file=sys.stderr)
     print("wrapper output")
@@ -280,6 +330,8 @@ if mode == "late":
             sys.exit(0)
         time.sleep(0.01)
     sys.exit("the test never let the login finish")
+if mode == "check-code":
+    sys.exit(0)
 if mode == "silent":
     sys.exit(255)
 if mode == "echo":
@@ -289,7 +341,7 @@ if mode == "lost-client":
 print("unrelated\x1berror", file=sys.stderr)
 print("wrapper output")
 sys.exit(0 if mode == "missing" else 75)
-"#;
+"##;
 
 /// One whole sign-in with the user's part played by `mode`.
 async fn sign_in_fixture(mode: &str, attempt: Attempt) -> anyhow::Result<()> {
@@ -738,5 +790,203 @@ async fn the_jump_helper_is_found_without_the_search_path() {
             "{folder:?}"
         );
         assert!(!shown.contains("helper got"), "{folder:?}");
+    }
+}
+
+const CHECK: &str = "https://login.tailscale.com/a/fixture1";
+
+fn is_check(question: &SshQuestion, link: &str) -> bool {
+    question.notice && question.link.as_deref() == Some(link)
+}
+
+/// Tailscale's SSH server prints a link and waits until the user approves the connection in the browser. Without the
+/// notice the user never saw the link, and sign-in timed out before anybody could use it (R-REZPK).
+///
+/// Both connections sign in for themselves, so both have to show it and to wait past their ordinary time.
+#[farhelm_testtrace::test(flavor = "current_thread")]
+async fn a_browser_check_is_shown_and_waited_for() {
+    for (attempt, connect_timeout) in [
+        (Attempt::for_sessions(17, false), Duration::from_secs(20)),
+        (Attempt::for_draft(), Duration::from_secs(15)),
+    ] {
+        let stand_in = StandIn::new("check");
+        let (asking, asked) = watch::channel(false);
+        let mut on_question = |open: bool| {
+            asking.send_replace(open);
+        };
+        let run = stand_in.establish(&attempt, connect_timeout, &mut on_question);
+        tokio::pin!(run);
+        let shown = stand_in
+            .until_shown(run.as_mut(), |question| is_check(question, CHECK))
+            .await;
+        assert_eq!(shown.attempt, attempt.id);
+        assert!(shown.prompt.starts_with("The host sent a Tailscale link"));
+        assert!(*asked.borrow(), "the host shows that it waits for sign-in");
+
+        tokio::time::pause();
+        tokio::time::advance(connect_timeout + Duration::from_secs(1)).await;
+        tokio::time::resume();
+        // One poll is enough for a passed deadline to end the attempt, before the stand-in can hide it by finishing.
+        tokio::select! {
+            biased;
+            result = &mut run => panic!("SSH was stopped at its ordinary deadline: {result:?}"),
+            () = std::future::ready(()) => {}
+        }
+        stand_in.finish();
+        timeout(TEST_WAIT * 2, run)
+            .await
+            .expect("the stand-in was told to finish")
+            .expect("the approved connection signed in");
+        assert!(stand_in.questions.list().is_empty());
+    }
+}
+
+/// A browser check counts as a question: once the user has seen it, only the user starts another sign-in, however this
+/// one ends (R-K0SBY). The link can admit somebody else, so it stays out of what reaches logs and agents (R-9242Z).
+#[farhelm_testtrace::test(flavor = "current_thread")]
+async fn a_browser_check_that_comes_to_nothing_waits_for_the_user() {
+    for (mode, end) in [
+        ("check", "cancelled"),
+        ("check", "question expired"),
+        ("check-refused", "denied by policy"),
+    ] {
+        let stand_in = StandIn::new(mode);
+        let attempt = Attempt::for_sessions(17, false);
+        let mut on_question = |_: bool| {};
+        let run = stand_in.establish(&attempt, TEST_WAIT, &mut on_question);
+        tokio::pin!(run);
+        stand_in
+            .until_shown(run.as_mut(), |question| is_check(question, CHECK))
+            .await;
+        match end {
+            "cancelled" => stand_in.reply(Answer::Cancel),
+            "question expired" => {
+                tokio::time::pause();
+                tokio::time::advance(QUESTION_LIFETIME + Duration::from_secs(1)).await;
+                tokio::time::resume();
+            }
+            _ => stand_in.finish(),
+        }
+        let error = timeout(TEST_WAIT * 2, run)
+            .await
+            .expect("the sign-in should end")
+            .unwrap_err();
+        assert!(error.is::<SignInNeeded>(), "{end}");
+        let detail = error.downcast_ref::<CommandFailure>().unwrap().detail();
+        assert!(detail.contains(end), "{detail}");
+        for public in [format!("{error:#}"), format!("{error:?}")] {
+            assert!(!public.contains("login.tailscale.com"), "{public}");
+        }
+        assert!(stand_in.questions.list().is_empty());
+    }
+}
+
+/// The notice names what ssh waits for now. A new link takes its place, the same link again changes nothing, and a
+/// question from ssh means the check is over (R-REZPK). The new link shares the first one's two minutes, or a host that
+/// keeps printing links would never be timed out.
+#[farhelm_testtrace::test(flavor = "current_thread")]
+async fn whatever_ssh_does_next_replaces_a_browser_check() {
+    const NEXT: &str = "https://login.tailscale.com/a/fixture2";
+    let stand_in = StandIn::new("check-code");
+    let attempt = Attempt::for_sessions(17, false);
+    let mut on_question = |_: bool| {};
+    let run = stand_in.establish(&attempt, TEST_WAIT, &mut on_question);
+    tokio::pin!(run);
+    let first = stand_in
+        .until_shown(run.as_mut(), |question| is_check(question, CHECK))
+        .await;
+    // The jump moves only the clock that deadlines use. The expiry shown to the user is wall-clock time, so it comes
+    // out earlier by the time that the first link has used.
+    const USED: Duration = Duration::from_secs(60);
+    tokio::time::pause();
+    tokio::time::advance(USED).await;
+    tokio::time::resume();
+    let openings = stand_in.changed.clone();
+    let before = *openings.borrow();
+    // The later line proves that the repeated link before it has been read.
+    stand_in.print(&format!("{CHECK}\nuse {NEXT} instead"));
+    let second = stand_in
+        .until_shown(run.as_mut(), |question| is_check(question, NEXT))
+        .await;
+    assert_ne!(first.id, second.id);
+    assert!(
+        second.expires_at <= first.expires_at - USED.as_millis() as i64 / 2,
+        "a further link gets no time of its own"
+    );
+    assert_eq!(
+        *openings.borrow() - before,
+        2,
+        "one notice closed and one opened"
+    );
+
+    stand_in.finish();
+    let code = stand_in
+        .until_shown(run.as_mut(), |question| question.prompt == "Code:")
+        .await;
+    assert!(!code.notice);
+    assert_eq!(code.link, None);
+    stand_in.reply(Answer::Send("fixture-code".into()));
+    timeout(TEST_WAIT * 2, run)
+        .await
+        .expect("the stand-in asks only once")
+        .expect("the answered sign-in went on");
+}
+
+/// A pipe can deliver a line in pieces, and half an address would open the wrong page. The reader waits for the whole
+/// line, and drops one too long to keep whole.
+#[farhelm_testtrace::test(flavor = "current_thread")]
+async fn a_browser_check_link_is_read_whole_or_not_at_all() {
+    let (mut ssh, pipe) = tokio::io::duplex(4096);
+    let links = watch::Sender::new(None);
+    let mut seen = links.subscribe();
+    let reader = tokio::spawn(SignInOutput::read(pipe, SshObservation::new(), Some(links)));
+    ssh.write_all(b"# To authenticate, visit: https://login.tailscale.com/a/fix")
+        .await
+        .unwrap();
+    for _ in 0..16 {
+        tokio::task::yield_now().await;
+    }
+    assert!(!seen.has_changed().unwrap(), "the line is not complete yet");
+    ssh.write_all(b"ture1\r\n").await.unwrap();
+    timeout(TEST_WAIT, seen.changed()).await.unwrap().unwrap();
+    assert_eq!(seen.borrow_and_update().as_deref(), Some(CHECK));
+
+    let long = format!("{TAILSCALE_LOGIN}{}\n", "a".repeat(600));
+    ssh.write_all(long.as_bytes()).await.unwrap();
+    drop(ssh);
+    timeout(TEST_WAIT, reader).await.unwrap().unwrap();
+    assert_eq!(
+        seen.borrow().as_deref(),
+        Some(CHECK),
+        "a line too long to keep whole offers nothing"
+    );
+}
+
+/// Only an address at Tailscale's own login site is ever offered, and only one that is shown exactly as it opens. A host
+/// controls every byte of this line (R-REZPK).
+#[farhelm_testtrace::test]
+fn only_a_plain_tailscale_login_address_is_a_browser_check() {
+    for (line, link) in [
+        (
+            "# To authenticate, visit: https://login.tailscale.com/a/fixture1\r",
+            Some(CHECK),
+        ),
+        ("https://login.tailscale.com/a/fixture1", Some(CHECK)),
+        (
+            "see https://example.invalid/ or https://login.tailscale.com/a/fixture1",
+            Some(CHECK),
+        ),
+        ("https://login.tailscale.com.example/a/fixture1", None),
+        ("https://login.tailscale.com@example.invalid/", None),
+        (
+            "https://example.invalid/https://login.tailscale.com/a/fixture1",
+            None,
+        ),
+        ("http://login.tailscale.com/a/fixture1", None),
+        ("https://login.tailscale.com/a/\x1b[31mfixture1", None),
+        ("https://login.tailscale.com/a/\u{202e}fixture1", None),
+        ("# Tailscale SSH requires an additional check.", None),
+    ] {
+        assert_eq!(tailscale_link(line.as_bytes()).as_deref(), link, "{line:?}");
     }
 }

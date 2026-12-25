@@ -40,6 +40,7 @@ fn question() -> SshQuestion {
         new_address: Some("newbox".into()),
         prompt: "Verification code:".into(),
         notice: false,
+        link: None,
         expires_at: i64::MAX,
     }
 }
