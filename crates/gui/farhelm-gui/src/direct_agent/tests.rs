@@ -8156,6 +8156,221 @@ fn a_partly_clipped_ask_button_refuses_clicks_and_shortcuts() {
     });
 }
 
+/// The real main window with an Antigravity (Farhelm) session open beside a sidebar 656 pixels wide, the widest one, so
+/// that a small window cuts the session's pane off at its right edge (R-3WZ1J). [`Harness`] draws the view in a pane
+/// that is always inside its window, and has no row to scroll.
+struct CutOff<'a> {
+    cx: &'a mut VisualTestContext,
+    agent: Rc<RefCell<Option<FakeDirectAgent>>>,
+    _helm: FakeHelm,
+}
+
+/// Where the main pane is, and whether each answer is wholly inside the window.
+#[derive(Debug, PartialEq)]
+struct PaneLook {
+    left: gpui::Pixels,
+    whole: Vec<bool>,
+}
+
+impl CutOff<'_> {
+    /// `width` is the window's. A request with three answers waits, its guard is over, and the editor has focus.
+    fn open(cx: &mut TestAppContext, width: f32) -> CutOff<'_> {
+        use crate::session_list::tests::{listing, preferences_state, session};
+        let (mut helm, connection) = test_support::started(cx);
+        let agent: Rc<RefCell<Option<FakeDirectAgent>>> = Rc::default();
+        let opened = agent.clone();
+        cx.update(|cx| {
+            connection.update(cx, |connection, _| {
+                connection.serve_direct_agents(move |attach| {
+                    let (fake, handle, events) = FakeDirectAgent::open(&attach);
+                    *opened.borrow_mut() = Some(fake);
+                    (handle, events)
+                });
+            });
+        });
+        let mut sessions = listing(&["a"], &[session("a").agent_kind("antigravity-acp")]);
+        sessions.entries[0].value["launch"]["selection"]["harness"] = "antigravity-acp".into();
+        helm.connect(vec![
+            sessions,
+            preferences_state(farhelm_proto::ui_channel::Preferences {
+                visit_history: vec!["a".into()],
+                welcome_seen: Some(true),
+                sidebar_width: Some(656),
+                ..Default::default()
+            }),
+        ]);
+        cx.run_until_parked();
+        let (main, cx) = test_support::open_view(cx, crate::main_view::MainView::new);
+        cx.simulate_resize(gpui::size(px(width), px(560.)));
+        let mut window = CutOff {
+            cx,
+            agent,
+            _helm: helm,
+        };
+        {
+            let mut agent = window.agent.borrow_mut();
+            let agent = agent
+                .as_mut()
+                .expect("the pane opened the session's stream");
+            agent.attach();
+            agent.output(snapshot(
+                Vec::new(),
+                turn_one(),
+                vec![three_way_ask("r1", None)],
+            ));
+            agent.replay_complete();
+        }
+        settle(window.cx);
+        window.cx.update(|window, cx| {
+            let pane = main.read(cx).session_pane().clone();
+            let (_, set) = pane.read(cx).voice_set(cx).expect("the session is open");
+            let view = set.read(cx).main().direct_agent().cloned();
+            let handle = view
+                .expect("its main surface is the chat")
+                .read(cx)
+                .focus_handle()
+                .clone();
+            focus::choose_terminal(&handle, &focus::Mark::take(cx), window, cx);
+        });
+        window.present();
+        advance(window.cx, ASK_GUARD);
+        window
+    }
+
+    fn present(&mut self) {
+        test_support::redraw(self.cx);
+        test_support::show_next_frame(self.cx);
+    }
+
+    /// Press `key` as a keyboard does, without showing the frame it leads to.
+    fn press(&mut self, key: &'static str) {
+        self.cx
+            .update(|window, cx| window.dispatch_event(keyboard_event(key, false), cx));
+        settle(self.cx);
+    }
+
+    fn look(&mut self) -> PaneLook {
+        let nodes = test_support::frame(self.cx);
+        PaneLook {
+            left: test_support::bounds(self.cx, "main-pane").left(),
+            whole: (0..3)
+                .map(|index| option_node(&nodes, index))
+                .map(|answer| answer.visible_bounds == answer.bounds)
+                .collect(),
+        }
+    }
+
+    /// The input the view sent since the last call.
+    fn sent(&mut self) -> Vec<(DirectAgentInput, bool)> {
+        let mut agent = self.agent.borrow_mut();
+        let received = agent.as_mut().unwrap().received();
+        received
+            .into_iter()
+            .filter_map(|request| match request {
+                FakeDirectAgentRequest::Input { input, delivered } => Some((input, delivered)),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+/// Why: with a wide sidebar in a small window, the session's pane runs past the window's edge, and the answers to a
+/// permission request with it. They were wholly inside their own list, which was all that the guard asked, so a key gave
+/// an answer the user couldn't see (R-K1HWE). Refusing it is not enough. The editor's focus doesn't scroll the window
+/// sideways, so without the scroll a keyboard user could never answer.
+///
+/// Spec: in the smallest window beside the widest sidebar, 64 pixels of the pane are inside the window and no answer is
+/// whole. Each of `y`, `n`, `2` and Enter answers nothing and scrolls the pane into the window, with every answer whole.
+/// Pressed again before that frame has been shown it still answers nothing, and once more after that it gives its answer.
+#[test]
+fn a_key_scrolls_to_an_answer_outside_the_window_before_giving_it() {
+    for (key, answer) in [
+        ("y", "o-once"),
+        ("n", "o-no"),
+        ("2", "o-always"),
+        ("enter", "o-once"),
+    ] {
+        crate::launcher::view_tests::with_real_text_system(|cx| {
+            let mut window = CutOff::open(cx, 720.);
+            assert_eq!(
+                window.look(),
+                PaneLook {
+                    left: px(656.),
+                    whole: vec![false; 3]
+                },
+                "the premise: the window cuts every answer off"
+            );
+            window.press(key);
+            assert_eq!(window.sent(), [], "{key} gave an answer out of view");
+            assert_eq!(
+                window.look(),
+                PaneLook {
+                    left: px(400.),
+                    whole: vec![true; 3]
+                },
+                "{key} scrolls the pane into the window"
+            );
+            window.press(key);
+            assert_eq!(window.sent(), [], "{key}: drawn, but not shown yet");
+            window.present();
+            window.press(key);
+            assert_eq!(window.sent(), [answered("r1", answer)], "{key}");
+        });
+    }
+}
+
+/// Why: a strip of an answer at the window's edge can be clicked, but shows too little of the answer to consent to
+/// (R-K1HWE).
+///
+/// Spec: in the same window as above, a click on the visible strip of the first answer answers nothing and scrolls
+/// nothing, since the mouse can scroll the window by itself. Once a refused key has scrolled the pane into the window, a
+/// click on the same answer gives it, which shows that a click in this window does reach the answers.
+#[test]
+fn a_click_on_the_visible_strip_of_an_answer_gives_nothing() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut window = CutOff::open(cx, 720.);
+        let before = window.look();
+        let nodes = test_support::frame(window.cx);
+        let strip = option_node(&nodes, 0).visible_bounds;
+        assert!(!strip.is_empty(), "the premise: a strip of it shows");
+        window.present();
+        window.cx.simulate_click(strip.center(), Modifiers::none());
+        settle(window.cx);
+        assert_eq!(window.sent(), []);
+        assert_eq!(window.look(), before);
+
+        window.press("y");
+        assert_eq!(window.sent(), []);
+        window.present();
+        let nodes = test_support::frame(window.cx);
+        let answer = option_node(&nodes, 0).visible_bounds;
+        window.cx.simulate_click(answer.center(), Modifiers::none());
+        settle(window.cx);
+        assert_eq!(window.sent(), [answered("r1", "o-once")]);
+    });
+}
+
+/// Why: the companion of the test above. Where the window has room for the pane, asking whether an answer is inside the
+/// window must change nothing: no key may be refused, and nothing may scroll.
+///
+/// Spec: beside the same sidebar in a window 1200 pixels wide every answer is whole. `n` answers at once, and the pane
+/// stays where it is.
+#[test]
+fn an_answer_inside_a_wide_window_needs_no_scrolling() {
+    crate::launcher::view_tests::with_real_text_system(|cx| {
+        let mut window = CutOff::open(cx, 1200.);
+        let before = window.look();
+        assert_eq!(before.whole, [true; 3]);
+        window.press("n");
+        assert_eq!(window.sent(), [answered("r1", "o-no")]);
+        window.present();
+        assert_eq!(
+            test_support::bounds(window.cx, "main-pane").left(),
+            before.left
+        );
+    });
+}
+
 /// An identical reconnect keeps the pick, but the fresh viewport starts at the top. Enter must
 /// reveal it again. A resize can hide that same pick without changing it.
 #[test]

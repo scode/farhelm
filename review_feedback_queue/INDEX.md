@@ -18,11 +18,6 @@ consequences.
   session switch and a later release can open an OSC 8 or tunnel link without a preview, the session-switch counterpart
   of #5954 (borderline `highest`/`other`, elevated from reviewer's `other`).
 
-- [`trailing-permission-option-off-window-counts-shown.md`](trailing-permission-option-off-window-counts-shown.md) —
-  `RenderedAsk::whole` (`direct_agent/view.rs:1410`) compares an option only with its list, so with a wide sidebar in a
-  small window a key can approve a request whose answers are outside the window (older than the range; elevated from
-  reviewer's `other`).
-
 - [`trailing-bulk-replace-loses-unpublished-conversation.md`](trailing-bulk-replace-loses-unpublished-conversation.md) —
   After a supervisor restart, if a direct agent's host dies while its output is replayed
   (`direct_agent/runtime.rs:3940`), bulk Replace sees no conversation and deletes a resumable session (or, after a

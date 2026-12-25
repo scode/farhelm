@@ -1024,14 +1024,15 @@ the options and must never move the highlight from Reject to Allow.
 Key each button and its label by request presentation and option identity (R-SAMRN). Keep ambiguous duplicates distinct
 and unanswerable. Help prefers below on hover and keyboard focus (R-RKT1Z).
 
-Require the target button wholly visible and presented in the options viewport of an uncovered, active view for all
-shortcuts above, editor Enter, a focused button's Enter or Space, and clicks. Check again after scrolling, resize or
-reconnect, and after the bar was covered, its window inactive or its surface hidden. A click on a clipped option cannot
-answer, even if the option scrolls into view before release. Consume an otherwise valid answer key for a partly or
-wholly hidden option and scroll to it without answering. Show it in full if it fits. A taller option can be read by
-scrolling but cannot be chosen until it fits. Require a fresh press after presentation. Scrolling alone changes neither
-the highlight nor the guard. The editor's `on_vertical_if` scrolls to the new highlight on Up or Down. This exception to
-R-P2EH0 leaves slash-menu choices alone (R-51AQN).
+Require the target button wholly visible, both in the options viewport and inside the window's visible area, and
+presented in an uncovered, active view for all shortcuts above, editor Enter, a focused button's Enter or Space, and
+clicks. Check again after scrolling, resize or reconnect, and after the bar was covered, its window inactive or its
+surface hidden. A click on a clipped option cannot answer, even if the option scrolls into view before release. Consume
+an otherwise valid answer key for a partly or wholly hidden option and scroll to it without answering. Where a narrow
+window cuts it off (R-3WZ1J), scroll the main row sideways too. Show it in full if it fits. A taller option can be read
+by scrolling but cannot be chosen until it fits. Require a fresh press after presentation. Scrolling alone changes
+neither the highlight nor the guard. The editor's `on_vertical_if` scrolls to the new highlight on Up or Down. This
+exception to R-P2EH0 leaves slash-menu choices alone (R-51AQN).
 
 Only a fresh press answers or moves the highlighted answer. The listener reads the key-down's `is_held` and lets an
 auto-repeat, Alt with a digit included, go on to the editor unanswered, where it types as any held key does. The
@@ -1081,6 +1082,9 @@ test:tests.rs::ask_keys_wait_out_the_guard_and_a_draft_takes_only_alt_digits,
 test:tests.rs::ask_shortcuts_reveal_hidden_answers_and_wait_for_presentation,
 test:tests.rs::ask_last_answer_at_fractional_scale_uses_the_drawn_edge,
 test:tests.rs::a_partly_clipped_ask_button_refuses_clicks_and_shortcuts,
+test:tests.rs::a_key_scrolls_to_an_answer_outside_the_window_before_giving_it,
+test:tests.rs::a_click_on_the_visible_strip_of_an_answer_gives_nothing,
+test:tests.rs::an_answer_inside_a_wide_window_needs_no_scrolling,
 test:tests.rs::ask_arrows_reveal_the_pick_and_enter_checks_it_after_reconnect_and_resize,
 test:tests.rs::focused_ask_buttons_reveal_before_answering_and_stay_scrollable_while_busy,
 test:tests.rs::ask_button_help_prefers_below_on_hover_and_focus,
