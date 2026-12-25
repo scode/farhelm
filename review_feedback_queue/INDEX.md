@@ -1574,10 +1574,6 @@ consequences.
   "nothing was changed" (`installation/install.rs:311`) and `R-S32AJ` are inaccurate after a killed install: recovery
   has already deleted leftovers and may have put the previous app back.
 
-- [`cleared-scrollback-moves-selection.md`](cleared-scrollback-moves-selection.md) — After `CSI 3 J`, or an attach with
-  no scrollback, the client numbers the screen from 0 (`farhelm-grid-model/src/lib.rs:485`), so the first scroll moves
-  or drops a selection and copying takes the wrong text.
-
 - [`dot-lookalikes-missing-from-table.md`](dot-lookalikes-missing-from-table.md) — `lookalike()`
   (`link_claims/fold.rs:55`) knows four characters that look like a full stop but not others such as U+A4F8, so a site
   name written with one of them names no address and gets no warning (`R-S42ZX`).

@@ -35,6 +35,10 @@ pub(crate) struct TestClient {
     /// History, oldest first: each line's number, the width it was written
     /// at, and the line.
     pub(crate) history: VecDeque<(u64, u16, CellRow)>,
+    /// The number of the next line to scroll off the screen, which numbers
+    /// the screen's lines too: known from the first `history` after the
+    /// `hello` or a `history_reset`, an empty one included.
+    pub(crate) history_next: Option<u64>,
     pub(crate) state: Option<TerminalState>,
     /// Completed clipboard writes, in order.
     pub(crate) clipboard: Vec<(ClipboardTarget, String)>,
@@ -105,6 +109,7 @@ impl TestClient {
                 rows,
                 links,
             } => {
+                self.history_next = Some(first + rows.len() as u64);
                 for (at, row) in rows.iter().enumerate() {
                     self.history
                         .push_back((first + at as u64, *cols, resolve(row, links)));
@@ -115,6 +120,7 @@ impl TestClient {
             }
             GridOutput::HistoryReset => {
                 self.history.clear();
+                self.history_next = None;
                 self.resets += 1;
             }
             GridOutput::State(state) => self.state = Some(*state),

@@ -76,7 +76,9 @@
 //! it sends `history_reset` and the history as it is: lines the viewer
 //! never received are gone from the supervisor too, so its history ends up
 //! the supervisor's either way (R-N4AZ5: flow control never drops terminal
-//! output). A change of shape is acted on only once it has held for
+//! output). When no lines are held but some scrolled off before, an empty
+//! `history` still gives the viewer the next line's number, at an attach as
+//! well (R-ARNEJ). A change of shape is acted on only once it has held for
 //! [`RELAYOUT_SETTLE`]: a viewer resized by dragging a window would
 //! otherwise be sent its whole history again at every step of the drag.
 //! Changes that never stop (a long drag, a program that keeps redefining
@@ -186,8 +188,8 @@ use super::core::Supervisor;
 use super::terminals::AttachmentKey;
 use crate::grid_input::{InputEncoder, input_frames};
 use crate::grid_output::{
-    self, HistoryBatch, HistoryCursor, Layout, SentScreen, clipboard_messages, clipboard_target,
-    history_messages,
+    self, HistoryBatch, HistoryCursor, Layout, SentScreen, batch_messages, clipboard_messages,
+    clipboard_target,
 };
 use crate::hosts::{
     EmulatorRef, HostStatus, HostTerminal, InputFate, InputSequence, Liveness, NoticeSubscription,
@@ -639,13 +641,12 @@ impl GridStream {
         }
     }
 
-    /// Send one history batch: a `history_reset` first when it says so,
-    /// then its lines.
+    /// Send one history batch of the attach's catch-up
+    /// ([`batch_messages`]). One without lines is the attach's first, or
+    /// has a reset: a later one is read only while lines are owed. So
+    /// a viewer sent an empty one doesn't know the numbering yet.
     async fn send_history(&mut self, batch: HistoryBatch) -> Result<(), ForwarderEnd> {
-        if batch.reset.is_some() {
-            self.send(GridOutput::HistoryReset).await?;
-        }
-        for message in history_messages(batch.first, batch.cols, &batch.lines) {
+        for message in batch_messages(&batch, true) {
             self.send(message).await?;
         }
         Ok(())
@@ -822,10 +823,7 @@ impl GridStream {
         };
         self.history_owed = batch.as_ref().is_some_and(|batch| batch.owed() > 0);
         if let Some(batch) = batch {
-            if batch.reset.is_some() {
-                messages.push(GridOutput::HistoryReset);
-            }
-            messages.extend(history_messages(batch.first, batch.cols, &batch.lines));
+            messages.extend(batch_messages(&batch, false));
         }
         let sent = self
             .screen

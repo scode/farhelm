@@ -78976,3 +78976,30 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `kpuumtvvomsx`, bookmark
   `plan/terminal-links-open-whole/07-top-message`,
   [#6580](https://github.com/scode/farhelm/pull/6580/changes).
+
+## cleared-scrollback-moves-selection.md
+
+- Outcome: `fix code`
+- Assessment: You clear a terminal, select some lines, and then new output scrolls the screen for the first time. The
+  highlight jumps to other lines or disappears. If you were still dragging, or press copy again, you get text you didn't
+  select, or nothing. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. With no scrollback
+  the app numbers the screen from 0 (grid-model lib.rs:485-487), and a reset forgets the number (HistoryReset arm). The
+  host numbers the next scrolled line by all lines ever scrolled off: the count survives an erase (vendored test
+  history_counters: 17 after CSI 3 J), and read_within starts at base + scrolled - held (grid_output.rs:720-795).
+  history_messages sends nothing for no lines (grid_output.rs:979-1009), so the app never learns the number until a line
+  arrives. The terminal view drops a selection only on resize, history reset or screen switch (terminal.rs sync;
+  viewport.rs synchronize), so on the first append it keeps old numbers that now name other rows, or trim_before drops
+  it. A terminal that never had scrollback is not affected (the count is 0). Ordinary shell clear erases scrollback too.
+  The copy made when a finished drag was released is right; only a held drag or a later copy is wrong. Not verified: Not
+  run. Bucket: `other`. other fits: nothing is lost and the highlight visibly moves.
+- Decision: One question settled 26 findings: "Should the terminal's keys, links, scrolling and text be right in the
+  cases programs really use?" The maintainer chose "Fix all but the four that need a rare mode or a half-erased wide
+  character" on 2026-12-24: Those four are added to the written list of accepted differences, so that they aren't
+  reported again. A paste in the first moment after a reconnect waits until Farhelm knows how the program wants it. For
+  this finding that means `fix code`.
+- Completion criteria: After a reset, and on attach with no scrollback, have the host send an empty scrollback message
+  that carries the next line's number; the app already accepts one. Or have the app drop the selection when the
+  numbering first becomes known. About 45 lines, tests included.
+- Execution: Fixed as decided. Change `nvvxxsykurpx`, bookmark
+  `plan/terminal-links-open-whole/08-scrollback-numbers`,
+  [#6581](https://github.com/scode/farhelm/pull/6581/changes).
