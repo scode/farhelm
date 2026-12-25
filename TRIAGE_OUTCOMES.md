@@ -8914,29 +8914,6 @@
 - Completion criteria: Check the status line's own words. About 5 lines, tests included.
 - Execution: planned in `plans/queue/tests-launcher-and-templates.md`
 
-## interrupted-template-rename-cannot-resume.md
-
-- Outcome: `fix code`
-- Assessment: You rename a template and one of the save steps fails, for example because the connection hiccups. Both
-  the old and the new template now exist, and pressing Save again is refused because the new name is taken, so you have
-  to clean up by hand. If the new name still held a shortcut key from an earlier template, the rename fails that way
-  every time. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. GUI =
-  crates/gui/farhelm-gui/src. templates/shortcuts.rs:146-157 (keys_renamed) keeps a key the new name already holds, so
-  the key map names one template twice; the helm refuses non-distinct names
-  (crates/farhelm-helm/src/preferences.rs:177-199). In templates/editor.rs a refused step only sets the status, and
-  `previous` is updated by finish_save only after the last step, so the refusal check (editor.rs ~771-790,
-  fields.rs:568-606) then says a template of that name already exists. Refinement: mark and key failures do say 'Saved
-  under the new name... The old template was kept.'; only a refused final delete shows just the helm's words. Bucket:
-  `other`. Other fits: rare, nothing lost, both templates survive.
-- Decision: One question settled 8 findings: "Should Farhelm refuse to save something that can never work?" The
-  maintainer chose "Fix them all" on 2026-12-24: The editor refuses with the reason, or the limit goes away. Templates
-  that are already stuck can be deleted. For this finding that means `fix code`. In their feedback on the council's
-  opinion, which doesn't change the scope, they added: "Yeah, these are just basic UX issues, and unless there is
-  extreme complexity, we should just fix them."
-- Completion criteria: Drop the new name's stale key when moving the old name's key, and let Save continue a rename
-  whose new name it already stored instead of refusing it as taken. About 110 lines, tests included.
-- Execution: planned in `plans/queue/templates-apply-what-they-show.md`
-
 ## incomplete-marked-template-help-promises-launch.md
 
 - Outcome: `fix code`

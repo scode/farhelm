@@ -51,8 +51,8 @@ to this module. The eligibility fold `stacked_quick_launch_eligible` is the prot
 
 - R-TY8RF: Accepted gap: template API writes stay last-write-wins, and the editor's name checks take no atomic
   cross-client reservation.
-- R-Y3VFW: A template rename saves the new name before deleting the old one (a failure between leaves both); saving onto
-  another template's name is refused, never overwriting.
+- R-Y3VFW: A template rename saves the new name before deleting the old one (a failure between leaves both, and Save in
+  the same editor finishes the rename); saving onto another template's name is refused, never overwriting.
 - R-TZWDV: The editor checks a new or changed name against the pushed templates collection; while it is unavailable or
   not yet received, a new name cannot be proven free and save is refused.
 - R-95N90: Delete acts only after the enabled button and its label appeared together for the same editor and stored
@@ -135,11 +135,19 @@ enforced_by: review
 
 ### R-Y3VFW: A rename saves before it deletes
 
-A rename saves the new name before deleting the old one, so a failure in between leaves both. Saving under a name
-another template already has is refused in the panel rather than overwriting that template.
+A rename saves the new name before deleting the old one, so a failure in between leaves both. Until that editor closes
+or a save moves it to another name, the last new name it stored counts as its own: Save writes it again and goes on with
+the rename, or only writes it when the old template is gone. A number key the new name still held from an earlier
+template is freed when the old name's key moves to it. Saving under a name another template already has is refused in
+the panel rather than overwriting that template.
 
 enforced_by: test:editor_tests.rs::a_rename_saves_moves_the_mark_and_key_then_deletes_the_old_name,
-test:fields_tests.rs::the_open_name_always_saves_and_a_rename_must_be_free
+test:fields_tests.rs::the_open_name_always_saves_and_a_rename_must_be_free,
+test:editor_tests.rs::save_finishes_a_rename_that_stopped_partway,
+test:editor_tests.rs::a_stopped_rename_whose_old_template_is_gone_saves_once,
+test:editor_tests.rs::a_stopped_rename_still_refuses_another_templates_name,
+test:editor_tests.rs::a_save_under_the_old_name_keeps_the_stored_new_name,
+test:editor_tests.rs::a_rename_frees_a_key_left_under_the_new_name
 
 ### R-TZWDV: The editor checks names against the pushed collection
 

@@ -2673,6 +2673,168 @@ fn a_refused_key_move_stops_the_rename_and_keeps_the_old_template(cx: &mut TestA
     assert!(helm.commands().is_empty(), "the old name was not deleted");
 }
 
+/// Rename `codex-deep` to `codex-deeper` while it holds key 1 and `webbuilder` key 2, and refuse the key's move, so
+/// the rename stops with both names stored: what the tests of finishing one start from.
+fn stop_a_rename_at_the_key(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    push_preferences(helm, None, &[("1", "codex-deep"), ("2", "webbuilder")], cx);
+    open_editor(helm, "template-open-codex-deep", cx);
+    cx.simulate_input("er");
+    settle(cx);
+    click(cx, "templates-save");
+    let (id, _) = one(helm, Method::Put, "/api/templates/codex-deeper");
+    push(helm, &renamed(true), Availability::Available, cx);
+    helm.reply(id, 200, None);
+    settle(cx);
+    let (id, _) = one(helm, Method::Put, "/api/preferences");
+    helm.reply(id, 503, Some(json!("fixture preference save refused")));
+    settle(cx);
+    assert!(
+        painted(cx).contains("couldn't move its number shortcut"),
+        "the premise: the rename stopped at the key"
+    );
+}
+
+/// The helm deletes the template `codex-deep`, leaving the rest of a finished rename.
+fn push_old_name_gone(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
+    let state = super::dialog_tests::templates_state(&renamed(false), Availability::Available);
+    helm.push(CollectionChanges {
+        collection: state.collection,
+        meta: state.meta,
+        upsert: state.entries,
+        remove: vec!["codex-deep".into()],
+    });
+    settle(cx);
+}
+
+/// R-Y3VFW: after a rename stopped partway, "Save in the same editor finishes the rename". Refusing the new name as
+/// taken, because the rename itself had stored it, left the user no way on but to give up the name or clean up by
+/// hand. Specified: with the key's move refused, Save sends the template under its new name again, then the key map
+/// with key 1 moved, then the old name's deletion, and the editor holds the new name, clean.
+#[gpui::test]
+fn save_finishes_a_rename_that_stopped_partway(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    stop_a_rename_at_the_key(&mut helm, cx);
+    click(cx, "templates-save");
+    let (id, _) = one(&mut helm, Method::Put, "/api/templates/codex-deeper");
+    helm.reply(id, 200, None);
+    settle(cx);
+    let (id, body) = one(&mut helm, Method::Put, "/api/preferences");
+    assert_eq!(
+        body,
+        json!({"template_shortcuts": {"1": "codex-deeper", "2": "webbuilder"}})
+    );
+    push_preferences(
+        &mut helm,
+        None,
+        &[("1", "codex-deeper"), ("2", "webbuilder")],
+        cx,
+    );
+    helm.reply(id, 204, None);
+    settle(cx);
+    let (id, _) = one(&mut helm, Method::Delete, "/api/templates/codex-deep");
+    push_old_name_gone(&mut helm, cx);
+    helm.reply(id, 204, None);
+    settle(cx);
+    assert!(helm.commands().is_empty(), "the rename is done");
+    assert!(!painted(cx).contains("Unsaved changes"), "{}", painted(cx));
+    assert_eq!(pressed(cx, "template-open-codex-deeper"), Some(true));
+}
+
+/// R-Y3VFW: a stopped rename whose old template is gone "only writes" the new name. The rename's last step would be
+/// refused as not found on every Save, leaving the editor unsaved for good. Specified: an agent deletes `codex-deep`
+/// after the rename to `codex-deeper` stopped; Save sends one write of `codex-deeper`, nothing after it, and the
+/// editor holds that name, clean.
+#[gpui::test]
+fn a_stopped_rename_whose_old_template_is_gone_saves_once(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    stop_a_rename_at_the_key(&mut helm, cx);
+    push_preferences(&mut helm, None, &[("2", "webbuilder")], cx);
+    push_old_name_gone(&mut helm, cx);
+    click(cx, "templates-save");
+    let (id, _) = one(&mut helm, Method::Put, "/api/templates/codex-deeper");
+    helm.reply(id, 200, None);
+    settle(cx);
+    assert!(helm.commands().is_empty(), "no key write and no deletion");
+    assert!(!painted(cx).contains("Unsaved changes"), "{}", painted(cx));
+    assert_eq!(pressed(cx, "template-open-codex-deeper"), Some(true));
+}
+
+/// Only the name this editor stored is its own (R-Y3VFW): a stopped rename must not open the way to overwriting some
+/// other template, which "saving onto another template's name is refused" protects. Specified: after a rename stopped,
+/// changing the name to `webbuilder` and pressing Save says that name already exists and sends nothing.
+#[gpui::test]
+fn a_stopped_rename_still_refuses_another_templates_name(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    stop_a_rename_at_the_key(&mut helm, cx);
+    click(cx, "templates-name");
+    retype(cx, "webbuilder");
+    assert_eq!(draft(cx).name, "webbuilder", "the premise");
+    click(cx, "templates-save");
+    assert!(painted(cx).contains("already exists"), "{}", painted(cx));
+    assert!(helm.commands().is_empty(), "nothing was sent");
+}
+
+/// The stored name "counts as its own" until "a save moves it to another name" (R-Y3VFW), not only until any save: a
+/// user who goes back to the old name to save something else must still be able to finish the rename. Specified: after
+/// the rename to `codex-deeper` stopped, the old name with a session name added saves as `codex-deep`; naming it
+/// `codex-deeper` again and pressing Save sends that write instead of refusing the name as taken.
+#[gpui::test]
+fn a_save_under_the_old_name_keeps_the_stored_new_name(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    stop_a_rename_at_the_key(&mut helm, cx);
+    click(cx, "templates-name");
+    retype(cx, "codex-deep");
+    click(cx, "templates-add");
+    click(cx, "templates-add-name");
+    click(cx, "templates-session-name");
+    cx.simulate_input("review");
+    settle(cx);
+    click(cx, "templates-save");
+    let (id, _) = one(&mut helm, Method::Put, "/api/templates/codex-deep");
+    helm.reply(id, 200, None);
+    settle(cx);
+    assert!(
+        !painted(cx).contains("Unsaved changes"),
+        "the premise: the old name is saved"
+    );
+    click(cx, "templates-name");
+    retype(cx, "codex-deeper");
+    click(cx, "templates-save");
+    one(&mut helm, Method::Put, "/api/templates/codex-deeper");
+}
+
+/// A key can outlive its template: an earlier one named `codex-deeper` may have left key 3 behind. Moving the old
+/// name's key beside it would name one template twice, which the helm refuses (R-W02KS), and the rename could never
+/// finish. Specified: with key 1 on `codex-deep` and a left-over key 3 on `codex-deeper`, the rename writes a map with
+/// key 1 alone for the new name.
+#[gpui::test]
+fn a_rename_frees_a_key_left_under_the_new_name(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_header(cx, &templates(), None);
+    push_preferences(
+        &mut helm,
+        None,
+        &[
+            ("1", "codex-deep"),
+            ("2", "webbuilder"),
+            ("3", "codex-deeper"),
+        ],
+        cx,
+    );
+    open_editor(&mut helm, "template-open-codex-deep", cx);
+    cx.simulate_input("er");
+    settle(cx);
+    click(cx, "templates-save");
+    let (id, _) = one(&mut helm, Method::Put, "/api/templates/codex-deeper");
+    push(&mut helm, &renamed(true), Availability::Available, cx);
+    helm.reply(id, 200, None);
+    settle(cx);
+    let (_, body) = one(&mut helm, Method::Put, "/api/preferences");
+    assert_eq!(
+        body,
+        json!({"template_shortcuts": {"1": "codex-deeper", "2": "webbuilder"}})
+    );
+}
+
 /// Without the shortcut bindings the rename cannot tell whether the old name holds ⚡ or a key, and deleting it would
 /// lose them through the helm's delete path, so it stops (the old dialog's "shortcut bindings could not be read").
 /// Specified: when the helm reports its preferences unavailable by the time the new name is saved, the status line
