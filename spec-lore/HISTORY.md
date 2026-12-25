@@ -1430,6 +1430,12 @@ retired: R-CVE73
   source: triage outcome `trailing-consent-rules-misstate-replace-and-gaps.md`.
 - 2026-12-24 (R-7KJS4): the maintainer gave the reason for the accepted gap; source: triage outcome
   `late-tab-closed-by-open-delete-question.md`.
+- 2026-12-24 (R-WCVME, R-QT4W7, R-Y0FQK): the maintainer decided that an answer to Replace's YOLO question covers only
+  the launch and host that the question showed, for the one-time and the permanent answer as well as the guarded one.
+  The helm checks the launch again before it creates anything. If the host setting was saved and the window neither
+  lists the session nor has it open, no message says so (accepted gap, decided on 2026-12-25). Sources: triage outcome
+  `replace-yolo-answer-launches-changed-settings.md`, 'Fix all', and the question asked with plan
+  `replies-match-session-changes`, 'Leave it unsaid'.
 
 ## Keyboard focus rulebook
 

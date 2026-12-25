@@ -163,6 +163,12 @@ pub const STOP_AND_SUSPEND_CLEANUP_INCOMPLETE: &str = "suspension-skipped";
 pub const REPLACEMENT_HEADER: &str = "x-farhelm-replacement";
 /// The one value of [`REPLACEMENT_HEADER`].
 pub const REPLACEMENT_EXISTS: &str = "exists";
+/// Identifies the 504 from Replace's helm reply deadline, after which the
+/// Replace goes on. The status alone cannot say that: a create whose answer
+/// was lost gets a 504 too, and that Replace has ended (R-JEEEJ, R-WCVME).
+pub const REPLACE_TIMEOUT_HEADER: &str = "x-farhelm-replace-timeout";
+/// The only value of [`REPLACE_TIMEOUT_HEADER`].
+pub const REPLACE_REPLY_BOUND: &str = "helm-reply-bound";
 
 /// The host-list `cause` for a local row whose supervisor is not running.
 ///

@@ -60,7 +60,8 @@ The merged list and the viewer marks are the session list module's.
 
 - R-JEEEJ: Rename, ordinary delete, Stop, Restart, Replace and ordinary create wait at most 20 s for the host, then
   reply that the host timed out while the work continues. An ordinary create, Replace's included, whose answer is lost
-  or unusable after it was sent gets the same status, since it too may still start a session.
+  or unusable after it was sent gets the same status, since it too may still start a session. Only a Replace's own
+  20-second reply carries the helm-only marker that it goes on.
 - R-06PFW: The launcher's host reads (Browse, its folder check, checkout preview) stop waiting at the same bound and
   drop the read; the host's own operation may run on.
 - R-KG1D7: Trash routes are bounded the same way: a listing drops its read; a delete replies the host timed out while
@@ -203,13 +204,16 @@ The merged list and the viewer marks are the session list module's.
 
 The bound is `HOST_REPLY_BOUND` in `crates/farhelm-helm/src/sessions.rs`. A caller watching for a reply, as the GUI's
 watchdog does, must wait longer than that. A create that was never sent does not get this status. A new environment's
-launch reports through its run instead (R-0NTQR).
+launch reports through its run instead (R-0NTQR). For Replace, only the reply at the bound carries
+`HelmMarker::ReplaceReplyBound`. A create whose answer was lost has ended the Replace and carries none, so the app can
+tell the two apart (R-WCVME).
 
 enforced_by: test:crates/farhelm-helm/src/ui_channel_tests.rs::lifecycle_routes_answer_504_when_the_host_never_answers,
 test:crates/farhelm-helm/src/ui_channel_tests.rs::the_reply_bound_answers_a_slow_host_with_a_timeout_and_keeps_the_work,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_create_that_lost_its_answer_may_still_start,
 test:crates/farhelm-helm/src/sessions_tests.rs::only_a_create_that_was_sent_may_still_start,
-test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::an_environment_launch_that_lost_its_answer_is_not_launched
+test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::an_environment_launch_that_lost_its_answer_is_not_launched,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_or_replace_failure_reaches_the_feed
 
 ### R-06PFW: Launcher host reads are bounded
 

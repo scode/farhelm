@@ -707,30 +707,6 @@
   rule states the behavior.
 - Execution: planned in `plans/queue/replies-match-session-changes.md`
 
-## replace-yolo-answer-launches-changed-settings.md
-
-- Outcome: `fix spec+code`
-- Assessment: You restart a session with different settings, it takes more than 20 seconds, and meanwhile you press
-  Replace on the same session. The question about launching without approvals describes the old settings. If the slow
-  restart finishes before you answer, your approval starts the new settings, which the question did not describe.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. replace_yolo.rs:211-212: the approve
-  answers take the 'Yolo => None' arm with no check, while the guarded arm (213-243) requires the same host and launch
-  and otherwise leaves a note. replace.rs send_after_yolo_question (373) resends the original Replace. The helm reads
-  the source live when the request arrives and copies what it finds (farhelm-helm/src/sessions.rs,
-  replace_session_inner, 'Read LIVE from the owning host'). The 20-second bound that frees the session while a Restart
-  carries on is at sessions.rs:3961 and restart_session (about 3535). The changed settings are ones the same user
-  submitted moments earlier. Not verified: The supervisor-side order of a slow Restart with (saving the new launch late)
-  was taken from the finding, not re-read. Not run. Bucket: `other`. 'other' fits: the user chose the new settings
-  themselves. It would be 'highest' only if someone else's settings could take this route, which is not shown.
-- Decision: One question settled 13 findings: "Should a question or approval always show everything you are agreeing
-  to?" The maintainer chose "Fix all" on 2026-12-24: Every question and card shows the whole action and what it leads
-  to, or says what it can't show. Where Farhelm no longer knows what was reported, it withdraws the request and says so.
-  For this finding that means `fix spec+code`. Rules to change: R-WCVME.
-- Completion criteria: Small shape: apply the guarded answer's host-and-launch check to all three answers, before the
-  permanent one writes the host setting. Full shape: also send the expected launch with Replace, as an agent's Restart
-  does, so that the host refuses a mismatch. About 50 lines, tests included. The rule states the behavior.
-- Execution: planned in `plans/queue/replies-match-session-changes.md`
-
 ## new-group-dead-end-when-session-gone.md
 
 - Outcome: `fix code`

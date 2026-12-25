@@ -131,8 +131,9 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
   both the one-time answer and Stop asking can survive a wake or a seen reconnect to that same installation.
 - R-W3WBW: "Stop asking" first sets the host to start YOLO sessions without asking, then retries; if the setting fails,
   nothing starts.
-- R-Y0FQK: If the launch changed before a YOLO answer could start it, nothing starts and the launcher says why (wording
-  depends on whether the setting was saved).
+- R-Y0FQK: If the launch changed before a YOLO answer could start it, nothing starts and the launcher, or for plain
+  Replace the session, says why (wording depends on whether the setting was saved; a source that is no longer listed in
+  detail).
 - R-F8ZQN: An explicit YOLO choice on an agent with a guarded mode also offers launching guarded instead; Restart with
   offers it only when the resulting draft still differs from the stored launch.
 - R-W7PNN: A plain Replace of a saved YOLO agent launch, except one with Custom flags, offers Replace as guarded instead
@@ -650,9 +651,16 @@ the host has saved the setting, it says that the host now starts YOLO sessions w
 or refusal, until the next edit or launch. If saving the setting failed after an edit took the question away, the
 launcher gives that reason in the same place and for as long.
 
+An answer to plain Replace's question that starts a session covers only the launch and host that the question showed,
+and the reason appears on the session while Farhelm still shows it
+(`crates/gui/farhelm-gui/src/session_list/CONTRACT.md`, R-WCVME). Accepted gap: while the window neither lists the
+session nor has it open, no message says that the setting was saved (R-WCVME).
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::a_stale_permanent_answer_does_not_write_after_reconnect,
 test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::a_failed_stop_asking_after_an_edit_says_so_in_the_launcher,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::an_approving_answer_sends_nothing_once_the_source_changed,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_change_after_the_setting_was_saved_says_the_host_no_longer_asks,
 review
 
 ### R-F8ZQN: The guarded alternative

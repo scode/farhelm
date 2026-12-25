@@ -36,6 +36,7 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(doc)]
 use crate::AcceptedGithubPreview;
+use crate::SessionLaunch;
 use crate::SessionStopRequest;
 use crate::launcher::TemplateNameKind;
 use crate::recipes::RecipeSize;
@@ -197,6 +198,15 @@ pub struct ReplaceSessionBody {
     /// Keep the failed run from the source warning through a YOLO answer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failed_run: Option<crate::FailedRun>,
+    /// The launch that plain Replace's YOLO question showed, sent by the two
+    /// answers that approve it. The helm refuses with a 409 and creates
+    /// nothing if the session's launch on its host is now another one: the
+    /// listing the question was drawn from can lag behind the host, and the
+    /// user agreed to these settings only (R-WCVME, R-QT4W7). Absent when no
+    /// question showed a launch, and for the guarded answer, which sends its
+    /// own in `with`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_launch: Option<SessionLaunch>,
 }
 
 /// `POST /api/browse-directory`: one bounded level of a folder on a host, for the launcher's folder check and its Browse
