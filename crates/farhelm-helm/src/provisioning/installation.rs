@@ -8,40 +8,38 @@ use super::backend::{
     ActionOutcome, BackendFailure, PreparedPayload, ProvisioningBackend, stage_payload,
 };
 use super::payloads::PayloadSource;
-use super::plan::{ProvisioningAction, ProvisioningPlan};
+use super::plan::{PayloadTarget, ProvisioningAction, ProvisioningPlan};
 
-/// Resolve and stage the plan's one payload, the `farhelm` binary for the
-/// inspected target, before any host action runs.
+/// The action that needs the plan's payload, and the target to get it for.
 ///
-/// `None` for a plan that installs nothing (uninstall). Every Add and
-/// Update plan uploads or installs exactly one payload, so the first such
-/// action names it; a failure carries that action's index so progress
-/// reports it on the step the user is looking at, while nothing on the host
-/// has been touched yet.
+/// `None` for a plan that installs nothing (uninstall). Every Add and Update
+/// plan uploads or installs exactly one payload, the `farhelm` binary for the
+/// inspected target, so the first such action names it.
+pub(super) fn payload_action(plan: &ProvisioningPlan) -> Option<(usize, PayloadTarget)> {
+    plan.actions
+        .iter()
+        .enumerate()
+        .find_map(|(index, action)| match action {
+            ProvisioningAction::UploadPayload { arch, .. }
+            | ProvisioningAction::InstallPayload { arch, .. } => Some((index, *arch)),
+            _ => None,
+        })
+}
+
+/// Resolve and stage the plan's one payload ([`payload_action`]) before any
+/// host action runs, so a failure leaves the host untouched.
 pub(super) async fn prepare_payloads(
     payloads: &dyn PayloadSource,
     plan: &ProvisioningPlan,
-) -> Result<Option<PreparedPayload>, (usize, BackendFailure)> {
-    let Some((index, arch)) =
-        plan.actions
-            .iter()
-            .enumerate()
-            .find_map(|(index, action)| match action {
-                ProvisioningAction::UploadPayload { arch, .. }
-                | ProvisioningAction::InstallPayload { arch, .. } => Some((index, *arch)),
-                _ => None,
-            })
-    else {
+) -> Result<Option<PreparedPayload>, BackendFailure> {
+    let Some((_, arch)) = payload_action(plan) else {
         return Ok(None);
     };
     let source = payloads
         .path(arch)
         .await
-        .map_err(|error| (index, BackendFailure::new(format!("{error:#}"), "")))?;
-    stage_payload(&source)
-        .await
-        .map(Some)
-        .map_err(|error| (index, error))
+        .map_err(|error| BackendFailure::new(format!("{error:#}"), ""))?;
+    stage_payload(&source).await.map(Some)
 }
 
 /// Execute an Add installation action without any host connection authority.

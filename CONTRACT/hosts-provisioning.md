@@ -36,7 +36,8 @@ the attention list show this work is in part `hosts-ui`; Tensorlake sandboxes ad
   confirmation is skipped; they mirror the host dialogs' permanent answers.
 - R-R7GRE: Provisioning is idempotent and doubles as recovery: re-running it, even from a new helm, re-registers the
   host with its sessions intact (after Take over if another helm owns it).
-- R-CTVMY: Remote binary upload appears as its own step before installation.
+- R-CTVMY: Remote binary upload appears as its own step before installation; while the helm first downloads the files,
+  the step that needs them shows as running.
 
 **What provisioning needs and does**
 
@@ -217,8 +218,14 @@ test:crates/farhelm-helm/src/provisioning.rs::takeover_discovery_waits_for_one_u
 
 Why: so the user can tell when network transfer is still underway.
 
+During a download from get.farhelm.io that step says **Downloading Farhelm** in the open host row. Files from a staged
+directory aren't downloaded, so there it runs without that text. The step waits its turn again once the files are ready.
+A download made while preparing a snapshot or container image happens inside that preparation's step, which keeps its
+own text.
+
 enforced_by:
-test:crates/farhelm-helm/src/provisioning.rs::failed_remote_upload_stops_before_install_and_update_can_retry, review
+test:crates/farhelm-helm/src/provisioning.rs::failed_remote_upload_stops_before_install_and_update_can_retry,
+test:crates/farhelm-helm/src/provisioning.rs::a_download_shows_on_the_step_that_needs_the_files, review
 
 ### R-361EN: What provisioning needs
 

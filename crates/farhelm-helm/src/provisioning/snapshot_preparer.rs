@@ -94,9 +94,7 @@ impl EnvironmentPreparer for InstallerSnapshotPreparer {
         self.backend
             .refuse_copied_supervisor(&plan.target, &plan.state_dir)
             .await?;
-        let prepared = prepare_payloads(self.payloads.as_ref(), &plan)
-            .await
-            .map_err(|(_, error)| error)?;
+        let prepared = prepare_payloads(self.payloads.as_ref(), &plan).await?;
         for action in &plan.actions {
             // Attachment would register a host and release credential/tunnel
             // hooks. Linger was already enabled with passwordless sudo by

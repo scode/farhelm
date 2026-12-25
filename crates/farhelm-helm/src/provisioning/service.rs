@@ -3917,6 +3917,10 @@ impl ProvisioningService {
     /// created directories on the host; the failure lands on the plan step
     /// the payload belongs to. `None` for a plan that installs nothing.
     ///
+    /// Meanwhile that step shows as running, so that a download of minutes
+    /// doesn't look stuck (R-CTVMY). It goes back to pending afterwards,
+    /// because the last checks and the steps before it still come first.
+    ///
     /// `offset` is where the plan's steps start in the run's progress.
     /// `host_write` is taken only when the run ends here ([`Self::end_run`]).
     async fn prepare_payloads(
@@ -3926,9 +3930,22 @@ impl ProvisioningService {
         offset: usize,
         host_write: &mut Option<ProvisionLockGuard>,
     ) -> Result<Option<PreparedPayload>, RunEnded> {
+        let Some((index, _)) = super::installation::payload_action(plan) else {
+            return Ok(None);
+        };
+        let download = self
+            .payloads
+            .installs_own_release()
+            .then(|| "Downloading Farhelm".to_string());
+        self.set_step(host, offset + index, StepStatus::Running, download)
+            .await;
         match super::installation::prepare_payloads(self.payloads.as_ref(), plan).await {
-            Ok(prepared) => Ok(prepared),
-            Err((index, error)) => {
+            Ok(prepared) => {
+                self.set_step(host, offset + index, StepStatus::Pending, None)
+                    .await;
+                Ok(prepared)
+            }
+            Err(error) => {
                 self.fail_action(
                     host,
                     plan.operation,

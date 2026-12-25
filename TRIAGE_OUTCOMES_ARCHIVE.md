@@ -66977,3 +66977,27 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `mxzmqpwlxxsy`, bookmark
   `plan/host-updates-land-safely/01-download-first`,
   [#6196](https://github.com/scode/farhelm/pull/6196/changes).
+
+## release-download-shows-no-progress.md
+
+- Outcome: `fix code`
+- Assessment: You set up or update a host for the first time after a new Farhelm version. Farhelm first downloads the
+  files it needs, which can take minutes on a slow connection. During that time the step list shows nothing running and
+  says nothing about a download, so it looks stuck. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. execute_actions (crates/farhelm-helm/src/provisioning/service.rs:3845) awaits prepare_payloads (3852)
+  before it marks any step Running. The step list takes the first Running step as current
+  (crates/gui/farhelm-gui/src/hosts/progress.rs:356-369), so there is none, and the card (card.rs, about 231) doesn't
+  pulse. The download has no overall time limit (R-AZHTV). The files are cached afterwards, so it happens once per
+  version and platform. Not verified: Not watched on screen. Bucket: `other`. `other` is acceptable; `high` is arguable,
+  because it is a common moment and on a slow connection the silence lasts minutes.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
+  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
+  versus extreme complexity tradeoff."
+- Completion criteria: Smallest: mark the step that needs the files as running with a message such as 'Downloading
+  Farhelm'. Alternative: a separate download step in the plan. About 50 lines, tests included.
+- Execution: Fixed as decided. Change `uqvqlpqwzsnp`, bookmark
+  `plan/host-updates-land-safely/02-show-download`,
+  [#6197](https://github.com/scode/farhelm/pull/6197/changes).
