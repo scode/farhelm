@@ -877,10 +877,14 @@ async fn a_resize_resets_the_viewers_history() {
 /// Why: each resize reflows the history, and resending a full scrollback
 /// costs megabytes; a viewer whose window is dragged resizes the terminal
 /// many times a second. Spec: after 60 lines, eight resizes in a row, each
-/// taken by the terminal before the next and all well within
-/// [`RELAYOUT_SETTLE`] on a quiet machine, end with the client converged at
-/// the last size after fewer resets than half the resizes (one, unless the
-/// machine is slow enough to stretch a step past the settle time).
+/// taken by the terminal and shown to the client (a frame of that width, so
+/// the stream saw every step's layout and could not take several for one)
+/// before the next. At each width the program also prints a character, as
+/// programs redraw after a resize: the stream then sees the layout a second
+/// time, which must not count as settled yet. The steps, all well within
+/// [`RELAYOUT_SETTLE`] on a quiet machine, end with the client converged at the last size after fewer
+/// resets than half the resizes (one, unless the machine stretches a step
+/// past the settle time).
 #[farhelm_testtrace::test]
 async fn a_resize_drag_resets_history_once_it_settles() {
     let (host, test_host) = host_with(1000).await;
@@ -898,12 +902,29 @@ async fn a_resize_drag_resets_history_once_it_settles() {
         };
         host.resize(size).expect("a valid size");
         sized(&host, size).await;
+        viewer
+            .until("a frame at the step's width", |viewer| {
+                viewer.client.cols == size.cols
+            })
+            .await;
+        test_host.output(b"x");
+        let redrawn = "x".repeat(usize::from(step) + 1);
+        viewer
+            .until("the redraw at the step's width", |viewer| {
+                viewer
+                    .client
+                    .screen
+                    .iter()
+                    .any(|row| row_text(row) == redrawn)
+            })
+            .await;
     }
     let last = 60 + steps - 1;
+    let end = output.len() as u64 + u64::from(steps);
     viewer
         .until("converged at the last size", |viewer| {
             viewer.client.cols == last
-                && viewer.converged(output.len() as u64)
+                && viewer.converged(end)
                 && viewer
                     .client
                     .history

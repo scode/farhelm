@@ -1597,10 +1597,6 @@ consequences.
   "nothing was changed" (`installation/install.rs:311`) and `R-S32AJ` are inaccurate after a killed install: recovery
   has already deleted leftovers and may have put the previous app back.
 
-- [`mouse-mode-forwarding-untested.md`](mouse-mode-forwarding-untested.md) — Test gap: the mapping in `terminal_state`
-  (`grid_output.rs:541`) could swap mouse modes or always send Off unnoticed; the `mouse-modes` fixture written for it
-  is unused.
-
 - [`cleared-scrollback-moves-selection.md`](cleared-scrollback-moves-selection.md) — After `CSI 3 J`, or an attach with
   no scrollback, the client numbers the screen from 0 (`farhelm-grid-model/src/lib.rs:485`), so the first scroll moves
   or drops a selection and copying takes the wrong text.
@@ -2212,10 +2208,6 @@ consequences.
 - [`missing-socket-rules-contradict.md`](missing-socket-rules-contradict.md) — Spec text: `R-HR1TV` calls a host absent
   when its socket file is missing, while `R-HQRVS` never judges a socket gone while a live process names it; the code
   (`host_handover.rs:1259`) follows the first.
-
-- [`resize-drag-test-skips-settle-rule.md`](resize-drag-test-skips-settle-rule.md) — Test gap:
-  `a_resize_drag_resets_history_once_it_settles` (`grid_stream/tests.rs:638`), cited by R-7MX1P, can finish its eight
-  resizes within one or two sender cycles, so it likely passes without the settle rule.
 
 - [`grok-build-parent-correction-untested.md`](grok-build-parent-correction-untested.md) — Test gap:
   `grok_parent_corrects_a_child_first_selection` (`hook_identity.rs:3616`) and its unit test cover only the retired Grok

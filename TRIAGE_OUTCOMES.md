@@ -2271,26 +2271,6 @@
   change.
 - Execution: planned in `plans/queue/rules-hosts-and-app.md`
 
-## mouse-mode-forwarding-untested.md
-
-- Outcome: `fix code`
-- Assessment: Programs in a terminal can ask to receive clicks and drags. If a later change stopped Farhelm from passing
-  that on, clicking inside such a program would do nothing or select text instead, and no test would notice. Confirmed.
-  Checked on main (`230cbcdb1`) by reading the code, not reproduced. grid_output.rs:537-556 maps the mode correctly
-  today. Outside the app, a search for MouseMode and MouseReporting finds expectations only of Off
-  (grid_output/tests.rs:67, proto grid_tests.rs:1667 and 1722), the input direction (grid_input/tests.rs) and the
-  emulator's own modes (farhelm-terminal-emulator/tests/modes.rs:80-124). No test starts the mouse-modes fixture
-  (farhelm-fixtures/src/fake_agent.rs:2374). The app's reattach test says that the supervisor's half is the supervisor's
-  to test (gui terminal/attached/tests.rs:9509). Bucket: `other`. other is right for a test gap.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: One unit test that turns each mouse mode on in an emulator and checks the state sent to the app.
-  Leave out the end-to-end reattach check, and remove the unused fixture or keep it for later. About 25 lines, tests
-  included.
-- Execution: planned in `plans/queue/tests-supervisor-stops.md`
-
 ## cleared-scrollback-moves-selection.md
 
 - Outcome: `fix code`
@@ -5129,24 +5109,6 @@
   R-HR1TV that the startup check of a row's named socket makes no process search, because a missing file means outside
   removal (R-EQ4P1), and limit R-HQRVS to what connecting to a socket decides. No code change.
 - Execution: planned in `plans/queue/rules-terminal-and-agents.md`
-
-## resize-drag-test-skips-settle-rule.md
-
-- Outcome: `fix code`
-- Assessment: While you drag a window edge, Farhelm should wait until you pause before redrawing the terminal. The test
-  for that may send its size changes so fast they merge into one, so a flickering redraw could return unnoticed.
-  Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The test at grid_stream/tests.rs:633-667
-  waits only for each size to be recorded, not for a frame at that size. With an 8 ms minimum cycle (grid_stream.rs
-  around 228) several sizes can fall into one cycle. The sibling
-  `a_resize_drag_during_a_long_catch_up_resets_once_it_settles` waits for a frame per width. R-7MX1P cites only the weak
-  test. Not verified: Whether the sizes really merge; that needs running the test with the pause rule removed. Bucket:
-  `other`. `other` fits: the product is not known to be wrong.
-- Decision: One question settled 189 findings: "How much should be spent on tests that can't catch what they claim to?"
-  The maintainer chose "Fix the ones with an obvious repair that guard real behavior, drop the rest" on 2026-12-24:
-  Drops those that need new test machinery, repeat another test, or guard something trivial. For this finding that means
-  `fix code`.
-- Completion criteria: Wait for a frame at each width, as the sibling test does. About 10 lines, tests included.
-- Execution: planned in `plans/queue/tests-supervisor-stops.md`
 
 ## grok-build-parent-correction-untested.md
 
