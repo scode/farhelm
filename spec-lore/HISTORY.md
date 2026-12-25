@@ -9,6 +9,12 @@ where a later entry describes one of those decisions at more length, it repeats 
 
 ## Maintainer-confirmed decisions
 
+- 2026-12-24 (R-N40W8, R-6V6DF): the maintainer decided that a waiting permission request takes no answer for a moment
+  whenever the message box empties, by key or by click, while typing goes on. A second quick Enter after sending a
+  message used to approve the request the message was about. It adds one more start to the guard the maintainer chose on
+  2026-12-22 to run only from an uncovered view, and one more exception to R-6V6DF's fresh press counting as ordinary
+  input. Source: triage outcome `second-enter-after-send-approves-request.md` ("Ignore stray input everywhere"), plan
+  `held-keys-stay-put`.
 - 2026-12-24 (R-22S0V): the maintainer decided that the key that ends a launch sequence does nothing more while it stays
   down. For a held key's automatic repeats alone it replaces the maintainer's 2026-11-18 decision, which let the Enter
   that ends an empty sequence go on to the agent. A new press still counts at once, so Escape gets no half-second guard

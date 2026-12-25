@@ -27,7 +27,7 @@ the test in R-8E0C9.
 - R-8E0C9: Something the user started that finishes later first asks whether the user has moved on since starting it:
   any key press or click inside Farhelm (exclusions in detail), for a refusal's move to Cancel too.
 - R-6V6DF: After the user dismisses, answers or submits something, a fresh press or click is ordinary input, subject to
-  R-9K1CK and R-REG31.
+  R-9K1CK, R-REG31 and the pause before a permission request takes an answer (R-N40W8).
 - R-V4P1S: Once the user has moved on, a later result moves no focus, opens no dialog and switches no session, except
   that a Replace whose source is still selected selects its replacement (still moving no focus).
 - R-JEQ5E: A launch that fails after the user moved on shows a notice; clicking it brings back the launcher with its
@@ -221,9 +221,12 @@ test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_refusal_moves_focus_to_cancel
 
 ### R-6V6DF: Input after a dismissal is ordinary
 
-A fresh press after a dismissal, answer or submission is not swallowed as part of it.
+A fresh press after a dismissal, answer or submission is not swallowed as part of it. Right after a message is sent, a
+press or click doesn't answer a waiting permission request (R-N40W8). Keys still go to the prompt editor.
 
-enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::enter_after_answering_a_question_reaches_the_terminal
+enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::enter_after_answering_a_question_reaches_the_terminal,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_emptied_editor_pauses_the_answers,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_pause_after_a_message_holds_clicks_and_alt_digits_and_lets_typing_through
 
 ### R-V4P1S: A result the user moved on from waits
 

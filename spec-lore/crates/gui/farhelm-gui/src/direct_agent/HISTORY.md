@@ -620,5 +620,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   rules out laying the table out once per candidate. The limits of 128 rows and 64 KiB for going through a table again
   while it arrives are the brief's starting values, not measured ones. Source: `efforts/direct-agent-experience.md`
   ("Adaptive table widths"), plan `direct-agent-adaptive-table-widths`.
+- 2026-12-24 (R-K1HWE): the permission guard also starts again when the editor empties (R-N40W8). It is the same guard,
+  not a second pause for some keys, so that the bar never looks ready while it isn't. The bar compares each draw with
+  the last one instead of being told by every place that can empty the editor. Which options the user has seen is kept,
+  unlike after a cover, since the bar never left the screen. Source: triage outcome
+  `second-enter-after-send-approves-request.md`, plan `held-keys-stay-put`.
 
 retired: R-89Q4W

@@ -940,11 +940,14 @@ a clipped option, an option ID that another option shares, a composing input met
 so every handler still checks for itself. A card can wait for long with the bar in plain sight and the editor focused,
 so meanwhile the line says why, as do the buttons' help and names. The keys then go to the editor. A ticker deadline
 (R-2HHWP) that starts with the guard and is cancelled with it asks for the draw that ends the pause; it decides nothing
-about an answer. Identical uncovered redraws in an active window keep the guard. Refuse ambiguous or stale answers. A
-new connection that shows the identical request restarts the guard but keeps the highlighted answer. A change to the
-request puts the highlight back on its first answer. The time the supervisor observed the request is display metadata
-(R-6A50T). Omitting it to fit a snapshot changes neither the answer target nor the options and must never move the
-highlight from Reject to Allow.
+about an answer. Identical uncovered redraws in an active window keep the guard, unless the draft is gone since the last
+one: that restarts it and drops a click begun before it, but keeps what the user has already seen of the options.
+Comparing draws sees every way the editor empties, because GPUI draws a changed window before it handles the next key. A
+click doesn't draw first, so the check every answer passes also refuses while the draft is gone but no draw has seen it.
+Refuse ambiguous or stale answers. A new connection that shows the identical request restarts the guard but keeps the
+highlighted answer. A change to the request puts the highlight back on its first answer. The time the supervisor
+observed the request is display metadata (R-6A50T). Omitting it to fit a snapshot changes neither the answer target nor
+the options and must never move the highlight from Reject to Allow.
 
 Key each button and its label by request presentation and option identity (R-SAMRN). Keep ambiguous duplicates distinct
 and unanswerable. Help prefers below on hover and keyboard focus (R-RKT1Z).
@@ -963,10 +966,10 @@ auto-repeat, Alt with a digit included, go on to the editor unanswered, where it
 `Submitted` event carries the same flag for Enter, and a held Enter does nothing (R-9K1CK). Up and Down arrive as Kit's
 actions, which run before any key listener (R-RP3S2), so the arrow hook reads the flag from the focus coordinator's
 record of the key-down, made before any binding runs (R-7H6BW). A held arrow that would move the highlighted answer is
-taken and leaves it where it is; one that walks the open slash menu or the history, or moves the caret, repeats as
-usual. The guard and the empty editor cannot stand in for the held flag: a click on a slash-menu choice empties the
-editor and leaves focus there, so a key held since before the click would otherwise answer, or walk the highlighted
-answer to another option, on its next repeat.
+taken and leaves it where it is, also while the request takes no answers; one that walks the open slash menu or the
+history, or moves the caret, repeats as usual. The guard and the empty editor cannot stand in for the held flag: a click
+on a slash-menu choice empties the editor and leaves focus there, so a key held since before the click would otherwise
+answer, or walk the highlighted answer to another option, as soon as the guard is over.
 
 The held flag covers what the platform marks. On Wayland GPUI's own timer repeats a key the keyboard sent and marks each
 repeat, and on macOS the flag is the event's own repeat mark. A single ASCII character an input method commits on
@@ -981,9 +984,10 @@ A form (R-YC4WY) reads its keys in the same `capture_key_down`, the editor's hoo
 body (`view/question_dock.rs`). A form and a permission request are never drawn together, so their keys can't be
 mistaken for each other. Submit, Decline and Cancel question check the same clock, from the first uncovered frame shown
 in an active window, and need the same connection and the very form that waits. The guard starts over after everything
-that restarts a permission's, after a reconnect that shows the form again, and when the form changes between its steps
-and its review, where the button in that place means something else. A press counts only if the button was usable when
-it began. Arrows, options, steps, Minimize and Stop turn wait for nothing: none of them answers.
+that restarts a permission's but the editor emptying, after a reconnect that shows the form again, and when the form
+changes between its steps and its review, where the button in that place means something else. A press counts only if
+the button was usable when it began. Arrows, options, steps, Minimize and Stop turn wait for nothing: none of them
+answers.
 
 A form that opened by itself leaves focus in the editor, which stays laid out at no height so the platform's input
 method keeps its target. It is taken up by an arrow, Tab, a click in it, or focus arriving in it, and by Enter, Space or
@@ -1031,6 +1035,10 @@ test:tests.rs::the_ask_bar_offers_no_answers_while_an_approval_card_waits,
 test:tests.rs::a_held_back_answers_name_keeps_its_label_escaped,
 test:tests.rs::a_new_request_looks_answerable_only_once_its_guard_is_over,
 test:tests.rs::a_guard_cut_short_does_not_end_the_next_ones_dimmed_look,
+test:tests.rs::an_emptied_editor_pauses_the_answers,
+test:tests.rs::the_pause_after_a_message_holds_clicks_and_alt_digits_and_lets_typing_through,
+test:tests.rs::a_click_held_through_the_pause_after_a_message_answers_nothing,
+test:tests.rs::a_held_arrow_recalls_nothing_while_the_answers_pause,
 test:tests.rs::nothing_moves_when_the_ask_bars_look_changes,
 test:tests.rs::a_late_answer_notice_alone_leaves_the_guard_alone,
 test:tests.rs::a_click_on_the_frame_before_a_cover_answers_nothing,
