@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use super::draft::{DestinationKind, LaunchDraft, RunsOn, Tab};
 use super::request::{
-    Account, CONVERSATION_IN_CHECKOUT, Preview, Recipes, SELECT_REPOSITORY, Target,
+    Account, CONVERSATION_IN_CHECKOUT, PREVIEW_FAILED, Preview, Recipes, SELECT_REPOSITORY, Target,
     UNVERIFIED_HOST, WAIT_FOR_PREVIEW,
 };
 use super::view_tests::{
@@ -263,9 +263,10 @@ fn command_draft(host: i64) -> LaunchDraft {
 /// The old launcher's order and words (`LaunchPrerequisites::refusal`, and its press-time check of a named
 /// conversation): a checkout without a chosen repository asks for one, before the launch kind's own reasons; a named
 /// conversation cannot start in a new clone, which comes before the preview wait; a connected host that reports no
-/// installation identity cannot have a checkout; and a chosen repository waits for a current preview, a failed one
-/// included. Why: launching a checkout without the exact folder shown would break R-2FHV4's "Before Launch is
-/// available, the composer shows the exact host and path". Specified: each of those, and a ready preview launching.
+/// installation identity cannot have a checkout; and a chosen repository waits for a current preview. Why: launching a
+/// checkout without the exact folder shown would break R-2FHV4's "Before Launch is available, the composer shows the
+/// exact host and path". Time alone never retries a failed preview, so it must not say to wait (R-0GZCQ).
+/// Specified: each of those, and a ready preview launching.
 #[test]
 fn a_checkout_launches_only_with_a_repository_and_a_current_preview() {
     let hosts = hosts();
@@ -293,11 +294,11 @@ fn a_checkout_launches_only_with_a_repository_and_a_current_preview() {
     );
     let mut draft = command_draft(1);
     draft.choose_repository(repo("acme", "bar"));
-    for waiting in [Preview::Waiting, Preview::Failed] {
-        assert_eq!(
-            draft.refusal(target(waiting), None).as_deref(),
-            Some(WAIT_FOR_PREVIEW)
-        );
+    for (preview, words) in [
+        (Preview::Waiting, WAIT_FOR_PREVIEW),
+        (Preview::Failed, PREVIEW_FAILED),
+    ] {
+        assert_eq!(draft.refusal(target(preview), None).as_deref(), Some(words));
     }
     assert_eq!(draft.refusal(target(Preview::Ready(&ready)), None), None);
     let mut codex = LaunchDraft::new(Some(1), "~".into(), None);
@@ -1019,11 +1020,15 @@ fn a_refused_checkout_launch_comes_back_with_focus_in_the_search_box(cx: &mut Te
 }
 
 /// A refused preview leaves no path and puts the helm's words in the same Folder status. The missing-folder
-/// refusal must remain visible, and Launch still waits for an accepted preview.
+/// refusal must remain visible, and Launch still needs an accepted preview. What Launch then advises must work: the
+/// destination is not called pending, and picking the same repository again in its list asks for a new preview, which
+/// launches here because the folder has been set on the host meanwhile.
 #[gpui::test]
 fn a_refused_preview_says_why_and_shows_no_path(cx: &mut TestAppContext) {
     let (mut helm, cx) = checkout_open(cx);
-    edit(cx, |draft| draft.choose_repository(repo("acme", "bar")));
+    click_in_body(cx, "launcher-repository");
+    test_support::keys(cx, "a c m e / b a r");
+    test_support::click(cx, "launcher-repository-option-acme/bar");
     let previews = to(&sent(&mut helm, cx), PREVIEW);
     assert_eq!(previews.len(), 1, "the premise: the preview is out");
     let words = "no checkout folder is configured; set one in this host's settings or a default in Settings → Checkouts";
@@ -1036,8 +1041,22 @@ fn a_refused_preview_says_why_and_shows_no_path(cx: &mut TestAppContext) {
         "launcher-preview-error",
         words,
     );
+    let action = name_of(cx, "launcher-launch").unwrap_or_default();
+    assert!(action.contains("acme/bar (folder unavailable)"), "{action}");
     test_support::click(cx, "launcher-launch");
     assert!(to(&sent(&mut helm, cx), "/api/sessions").is_empty());
+    assert_eq!(
+        shown_refusal(cx),
+        Some(format!("Not launched. {PREVIEW_FAILED}"))
+    );
+
+    // Through the control, since the advice is only good if the list offers the repository already chosen.
+    click_in_body(cx, "launcher-repository");
+    test_support::click(cx, "launcher-repository-option-acme/bar");
+    assert_eq!(shown_refusal(cx), None, "the pick answers the refusal");
+    answer_preview(&mut helm, cx, 200, preview_reply("/work/bar-1", "bar-1", 3));
+    test_support::click(cx, "launcher-launch");
+    assert_eq!(to(&sent(&mut helm, cx), "/api/sessions").len(), 1);
 }
 
 /// R-ZN25R: "Host, installation, destination, title, agent or observed configuration changes invalidate an undispatched

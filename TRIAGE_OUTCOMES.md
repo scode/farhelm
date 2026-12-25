@@ -6222,26 +6222,6 @@
   removal or the changelog fragment), execution blocks and brings the item back to the maintainer.
 - Execution: planned in `plans/queue/launch-answers-tell-the-truth.md`
 
-## failed-checkout-preview-says-wait.md
-
-- Outcome: `fix code`
-- Assessment: You launch into a new checkout of a repository, and working out its folder fails. The launcher shows the
-  error but also says the folder is pending and to wait for it. Nothing is being retried, so waiting never ends until
-  you change something. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  launcher/request.rs about :512 gives the same wait message, "Wait for the checkout folder path to load before
-  launching", for a waiting and a failed preview. launcher/view/checkout.rs:1155-1156 shows "(preview pending)" for
-  both. launcher/latest.rs `follow` asks again only when its key changes. The Folder line does show the host's error
-  (about :1092). A retry counter exists (`checkout.retry`, about :314), bumped only by `recheck_checkout_root`. A doc
-  comment describes the shared wording as deliberate. Bucket: `other`. `other` is right: the real error is visible and
-  choosing again recovers.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Give the failed state its own refusal that says to choose the repository again, or add a Retry
-  that uses the existing retry counter. About 50 lines, tests included.
-- Execution: planned in `plans/queue/launch-answers-tell-the-truth.md`
-
 ## dropped-checkout-launch-gives-no-reason.md
 
 - Outcome: `fix code`
