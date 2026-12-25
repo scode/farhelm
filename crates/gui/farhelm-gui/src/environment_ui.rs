@@ -484,6 +484,10 @@ pub(crate) const SUSPEND_FAILED: &str =
 pub(crate) const SELECTION_CHANGED: &str =
     "The selection changed. Check the sessions and try again.";
 pub(crate) const CHECKING: &str = "Wait for the current activity check to finish.";
+/// Why a bulk Suspend leaves out a sandbox or container that an earlier activity check was still reading. The line
+/// outlasts that check, so it says what happened instead of asking for a wait.
+pub(crate) const EARLIER_CHECK: &str =
+    "An earlier activity check here was still running. Try again.";
 pub(crate) const UNCERTAIN_ACTIVITY: &str = "Farhelm couldn't verify all activity here. Suspending may interrupt work or freeze sessions missing from this list.";
 pub(crate) const ACTIVE_WORK: &str = "Suspending may interrupt work in progress.";
 

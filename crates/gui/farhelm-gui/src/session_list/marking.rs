@@ -73,7 +73,9 @@ use crate::components::{
     Button, HoverHelp, IconButton, MenuHeader, MenuItem, MenuStart, TOOLBAR_ACTION_GAP, Tier,
     home_end_keys, menu_separator, submenu, toggle_arrow_keys,
 };
-use crate::environment_ui::{BULK_RESUME_HELP, BULK_STOP_AND_SUSPEND_HELP, BULK_SUSPEND_HELP};
+use crate::environment_ui::{
+    BULK_RESUME_HELP, BULK_STOP_AND_SUSPEND_HELP, BULK_SUSPEND_HELP, CHECKING,
+};
 use crate::focus::{self, Mark};
 use crate::layers::{self, Anchor, LayerId, Popover};
 use crate::local_state;
@@ -559,6 +561,10 @@ impl EnvControl {
             None => help,
         };
         let disabled = unavailable.is_some();
+        // The bar's button waits for its own check as busy, which keeps focus on it. A disabled one would drop focus
+        // while the user waits, and what they typed next could reach the open session's terminal. Every other reason
+        // disables it, and the menu's item closes with its menu, so it has no focus to keep.
+        let checking = unavailable == Some(CHECKING);
         let drawn = self.frame.capture(action.clone(), disabled, window);
         let click = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
             if let Some(action) = drawn.shown() {
@@ -572,7 +578,8 @@ impl EnvControl {
             Surface::Bar => Button::new(bar_id, label, HoverHelp::tooltip(words), Role::Button)
                 .tier(Tier::Neutral)
                 .toolbar()
-                .disabled(disabled)
+                .busy(checking)
+                .disabled(disabled && !checking)
                 .focus(&self.focus)
                 .on_click(click)
                 .into_any_element(),

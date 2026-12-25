@@ -467,14 +467,15 @@ launch rules out the action (R-ETMN8). After a failed host refresh a retained ho
 otherwise available, with activity uncertain for Suspend. Stop and suspend needs current host details.
 
 Check activity once per host before either action that can suspend (R-BTHWQ). Check the marks, host phase and pending
-launches again after the reads and before dispatch. For Stop and suspend, compare with the action pressed or, once a
-question is open, the question as last shown. If a session that would have stopped has since been unmarked, hidden,
-deleted, retired or moved to another host, send nothing to its original host. Say that the selection changed on each
-other target there that is still marked and displayed. A row the action already excludes for its own or its host's
-reason shows that reason instead. These rows count as skipped, so the other hosts go on under R-BTHWQ. Confirming a
-reworded question accepts its shorter list (R-G7ACS). Hold every eligible marked session on a host for the duration of
-its request. If any marked sibling is locally busy, release the holds just taken there and send nothing to that host
-(R-87FAP).
+launches again after the reads and before dispatch. If Hosts is open or the session listing failed when the reads
+finish, send nothing (R-PTEYX) and say on each checked row that is still marked that the action was not started. A row
+with its own reason shows that reason instead. For Stop and suspend, compare with the action pressed or, once a question
+is open, the question as last shown. If a session that would have stopped has since been unmarked, hidden, deleted,
+retired or moved to another host, send nothing to its original host. Say that the selection changed on each other target
+there that is still marked and displayed. A row the action already excludes for its own or its host's reason shows that
+reason instead. These rows count as skipped, so the other hosts go on under R-BTHWQ. Confirming a reworded question
+accepts its shorter list (R-G7ACS). Hold every eligible marked session on a host for the duration of its request. If any
+marked sibling is locally busy, release the holds just taken there and send nothing to that host (R-87FAP).
 
 Suspend and Resume clear pending work on success or a 504 carry-on reply. Follow host updates for the latter. Report
 other failures on each affected row with the action name. For Stop and suspend, a 200 reports each Stop and the host's
@@ -494,6 +495,8 @@ test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::unmarkin
 test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_withheld_host_leaves_the_others_going,
 test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_host_that_loses_its_only_target_asks_nothing,
 test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_deleted_stop_target_only_narrows_an_open_question,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::opening_hosts_during_the_check_says_it_was_not_started,
+test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::a_listing_that_fails_during_the_check_says_it_was_not_started,
 test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::grouped_stop_holds_siblings_and_settles_each_result,
 test:crates/gui/farhelm-gui/src/session_list/bulk_environment_tests.rs::only_a_marked_deadline_is_neutral, review
 

@@ -29,6 +29,7 @@ use super::{
     tests::{Fixture, session},
 };
 use crate::{
+    environment_ui::EARLIER_CHECK,
     hosts::tests::{host, hosts},
     operations::{OpKey, Tone, Work},
     test_support::{self, click, focused_id, keys, press, release, settle, show_next_frame},
@@ -166,6 +167,67 @@ const READ: &str = "/api/sessions?host=2";
 const STOP: &str = "/api/hosts/2/stop-and-suspend";
 const SUSPEND: &str = "/api/hosts/2/suspend";
 const PAIR: [&str; 2] = ["session-row-a", "session-row-b"];
+/// The bar's Suspend button.
+const SUSPEND_ID: &str = "session-marked-suspend";
+
+// Focus while the check runs.
+
+/// Tab from the marked count to the bar's Suspend, as a keyboard user reaches it on every platform (a click focuses a
+/// button on Linux only).
+fn tab_to_suspend(list: &Entity<SessionList>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        let count = list.read(cx).marking.count_focus().clone();
+        crate::focus::focus_control(&count, &crate::focus::Mark::take(cx), window, cx);
+    });
+    settle(cx);
+    for _ in 0..12 {
+        if focused_id(cx).as_deref() == Some(SUSPEND_ID) {
+            return;
+        }
+        keys(cx, "tab");
+    }
+    panic!("Tab never reached Suspend, but {:?}", focused_id(cx));
+}
+
+/// Why this matters: someone working from the keyboard presses Suspend and waits. A button that is disabled for the
+/// wait drops focus, which then goes to the open session's terminal, and what they type next reaches its agent
+/// (R-0Q647, R-WDCMN).
+///
+/// Specified: with focus on the bar's Suspend, Enter keeps focus there in a frame drawn while the check runs. When the
+/// check finds something running, the question's Cancel returns focus to Suspend. When it finds nothing, focus goes to
+/// the marked count and one request goes out.
+#[gpui::test]
+fn a_check_keeps_focus_on_the_pressed_button(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[(idle("a"), 0)],
+        &fleet()[..2],
+        false,
+        &["session-row-a"],
+    );
+    for (found, then) in [(session("a"), SUSPEND_ID), (idle("a"), COUNT_ID)] {
+        tab_to_suspend(&list, cx);
+        keys(cx, "enter");
+        let [read] = wave(&mut fake, Method::Get, [READ]);
+        show_next_frame(cx);
+        assert!(
+            capture(&list, Verb::Suspend, cx).unavailable().is_some(),
+            "the premise: the check is running"
+        );
+        assert_eq!(focused_id(cx).as_deref(), Some(SUSPEND_ID));
+
+        let asks = then == SUSPEND_ID;
+        answer(&mut fake, read, &[found], cx);
+        assert_eq!(drawn(cx, "prompt-confirm"), asks);
+        if asks {
+            click(cx, "prompt-cancel");
+            assert!(commands(&mut fake).is_empty());
+        } else {
+            wave(&mut fake, Method::Post, [SUSPEND]);
+        }
+        assert_eq!(focused_id(cx).as_deref(), Some(then));
+    }
+}
 
 // Submission, sibling holds and per-row outcomes.
 
@@ -515,7 +577,13 @@ fn one_question_includes_quiet_hosts_and_skips(cx: &mut TestAppContext) {
         &[
             (session("a"), 0),
             (session("b").host(3), 0),
-            (session("c").host(1).title("local shell"), 0),
+            (
+                session("c")
+                    .host(1)
+                    .host_name("this machine")
+                    .title("local shell"),
+                0,
+            ),
         ],
         &fleet(),
         true,
@@ -548,6 +616,7 @@ fn one_question_includes_quiet_hosts_and_skips(cx: &mut TestAppContext) {
         ("bulk-env-skipped", "Skipped sessions stay marked"),
         ("bulk-env-other-y", "idle editor"),
         ("bulk-env-skip-c", "local shell"),
+        ("bulk-env-skip-c", "Local (this machine)"),
     ] {
         let text = label_of(cx, id).unwrap_or_else(|| panic!("missing {id}"));
         assert!(text.contains(words), "{text}");
@@ -1139,6 +1208,163 @@ fn a_host_that_loses_its_only_target_asks_nothing(cx: &mut TestAppContext) {
     answer(&mut fake, second, &[session("b").host(3)], cx);
     assert!(!drawn(cx, "prompt-confirm"));
     wave(&mut fake, Method::Post, ["/api/hosts/3/stop-and-suspend"]);
+}
+
+/// The line `key`'s row shows, `None` without one.
+fn outcome_line(key: &str, cx: &mut VisualTestContext) -> Option<String> {
+    label_of(cx, &format!("session-outcome-{key}"))
+}
+
+/// Why this matters: marks are never acted on while the list doesn't show them, so opening Hosts during the check stops
+/// the whole Suspend. Someone who comes back to a silent list believes their billed sandboxes are suspended
+/// (R-KS7NC, R-PTEYX).
+///
+/// Specified: of three checked sessions, one is unmarked before Hosts opens and one has its host suspended while it is
+/// open. The check then answers. No question opens and nothing is sent. Back in the list, the first says nothing, the
+/// second gives its own reason, and the third says it was not started and is still marked.
+#[gpui::test]
+fn opening_hosts_during_the_check_says_it_was_not_started(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[(idle("a"), 0), (idle("b"), 0), (idle("c").host(3), 0)],
+        &fleet(),
+        false,
+        &["session-row-a", "session-row-b", "session-row-c"],
+    );
+    begin(&list, Verb::Suspend, cx);
+    let [first, second] = wave(&mut fake, Method::Get, [READ, "/api/sessions?host=3"]);
+    click_with(cx, "session-row-b", ctrl());
+    assert!(!stored(&list, "b", cx), "the premise: b is unmarked");
+    click(cx, "hosts-panel-toggle");
+    assert!(drawn(cx, "hosts-panel"), "the premise: Hosts shows");
+    let mut suspended = environment_host(Provider::Container, suspended_at(1));
+    suspended.id = 3;
+    push_host(&mut fake, &suspended, cx);
+    answer(&mut fake, first, &[idle("a"), idle("b")], cx);
+    answer(&mut fake, second, &[idle("c").host(3)], cx);
+    assert!(!drawn(cx, "prompt-confirm"));
+    assert!(commands(&mut fake).is_empty());
+
+    click(cx, "hosts-panel-toggle");
+    assert_eq!(
+        outcome_line("a", cx).as_deref(),
+        Some("Suspend: not started. Try again.")
+    );
+    assert_eq!(outcome_line("b", cx), None);
+    let line = outcome_line("c", cx).expect("c says why");
+    assert!(line.contains(Blocker::WrongVerb.reason()), "{line}");
+    assert!(stored(&list, "a", cx) && stored(&list, "c", cx));
+}
+
+/// Why this matters: a second press leaves out a host whose check is still running. Without a word about it, someone
+/// would believe that the second action covers that host too, and the first check speaks only for the sessions it
+/// took, and only once it ends (R-87FAP, R-KS7NC).
+///
+/// Specified: a Suspend checks a, and a second one, with b on a's host and c elsewhere marked too, checks only c. At
+/// once, a and b say that an earlier check was still running. Hosts opens, and the checks answer in that order. Then a
+/// and c say they were not started, and b's line stays.
+#[gpui::test]
+fn overlapping_checks_each_explain_their_own_sessions(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[(idle("a"), 0), (idle("b"), 0), (idle("c").host(3), 0)],
+        &fleet(),
+        false,
+        &["session-row-a"],
+    );
+    begin(&list, Verb::Suspend, cx);
+    let [first] = wave(&mut fake, Method::Get, [READ]);
+    click_with(cx, "session-row-b", ctrl());
+    click_with(cx, "session-row-c", ctrl());
+    begin(&list, Verb::Suspend, cx);
+    let [second] = wave(&mut fake, Method::Get, ["/api/sessions?host=3"]);
+    for key in ["a", "b"] {
+        let line = outcome_line(key, cx).expect("the press says what it left out");
+        assert!(line.contains(EARLIER_CHECK), "{key}: {line}");
+    }
+    click(cx, "hosts-panel-toggle");
+    assert!(drawn(cx, "hosts-panel"), "the premise: Hosts shows");
+    answer(&mut fake, first, &[idle("a"), idle("b")], cx);
+    answer(&mut fake, second, &[idle("c").host(3)], cx);
+    assert!(commands(&mut fake).is_empty());
+
+    click(cx, "hosts-panel-toggle");
+    for key in ["a", "c"] {
+        let line = outcome_line(key, cx).expect("the row says it was not started");
+        assert!(line.contains("not started"), "{key}: {line}");
+    }
+    let line = outcome_line("b", cx).expect("b says why");
+    assert!(line.contains(EARLIER_CHECK), "{line}");
+}
+
+/// Why this matters: the second of two overlapping checks lists the first one's session as skipped. Writing that on its
+/// row again at the answer would replace what the first check has said since.
+///
+/// Specified: a Suspend checks a, and a second one, with c on another host marked too, checks c. The first finds that
+/// the user has moved on and says so on a. The second asks, listing a as skipped. Confirming suspends c's host, and a's
+/// line stays as it was.
+#[gpui::test]
+fn a_later_check_keeps_what_an_earlier_one_said(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[(session("a"), 0), (session("c").host(3), 0)],
+        &fleet(),
+        false,
+        &["session-row-a"],
+    );
+    begin(&list, Verb::Suspend, cx);
+    let [first] = wave(&mut fake, Method::Get, [READ]);
+    click_with(cx, "session-row-c", ctrl());
+    begin(&list, Verb::Suspend, cx);
+    let [second] = wave(&mut fake, Method::Get, ["/api/sessions?host=3"]);
+    answer(&mut fake, first, &[session("a")], cx);
+    let said = outcome_line("a", cx).expect("the premise: the first check said how it ended");
+    assert!(said.contains("not started"), "the premise: {said}");
+    answer(&mut fake, second, &[session("c").host(3)], cx);
+    assert!(drawn(cx, "prompt-confirm"), "the premise: the second asks");
+    click(cx, "prompt-confirm");
+    wave(&mut fake, Method::Post, ["/api/hosts/3/suspend"]);
+    assert_eq!(outcome_line("a", cx), Some(said));
+}
+
+/// Why this matters: a listing the helm could not read hides the marks just as Hosts does, and the user did nothing to
+/// cause it, so the silence would be even harder to explain (R-KS7NC, R-PTEYX).
+///
+/// Specified: with two sessions being checked on one host, the listing fails before the check answers. Nothing opens and
+/// nothing is sent. Once the listing is read again, both sessions are still marked and say they were not started.
+#[gpui::test]
+fn a_listing_that_fails_during_the_check_says_it_was_not_started(cx: &mut TestAppContext) {
+    let (mut fake, list, cx) = open(
+        cx,
+        &[(idle("a"), 0), (idle("b"), 0)],
+        &fleet()[..2],
+        false,
+        &PAIR,
+    );
+    begin(&list, Verb::Suspend, cx);
+    let [read] = wave(&mut fake, Method::Get, [READ]);
+    let mut failed = super::tests::listing_meta(&["a", "b"], 2, false);
+    failed.availability = farhelm_proto::ui_channel::Availability::Unavailable {
+        error: "the helm could not read its sessions".into(),
+    };
+    fake.push(super::tests::change(failed, &[], &[]));
+    settle(cx);
+    assert!(!drawn(cx, COUNT_ID), "the premise: no mark counts");
+    answer(&mut fake, read, &[idle("a"), idle("b")], cx);
+    assert!(!drawn(cx, "prompt-confirm"));
+    assert!(commands(&mut fake).is_empty());
+
+    fake.push(super::tests::change(
+        super::tests::listing_meta(&["a", "b"], 2, false),
+        &[],
+        &[],
+    ));
+    settle(cx);
+    for key in ["a", "b"] {
+        assert!(stored(&list, key, cx));
+        let line = outcome_line(key, cx).expect("the row says it was not started");
+        assert!(line.contains("not started"), "{line}");
+    }
 }
 
 /// Why this matters: unmarking a session during the check takes back the Stop the user asked for. Going on with its

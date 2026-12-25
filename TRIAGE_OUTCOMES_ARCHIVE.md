@@ -69667,3 +69667,73 @@ Entries are appended in the order they graduate and are otherwise kept as they w
   test, and say so in the rules. About 35 lines, tests included. The rule states the behavior.
 - Execution: Fixed as decided. Change `rqsyqsus`, bookmark `plan/approval-cards-tell-everything/06-resume-needs-yolo`,
   [#6321](https://github.com/scode/farhelm/pull/6321/changes).
+
+## opening-hosts-cancels-marked-suspend-silently.md
+
+- Outcome: `fix code`
+- Assessment: You mark several sandbox sessions, press Suspend, and open the Hosts panel while Farhelm is still checking
+  what is running there. Nothing gets suspended, and when you return to the session list nothing says so. The sessions
+  are still marked, but a billed sandbox you thought was suspended keeps running. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. crates/gui/farhelm-gui/src/session_list/bulk_environment.rs:405-422
+  `still_shown` clears every row when Hosts is shown or the listing is unavailable. `after_activity` (531-549) then
+  finds nothing offered and calls `action.explain(None)`, which loops over the now empty rows (320-331), so no line is
+  written. The 'not started. To confirm this action, try again.' branch is later and is not reached. This also applies
+  to a quiet Suspend that would have asked nothing. The same function empties the list on a failed session listing. Not
+  verified: How long the activity check takes in practice; source reading only. Bucket: `other`. `other` is right: short
+  window, marks are kept, nothing unasked happens.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
+  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
+  versus extreme complexity tradeoff."
+- Completion criteria: When the recheck empties the action because Hosts is open or the listing failed, leave the
+  existing 'not started' line on the rows that were being checked. The alternative is to carry on with a Suspend that
+  needs no question; that would go against the rule that hidden marks are never acted on. About 45 lines, tests
+  included.
+- Execution: Fixed as decided. Change `lstyuzmusklr`, bookmark
+  `plan/bulk-actions-cover-what-you-see/01-marked-suspend`,
+  [#6308](https://github.com/scode/farhelm/pull/6308/changes).
+
+## trailing-marked-bar-env-buttons-disabled-drops-focus.md
+
+- Outcome: `fix code`
+- Assessment: You mark sandbox sessions and press Suspend from the keyboard. The button is switched off while Farhelm
+  checks what is running, so the keyboard position jumps away from the bar, normally to the open session's terminal. If
+  a question follows and you cancel it, you are not returned to the button, and what you type next can go to the
+  terminal. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. marking.rs EnvControl::draw
+  renders the bar button with `.disabled(disabled)`, where disabled includes the running check
+  (bulk_environment.rs:209-222, set at 487-492 followed by a redraw). button.rs tracks focus only for an enabled button,
+  and its `busy` docs say it exists so that 'the button the user pressed is still where focus is when the work settles'.
+  So `environment_focused` (marking.rs:702-706) is false once a frame was drawn, and the intended hand-over of focus to
+  'N marked' in `after_activity` does not happen. Restart/Replace on the same bar uses `busy` for its wait. Corrected:
+  the finding does not say where focus goes; the coordinator's recovery sends it home. Not verified: Not run. If the
+  check answers before the next frame, focus is kept. Bucket: `other`. `other` is right. Stray typing into a terminal
+  needs the user not to notice the focus change.
+- Decision: One question settled 20 findings: "Should everything work with only the keyboard, and be read out by a
+  screen reader?" The maintainer chose "Fix them all" on 2026-12-24: Includes telling screen readers which controls are
+  unavailable, everywhere (about 120 lines and an addition to the interface toolkit). For this finding that means
+  `fix code`.
+- Completion criteria: Draw the bar's button as busy rather than disabled while its own check runs, keeping disabled for
+  other reasons. Add a test that draws a frame during the check. About 45 lines, tests included.
+- Execution: Fixed as decided. Change `lstyuzmusklr`, bookmark
+  `plan/bulk-actions-cover-what-you-see/01-marked-suspend`,
+  [#6308](https://github.com/scode/farhelm/pull/6308/changes).
+
+## trailing-bulk-env-skipped-rows-raw-host-name.md
+
+- Outcome: `fix code`
+- Assessment: You run a bulk action on sandboxes or containers and some sessions are skipped. Those rows show the host's
+  raw name, while the other rows show the name you know, such as "Local (this machine)". Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. session_list/bulk_environment.rs:145 uses the row's raw host name.
+  The ordinary bulk question (session_list/bulk.rs, about 321-344) uses the shared naming, which gives "Local (this
+  machine)" for the local host (hosts/identity.rs, about 107-113) and falls back to "Unknown host". R-MVW5B asks for the
+  "full host". Paths under crates/gui/farhelm-gui/src/. Bucket: `other`. `other` is right: confusing at most.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: Use the shared host naming for skipped rows as well, with a test. About 20 lines, tests included.
+- Execution: Fixed as decided. Change `lstyuzmusklr`, bookmark
+  `plan/bulk-actions-cover-what-you-see/01-marked-suspend`,
+  [#6308](https://github.com/scode/farhelm/pull/6308/changes).
