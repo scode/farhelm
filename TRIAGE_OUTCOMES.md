@@ -706,7 +706,7 @@
   versus extreme complexity tradeoff."
 - Completion criteria: In the refused branch, when the question is gone, show the refusal in the launcher the way the
   success branch shows its notice. About 55 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-environments-explain.md`
 
 ## trailing-launcher-start-recents-slot-keyed.md
 
@@ -1024,7 +1024,7 @@
   `fix code`.
 - Completion criteria: Give the sandbox question the same is-it-open check its two siblings have, and update its two
   callers. About 30 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-environments-explain.md`
 
 ## trailing-scrollable-question-drawn-bounds-clipping.md
 
@@ -1046,7 +1046,7 @@
 - Completion criteria: Require the button to be fully visible, judged after the pending scroll is applied; do it in the
   shared prompt code together with the plan's PR 6. A smaller shape fixes only the partial-visibility half. About 70
   lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-environments-explain.md`
 
 ## trailing-snapshot-build-buttons-missing-action-frame.md
 
@@ -1068,7 +1068,7 @@
   40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
 - Completion criteria: Accept a press on these build buttons only once the frame showing that button and recipe has been
   on screen, using the guard other Settings buttons use. About 110 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/recipes-and-containers-settings.md`
 
 ## trailing-reopened-runtime-lost-prompt-unwarned.md
 
@@ -1388,7 +1388,7 @@
   this finding that means `fix spec+code`. Rules to change: R-N67K8.
 - Completion criteria: End links at the ideographic and full-width stops, commas and closing brackets, for both web
   addresses and paths. About 50 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/terminal-links-open-whole.md`
 
 ## compose-key-types-intermediate-keys.md
 
@@ -1950,7 +1950,7 @@
   this finding that means `fix code`.
 - Completion criteria: Round the popover inward and clamp it on the device-pixel grid. Alternative: allow the fit check
   one device pixel of tolerance. About 55 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/menus-and-help-stay-clear.md`
 
 ## held-escape-on-launcher-list-discards-draft.md
 
@@ -1973,7 +1973,7 @@
   submenus, with a test. About 30 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests
   and docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings
   the item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-environments-explain.md`
 
 ## input-method-typing-not-counted-as-moving-on.md
 
@@ -4342,7 +4342,7 @@
   40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
 - Completion criteria: Return early from the reset while either answer is out, as the neighboring actions do, and check
   both in the save panel. About 25 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-environments-explain.md`
 
 ## trailing-launcher-template-heading-id-collision.md
 
@@ -4527,7 +4527,7 @@
   `fix spec+code`. Rules to change: R-SA17S.
 - Completion criteria: Give the dialog's body the existing scroll stop when it is shown, and note in R-SA17S that it
   then sits between the title and Cancel. About 30 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/session-pane-cards-offer-help.md`
 
 ## trailing-spec-for-check16-bare-basename-false-positive.md
 
@@ -4589,7 +4589,7 @@
   35 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting
   `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item back to the
   maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/menus-and-help-stay-clear.md`
 
 ## trailing-closed-run-cutoff-retraction-maybe-sent.md
 
@@ -4666,7 +4666,7 @@
   that means `fix code`.
 - Completion criteria: Update the waits to the current wording. Alternative: wait on element ids where they exist, so
   wording changes stop breaking scenes. About 25 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/menus-and-help-stay-clear.md`
 
 ## trailing-r-ejqpf-pick-vs-choose.md
 
@@ -4704,7 +4704,7 @@
   that means `fix code`.
 - Completion criteria: Restore the two points in the help and align the stale test copies. Alternatively change the two
   rules to match the shorter wording. About 25 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/menus-and-help-stay-clear.md`
 
 ## trailing-template-shortcut-help-drops-uniqueness.md
 
@@ -4741,7 +4741,7 @@
   that means `fix code`.
 - Completion criteria: Insert the button's current name in the three messages, as the neighbouring message does, and
   test one non-launch mode. About 30 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-environments-explain.md`
 
 ## trailing-restart-with-hardcodes-conversation-id.md
 
@@ -4795,7 +4795,7 @@
   that means `fix code`.
 - Completion criteria: Choose the header tooltip by phase, as the footer button does. Do it together with
   feedback-failure-claims-nothing-sent.md. About 12 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/menus-and-help-stay-clear.md`
 
 ## trailing-spec-rules-stale-after-5669-wording.md
 
@@ -4832,7 +4832,7 @@
   that means `fix code`.
 - Completion criteria: Say that a digit adds a numbered template only before a word is started. Needs the user-facing
   text review. About 10 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/menus-and-help-stay-clear.md`
 
 ## trailing-hook-band-copy-misstates-opt-in-and-suppression.md
 
@@ -4852,7 +4852,7 @@
   that means `fix code`.
 - Completion criteria: Say that conversation tracking isn't turned on for this session, and that the button hides both
   this hint and the setup offer when launching. The user-facing text review applies. About 20 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/session-pane-cards-offer-help.md`
 
 ## trailing-attachment-bad-reply-contradicts-itself.md
 
@@ -4888,7 +4888,7 @@
   that means `fix code`.
 - Completion criteria: Reword it, for example "Open tunnels pause while the host is offline and work again when it
   returns". About 8 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/menus-and-help-stay-clear.md`
 
 ## trailing-trash-confirmation-dangling-also.md
 
@@ -5289,7 +5289,7 @@
   `fix code`.
 - Completion criteria: Build the recovery button in the pane and pass it to the card, which wraps its failure line as
   the header does. About 50 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/session-pane-cards-offer-help.md`
 
 ## trailing-marked-bar-env-buttons-disabled-drops-focus.md
 
@@ -5720,7 +5720,7 @@
   For this finding that means `fix code`.
 - Completion criteria: Drop the animation handle when the launcher is hidden, as the recipe settings page does. About 25
   lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-environments-explain.md`
 
 ## trailing-window-geometry-zoom-regression-downgraded.md
 
@@ -5769,7 +5769,7 @@
   today?" The maintainer chose "Fix the six small ones, drop the rest" on 2026-12-24: Each needs up to about 25 lines.
   For this finding that means `fix code`.
 - Completion criteria: Send the shared type instead of the hand-written object. About 5 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/recipes-and-containers-settings.md`
 
 ## trailing-progress-pill-line-clamp-missing-ellipsis.md
 
@@ -5789,7 +5789,7 @@
   that means `fix code`.
 - Completion criteria: Add the ellipsis call beside the clamp, with a test for a long message. About 25 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-environments-explain.md`
 
 ## trailing-restart-with-wakes-host-shown-connected.md
 
@@ -5807,7 +5807,7 @@
   40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
 - Completion criteria: Add whether the press wakes the host to what was shown, so that a press on an outdated button is
   ignored, with a test. About 45 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-environments-explain.md`
 
 ## trailing-registered-sandbox-disk-advice-cannot-work.md
 
@@ -5846,7 +5846,7 @@
   that means `fix code`.
 - Completion criteria: Give the closed control the chosen recipe's full help, or let only the label shrink so the size
   always shows. About 50 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-environments-explain.md`
 
 ## trailing-review-page-unknown-fields-untested.md
 
@@ -7632,7 +7632,7 @@
 - Completion criteria: After a reset, and on attach with no scrollback, have the host send an empty scrollback message
   that carries the next line's number; the app already accepts one. Or have the app drop the selection when the
   numbering first becomes known. About 45 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/terminal-links-open-whole.md`
 
 ## dot-lookalikes-missing-from-table.md
 
@@ -7675,7 +7675,7 @@
   this finding that means `fix code`.
 - Completion criteria: Read the whole wrapped line up to the limit that already applies to file paths, so that long
   addresses work; or, at the least, offer no link when the address is cut at the limit. About 55 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/terminal-links-open-whole.md`
 
 ## trailing-colon-blocks-file-link.md
 
@@ -7697,7 +7697,7 @@
 - Completion criteria: Strip one colon that follows a line or line:column suffix before stripping the suffix, in both
   places that judge the token. The broader shape also strips a bare label colon ("Modified src/main.rs:") and updates
   the test that pins it. About 35 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/terminal-links-open-whole.md`
 
 ## two-long-paths-joined-as-one.md
 
@@ -7721,7 +7721,7 @@
 - Completion criteria: Offer the two separate paths again when the host doesn't find the joined file, or refuse to join
   when the lower row is a path in its own right. Refusing is simpler but breaks a real break in the middle of a folder
   path, whose rest also looks like a path. About 90 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/terminal-links-open-whole.md`
 
 ## parenthesis-cuts-printed-address.md
 
@@ -7744,7 +7744,7 @@
 - Completion criteria: Allow these characters inside an address, and drop an unbalanced closing parenthesis or a
   trailing quote, '!' or '*' from its end. This can share one change with the bold-address finding. About 55 lines,
   tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/terminal-links-open-whole.md`
 
 ## bold-markdown-address-keeps-asterisk.md
 
@@ -7764,7 +7764,7 @@
   this finding that means `fix code`.
 - Completion criteria: Don't let an address end in an asterisk, with tests for the three examples. It is one character
   in the pattern, best done together with the parenthesis finding. About 15 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/terminal-links-open-whole.md`
 
 ## mac-ctrl-option-enter-not-sent.md
 
@@ -7996,7 +7996,7 @@
   that means `fix code`.
 - Completion criteria: Check whether the button accepts clicks instead of the flag nothing sets. About 8 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-gui-sessions.md`
 
 ## settings-token-clear-warning-silent.md
 
@@ -9032,7 +9032,7 @@
   that means `fix code`.
 - Completion criteria: Show the checking text only while an answer is still due. With no recipe chosen show nothing, and
   with an answer lacking the recipe say it is not available on that host. About 30 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-environments-explain.md`
 
 ## folder-refusal-mark-survives-reconnect.md
 
@@ -9069,7 +9069,7 @@
   that means `fix code`.
 - Completion criteria: Add changed marks for the wrapper and for Custom flags, drawn beside their editors. About 60
   lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-environments-explain.md`
 
 ## app-switch-wipes-typed-model.md
 
@@ -9459,7 +9459,7 @@
   picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
   40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
 - Completion criteria: Exempt only the visible part of the row, with a test. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/menus-and-help-stay-clear.md`
 
 ## screen-reader-focus-escapes-open-dialog.md
 
@@ -9537,7 +9537,7 @@
 - Completion criteria: Apply the check that list help already uses to sidebar help, with a test. About 50 lines, tests
   included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not counting `TRIAGE_OUTCOMES.md`,
   the queue removal or the changelog fragment), execution blocks and brings the item back to the maintainer.
-- Execution: pending
+- Execution: planned in `plans/queue/menus-and-help-stay-clear.md`
 
 ## transcript-help-gone-after-crossing-link.md
 
@@ -9571,7 +9571,7 @@
   `fix code`.
 - Completion criteria: Hide the control in the same update as the action, and use a mouse press instead of a key press.
   About 12 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-gui-sessions.md`
 
 ## automatic-pick-opens-session-being-deleted.md
 
@@ -9615,7 +9615,7 @@
 - Completion criteria: Freeze the session's host with the question and check that host at the answer, as bulk Stop does,
   so the Stop is sent. The smaller shape is to leave a refusal note, though it would sit on a hidden row. About 50
   lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/session-pane-cards-offer-help.md`
 
 ## slow-restart-row-spinner-frozen.md
 
@@ -9633,7 +9633,7 @@
   For this finding that means `fix code`.
 - Completion criteria: Count a restart as waiting work in the sidebar too, as the header does, with a test. About 25
   lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/session-pane-cards-offer-help.md`
 
 ## hidden-row-yolo-question-disables-header.md
 
@@ -9658,7 +9658,7 @@
 - Completion criteria: Draw a row question in the open session's header (or its card) while its row is not listed. A
   smaller alternative is to give the disabled buttons a reason that says a Replace question is waiting on the session's
   row. About 60 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/session-pane-cards-offer-help.md`
 
 ## replace-yolo-answer-launches-changed-settings.md
 
@@ -9947,7 +9947,7 @@
   that means `fix code`.
 - Completion criteria: In compact mode, name and explain the clock with the deletion's own words when there is one, and
   use them in the compact row's description. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/recipes-and-containers-settings.md`
 
 ## narrow-row-test-cannot-see-age-pushed-out.md
 
@@ -9968,7 +9968,7 @@
   `fix code`.
 - Completion criteria: Assert that the age track's right edge lies inside the row's item, and that the painted title
   ends in an ellipsis. About 10 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-gui-sessions.md`
 
 ## manual-unread-erased-by-app-restart.md
 
@@ -10030,7 +10030,7 @@
   40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
 - Completion criteria: Arm the existing held-key guard in `catch_escape` when it cancelled a drag, as the sweep does,
   and extend the existing Escape test with a held repeat. About 25 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/session-pane-cards-offer-help.md`
 
 ## sweep-header-growth-changes-marked-range.md
 
@@ -10149,7 +10149,7 @@
   that means `fix code`.
 - Completion criteria: Use the shared name in each of these places and let the quick switcher's search match it. About
   110 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/launcher-environments-explain.md`
 
 ## environment-sessions-show-internal-resource-name.md
 
@@ -10248,7 +10248,7 @@
   40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
 - Completion criteria: Pass the wanted state from the drawn button to the save. Two quick presses would then both ask
   for the same state, where today the second undoes the first. About 25 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/session-pane-cards-offer-help.md`
 
 ## rail-tooltip-drops-build-string-isolation.md
 
@@ -10269,7 +10269,7 @@
   that means `fix code`.
 - Completion criteria: Have the rail's status words build a host sentence instead of a string, so the version stays
   isolated; extend the existing isolation test to a too-new host. About 60 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/session-pane-cards-offer-help.md`
 
 ## avatar-sign-in-words-hide-connected-phase.md
 
@@ -10290,7 +10290,7 @@
 - Completion criteria: Keep the connection words and add the sign-in words when the connection itself is not what waits
   for sign-in ('Connected; waiting for sign-in'). The alternative is to state in the rules that sign-in replaces the
   words on the rail too. About 40 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/session-pane-cards-offer-help.md`
 
 ## avatar-marks-test-ignores-sign-in-key.md
 
@@ -10324,7 +10324,7 @@
   that means `fix code`.
 - Completion criteria: Use one small shared helper for the CPU count in both places, with a test. About 25 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/recipes-and-containers-settings.md`
 
 ## right-to-left-row-cut-to-few-characters.md
 
@@ -10635,7 +10635,7 @@
   that means `fix code`.
 - Completion criteria: Use the existing failed-deletion sentence on this card, and add a test for the failed case. About
   20 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/session-pane-cards-offer-help.md`
 
 ## held-interaction-signal-drop-untested.md
 
@@ -10654,7 +10654,7 @@
   `fix code`.
 - Completion criteria: Add a test: hold a signal back, make the session stop waiting, let the delay pass, and expect no
   send. About 25 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-gui-sessions.md`
 
 ## ssh-destination-shown-behind-alias.md
 
@@ -10722,7 +10722,7 @@
   `fix code`.
 - Completion criteria: Add a table of the missing host states that asserts heading, explanation and diagnostics, in the
   same change as the card's wording fixes. About 80 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-gui-sessions.md`
 
 ## late-tab-closed-by-open-delete-question.md
 
@@ -10764,7 +10764,7 @@
 - Completion criteria: Leave it to that queued plan, which rewrites this behavior and its tests. Otherwise add two tests
   that go through the real window and tab events. About 60 lines, tests included. Do this after the plan
   `keep-dictated-speech`, which changes the same code. (With `voice-send-waits-forever-for-microphone.md`.)
-- Execution: pending
+- Execution: planned in `plans/queue/tests-gui-sessions.md`
 
 ## spare-help-overstates-discard.md
 
@@ -11018,7 +11018,7 @@
   `fix code`.
 - Completion criteria: Draw Delete and Refresh as busy instead of disabled while the deletion runs, as the sandbox list
   already does, with a test. About 25 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/recipes-and-containers-settings.md`
 
 ## close-during-recipe-delete-drops-edits.md
 
@@ -11055,7 +11055,7 @@
   that means `fix code`.
 - Completion criteria: Leave out the 'rebuild it' half when the recipe's base can't be built as a snapshot. About 30
   lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/recipes-and-containers-settings.md`
 
 ## recipe-line-hides-running-preparation.md
 
@@ -11074,7 +11074,7 @@
   that means `fix code`.
 - Completion criteria: Show the running preparation first in both places, or have the helm leave the reason out while a
   job runs. About 70 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/recipes-and-containers-settings.md`
 
 ## recipe-editor-misses-new-credential.md
 
@@ -11091,7 +11091,7 @@
   For this finding that means `fix code`.
 - Completion criteria: Read the credentials again when the Recipes page is shown with an editor open. About 50 lines,
   tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/recipes-and-containers-settings.md`
 
 ## leftover-cleanup-message-never-clears.md
 
@@ -11109,7 +11109,7 @@
   For this finding that means `fix code`.
 - Completion criteria: Remember which item the message is about and drop it once a later successful read no longer lists
   that item. Simpler shape: drop it whenever the user presses Refresh. About 80 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/recipes-and-containers-settings.md`
 
 ## older-listing-revives-deleted-container.md
 
@@ -11125,7 +11125,7 @@
   For this finding that means `fix code`.
 - Completion criteria: Start a new round for the read after a deletion so older answers are ignored. Take care that
   pending host-check refusals of the old round are not dropped with it. About 35 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/recipes-and-containers-settings.md`
 
 ## sandbox-cleanup-end-not-shown.md
 
@@ -11426,7 +11426,7 @@
   that means `fix code`.
 - Completion criteria: Drop the note or reword it to "Sending failed", for every failure. Alternative: keep "Nothing was
   sent" only for failures known to happen before the send. About 15 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/menus-and-help-stay-clear.md`
 
 ## held-cut-key-starts-template-sequence.md
 
@@ -11903,7 +11903,7 @@
   40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
 - Completion criteria: Record a link press only for the first click of a series, plus a test. About 25 lines, tests
   included.
-- Execution: pending
+- Execution: planned in `plans/queue/terminal-links-open-whole.md`
 
 ## option-click-link-sends-arrow-keys.md
 
@@ -11918,7 +11918,7 @@
   40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
 - Completion criteria: Skip the cursor move when a link press is pending, or alternatively not open the link when Option
   is held. About 25 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/terminal-links-open-whole.md`
 
 ## attachment-failure-strip-unbounded.md
 
@@ -11958,7 +11958,7 @@
   `fix code`.
 - Completion criteria: Click before the redraw using the existing helper, and check that nothing opens. About 35 lines,
   tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/tests-gui-sessions.md`
 
 ## attachment-message-click-opens-link.md
 
@@ -11994,7 +11994,7 @@
   40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
 - Completion criteria: Let the message take the click and dismiss itself, while the wheel still scrolls the terminal. Do
   it with attachment-message-click-opens-link.md. About 80 lines, tests included.
-- Execution: pending
+- Execution: planned in `plans/queue/terminal-links-open-whole.md`
 
 ## non-utf-file-name-altered-on-upload.md
 
@@ -12253,7 +12253,7 @@
   rarity/consequence versus extreme complexity tradeoff." Rules to change: R-5QGED.
 - Completion criteria: Take the mark when the waiting time ends instead of at release (presses in the terminal already
   cancel the hint), and say so in the rule. About 35 lines, tests included. The rule states the behavior.
-- Execution: pending
+- Execution: planned in `plans/queue/terminal-links-open-whole.md`
 
 ## confined-agent-template-edit-untested.md
 
