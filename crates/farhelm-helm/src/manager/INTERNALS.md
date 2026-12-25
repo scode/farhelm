@@ -90,7 +90,8 @@ refreshed, and the reconnection trail in the helm's log. The registry's tables l
 - R-PA1T9: A refresh a hint caused always raises a feed event, even when the cache compares equal.
 - R-7TRZ7: A hint stays pending until a refresh that started after it completes; while one is pending, a refresh the
   helm discarded because one of its own seeded writes overtook it is retried as soon as the gap allows, not left to the
-  poll.
+  poll. A discarded refresh never publishes success of its own: one that succeeded leaves the host's published refresh
+  result as it was, and one that failed publishes the failure.
 - R-9HWHF: The 30-second backstop poll raises an event only on change. It picks up missed hints (bugs) and hints delayed
   by saturation (accepted gap, R-B18YY).
 - R-611TM: A refresh that fails while a hint is pending retries after 3 seconds, a waiting session's ntfy alert gets a
@@ -409,8 +410,13 @@ enforced_by: test:crates/farhelm-helm/src/manager.rs::a_hint_refreshes_at_once_a
 
 ### R-7TRZ7: When a hint is answered
 
+A discarded refresh is no evidence that the recorded list is current. A supervisor that reports itself sealed on a host
+that is not a disposable environment is a failure, also when the refresh is discarded. The seen mark's time (R-E3168),
+Suspend's question (R-0QQ0X) and idle suspension (R-4EN7D) read the published result.
+
 enforced_by: test:crates/farhelm-helm/src/manager.rs::a_pending_hint_survives_a_discarded_refresh,
-test:crates/farhelm-helm/src/manager.rs::a_hint_sent_during_the_handshake_is_still_pending
+test:crates/farhelm-helm/src/manager.rs::a_hint_sent_during_the_handshake_is_still_pending,
+test:crates/farhelm-helm/src/manager.rs::a_discarded_refresh_keeps_the_published_health
 
 ### R-9HWHF: The backstop poll
 

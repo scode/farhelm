@@ -4181,7 +4181,8 @@ async fn mark_read_of_a_working_session_covers_activity_held_back_before_it() {
 /// Specified: Mark read on a session of an unreachable host still records
 /// the activity stamp it was given and bumps the feed, but records no mark
 /// time; nor does a mark once the host is connected again but its first
-/// refresh is still held; once that refresh completes, a mark records one.
+/// refresh is still held, or was discarded because a seeded write overtook it
+/// (R-7TRZ7); once a refresh is kept, a mark records one.
 #[farhelm_testtrace::test]
 async fn mark_read_on_an_unreachable_host_records_no_mark_time() {
     let (builder, host) = rest_harness::FleetBuilder::new()
@@ -4202,6 +4203,19 @@ async fn mark_read_on_an_unreachable_host_records_no_mark_time() {
         .await_state(host, |state| state.phase() == "unreachable-reprobing")
         .await;
     let uri = harness.session_uri(host, "/api/sessions/away/seen");
+    // The cached row, for the marks made while the host's listing is held: the
+    // detail route asks a connected host for a listing of its own, which would
+    // wait behind the held one until it times out.
+    let listed_row = async || {
+        let (_, listing) = get_json(&harness, "/api/sessions").await;
+        listing["sessions"]
+            .as_array()
+            .expect("the list serves its rows")
+            .iter()
+            .find(|row| row["title"] == "away")
+            .cloned()
+            .unwrap_or_else(|| panic!("the host's recorded session must be listed: {listing}"))
+    };
 
     let before = harness.manager.events().revision();
     let (status, reply) = put_json(
@@ -4221,6 +4235,7 @@ async fn mark_read_on_an_unreachable_host_records_no_mark_time() {
     );
 
     harness.fleet.edit(host, |script| script.reachable = true);
+    let served = harness.fleet.host_requests(host);
     let release = harness.fleet.hold_next_list(host);
     assert!(
         harness.manager.retry_now(host).await.unwrap(),
@@ -4244,14 +4259,52 @@ async fn mark_read_on_an_unreachable_host_records_no_mark_time() {
     )
     .await;
     assert_eq!(status, axum::http::StatusCode::OK, "{reply}");
-    let (_, detail) = get_json(&harness, &harness.session_uri(host, "/api/sessions/away")).await;
+    let row = listed_row().await;
     assert_eq!(
-        detail.get("seen_marked_at"),
+        row.get("seen_marked_at"),
         None,
         "connected but not yet refreshed still serves the old list"
     );
 
+    // Discard the first refresh with a seeded write. The second refresh's
+    // arrival at its own hold proves that the first one was published. The
+    // first has to be at its hold before the second hold is set, which would
+    // otherwise take its place.
+    harness.fleet.await_host_requests(host, served + 1).await;
+    let current = harness.manager.status(host).expect("connected host");
+    harness
+        .manager
+        .remember_session(
+            &crate::manager::SessionClaim {
+                host,
+                is_session_owned: current.is_session_owned,
+                entry_uuid: current.entry_uuid.clone(),
+                incarnation: current.incarnation,
+                identity: Some("seen-identity".into()),
+            },
+            &store::CachedRow::new(host, rest_harness::session("seeded", 200)).unwrap(),
+        )
+        .await
+        .expect("the seed commits while the first refresh is held");
+    let retry = harness.fleet.hold_next_list(host);
+    harness.manager.refresh_now(host);
     let _ = release.send(());
+    harness.fleet.await_host_requests(host, served + 2).await;
+    let (status, reply) = put_json(
+        &harness,
+        &uri,
+        serde_json::json!({ "seen_activity_at": 100 }),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK, "{reply}");
+    let row = listed_row().await;
+    assert_eq!(
+        row.get("seen_marked_at"),
+        None,
+        "a discarded refresh recorded no list, so the old one is still served"
+    );
+
+    let _ = retry.send(());
     harness
         .await_state(host, |state| {
             matches!(

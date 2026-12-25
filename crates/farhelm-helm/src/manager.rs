@@ -315,6 +315,8 @@ pub enum UnreachableCause {
 /// Continuing to serve on either would mean a host that reads as connected
 /// while every refresh it makes is doomed identically.
 struct RefreshStep {
+    /// How this refresh itself went, which also paces retries. `serve` does
+    /// not publish an `Ok` when `discarded` is set.
     health: RefreshHealth,
     /// Fresh raw readings from an accepted list, never durable retained status.
     /// None means this refresh added no evidence for the alert policy.
@@ -380,9 +382,11 @@ enum LiveSessions {
 /// answering perfectly well look unreachable.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RefreshHealth {
-    /// Connected, but the first refresh has not completed yet.
+    /// Connected, but the helm has not kept any refresh of this connection yet.
     Pending,
-    /// The last refresh drained cleanly.
+    /// The last refresh the helm kept drained cleanly. One it discarded
+    /// (see [`RefreshStep::discarded`]) says nothing here, since the list it
+    /// brought was not recorded (R-7TRZ7).
     ///
     /// "Drained", not "cached": a host with no identity to bind a cache
     /// write to reaches this variant too, having listed its sessions live
@@ -394,8 +398,9 @@ pub enum RefreshHealth {
         /// How many sessions the walk returned in total, across pages.
         sessions: usize,
     },
-    /// The last refresh failed; the PREVIOUS cache is still in place. See
-    /// [`HostActor::refresh_once`] for why nothing is wiped on failure.
+    /// A refresh failed, and the helm has kept none since; the PREVIOUS cache
+    /// is still in place. See [`HostActor::refresh_once`] for why nothing is
+    /// wiped on failure.
     Failed { error: String },
 }
 
@@ -6829,6 +6834,10 @@ impl HostActor {
         // paced; the poll, a user's refresh and a nudge race the gap and
         // never wait on it.
         let mut last_hint_refresh: Option<tokio::time::Instant> = None;
+        // The health this connection last published. A discarded refresh
+        // that succeeded publishes this again instead of its own (R-7TRZ7):
+        // the recorded list is still the one this health describes.
+        let mut kept_health = RefreshHealth::Pending;
         loop {
             // Marked seen here, so a hint arriving during this refresh shows
             // up as a change afterwards and gets a refresh of its own.
@@ -6897,6 +6906,10 @@ impl HostActor {
             if answers_hint {
                 answered = hints_at_start;
             }
+            // A failure is news whether or not the refresh was kept.
+            if !(discarded && refresh_ok) {
+                kept_health = step.health;
+            }
             #[cfg(test)]
             self.before_refresh_publication().await;
             // Guarded rather than unconditional: the nudge check above and
@@ -6910,7 +6923,7 @@ impl HostActor {
                 HostState::Connected {
                     identity: identity.clone(),
                     build_version: build_version.clone(),
-                    last_refresh: step.health,
+                    last_refresh: kept_health.clone(),
                 },
                 Some(Arc::clone(&client)),
                 step.live,
@@ -7318,10 +7331,10 @@ impl HostActor {
             // A create seeded this host's cache while the walk was in
             // flight, so this replacement is built from a snapshot that
             // predates a session the caller has already been told about.
-            // Skipping is the honest resolution: the walk itself succeeded
-            // (so the connection is healthy and the count is real), and the
-            // NEXT refresh — which starts after the seed — is authoritative
-            // within one interval.
+            // Skipping is the honest resolution: the NEXT refresh, which
+            // starts after the seed, is authoritative within one interval.
+            // The walk itself succeeded, and `Ok` here says only that: it
+            // paces retries, and `serve` does not publish it (R-7TRZ7).
             debug!(
                 sessions,
                 "a session was seeded while this walk was in flight; keeping the newer cache"
@@ -10068,6 +10081,9 @@ mod tests {
         /// journey through this side, not the supervisor's arithmetic
         /// (pinned in farhelm-supervisor).
         truncated: bool,
+        /// The `sealed` flag the peer's reply carries: the supervisor saying
+        /// that it refuses every new session for good.
+        sealed: bool,
         /// When set, every `ListSessions` is refused with this message as
         /// an `Internal` error — the shape a record too large to ship
         /// produces on a real supervisor (`build_list_reply`'s refusal,
@@ -10137,6 +10153,7 @@ mod tests {
                 identity: Some("identity-a".to_string()),
                 sessions: Vec::new(),
                 truncated: false,
+                sealed: false,
                 list_error: None,
                 silent_hello: false,
                 silent_browser: false,
@@ -10636,7 +10653,7 @@ mod tests {
             };
         }
         ControlMsg::SessionList {
-            sealed: false,
+            sealed: script.sealed,
             req_id,
             sessions: script.sessions.clone(),
             truncated: script.truncated,
@@ -13789,6 +13806,143 @@ mod tests {
             "the retried refresh answering the hint",
         )
         .await;
+    }
+
+    /// Spec: a refresh thrown away because a seeded write overtook it leaves
+    /// the host's published refresh result as it was, whether that is Pending,
+    /// Failed or Ok. If what it learned is a failure (an ordinary host whose
+    /// supervisor is sealed), it publishes that failure.
+    ///
+    /// Why: the discarded list was never recorded, so it is no evidence that
+    /// the recorded one is current. Reporting success dated a mark-read as if
+    /// the user had seen work the helm had not listed yet, and let Suspend
+    /// skip its question.
+    ///
+    /// Every refresh waits at the gate, and a change hint stays pending
+    /// through each discarded one. The retry it causes starts only after the
+    /// discarded refresh was published, so its arrival is the moment to look.
+    #[farhelm_testtrace::test]
+    async fn a_discarded_refresh_keeps_the_published_health() {
+        let (hint, _) = broadcast::channel(8);
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        let (hint_for_setup, gate_for_setup) = (hint.clone(), Arc::clone(&gate));
+        let fixture = fixture(quiet_cadence(), |store, transport| async move {
+            let host = store
+                .add_ssh_host("discarding.example", None, None)
+                .await
+                .unwrap();
+            transport.set_script(
+                host,
+                Script {
+                    identity: Some("discarding-peer".to_string()),
+                    sessions: vec![session("steady", 100)],
+                    hint_sender: Some(hint_for_setup),
+                    hint_after_hello: true,
+                    list_gate: Some(gate_for_setup),
+                    ..Script::default()
+                },
+            );
+        })
+        .await;
+        let host = fixture.store.list_hosts().await.unwrap()[1].id;
+        let arrived = async |n: usize| {
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while fixture.transport.requests(host).len() < n {
+                    // sleep-ok: polling pace behind the request log, which alone decides readiness
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("list request {n} must arrive"));
+        };
+        // Record another session while a refresh is parked at the gate, so
+        // that refresh is discarded once the gate lets it answer.
+        let seed = async |id: &str| {
+            let current = fixture.manager.status(host).expect("connected host");
+            let claim = SessionClaim {
+                host,
+                is_session_owned: current.is_session_owned,
+                entry_uuid: current.entry_uuid.clone(),
+                incarnation: current.incarnation,
+                identity: Some("discarding-peer".to_string()),
+            };
+            fixture
+                .manager
+                .remember_session(
+                    &claim,
+                    &crate::store::CachedRow::new(host, session(id, 200)).unwrap(),
+                )
+                .await
+                .expect("the seed commits");
+        };
+        let health = || match fixture.manager.status(host).expect("connected host").state {
+            HostState::Connected { last_refresh, .. } => last_refresh,
+            other => panic!("the host must stay connected: {other:?}"),
+        };
+        let settled = async |expected: fn(&RefreshHealth) -> bool| {
+            tokio::time::timeout(
+                Duration::from_secs(10),
+                fixture.manager.wait_for_state(host, |state| {
+                    matches!(state, HostState::Connected { last_refresh, .. } if expected(last_refresh))
+                }),
+            )
+            .await
+            .expect("the kept refresh is published")
+            .expect("actor is running");
+        };
+
+        // The peer copies the script when a request arrives, so each edit
+        // below applies from the NEXT request on.
+        arrived(1).await;
+        assert_eq!(
+            health(),
+            RefreshHealth::Pending,
+            "premise: nothing kept yet"
+        );
+        fixture
+            .transport
+            .edit(host, |script| script.list_error = Some("no list".into()));
+        seed("during-the-first").await;
+        gate.add_permits(1);
+        arrived(2).await;
+        assert_eq!(health(), RefreshHealth::Pending);
+
+        // The retry is refused, so the helm has a failure to keep.
+        fixture
+            .transport
+            .edit(host, |script| script.list_error = None);
+        gate.add_permits(1);
+        settled(|health| matches!(health, RefreshHealth::Failed { .. })).await;
+        let failed = health();
+        hint.send(()).expect("the peer is subscribed");
+        arrived(3).await;
+        seed("after-a-failure").await;
+        gate.add_permits(1);
+        arrived(4).await;
+        assert_eq!(health(), failed);
+
+        // A kept success, then a discarded walk that found another count.
+        gate.add_permits(1);
+        settled(|health| *health == RefreshHealth::Ok { sessions: 1 }).await;
+        fixture.transport.edit(host, |script| {
+            script.sessions = vec![session("steady", 100), session("second", 150)];
+        });
+        hint.send(()).expect("the peer is subscribed");
+        arrived(5).await;
+        fixture.transport.edit(host, |script| script.sealed = true);
+        seed("after-a-success").await;
+        gate.add_permits(1);
+        arrived(6).await;
+        assert_eq!(health(), RefreshHealth::Ok { sessions: 1 });
+
+        // This one learned something bad about the supervisor itself.
+        seed("during-the-sealed-one").await;
+        gate.add_permits(1);
+        arrived(7).await;
+        assert!(
+            matches!(health(), RefreshHealth::Failed { error } if error.contains("(sealed)")),
+            "a discarded refresh must still report a sealed supervisor"
+        );
     }
 
     /// Spec: a hint the supervisor sends during the handshake, before the

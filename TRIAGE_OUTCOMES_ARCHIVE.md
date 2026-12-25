@@ -74314,3 +74314,27 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `okyqxnoy`, bookmark
   `plan/host-commands-do-not-wait/02-opener-time-limit`,
   [#6442](https://github.com/scode/farhelm/pull/6442/changes).
+
+## trailing-discarded-refresh-sets-refresh-health-ok.md
+
+- Outcome: `fix code`
+- Assessment: Farhelm sometimes throws away a session list it just fetched because something changed meanwhile, yet
+  still treats that computer's list as current. If the previous update had failed, marking a session read could hide
+  work the user has not seen, and Suspend could skip its question about running sessions. Confirmed. Checked on main
+  (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm-helm/src/manager.rs ~7111-7125 and ~7151-7172 return
+  RefreshHealth::Ok together with discarded: true. session_mute.rs:56-65 (seen_mark_time) and
+  crates/gui/farhelm-gui/src/session_list/environment.rs (the check behind Suspend) both trust that health. The
+  invalidating counter is raised at manager.rs:2955 and 3051. The mark time only moves forward, so a wrongly dated mark
+  is not corrected later. R-E3168 and R-0QQ0X both require the last refresh to have succeeded; neither mentions a
+  discarded one. Not verified: How long the window lasts before the repeated refresh. It needs a failed refresh, then a
+  discarded one, then a user action in between. Not executed. Bucket: `other`. 'other' fits: suspended processes resume,
+  so no work is lost, and the timing is very narrow.
+- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
+  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
+  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
+  that means `fix code`.
+- Completion criteria: When a refresh is discarded, keep the health that was published before it instead of reporting
+  success. About 60 lines, tests included.
+- Execution: Fixed as decided. Change `yslrukkp`, bookmark
+  `plan/host-commands-do-not-wait/03-discarded-refresh-health`,
+  [#6443](https://github.com/scode/farhelm/pull/6443/changes).

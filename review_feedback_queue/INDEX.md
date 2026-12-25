@@ -1385,10 +1385,6 @@ consequences.
   — Spec text: `R-1P2ZG` (`service/sweep/CONTRACT.md:385`) still says sandbox/container Error sessions never delete with
   consent to stop their agent, contradicting `R-399SH` and `R-P529B` for ended direct Errors.
 
-- [`trailing-discarded-refresh-sets-refresh-health-ok.md`](trailing-discarded-refresh-sets-refresh-health-ok.md) — A
-  discarded first or post-failure host refresh (`seed_epoch` mismatch in `manager.rs`) still publishes
-  `RefreshHealth::Ok`, letting `seen_mark_time` (`session_mute.rs:56`) vouch for unfetched pre-outage activity.
-
 - [`trailing-spec-for-since-omits-newly-routed-tag-on-escalation.md`](trailing-spec-for-since-omits-newly-routed-tag-on-escalation.md)
   — Maintainer tooling: `scripts/spec-for:3311` (`--diff --since`) omits the `(newly routed since <prev>)` reason tag
   when a path escalates tier (`INDEX` -> `SUMMARY`) with an unchanged reason string.
