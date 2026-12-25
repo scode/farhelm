@@ -32,6 +32,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-12-20 (R-43KJ4, R-ZZXEG, R-RMDS0): The maintainer approved changing the `farhelm agent hosts` state
   `tensorlake-changing` to `environment-changing` within schema 8. The phase moved to the environment contract. The
   agent instructions never named the old value.
+- 2026-12-25 (R-RMDS0): the listings write the characters a table spells out as JSON escapes, still within schema
+  version 8, because an escape changes no decoded value. The maintainer decided the fix on 2026-12-24 and approved the
+  rule's wording on 2026-12-25; source: triage outcome `agent-json-listings-print-raw-hidden-characters.md` and the
+  `agent-commands-answer-cleanly` plan.
 
 ## Hyphen-leading values
 

@@ -26,8 +26,9 @@
 //! escaped character as `<U+XXXX>` through [`notation`] and [`escaped`]. Other
 //! surfaces keep a notation their own readers expect: the command line writes
 //! `\u{202e}` and `\x1b` inside fields whose backslashes it escapes first, so an
-//! agent parsing `farhelm agent sessions` reads one unambiguous form, and logs
-//! replace with `_`.
+//! agent parsing `farhelm agent sessions` reads one unambiguous form (the
+//! `--json` listings use JSON's own escapes, so a program decodes the real
+//! value, R-RMDS0), and logs replace with `_`.
 
 use std::borrow::Cow;
 

@@ -1247,25 +1247,9 @@ consequences.
   app, the approval card for a remote agent's localhost link says that the link points to the user's own machine, and
   Allow opens whatever runs there.
 
-- [`long-prompt-file-refused-as-not-utf-eight.md`](long-prompt-file-refused-as-not-utf-eight.md) — `read_initial_prompt`
-  (`farhelm/src/main.rs:1264`) cuts a prompt file at 64 KiB before decoding it, so a too-long file with non-ASCII text
-  can be refused as not UTF-8 and the limit is never named.
-
-- [`agent-json-listings-print-raw-hidden-characters.md`](agent-json-listings-print-raw-hidden-characters.md) —
-  `print_agent_listing` (`farhelm/src/main.rs:2977`) leaves DEL, C1 controls and bidi or invisible characters from other
-  hosts' titles and folders raw in `--json`, though the table form escapes them.
-
-- [`agent-clone-help-says-this-session.md`](agent-clone-help-says-this-session.md) — The clone help
-  (`farhelm/src/main.rs:483`, 486) says omitted `--cwd` and `--title` copy "this session's", which elsewhere means the
-  caller, while the clone copies the source session's.
-
 - [`checkout-config-host-number-not-shown.md`](checkout-config-host-number-not-shown.md) —
   `farhelm helm checkout-config --host` takes an internal number (`farhelm/src/main.rs:1349`) that no listing shows, and
   refusals and confirmations name no host, so a post-clone command can be saved for the wrong machine.
-
-- [`agent-manual-omits-open-url-approval-wait.md`](agent-manual-omits-open-url-approval-wait.md) — The agent manual
-  (`agent_instructions.rs:255`) lists the commands that wait for approval without `open-url`, so an agent can run it
-  with a short timeout and be cut off while the user's card is still up (`R-RS4TZ`).
 
 - [`uninstall-leaves-grok-and-antigravity-hooks.md`](uninstall-leaves-grok-and-antigravity-hooks.md) — The consent text
   for Farhelm's Grok and Antigravity hooks (`farhelm-gui/src/hook_setup.rs`, `consent()`) says that they quietly do

@@ -457,61 +457,6 @@
   lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/slash-menu-keeps-the-pick.md`
 
-## long-prompt-file-refused-as-not-utf-eight.md
-
-- Outcome: `fix code`
-- Assessment: You start a session with a long message from a file, in a language with accents or non-Latin letters. The
-  file is over the size limit, but Farhelm says it is not valid text, so you look for an encoding problem that does not
-  exist. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. read_initial_prompt
-  (crates/farhelm/src/main.rs ~1257-1270) reads up to one byte past the limit and decodes it as text in the same step.
-  When that cut falls inside a multi-byte character, decoding fails before the size check, and the message is "cannot
-  read a UTF-8 prompt". Files whose cut falls between characters get the correct size message. Not verified: Not run.
-  Bucket: `other`. `other` is right: the refusal is correct, only its reason is wrong.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Read the bytes, check the size, and only then decode. Add a test with a multi-byte character at
-  the limit. About 20 lines, tests included.
-- Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
-
-## agent-json-listings-print-raw-hidden-characters.md
-
-- Outcome: `fix code`
-- Assessment: An agent or you list sessions in the machine-readable form. If a title or another machine's text contains
-  hidden or direction-changing characters, they reach the terminal unchanged and can make a line look different from
-  what it says. The normal table shows them safely. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
-  reproduced. crates/farhelm/src/main.rs:2991-3007 writes the reply with serde_json::to_string, which escapes ordinary
-  control characters but not C1 controls or bidirectional and invisible characters. The table path uses safe_cell and
-  is_presentation_unsafe (crates/farhelm/src/text.rs:86). R-GAA80 covers only the table. R-EGXWB keeps control
-  characters out of titles, so for titles only invisible and direction-changing characters remain; other text comes from
-  a remote machine. Not verified: Whether a common terminal acts on C1 controls sent as UTF-8 text. Bucket: `other`.
-  `other` fits as display confusion. `highest` would need a common terminal that obeys these characters and a
-  compromised machine.
-- Decision: One question settled 13 findings: "Should a question or approval always show everything you are agreeing
-  to?" The maintainer chose "Fix all" on 2026-12-24: Every question and card shows the whole action and what it leads
-  to, or says what it can't show. Where Farhelm no longer knows what was reported, it withdraws the request and says so.
-  For this finding that means `fix code`.
-- Completion criteria: Write those characters as JSON escapes. Programs decode the same value, and the terminal shows
-  nothing misleading. About 40 lines, tests included.
-- Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
-
-## agent-clone-help-says-this-session.md
-
-- Outcome: `fix code`
-- Assessment: An agent reads the built-in help for copying a session. It says the folder and title come from the agent's
-  own session, but they come from the session being copied, so the new session may open in a folder the agent did not
-  expect. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. crates/farhelm/src/main.rs
-  (~486-491) says for both options "omitted copies this session's." The command requires an explicit source, and the
-  agent manual (crates/farhelm/src/agent_instructions.rs ~235-236) correctly says the source's values are inherited.
-  R-7K4D5 says clone "copies an explicitly named source". Bucket: `other`. `other` is right: help wording only.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Change both lines to say the source session's folder and title. About 2 lines, tests included.
-- Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
-
 ## checkout-config-host-number-not-shown.md
 
 - Outcome: `fix code`
@@ -531,27 +476,6 @@
 - Completion criteria: Smallest: show each machine's name beside its number in the refusal, the confirmations and the
   settings output. Larger: accept the machine's name too, about 100 lines and a rule change. About 30 lines, tests
   included.
-- Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
-
-## agent-manual-omits-open-url-approval-wait.md
-
-- Outcome: `fix code`
-- Assessment: An agent asks Farhelm to open a link for you. Its instructions list the actions that wait for your
-  approval but leave out links, so the agent may use a short time limit and give up before you have answered the
-  question on your screen. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
-  crates/farhelm/src/agent_instructions.rs (~255-256) lists "spawn, create, clone, rename, stop, restart, delete and the
-  template writes" as waiting up to 9 minutes. Links appear only later, as something one permission does not cover.
-  R-RS4TZ lists opening a link among the verbs that wait. The prompt verb is also absent from the list, but on purpose:
-  it is turned off, and a test keeps it out. Bucket: `other`. `other` is right: an annoyance with an easy retry. What
-  settles it: R-TFNEP: the manual "says … that acting verbs may wait up to nine minutes for the user (so run them with a
-  long enough timeout …)". R-RS4TZ: "The acting verbs are … `prompt` and `open-url` …. Each goes through the helm and
-  waits for the user's approval."
-- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
-  item": the text quoted above states the required behavior, and main contradicts it.
-- Completion criteria: Add opening a link to the list of actions that wait, and add the phrase to the existing manual
-  test. About 5 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and docs, not
-  counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the item back
-  to the maintainer.
 - Execution: planned in `plans/queue/agent-commands-answer-cleanly.md`
 
 ## suspended-card-golden-readiness-check-inert.md

@@ -41,7 +41,7 @@ use agent_client::{
 use anyhow::Context as _;
 use clap::{Parser, Subcommand, ValueEnum};
 use farhelm_proto::AgentReply;
-use render::{host_cell, quoted, render_agent_reply, safe_cell, truncation_notice};
+use render::{host_cell, listing_json, quoted, render_agent_reply, safe_cell, truncation_notice};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -488,10 +488,12 @@ enum AgentCmd {
         /// always asks.
         #[arg(long, value_name = "NAME")]
         host: Option<String>,
-        /// Working directory; omitted copies this session's.
+        /// Working directory; omitted copies the source session's. Not for
+        /// a sandbox or container session: its copy starts in its new home
+        /// or its own checkout.
         #[arg(long, value_name = "DIR")]
         cwd: Option<String>,
-        /// Display title; omitted copies this session's.
+        /// Display title; omitted copies the source session's.
         #[arg(long, value_name = "TITLE")]
         title: Option<String>,
         /// Retry key: the same key creates the session only once.
@@ -1263,6 +1265,9 @@ fn parse_agent_prompt(text: &str) -> Result<String, String> {
 /// Materialize one bounded UTF-8 message for initial or running-agent prompts.
 /// Reading the cap plus one byte also bounds stdin. Approval and any create
 /// retry digest see these contents, never a path that could change while waiting.
+///
+/// The size is judged before the text is decoded. A read that stops at the cap can end inside a multi-byte character,
+/// and decoding first would call a message that is only too long invalid UTF-8.
 fn read_initial_prompt(path: &Path) -> Result<String, String> {
     use std::io::Read;
     let reader: Box<dyn Read> = if path == Path::new("-") {
@@ -1270,11 +1275,17 @@ fn read_initial_prompt(path: &Path) -> Result<String, String> {
     } else {
         Box::new(std::fs::File::open(path).map_err(|e| format!("cannot read prompt file: {e}"))?)
     };
-    let mut text = String::new();
+    let cap = farhelm_proto::launcher::TEMPLATE_FIELDS_CAP;
+    let mut bytes = Vec::new();
     reader
-        .take((farhelm_proto::launcher::TEMPLATE_FIELDS_CAP + 1) as u64)
-        .read_to_string(&mut text)
-        .map_err(|e| format!("cannot read a UTF-8 prompt: {e}"))?;
+        .take((cap + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("cannot read the prompt: {e}"))?;
+    if bytes.len() > cap {
+        return Err(farhelm_proto::launcher::INITIAL_PROMPT_TOO_LONG.into());
+    }
+    let text =
+        String::from_utf8(bytes).map_err(|e| format!("the prompt is not valid UTF-8: {e}"))?;
     parse_initial_prompt(&text)
 }
 
@@ -3013,7 +3024,7 @@ fn print_agent_listing(verb: farhelm_proto::AgentVerb, json: bool) -> anyhow::Re
             },
             "reply": reply,
         });
-        println!("{}", serde_json::to_string(&envelope)?);
+        println!("{}", listing_json(&envelope)?);
         return Ok(());
     }
     print!("{}", render_agent_reply(&reply)?);
