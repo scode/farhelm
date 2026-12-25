@@ -696,13 +696,19 @@ async fn a_shell_child_can_report_first_until_its_codex_parent_reports() {
 /// actual-resume checks below make that failure observable as history from a
 /// child (or a missing child history), not merely as a changed internal id.
 ///
+/// Two of the nested reports, both sent from a shell, run again while a clear
+/// is still pending, when no saved transcript stands behind the binding and
+/// only the process pin can refuse them.
+///
 /// The first launch is deliberately stranded before publication. Its hook's
 /// report must wait on disk rather than be applied without an in-memory entry
 /// or recorded terminal address, and the replacement supervisor that publishes the session
 /// must apply it, through the full ownership contract, before the rest of the
 /// journey.
 /// Once B is bound, even another valid foreground report must not silently
-/// rebind its exact file to a different persistent thread.
+/// rebind its exact file to a different persistent thread. A Restart that
+/// finds such a file refuses and withdraws the offer (R-816JY), until a new
+/// report proves B again.
 #[farhelm_testtrace::test]
 async fn nested_native_codex_reports_cannot_replace_the_foreground_conversation() {
     let fixture = crate::structured_launches::fake_harness();
@@ -1182,21 +1188,48 @@ async fn nested_native_codex_reports_cannot_replace_the_foreground_conversation(
         "a refused Resume must not stop or relaunch the foreground process"
     );
 
-    send_and_wait(
-        &h.client,
-        channel,
-        &mut stream,
-        &mut seen,
-        "nested-ephemeral",
-        "CODEX-NESTED:ephemeral:",
-    )
-    .await;
-    let pending_child = marker_id(&seen, "CODEX-NESTED:ephemeral:");
-    assert_ne!(
-        pending_child, cleared_b,
-        "an unrelated reporter must not reuse B's identity"
-    );
-    assert_nested_hook_reached_supervisor(&h, &session.id, &pending_child).await;
+    // The two shell shapes again, now over the pending clear. Each report
+    // would be admitted if the shell were the foreground: the persisted one
+    // carries a verified record, and the fileless one is a clear like B's.
+    // So the refusal has to name the pin.
+    let pending_binding = durable_binding(h.state.path(), &session.id).await;
+    for (command, kind, source) in [
+        ("nested-shell-persisted", "persisted", "startup"),
+        ("nested-shell-fileless", "fileless", "clear"),
+    ] {
+        let log_offset = std::fs::read(&shell_log)
+            .expect("read prior hook outcomes")
+            .len();
+        let shell_from = seen.len();
+        send_and_wait(
+            &h.client,
+            channel,
+            &mut stream,
+            &mut seen,
+            command,
+            "CODEX-NESTED-SHELL:",
+        )
+        .await;
+        let pending_child = marker_id(&seen[shell_from..], &format!("CODEX-NESTED-SHELL:{kind}:"));
+        assert_ne!(
+            pending_child, cleared_b,
+            "an unrelated reporter must not reuse B's identity"
+        );
+        assert_hook_reply_since(
+            &h.sup,
+            &shell_log,
+            log_offset,
+            &pending_child,
+            source,
+            "pinned process",
+        )
+        .await;
+        assert_eq!(
+            durable_binding(h.state.path(), &session.id).await,
+            pending_binding,
+            "a refused {kind} report must leave the pending clear's binding untouched"
+        );
+    }
     wait_for_offer(
         &h.client,
         &session.id,
@@ -1439,7 +1472,8 @@ async fn nested_native_codex_reports_cannot_replace_the_foreground_conversation(
 
     // A changed persistent thread is discovered at Restart. Listing retains
     // its admitted offer, and compact must not bless the replacement. Restart
-    // refuses without relaunching; a later selecting report can restore B.
+    // refuses without relaunching and withdraws the offer; only a later
+    // selecting report restores it.
     let record_path = records.path().join(format!("{cleared_b}.jsonl"));
     let original_record = std::fs::read_to_string(&record_path).expect("read B's owned transcript");
     let (header, history) = original_record
@@ -1490,6 +1524,14 @@ async fn nested_native_codex_reports_cannot_replace_the_foreground_conversation(
             .kind(),
         farhelm_proto::ErrorKind::Conflict
     );
+    // Only Restart's own check of the file says this. The compact report may
+    // still be queued. If a fault let it withdraw the offer, which R-3ZMF0
+    // rules out, Restart would refuse with the same kind and the checks below
+    // could not tell.
+    assert!(
+        refusal.to_string().contains("missing or inconsistent"),
+        "{refusal:#}"
+    );
     assert_eq!(
         listed(&h.client, &session.id).await.notifications,
         mismatch_notifications,
@@ -1504,6 +1546,15 @@ async fn nested_native_codex_reports_cannot_replace_the_foreground_conversation(
             .generation,
         mismatch_generation,
         "a mismatched record launches no generation"
+    );
+    // The refusal stored the withdrawal; the list shows it after the next
+    // pass. Checked before the record is restored, so that the Resume offer
+    // awaited below can only come from the new report.
+    h.sup.reconcile_for_test().await;
+    assert_eq!(
+        listed(&h.client, &session.id).await.restart_offer,
+        farhelm_proto::RestartOffer::NotCaptured,
+        "a Restart that found another conversation must withdraw the offer"
     );
     std::fs::write(&record_path, original_record).expect("restore B's original owned transcript");
     send_and_wait(
