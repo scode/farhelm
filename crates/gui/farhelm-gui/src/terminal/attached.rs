@@ -463,6 +463,9 @@ pub struct AttachedTerminal {
     select: Option<SelectGesture>,
     /// A primary press on a link, until its release decides whether it was a click.
     link_press: Option<LinkPress>,
+    /// A press on the attachment messages, of any button, until the pointer shows whether it is a click or a drag
+    /// ([`AttachedTerminal::strip_press_moved`]).
+    strip_press: Option<MouseDownEvent>,
     /// Another tab or session was chosen and this terminal hasn't been drawn since ([`AttachedTerminal::tab_hidden`]).
     hidden: bool,
     /// Where the pointer last rested over the grid (window coordinates), by which a destination display is anchored.
@@ -708,6 +711,7 @@ impl AttachedTerminal {
             scrollbar_hold: None,
             select: None,
             link_press: None,
+            strip_press: None,
             hidden: false,
             hover_point: None,
             disclosure: None,
@@ -791,6 +795,7 @@ impl AttachedTerminal {
             self.leave_voice_target(Stopped::Disconnected, cx);
             self.select = None;
             self.link_press = None;
+            self.strip_press = None;
             self.refusal_target = None;
             // Dropping the task drops the paste still reading the clipboard, and the earlier ones it waits on, as
             // retiring the terminal does.
@@ -1044,11 +1049,7 @@ impl AttachedTerminal {
         // The screen can move under a still pointer without scrolling (lifted for the exit line or the status band, or
         // the pane moved), which leaves the hovered cell naming another row: look again where the pointer is. The view
         // skips the lookup when the cell is unchanged, so this costs nothing frame to frame.
-        if self.pointer_over
-            && self.select.is_none()
-            && self.reporting == 0
-            && self.link_press.is_none()
-        {
+        if self.pointer_over && !self.pressing() {
             self.hover_link_at(Some(pointer), cx);
         }
     }
@@ -1817,9 +1818,10 @@ impl AttachedTerminal {
     }
 
     /// Forget a primary press that hasn't been released: its link click, its selection and the drag-copy notice it may
-    /// raise (R-DVRZ1). Text the press itself selected is complete, so it's copied as its release would have done. A
-    /// drag's unfinished highlight goes instead, since nothing copied it. Unlike [`AttachedTerminal::set_inert`], this
-    /// keeps a pending paste and a notice already up. A press the program took through mouse reporting stays its own.
+    /// raise (R-DVRZ1). A press held over the attachment messages goes too, whatever its button. Text the press itself
+    /// selected is complete, so it's copied as its release would have done. A drag's unfinished highlight goes instead,
+    /// since nothing copied it. Unlike [`AttachedTerminal::set_inert`], this keeps a pending paste and a notice already
+    /// up. A press the program took through mouse reporting stays its own.
     ///
     /// Leave `press_visibility` alone. When another press is what cancels this one, capture may already have recorded
     /// the display for that new press, and without the record a link that must show its destination would never open.
@@ -1828,6 +1830,7 @@ impl AttachedTerminal {
     /// link's display closed, and dropping it can let the display come back.
     fn cancel_gesture(&mut self, cx: &mut Context<Self>) {
         self.drag_notice.pressed = None;
+        self.strip_press = None;
         let link = self.link_press.take();
         if link.is_none() && self.select.is_none() {
             return;
@@ -2448,9 +2451,11 @@ impl Render for AttachedTerminal {
                     // appear would miss them. Outside a drag they return at once.
                     // A press the program's mouse reporting took is followed the same way.
                     let moved = owner.clone();
-                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                         if phase == DispatchPhase::Bubble {
                             let _ = moved.update(cx, |owner, cx| {
+                                // First, since it may start the drag that the others then follow.
+                                owner.strip_press_moved(event, window, cx);
                                 owner.link_press_moved(event.position);
                                 owner.report_moved(event, cx);
                                 owner.drag_moved(event, cx);
@@ -2477,6 +2482,8 @@ impl Render for AttachedTerminal {
                             return;
                         }
                         let _ = released.update(cx, |owner, cx| {
+                            // Released in place: a click on the attachment messages, which does nothing.
+                            owner.strip_press = None;
                             owner.report_released(event, cx);
                             if event.button == MouseButton::Left {
                                 owner.drag_notice_released(event, cx);
@@ -2535,7 +2542,8 @@ impl Render for AttachedTerminal {
             .or_else(|| self.files.read(cx).status_line(cx));
         let tunnel_notice = tunnels::notice_line(&self.tunnels, window, cx);
         // The attachments' strip, over the bottom right of the grid's area: it takes no room, so it never resizes the
-        // program, and leaves every press to the grid under it. Under the veil it is no Tab stop.
+        // program. It blocks no press, but a click there does nothing ([`AttachedTerminal::press`]). Under the veil it
+        // is no Tab stop.
         // While dictating, stack both in the same absolute box. A failure
         // can wrap to several lines and must not cover the Send button.
         let voice = crate::voice::overlay::for_surface(cx.entity_id(), cx).filter(|_| !self.inert);
@@ -2861,8 +2869,13 @@ fn link_web_target(link: &TerminalLink) -> Option<String> {
 
 impl AttachedTerminal {
     /// The view cell under `position` (window coordinates) for links, as (column, row) of what is shown: `None` off
-    /// the shown screen (the old app's `linkCell`). Unlike a selection's position, nothing clamps to the edge.
+    /// the shown screen (the old app's `linkCell`). Unlike a selection's position, nothing clamps to the edge. Also
+    /// `None` where the attachment messages lie over the screen: a link the user can't see is not one they point at
+    /// or click (R-2VP7A, R-QGTVP).
     fn link_cell(&self, position: Point<Pixels>, cx: &App) -> Option<(u16, u16)> {
+        if self.attachments.read(cx).covers(position) {
+            return None;
+        }
         let origin = self.grid_origin?;
         let view = self.committed.as_ref()?.read(cx);
         let placement = self.placement(view, cx)?;
@@ -2972,6 +2985,14 @@ impl AttachedTerminal {
     /// `interceptLinkPress`): a printed web address or a program's hyperlink to one.
     fn withholds_press(link: &TerminalLink, cx: &App) -> bool {
         LinkClick::current(cx) == LinkClick::Intercept && link_web_target(link).is_some()
+    }
+
+    /// Whether a press that began in this terminal is still held, during which the hovered link stays as it was.
+    fn pressing(&self) -> bool {
+        self.link_press.is_some()
+            || self.strip_press.is_some()
+            || self.select.is_some()
+            || self.reporting != 0
     }
 
     /// The pointer moved during a press on a link: once it is farther than [`CLICK_JITTER`] from the press, the press
@@ -3387,7 +3408,7 @@ impl AttachedTerminal {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let pressing = self.link_press.is_some() || self.select.is_some() || self.reporting != 0;
+        let pressing = self.pressing();
         self.request_tunnels(cx);
         self.follow_files(cx);
         let wanted = self
@@ -4258,12 +4279,10 @@ impl AttachedTerminal {
         Some(Position { line, col })
     }
 
-    /// A press of any button on the grid. With mouse reporting off, or with the forcing modifier held, a primary press
-    /// starts a local selection: a click an empty one at the nearest boundary (which clears what was selected), a
-    /// double click the word, a triple click the soft-wrapped line, Alt off a Mac a rectangle, and Shift with a
-    /// selection already there extends it (the old app's `startSelection`, from xterm.js 6.0.0's `SelectionService`;
-    /// MIT, notices in `farhelm-input-mapping`'s LICENSE-PORTED). Under mouse reporting a press without the forcing
-    /// modifier, of any button, is the running program's ([`AttachedTerminal::report_press`]) and selects nothing.
+    /// A press of any button in the terminal. One on the attachment messages is only remembered: a click there is on a
+    /// message, whatever lies under it, so nothing is selected, opened or reported unless the press turns out to start
+    /// a drag ([`AttachedTerminal::strip_press_moved`]). Any other is the grid's at once
+    /// ([`AttachedTerminal::grid_press`]).
     fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.hidden {
             return;
@@ -4282,6 +4301,58 @@ impl AttachedTerminal {
         if let Some(shown) = &mut self.disclosure {
             shown.pressed = true;
         }
+        if self.attachments.read(cx).covers(event.position) {
+            self.strip_press = Some(event.clone());
+            return;
+        }
+        self.grid_press(event, window, cx);
+    }
+
+    /// The pointer moved during a press on the attachment messages. Reaching another cell more than [`CLICK_JITTER`]
+    /// away makes it a drag, which is the terminal's (R-QGTVP): the press now does what it would have done on the
+    /// grid, where it went down, and the caller hands on the move that follows it. A drag selects from there or
+    /// extends what is selected, or is reported to a program that asked for the mouse. The distance matters as well as
+    /// the cell, because a click close to a cell's edge often crosses it, and the program would then hear that click.
+    ///
+    /// It counts as a single press however quickly it followed another, and never as the quick Alt-click that moves
+    /// the program's cursor: both act on the text under the pointer, which the messages hide. A move with no button
+    /// down is a release the window never delivered, so the press is dropped.
+    fn strip_press_moved(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(press) = &self.strip_press else {
+            return;
+        };
+        let held = event.pressed_button.is_some();
+        let moved = event.position - press.position;
+        let click = f32::from(moved.x).hypot(f32::from(moved.y)) <= CLICK_JITTER
+            || self.cell_at(event.position, cx) == self.cell_at(press.position, cx);
+        if held && click {
+            return;
+        }
+        let Some(press) = self.strip_press.take().filter(|_| held) else {
+            return;
+        };
+        let press = MouseDownEvent {
+            click_count: 1,
+            ..press
+        };
+        self.grid_press(&press, window, cx);
+        if let Some(gesture) = &self.select {
+            gesture.quick.set(false);
+        }
+    }
+
+    /// A press of any button on the grid. With mouse reporting off, or with the forcing modifier held, a primary press
+    /// starts a local selection: a click an empty one at the nearest boundary (which clears what was selected), a
+    /// double click the word, a triple click the soft-wrapped line, Alt off a Mac a rectangle, and Shift with a
+    /// selection already there extends it (the old app's `startSelection`, from xterm.js 6.0.0's `SelectionService`;
+    /// MIT, notices in `farhelm-input-mapping`'s LICENSE-PORTED). Under mouse reporting a press without the forcing
+    /// modifier, of any button, is the running program's ([`AttachedTerminal::report_press`]) and selects nothing.
+    fn grid_press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(view) = self.committed.clone() else {
             return;
         };
@@ -4612,8 +4683,10 @@ impl AttachedTerminal {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // A drag in progress ends: its anchor would otherwise rebuild a selection over this one at the next move.
+        // A drag in progress ends: its anchor would otherwise rebuild a selection over this one at the next move. So
+        // does a press on the attachment messages, which is a drag that hasn't started.
         self.select = None;
+        self.strip_press = None;
         if let Some(view) = &self.committed {
             view.update(cx, |view, cx| view.select_all(cx));
         }

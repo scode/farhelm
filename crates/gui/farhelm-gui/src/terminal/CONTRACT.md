@@ -83,7 +83,8 @@ hovers and clicks) is in `INTERNALS.md`.
 **Attachment messages**
 
 - R-QGTVP: A terminal's attachment messages cover a bounded part of it and scroll past that, with every line reachable
-  by pointer and by keyboard unless the terminal is inert (R-W4PPP).
+  by pointer and by keyboard unless the terminal is inert (R-W4PPP). A click on them opens no link, selects no text
+  under them and is not passed to the program; a drag that starts or ends there is the terminal's.
 
 **Text size and host frame**
 
@@ -230,9 +231,19 @@ The terminal's key context doesn't cover the strip, so Shift+Tab from the contro
 Tab in the terminal stays the program's (R-Y35VV). A wheel turn over a strip that has more to show is the strip's alone;
 over one that shows everything it is the terminal's.
 
+A click there is on a message, whatever lies under it: text and links the user can't see are not what was clicked
+(R-2VP7A). A drag passes through because the strip covers rows the user may want to copy, or that a program with the
+mouse drew. It starts where the button went down, and that press counts as a single one, never as a double or triple
+click or an Alt-click that moves the cursor. Small pointer jitter is still a click (R-Y6G4A).
+
 enforced_by: test:attached/tests.rs::many_attachment_messages_leave_most_of_the_terminal_in_view,
 test:attached/tests.rs::a_wheel_turn_over_an_overflowing_strip_is_the_strips,
 test:attached/tests.rs::a_wheel_turn_over_a_strip_that_fits_is_the_terminals,
+test:attached/tests.rs::a_click_on_an_attachment_message_opens_no_link_under_it,
+test:attached/tests.rs::a_click_on_an_attachment_message_selects_and_types_nothing,
+test:attached/tests.rs::a_drag_from_or_to_an_attachment_message_selects,
+test:attached/tests.rs::a_program_with_the_mouse_hears_drags_on_an_attachment_message_and_no_clicks,
+test:attachments/tests.rs::a_recordings_upload_draws_no_strip_over_the_terminal,
 test:attachments/tests.rs::the_strip_is_read_with_the_keyboard_from_outside_the_terminal,
 test:attachments/tests.rs::focus_goes_to_the_terminal_when_the_strip_it_was_on_goes
 

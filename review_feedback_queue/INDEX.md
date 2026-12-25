@@ -3140,10 +3140,6 @@ consequences.
   `a_click_right_after_output_changed_the_path_is_judged_on_the_new_text` (`terminal/files/tests.rs:1373`) lets GPUI
   draw before the click, so the guards it names (`R-M5XPE`) never decide.
 
-- [`attachment-message-click-opens-link.md`](attachment-message-click-opens-link.md) — `attachments::strip`
-  (`terminal/attachments.rs:317`) takes no pointer input, so a click on the attachment message opens a printed address
-  it hides, or goes to a program using the mouse (`R-2VP7A`, `R-G9KB0`).
-
 - [`top-message-click-acts-underneath.md`](top-message-click-acts-underneath.md) — `message_line`
   (`terminal/disclosure.rs:289`) does not occlude, so the click that dismisses a failed download or refused link also
   opens a printed address, or toggles a transcript heading, hidden under it (`R-G9KB0`).

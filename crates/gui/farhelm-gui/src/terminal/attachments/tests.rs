@@ -2155,6 +2155,33 @@ fn a_press_on_the_strip_is_one_on_the_terminal_for_focus(cx: &mut TestAppContext
     }
 }
 
+/// Why this matters: a dictated recording uploads through the same queue as files, but its own bar reports it. A strip
+/// drawn for it would be an empty box over the terminal that takes the clicks meant for the program (R-QGTVP).
+/// Specified: while only a recording uploads no strip is drawn, and the place where the last one was drawn belongs to
+/// the terminal again. A file upload before it is what gives the strip a place to be remembered at.
+#[gpui::test]
+fn a_recordings_upload_draws_no_strip_over_the_terminal(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let covered = |h: &mut Harness<'_>, at| {
+        h.cx.update(|_, cx| h.owner.read(cx).attachments().read(cx).covers(at))
+    };
+    h.paste(vec![file(real_file().to_str().unwrap())]);
+    let on_strip = test_support::center(h.cx, STRIP_ID);
+    assert!(covered(&mut h, on_strip), "the premise: a strip lies there");
+    let answer = h.upload(UploadSource::File(real_file()), "Cargo.toml");
+    h.answer(answer, Ok("/state/Cargo.toml".into()));
+    h.sent();
+
+    let _uploading = h.record();
+    let words = test_support::label(h.cx, "voice-kept-status").unwrap();
+    assert!(words.starts_with("Uploading the recording…"), "{words}");
+    let drawn = test_support::frame(h.cx)
+        .into_iter()
+        .any(|node| node.element_id.as_deref() == Some(STRIP_ID));
+    assert!(!drawn, "the bar alone reports a recording");
+    assert!(!covered(&mut h, on_strip));
+}
+
 /// Why this matters: what the strip says can go while the user is reading it, and keyboard focus left on nothing would
 /// swallow the next keys (R-S0XCJ). Specified: with focus on a strip that holds only the not-connected refusal, the
 /// reconnect that takes the refusal away puts focus in the terminal.

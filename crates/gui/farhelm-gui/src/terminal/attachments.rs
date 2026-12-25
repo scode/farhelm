@@ -412,10 +412,10 @@ enum Place {
     /// It stays clear of the terminal's own scrollbar ([`SCROLLBAR_WIDTH`], a column the grid leaves free), or the thumb
     /// that says the strip has more to show would lie on the bar, and dragging it would scroll the terminal.
     ///
-    /// The terminal is under it, so it doesn't take focus from a press ([`focus::OnPress::Keep`]) and hides nothing
-    /// from the pointer: the press and the drag it may start are the terminal's too, as the old `pointer-events: none`
-    /// had it. The one thing it keeps for itself is a wheel turn while it has more to show
-    /// ([`Attachments::takes_wheel`]).
+    /// The terminal is under it, so it doesn't take focus from a press ([`focus::OnPress::Keep`]) and blocks nothing
+    /// from the pointer. The terminal still gets every press and asks what the strip covers: a click there does
+    /// nothing, while a drag is the terminal's as if the strip weren't there ([`Attachments::covers`], R-QGTVP). A
+    /// wheel turn is the strip's while it has more to show ([`Attachments::takes_wheel`]).
     ///
     /// The owner puts it in a box as large as the terminal, which these shares are of.
     Overlay,
@@ -1417,13 +1417,17 @@ impl Attachments {
     /// a strip with more lines than it shows. GPUI scrolls the strip but passes the event on, so without this the same
     /// turn would also scroll the terminal's history or reach its program. A strip already at the end it is turned
     /// toward keeps the turn too, or a user reading to its last line would start moving the terminal without noticing.
+    pub(crate) fn takes_wheel(&self, position: Point<Pixels>) -> bool {
+        self.covers(position) && self.scroll.max_offset().y > px(0.)
+    }
+
+    /// Whether the strip is drawn over `position` (window coordinates), so that a click there is on a message and not
+    /// on what the terminal shows under it (R-QGTVP).
     ///
     /// The bounds are the ones the strip was last drawn at, kept by its scroll state for as long as this lives, so they
     /// count only while a strip is shown.
-    pub(crate) fn takes_wheel(&self, position: Point<Pixels>) -> bool {
-        self.shown()
-            && self.scroll.max_offset().y > px(0.)
-            && self.scroll.bounds().contains(&position)
+    pub(crate) fn covers(&self, position: Point<Pixels>) -> bool {
+        self.shown() && self.scroll.bounds().contains(&position)
     }
 
     /// The strip's scroll state, for tests that check what it shows.
