@@ -6101,6 +6101,21 @@ done
     }
 }
 
+/// Check that bulk Replace refused because the agent had named a conversation
+/// the session never recorded, and says so with the way on, rather than that
+/// it could not tell, which trying again would answer.
+fn assert_refused_over_an_unsaved_conversation(refused: &crate::service::core::RequestError) {
+    assert_eq!(refused.kind, ErrorKind::Conflict);
+    assert!(
+        refused
+            .message
+            .contains("has a conversation Farhelm hasn't saved")
+            && refused.message.contains("the session's own Replace"),
+        "{}",
+        refused.message
+    );
+}
+
 /// Why: bulk Replace deletes the session it replaces, so a conversation the
 /// agent named just before its host went, which nothing recorded, must stop
 /// it (R-M429Y). The check used to read no conversation once the host had gone.
@@ -6134,6 +6149,9 @@ async fn bulk_replace_refuses_an_ended_run_whose_conversation_was_never_recorded
         entry.direct = Some(ended);
         let checked = sup.check_bulk_replace(&Arc::new(entry), None).await;
         assert_eq!(checked.is_err(), conversation.is_some(), "{checked:?}");
+        if let Err(refused) = checked {
+            assert_refused_over_an_unsaved_conversation(&refused);
+        }
     }
     for no_host_left in [false, true] {
         let mut entry = entry_with(None, LastOutcome::Running);
@@ -6143,6 +6161,108 @@ async fn bulk_replace_refuses_an_ended_run_whose_conversation_was_never_recorded
         assert!(entry.direct.is_none(), "the premise: no runtime");
         let checked = sup.check_bulk_replace(&Arc::new(entry), None).await;
         assert_eq!(checked.is_ok(), no_host_left, "{checked:?}");
+    }
+}
+
+/// Why: a host can die while Farhelm is catching up with it, before it has
+/// sent the output in which its agent named a conversation. Nothing of that
+/// conversation is known, but that there was more to read is, so the session
+/// cannot be verified, and a bulk Replace started it over (R-M429Y).
+///
+/// Specified: a session whose agent had named nothing in what was read, and
+/// whose host died with output left to send, is refused, and the refusal
+/// points to the session's own Replace, because trying again cannot help.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn bulk_replace_refuses_a_run_whose_output_was_never_all_read() {
+    let (_state, sup, _live, _host) = direct_fixture().await;
+    let row = super::host_terminals::host_row("s1", Path::new("unused"));
+    sup.store.insert_session(row, None).await.unwrap();
+    let runtime = crate::direct_agent::runtime::tests::nameless_run_lost_mid_read().await;
+    assert_eq!(runtime.reading().conversation, None, "premise: none known");
+    let mut entry = entry_with(None, LastOutcome::Running);
+    entry.snapshot.kind = AgentKind::AntigravityAcp;
+    entry.direct = Some(runtime);
+    let refused = sup
+        .check_bulk_replace(&Arc::new(entry), None)
+        .await
+        .expect_err("a session nobody can verify");
+    assert_eq!(refused.kind, ErrorKind::Conflict);
+    assert!(
+        refused
+            .message
+            .contains("before Farhelm had read all of its output")
+            && refused.message.contains("the session's own Replace"),
+        "{}",
+        refused.message
+    );
+}
+
+/// Why: a Delete that ends the agent's host and then fails puts a fresh
+/// runtime in place that never reads that host. The conversation the agent
+/// had named was then known to nobody, and a bulk Replace started the
+/// session over (R-M429Y).
+///
+/// Specified: an agent names a conversation that the store refuses to
+/// record, and a Delete then ends its host and fails. The reopened session
+/// is refused with the words for an unsaved conversation, though its runtime
+/// publishes no run and the store still holds none. The same session of an
+/// agent that can continue no conversation, and so names none, passes.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn bulk_replace_refuses_an_unsaved_conversation_after_a_failed_delete() {
+    use crate::direct_agent::driver::DriverPhase;
+    let nameless = SH_AGENT.replace(r#""loadSession":true"#, "");
+    assert_ne!(nameless, SH_AGENT, "premise: the capability was removed");
+    for (agent, named) in [(SH_AGENT, Some("s1")), (nameless.as_str(), None)] {
+        let state = StateDir::new();
+        let refuse_captures = || {
+            rusqlite::Connection::open(state.path().join("supervisor.db"))
+                .unwrap()
+                .execute_batch(
+                    "CREATE TRIGGER refuse_capture
+                     BEFORE UPDATE OF captured_conversation ON sessions
+                     WHEN NEW.captured_conversation IS NOT NULL
+                     BEGIN SELECT RAISE(ABORT, 'injected capture failure'); END;",
+                )
+                .unwrap();
+        };
+        let stored = stored_direct_session_shaped(
+            &state,
+            agent,
+            launch(None),
+            None,
+            FaultHooks::default(),
+            true,
+            None,
+            refuse_captures,
+        )
+        .await;
+        let runtime = published_runtime(&stored.sup, &stored.id).await;
+        // Not `until_caught_up`: it waits for a conversation, which one of
+        // the two agents never names.
+        until(&runtime, "the session to open", |status| {
+            (status.core.as_ref()).is_some_and(|core| {
+                core.phase == DriverPhase::Ready && core.conversation.as_deref() == named
+            })
+        })
+        .await;
+        assert_eq!(
+            runtime.reading().conversation.as_deref(),
+            named,
+            "premise: what the agent named"
+        );
+
+        let reopened = lose_the_host_to_a_failed_delete(&state, &stored, &runtime).await;
+        let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
+        assert_eq!(row.captured_conversation, None, "premise: never recorded");
+        assert_eq!(reopened.status().core, None, "premise: nothing published");
+
+        let entry = Arc::clone(&stored.sup.sessions.lock().await[&stored.id]);
+        let checked = stored.sup.check_bulk_replace(&entry, None).await;
+        assert_eq!(checked.is_err(), named.is_some(), "{checked:?}");
+        if let Err(refused) = checked {
+            assert_refused_over_an_unsaved_conversation(&refused);
+        }
     }
 }
 

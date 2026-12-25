@@ -563,12 +563,19 @@ again alongside the ordinary guard on that source. Omission means an individual 
 The supervisor checks the marked session is still eligible at dispatch. Before each half of Replace it drains pending
 conversation reports and refuses a resumable or unverifiable source. A directly integrated agent's session listed as
 Error only for a recorded launch error, while its run is still going and hasn't failed, is unverifiable: the agent can
-still name a conversation. It is refused even where the Delete guard allows stopping that run (R-9BG71). Before creation
-the Delete guard must still match (a run check whose run has since ended still matches, R-399SH). After creation the
-original guard limits what Delete can stop. A tab closing in the meantime need not leave two sessions. The hello
-excludes older peers (R-BHMV9) because one ignoring these fields could erase a resumable session.
+still name a conversation. It is refused even where the Delete guard allows stopping that run (R-9BG71). So is one whose
+host ended before Farhelm had read the output it knew was there. Before creation the Delete guard must still match (a
+run check whose run has since ended still matches, R-399SH). After creation the original guard limits what Delete can
+stop. A tab closing in the meantime need not leave two sessions. The hello excludes older peers (R-BHMV9) because one
+ignoring these fields could erase a resumable session.
 
-enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::bulk_replace_checks_the_live_offer_before_creating,
+enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_host_lost_while_its_output_waits_leaves_it_unread,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::bulk_replace_refuses_a_run_whose_output_was_never_all_read,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::bulk_replace_refuses_an_unsaved_conversation_after_a_failed_delete,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_host_lost_while_catching_up_leaves_its_conversation_to_the_reading,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::the_conversation_named_furthest_into_the_output_is_kept,
+test:crates/farhelm-helm/src/sessions_tests.rs::bulk_replace_checks_the_live_offer_before_creating,
 test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_forwards_its_source_delete_precondition,
 test:crates/farhelm-helm/src/sessions_tests.rs::restart_session_conflict_reaches_the_caller_as_409_with_its_message,
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::bulk_replace_keeps_a_session_whose_first_report_is_waiting_at_exit,

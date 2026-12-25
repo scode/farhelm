@@ -14857,16 +14857,24 @@ impl Supervisor {
                 message.push('.');
                 return Err(RequestError::new(ErrorKind::Conflict, message));
             }
-            if status.agent_running().is_none()
-                || reading.conversation.as_deref().is_some_and(|conversation| {
-                    snapshot.captured_conversation.as_deref() != Some(conversation)
-                        && crate::agent_kind::accepts_reported_conversation(
-                            entry.snapshot.kind,
-                            conversation,
-                        )
-                })
-            {
+            if status.agent_running().is_none() {
                 return Err(uncertain());
+            }
+            // Known, not uncertain: the agent named a conversation the row
+            // lacks. Once its host is gone nothing will record it, so trying
+            // again may never help, and the refusal names the way on
+            // (R-0GZCQ).
+            if reading.conversation.as_deref().is_some_and(|conversation| {
+                snapshot.captured_conversation.as_deref() != Some(conversation)
+                    && crate::agent_kind::accepts_reported_conversation(
+                        entry.snapshot.kind,
+                        conversation,
+                    )
+            }) {
+                return Err(RequestError::new(
+                    ErrorKind::Conflict,
+                    "The original session has a conversation Farhelm hasn't saved, so it wasn't replaced. Try again, or use the session's own Replace to start over without it.",
+                ));
             }
         }
         let mut info = super::status::entry_info_with_direct(entry, reading.as_ref());
@@ -14907,11 +14915,26 @@ impl Supervisor {
         // guard allows stopping (R-M429Y). Both cases pass once the exit is
         // read. This comes last, so a session that is plainly running keeps
         // the refusal that says so.
-        if reading.is_some_and(|reading| {
-            reading.status.agent_running() == Some(true)
-                && (reading.status.core).is_none_or(|core| core.error.is_none())
-        }) {
+        let Some(reading) = reading else {
+            return Ok(());
+        };
+        if reading.status.agent_running() == Some(true)
+            && (reading.status.core.as_ref()).is_none_or(|core| core.error.is_none())
+        {
             return Err(uncertain());
+        }
+        // The agent may have named a conversation in output nobody read
+        // (R-M429Y). While the host may still answer, trying again can help.
+        // Once it is gone nothing will read that output, so the refusal
+        // names the way on instead (R-0GZCQ).
+        if reading.unread {
+            return Err(match reading.status.link {
+                crate::direct_agent::runtime::Link::Gone => RequestError::new(
+                    ErrorKind::Conflict,
+                    "The original session's agent ended before Farhelm had read all of its output, so Farhelm can't tell whether the session can resume. Use the session's own Replace to start over.",
+                ),
+                _ => uncertain(),
+            });
         }
         Ok(())
     }
