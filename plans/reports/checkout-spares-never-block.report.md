@@ -186,3 +186,125 @@ Skipped:
   error an agent gets when its repeat is refused and Farhelm doesn't remove the session now has one text for all such
   cases: the session "already ran, or was restarted or deleted in the meantime". A last rules review of these two texts
   and the new pictures was clean. After it, only the font in the test named under Checks changed.
+
+### Landing
+
+#### What else landed
+
+Seven plans landed together in this round. `approval-cards-tell-everything` (#6280, #6291, #6300, #6306, #6319 and
+#6321), `bulk-actions-cover-what-you-see` (#6308 to #6315, #6317 and #6318), `tab-closes-ask-and-report` (#6337 to
+#6344), `templates-apply-what-they-show` (#6292 to #6299), `agents-start-behind-wrappers` (#6358 to #6367) and
+`status-follows-the-agent` (#6372 to #6375 and #6377 to #6383) came before this one.
+
+None of the other six changes how ready checkouts work. `agents-start-behind-wrappers` can now record a conversation for
+a session that has no terminal, also when Farhelm never saved that its start succeeded. Farhelm takes that as a sign
+that the session ran, so a refused repeat keeps it, as this plan wants.
+
+Main had also gained work since this plan was built, and I read it against this plan. It doesn't conflict: the chat view
+and its messages (#6246, #6248, #6252, #6269, #6271, #6275, #6278 and #6279), permission requests of Antigravity
+(Farhelm) sessions (#6247, #6249 to #6251, #6270, #6272 and #6276), files sent, downloaded and dropped (#6281 to #6290),
+containers (#6234 to #6243, and #6307), the template editor (#6302 to #6305) and a record of a flaky test (#6385). All
+else was bookkeeping of plans.
+
+#### The landing's review
+
+Three reviewers shared the written rules between them, checked this plan against them, and read its code and tests for
+bugs. They worked by reading. They found no broken rule, no bug, and nothing that needs a decision from you.
+
+On their advice I corrected two open review findings, which described what this plan has fixed as still open or planned
+(#6332). They stay open. One of them is worth knowing: when Farhelm can't prepare a ready checkout at all, it also
+doesn't tidy up its hidden copy of the repository, which can then keep growing
+(`failed-preparation-skips-cache-cleanup.md`). The report doesn't mention it. This plan left it because it is a separate
+finding that you haven't triaged. Four more reviewers then read the fixes of the whole round, these corrections
+included, and found no broken rule.
+
+No words on screen changed at landing, so the wording review was not repeated.
+
+#### What changed in the report
+
+- The PRs are no longer drafts, and the test results in the report are from before the rebase onto a newer main. The
+  results below are from after it.
+
+#### Leftovers
+
+The executor's two follow-ups still stand, with the reasons given in the report. So does its first point for you to
+know: copies that can't be deleted can add up.
+
+From the landing's reviewers. I left all of these alone:
+
+- **Each launch that turns down a ready checkout leaves a full copy until the supervisor restarts.** The report says so
+  too. A reviewer sees a small way to delete that copy right after the launch. I left it because it would change a rule
+  (R-2RM31) and needs a test of its own.
+- **One small change has no test.** When only the cleanup of old copies fails, the log no longer also says that
+  preparing the next checkout failed. (The report's "written to the log twice per launch" is something else: there are
+  two cleanups, and each logs its own failure.) If the wrong line came back, it would mislead only someone reading the
+  log. I left it because nothing else depends on it.
+- **A very long refusal under the ready checkout setting could push its own first line out of view** in a small window.
+  Nobody measured it, and it was so before.
+
+#### Checks
+
+Checks run now, on the seven plans of this round together. What lands is the content of commit 1959c969. Merging gives
+the commits new ids. "The fixes" below are the landing's own, which the notes of these plans describe. The lints and
+unit tests ran with all of them, on commit b0ec903a. After that only these changed: the index of the review findings,
+two of the findings, two changelog entries, a comment, and one test of the real app. So those results still count.
+
+On the test worker (Linux on arm64):
+
+- On b0ec903a: `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- On b0ec903a: the desktop app's unit tests, `cargo nextest run --locked -p farhelm-gui --lib`; 5744 passed, and the 19
+  others are ignored by design (run f2445cf4-c4ba-42f2-b0cd-85e412b41bf2).
+- On b0ec903a: the unit tests of the helm, the supervisor (the part of Farhelm on each host), the `farhelm` command and
+  the code they share,
+  `cargo nextest run --locked -p farhelm-proto -p farhelm-common -p farhelm-helm -p farhelm-supervisor -p farhelm -p farhelm-helm-client -p farhelm-desktop --lib --bins`;
+  5925 passed, and the 15 others are ignored by design (run 30e51b9f-54b9-4581-81b9-0e629397392f).
+- The first try of these, with the fixes still in progress, failed in the first lint because of two unused imports,
+  which I removed. The unit tests passed in that try too: 5740 of the app (run ebef9e19-128a-400e-a8e6-d7cf59783ef6) and
+  5924 others (run 95cb2898-04f1-4b5f-98c2-20f4a81383b7).
+- The two suites that drive the real app, `scripts/test-worker/test-worker.sh gui smoke lifecycle`, on commit c2b9d779,
+  which has the app's final code. The second, which starts, updates and ends the app, passed (run
+  b74d5649-a020-4dfe-ae7a-5cbf6f349bb6). Of the first, 47 of 49 steps passed, the step that pastes is always skipped on
+  Linux, and one failed (run d3d8df34-c9ff-407c-8378-7d40079af935). That is the step about the list's order, which the
+  notes of `status-follows-the-agent` explain. With the step corrected, on 1959c969, 48 of 49 steps passed, all but the
+  one that pastes (run 99f6d508-4cf5-4531-b14d-12db22cd01e2).
+
+On a rented cloud machine (Linux on x86_64):
+
+- On commit 699923bd, before the fixes: all end-to-end tests except the one that builds a real container image,
+  `cargo nextest run --locked -p farhelm --test e2e -E 'not test(/^podman_environments::/)'`; 660 passed, and the 114
+  others are ignored by design or left out by that selection (run 931ae0c7-e110-44a6-a485-f9a6312eafea). One of the 660
+  checked nothing, because it needs zsh and the machine had none. I didn't repeat them after the fixes, which change the
+  desktop app and how one kind of session dates its activity. The unit tests above cover both.
+- On b0ec903a: the test that builds a real container image and runs containers with a real Podman,
+  `cargo nextest run --locked -p farhelm --test e2e -E 'test(/^podman_environments::/)'`; it passed (run
+  679a3969-bbd0-4ef7-a6ae-66cbdd8386dc). So did the helm's 12 tests about forgetting a host (run
+  759aa804-9393-40ac-8a25-c87a7f2858f1).
+- With all the fixes: the five new tests of the landing and one older test beside them passed (run
+  f1437e70-4d77-44aa-91c9-adab8b3c8f0b). Then I took out each fix by itself, and the test for it failed as it should:
+  the age after lost output (run 35b55256-b2f5-4577-a2ed-49bd48e5570d), the banner about permissions (run
+  274dff36-1604-46a1-99ce-bf43def3feae), the reason in a kept recording's notice (run
+  ae5f1e99-b7d1-427b-b7c4-2f3e96b7ff98), and Send beside the recovery card (run 99b8a31e-6a75-4bd9-9b72-7f695bf85f4f).
+  The fifth new test covers a case that already worked.
+- While I fitted the plans to main, a compile check failed on a test that used a state main had dropped. I fixed the
+  test.
+
+On the development machine:
+
+- The app's reference pictures, `python3 scripts/check-gui-goldens.py`, on c2b9d779; nothing differs from the plans' own
+  new pictures (run 41cfb169-3129-4adc-8970-adfce33f5440).
+- These passed on 1959c969: `python3 -B scripts/spec-for check` (0 errors), `cargo fmt --all --check`,
+  `python3 scripts/check-agents-md.py`, `python3 releasing/check-changelog.py format`,
+  `python3 -B scripts/todo-picker.py check`, `python3 -B scripts/check-gui-lints.py`, and
+  `python -B scripts/check-test-sleeps.py` with the isolated interpreter.
+- `dprint check` (Markdown formatting) names only `TRIAGE_OUTCOMES_ARCHIVE.md` among the changed files, which fails on
+  main too.
+
+Skipped:
+
+- Anything on a Mac, because none was available.
+- Real agents. They cost money and need their own request. The tests use stand-ins.
+- A real `sudo`, a real memory shortage and a real sleeping computer, for the plans about them. Tests imitate these.
+- Trying the changes by hand in the running app. The tests draw the real window in a simulation, and the suites above
+  drive the real app through its basic steps.
+- On-demand CI. Landing does not require it.
