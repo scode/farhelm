@@ -2149,6 +2149,61 @@ async fn terminal_less_unconfirmed_s1(sup: &Arc<Supervisor>) {
     );
 }
 
+/// Delete refuses while a launch record of the session cannot be read, and
+/// keeps the session and the record.
+///
+/// Why: a launch record is all that names a host no runtime holds. A Delete
+/// that skipped one it cannot read (damaged, or a newer release's format)
+/// would report the session gone and leave that host, and the agent or shell
+/// in it, running where nobody can find it (R-M9NRD). Spec, for the record of
+/// the agent's host and for that of a shell tab's host: with `s1`
+/// terminal-less and only that record on disk, holding bytes that are no
+/// record, an unconditional Delete is refused naming the record's file; the
+/// row, the listed session and the record's bytes are as they were.
+#[farhelm_testtrace::test]
+async fn delete_refuses_an_unreadable_launch_record_and_keeps_the_session() {
+    const DAMAGED: &[u8] = b"not a launch record\n";
+    for tab in [false, true] {
+        let state = StateDir::new();
+        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+            .await
+            .expect("supervisor");
+        terminal_less_unconfirmed_s1(&sup).await;
+        let record = if tab {
+            crate::launch::tab_host_record_path(state.path(), "s1", "t1")
+        } else {
+            LaunchArtifacts::for_launch(state.path(), "s1", 0)
+                .host()
+                .to_path_buf()
+        };
+        std::fs::create_dir_all(record.parent().expect("the launch directory"))
+            .expect("launch dir");
+        std::fs::write(&record, DAMAGED).expect("write the damaged record");
+
+        let message = refusal(
+            delete_s1(&sup, farhelm_proto::DeleteGuard::Unconditional).await,
+            "a record that cannot be read keeps the session",
+        );
+        assert!(
+            message.contains(record.to_str().expect("UTF-8 state dir")),
+            "the refusal names the record (tab: {tab}): {message}"
+        );
+        assert!(
+            sup.store.session("s1").await.expect("read").is_some(),
+            "the row is kept (tab: {tab})"
+        );
+        assert!(
+            sup.sessions.lock().await.contains_key("s1"),
+            "the session stays listed (tab: {tab})"
+        );
+        assert_eq!(
+            std::fs::read(&record).expect("the record is kept"),
+            DAMAGED,
+            "the record is untouched (tab: {tab})"
+        );
+    }
+}
+
 /// Whether process `pid` runs: it exists and is not a zombie. A stopped
 /// process runs, for this purpose. A stand-in host's child, killed, stays a
 /// zombie until the stand-in reaps it, which is why a zombie must not count.
