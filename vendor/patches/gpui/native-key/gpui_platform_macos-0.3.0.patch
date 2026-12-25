@@ -151,7 +151,7 @@ index 029862d..52a4d92 100644
 -    String::from_utf16(&buffer[..buffer_size]).unwrap_or_default()
  }
 diff --git a/src/window.rs b/src/window.rs
-index 17d89df..2d220a9 100644
+index 17d89df..2059728 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -10,7 +10,7 @@ use dispatch2::DispatchQueue;
@@ -246,7 +246,7 @@ index 17d89df..2d220a9 100644
                      return;
                  }
  
-@@ -3307,6 +3319,25 @@ extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_event: *mut Any
+@@ -3307,6 +3319,33 @@ extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_event: *mut Any
      }
  }
  
@@ -269,10 +269,28 @@ index 17d89df..2d220a9 100644
 +    ) && previous_flags == Some(flags)
 +}
 +
++/// Make the next modifier event count as new, whatever it says ([`repeats_modifiers_change`]).
++///
++/// A window that isn't key hears no modifier events, so a key released in another app or a system prompt leaves its press
++/// as the last event seen. The next press of the same key would then look like a repeat and be dropped.
++fn forget_modifier_flags(previous_flags: &mut Option<NSEventModifierFlags>) {
++    *previous_flags = None;
++}
++
  fn visibility(state: &MacWindowState) -> WindowVisibility {
      let is_visible = state
          .native_window()
-@@ -3962,16 +3993,12 @@ extern "C" fn attributed_substring_for_proposed_range(
+@@ -3535,7 +3574,8 @@ fn report_display_change(window_state: &Rc<Mutex<MacWindowState>>) {
+ extern "C" fn window_did_change_key_status(this: &AnyObject, selector: Sel, _: *mut AnyObject) {
+     let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
+     let window_state = unsafe { get_window_state(this) };
+-    let lock = window_state.lock();
++    let mut lock = window_state.lock();
++    forget_modifier_flags(&mut lock.previous_modifier_flags);
+     let is_active = lock.native_window().isKeyWindow();
+ 
+     // AppKit also unhides the cursor on activation changes, so mirror that here.
+@@ -3962,16 +4002,12 @@ extern "C" fn attributed_substring_for_proposed_range(
  extern "C" fn do_command_by_selector(this: &AnyObject, _: Sel, _: Sel) {
      let state = unsafe { get_window_state(this) };
      let mut lock = state.as_ref().lock();
@@ -292,7 +310,7 @@ index 17d89df..2d220a9 100644
          state.as_ref().lock().do_command_handled = Some(!handled.propagate);
      }
  
-@@ -4448,6 +4475,51 @@ extern "C" fn toggle_tab_bar(this: &AnyObject, _sel: Sel, _id: *mut AnyObject) {
+@@ -4448,6 +4484,82 @@ extern "C" fn toggle_tab_bar(this: &AnyObject, _sel: Sel, _id: *mut AnyObject) {
  mod tests {
      use super::*;
  
@@ -338,6 +356,37 @@ index 17d89df..2d220a9 100644
 +            Some(right),
 +            &changed(true),
 +            right
++        ));
++    }
++
++    /// Why: the dictation key can be let go where this window doesn't hear it, in another app or in the microphone
++    /// permission prompt. Its next press then matches the last event seen, and dropping it as a repeat meant the user had
++    /// to press the key twice.
++    ///
++    /// Specified: a press seen twice in a row repeats, and once the window's focus has changed the same press does not.
++    #[test]
++    fn a_modifier_press_after_the_focus_changed_is_never_a_repeat() {
++        let flags = NSEventModifierFlags::Option | NSEventModifierFlags::from_bits_retain(0x40);
++        let press = ModifiersChangedEvent {
++            native_key: None,
++            modifiers: Modifiers::alt(),
++            capslock: Default::default(),
++        };
++        let seen = PlatformInput::ModifiersChanged(press.clone());
++        let mut seen_flags = Some(flags);
++        assert!(repeats_modifiers_change(
++            Some(&seen),
++            seen_flags,
++            &press,
++            flags
++        ));
++
++        forget_modifier_flags(&mut seen_flags);
++        assert!(!repeats_modifiers_change(
++            Some(&seen),
++            seen_flags,
++            &press,
++            flags
 +        ));
 +    }
 +

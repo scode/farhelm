@@ -3349,6 +3349,14 @@ fn repeats_modifiers_change(
     ) && previous_flags == Some(flags)
 }
 
+/// Make the next modifier event count as new, whatever it says ([`repeats_modifiers_change`]).
+///
+/// A window that isn't key hears no modifier events, so a key released in another app or a system prompt leaves its press
+/// as the last event seen. The next press of the same key would then look like a repeat and be dropped.
+fn forget_modifier_flags(previous_flags: &mut Option<NSEventModifierFlags>) {
+    *previous_flags = None;
+}
+
 fn visibility(state: &MacWindowState) -> WindowVisibility {
     let is_visible = state
         .native_window()
@@ -3577,7 +3585,8 @@ fn report_display_change(window_state: &Rc<Mutex<MacWindowState>>) {
 extern "C" fn window_did_change_key_status(this: &AnyObject, selector: Sel, _: *mut AnyObject) {
     let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
     let window_state = unsafe { get_window_state(this) };
-    let lock = window_state.lock();
+    let mut lock = window_state.lock();
+    forget_modifier_flags(&mut lock.previous_modifier_flags);
     let is_active = lock.native_window().isKeyWindow();
 
     // AppKit also unhides the cursor on activation changes, so mirror that here.
@@ -4528,6 +4537,37 @@ mod tests {
             Some(right),
             &changed(true),
             right
+        ));
+    }
+
+    /// Why: the dictation key can be let go where this window doesn't hear it, in another app or in the microphone
+    /// permission prompt. Its next press then matches the last event seen, and dropping it as a repeat meant the user had
+    /// to press the key twice.
+    ///
+    /// Specified: a press seen twice in a row repeats, and once the window's focus has changed the same press does not.
+    #[test]
+    fn a_modifier_press_after_the_focus_changed_is_never_a_repeat() {
+        let flags = NSEventModifierFlags::Option | NSEventModifierFlags::from_bits_retain(0x40);
+        let press = ModifiersChangedEvent {
+            native_key: None,
+            modifiers: Modifiers::alt(),
+            capslock: Default::default(),
+        };
+        let seen = PlatformInput::ModifiersChanged(press.clone());
+        let mut seen_flags = Some(flags);
+        assert!(repeats_modifiers_change(
+            Some(&seen),
+            seen_flags,
+            &press,
+            flags
+        ));
+
+        forget_modifier_flags(&mut seen_flags);
+        assert!(!repeats_modifiers_change(
+            Some(&seen),
+            seen_flags,
+            &press,
+            flags
         ));
     }
 
