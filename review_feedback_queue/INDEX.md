@@ -1602,11 +1602,6 @@ consequences.
   the slash menu is open, even when no row is highlighted (empty menu, withdrawn pick, or `#5641` omitting the sole
   advertised setting).
 
-- [`trailing-direct-agent-async-text-paste-closed.md`](trailing-direct-agent-async-text-paste-closed.md) —
-  `DirectAgentView::composer_pasted` calls `target.paste_via_kit` without checking `self.closed().is_some()` (or
-  `self.inert`/`self.retired`), letting an async text paste arriving after closure and before the next redraw mutate and
-  persist the hidden closed draft against `R-5W6NH`.
-
 - [`trailing-screenshot-scenes-stale-5669-waits.md`](trailing-screenshot-scenes-stale-5669-waits.md) — Maintainer
   tooling: 15 scenes in `docs/gpui/screenshot-scenes.json` still wait (`--text`/`--gone`) on pre-`#5669` strings across
   launcher/templates, Containers settings, session list/sort menus, Add host, host menu, host settings, and host

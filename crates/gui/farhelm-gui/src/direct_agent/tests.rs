@@ -45,9 +45,10 @@ use super::view::{
     ACTIVITY_NOT_CONNECTED, ACTIVITY_READY, ACTIVITY_STARTING, ASK_BAR_ID, ASK_BLOCKED_ID,
     ASK_BLOCKED_TEXT, ASK_DETAILS_ID, ASK_GUARD, ASK_KEYS_ID, ASK_OPTIONS_ID, ATTACHMENT_NOTE_ID,
     CLEAR_REFUSAL_ID, CLOSED_UNSENT_TEXT, COMPOSER_ID, CONNECTING_ID, CONNECTING_TEXT, ENDED_ID,
-    ENDED_TEXT, EXP_ID, FAILED_TEXT, HandedBack, LOST_TEXT, More, NOT_READY_TEXT, NOT_SHOWN_TEXT,
-    NOTE_ID, REFUSAL_ID, REPLACED_UNCONFIRMED_TEXT, REPLACED_UNSENT_TEXT, STATUS_ID,
-    TRANSCRIPT_STOP_ID, UNCERTAIN_ID, UNSENT_TEXT, VIEW_ID, elapsed,
+    ENDED_TEXT, EXP_ID, FAILED_TEXT, HandedBack, LATE_PASTE_ID, LATE_PASTE_TEXT, LOST_TEXT, More,
+    NOT_READY_TEXT, NOT_SHOWN_TEXT, NOTE_ID, REFUSAL_ID, REPLACED_UNCONFIRMED_TEXT,
+    REPLACED_UNSENT_TEXT, STATUS_ID, TRANSCRIPT_STOP_ID, UNCERTAIN_ID, UNSENT_TEXT, VIEW_ID,
+    elapsed,
 };
 use super::{DirectAgentTarget, DirectAgentView, OpenDirectAgent};
 use crate::session::Connection;
@@ -14131,6 +14132,13 @@ fn paste_shares_the_attachment_limit_and_removing_a_chip_frees_a_slot(cx: &mut T
 // (`TestAppContext::simulate_foreign_clipboard`): the synchronous read sees nothing, every asynchronous read waits until
 // the test answers it, the payload read gets the item whole, and a text field's own read gets only its text (or failing
 // that its images), as Wayland's text read takes a mixed offer.
+//
+// One text paste makes three reads: the view's payload read, and once that has brought text and the view has handed it
+// back, the editor's own read with the view's stand-in for it right behind (`HANDED_BACK_READS`).
+
+/// The reads that wait on another program once the view has handed a text paste back: the editor's own, and the one the
+/// view starts right behind it to learn when the editor has had its turn (R-5W6NH).
+const HANDED_BACK_READS: usize = 2;
 
 impl Harness<'_> {
     /// Paste into the editor while another program holds the clipboard, and let the clipboard's contents arrive,
@@ -14301,7 +14309,7 @@ fn a_late_paste_is_dropped_once_the_user_moved_on_and_one_that_lands_is_kept(
     keys(h.cx, "right");
     h.paste_arriving(1);
     keys(h.cx, "left");
-    h.clipboard_arrives(1);
+    h.clipboard_arrives(HANDED_BACK_READS);
     assert_eq!(
         draft(&mut h).as_deref(),
         Some("abc"),
@@ -14311,7 +14319,7 @@ fn a_late_paste_is_dropped_once_the_user_moved_on_and_one_that_lands_is_kept(
     keys(h.cx, "right");
     h.cx.dispatch_action(crate::actions::Paste);
     h.paste_arriving(2);
-    h.clipboard_arrives(1);
+    h.clipboard_arrives(HANDED_BACK_READS);
     assert_eq!(
         draft(&mut h).as_deref(),
         Some("abclate"),
@@ -14337,6 +14345,482 @@ fn a_late_paste_is_dropped_once_the_user_moved_on_and_one_that_lands_is_kept(
         Some("abclate"),
         "the view made again opens on the pasted text"
     );
+}
+
+/// Why: on Wayland the agent can close while a paste is still on its way. The text used to go into the draft all the
+/// same, which is no longer on screen then, or vanish without a word (R-5W6NH, R-F8PMQ, R-0GZCQ). The paste waits
+/// twice, for the view's read and for the editor's own, and either can be the one the closing cuts off.
+///
+/// Spec: with `ab` typed, another program holding `late` and a Paste made, the agent exits, fails or loses its session,
+/// both before the view's read answers and after it, while the editor's own waits. In each case, with the clipboard arriving
+/// together with the closing or some time after it, the draft and the kept draft stay `ab`, the note is readable beside
+/// the closed line, and Farhelm has put nothing on the clipboard.
+#[gpui::test]
+fn a_paste_the_closing_agent_cuts_off_stays_out_of_the_draft_and_says_so(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let closings: [fn() -> DirectAgentOutput; 3] = [
+        || DirectAgentOutput::Exited {
+            code: Some(0),
+            signal: None,
+        },
+        || phase_changed(DirectAgentPhase::Failed),
+        || phase_changed(DirectAgentPhase::SessionLost),
+    ];
+    for closing in closings {
+        for handed_back in [false, true] {
+            for settled in [false, true] {
+                let case = format!(
+                    "{:?}, handed back {handed_back}, settled {settled}",
+                    closing()
+                );
+                h.live_draft("ab", 0);
+                h.cx.simulate_foreign_clipboard(ClipboardItem::new_string("late".into()));
+                h.cx.dispatch_action(crate::actions::Paste);
+                settle(h.cx);
+                let reads = if handed_back {
+                    h.clipboard_arrives(1);
+                    HANDED_BACK_READS
+                } else {
+                    1
+                };
+                assert_eq!(
+                    h.read(|view, cx| view.draft(cx)).as_deref(),
+                    Some("ab"),
+                    "{case}: the premise: the text is still on its way"
+                );
+
+                h.fake().output(closing());
+                if settled {
+                    settle(h.cx);
+                }
+                h.clipboard_arrives(reads);
+                assert!(
+                    h.read(|view, _| view.closed().is_some()),
+                    "{case}: the premise: the agent closed"
+                );
+                assert_eq!(
+                    h.read(|view, cx| view.draft(cx)).as_deref(),
+                    Some("ab"),
+                    "{case}: the hidden draft"
+                );
+                assert_eq!(
+                    h.kept_draft().map(|(text, _)| text).as_deref(),
+                    Some("ab"),
+                    "{case}: the kept draft"
+                );
+                assert_eq!(
+                    test_support::label(h.cx, LATE_PASTE_ID).as_deref(),
+                    Some(LATE_PASTE_TEXT),
+                    "{case}: the note"
+                );
+                assert!(
+                    h.cx.read_from_clipboard().is_none(),
+                    "{case}: the clipboard is still the other program's"
+                );
+            }
+        }
+    }
+}
+
+/// Why: a host whose connection drops right after its agent closed covers the session with the unavailable card, which
+/// ends every paste. The paste the closing had cut off went with them, and the user was never told (R-5W6NH).
+///
+/// Spec: with `ab` typed and a Paste waiting for the view's read, the agent exits and the surface goes inert. When the
+/// read brings `late`, before or after the card goes, the draft is `ab` and the note shows once the card is gone. When
+/// it brings an image, there is no note, no chip and no refusal.
+#[gpui::test]
+fn the_unavailable_card_does_not_take_the_note_away(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let text = ClipboardItem::new_string("late".into());
+    let image = Image::from_bytes(ImageFormat::Png, b"png bytes".to_vec());
+    let cases = [
+        ("text under the card", text.clone(), true, true),
+        ("text after the card", text, false, true),
+        (
+            "an image under the card",
+            ClipboardItem::new_image(&image),
+            true,
+            false,
+        ),
+    ];
+    for (case, held, under, note) in cases {
+        h.live_draft("ab", 0);
+        h.cx.simulate_foreign_clipboard(held);
+        h.cx.dispatch_action(crate::actions::Paste);
+        settle(h.cx);
+        h.send(DirectAgentOutput::Exited {
+            code: Some(0),
+            signal: None,
+        });
+        assert!(
+            h.read(|view, _| view.paste_waits()),
+            "{case}: the premise: the read still waits"
+        );
+        let view = h.view.clone();
+        h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(true, cx)));
+        settle(h.cx);
+        if under {
+            h.clipboard_arrives(1);
+        }
+        h.cx.update(|_, cx| view.update(cx, |view, cx| view.set_inert(false, cx)));
+        settle(h.cx);
+        if !under {
+            h.clipboard_arrives(1);
+        }
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)).as_deref(),
+            Some("ab"),
+            "{case}: the hidden draft"
+        );
+        assert_eq!(h.has_element(LATE_PASTE_ID), note, "{case}: the note");
+        assert!(
+            !h.has_element(ATTACHMENT_NOTE_ID),
+            "{case}: nothing was offered"
+        );
+        assert!(
+            h.read(|view, _| !view.paste_waits()),
+            "{case}: the paste is over"
+        );
+    }
+}
+
+/// Why: the closed editor keeps focus until the next frame is drawn, and text that arrives in between used to find it
+/// still taking pastes. Once a frame is drawn the lost focus drops the text anyway, so only this moment shows whether
+/// the closing itself keeps it out (R-5W6NH, R-F8PMQ).
+///
+/// Spec: with `ab` typed and a Paste waiting, the agent exits, and before anything is drawn the view's read brings
+/// `late` and the editor's own Paste runs with `own copy` on the clipboard. The draft and the kept draft stay `ab`, and
+/// the note shows.
+#[gpui::test]
+fn text_that_arrives_before_the_closing_is_drawn_stays_out_too(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.live_draft("ab", 0);
+    h.cx.simulate_foreign_clipboard(ClipboardItem::new_string("late".into()));
+    h.cx.dispatch_action(crate::actions::Paste);
+    // This app's own copy, which the editor's Paste reads at once.
+    let view = h.view.clone();
+    h.cx.cx.update(|cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string("own copy".into()));
+        let exited = DirectAgentOutput::Exited {
+            code: Some(0),
+            signal: None,
+        };
+        DirectAgentView::close_and_paste_undrawn_for_test(&view, exited, "late", cx);
+    });
+    settle(h.cx);
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)).as_deref(),
+        Some("ab"),
+        "the hidden draft"
+    );
+    assert_eq!(
+        h.kept_draft().map(|(text, _)| text).as_deref(),
+        Some("ab"),
+        "the kept draft"
+    );
+    assert_eq!(
+        test_support::label(h.cx, LATE_PASTE_ID).as_deref(),
+        Some(LATE_PASTE_TEXT)
+    );
+}
+
+/// Why: until the closed surface is drawn the user still sees an editor and can paste into it. That text went nowhere
+/// without a word, and the second Paste also took away the note the first had earned (R-5W6NH).
+///
+/// Spec: with `ab` typed and a Paste waiting, the agent exits, and before anything is drawn the user pastes again. Once
+/// the clipboard brings `late`, the draft is `ab` and the note shows, though a new run has started and exited meanwhile.
+/// The same without a new run when the first Paste already waited in the editor and the clipboard then holds nothing for
+/// the second: the note is the first one's.
+#[gpui::test]
+fn a_paste_into_a_closed_editor_still_on_screen_gets_the_note(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    for handed_back in [false, true] {
+        h.live_draft("ab", 0);
+        h.cx.simulate_foreign_clipboard(ClipboardItem::new_string("late".into()));
+        h.cx.dispatch_action(crate::actions::Paste);
+        settle(h.cx);
+        if handed_back {
+            h.clipboard_arrives(1);
+        }
+        let view = h.view.clone();
+        h.cx.cx.update(|cx| {
+            let exited = DirectAgentOutput::Exited {
+                code: Some(0),
+                signal: None,
+            };
+            DirectAgentView::close_and_press_paste_undrawn_for_test(&view, exited, cx);
+        });
+        settle(h.cx);
+        if handed_back {
+            // This app's own copy ends the other program's clipboard, so the waiting reads find nothing.
+            h.cx.write_to_clipboard(ClipboardItem::new_string("own copy".into()));
+            settle(h.cx);
+        } else {
+            h.fake().drop_proven_link();
+            settle(h.cx);
+            h.attach(of_run(
+                FailedRun::Id([8; 16]),
+                snapshot(Vec::new(), None, Vec::new()),
+            ));
+            assert!(
+                h.read(|view, _| view.closed().is_none()),
+                "the premise: a new run took over"
+            );
+            h.send(DirectAgentOutput::Exited {
+                code: Some(0),
+                signal: None,
+            });
+            h.clipboard_arrives(2);
+        }
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)).as_deref(),
+            Some("ab"),
+            "handed back {handed_back}: the hidden draft"
+        );
+        assert_eq!(
+            test_support::label(h.cx, LATE_PASTE_ID).as_deref(),
+            Some(LATE_PASTE_TEXT),
+            "handed back {handed_back}: the note"
+        );
+    }
+}
+
+/// Why: the view can lose track of a paste while the editor's own read still waits: the user walked away from it, or the
+/// read that stands in for the editor's answered first, which Wayland allows. Kit does not remember that the field lost
+/// focus, and nobody gave its read up, so the text landed in the next run's draft once the editor had focus again
+/// (R-5W6NH).
+///
+/// Spec: with `ab` typed and a paste waiting in the editor's own read, the editor loses focus, or the stand-in read
+/// answers first, with text or with nothing. The agent then exits and a new run starts. With the editor focused again,
+/// the text arriving leaves the draft `ab`. Only the stand-in that brought text shows that a paste was cut off, so only
+/// then is there a note after the exit.
+#[gpui::test]
+fn a_read_still_waiting_in_the_editor_does_not_reach_the_next_run(cx: &mut TestAppContext) {
+    type Meanwhile<'a> = &'a dyn Fn(&mut Harness<'_>);
+    let answered = |h: &mut Harness<'_>, found| {
+        let view = h.view.clone();
+        h.cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.stand_in_answers_first_for_test(found, window, cx)
+            })
+        });
+        settle(h.cx);
+    };
+    let cases: [(&str, Meanwhile<'_>, bool); 3] = [
+        (
+            "left",
+            &|h| {
+                keys(h.cx, "shift-tab");
+                assert!(!h.editor_focused(), "the premise: the user left the editor");
+            },
+            false,
+        ),
+        ("stand-in found text", &|h| answered(h, true), true),
+        ("stand-in found nothing", &|h| answered(h, false), false),
+    ];
+    let mut h = harness(cx);
+    for (id, (case, meanwhile, note)) in cases.into_iter().enumerate() {
+        h.live_draft("ab", 0);
+        h.cx.simulate_foreign_clipboard(ClipboardItem::new_string("late".into()));
+        h.paste_arriving(1);
+        meanwhile(&mut h);
+        h.send(DirectAgentOutput::Exited {
+            code: Some(0),
+            signal: None,
+        });
+        assert_eq!(h.has_element(LATE_PASTE_ID), note, "{case}: the note");
+
+        h.fake().drop_proven_link();
+        settle(h.cx);
+        h.attach(of_run(
+            FailedRun::Id([id as u8 + 100; 16]),
+            snapshot(Vec::new(), None, Vec::new()),
+        ));
+        h.choose();
+        assert!(
+            h.read(|view, _| view.closed().is_none()) && h.editor_focused(),
+            "{case}: the premise: the new run's editor could take the text"
+        );
+        h.clipboard_arrives(HANDED_BACK_READS);
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)).as_deref(),
+            Some("ab"),
+            "{case}: the new run's draft"
+        );
+        assert!(!h.has_element(LATE_PASTE_ID), "{case}: the editor is back");
+    }
+}
+
+/// Why: the note claims that a paste arrived too late, so it must not appear for one the closing had no part in: the
+/// user would look for text that is already there, or that they had given up themselves (R-5W6NH). A read that finds
+/// nothing stays silent, as every clipboard failure does (R-3FK26).
+///
+/// Spec: with `ab` typed and another program holding `late`, there is no note after the agent exits when, before that,
+/// the caret moved while the view's read waited; the caret moved while the editor's own read waited; the view's read or
+/// the editor's own found nothing, because the user copied something in Farhelm; or the paste landed.
+#[gpui::test]
+fn a_paste_the_closing_agent_did_not_cut_off_gets_no_note(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let copied = |h: &mut Harness<'_>| {
+        h.cx.write_to_clipboard(ClipboardItem::new_string("own copy".into()));
+        settle(h.cx);
+    };
+    type Meanwhile<'a> = &'a dyn Fn(&mut Harness<'_>);
+    // Each with the reads still waiting after the exit.
+    let left: Meanwhile<'_> = &|h| keys(h.cx, "left");
+    let cases: [(&str, bool, Meanwhile<'_>, &str, usize); 5] = [
+        ("moved, first read", false, left, "ab", 1),
+        ("moved, second read", true, left, "ab", HANDED_BACK_READS),
+        ("nothing found, first read", false, &copied, "ab", 0),
+        ("nothing found, second read", true, &copied, "ab", 0),
+        (
+            "landed",
+            true,
+            &|h| h.clipboard_arrives(HANDED_BACK_READS),
+            "ablate",
+            0,
+        ),
+    ];
+    for (case, handed_back, meanwhile, draft, reads) in cases {
+        h.live_draft("ab", 0);
+        keys(h.cx, "end");
+        h.cx.simulate_foreign_clipboard(ClipboardItem::new_string("late".into()));
+        h.cx.dispatch_action(crate::actions::Paste);
+        settle(h.cx);
+        if handed_back {
+            h.clipboard_arrives(1);
+        }
+        assert!(
+            h.read(|view, _| view.paste_waits()),
+            "{case}: the premise: a paste is on its way"
+        );
+        meanwhile(&mut h);
+        h.send(DirectAgentOutput::Exited {
+            code: Some(0),
+            signal: None,
+        });
+        assert!(
+            h.read(|view, _| view.closed().is_some()),
+            "{case}: the premise: the agent closed"
+        );
+        assert_eq!(h.cx.answer_clipboard_reads(), reads, "{case}: the reads");
+        settle(h.cx);
+        assert_eq!(
+            h.read(|view, cx| view.draft(cx)).as_deref(),
+            Some(draft),
+            "{case}"
+        );
+        assert!(!h.has_element(LATE_PASTE_ID), "{case}: no note");
+    }
+}
+
+/// Why: a refused attachment is explained until a later offer or a submission replaces it, and a text paste is neither,
+/// so the note about a late one must stand beside that refusal instead of taking its place (R-1S9PD).
+///
+/// Spec: with a full draft of 32 chips and one more file refused, a Paste of text that the agent's exit cuts off leaves
+/// the refusal with its words, and shows the note too.
+#[gpui::test]
+fn the_note_about_a_late_paste_stands_beside_an_attachment_refusal(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.live_draft("ab", 32);
+    h.drop_file(&real_file());
+    let refusal = test_support::label(h.cx, ATTACHMENT_NOTE_ID).expect("the file was refused");
+    h.choose();
+    assert!(
+        h.editor_focused(),
+        "the premise: the editor takes the paste"
+    );
+    h.cx.simulate_foreign_clipboard(ClipboardItem::new_string("late".into()));
+    h.cx.dispatch_action(crate::actions::Paste);
+    settle(h.cx);
+    h.fake().output(DirectAgentOutput::Exited {
+        code: Some(0),
+        signal: None,
+    });
+    h.clipboard_arrives(1);
+    h.assert_attachment_note(&refusal);
+    assert_eq!(
+        test_support::label(h.cx, LATE_PASTE_ID).as_deref(),
+        Some(LATE_PASTE_TEXT)
+    );
+}
+
+/// Why: a restarted agent brings the editor back in the same view, with the draft kept through the closing. The note is
+/// about the run that ended, so it goes, and the editor, which the closing had made read-only, has to take text again.
+/// A paste from before the closing can arrive only now. It still must not land, since the user made it for another run,
+/// and it must not vanish silently either (R-5W6NH).
+///
+/// Spec: with `ab` typed, a paste cut off while the editor's own read waits, and its note, a snapshot of a new run takes
+/// the note away; the read answering only then leaves `ab`, and `c` typed gives `abc`, the caret where it was. A second
+/// paste still on its way when that run exits, and when a third one starts and exits too, leaves the draft `abc` when it
+/// arrives in the fourth, with the note, which goes with the next letter typed; that letter lands.
+#[gpui::test]
+fn the_note_about_a_late_paste_goes_when_the_editor_is_back(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.live_draft("ab", 0);
+    keys(h.cx, "end");
+    let exited = || DirectAgentOutput::Exited {
+        code: Some(0),
+        signal: None,
+    };
+    // A restart drops the stream and attaches it to the new run.
+    let restart = |h: &mut Harness<'_>, id| {
+        h.fake().drop_proven_link();
+        settle(h.cx);
+        h.attach(of_run(
+            FailedRun::Id([id; 16]),
+            snapshot(Vec::new(), None, Vec::new()),
+        ));
+    };
+    let draft = |h: &mut Harness<'_>| h.read(|view, cx| view.draft(cx));
+    h.cx.simulate_foreign_clipboard(ClipboardItem::new_string("late".into()));
+    h.paste_arriving(1);
+    h.send(exited());
+    assert!(h.has_element(LATE_PASTE_ID), "the premise: the note shows");
+
+    restart(&mut h, 8);
+    assert!(
+        h.read(|view, _| view.closed().is_none()),
+        "the premise: the new run takes prompts"
+    );
+    assert!(!h.has_element(LATE_PASTE_ID), "the editor is back");
+    h.choose();
+    assert!(h.editor_focused(), "the premise: it could take the text");
+    h.clipboard_arrives(HANDED_BACK_READS);
+    assert_eq!(draft(&mut h).as_deref(), Some("ab"), "the first paste");
+    h.type_in("c");
+    assert_eq!(draft(&mut h).as_deref(), Some("abc"));
+
+    h.cx.simulate_foreign_clipboard(ClipboardItem::new_string("later".into()));
+    h.cx.dispatch_action(crate::actions::Paste);
+    settle(h.cx);
+    h.send(exited());
+    assert!(
+        !h.has_element(LATE_PASTE_ID),
+        "nobody knows yet whether the clipboard holds text or a file"
+    );
+    restart(&mut h, 9);
+    h.send(exited());
+    assert!(
+        h.read(|view, _| view.closed().is_some()),
+        "the premise: it closed a second time while the paste waited"
+    );
+    restart(&mut h, 10);
+    h.choose();
+    h.clipboard_arrives(1);
+    assert_eq!(
+        draft(&mut h).as_deref(),
+        Some("abc"),
+        "made for another run"
+    );
+    assert_eq!(
+        test_support::label(h.cx, LATE_PASTE_ID).as_deref(),
+        Some(LATE_PASTE_TEXT)
+    );
+    keys(h.cx, "end");
+    h.type_in("d");
+    assert_eq!(draft(&mut h).as_deref(), Some("abcd"));
+    assert!(!h.has_element(LATE_PASTE_ID), "the user went on");
 }
 
 /// Why: with several cursors (Alt+click), the editor's own paste puts one line of the clipboard at each cursor when
@@ -14382,7 +14866,7 @@ fn a_paste_puts_one_line_at_each_cursor(cx: &mut TestAppContext) {
         Some("ab"),
         "the premise: the editor's own paste waits on the other program too"
     );
-    h.clipboard_arrives(1);
+    h.clipboard_arrives(HANDED_BACK_READS);
     assert_eq!(
         draft(&mut h).as_deref(),
         Some("xaby"),
@@ -20875,7 +21359,7 @@ fn a_paste_from_another_program_over_a_written_name_ends_its_record(cx: &mut Tes
     settle(h.cx);
     assert_eq!(
         h.cx.answer_clipboard_reads(),
-        1,
+        HANDED_BACK_READS,
         "the premise: the view handed the text back and the editor's own paste read it again"
     );
     settle(h.cx);

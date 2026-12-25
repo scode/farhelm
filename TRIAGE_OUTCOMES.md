@@ -2468,25 +2468,6 @@
   About 15 lines, tests included.
 - Execution: planned in `plans/queue/slash-menu-keeps-the-pick.md`
 
-## trailing-direct-agent-async-text-paste-closed.md
-
-- Outcome: `fix code`
-- Assessment: On Linux you paste text just as the agent ends. The paste can still go into the message box after it has
-  closed. Nothing is sent or lost; the pasted text is just added to a draft you can no longer see. Confirmed. Checked on
-  main (`230cbcdb1`) by reading the code, not reproduced. composer_pasted
-  (crates/gui/farhelm-gui/src/direct_agent/view.rs:5855-5880) has no closed, inert or retired check before it hands the
-  paste back. Disabling the view drops a pending paste (about view.rs:2606), closing it does not. paste_via_kit still
-  needs the box to be focused and unedited (components/text_input.rs:507-523), so only the time before the closed view
-  is drawn is open. Not verified: Read from source only; the timing on a real Wayland desktop was not tried. Bucket:
-  `other`.
-- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
-  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
-  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
-- Completion criteria: Don't put a paste that finishes after the view has closed into the hidden draft. The text stays
-  on the clipboard, and Farhelm says that it wasn't pasted. One test. (Two council members wanted this fixed: one would
-  leave the text on the clipboard, the other would keep it available and tell the user.) About 25 lines, tests included.
-- Execution: planned in `plans/queue/direct-composer-keys.md`
-
 ## trailing-screenshot-scenes-stale-5669-waits.md
 
 - Outcome: `fix code`

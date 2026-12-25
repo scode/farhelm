@@ -35,7 +35,8 @@ open-url-and-tunnels part.
   text-field paste is dropped if the field is edited, its cursor moved, submitted into read-only or closed state, or
   left first; of two text-field pastes still on their way only one lands, and it may be the earlier (accepted). A form's
   growing text box takes pasted Windows line endings as plain line breaks, except in a form that an agent asks the user
-  to fill in (detail).
+  to fill in (detail). Text pasted into a directly integrated agent's message box that has not arrived when its session
+  closes is dropped too, and the app says so.
 
 **The drag-copy notice**
 
@@ -196,7 +197,22 @@ Windows line endings, and lone carriage returns, as plain line breaks. Those in 
 check must see a line break keep them (Rename, R-EGXWB; a recipe's label, R-CC888), and so do a directly integrated
 agent's message box and the text box of a form the agent asks the user to fill in (R-YC4WY).
 
+Text pasted into a directly integrated agent's message box that has not arrived when the agent ends, fails to start or
+loses its session does not go into the draft. A note beside the line that replaced the box, or beside the box if a
+restarted agent has already brought it back, says that it was not added, and never replaces an attachment refusal
+(R-1S9PD). A paste that was dropped while the session was still open, or whose clipboard read failed (R-3FK26), gets no
+note. When the user pastes again while an earlier paste is still on its way, the earlier one may get none either
+(accepted). The app does not change the clipboard for this.
+
 enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_paste_the_closing_agent_cuts_off_stays_out_of_the_draft_and_says_so,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::text_that_arrives_before_the_closing_is_drawn_stays_out_too,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_paste_the_closing_agent_did_not_cut_off_gets_no_note,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_paste_into_a_closed_editor_still_on_screen_gets_the_note,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_unavailable_card_does_not_take_the_note_away,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_read_still_waiting_in_the_editor_does_not_reach_the_next_run,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_note_about_a_late_paste_stands_beside_an_attachment_refusal,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_note_about_a_late_paste_goes_when_the_editor_is_back,
 test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::a_growing_box_takes_pasted_carriage_returns_as_line_breaks,
 test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::carriage_returns_from_another_programs_clipboard_become_line_breaks_too,
 test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::undo_brings_a_stored_carriage_return_back,

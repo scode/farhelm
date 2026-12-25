@@ -251,6 +251,19 @@
 //! that does not fit is refused whole, before any of its uploads start. Its warning stays beside the note about an
 //! unsent prompt. Submitting takes only the chips, leaving unfinished uploads for the next draft.
 //!
+//! ## A paste that comes too late
+//!
+//! On Wayland a paste of another program's text waits for that program, twice: for the view's own read, which looks for
+//! files and images first, and then for the editor's own paste, which reads the text again. The agent can close (see
+//! [`Closed`]) while either is on its way. The text then stays out of the kept draft, which nobody can see any more, and
+//! a note says that it was not added ([`LATE_PASTE_TEXT`], R-5W6NH). [`WaitingPaste`] is what the view remembers of
+//! such a paste. A closed surface holds its editor read-only, so the editor drops what its own read brings, and a read
+//! still on its way when a restarted run brings the editor back is given up as well ([`TextInputState::abandon_paste`]).
+//!
+//! Only a paste the closing itself cut off gets the note: one that would still have landed at that moment. A paste the
+//! user had already given up, by typing or moving the caret, is dropped silently as in an open editor, and so is one
+//! whose read failed or found nothing (R-3FK26).
+//!
 //! ## Selection and copy
 //!
 //! The transcript selects by whole rows: a drag across rows selects them and copies them as it ends (R-D132T), and the
@@ -343,11 +356,11 @@
 //! at the far end ([`prompt_strip`]). Once the agent takes no more prompts a calm line replaces the editor beside any
 //! remaining chips, with the strip by itself below it.
 //!
-//! An unsent prompt, a refused submission or command, and a refused attachment each get a warning between
-//! the ask bar and editor (or the closed line), in that order, below the upload strip, and `/clear`'s notes follow them
-//! there. None takes another's place, so a refusal never hides the only note naming a prompt that may not have gone
-//! (R-A70GF). The activity line, voice controls, the ask bar, warnings, notes and editor share the slash menu's
-//! anchor, so it opens above them all and closes when the editor goes.
+//! An unsent prompt, a refused submission or command, a refused attachment and a paste that came too late each get a
+//! warning between the ask bar and editor (or the closed line), in that order, below the upload strip, and `/clear`'s
+//! notes follow them there. None takes another's place, so a refusal never hides the only note naming a prompt that may
+//! not have gone (R-A70GF). The activity line, voice controls, the ask bar, warnings, notes and editor share the slash
+//! menu's anchor, so it opens above them all and closes when the editor goes.
 //!
 //! Each of these that is status text reaches assistive technology (R-R6TZG). The activity line is a label named by its
 //! words, without its glyph or its ticking times, and between turns it still is, though nothing of it is drawn. Each
@@ -449,11 +462,11 @@ use farhelm_proto::launch::LaunchHarness;
 use farhelm_proto::text::blank_placeholder;
 use farhelm_proto::ui_channel::SessionRow;
 use gpui::{
-    AnyElement, App, AppContext as _, AvailableSpace, ClipboardItem, Context, ElementId, Entity,
-    ExternalPaths, FocusHandle, Hsla, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render,
-    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window,
-    canvas, div, point, prelude::FluentBuilder as _, px, size,
+    AnyElement, AnyWindowHandle, App, AppContext as _, AvailableSpace, ClipboardItem, Context,
+    ElementId, Entity, ExternalPaths, FocusHandle, Hsla, InteractiveElement, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
+    Point, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription,
+    Task, Window, canvas, div, point, prelude::FluentBuilder as _, px, size,
 };
 
 use super::columns::{PADDING, SLACK};
@@ -1285,6 +1298,12 @@ pub(crate) const REFUSAL_ID: &str = "direct-agent-refusal";
 pub(crate) const REFUSAL_ROW_ID: &str = "direct-agent-refusal-row";
 pub(crate) const ATTACHMENT_NOTE_ID: &str = "direct-agent-attachment-note";
 pub(crate) const ATTACHMENT_NOTE_ROW_ID: &str = "direct-agent-attachment-note-row";
+pub(crate) const LATE_PASTE_ID: &str = "direct-agent-late-paste";
+pub(crate) const LATE_PASTE_ROW_ID: &str = "direct-agent-late-paste-row";
+/// Text pasted into the prompt editor reached it only after the agent had closed (R-5W6NH). It does not say that the
+/// text is still on the clipboard, since the user may have copied something else meanwhile.
+pub(crate) const LATE_PASTE_TEXT: &str =
+    "The prompt editor closed before your paste finished, so the text wasn't added.";
 pub(crate) const STATUS_ID: &str = "direct-agent-status";
 pub(crate) const EXP_ID: &str = "direct-agent-exp";
 /// What marks an experimental integration on the prompt strip (R-X7A0R).
@@ -1360,7 +1379,9 @@ const ASK_DETAIL_LINES: f32 = 12.;
 /// Rough height in pixels to leave for fixed-size controls with a request up. The three warnings (the unsent
 /// prompt's note and the editor's refusal at two lines each, the attachment count's full row) can take eight 17 px
 /// lines, the chip row 27 px and the slot the upload strip and the slash menu share 44 px ([`STRIP_ROOM`]). That
-/// leaves about 145 px for the permission buttons, their key hint and the bar's spacing at the narrowest width.
+/// leaves about 145 px for the permission buttons, their key hint and the bar's spacing at the narrowest width. The note
+/// about a late paste is not counted: it stands beside an open editor only when the text came after a restart, and goes
+/// with the next edit, so counting it would cost every short pane rows for a rare moment.
 const ASK_CONTROLS: f32 = 354.;
 
 /// The spacing of the activity line and the editor. A short pane gives this space to approvals. The prompt strip gives
@@ -1771,6 +1792,25 @@ pub(super) enum Rendering {
 enum AttachmentRefusal {
     Closed,
     Limit(String),
+}
+
+/// An ordinary paste into the prompt editor whose text may still be on its way, remembered so that the agent closing
+/// meanwhile can be told to the user (the module docs, "A paste that comes too late"). Only the newest is kept: pasting
+/// again gives up the older paste's claim to a note. So when the agent closes with two pastes on their way and the newer
+/// one brings no text, nothing says that the older one's text was dropped.
+struct WaitingPaste {
+    target: PasteTarget,
+    /// The view has handed the text back, and the editor's own read is the one still waiting. The task watches for that
+    /// read's turn ([`DirectAgentView::editor_read_answered`]). `None` while the view's own read waits.
+    with_editor: Option<Task<()>>,
+    /// The agent closed while the view's own read was waiting and the paste would still have landed, or it had closed
+    /// already when the user pasted, into an editor still on screen until the next frame. What that read brings is not
+    /// known yet, so the note waits for it: text gets the note, even if the surface has opened again by then, while
+    /// files and images are offered as ever.
+    cut_off: bool,
+    /// The surface went inert after that, which ends every paste ([`DirectAgentView::set_inert`]). Files and images are
+    /// then dropped, and the read goes on only to learn whether it was text, which still gets the note.
+    text_only: bool,
 }
 
 /// Keep only instructions wholly in the unchanged prefix or suffix (R-04EA0). The diff
@@ -2228,6 +2268,16 @@ pub struct DirectAgentView {
     /// The newest paste waiting for its clipboard read, an ordinary paste into the editor or a paste via file upload;
     /// each waits for the one before it, as an attached terminal's do.
     paste: Option<Task<()>>,
+    /// The newest ordinary paste whose text may still be on its way, to the view or to the editor's own paste.
+    waiting_paste: Option<WaitingPaste>,
+    /// The window of the newest ordinary paste since the surface last closed. Agent output arrives without a window, and
+    /// only one can say whether the editor still holds focus, or give up what the editor is still reading. Kept apart
+    /// from [`Self::waiting_paste`], because the editor can still wait for a paste the view no longer remembers.
+    paste_window: Option<AnyWindowHandle>,
+    /// The agent closed before a paste's text arrived, so the text was not added ([`LATE_PASTE_TEXT`]). Apart from
+    /// [`Self::attachment_refusal`], because only a later offer or a submission may replace that one (R-1S9PD). Goes
+    /// once the surface opens again, and with the next edit, paste or prompt when the text came after that.
+    late_paste: bool,
     /// The selected transcript rows.
     selection: Option<Selection>,
     /// The transcript's web addresses and file paths, and the hover, press, display and refusal they drive
@@ -2442,6 +2492,9 @@ impl DirectAgentView {
             recordings: Vec::new(),
             next_chip_id: 0,
             paste: None,
+            waiting_paste: None,
+            paste_window: None,
+            late_paste: false,
             selection: None,
             links,
             turn_pending: false,
@@ -2599,7 +2652,15 @@ impl DirectAgentView {
             self.interrupt_voice(Stopped::Disconnected, cx);
             self.cancel_on_start = false;
             // An inert surface takes no paste, as an inert terminal takes none: a read still in flight goes nowhere.
-            self.paste = None;
+            // One already with the editor is the editor's to land or drop. One that the closing agent cut off can no
+            // longer put anything anywhere, but the user is still owed the note, so only its answer is waited for.
+            match &mut self.waiting_paste {
+                Some(waiting) if waiting.cut_off => waiting.text_only = true,
+                waiting => {
+                    self.paste = None;
+                    waiting.take_if(|waiting| waiting.with_editor.is_none());
+                }
+            }
             // Nor keeps a selection, as an inert terminal keeps none: rows selected before the veil are not left
             // highlighted under it.
             self.selection = None;
@@ -3252,8 +3313,13 @@ impl DirectAgentView {
         }
         let was_open = self.closed().is_none();
         self.transcript.apply(output);
-        if was_open && self.closed().is_some() {
-            self.interrupt_voice(Stopped::AgentEnded, cx);
+        match (was_open, self.closed().is_none()) {
+            (true, false) => {
+                self.interrupt_voice(Stopped::AgentEnded, cx);
+                self.close_editor(cx);
+            }
+            (false, true) => self.reopen_editor(cx),
+            _ => {}
         }
         self.release_rendered_ask();
         if let Some(retracted) = queue_update {
@@ -3831,6 +3897,7 @@ impl DirectAgentView {
         self.restart = None;
         self.forget_faults = None;
         self.paste = None;
+        self.waiting_paste = None;
         self.clock = None;
         self.spinner = None;
         self.dots = None;
@@ -4217,6 +4284,7 @@ impl DirectAgentView {
         self.follow_slash(false, window, cx);
         self.refusal = None;
         self.attachment_refusal = None;
+        self.late_paste = false;
         self.clear_refusal = None;
         self.uncertain_before_clear = None;
         self.cancel_on_start = false;
@@ -5025,6 +5093,7 @@ impl DirectAgentView {
         self.slash.dismissed = false;
         self.slash.lost = None;
         self.clear_refusal = None;
+        self.late_paste = false;
         self.slash.highlighted = None;
         self.slash.unseen_pick = None;
         self.slash.moved_default = None;
@@ -5933,20 +6002,184 @@ impl DirectAgentView {
             return;
         }
         self.editor_used(cx);
+        // The closed editor's hook stays until the next frame is drawn, so a Paste can still arrive here. Its text is
+        // too late from the start, and a note an earlier paste has earned stays.
+        let cut_off = self.closed().is_some();
+        if !cut_off {
+            self.late_paste = false;
+        }
+        self.paste_window = Some(window.window_handle());
+        self.waiting_paste = Some(WaitingPaste {
+            target: target.clone(),
+            with_editor: None,
+            cut_off,
+            text_only: false,
+        });
         let read = cx.read_from_clipboard_payload_async();
         let earlier = self.paste.take();
         self.paste = Some(cx.spawn_in(window, async move |view, cx| {
             if let Some(earlier) = earlier {
                 earlier.await;
             }
-            // A failed read is silent, as every clipboard failure is (R-3FK26).
-            let Ok(Some(item)) = read.await else {
-                return;
-            };
-            let _ = view.update_in(cx, |view, window, cx| {
-                view.composer_pasted(&target, &item, window, cx)
+            let item = read.await;
+            let _ = view.update_in(cx, |view, window, cx| match item {
+                Ok(Some(item)) => view.composer_pasted(&target, &item, window, cx),
+                // A failed read is silent, as every clipboard failure is (R-3FK26).
+                Ok(None) | Err(_) => {
+                    view.take_waiting_paste(&target);
+                }
             });
         }));
+    }
+
+    /// The remembered paste, if it is still the one made at `target`, no longer remembered from here on.
+    fn take_waiting_paste(&mut self, target: &PasteTarget) -> Option<WaitingPaste> {
+        self.waiting_paste
+            .take_if(|waiting| waiting.target.same_paste(target))
+    }
+
+    /// The read that stands in for the editor's own has answered, and `found` says whether it brought text. The editor
+    /// has normally had its turn by then, and what it did with the text shows: a paste that landed no longer holds at
+    /// `target`, and neither does one the user gave up. Wayland does not promise that order, so a paste that still holds
+    /// although there is text is taken to be on its way and stays remembered. A read that found nothing ends it
+    /// silently (R-3FK26).
+    fn editor_read_answered(
+        &mut self,
+        target: &PasteTarget,
+        found: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !found || !target.holds(window, cx) {
+            self.take_waiting_paste(target);
+        }
+    }
+
+    /// Answer the stand-in read before the editor's own, as Wayland may. The test clipboard answers all reads at once,
+    /// in the order they were made.
+    #[cfg(test)]
+    pub(crate) fn stand_in_answers_first_for_test(
+        &mut self,
+        found: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let waiting = self
+            .waiting_paste
+            .as_ref()
+            .filter(|waiting| waiting.with_editor.is_some());
+        let target = waiting
+            .expect("the premise: the editor reads")
+            .target
+            .clone();
+        self.editor_read_answered(&target, found, window, cx);
+    }
+
+    /// The agent closed: the editor takes nothing more, a paste still on its way included (the module docs, "A paste
+    /// that comes too late"). Whether that paste would have landed is judged before the editor turns read-only, since a
+    /// read-only field takes no paste at all. Whatever the answer, the editor's own read is given up for good: a
+    /// restarted run can make the editor editable again before the text arrives, and Kit then takes text the user had
+    /// walked away from, since it does not remember that the field lost focus meanwhile. Read-only ends Undo in the kept
+    /// draft, which is accepted for a closed session.
+    ///
+    /// A paste an earlier closing has already cut off keeps waiting for its text, and so for its note.
+    fn close_editor(&mut self, cx: &mut Context<Self>) {
+        if let Some(window) = self.paste_window.take()
+            && let Some(composer) = &self.composer
+        {
+            let state = composer.state.clone();
+            let waiting = self.waiting_paste.take_if(|waiting| !waiting.cut_off);
+            let landing = window
+                .update(cx, |_, window, cx| {
+                    let landing = waiting.filter(|waiting| waiting.target.holds(window, cx));
+                    state.abandon_paste(window, cx);
+                    landing
+                })
+                .unwrap_or(None);
+            if let Some(mut waiting) = landing {
+                if waiting.with_editor.is_some() {
+                    self.late_paste = true;
+                } else {
+                    waiting.cut_off = true;
+                    self.waiting_paste = Some(waiting);
+                }
+            }
+        }
+        if let Some(composer) = &self.composer {
+            composer.state.set_read_only(true, cx);
+        }
+    }
+
+    /// Apply `output` and then hand over `text` as what the waiting paste's read brought, with no draw in between. The
+    /// test platform draws after every update, which takes focus from the closed editor and hides whether anything else
+    /// keeps the text out; a real window draws up to a frame later. Afterwards the editor gets a Paste of its own, as
+    /// its waiting read would make: both must leave the draft alone (R-5W6NH).
+    ///
+    /// Call it in an app update outside the window's, as output arrives: the view then enters the window by itself.
+    #[cfg(test)]
+    pub(crate) fn close_and_paste_undrawn_for_test(
+        view: &Entity<Self>,
+        output: DirectAgentOutput,
+        text: &str,
+        cx: &mut App,
+    ) {
+        let waiting = view.read(cx).waiting_paste.as_ref();
+        let waiting = waiting.expect("the premise: a paste waits for its read");
+        let target = waiting.target.clone();
+        let window = view.read(cx).paste_window.expect("a paste was made");
+        view.update(cx, |view, cx| view.output(output, cx));
+        window
+            .update(cx, |_, window, cx| {
+                assert!(
+                    target.is_focused(window, cx),
+                    "the premise: nothing was drawn, so the closed editor still has focus"
+                );
+                let item = ClipboardItem::new_string(text.into());
+                view.update(cx, |view, cx| {
+                    view.composer_pasted(&target, &item, window, cx)
+                });
+                target.paste_past_the_owner_for_test(window, cx);
+            })
+            .expect("the window is open and not being updated");
+    }
+
+    /// Apply `output`, which closes the agent while a paste waits, and press Paste once more before anything is drawn,
+    /// while the closed editor still has focus and its paste hook (`close_and_paste_undrawn_for_test` has the reason
+    /// for the helper, and how to call it).
+    #[cfg(test)]
+    pub(crate) fn close_and_press_paste_undrawn_for_test(
+        view: &Entity<Self>,
+        output: DirectAgentOutput,
+        cx: &mut App,
+    ) {
+        let waiting = view.read(cx).waiting_paste.as_ref();
+        let waiting = waiting.expect("the premise: a paste waits for its read");
+        let target = waiting.target.clone();
+        let window = view.read(cx).paste_window.expect("a paste was made");
+        view.update(cx, |view, cx| view.output(output, cx));
+        window
+            .update(cx, |_, window, cx| target.press_paste_for_test(window, cx))
+            .expect("the window is open and not being updated");
+        let newest = view.read(cx).waiting_paste.as_ref();
+        assert!(
+            newest.is_some_and(|newest| !newest.target.same_paste(&target)),
+            "the premise: the second Paste reached the view"
+        );
+    }
+
+    /// Whether the view remembers a paste whose text may still be on its way.
+    #[cfg(test)]
+    pub(crate) fn paste_waits(&self) -> bool {
+        self.waiting_paste.is_some()
+    }
+
+    /// The surface takes prompts again (a restarted run's snapshot): the editor is back, and a note about what never
+    /// reached it is history.
+    fn reopen_editor(&mut self, cx: &mut Context<Self>) {
+        self.late_paste = false;
+        if let Some(composer) = &self.composer {
+            composer.state.set_read_only(false, cx);
+        }
     }
 
     /// The paste hook: `item`, read for an ordinary paste into the editor at `target`. Files or an image are offered
@@ -5968,6 +6201,9 @@ impl DirectAgentView {
     /// own paste has to wait for another program's clipboard (Wayland), the record is settled before that text arrives,
     /// since a paste of the very text it replaces raises no change to settle it by later; a paste the editor then drops
     /// because the user moved on meanwhile has still ended it.
+    ///
+    /// Text that finds the agent closed, or that was on its way as the agent closed, goes nowhere, and the user is told
+    /// if the paste would otherwise have landed (the module docs, "A paste that comes too late").
     fn composer_pasted(
         &mut self,
         target: &PasteTarget,
@@ -5975,17 +6211,46 @@ impl DirectAgentView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let waiting = self.take_waiting_paste(target);
+        let text_only = waiting.as_ref().is_some_and(|waiting| waiting.text_only);
         let pasted = match attachments::classify(item) {
+            Paste::Attach(_) if text_only => return,
             Paste::Attach(offered) => return self.offer(offered, cx),
             Paste::Nothing => return,
             Paste::Text(pasted) => pasted,
         };
+        let cut_off = waiting.as_ref().is_some_and(|waiting| waiting.cut_off);
+        if cut_off || self.closed().is_some() {
+            if cut_off {
+                self.late_paste = true;
+                cx.notify();
+            }
+            return;
+        }
         // The change Kit's paste raises reaches `composer_changed` only once this update returns, so the record below
         // is settled before the menu follows the new text. Handing the paste back runs Kit's Paste handler while this
         // view is being updated; that is safe only because the editor's interceptor lets the handed-back Paste through
         // without asking this view again.
         if !target.paste_via_kit(window, cx) {
             return;
+        }
+        // Where the clipboard answers at once, the editor's paste has read it by now. Where it doesn't, the editor waits
+        // for a read of its own and tells nobody how that ends, so a read started right behind it stands in
+        // (`editor_read_answered`).
+        if let Some(mut waiting) = waiting
+            && cx.read_from_clipboard().is_none()
+        {
+            let read = cx.read_from_clipboard_async();
+            let target = target.clone();
+            waiting.with_editor = Some(cx.spawn_in(window, async move |view, cx| {
+                let item = read.await.ok().flatten();
+                let text = item.and_then(|item| item.text());
+                let found = text.is_some_and(|text| !text.is_empty());
+                let _ = view.update_in(cx, |view, window, cx| {
+                    view.editor_read_answered(&target, found, window, cx)
+                });
+            }));
+            self.waiting_paste = Some(waiting);
         }
         let touched = self
             .slash
@@ -8844,6 +9109,8 @@ impl DirectAgentView {
                     self.add_chip(name, path);
                 }
             }
+            // The first draw can come after the agent closed (`close_editor`).
+            state.set_read_only(self.closed().is_some(), cx);
             self.composer = Some(Composer {
                 state,
                 max_rows: TextInputState::COMPOSER_MAX_ROWS,
@@ -9283,11 +9550,11 @@ impl DirectAgentView {
     }
 
     /// No warning can replace another or scroll away with the transcript (R-1S9PD, R-A70GF): the note about a prompt
-    /// that may not have gone, the editor's refusal of a submission or command, and an attachment refusal each get a
-    /// row of their own, in that order above the editor. A quoted prompt or typed value can fill the pane, so limit
-    /// those previews to two wrapped lines while keeping the whole line that names the prompt ([`with_prompt`]) in the
-    /// sentence's escaped accessible name. What a note says beside the quote comes before it, so a long quote can't push
-    /// it past the cut ([`before_quote`]). The attachment count always gets its full row.
+    /// that may not have gone, the editor's refusal of a submission or command, an attachment refusal and a paste that
+    /// came too late each get a row of their own, in that order above the editor. A quoted prompt or typed value can fill
+    /// the pane, so limit those previews to two wrapped lines while keeping the whole line that names the prompt
+    /// ([`with_prompt`]) in the sentence's escaped accessible name. What a note says beside the quote comes before it, so
+    /// a long quote can't push it past the cut ([`before_quote`]). The attachment count always gets its full row.
     fn prompt_warnings(&self) -> Vec<AnyElement> {
         let warning = |id: &'static str, sentence| {
             self.line(
@@ -9362,18 +9629,20 @@ impl DirectAgentView {
                     .into_any_element(),
             );
         }
-        if let Some(refusal) = &self.attachment_refusal {
-            let sentence = HostSentence::new(ATTACHMENT_NOTE_ID);
-            let note = match refusal {
-                AttachmentRefusal::Closed => {
-                    let Some(reason) = self.closed() else {
-                        return rows;
-                    };
-                    sentence.text(reason.line())
-                }
-                AttachmentRefusal::Limit(words) => sentence.text(words.clone()),
-            };
+        let attachment_words = match &self.attachment_refusal {
+            Some(AttachmentRefusal::Closed) => self
+                .closed()
+                .map(|reason| SharedString::from(reason.line())),
+            Some(AttachmentRefusal::Limit(words)) => Some(words.clone().into()),
+            None => None,
+        };
+        if let Some(words) = attachment_words {
+            let note = HostSentence::new(ATTACHMENT_NOTE_ID).text(words);
             rows.push(warning(ATTACHMENT_NOTE_ROW_ID, note).into_any_element());
+        }
+        if self.late_paste {
+            let note = HostSentence::new(LATE_PASTE_ID).text(LATE_PASTE_TEXT);
+            rows.push(warning(LATE_PASTE_ROW_ID, note).into_any_element());
         }
         rows
     }

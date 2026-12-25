@@ -1423,6 +1423,11 @@ retired: R-976QA
   line breaks. Kit keeps the carriage returns, and one of them locked a first message until it was cleared. The planner
   limited the change to what is pasted, because R-GG4C8 keeps a stored post-clone command as stored; source: triage
   outcome `pasted-line-endings-lock-prompt.md`, planned in `direct-composer-keys`.
+- 2026-12-24 (R-5W6NH): the maintainer decided that text whose paste finishes after a directly integrated agent's
+  session has closed stays out of the draft, and that Farhelm says it was not added. It used to go into the hidden draft
+  unannounced. Keeping the text anywhere but on the clipboard was not wanted. The plan gives up an earlier paste's note
+  once the user pastes again; source: triage outcome `trailing-direct-agent-async-text-paste-closed.md`, planned in
+  `direct-composer-keys`.
 - 2026-12-22 (R-XRNS6): the maintainer decided that Restart with, like Replace with, ignores a press aimed at an action
   the user has not been shown; source: `lore/2026-12-22-structural-improvement-assessment.md`, "Maintainer decisions,
   2026-12-22"
