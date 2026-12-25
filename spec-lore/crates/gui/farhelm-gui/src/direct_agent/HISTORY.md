@@ -625,5 +625,13 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   the last one instead of being told by every place that can empty the editor. Which options the user has seen is kept,
   unlike after a cover, since the bar never left the screen. Source: triage outcome
   `second-enter-after-send-approves-request.md`, plan `held-keys-stay-put`.
+- 2026-12-25 (R-9AFFA): every row's height is kept from frame to frame, in whole pixels of the display, with an index of
+  when the times beside the rows get wider. Each frame used to lay out every row to learn where one of them is, a
+  quarter of a second for a 2,000-row table, and that could only be left out once the places were known without it.
+  Whole display pixels are exact because GPUI rounds every length in a row to them before it lays the row out; the brief
+  had asked for fractional places. Source: plan `direct-agent-viewport-rendering`.
+- 2026-12-25 (R-NFHM0): only rows and cells with a link get a text probe, and links are kept by row index and identity.
+  Whether the transcript is drawn at all used to be read off its rows' probes, which rows without links no longer have,
+  so it is said on its own. Source: plan `direct-agent-viewport-rendering`.
 
 retired: R-89Q4W

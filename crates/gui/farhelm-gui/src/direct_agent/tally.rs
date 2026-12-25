@@ -29,7 +29,7 @@ pub(super) enum Stage {
 
     /// Rows gone through while drawing, whether anything was made for them or not.
     RowsVisited,
-    /// Times worked out and formatted beside a row.
+    /// Times worked out and formatted, to draw beside a row or to know how wide they are.
     TimesShown,
     /// Tables whose widths were brought up to date.
     TablesVisited,
@@ -44,6 +44,10 @@ pub(super) enum Stage {
     RowsLaidOut,
     /// Rows whose place in the content was read back from the layout.
     PlacesRead,
+    /// Rows whose height wasn't known before ([`super::geometry`]).
+    HeightsLearned,
+    /// Rows whose place was worked out from the heights above them.
+    RowsPlaced,
     RowsPrepainted,
     RowsPainted,
     /// Rows searched for a link under a resting pointer.

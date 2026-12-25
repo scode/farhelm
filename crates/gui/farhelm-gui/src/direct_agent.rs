@@ -14,6 +14,8 @@
 //! - **The tables** (`table`): where a reply's pipe tables and their cells are, read from the reply's text alone. How
 //!   wide their columns are is `columns`, how far a table that doesn't fit is panned is `pan`, and `grid` brings the
 //!   two to the screen.
+//! - **Where the rows are** (`geometry`): the height of every row and so its place, kept from frame to frame, and when
+//!   the times beside the rows get wider.
 //! - **The view** ([`DirectAgentView`], `view`): the stream's owner and the surface itself. It shares the terminal's
 //!   stream client (one state machine over two codecs) and the terminal's stream notices
 //!   ([`crate::terminal::chrome`]), so an outage reads the same on either surface.
@@ -26,6 +28,7 @@
 //!   drawing in it. The view's question dock (`view/question_dock.rs`) shows it.
 
 mod columns;
+mod geometry;
 mod grid;
 mod links;
 mod pan;

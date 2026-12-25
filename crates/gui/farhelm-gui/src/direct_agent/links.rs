@@ -50,6 +50,7 @@
 //!   ends any press.
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use farhelm_grid_model::{LinkDisclosure, LinkKind, text_links, web_target};
@@ -61,6 +62,7 @@ use gpui::{
     Point, SharedString, Styled, Subscription, WeakEntity, Window, div, px,
 };
 
+use super::geometry::RowIdentity;
 use super::tally::{self, Stage};
 use super::view::DirectAgentView;
 use crate::actions::THIS_PLATFORM;
@@ -303,9 +305,10 @@ fn whole_target(text: &str, kind: &LinkKind, range: &std::ops::Range<usize>) -> 
                 })))
 }
 
-/// One transcript row's links as last drawn: where its text reports the pointer, and what each link does.
+/// One transcript row's links as last drawn: where its text reports the pointer, and what each link does. A row without
+/// a link has none of this.
 pub(super) struct RowLinks {
-    /// Each of the row's texts and how many of the links are in it. Only a table row has more than one text.
+    /// Each of the row's texts that has links and how many of them. Only a table row has more than one text.
     pub(super) texts: Vec<(TextProbe, usize)>,
     pub(super) targets: Vec<LinkTarget>,
     /// A link does nothing while part of it is cut off, not even close the line it is in. Only a label still closes its
@@ -407,8 +410,11 @@ impl Disclosure {
 /// press, display and refusal they drive.
 pub(super) struct TranscriptLinks {
     files: Entity<FileLinks>,
-    /// Indexed by transcript row, replaced on every draw and emptied when a shell tab hides the transcript.
-    rows: Vec<RowLinks>,
+    /// The links of the rows that have any, by transcript row, with what tells the row from another at its index later.
+    /// Replaced on every draw and emptied when a shell tab hides the transcript.
+    rows: BTreeMap<usize, (RowIdentity, RowLinks)>,
+    /// The transcript was drawn and no shell tab has hidden it since ([`TranscriptLinks::is_drawn`]).
+    drawn: bool,
     hover: Option<Hover>,
     /// A fold can move a link under a stationary pointer. Capture that link on the next paint,
     /// separately from a refusal (which row rebuilds invalidate). A different link brought
@@ -485,7 +491,8 @@ impl TranscriptLinks {
         );
         TranscriptLinks {
             files,
-            rows: Vec::new(),
+            rows: BTreeMap::new(),
+            drawn: false,
             hover: None,
             folded_at: None,
             press: None,
@@ -535,40 +542,54 @@ impl TranscriptLinks {
     /// Take this draw's rows, and drop a hover, a hold or a press whose link the new rows no longer hold at its place.
     /// A row rebuilt with other text under a resting pointer must end the hold with the hover: otherwise the raised
     /// explanation would outlive its link, and a later, different link at that place would be held back with no word.
-    pub(super) fn drawn(&mut self, rows: Vec<RowLinks>, cx: &mut Context<DirectAgentView>) {
-        self.rows = rows;
-        let holds = |row: usize, link: usize, target: &LinkTarget, rows: &[RowLinks]| {
-            rows.get(row)
-                .and_then(|row| row.targets.get(link))
-                .is_some_and(|held| held == target)
+    /// Another row there with the same link is another link too.
+    pub(super) fn drawn(
+        &mut self,
+        rows: BTreeMap<usize, (RowIdentity, RowLinks)>,
+        cx: &mut Context<DirectAgentView>,
+    ) {
+        self.drawn = true;
+        let was = std::mem::replace(&mut self.rows, rows);
+        let rows = &self.rows;
+        let holds = |row: usize, link: usize, target: &LinkTarget| {
+            let (Some((before, _)), Some((now, links))) = (was.get(&row), rows.get(&row)) else {
+                return false;
+            };
+            before == now && links.targets.get(link) == Some(target)
         };
-        if self
-            .refused
-            .as_ref()
-            .is_some_and(|(row, link, target)| !holds(*row, *link, target, &self.rows))
-        {
+        let ended = |place: Option<(usize, usize, &LinkTarget)>| {
+            place.is_some_and(|(row, link, target)| !holds(row, link, target))
+        };
+        let refused = self.refused.as_ref();
+        let hover = self.hover.as_ref();
+        let press = self.press.as_ref();
+        let refused = ended(refused.map(|(row, link, target)| (*row, *link, target)));
+        let hover = ended(hover.map(|hover| (hover.row, hover.link, &hover.target)));
+        let press = ended(press.map(|press| (press.row, press.link, &press.target)));
+        if refused {
             self.end_hold();
             cx.notify();
         }
-        if self
-            .hover
-            .as_ref()
-            .is_some_and(|hover| !holds(hover.row, hover.link, &hover.target, &self.rows))
-        {
+        if hover {
             self.hover_to(None, cx);
         }
-        if self
-            .press
-            .as_ref()
-            .is_some_and(|press| !holds(press.row, press.link, &press.target, &self.rows))
-        {
+        if press {
             self.press = None;
         }
     }
 
-    /// A hidden tab has no rows to press, even while GPUI still dispatches to the previous frame's listeners.
-    pub(super) fn row_drawn(&self, row: usize) -> bool {
-        row < self.rows.len()
+    /// A shell tab hid the transcript, and every link with it.
+    pub(super) fn hidden(&mut self, cx: &mut Context<DirectAgentView>) {
+        self.drawn(BTreeMap::new(), cx);
+        self.drawn = false;
+    }
+
+    /// Whether the transcript is on screen. A hidden tab has nothing to press, even while GPUI still dispatches to the
+    /// previous frame's listeners, so every one of them has to ask.
+    ///
+    /// A row's own listener needs to know no more than this. It was drawn in the last frame, or it wouldn't be there.
+    pub(super) fn is_drawn(&self) -> bool {
+        self.drawn
     }
 
     /// Web links underline immediately, even while a loopback address awaits the helm's answer. Paths underline
@@ -895,14 +916,14 @@ impl TranscriptLinks {
 
     /// The link of row `row` under `position`, with what it does, from the row's last draw.
     fn link_at(&self, row: usize, position: Point<Pixels>) -> Option<(usize, LinkTarget)> {
-        let links = self.rows.get(row)?;
+        let (_, links) = self.rows.get(&row)?;
         let (link, _) = links.at(position).filter(|(_, acts)| *acts)?;
         Some((link, links.targets.get(link)?.clone()))
     }
 
     /// Whether `position` is on an address or path of row `row` that can't act because part of it is cut off.
     fn on_cut_link(&self, row: usize, position: Point<Pixels>) -> bool {
-        self.rows.get(row).is_some_and(|links| {
+        self.rows.get(&row).is_some_and(|(_, links)| {
             links.at(position).is_some_and(|(link, acts)| {
                 !acts && links.targets.get(link) != Some(&LinkTarget::Label)
             })
@@ -1083,8 +1104,7 @@ impl TranscriptLinks {
     /// pointer is off the transcript or a selection is being dragged or a link press is pending: those keep their own
     /// gesture. The same link found again keeps its hover, its check and its hold.
     ///
-    /// The search goes over every row's probe, which costs a few comparisons per wrapped line and only runs on frames
-    /// the transcript already redraws in full.
+    /// The search goes over the rows that were drawn and have links, at a few comparisons per wrapped line.
     pub(super) fn repainted(
         &mut self,
         pointer: Point<Pixels>,
@@ -1100,7 +1120,7 @@ impl TranscriptLinks {
             self.folded_at = None;
             return;
         }
-        let found = (0..self.rows.len()).find_map(|row| {
+        let found = self.rows.keys().find_map(|&row| {
             tally::count(Stage::LinkRowsScanned, 1);
             self.link_at(row, pointer).map(|(link, target)| Hover {
                 row,
@@ -1460,7 +1480,7 @@ impl TranscriptLinks {
     #[cfg(test)]
     pub(super) fn link_point(&self, row: usize, link: usize) -> Option<Point<Pixels>> {
         let mut link = link;
-        for (probe, count) in &self.rows.get(row)?.texts {
+        for (probe, count) in &self.rows.get(&row)?.1.texts {
             if link < *count {
                 return probe.link_point(link);
             }

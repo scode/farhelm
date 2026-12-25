@@ -336,8 +336,8 @@ impl Harness<'_> {
 ///
 /// Spec: with a reply that holds two tables and prose, and the pointer resting on no link, each of the three is one pass
 /// that reads no item, parses no reply text, compares no row and makes no sentence. The pass takes every row once
-/// through every stage of drawing and looks for a link under the pointer in each. The tables' cells and probes are
-/// counted by what the rows hold.
+/// through every stage of drawing. Only the forty rows with a link make a probe for it, and only they are searched for
+/// one under the pointer (R-NFHM0).
 #[gpui::test]
 fn drawing_an_unchanged_transcript_reads_none_of_it(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -366,8 +366,8 @@ fn drawing_an_unchanged_transcript_reads_none_of_it(cx: &mut TestAppContext) {
         assert_eq!(work.total(Stage::TablesVisited), 2, "{what}");
         assert_eq!(work.total(Stage::BodyRowsBuilt), 400, "{what}");
         assert_eq!(work.total(Stage::CellsBuilt), 2 * 201 * 4, "{what}");
-        assert_eq!(work.total(Stage::ProbesMade), 2 * 201 * 4 + 12, "{what}");
-        assert_eq!(work.total(Stage::LinkRowsScanned), rows, "{what}");
+        assert_eq!(work.total(Stage::ProbesMade), 2 * 20, "{what}");
+        assert_eq!(work.total(Stage::LinkRowsScanned), 2 * 20, "{what}");
     }
 }
 
@@ -391,8 +391,8 @@ fn a_pulse_works_out_every_replys_age(cx: &mut TestAppContext) {
 /// Why: the counts for new output have to be told apart from those for drawing, or a cheaper redraw could hide that an
 /// append got more expensive.
 ///
-/// Spec: a row added to a growing table parses the whole reply and compares every row, since a reply is read as one
-/// piece, but only the new row needs a sentence.
+/// Spec: a row added to a growing table parses the whole reply and compares every row once, since a reply is read as
+/// one piece, but only the new row needs a sentence.
 #[gpui::test]
 fn an_appended_row_makes_one_sentence(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -527,7 +527,7 @@ fn peak_memory() -> Option<u64> {
 
 impl Harness<'_> {
     /// Where a link is that can be seen now.
-    fn visible_link(&mut self) -> Option<gpui::Point<gpui::Pixels>> {
+    pub(super) fn visible_link(&mut self) -> Option<gpui::Point<gpui::Pixels>> {
         let rows = self.rows().len();
         self.read(|view, _| {
             let seen = view.scroll_view();
