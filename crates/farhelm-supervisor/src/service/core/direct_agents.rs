@@ -71,7 +71,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use farhelm_proto::direct_agent::{DirectAgentOutput, NoticeKind};
-use farhelm_proto::{AgentKind, FailedRun, StreamKind};
+use farhelm_proto::{AgentKind, FailedRun, SessionStatus, StreamKind};
 use tracing::{info, warn};
 
 use super::host_handover::{LaterLaunch, LaterLaunches, RecordedLaunches, stand_for_later_launch};
@@ -94,6 +94,7 @@ use crate::hosts::{
     HostProcess, HostRole, HostTag, SpawnError,
 };
 use crate::launch::LaunchArtifacts;
+use crate::store::LastOutcome;
 
 /// The notice a Restart puts below the transcript it carries into the new
 /// agent host, which a viewer shows as the line between the two runs. The
@@ -1214,6 +1215,54 @@ pub(crate) fn unreadable_direct_stop_refusal(status: &DirectStatus, socket: &Pat
         ),
         None => retrying_host_refusal(socket, "this session's", "nothing was stopped"),
     }
+}
+
+/// Why a Stop meant only for an ended agent refuses session `entry`, a
+/// directly integrated agent's with no runtime, when nothing proves that its
+/// agent ended: `None` when something does, and for every session this is
+/// not about.
+///
+/// With no runtime there is nothing to ask, and that alone says nothing
+/// about the process ([`crate::service::status::entry_evidence`]): a failed launch
+/// can have left a host that nobody reads. An exit already recorded, or an
+/// interruption, is evidence, and the session lists as ended because of it.
+/// A recorded Error is not: it says that the launch failed, not that its
+/// process went (R-JGQCF, R-CF6Z6).
+///
+/// The session's Delete settles what the launch left, but not from a row
+/// that shows an Error: the app's Delete then names the failed run, which
+/// nothing here can identify, and is refused (R-1P2ZG). So the message sends
+/// the user to Delete only from another row, and to Restart only where it is
+/// offered.
+pub(crate) fn unproven_end_stop_refusal(entry: &SessionEntry) -> Option<String> {
+    let ended = matches!(
+        *entry.run.outcome.lock().expect("outcome mutex poisoned"),
+        LastOutcome::Exited { .. } | LastOutcome::Interrupted
+    );
+    if ended
+        || entry.direct.is_some()
+        || !runs_direct(entry.info.agent_kind)
+        || crate::service::status::entry_evidence(entry)
+            != crate::service::status::TerminalEvidence::Unattributed
+    {
+        return None;
+    }
+    let shown = crate::service::status::entry_info(entry);
+    let restart = shown.restart_offer.can_restart();
+    let shows_error = matches!(shown.status, SessionStatus::Error { .. });
+    let way_out = match (restart, shows_error) {
+        (true, true) => {
+            ". Restart the session to settle it; deletion is blocked because the failed run can't \
+             be identified"
+        }
+        (false, true) => ". Deletion is blocked too, because the failed run can't be identified",
+        (true, false) => ". Restart the session, or delete it to end whatever its launch left",
+        (false, false) => ". Delete the session to end whatever its launch left",
+    };
+    Some(format!(
+        "Farhelm can't tell whether this session's agent has ended; Stop was requested from a \
+         display with an ended agent, so nothing was stopped{way_out}"
+    ))
 }
 
 /// What a Delete that needs the agent ended answers when the runtime cannot

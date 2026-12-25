@@ -7101,6 +7101,120 @@ async fn a_reloaded_error_without_proof_of_no_host_is_not_listed_as_ended() {
         .expect("end the host");
 }
 
+/// Why: a Stop sent from a display showing an ended agent promises to stop
+/// nothing that runs. A chat agent with no runtime has nothing to ask, and
+/// Stop used to take that for an ended agent, although a failed launch can
+/// have left a host that nobody reads (R-JGQCF, R-1PMHJ). The refusal must
+/// not name a Delete that would itself be refused (R-1P2ZG).
+///
+/// Specified, for a chat session with neither runtime nor terminal: the
+/// ended-agent Stop is refused with a `Conflict` that says Farhelm can't
+/// tell, and changes no outcome, where the row records an Error, a running
+/// agent or a pending Stop and nothing proves that no host is left. The
+/// message names Restart only where it is offered. Where the row shows an
+/// Error it says deletion is blocked, and elsewhere it names Delete. The
+/// same Stop goes through where the launch provably left no host, or an exit
+/// or an interruption is recorded; and a Stop without the guard goes through
+/// in the refused states too.
+#[farhelm_testtrace::test]
+async fn an_ended_agents_stop_needs_proof_that_a_chat_agent_ended() {
+    use super::host_terminals::control_reply;
+    use crate::service::status::entry_info;
+    use farhelm_proto::RestartOffer;
+
+    let failed = || LastOutcome::Error {
+        detail: "the launch failed".into(),
+    };
+    let exited = LastOutcome::Exited {
+        exit_code: Some(0),
+        annotation: None,
+    };
+    // (recorded outcome, no host is left, a conversation to resume, the way
+    // out the refusal names or `None` where the Stop goes through)
+    for (outcome, no_host, captured, refusal) in [
+        (failed(), false, None, Some("Deletion is blocked too")),
+        (
+            failed(),
+            false,
+            Some("conversation-1"),
+            Some("Restart the session to settle it; deletion is blocked"),
+        ),
+        (
+            LastOutcome::Running,
+            false,
+            None,
+            Some("nothing was stopped. Delete the session"),
+        ),
+        (
+            LastOutcome::StopRequested,
+            false,
+            Some("conversation-1"),
+            Some("Restart the session, or delete it"),
+        ),
+        (failed(), true, None, None),
+        (exited, false, None, None),
+        (LastOutcome::Interrupted, false, None, None),
+    ] {
+        for guarded in [true, false] {
+            let what = format!("{outcome:?}, no host: {no_host}, guarded: {guarded}");
+            let state = StateDir::new();
+            let sup = open_failed_start(&state).await;
+            let id = uuid::Uuid::new_v4().to_string();
+            let mut row = direct_row(&id, 0);
+            row.launch_scoped = false;
+            row.outcome = outcome.clone();
+            row.failed_before_host = no_host;
+            row.captured_conversation = captured.map(str::to_string);
+            sup.store.insert_session(row.clone(), None).await.unwrap();
+            sup.publish_retained_stored_session(&row, false, None).await;
+            let entry = sup.sessions.lock().await[&id].clone();
+            assert!(
+                entry.direct.is_none() && entry.terminal.is_none(),
+                "premise: nothing reads this agent ({what})"
+            );
+            assert_eq!(
+                entry_info(&entry).restart_offer == RestartOffer::Resume,
+                captured.is_some(),
+                "premise: Restart is offered only with a conversation ({what})"
+            );
+
+            let reply = control_reply(
+                &sup,
+                ControlMsg::StopSession {
+                    req_id: 1,
+                    session_id: id.clone(),
+                    failed_run: None,
+                    refuse_if_tabs_open: false,
+                    refuse_if_agent_running: guarded,
+                },
+            )
+            .await;
+            let Some(way_out) = refusal.filter(|_| guarded) else {
+                assert!(
+                    matches!(reply, ControlMsg::SessionStopped { .. }),
+                    "{what}: {reply:?}"
+                );
+                continue;
+            };
+            let ControlMsg::Error { kind, message, .. } = &reply else {
+                panic!("the Stop is refused ({what}): {reply:?}");
+            };
+            assert_eq!(*kind, ErrorKind::Conflict, "{what}: {message}");
+            assert!(
+                message.contains("can't tell whether this session's agent has ended")
+                    && message.contains("nothing was stopped")
+                    && message.contains(way_out),
+                "{what}: {message}"
+            );
+            assert_eq!(
+                sup.store.session(&id).await.unwrap().unwrap().outcome,
+                outcome,
+                "a refused Stop records nothing ({what})"
+            );
+        }
+    }
+}
+
 /// Why: the row's confirmation is what lets Delete, Restart and the next
 /// start find the host by its address, but a host verified as this launch's
 /// is the run whether or not the write lands. A reload that could not write

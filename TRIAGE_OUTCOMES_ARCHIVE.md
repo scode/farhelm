@@ -66448,3 +66448,27 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `vzumprwxuqzp`, bookmark
   `plan/deletes-finish-or-say-why/01-true-refusals`,
   [#6208](https://github.com/scode/farhelm/pull/6208/changes).
+
+## trailing-stop-guard-passes-failed-direct-launch.md
+
+- Outcome: `fix code`
+- Assessment: A session failed to start in a way that leaves Farhelm unsure whether its agent is running. If you press
+  Stop while the screen shows the agent as ended, Farhelm goes ahead without the "it may still be running" refusal.
+  Partly correct. Checked on main (`230cbcdb1`) by reading the code, not reproduced. The guard at handlers.rs around 923
+  refuses only for a live process or a running direct agent. A direct agent with no connection counts as not running
+  even when `known_to_have_no_host()` (core.rs:5044) says it cannot be sure, while the session list treats it as not
+  ended (status.rs around 410-427). `terminal_less_launch_may_be_live` (core.rs:5987) covers only sessions still
+  launching. Corrected: R-Y0HXW covers only launches "not settled as failed", so an unguarded Stop does not contradict
+  it. Not verified: No route was found that leaves a live agent in this state. Not run. Bucket: `other`. `other` fits:
+  no known route has a live agent here. It would be higher if one were found.
+- Decision: One question settled 16 findings: "Should Farhelm close the remaining gaps where something of yours is lost,
+  exposed, left running or left billing?" The maintainer chose "Close them all, and remember which key each sandbox
+  belongs to" on 2026-12-24: “Not found” counts as deleted only under a key that is known to reach the sandbox, build or
+  snapshot. Existing ones are checked once with the saved key. Saving a key that can't see some of them names those and
+  asks first. If the old key is gone for good, you can choose to forget an entry, after a warning that it may still cost
+  money. The size is a rough guess. For this finding that means `fix code`.
+- Completion criteria: In the guarded Stop, also refuse when a direct agent has no connection and is not known to have
+  no host. Add a test. About 40 lines, tests included.
+- Execution: Fixed as decided. Change `urqpspqkqymr`, bookmark
+  `plan/deletes-finish-or-say-why/02-stop-when-sure`,
+  [#6209](https://github.com/scode/farhelm/pull/6209/changes).

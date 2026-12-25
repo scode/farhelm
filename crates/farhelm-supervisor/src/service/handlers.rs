@@ -927,6 +927,16 @@ async fn handle_stop_session(
             reply_error(&tx, req_id, ErrorKind::Conflict, message.to_string()).await;
             return;
         }
+        // A chat agent with no runtime read as "not running" above only
+        // because there is nothing to ask. That is no evidence that it ended,
+        // which is what this guard asks for (R-JGQCF). A Stop without the
+        // guard still goes on and sweeps for what the launch left.
+        if guard.refuse_if_agent_running
+            && let Some(message) = super::core::unproven_end_stop_refusal(&entry)
+        {
+            reply_error(&tx, req_id, ErrorKind::Conflict, message).await;
+            return;
+        }
         // Bind the identity at the same liveness boundary as the stop
         // decision. The stop intent and sweep may wait on durable I/O; a
         // bare pid carried through that work could name a replacement.
