@@ -15,7 +15,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `agents-start-behind-wrappers.md` — Stop sudo programs from being reported as stopped, keep late conversation reports, and correct launch and Restart messages. (after `restart-finds-the-conversation.md`)
 - [complete] `status-follows-the-agent.md` — Keep session dots, ages, sounds and alerts true to what the agent did, across resizes, restarts and late timers.
 - [complete] `checkout-spares-never-block.md` — Keep ready checkouts from failing launches, go on preparing them after a failed cleanup, and keep sessions that ran.
-- [in-flight 9ff4f1] `ssh-sign-in-completes.md` — Show Tailscale's browser-check link during SSH sign-in, and fix jump hosts, late answers and setup on the wrong machine.
+- [complete] `ssh-sign-in-completes.md` — Show Tailscale's browser-check link during SSH sign-in, and fix jump hosts, late answers and setup on the wrong machine.
 - [blocked] `host-uninstall-is-complete.md` — Make uninstall report truthfully, name what it leaves, stop only the right service and close tunnels.
 - [in-flight 4936ad] `hosts-reconnect-with-reasons.md` — Reconnect sooner and with the reason, and never update by itself a host that another Farhelm manages. (after `host-updates-land-safely.md`)
 - [in-flight 0df157] `host-commands-do-not-wait.md` — Keep one slow host, browser, upload or oversized request from holding up or breaking other actions.
