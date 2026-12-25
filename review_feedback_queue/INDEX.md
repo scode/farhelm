@@ -3136,10 +3136,6 @@ consequences.
   `alt_click` and then `link_released` opens the link (`terminal/attached.rs:2424`), so one Option/Alt-click on a link
   both moves the program's cursor and opens the browser.
 
-- [`attachment-failure-strip-unbounded.md`](attachment-failure-strip-unbounded.md) — `attachments::strip`
-  (`terminal/attachments.rs:317`) has no height limit, scrolling or dismiss control, so a large failed drop covers the
-  terminal and clips its oldest failures (`R-EDBS2`); the direct agent's strip is capped.
-
 - [`changed-path-click-test-draws-first.md`](changed-path-click-test-draws-first.md) — Test gap:
   `a_click_right_after_output_changed_the_path_is_judged_on_the_new_text` (`terminal/files/tests.rs:1373`) lets GPUI
   draw before the click, so the guards it names (`R-M5XPE`) never decide.

@@ -83,12 +83,12 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
 - R-0X2W3: A pointer control whose action its owner offers by keyboard may take no focus (today `MarkToggle` and
   `Scrollbar`).
 - R-KNSJK: A region with nothing focusable gets its named tab stop from the component layer's one scroll stop.
-- R-2ZY9Q: Scroll stops take the region role (the status role for a direct agent's upload strip), the inset ring and the
-  scroll keys, and count as text fields for macOS Tab reach. Only a reply table splits axes. Unmodified Left and Right
-  pan it and the other scroll keys scroll its transcript. While an open form shows options, its stop gives Up, Down and
-  Space to them (R-7Q1B1).
+- R-2ZY9Q: Scroll stops take the region role (the status role for an upload strip, a terminal's or a direct agent's),
+  the inset ring and the scroll keys, and count as text fields for macOS Tab reach. Only a reply table splits axes.
+  Unmodified Left and Right pan it and the other scroll keys scroll its transcript. While an open form shows options,
+  its stop gives Up, Down and Space to them (R-7Q1B1).
 - R-PQ114: Scroll stops are built on `components::focus_stop`, on a focus handle the caller passes. Only a reply table's
-  stop and an approval card's differ: a press on them doesn't take focus (detail).
+  stop, an approval card's and a terminal's upload strip differ: a press on them doesn't take focus (detail).
 - R-Q56DY: A place where focus rests uses `focus_stop` (or `scroll_stop_on` if it scrolls) on a handle it owns.
 - R-N004A: A stop's keys are its own only while the stop itself holds focus.
 - R-73S9R: A dialog's notices region can take the body's stop (`DialogFrame::notices_stop`).
@@ -327,20 +327,21 @@ test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_labelled_box_i
 ### R-2ZY9Q: What a scroll stop is
 
 Scroll stops take the region role, the inset focus ring and the scroll keys (unmodified Up, Down, Page Up, Page Down,
-Space, Home and End). The one exception to the role is a direct agent's upload strip (R-7Q1B1), which takes the status
-role: it is a live status, so a screen reader announces a failure as it arrives (R-R6TZG, R-EDBS2), and as a region it
-would be read only when the user went to it. A stop that scrolls sideways (`scroll_stop_on_axis`, for a line too wide to
-show) also takes Left and Right, and its other scroll keys move it sideways. Only a reply table splits axes
-(`split_scroll_stop_on`). Unmodified Left and Right pan it and the other scroll keys scroll its transcript. While an
-open form (R-YC4WY) shows options, Up and Down move among them and Space picks one instead of scrolling. The page keys,
-Home and End still scroll. Scroll stops count as text fields for macOS's Tab reach, so plain Tab reaches them whatever
-the Keyboard navigation setting.
+Space, Home and End). The one exception to the role is an upload strip, a terminal's (R-QGTVP) or a direct agent's
+(R-7Q1B1), which takes the status role: it is a live status, so a screen reader announces a failure as it arrives
+(R-R6TZG, R-EDBS2), and as a region it would be read only when the user went to it. A stop that scrolls sideways
+(`scroll_stop_on_axis`, for a line too wide to show) also takes Left and Right, and its other scroll keys move it
+sideways. Only a reply table splits axes (`split_scroll_stop_on`). Unmodified Left and Right pan it and the other scroll
+keys scroll its transcript. While an open form (R-YC4WY) shows options, Up and Down move among them and Space picks one
+instead of scrolling. The page keys, Home and End still scroll. Scroll stops count as text fields for macOS's Tab reach,
+so plain Tab reaches them whatever the Keyboard navigation setting.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::the_scroll_keys_scroll_a_dialog_body_through_its_stop,
 test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_labelled_box_is_a_tab_stop_with_its_role_and_every_scroll_key_scrolls_it,
 test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_split_stop_pans_with_left_and_right_and_scrolls_its_region_with_the_rest,
 test:crates/gui/farhelm-gui/src/direct_agent/tests/questions.rs::a_held_space_leaves_the_options_where_they_are,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::the_strip_is_read_with_the_keyboard_from_outside_the_terminal,
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_named_launch_draws_and_names_the_escaped_conversation,
 review
 
@@ -357,10 +358,14 @@ already focused the table, a press in it leaves focus there.
 An approval card's scrolling boxes and values don't take focus from a press either, so a click there can't leave focus
 on a card that is about to go (R-EN4P4).
 
+A press on a terminal's upload strip doesn't take focus either, so a click or a selection drag that starts there leaves
+the terminal focused. A direct agent's upload strip takes focus as other stops do (R-7Q1B1).
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/focus_stop.rs::plain_tab_reaches_the_stop_which_shows_its_ring_role_and_name,
 test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_press_on_a_split_stop_belongs_to_its_region,
-test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_press_on_a_card_leaves_the_keyboard_where_it_was
+test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::a_press_on_a_card_leaves_the_keyboard_where_it_was,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_press_on_the_strip_is_one_on_the_terminal_for_focus
 
 ### R-Q56DY: Resting places own their handle
 

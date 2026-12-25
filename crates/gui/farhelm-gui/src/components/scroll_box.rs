@@ -248,9 +248,9 @@ impl RenderOnce for ScrollBox {
 /// The thumb that tells a sighted reader a scrolling region holds more than it shows: drawn at the region's right edge
 /// only while `scroll`'s content overflows, as tall as the visible share of it and placed where the visible part sits.
 ///
-/// GPUI draws no scrollbar of its own. A region that scrolls to its newest line by itself, as a direct agent's upload
-/// strip and the Delete notice band do, needs this: what it scrolled away would otherwise look as if it never existed.
-/// `ink` is the caller's because the strip sits on ground that stays dark in both appearances.
+/// GPUI draws no scrollbar of its own. A region that scrolls to its newest line by itself, as an upload strip and
+/// the Delete notice band do, needs this: what it scrolled away would otherwise look as if it never existed. `ink` is
+/// the caller's because a direct agent's strip sits on ground that stays dark in both appearances.
 ///
 /// Draw it as a child of the stop, never of the scrolling element, where it would move with the content. The stop must
 /// be positioned, as every [`focus_stop`](super::focus_stop) is, and the content must leave the outer

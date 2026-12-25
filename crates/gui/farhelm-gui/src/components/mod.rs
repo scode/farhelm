@@ -792,9 +792,10 @@ pub(crate) fn scroll_stop_on(
 /// The same scroll keys apply to a clipped single line as to a tall region (R-KNSJK, R-2ZY9Q).
 /// The caller picks the axis so a wide child in a vertical region can't redirect its keys.
 ///
-/// `press` is what a press on the stop does to focus. It is [`focus::OnPress::Focus`] for every stop but an approval
-/// card's, which pass [`focus::OnPress::Keep`] so that a click there can't leave focus on a card that is about to go
-/// (R-PQ114, R-EN4P4). Both count as a text field for Tab reach.
+/// `press` is what a press on the stop does to focus. It is [`focus::OnPress::Focus`] for every stop but two, which pass
+/// [`focus::OnPress::Keep`] (R-PQ114): an approval card's, so that a click there can't leave focus on a card that is
+/// about to go (R-EN4P4), and a terminal's upload strip, which lies over the terminal, so that a click or a selection
+/// drag that starts there leaves the terminal focused. Both kinds count as a text field for Tab reach.
 #[allow(
     clippy::too_many_arguments,
     reason = "the parts of scroll_stop_on plus the direction of scrolling and the press rule"

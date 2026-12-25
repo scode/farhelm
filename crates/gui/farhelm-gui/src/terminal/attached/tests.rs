@@ -3277,8 +3277,13 @@ impl Harness<'_> {
 
     /// One wheel event over the middle of the grid: `lines` notches, positive toward older lines.
     fn wheel(&mut self, lines: f32) {
+        self.wheel_at(point(px(200.), px(200.)), lines);
+    }
+
+    /// [`Self::wheel`] with the pointer at `position`.
+    fn wheel_at(&mut self, position: Point<Pixels>, lines: f32) {
         self.cx.simulate_event(ScrollEvent {
-            position: point(px(200.), px(200.)),
+            position,
             delta: ScrollDelta::Lines(point(0., lines)),
             ..Default::default()
         });
@@ -11277,4 +11282,141 @@ fn the_staged_file_hover_rests_on_a_staged_path_and_never_asks_the_host(cx: &mut
         h.transfers.take().is_empty(),
         "nothing is saved from a staged answer"
     );
+}
+
+// ---- The attachment messages over the terminal ----------------------------------------------------------------------
+
+impl Harness<'_> {
+    /// Offer the terminal `count` files whose names aren't valid UTF-8, which leaves one line each on the attachment
+    /// strip and uploads nothing, so a test gets a long strip without playing the transfers.
+    fn fill_strip(&mut self, count: usize) {
+        use std::os::unix::ffi::OsStringExt as _;
+        let offered = (0..count)
+            .map(|n| {
+                let name = [format!("/home/u/{n}-").as_bytes(), b"\xe9"].concat();
+                attachments::Offered::File(std::ffi::OsString::from_vec(name).into())
+            })
+            .collect();
+        let owner = self.owner.clone();
+        self.cx.update(|_, cx| {
+            let attachments = owner.read(cx).attachments().clone();
+            attachments.update(cx, |attachments, cx| attachments.attach(offered, cx));
+        });
+        settle(self.cx);
+        redraw(self.cx);
+    }
+
+    /// How far the attachment strip is scrolled down and how far it can scroll, both as of a fresh frame: the offset
+    /// runs from zero at the top to minus the second value at the end.
+    fn strip_scroll(&mut self) -> (Pixels, Pixels) {
+        redraw(self.cx);
+        let scroll = self.read(|owner, cx| owner.attachments().read(cx).strip_scroll());
+        (scroll.offset().y, scroll.max_offset().y)
+    }
+}
+
+/// Why this matters: each file that can't be attached adds a line to the strip over the terminal, and a dropped folder's
+/// worth of them used to grow it over the whole screen, hiding the program with no way to put it away (R-QGTVP).
+///
+/// Specified: with 30 lines the strip takes at most a third of the terminal's height, stays at its bottom right, just
+/// clear of the scrollbar, whose drags would otherwise move the history from under the strip, and shows the newest
+/// line. The same holds while dictating, when the strip lies below the recording pill, all of which stays in the
+/// terminal.
+#[gpui::test]
+fn many_attachment_messages_leave_most_of_the_terminal_in_view(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach_showing("screen");
+    h.fill_strip(30);
+    let pane = Bounds::new(point(px(0.), px(0.)), gpui::size(px(PANE.0), px(PANE.1)));
+    let within_its_share = |h: &mut Harness, when: &str| {
+        let (offset, hidden) = h.strip_scroll();
+        assert!(
+            hidden > px(0.),
+            "the premise, {when}: the lines overflow the strip"
+        );
+        assert_eq!(offset, -hidden, "{when}: the newest line is in view");
+        let strip = test_support::bounds(h.cx, attachments::STRIP_ID);
+        assert!(
+            strip.size.height <= pane.size.height / 3. + px(1.),
+            "{when}: the strip is {:?} tall",
+            strip.size.height
+        );
+        assert!(strip.size.width <= pane.size.width * 0.8 + px(1.));
+        assert_eq!(
+            strip.bottom_right(),
+            pane.bottom_right() - point(px(SCROLLBAR_WIDTH), px(0.)),
+            "{when}"
+        );
+        strip
+    };
+    within_its_share(&mut h, "alone");
+
+    let target = h.owner.entity_id();
+    h.cx.update(|_, cx| crate::voice::controller::show_listening(target, false, cx));
+    settle(h.cx);
+    let strip = within_its_share(&mut h, "dictating");
+    let pill = test_support::bounds(h.cx, "voice-status");
+    assert!(
+        pill.bottom() <= strip.top() && pill.top() >= pane.top(),
+        "the pill at {pill:?} is clear of the strip at {strip:?}"
+    );
+}
+
+/// Why this matters: the strip lies over the terminal, and GPUI passes a wheel turn on to what is under the element it
+/// scrolls. Reading the messages would otherwise scroll the screen behind them out of place, or send the turn to a
+/// full-screen program (R-QGTVP).
+///
+/// Specified: with history above the screen and an overflowing strip, a turn over the strip scrolls the strip, also when
+/// it is already at the end it is turned toward, and the terminal still follows the bottom; on the alternate screen the
+/// program hears nothing of it. A turn beside the strip is the terminal's.
+#[gpui::test]
+fn a_wheel_turn_over_an_overflowing_strip_is_the_strips(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach_with_history(40);
+    h.fill_strip(30);
+    let over = test_support::center(h.cx, attachments::STRIP_ID);
+    let (end, hidden) = h.strip_scroll();
+    assert!(
+        hidden > px(0.) && end == -hidden,
+        "the premise: an overflowing strip at its end"
+    );
+    h.wheel_at(over, 2.);
+    let (up, _) = h.strip_scroll();
+    assert!(up > end, "the turn scrolled the strip, to {up:?}");
+    h.wheel_at(over, 500.);
+    assert_eq!(h.strip_scroll().0, px(0.), "to its first line");
+    h.wheel_at(over, 2.);
+    assert!(h.following(), "the terminal's history never moved");
+    h.wheel(1.);
+    assert!(!h.following(), "a turn beside the strip scrolls history");
+    h.scroll_view(100);
+    assert!(h.following(), "the premise: back at the bottom");
+
+    let alternate: GridOutput =
+        serde_json::from_value(serde_json::json!({"t":"state","mouse":"off","focus":false,
+        "alt_screen":true,"default_fg":null,"default_bg":null,"history_trimmed":false,"exit":null}))
+        .unwrap();
+    h.fake().output(alternate);
+    settle(h.cx);
+    h.wheel_at(over, -2.);
+    assert_eq!(h.sent(), [], "the program hears nothing of it");
+    h.wheel(1.);
+    assert_eq!(
+        h.sent().len(),
+        1,
+        "a turn beside the strip is the program's"
+    );
+}
+
+/// The other side of that rule: a strip with nothing out of view has no use for the wheel, and lies over the rows the
+/// user is most likely to point at. Specified: with one line on the strip, a turn over it scrolls the history.
+#[gpui::test]
+fn a_wheel_turn_over_a_strip_that_fits_is_the_terminals(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach_with_history(40);
+    h.fill_strip(1);
+    assert_eq!(h.strip_scroll().1, px(0.), "the premise: nothing is hidden");
+    let over = test_support::center(h.cx, attachments::STRIP_ID);
+    h.wheel_at(over, 1.);
+    assert!(!h.following());
 }
