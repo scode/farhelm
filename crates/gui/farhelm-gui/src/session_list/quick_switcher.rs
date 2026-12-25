@@ -75,13 +75,15 @@
 //!   and never launches; it does nothing while a dialog holds the keyboard, hence the order. A pick that opened New
 //!   returns the list from the Hosts panel, as the New row's does, since both are New handoffs.
 //! - **Quick launch.** With nothing typed, a row pinned below the matches offers "Quick launch: " and the ⚡ template's
-//!   name, or "Mark a template" ([`template_rows::quick_launch_row_target`]), with the ⚡ chord beside it. It is placed
-//!   and reached as the New row is (the two never show together): after the last match in arrow-key order, so the
-//!   first recent session stays selected, unreachable while the read is loading, and selected after a failed one. A
-//!   pick closes the switcher, then runs [`template_rows::quick_launch_from_switcher`], the ⚡ chord's own path:
-//!   it launches unseen, opens New for a template that needs more choices, or opens Templates to mark one. A launch
-//!   it started or a New it opened returns the list from the Hosts panel, as the old switcher's did (its quick launch
-//!   went through the list's `open_new`, which hid the panel); Templates opened to mark one leaves the panel shown.
+//!   name, or "Mark a template" ([`template_rows::quick_launch_row_target`]), with the ⚡ chord beside it. The name is
+//!   read once per frame and handed to the pick, so the row starts the template it names even if ⚡ has just moved. It
+//!   is placed and reached as the New row is (the two never show together): after the last match in arrow-key order, so
+//!   the first recent session stays selected, unreachable while the read is loading, and selected after a failed one. A
+//!   pick closes the switcher, then runs [`template_rows::quick_launch_from_switcher`], the ⚡ chord's own path unless
+//!   the mark has changed since the frame: it launches unseen, opens New for a template that needs more choices, or
+//!   opens Templates to mark one. A launch it started or a New it opened returns the list from the Hosts panel, as the
+//!   old switcher's did (its quick launch went through the list's `open_new`, which hid the panel); Templates opened to
+//!   mark one leaves the panel shown.
 //! - **Hints.** The empty field shows examples for the mode's commands. The footer keeps navigation, Enter and Escape
 //!   in view while the results scroll.
 //! - **The template list (Cmd+J).** The same dialog in its templates-only mode ([`Mode::Templates`]; R-2F5EB), as the
@@ -529,6 +531,9 @@ pub(crate) struct QuickSwitcher {
     /// Whether the arrows have moved the template list's choice since the last edit, which ends its preference for an
     /// exact name.
     arrowed: bool,
+    /// The template the Quick launch row last drew, by name, or `None` when it offered to mark one: what a pick of the
+    /// row starts, by click or Enter. Latched on each frame, as [`QuickSwitcher::choice`] is.
+    quick_name: Option<String>,
     /// The results list's scroll position, which follows the selected row.
     scroll: ScrollHandle,
     /// The running pulse's ticks, held exactly while the window is active and a listed row pulses, and worked out at
@@ -576,6 +581,7 @@ impl QuickSwitcher {
             selected: 0,
             choice,
             arrowed: false,
+            quick_name: None,
             scroll: ScrollHandle::new(),
             pulse: None,
             clock: None,
@@ -780,11 +786,14 @@ impl QuickSwitcher {
         }
     }
 
-    /// Pick the Quick launch row: close the switcher, then take the ⚡ chord's path (the module docs say why in that
-    /// order). A launch it started or a New it opened hides the Hosts panel (the dispatcher's doing); Templates, opened to
-    /// mark one, does not.
+    /// Pick the Quick launch row: close the switcher, then quick launch the template the row named, by the ⚡ chord's
+    /// path while it still holds the mark (the module docs say why in that order). A launch it started or a New it
+    /// opened hides the Hosts panel (the dispatcher's doing); Templates, opened to mark one, does not.
     fn pick_quick_launch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.hand_off(window, cx, template_rows::quick_launch_from_switcher);
+        let drawn = self.quick_name.clone();
+        self.hand_off(window, cx, |window, cx| {
+            template_rows::quick_launch_from_switcher(drawn.as_deref(), window, cx)
+        });
     }
 
     /// Close the switcher, then run `pick`, one of the templates area's switcher entry points, and when it showed New,
@@ -1039,10 +1048,11 @@ impl Render for QuickSwitcher {
                 },
             )
         });
+        self.quick_name = template_rows::quick_launch_row_name(cx);
         let quick_row = listed.quick.then(|| {
             let weak = weak.clone();
             quick_row(
-                template_rows::quick_launch_row_target(cx),
+                template_rows::quick_launch_row_target(self.quick_name.as_deref()),
                 selected == Some(Selected::QuickLaunch),
                 palette,
             )

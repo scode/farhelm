@@ -7562,24 +7562,6 @@
   changes the same conditions. About 100 lines, tests included. The rule states the behavior.
 - Execution: planned in `plans/queue/launcher-lists-stay-steady.md`
 
-## quick-launch-row-starts-other-template.md
-
-- Outcome: `fix code`
-- Assessment: The quick switcher's last row reads 'Quick launch: Build'. If an agent changes your quick-launch template
-  at the very moment you click, Farhelm starts a session from the new one, possibly on another host or with fewer
-  permission prompts. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. quick_switcher.rs:
-  the row's text comes from `quick_launch_row_target`, but its click handler carries nothing and
-  `quick_launch_from_switcher` (templates/rows.rs:184-186) dispatches 'whatever is marked now'. The template rows beside
-  it do carry the drawn name. Only a change arriving within about a frame, or while the mouse button is down, is
-  affected. A template changed by an agent normally shows the user an approval card first. Not verified: Not run.
-  Bucket: `other`. `other` is right.
-- Decision: One question settled 40 findings: "How far should “ignore stray input everywhere” reach?" The maintainer
-  picked no option and wrote "Go with the council's opinion." on 2026-12-24. The council's opinion was to fix 39 of the
-  40 and to leave only the clicks in a chat that is about to be greyed out. For this finding that means `fix code`.
-- Completion criteria: Have the row start the template it names, through the same by-name path the Cmd+J list uses. That
-  is a few lines and needs a sentence in R-TD05W. About 35 lines, tests included.
-- Execution: planned in `plans/queue/templates-apply-what-they-show.md`
-
 ## switcher-hint-says-enter-starts-session.md
 
 - Outcome: `fix code`

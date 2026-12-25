@@ -634,11 +634,13 @@ test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::enter_on_a
 
 ### R-DMFYA: The quick-launch row
 
-When no template is marked for quick launch, the row opens Templates to mark one.
+When the row names no template, it opens Templates to mark one. If the mark moves or is cleared after the row was drawn,
+the row starts the template it named (R-G9KB0).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::the_quick_launch_row_follows_the_matches_and_names_the_mark,
-test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::the_quick_launch_row_opens_templates_or_launches_the_mark
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::the_quick_launch_row_opens_templates_or_launches_the_mark,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::a_click_on_the_quick_launch_row_starts_the_template_it_shows
 
 ### R-08XQZ: A failed read leaves New and templates usable
 

@@ -22,6 +22,7 @@ use farhelm_proto::launcher::{
 use gpui::{App, Window};
 
 use super::dispatch::{self, Origin, Reference};
+use super::sequence::{self, Binding, Refusal};
 use super::shortcuts::Bindings;
 use super::summary::{self, Part};
 use crate::assets::Icon;
@@ -162,25 +163,57 @@ pub fn launch_from_list(name: &str, window: &mut Window, cx: &mut App) {
     );
 }
 
-/// The Quick launch row's target, following its "Quick launch" label. Use the stored host text for the marked name
-/// even if that name has left the template catalog. Without a mark, the same row offers "Mark a template".
+/// The template the Quick launch row names in a frame drawn now, or `None` when it offers to mark one: the name holding
+/// ⚡, whether or not a template still has it. The switcher takes it once per frame, for the row's words
+/// ([`quick_launch_row_target`]) and for the pick ([`quick_launch_from_switcher`]), so that the two cannot differ.
 ///
-/// While the bindings cannot be known it says what the old row said: whatever the store last held, which is the last
-/// mark the helm pushed while its preferences are unavailable and "Mark a template" before they have arrived, as the
-/// old row showed its own copy of the preferences. Only the row's action refuses then ([`quick_launch_from_switcher`]).
-pub fn quick_launch_row_target(cx: &App) -> HostSentence {
+/// While the bindings cannot be known it is what the store last held, as the old row showed its own copy of the
+/// preferences: the last mark the helm pushed while its preferences are unavailable, and `None` before they have
+/// arrived. Only the row's action refuses then.
+pub fn quick_launch_row_name(cx: &App) -> Option<String> {
+    Bindings::current(cx).marked
+}
+
+/// The Quick launch row's target, following its "Quick launch" label: the stored name as host text, or "Mark a
+/// template" when the row names none.
+pub fn quick_launch_row_target(name: Option<&str>) -> HostSentence {
     let sentence = HostSentence::new("quick-switcher-quick-launch-target");
-    match Bindings::current(cx).marked {
+    match name {
         Some(name) => sentence.host(&HostText::from_host(name)),
         None => sentence.text("Mark a template"),
     }
 }
 
-/// The Quick launch row's action: the ⚡ chord's quick launch, from the switcher (R-DMFYA: the row "uses the direct
-/// quick-launch path, or opens Templates to mark one"). It launches the marked template unseen, opens New when it needs
-/// more choices, or opens Templates with the ⚡ hint when no usable template holds the mark; while the bindings cannot
-/// be known it opens New with the refusal, as the chord does. Call it once the switcher has closed, from the handler of
-/// the user's pick, as for [`pick_from_switcher`].
-pub fn quick_launch_from_switcher(window: &mut Window, cx: &mut App) {
-    dispatch::dispatch(Origin::Switcher, &[Reference::Mark], window, cx);
+/// The Quick launch row's action, for a row that was drawn naming `drawn` ([`quick_launch_row_name`]). The row starts
+/// the template it names (R-DMFYA), and an agent can move the mark between the frame and the press, so:
+///
+/// - While the mark is the drawn one, or still none, this is the ⚡ chord's quick launch from the switcher. It launches
+///   the marked template unseen, opens New when it needs more choices, or opens Templates with the ⚡ hint when no
+///   usable template holds the mark; while the bindings cannot be known it opens New with the refusal, as the chord
+///   does.
+/// - If the mark has moved or gone, the drawn name is quick launched like a list's pick, read afresh.
+/// - If the row offered to mark a template and one has been marked since, Templates opens as offered: a launch is not
+///   what the user pressed.
+///
+/// Call it once the switcher has closed, from the handler of the user's pick, as for [`pick_from_switcher`].
+pub fn quick_launch_from_switcher(drawn: Option<&str>, window: &mut Window, cx: &mut App) {
+    let now = quick_launch_row_name(cx);
+    if now.as_deref() == drawn {
+        dispatch::dispatch(Origin::Switcher, &[Reference::Mark], window, cx);
+    } else if let Some(name) = drawn {
+        dispatch::dispatch(
+            Origin::Switcher,
+            &[Reference::Name(name.to_owned())],
+            window,
+            cx,
+        );
+    } else if !dispatch::refused_unavailable(window, cx) {
+        // The refusal of an unbound ⚡ chord, which is what opens Templates with the hint. Unreadable templates come
+        // first, as in every dispatch (R-RTA1T).
+        let unmarked = Refusal::Unbound(Binding {
+            reference: sequence::Reference::Mark,
+            alone: true,
+        });
+        dispatch::refused(&unmarked, window, cx);
+    }
 }

@@ -2641,10 +2641,6 @@ consequences.
   switcher's New, template and Quick launch rows (`session_list/quick_switcher.rs:841`) look enabled while the launcher
   is busy, but a pick closes the switcher and does nothing with no reason (`R-0GZCQ`).
 
-- [`quick-launch-row-starts-other-template.md`](quick-launch-row-starts-other-template.md) — The switcher's 'Quick
-  launch: name' row (`session_list/quick_switcher.rs:1048`) carries no name to its dispatch, so a mark moved just before
-  the press starts the other template (`R-DT3YT`; `R-5NHH8` may accept it).
-
 - [`switcher-hint-says-enter-starts-session.md`](switcher-hint-says-enter-starts-session.md) — The quick switcher's
   drawn hint 'on no match starts a session with that name' (`session_list/quick_switcher.rs:1323`) is wrong: Enter only
   opens New, as `R-C13SA` and its own spoken hint say.

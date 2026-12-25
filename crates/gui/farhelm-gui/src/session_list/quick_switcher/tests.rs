@@ -2122,6 +2122,47 @@ fn the_quick_launch_row_opens_templates_or_launches_the_mark(cx: &mut TestAppCon
     assert!(terminal_focused(main.cx), "focus stayed in a's terminal");
 }
 
+/// R-DMFYA: "If the mark moves or is cleared after the row was drawn, the row starts the template it named". The press
+/// and the push can meet between two frames, when the row on screen still shows the old name. Specified: with the row
+/// drawn as "Quick launch: go", ⚡ cleared and the row clicked before the next frame, `go`'s one create is sent, and
+/// Templates does not open, as it would for a press that read the mark afresh.
+#[gpui::test]
+fn a_click_on_the_quick_launch_row_starts_the_template_it_shows(cx: &mut TestAppContext) {
+    let mut main = open_main(cx, template_fleet(Some("go")));
+    let read = main.open_switcher();
+    main.answer(read, &[session("a")], false);
+    test_support::show_next_frame(main.cx);
+    assert_eq!(
+        node(&frame(main.cx), QUICK_ROW_ID).and_then(|row| row.label.as_deref().map(str::to_owned)),
+        Some("Quick launch: go".into()),
+        "the premise"
+    );
+    let row = test_support::center(main.cx, QUICK_ROW_ID);
+    let state = marked(None);
+    let cleared = farhelm_helm_client::collections::decode_changes(CollectionChanges {
+        collection: state.collection,
+        meta: state.meta,
+        upsert: state.entries,
+        remove: Vec::new(),
+    })
+    .unwrap();
+    // One update, so that no frame is drawn between the push and the click.
+    main.cx.update(|window, cx| {
+        let store = crate::session::current_store(cx).unwrap();
+        store.update(cx, |store, cx| store.apply(&cleared, cx));
+        assert_eq!(
+            crate::templates::rows::quick_launch_row_name(cx),
+            None,
+            "the premise: the mark is gone"
+        );
+        test_support::click_before_redraw(row, window, cx);
+    });
+    settle(main.cx);
+    assert!(!switcher_drawn(main.cx), "the switcher closed");
+    assert_eq!(creates(&mut main).len(), 1, "go launched");
+    assert!(!any_open(main.cx), "unseen");
+}
+
 /// R-84SW3: "All or a host avatar returns to Sessions, as does an accepted quick-switcher pick or New handoff", and the
 /// old switcher's Quick launch went through the list's New, which left the Hosts panel; opening Templates to mark one
 /// did not. A launch started from the panel would otherwise leave its new session out of sight. Specified: with the
