@@ -160,3 +160,107 @@ changed only line breaks in one comment and one changelog entry, two PR descript
 sidebar test finds its row. The final test run came after that last fix. The rule changes are listed above.
 
 The review of in-app wording was skipped, because no text in the app changed.
+
+### Landing
+
+#### What else landed
+
+This plan landed right after `held-keys-stay-put` (#6126 to #6129), in the same round. That plan makes a held key count
+only where it was first pressed, and pauses a permission request's answers when the message box empties. Until just
+before the landing, main had otherwise gained only planning files since this plan was built. Then the triage of the rest
+of the review queue landed, along with a change to the debug information in test builds. Neither touches the app's code,
+and the code of both plans came through unchanged. That triage recorded a decision to fix the double-click on a recipe's
+Delete, which this plan already fixes. I marked it as done in #6120, so that nobody plans it again.
+
+The two plans met in the code that records where a key or mouse button was last pressed, in one written rule, in one
+list of the rules that this code carries out, in one test file's imports and in the triage records. I kept both sides
+everywhere. The rule is the one about input right after you answer or dismiss something (R-6V6DF). It now names both
+exceptions, the pause before a permission request takes an answer and the later clicks of a double-click.
+
+#### The landing's review
+
+Two reviewers shared the written rules between them, checked this plan on top of the other one and read its code and
+tests for bugs. They found no bug that the plan introduces, and nothing in the rules that needs you. One of them also
+compared my combined versions with both originals, and walked through mixed sequences: a mouse button held while a key
+is pressed, a refused second click, and an Enter that only scrolls an answer into view and is then held. They found no
+case where one plan breaks the other. They worked by reading and ran no tests.
+
+The landing changed nothing else in this plan. It made three small fixes in the other one, each with a test. That plan's
+notes describe them.
+
+#### What changed in the report
+
+- The report's summary of the rule about input right after an answer names only this plan's exception. The rule that
+  landed has both, as described above.
+- The report's test results "on the final code" are from before the two plans were combined. The results below replace
+  them.
+
+#### Leftovers
+
+The landing leaves one thing behind, which the review found:
+
+- **A slow double-click can still answer a permission request that appears under the pointer.** If a request appears
+  just after the first click and the second click comes more than 0.4 seconds after that, the second click counts. That
+  was so before. This plan's double-click check covers Farhelm's own questions, not agents' permission requests.
+  Extending it is a product decision, so I left it alone.
+
+The executor's leftovers still stand. The reviewers came across the first four too, and say that none is new with this
+plan:
+
+- Two very quick presses of Enter, or an answer with only a sliver showing, can still confirm. The plan left it out on
+  purpose, because it was its own item in the review queue. You have since decided to fix it, and it waits to be
+  planned.
+- In a window too short for a question's own dialog, a hidden button still takes Enter. The plan covers only questions
+  drawn inside a page.
+- With confirmations on, a double-click on a tab's close button asks the question twice. No tab closes. It is an older
+  problem, and the plan covers only the case where confirmations are skipped. You have since decided to fix it too, and
+  it waits to be planned.
+- The second click of a double-click can close a small question attached to a button when it lands beside it. That
+  answers nothing. The executor doesn't consider it a problem, and the rules allow it.
+- Nobody has tried this on a real Mac, because none was available.
+
+#### Checks
+
+Checks run now, on the two plans of this round together. They ran on commit f2c4deaa, except where a line names another
+one. Commit 1e6bfa2a has both plans but not yet the landing's fixes and their three tests. Commit f62c3c49 is what
+landed: f2c4deaa moved onto main as it was just before the landing, with three triage records closed. The results on
+f2c4deaa still count for it, because the app's code is the same in both. Main's only change to the build in between
+shortens the debug information in debug and test builds.
+
+On the test worker (Linux on arm64):
+
+- All unit tests of the desktop app, `cargo nextest run --locked -p farhelm-gui --lib`; 5287 passed, and the 4 others
+  are ignored by design (run 704a7e93-859f-4cc1-a798-c61961f0f119). Each plan's report gives a smaller total, because
+  the executor ran them without the other plan's tests and without the landing's three.
+- The landing's three new tests with the fixes taken out; all three failed, as they should (run
+  0b0b62d1-b40c-4820-ab7f-0e6e27dd6718).
+- The tests of the app's package, `cargo nextest run --locked -p farhelm-desktop`; 189 passed (run
+  dc7da0ef-e64f-4f8b-910e-da4afa3e9fd7).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- The real app, driven from outside, on commit 1e6bfa2a. In the smoke run 48 of 49 steps passed, and the paste step was
+  skipped, as it always is on Linux (run 560e12a5-e87b-4648-925c-6689e539ca56). In the lifecycle run, which quits and
+  reopens the app, every step passed (run becaad20-4e33-4b59-acc2-a637d4f003be). I didn't repeat them after the fixes,
+  because they don't use an input method or answer a permission request.
+
+On the development machine:
+
+- The app's reference pictures, `python3 scripts/check-gui-goldens.py`, on commit 1e6bfa2a; all matched (run
+  0ffcc88d-e413-4da8-87b4-b94b305af56e). They still count, because the fixes draw nothing new.
+- These passed on commit f2c4deaa: `cargo fmt --all --check`, `python3 -B scripts/spec-for check`,
+  `python3 -B scripts/check-gui-lints.py`, `python3 scripts/check-agents-md.py`, `python3 -B scripts/test-gui-agent.py`,
+  `python -B scripts/check-test-sleeps.py` with the isolated interpreter, and `dprint check` (Markdown formatting) on
+  the documents that the fixes changed.
+- These passed on commit f62c3c49: `cargo fmt --all --check`, `python3 -B scripts/spec-for check`,
+  `python3 scripts/check-agents-md.py`, `python3 releasing/check-changelog.py format` and
+  `python3 -B scripts/todo-picker.py check`.
+- `dprint check` passed on commit 1e6bfa2a on the plans' other documents, except the archive of triage decisions, which
+  fails on main too.
+
+Skipped:
+
+- The tests of the helm, the supervisor and the `farhelm` command, and the end-to-end tests that go with them. The plans
+  change only the desktop app.
+- The review of user-facing text. The landing changed no wording in the app.
+- Anything on a Mac, because none was available. Tests stand in for the Mac's input method and its clicks.
+- On-demand CI. Landing does not require it.
