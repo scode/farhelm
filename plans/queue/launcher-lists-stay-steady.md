@@ -618,51 +618,143 @@ that is not listed here and needs the maintainer is a block.
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-25 (claim 801cf8).
+### 2026-12-25: answer to a blocked question
 
-### Where this stands
+The question, as the executor put it:
 
-The plan is built and reviewed, except for one last check that can't run on this machine.
+> Blocked on 2026-12-25 (claim 801cf8).
+>
+> ### Where this stands
+>
+> The plan is built and reviewed, except for one last check that can't run on this machine.
+>
+> The plan fixes thirteen problems in the lists that start or open sessions: the column of recent setups and templates
+> beside the session launcher, the quick switcher, and the template list that Cmd+J opens. Before, a click or Enter
+> there could act on another row than the one you chose, or do nothing without saying why. You decided how each one is
+> fixed during triage on 2026-12-24. All thirteen are fixed in seven draft PRs, #6551, #6552, #6562, #6563, #6572, #6575
+> and #6590, and their tests pass.
+>
+> What is missing is the review of on-screen wording that every plan needs when it changes what Farhelm says. The
+> project's rules allow only one reviewer for it, Gemini 4 Neon through Antigravity, and Antigravity is signed out here.
+> An agent may not sign in for you or use another model instead.
+>
+> These words are new or show in a new place:
+>
+> - The quick switcher's hint: "on no match opens New with that name". It said "on no match starts a session with that
+>   name", which was not true.
+> - "That session is no longer available", under the switcher's search field, when you pick a session that was deleted
+>   in the meantime.
+> - "Wait for the pending launch to finish" and "Wait for the host change to finish" are existing sentences. They now
+>   also show in the switcher and the template list, as the help of the greyed-out New, Quick launch and template rows,
+>   and under the search field when you press Enter on one.
+> - The existing reasons why a row beside the launcher can't be used, such as "You can't change the destination during a
+>   restart.", now also show under the launcher's command field when you press Enter on that row.
+>
+> The first two are in the words the plan gives. The reviewer could also look at the switcher's empty field. It still
+> says "Jump to a session, or type a name to start one…", although Enter on a new name opens New. It was left alone
+> because the triage decision names only the hint.
+>
+> ### The question
+>
+> How should the wording review be settled?
+>
+> 1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer** (recommended).
+>    The range is `add11fe8a472cab4fffd80cbfa00be21e14f18b6..8b2f2b2042ee791bc68b5b33ad9d8ae04f4e6487`. Earlier plans
+>    that stopped for this reason were settled this way, on the machine of the agent that lands the plans. The next
+>    agent to take this plan applies the findings and delivers. This needs nothing from you while that machine is signed
+>    in, and one sign-in to Antigravity otherwise.
+> 2. **Accept the wording as it is, for this plan only.** The next agent delivers the plan without the review, and the
+>    report says so. The risk is a clumsy phrase, which can be changed later.
+>
+> If no machine is signed in and that can't change soon, take the second: two short new phrases aren't worth holding
+> back thirteen fixes.
 
-The plan fixes thirteen problems in the lists that start or open sessions: the column of recent setups and templates
-beside the session launcher, the quick switcher, and the template list that Cmd+J opens. Before, a click or Enter there
-could act on another row than the one you chose, or do nothing without saying why. You decided how each one is fixed
-during triage on 2026-12-24. All thirteen are fixed in seven draft PRs, #6551, #6552, #6562, #6563, #6572, #6575 and
-#6590, and their tests pass.
+The maintainer's answer:
 
-What is missing is the review of on-screen wording that every plan needs when it changes what Farhelm says. The
-project's rules allow only one reviewer for it, Gemini 4 Neon through Antigravity, and Antigravity is signed out here.
-An agent may not sign in for you or use another model instead.
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". If the maintainer later decides differently, that is a follow-up, not a reason to stop this plan.
 
-These words are new or show in a new place:
+**The answer is the first option. The wording review is done, so nobody has to sign in for this plan, and nothing is
+waived.** The landing monitor's machine is signed in to Antigravity. The monitor ran the review there as
+`.agents/user-facing-text-review.md` requires: on `gemini-4-neon` at `high` effort, over the whole stack as pushed
+(`add11fe8a4..8b2f2b2042`, #6551, #6552, #6562, #6563, #6572, #6575 and #6590). Its findings follow in full. The list
+below says which to take. Keep the meaning, and say in the report which ones you took and who ran the review.
 
-- The quick switcher's hint: "on no match opens New with that name". It said "on no match starts a session with that
-  name", which was not true.
-- "That session is no longer available", under the switcher's search field, when you pick a session that was deleted in
-  the meantime.
-- "Wait for the pending launch to finish" and "Wait for the host change to finish" are existing sentences. They now also
-  show in the switcher and the template list, as the help of the greyed-out New, Quick launch and template rows, and
-  under the search field when you press Enter on one.
-- The existing reasons why a row beside the launcher can't be used, such as "You can't change the destination during a
-  restart.", now also show under the launcher's command field when you press Enter on that row.
+- Don't run the review again, unless you change user-visible wording beyond these findings. If you have to and
+  Antigravity is signed out where you are, block again and name the changed sentences.
+- There are two findings. Take both. Neither changes what the app does, so applying them needs no second wording review.
+- The new hint of the first finding is longer than the old one. Check that it still fits its strip in the narrowest
+  window. If it doesn't, shorten the words around "the session launcher", and keep that name.
+- Correct the three changelog drafts that the review lists under "Changelog fragments and spec rules": the first two say
+  "New" where they mean the session launcher, and the third says that every held row would start a session.
+- Update the tests, rule text and reference pictures that repeat the old sentences, if any do, and say in the report
+  that the review ran at landing's request and what it changed.
+- Where a rule, a test, a changelog draft or a reference picture quotes a sentence you change, change it too. The rules'
+  meaning stays as it is.
+- Then rerun the tests that quote the messages and deliver.
 
-The first two are in the words the plan gives. The reviewer could also look at the switcher's empty field. It still says
-"Jump to a session, or type a name to start one…", although Enter on a new name opens New. It was left alone because the
-triage decision names only the hint.
+### Findings
 
-### The question
+1. **Location**: `crates/gui/farhelm-gui/src/session_list/quick_switcher.rs:1471`
+   (`Quick switcher -> Empty-field hint strip`)
+   - **Before**: `"on no match opens New with that name"`
+   - **After**: `"if nothing matches, opens the session launcher with that name"`
+   - **Why**: Bare `New` breaks settled user-facing vocabulary (`website/EDITORIAL_RULES.md`, "Vocabulary" — use
+     `session launcher`, not bare `New`; `.agents/user-facing-text-review.md`, item 1; the strip's own screen-reader
+     label at line 1456 already says `"open the session launcher"`), and `"on no match opens"` is telegraphic programmer
+     phrasing. Keeping no closing period fits its sibling `"search templates"` on the same strip. No spec rule quotes
+     these exact words (`R-ZRXNE` does not pin them); update `releasing/changelog.d/switcher-shown-folders.md:8-9` in
+     lockstep.
 
-How should the wording review be settled?
+2. **Location**: `crates/gui/farhelm-gui/src/session_list/quick_switcher.rs:626`
+   (`Quick switcher -> Search field placeholder`)
+   - **Before**: `"Jump to a session, or type a name to start one…"`
+   - **After**: `"Jump to a session, or type a name for a new one…"`
+   - **Why**: Sitting directly above the changed hint, the two together mislead: the placeholder still promises that
+     typing a name will start a session, contradicting the hint underneath (`R-C13SA`: a name pick only opens the
+     session launcher and never starts a session). No spec rule quotes this placeholder verbatim (`R-ZRXNE` leaves the
+     wording open).
 
-1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer** (recommended).
-   The range is `add11fe8a472cab4fffd80cbfa00be21e14f18b6..8b2f2b2042ee791bc68b5b33ad9d8ae04f4e6487`. Earlier plans that
-   stopped for this reason were settled this way, on the machine of the agent that lands the plans. The next agent to
-   take this plan applies the findings and delivers. This needs nothing from you while that machine is signed in, and
-   one sign-in to Antigravity otherwise.
-2. **Accept the wording as it is, for this plan only.** The next agent delivers the plan without the review, and the
-   report says so. The risk is a clumsy phrase, which can be changed later.
+### Checked and clean
 
-If no machine is signed in and that can't change soon, take the second: two short new phrases aren't worth holding back
-thirteen fixes.
+- **`"That session is no longer available"`** (`crates/gui/farhelm-gui/src/session_list/quick_switcher.rs:552`,
+  `Quick switcher -> Refusal alert under search field`): Accurate and plainspoken; `"That session"` fits the row that
+  just vanished on pick. Omitting the closing period matches every neighbor in the switcher body
+  (`Wait for the pending launch to finish`, `Wait for the host change to finish`, `No sessions match`,
+  `No templates match`, `Couldn't load sessions: …`, `Couldn't load templates: …`). Matches
+  `CONTRACT/desktop-chrome-and-ui.md` (`(this plan's new rule)`) verbatim.
+- **`"Wait for the pending launch to finish"`** (`crates/gui/farhelm-gui/src/session_list/menu.rs:910`) and
+  **`"Wait for the host change to finish"`** (`crates/gui/farhelm-gui/src/launcher/launch.rs:429`) in the quick switcher
+  and `Cmd+J` template list (hover help of greyed-out New, Quick launch, and template rows, plus the refusal alert under
+  the search field on Enter): Accurate on every row where they now appear and consistent with the rest of the app.
+  Omitting the closing period fits both the neighboring row tooltips (`NEW_ROW_HELP`, `QUICK_ROW_HELP`,
+  `TEMPLATE_ROW_HELP`, `TEMPLATE_LIST_ROW_HELP`, `"Open this session"`) and the switcher's alert/status lines.
+- **Refusal reasons beside the session launcher's command field**
+  (`crates/gui/farhelm-gui/src/launcher/view/search/start.rs:149,176`):
+  `"You can't change the destination during a replace."`, `"You can't change the destination during a restart."`, and
+  `RETIRED_CONTAINER_REASON`
+  (`"Containerized sessions are retired and support Delete only. Create a new container session from a recipe."`) all
+  end with a period, matching their neighbors under the command field (`STALE_ROW`, `TEMPLATE_DROPPED`,
+  `LAUNCH_CANCELED`, `environment_refusal`). One pre-existing neighbor detail to be aware of: a disabled template row's
+  `held_row_refusal` (`Template "…" was not applied: …`, formatted in `crates/farhelm-proto/src/launcher.rs:924`) has no
+  closing period, unlike the other command-field refusals, though `tl:` search results and template-apply failures
+  already rendered that shared proto string there before this range.
+
+### Changelog fragments and spec rules (lockstep notes)
+
+- **`CONTRACT/desktop-chrome-and-ui.md` (`(this plan's new rule)`)**: Quotes `"That session is no longer available"`
+  verbatim; matches `SESSION_GONE` as-is. No other spec rule in the range quotes the changed strings verbatim
+  (`R-ZRXNE`, `R-NS099`, `R-SETXJ`).
+- **`releasing/changelog.d/switcher-shown-folders.md:8-9`**: Says
+  `"The switcher's hint now says that Enter on an unmatched name opens New with that name"` — update bare `New` to
+  `"the session launcher"` in lockstep with Finding 1 (and mention the empty-field placeholder if Finding 2 is folded
+  into that PR).
+- **`releasing/changelog.d/switcher-template-choice.md:6`**: Says `"Before, Enter could open New with a different one."`
+  — uses bare `New` instead of `"the session launcher"` (`releasing/EDITORIAL_GUIDANCE.md`).
+- **`releasing/changelog.d/switcher-waits-for-launcher.md:5-6`**: Does not quote the wait sentences verbatim, though
+  `"the rows that would start a session"` is slightly loose since `"New session named …"` and `tl:` rows open the
+  session launcher rather than starting a session directly.
+- **`releasing/changelog.d/switcher-gone-session.md`**: Paraphrases `"That session is no longer available"` accurately;
+  no update needed.
