@@ -32,7 +32,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [complete] `tests-real-agents.md` — Make the opt-in checks against real agents report what happened, and stop them typing into vendor questions.
 - [complete] `tests-installer-and-app.md` — Repair nine tests of app updates, the installer, uninstall and What's new, with no change to the app.
 - [in-flight 152888] `tests-host-setup.md` — Recheck a Linux host before a confirmed setup or Update, and repair tests of host setup, Update and Uninstall.
-- [in-flight 66e036] `tests-gui-hosts-and-settings.md` — Close Trash's Delete all question once everything it names is gone, and make ten tests of hosts and settings check what they claim.
+- [blocked] `tests-gui-hosts-and-settings.md` — Close Trash's Delete all question once everything it names is gone, and make ten tests of hosts and settings check what they claim.
 - [in-flight 958f5d] `tests-launcher-and-templates.md` — Keep a quick launch's suggested name selected when the session is renamed, and repair launcher and template tests.
 - [pending] `tests-helm-store.md` — Repair twelve tests for saved hosts, settings import, containers and sandboxes that miss the faults they are meant to catch.
 - [pending] `settings-pages-keep-edits.md` — Clear stale messages in Settings, make Discard final, and leave you where you are when a page's save is refused.

@@ -437,3 +437,43 @@ R-GN80N (PR 4).
 ## Release note
 
 No release note needed.
+
+## Blocked
+
+Blocked on 2026-12-25 (claim 66e036).
+
+### What is done
+
+This plan fixes two small mistakes in Trash and closes ten gaps in the tests of the hosts and settings pages. It settles
+twelve review findings. Everything is built, tested and reviewed, in five draft pull requests:
+[#6507](https://github.com/scode/farhelm/pull/6507/changes),
+[#6508](https://github.com/scode/farhelm/pull/6508/changes),
+[#6509](https://github.com/scode/farhelm/pull/6509/changes), [#6510](https://github.com/scode/farhelm/pull/6510/changes)
+and [#6511](https://github.com/scode/farhelm/pull/6511/changes).
+
+One step is left that this run can't do itself: the review of the wording.
+
+For your information, not a question: the fix that closes an outdated question in Trash has 108 changed lines, 96 added
+and 12 removed. Its triage entry says to stop if it goes over about 100. I read 108 as about 100 and carried on.
+
+### Question: how should the wording review be settled?
+
+Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
+reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed out
+on the machine this plan ran on, and signing in needs your account.
+
+The plan changes the start of one sentence. It appears in the question that "Delete all" asks in Trash, for all hosts or
+for one. On 2026-12-24 you decided that messages that are untrue or advise something that can't work should all be
+corrected, each with the smallest change. When Trash holds only entries that Farhelm couldn't check, the "Delete all"
+question used to begin "Also try to delete 2 unchecked entries on …", with nothing before it for "also" to refer to. It
+now begins "Try to delete 2 unchecked entries on …". When a sentence about checked checkouts comes first, it still says
+"Also try to delete". No other text in the app changes.
+
+1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer** (recommended).
+   The range is `7e724eb178b8206f9a34edd6ec70c209fac1b059..464bb144ca29bc85e338204f7e86df5a5ca79ba4`. Earlier plans that
+   stopped for this reason were settled this way, on the machine of the agent that lands the plans. It needs nothing
+   from you while that machine is signed in, and one sign-in to Antigravity otherwise.
+2. **Accept the sentence as it is, for this plan only.** The next agent delivers without the review, and the report says
+   so. The risk is small: the new wording is the old sentence without its first word.
+
+If no machine is signed in and that can't change soon, take the second.
