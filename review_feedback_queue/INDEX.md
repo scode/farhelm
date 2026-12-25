@@ -1960,10 +1960,6 @@ consequences.
   Tensorlake keys" message (`settings.rs:1971`) is drawn from a flag that editing or clearing a key field doesn't reset,
   so it stays after the conflict is resolved.
 
-- [`key-form-keeps-outcome-of-replaced-key.md`](key-form-keeps-outcome-of-replaced-key.md) — `outcome()`
-  (`settings/tensorlake_key.rs:371`) is not tied to the key it was about, so one key form keeps saying "The key works"
-  after the other form replaced or cleared the key.
-
 - [`notices-window-not-keyboard-scrollable.md`](notices-window-not-keyboard-scrollable.md) — The Open-Source Notices
   window (`desktop/licenses.rs:243`) has no tab stop or scroll keys, so a keyboard user sees about 35 of its 16,600
   lines (`R-W4PPP`, `R-A06TZ`, `R-KNSJK`).

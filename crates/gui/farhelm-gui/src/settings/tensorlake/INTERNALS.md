@@ -7,7 +7,8 @@ Rules for changing the Tensorlake key account context, SSH key generation retry 
 **Tensorlake key and SSH key**
 
 - R-6Z0H7: Settings holds one Tensorlake account context for both key forms; the forms share only acknowledged metadata,
-  discovery revisions, request serialization and whether a key check or its question is open, never drafts or outcomes.
+  counts of key changes and account answers, request serialization and whether a key check or its question is open,
+  never drafts or outcomes, and a form stops showing an outcome once the other form changes the key.
 - R-KC8WE: After Create SSH key is refused because a generation is still running (R-T4BR0), Settings reads the account
   once and does not poll for the key.
 
@@ -32,11 +33,13 @@ Rules for changing the Tensorlake key account context, SSH key generation retry 
 
 Beyond R-1TKV9: The Settings dialog owns one Tensorlake account context above both mounted panels (Credentials and
 Tensorlake; `crates/gui/farhelm-gui/src/settings/tensorlake_key.rs`). The key editors share only acknowledged metadata,
-key and test discovery revisions, the serialization of key requests, and whether a key check or its question is open.
-Each editor's secret draft and its outcomes stay local to that editor.
+the counts of key changes and of account answers, the serialization of key requests, and whether a key check or its
+question is open. A Test moves neither count (R-R2Y93). Each editor's secret draft and its outcomes stay local to that
+editor. An outcome is shown only until the saved key changes: a done Save or Clear in the other form retires it.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tensorlake_tests.rs::a_save_in_either_key_form_shows_in_both_and_each_keeps_its_own_typed_key,
+test:crates/gui/farhelm-gui/src/settings/tensorlake_tests.rs::a_key_changed_in_the_other_form_retires_a_tests_result,
 test:crates/gui/farhelm-gui/src/settings/tensorlake_tests.rs::a_test_in_one_key_form_holds_the_other_forms_key_work,
 test:crates/gui/farhelm-gui/src/settings/tensorlake_key_tests.rs::the_other_key_form_waits_for_the_check_and_its_question
 
