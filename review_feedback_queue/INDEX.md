@@ -2102,18 +2102,6 @@ consequences.
   shows "Nothing was sent" (`feedback.rs:817`), also after a timeout or lost connection, when the message and contact
   may already have been delivered.
 
-- [`refused-shortcut-tests-check-wrong-field.md`](refused-shortcut-tests-check-wrong-field.md) — Test gap: three
-  refused-shortcut tests (`templates/dispatch_tests.rs:570`, `:1365`, `:2406`) check only the folder, which the refused
-  template never sets, so a partly applied template would pass (`R-2CBD0`).
-
-- [`second-shortcut-press-test-cannot-fail.md`](second-shortcut-press-test-cannot-fail.md) — Test gap:
-  `presses_during_a_preparation_wait_…` (`templates/dispatch_tests.rs:1125`) checks only that nothing is open yet, which
-  holds whether or not a second preparation started.
-
-- [`wrapper-refusal-test-matches-field-label.md`](wrapper-refusal-test-matches-field-label.md) — Test gap:
-  `a_wrapper_prefix_that_does_not_parse_refuses_save` (`templates/editor_tests.rs:2324`) looks for "Wrapper prefix",
-  which the field's label always paints, so any status text passes.
-
 - [`fault-count-forgotten-while-link-down.md`](fault-count-forgotten-while-link-down.md) — `stream_changed`
   (`terminal/attached.rs:1224`) leaves the 15 s fault-forgetting timer running through a link drop, against `R-QN2WF`;
   the module docs say this is intended, and the direct-agent surface does the same.
