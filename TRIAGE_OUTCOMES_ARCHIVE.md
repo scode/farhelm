@@ -70226,3 +70226,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `slkqvnwxyokk`, bookmark
   `plan/templates-apply-what-they-show/02-permission-banner`,
   [#6293](https://github.com/scode/farhelm/pull/6293/changes).
+
+## second-base-name-inherits-number.md
+
+- Outcome: `fix code`
+- Assessment: You apply a template that names the new checkout, and its name is taken, so Farhelm offers it with a
+  number. You then apply another template with a different name, and that one gets the number too, although it is free.
+  The checkout and session end up as "docs-3" instead of "docs". Confirmed. Checked on main (`230cbcdb1`) by reading the
+  code, not reproduced. launcher/draft.rs:1346-1366 choose_repository keeps the numbering when the repository is the
+  same. checkout_title (1382-1386) applies it to whatever the base is now. edit_name and set_template_name_kind
+  (1436-1446) do not reset it, and neither does replay in templates/apply.rs:499. Bucket: `other`. `other` fits: a wrong
+  but visible name. What settles it: R-YT3JS: "a base name is used as-is when free, otherwise numbered `-2` through
+  `-50`"; R-M7QSN: "takes its first free candidate from the base".
+- Decision: Recorded without asking on 2026-12-24, under `review_feedback_queue/.agents/triage.md`, "Preparing each
+  item": the text quoted above states the required behavior, and main contradicts it.
+- Completion criteria: Restart the numbering whenever the base name's text changes, with a test that applies two
+  templates in turn. About 50 lines, tests included. Size gate: if the diff goes over about 100 lines (code, tests and
+  docs, not counting `TRIAGE_OUTCOMES.md`, the queue removal or the changelog fragment), execution blocks and brings the
+  item back to the maintainer.
+- Execution: Fixed as decided. Change `sksruvyolnsk`, bookmark
+  `plan/templates-apply-what-they-show/03-base-name-number`,
+  [#6294](https://github.com/scode/farhelm/pull/6294/changes).

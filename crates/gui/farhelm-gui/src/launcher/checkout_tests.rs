@@ -1506,6 +1506,22 @@ fn a_taken_default_name_moves_on_and_an_exact_one_stays() {
     );
 }
 
+/// A Clone's untouched title is numbered from `<title>-clone`, so a template that names the checkout `<title>` brings
+/// another base although the text of the name does not change, and its search starts over (R-M7QSN). Comparing only the
+/// text would give `source-2` with `source` free. Specified: a Clone moved on to `source-clone-2`, then given the base
+/// name `source`, is named `source`.
+#[test]
+fn a_base_name_equal_to_a_clones_title_starts_its_own_numbering() {
+    let session = checkout_session(Some(repo("acme", "bar")), None);
+    let mut draft = LaunchDraft::clone_of(&session, Some(1));
+    assert!(draft.advance_checkout_name("source-clone"));
+    assert_eq!(draft.checkout_title(), "source-clone-2", "the premise");
+    // What applying a template with this base name does (`templates::apply`).
+    draft.edit_name("source".into());
+    draft.set_template_name_kind(farhelm_proto::launcher::TemplateNameKind::Base);
+    assert_eq!(draft.checkout_title(), "source");
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Taken names, lost races, the inline setup and the guarded answer, in the dialog
 // ---------------------------------------------------------------------------------------------------------------------

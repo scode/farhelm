@@ -616,11 +616,14 @@ test:crates/farhelm-proto/src/github_checkout.rs::explicit_occupied_name_is_refu
 
 ### R-M7QSN: Template base names
 
-A lost-race base-name launch obtains a new preview and may advance to a later candidate.
+A lost-race base-name launch obtains a new preview and may advance to a later candidate. When a template changes the
+base name's text, the search starts over from the new base.
 
 enforced_by:
 test:crates/farhelm-proto/src/github_checkout.rs::checkout_name_sequence_is_bounded_and_freezes_for_reconciliation,
-test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_taken_default_name_moves_on_and_an_exact_one_stays
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_taken_default_name_moves_on_and_an_exact_one_stays,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_different_base_name_starts_its_own_numbering,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_base_name_equal_to_a_clones_title_starts_its_own_numbering
 
 ### R-YVWZJ: Clone's default name
 

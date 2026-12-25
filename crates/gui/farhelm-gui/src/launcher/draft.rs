@@ -193,7 +193,8 @@ pub struct Checkout {
     /// Where a numbered default name stands: Clone's `<title>-clone`, or a launch template's base name, moves on to
     /// `-2` and up to `-50` each time the helm previews its candidate as taken ([`LaunchDraft::advance_checkout_name`]).
     /// It starts over for another repository or host, since what is taken there says nothing about here (R-YVWZJ:
-    /// "Changing hosts or repositories restarts the suffix search").
+    /// "Changing hosts or repositories restarts the suffix search"), and for another base name
+    /// ([`LaunchDraft::edit_name`]).
     pub naming: CheckoutNameSequence,
 }
 
@@ -1515,7 +1516,18 @@ impl LaunchDraft {
     /// The session name, typed or accepted from `name:`. It becomes the user's exact name: a template's name kind no
     /// longer applies (R-DAS1X: "Typing in Name or accepting `name:` makes it the user's exact name and removes the
     /// pill").
+    ///
+    /// A name with other text is a new base for a managed checkout's numbering, so the search for a free name starts
+    /// over: that `review` and `review-2` are taken says nothing about `docs` (R-M7QSN). So does the first name given to
+    /// an untouched one even when the text is the same, since a Clone's untouched title was numbered from
+    /// `<title>-clone`, another base. Setting the same name again keeps its place, sparing previews of names already
+    /// found taken.
     pub fn edit_name(&mut self, text: String) {
+        if (!self.name.is_touched() || *self.name.value() != text)
+            && let Some(checkout) = &mut self.checkout
+        {
+            checkout.naming = CheckoutNameSequence::default();
+        }
         let _ = self.name.edit(text);
         self.name_kind = None;
     }

@@ -1628,6 +1628,36 @@ fn a_templates_name_kind_lasts_until_the_name_is_typed() {
     assert_eq!(draft.name_kind, None);
 }
 
+/// R-M7QSN: a template base name "takes its first free candidate from the base", so a second template's base starts its
+/// own search. Carrying the first one's number over would name the checkout and the session `docs-3` with `docs` free.
+/// The same base again keeps its place, since its text did not change and the names before it are known to be taken.
+/// Specified: with a repository chosen and base `review` moved on to `review-3`, applying `review` again leaves
+/// `review-3`, and applying `docs` gives `docs`.
+#[test]
+fn a_different_base_name_starts_its_own_numbering() {
+    let fixture = Fixture::new();
+    let named = |name: &str| {
+        template(
+            name,
+            TemplateFields {
+                name: Some(name.into()),
+                ..TemplateFields::default()
+            },
+        )
+    };
+    let mut draft = new_draft();
+    draft.choose_repository(farhelm_proto::parse_github_repo("example/project").unwrap());
+    fixture.apply(&mut draft, &[named("review")]).unwrap();
+    assert!(draft.advance_checkout_name("review"));
+    assert!(draft.advance_checkout_name("review-2"));
+    assert_eq!(draft.checkout_title(), "review-3", "the premise");
+
+    fixture.apply(&mut draft, &[named("review")]).unwrap();
+    assert_eq!(draft.checkout_title(), "review-3");
+    fixture.apply(&mut draft, &[named("docs")]).unwrap();
+    assert_eq!(draft.checkout_title(), "docs");
+}
+
 /// The snapshot reads the host by its usable install identity and leaves out text that does not parse, so Save as
 /// template never captures a half-typed wrapper or a mismatched host's predecessor identity.
 #[test]
