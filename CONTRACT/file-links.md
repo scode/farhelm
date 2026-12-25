@@ -62,7 +62,10 @@ of them can break it. Program hyperlinks and web addresses are in the terminal-l
 - R-M10FN: The desktop app saves into Downloads under a unique name, shows where, and leaves no partial file on failure
   (except a crash or force-quit).
 - R-9XT34: Download status shows at the top of that terminal: success fades after a few seconds; a failure stays until
-  the next click or download there.
+  the next click or download there, or moves to a notice when the unreachable-host card goes up. A download goes on
+  after its session is left or its tab closed (Quit and a window reset still end it). If the terminal or chat it was
+  started in isn't the one shown when it ends, or is dimmed under that card, a notice that stays until dismissed names
+  the file and, when it has a nonempty title, the session, and says where the file was saved or why it failed.
 - R-EDXZZ: Desktop Cmd-click (Ctrl-click elsewhere) also opens the saved file when its final extension is in the helm's
   shared list and still matches the extension disclosed at hover (defaults and conditions in detail).
 - R-3RJ9Q: Desktop Shift-Cmd-click (Shift-Ctrl-click elsewhere) copies the file's contents to the clipboard instead,
@@ -334,8 +337,22 @@ test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_click_saves_into_down
 A terminal's saves and its contents copy share one status line (R-GJ3JZ): a success that finishes while a failure shows
 is not shown.
 
+A terminal or chat under the unreachable-host card (R-WHJ9X) draws no status line. A download's failure that is on the
+line when the card goes up moves to a notice, and so does each one that a newer failure replaced there: a host that
+drops away usually fails all its downloads just before.
+
 enforced_by:
-test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_success_fades_and_a_failure_stays_until_the_next_press_or_download
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_success_fades_and_a_failure_stays_until_the_next_press_or_download,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_save_outlives_the_hover_and_the_terminal,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_save_that_fails_after_switching_sessions_says_why,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_save_that_ends_in_the_terminal_shown_posts_no_notice,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_save_that_ends_behind_another_tab_posts_a_notice,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_save_that_fails_in_a_dimmed_terminal_posts_a_notice,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_save_that_fails_in_a_dimmed_chat_reports_in_a_notice,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_failure_in_view_moves_to_a_notice_when_the_terminal_is_dimmed,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::every_failure_in_view_moves_to_a_notice_when_the_terminal_is_dimmed,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_failure_in_view_moves_to_a_notice_when_the_chat_is_dimmed,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_save_that_ends_in_a_parked_chat_reports_in_a_notice
 
 ### R-EDXZZ: Cmd-click opens listed file types
 

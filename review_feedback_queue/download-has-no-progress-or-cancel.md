@@ -23,13 +23,12 @@ There is also no limit on a read that hangs while the connection stays up: the s
 (`crates/farhelm-supervisor/src/service/downloads.rs`) awaits the file read without a deadline, for example on a stalled
 network mount. "Downloading…" then stays for good. A dead SSH connection does end the transfer.
 
-Today, leaving the session cancels a download as a side effect. `plans/queue/files-arrive-whole.md`, PR 10, makes
-downloads finish after a switch, and lists "progress in the notices, a cancel button" as not built. Once it lands, only
-Quit or a connection reset stops a download the user did not want.
+Since plan `files-arrive-whole`, a download goes on after its session is left (R-9XT34), so only Quit or a connection
+reset stops one the user did not want. The plan left out progress and a cancel button.
 
-Fix, cheapest first: name the file and its size in the line; add Cancel, which can drop the task as closing a terminal
-does today, because the helm already removes the partial file; then report the bytes received, which needs a streamed
-answer from the helm. To verify, hold a download's answer and read the line.
+Fix, cheapest first: name the file and its size in the line; add Cancel, which can drop the save's task in the operation
+store, as a reset does, because the helm already removes the partial file; then report the bytes received, which needs a
+streamed answer from the helm. To verify, hold a download's answer and read the line.
 
 Confidence: confirmed from source. Suggested bucket: `other`: it needs a large file and a slow link, and the file does
 arrive. Two reviewers suggested `high`.

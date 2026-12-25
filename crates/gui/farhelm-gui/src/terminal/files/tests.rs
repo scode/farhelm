@@ -17,13 +17,14 @@ use farhelm_grid_model::LinkKind;
 use farhelm_helm_client::fake::transfers::{FakeAnswer, FakeTransfer};
 use farhelm_helm_client::{OpenOutcome, SavedDownload};
 use farhelm_proto::grid::{GridInput, GridOutput, MouseEventKind};
-use farhelm_proto::ui_channel::{PREFERENCES_KEY, Preferences};
+use farhelm_proto::ui_channel::{Collection, CollectionChanges, PREFERENCES_KEY, Preferences};
 use gpui::{
     AppContext as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput,
     Point, TestAppContext, point, px,
 };
 
 use super::*;
+use crate::notices::{self, Notice};
 use crate::session;
 use crate::terminal::attached;
 use crate::terminal::attached::tests::{FITTED, Harness, frame, mouse_mode, resizes};
@@ -414,10 +415,28 @@ impl<'a> DerefMut for Files<'a> {
 }
 
 /// The terminal's harness, its stream opened (the pane has been measured) but not attached; [`Files::show`] attaches
-/// it.
+/// it. The helm lists no session, so a report about this one has no title to give ([`titled`] lists it).
 fn harness(cx: &mut TestAppContext) -> Files<'_> {
+    selected(attached::tests::harness(cx))
+}
+
+/// [`harness`], with the terminal's session listed under `title`.
+fn titled<'a>(cx: &'a mut TestAppContext, title: &str) -> Files<'a> {
+    let mut sessions = test_support::sessions(&["s1"]);
+    sessions.entries[0].value["title"] = title.into();
+    selected(attached::tests::harness_connected(
+        cx,
+        false,
+        vec![sessions],
+    ))
+}
+
+/// The harness with its session selected, as the session of a drawn terminal is in the app. A save reports on its
+/// terminal's status line only then.
+fn selected(h: Harness<'_>) -> Files<'_> {
+    h.cx.update(|_, cx| crate::local_state::select("s1", cx));
     Files {
-        h: attached::tests::harness(cx),
+        h,
         downloads: Vec::new(),
         copies: Vec::new(),
     }
@@ -1216,7 +1235,7 @@ fn ready_for_requires_the_same_cells_and_file() {
         osc: None,
         unseen: false,
     };
-    let mut files = FileLinks::new("s1".into(), None);
+    let mut files = FileLinks::new("s1".into(), None, |_| true);
     let hover = |check| Hover {
         link: LinkRange::Grid(checked.clone()),
         platform: Platform::Linux,
@@ -1287,7 +1306,7 @@ fn ready_for_a_transcript_stretch_requires_the_same_row_range_and_file() {
         range: 4..15,
         path: "src/main.rs".into(),
     };
-    let mut files = FileLinks::new("s1".into(), None);
+    let mut files = FileLinks::new("s1".into(), None, |_| true);
     files.hover = Some(Hover {
         link: checked.clone(),
         platform: Platform::Linux,
@@ -2286,7 +2305,7 @@ fn a_copy_cancelled_by_a_newer_copy_that_fails_says_only_that_it_was_skipped(
     let other = h.cx.update(|_, cx| {
         let files = owner.read(cx).files().read(cx);
         let (session, transfers) = (files.session.clone(), files.transfers.clone());
-        cx.new(|_| FileLinks::new(session, transfers))
+        cx.new(|_| FileLinks::new(session, transfers, |_| true))
     });
     h.cx.update(|_, cx| {
         other.update(cx, |files, cx| {
@@ -2793,35 +2812,413 @@ fn a_refusal_takes_the_status_lines_place(cx: &mut TestAppContext) {
     }
 }
 
-/// A save is the user's request, not the hover's: moving the pointer on must not abandon it, while closing the
-/// terminal must, so the helm removes what it staged rather than leaving a save nobody will hear about. Specified: a
-/// save asked for and still in flight is not abandoned when the pointer leaves the link; it is once the terminal is
-/// closed.
+// ---- A save that outlives its terminal --------------------------------------------------------------------------------
+
+impl Files<'_> {
+    /// Attach the terminal, which prints `notes.txt`, and click it: one save, still unanswered.
+    fn start_a_save(&mut self) {
+        self.show(vec![row(0, "notes.txt", false)], None);
+        let on = self.at_cell(2, 0);
+        self.checked(on, "notes.txt", 10);
+        self.click(on);
+        assert_eq!(self.admitted(), ["/work/notes.txt"], "one save went out");
+        assert_eq!(self.status().as_deref(), Some("Downloading…"));
+        assert_eq!(self.posted(), [""; 0], "the premise: no notice yet");
+    }
+
+    /// Two saves of the same file, both running.
+    fn start_two_saves(&mut self) {
+        self.start_a_save();
+        let on = self.at_cell(2, 0);
+        self.click(on);
+        assert_eq!(
+            self.admitted().len(),
+            2,
+            "the second click started its own save"
+        );
+    }
+
+    /// End the save at `index`, whether or not its terminal is drawn.
+    fn end(&mut self, index: usize, result: Result<SavedDownload, TransferError>) {
+        let answer = self.downloads[index].2.take();
+        answer.expect("the save still runs").answer(result);
+        settle(self.cx);
+    }
+
+    /// Let the save at `index` succeed in a terminal that isn't drawn.
+    fn finish_hidden(&mut self, index: usize) {
+        self.end(
+            index,
+            Ok(saved("/home/u/Downloads/notes.txt", OpenOutcome::NotAsked)),
+        );
+    }
+
+    /// What the status line says, also in a terminal that isn't drawn.
+    fn hidden_line(&mut self) -> Option<String> {
+        let owner = self.owner.clone();
+        self.cx.update(|_, cx| {
+            let status = &owner.read(cx).files().read(cx).status;
+            status
+                .as_ref()
+                .map(|status| status.line.accessible_name().to_string())
+        })
+    }
+
+    /// The latest save, whose answer the terminal waits for.
+    fn pending(&self) -> &FakeAnswer<SavedDownload> {
+        let (_, _, answer) = self.downloads.last().expect("a save was asked for");
+        answer.as_ref().expect("the save is unanswered")
+    }
+
+    /// The notices posted, as they read, oldest first.
+    fn posted(&mut self) -> Vec<String> {
+        let posted = self.cx.update(|_, cx| notices::posted(cx));
+        posted
+            .iter()
+            .map(|notice| notice.text().to_string())
+            .collect()
+    }
+
+    /// The session's host becomes unreachable, or answers again: its card dims the terminal, or goes.
+    fn set_inert(&mut self, inert: bool) {
+        let owner = self.owner.clone();
+        self.cx
+            .update(|_, cx| owner.update(cx, |owner, cx| owner.set_inert(inert, cx)));
+        settle(self.cx);
+        redraw(self.cx);
+    }
+
+    /// Another tab of the session takes this terminal's place in the pane: its set tells it so and stops drawing it.
+    fn hide(&mut self) {
+        let owner = self.owner.clone();
+        self.cx
+            .update(|_, cx| owner.update(cx, |owner, cx| owner.tab_hidden(cx)));
+        self.close_terminal();
+        settle(self.cx);
+    }
+}
+
+/// Why: a large file takes minutes, and a user who opens another session meanwhile expects to find it in Downloads. The
+/// save used to end silently with its terminal, which every session switch drops. Once the terminal has gone, a notice
+/// is the only place that can say where the file went, and it needs to say which file and session it is about.
+///
+/// Specified (R-9XT34 and R-X7G70): a save goes on after the pointer leaves the link and after its terminal has closed.
+/// When it ends, one notice names the file, the session as it was titled at the click, and where the file was saved.
+/// Renaming the session meanwhile doesn't change that. Neither does something that still holds the terminal's file
+/// links, as an open file display can, while the session is still the selected one.
 #[gpui::test]
-fn a_save_outlives_the_hover_but_not_the_terminal(cx: &mut TestAppContext) {
-    let mut h = harness(cx);
-    h.show(vec![row(0, "notes.txt", false)], None);
-    let (on, away) = (h.at_cell(2, 0), h.at_cell(40, 5));
-    h.checked(on, "notes.txt", 10);
-    h.click(on);
+fn a_save_outlives_the_hover_and_the_terminal(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "Build artifacts");
+    h.start_a_save();
+    let away = h.at_cell(40, 5);
     h.rest_on(away);
-    assert_eq!(h.admitted(), ["/work/notes.txt"]);
-    let pending = |downloads: &Vec<(String, bool, Option<FakeAnswer<SavedDownload>>)>| {
-        downloads[0]
-            .2
-            .as_ref()
-            .expect("the save is unanswered")
-            .abandoned()
-    };
-    assert!(!pending(&h.downloads), "leaving the link keeps the save");
+    assert!(!h.pending().abandoned(), "leaving the link keeps the save");
+
+    let mut renamed = test_support::session_entry("s1");
+    renamed.value["title"] = "Something else".into();
+    h.helm.push(CollectionChanges {
+        collection: Collection::Sessions,
+        meta: test_support::meta(&["s1"]),
+        upsert: vec![renamed],
+        remove: Vec::new(),
+    });
+    settle(h.cx);
 
     // The terminal leaves its window, which stays open, and the test's own handle goes too.
     h.close_terminal();
-    let Files { h, downloads, .. } = h;
+    let Files {
+        h, mut downloads, ..
+    } = h;
     let Harness { cx, owner, .. } = h;
+    let _held = cx.update(|_, cx| owner.read(cx).files().clone());
+    let gone = owner.downgrade();
     drop(owner);
     redraw(cx);
-    assert!(pending(&downloads), "closing the terminal abandons it");
+    assert!(
+        gone.upgrade().is_none(),
+        "the premise: the terminal is gone"
+    );
+    let answer = downloads[0].2.take().expect("the save is unanswered");
+    assert!(!answer.abandoned(), "closing the terminal keeps the save");
+
+    answer.answer(Ok(saved(
+        "/home/u/Downloads/notes.txt",
+        OpenOutcome::NotAsked,
+    )));
+    settle(cx);
+    let posted = cx.update(|_, cx| notices::posted(cx));
+    let texts: Vec<_> = posted.iter().map(Notice::text).collect();
+    assert_eq!(
+        texts,
+        ["Saved notes.txt from Build artifacts to /home/u/Downloads/notes.txt"]
+    );
+}
+
+/// Why: a failure nobody hears about is what the user takes for a finished download. It also has to read well for a
+/// session that has no title, where naming the session would leave a hole in the sentence.
+///
+/// Specified (R-9XT34): a save that fails once another session is selected posts one notice with the file and the
+/// reason, also while its terminal still exists. With an empty session title, the notice leaves the session out.
+#[gpui::test]
+fn a_save_that_fails_after_switching_sessions_says_why(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "");
+    h.start_a_save();
+    h.cx.update(|_, cx| crate::local_state::select("s2", cx));
+    h.save(Err(TransferError::Refused {
+        status: 502,
+        message: "the host went away".into(),
+    }));
+    assert_eq!(
+        h.posted(),
+        ["Downloading notes.txt failed: the host went away"]
+    );
+}
+
+/// Why: the notice is for a save the user can't see end. Posting one for a terminal in front of them would say
+/// everything twice and leave a banner to dismiss after every download.
+///
+/// Specified (R-9XT34): a save that ends in the terminal shown reports on its status line, whether it succeeds or fails,
+/// and posts no notice.
+#[gpui::test]
+fn a_save_that_ends_in_the_terminal_shown_posts_no_notice(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "Build artifacts");
+    h.start_a_save();
+    h.save(Ok(saved(
+        "/home/u/Downloads/notes.txt",
+        OpenOutcome::NotAsked,
+    )));
+    assert_eq!(
+        h.status().as_deref(),
+        Some("Saved to /home/u/Downloads/notes.txt")
+    );
+    let on = h.at_cell(2, 0);
+    h.click(on);
+    h.save(Err(TransferError::Lost("connection reset".into())));
+    assert!(
+        h.status()
+            .is_some_and(|line| line.starts_with("Download failed: "))
+    );
+    assert_eq!(h.posted(), [""; 0]);
+}
+
+/// Why: a tab behind another one still exists, so asking only whether the terminal is there would put the report on a
+/// line nobody sees, where a success fades before the user comes back. The hidden line must not go on saying
+/// "Downloading…" either, since it comes back with its tab.
+///
+/// Specified (R-9XT34): a save that ends while another tab of its session is shown posts one notice, and the hidden
+/// tab's status line is empty.
+#[gpui::test]
+fn a_save_that_ends_behind_another_tab_posts_a_notice(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "Build artifacts");
+    h.start_a_save();
+    h.hide();
+    h.save(Ok(saved(
+        "/home/u/Downloads/notes.txt",
+        OpenOutcome::NotAsked,
+    )));
+    assert_eq!(
+        h.posted(),
+        ["Saved notes.txt from Build artifacts to /home/u/Downloads/notes.txt"]
+    );
+    assert_eq!(h.hidden_line(), None, "it no longer says Downloading");
+}
+
+/// Why: a host that drops away is an ordinary reason for a download to fail, and it also brings up the card that dims
+/// the terminal. No status line is drawn then, so a failure written there would be gone for good once the user opened
+/// another session.
+///
+/// Specified (R-9XT34, R-WHJ9X): a save that fails while its terminal is dimmed under the unreachable card posts one
+/// notice with the reason, and the status line is empty when the terminal comes back.
+#[gpui::test]
+fn a_save_that_fails_in_a_dimmed_terminal_posts_a_notice(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "Build artifacts");
+    h.start_a_save();
+    h.set_inert(true);
+    h.save(Err(TransferError::Refused {
+        status: 502,
+        message: "the host went away".into(),
+    }));
+    assert_eq!(
+        h.posted(),
+        ["Downloading notes.txt from Build artifacts failed: the host went away"]
+    );
+    h.set_inert(false);
+    assert_eq!(h.status(), None, "it no longer says Downloading");
+}
+
+/// Why: when a host drops away, its downloads usually fail just before the card goes up, so the reason is on the status
+/// line for an instant and then hidden. It would be gone for good once the user opened another session, or once the
+/// host came back with the session interrupted.
+///
+/// Specified (R-9XT34, R-WHJ9X): one of two saves fails in view, then the terminal is dimmed. One notice says why it
+/// failed, and the line goes back to "Downloading…" for the other. A second card posts nothing more.
+#[gpui::test]
+fn a_failure_in_view_moves_to_a_notice_when_the_terminal_is_dimmed(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "Build artifacts");
+    h.start_two_saves();
+    h.save(Err(TransferError::Refused {
+        status: 502,
+        message: "the host went away".into(),
+    }));
+    assert_eq!(h.posted(), [""; 0], "the premise: no notice yet");
+    assert_eq!(
+        h.status().as_deref(),
+        Some("Download failed: the host went away"),
+        "the premise: the line reports it"
+    );
+    for _ in 0..2 {
+        h.set_inert(true);
+        assert_eq!(
+            h.posted(),
+            ["Downloading notes.txt from Build artifacts failed: the host went away"]
+        );
+        h.set_inert(false);
+        assert_eq!(h.status().as_deref(), Some("Downloading…"));
+    }
+}
+
+/// Why: a host that drops away fails everything it was sending at once, while the line shows only the newest failure.
+/// The ones it replaced were never on screen long enough to read.
+///
+/// Specified (R-9XT34, R-GJ3JZ): two saves fail in view, then the terminal is dimmed. Each save gets a notice, the
+/// older one first, and nothing is left on the line.
+#[gpui::test]
+fn every_failure_in_view_moves_to_a_notice_when_the_terminal_is_dimmed(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "Build artifacts");
+    h.start_two_saves();
+    for save in 0..2 {
+        h.end(save, Err(TransferError::Lost(format!("reason {save}"))));
+    }
+    assert_eq!(h.posted(), [""; 0], "the premise: no notice yet");
+    let line = h.status().expect("the premise: the line shows a failure");
+    assert!(line.contains("reason 1"), "the premise: the newest: {line}");
+    h.set_inert(true);
+    assert_each_save_reported(&h.posted());
+    h.set_inert(false);
+    assert_eq!(h.status(), None);
+}
+
+/// One notice for each of the two failed saves, in the order they failed. Their reasons are "reason 0" and "reason 1".
+#[track_caller]
+fn assert_each_save_reported(posted: &[String]) {
+    assert_eq!(posted.len(), 2, "one notice per save: {posted:?}");
+    for (save, notice) in posted.iter().enumerate() {
+        assert!(notice.contains(&format!("reason {save}")), "{notice}");
+    }
+}
+
+/// Why: only downloads promise a notice, so a copy's failure has to stay on the line. The saves whose failures it
+/// replaced must still be reported.
+///
+/// Specified (R-9XT34, R-GJ3JZ): two saves fail in view, then a contents copy does, then the terminal is dimmed. Each
+/// save gets a notice, and the line goes on saying why the copy failed.
+#[gpui::test]
+fn failures_a_copys_failure_replaced_move_to_notices_when_the_terminal_is_dimmed(
+    cx: &mut TestAppContext,
+) {
+    let mut h = titled(cx, "Build artifacts");
+    h.on(Platform::Mac);
+    h.start_two_saves();
+    let on = h.at_cell(2, 0);
+    h.start_copy(on, "notes.txt");
+    for save in 0..2 {
+        h.end(save, Err(TransferError::Lost(format!("reason {save}"))));
+    }
+    h.read_back(Err(TransferError::Refused {
+        status: 502,
+        message: "the host went away".into(),
+    }));
+    let copy_failed = "Copy failed: the host went away";
+    assert_eq!(h.posted(), [""; 0], "the premise: no notice yet");
+    assert_eq!(h.status().as_deref(), Some(copy_failed), "the premise");
+    h.set_inert(true);
+    assert_each_save_reported(&h.posted());
+    h.set_inert(false);
+    assert_eq!(h.status().as_deref(), Some(copy_failed));
+}
+
+/// Why: the line of a hidden tab comes back with its tab, so a save that ends meanwhile must not take away what is
+/// still true on it (R-GJ3JZ).
+///
+/// Specified: with two saves in a tab that gets hidden, the line says "Downloading…" until the second one ends too.
+#[gpui::test]
+fn a_hidden_line_still_names_a_save_that_runs(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "Build artifacts");
+    h.start_two_saves();
+    h.hide();
+    for (save, line) in [(0, Some("Downloading…")), (1, None)] {
+        h.finish_hidden(save);
+        assert_eq!(h.posted().len(), save + 1, "each end is reported");
+        assert_eq!(h.hidden_line().as_deref(), line);
+    }
+}
+
+/// Why: a failure stays until the user has read it (R-GJ3JZ), also when another save ends while its tab is hidden.
+///
+/// Specified: one of two saves fails in view, then the tab is hidden and the other ends. The line still says why the
+/// first one failed.
+#[gpui::test]
+fn a_hidden_line_keeps_an_unread_failure(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "Build artifacts");
+    h.start_two_saves();
+    h.save(Err(TransferError::Refused {
+        status: 502,
+        message: "the host went away".into(),
+    }));
+    let failed = h.hidden_line().expect("the failure shows");
+    assert!(failed.starts_with("Download failed: "), "{failed}");
+    h.hide();
+    h.finish_hidden(0);
+    assert_eq!(h.posted().len(), 1, "the other save's end is reported");
+    assert_eq!(h.hidden_line(), Some(failed));
+}
+
+/// Why: the reset is the one event that still ends a save while the app runs. Its request must go with it, so that the
+/// helm removes what it staged, and one generic notice covers everything the reset interrupted. A second notice per
+/// save would claim an end the app never learned.
+///
+/// Specified (R-1ZM6T, R-TPNGF, R-EYM56): when the helm channel resets, a running save's request is dropped then, not
+/// when the app reconnects, and the only notice after the reconnect is the one about the lost connection.
+#[gpui::test]
+fn a_reset_ends_a_save_with_the_generic_notice_alone(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "Build artifacts");
+    h.start_a_save();
+    h.helm.break_channel();
+    h.cx.run_until_parked();
+    assert!(h.pending().abandoned(), "the reset dropped the request");
+    assert_eq!(h.posted(), [""; 0], "the save says nothing of its own");
+    h.helm.connect(vec![test_support::sessions(&["s1"])]);
+    h.cx.run_until_parked();
+    assert_eq!(
+        h.cx.update(|_, cx| notices::posted(cx)),
+        [Notice::ConnectionLost]
+    );
+}
+
+/// Why: a user can save one file twice, or two files of the same name, and both reports can read the same. Merged into
+/// one they would hide a save, and one Dismiss would clear a report the user has not read.
+///
+/// Specified (R-HNHN8): two saves with the same name that end the same way post two notices, and withdrawing one leaves
+/// the other.
+#[gpui::test]
+fn two_saves_of_one_name_give_two_notices(cx: &mut TestAppContext) {
+    let mut h = titled(cx, "Build artifacts");
+    h.start_two_saves();
+    h.hide();
+    for (_, _, answer) in &mut h.downloads {
+        let answer = answer.take().expect("neither save was answered yet");
+        answer.answer(Err(TransferError::Refused {
+            status: 502,
+            message: "the host went away".into(),
+        }));
+    }
+    settle(h.cx);
+    let line = "Downloading notes.txt from Build artifacts failed: the host went away";
+    assert_eq!(h.posted(), [line, line]);
+
+    let first = h.cx.update(|_, cx| notices::posted(cx).remove(0));
+    h.cx.update(|_, cx| notices::withdraw(first, cx));
+    assert_eq!(h.posted(), [line]);
 }
 
 // ---- What the host names ---------------------------------------------------------------------------------------------

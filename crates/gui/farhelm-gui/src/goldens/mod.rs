@@ -1327,6 +1327,12 @@ static SCENES: &[Scene] = &[
         setup: no_setup,
     },
     Scene {
+        name: "ended-download-notices",
+        size: (920., 176.),
+        draw: ended_download_notices,
+        setup: no_setup,
+    },
+    Scene {
         name: "restored-notice-stack",
         size: (704., 424.),
         draw: restored_notice_stack,

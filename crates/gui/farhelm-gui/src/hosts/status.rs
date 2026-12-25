@@ -199,7 +199,8 @@ pub fn live(progress: Option<&ProvisioningView>, in_flight: Option<Work>) -> Opt
         | Work::Resume
         | Work::StopAndSuspend
         | Work::EnvironmentDelete
-        | Work::ImportConfig => return None,
+        | Work::ImportConfig
+        | Work::Download => return None,
     };
     Some(Live {
         activity,

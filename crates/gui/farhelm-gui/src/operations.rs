@@ -8,8 +8,9 @@
 //! current UI session, under the [`OpKey`] of what it acts on, until it settles or a reset retires the store.
 //!
 //! What work acts on is named by an [`OpKey`]: a session or a session group, a host, a template, the preferences, a
-//! launch or a host being added (numbered, since neither has its id yet), and work that must not make a session or a
-//! host busy under its own key: a session's tunnels, one terminal tab, a host's trash, a container host's lingering.
+//! launch or a host being added (numbered, since neither has its id yet), a save into Downloads (numbered, since each
+//! is independent), and work that must not make a session or a host busy under its own key: a session's tunnels, one
+//! terminal tab, a host's trash, a container host's lingering.
 //! Approvals, feedback, credentials, custom agents and recipes have keys of their own too. Keys of different kinds never
 //! collide, so a host and a session with the same id string are independent.
 //!
@@ -32,12 +33,14 @@
 //! - "Latest wins" is not built. It applies only to work that is explicitly supersedable for the same resource (a
 //!   search being retyped), and none of the work here is. The first supersedable work adds it here, as a property of
 //!   its [`Work`] variant, so that no other work can be superseded by accident.
-//! - Dropping a waiter never cancels the helm's work. The command is on the channel once [`Operations::start`]
-//!   returns, and nothing here ever sends a cancel: a retired store drops only its own waiting (R-S6GA7).
-//! - A request run through [`Operations::run`] rather than sent as a command (Settings' configuration import, a file
-//!   upload through the helm client's transfers) is no exception to R-1ZM6T: its waiting task owns the helm client's
-//!   transfer, so a reset that drops the task drops the transfer, but an upload not yet sent whole is never applied
-//!   (R-BX66A) and one sent whole runs to its end on the helm (R-TV26A).
+//! - Dropping a waiter never cancels the helm's work, a save into Downloads excepted. The command is on the channel
+//!   once [`Operations::start`] returns, and nothing here ever sends a cancel: a retired store drops only its own
+//!   waiting (R-S6GA7).
+//! - A request run through [`Operations::run`] rather than sent as a command (Settings' configuration import, a save
+//!   into Downloads) goes through the helm client's transfers, and its waiting task owns the transfer: a reset that
+//!   drops the task drops the transfer. For the import that is no exception to R-1ZM6T: an upload not yet sent whole is
+//!   never applied (R-BX66A) and one sent whole runs to its end on the helm (R-TV26A). A save is the exception
+//!   (R-TPNGF): it ends with the transfer, and the helm removes what it staged (R-KE4A4).
 //! - A completion asks the focus coordinator. [`Settled::user_moved_on`] says whether the user pressed a key or
 //!   clicked since the work started (the [`Mark`] is taken at the start). When they have, the completion moves no
 //!   focus, opens no dialog and switches no session (R-V4P1S). Closing its own subject is not on that list: a
@@ -248,6 +251,12 @@ pub enum Work {
     /// It is unordered, unlike [`Work::RemoveHost`], because the helm first asks the machine once more, which can take
     /// seconds, and commands for other hosts must not wait for that (R-AHFM9).
     ForgetHost,
+    /// A file from a session's host being saved into the user's Downloads folder (`terminal/files/download.rs`), under
+    /// a fresh key for each save ([`OpKey::new_download`]). It goes through [`Operations::run`], as the import does. The
+    /// store holds it so that it goes on after its session is left or its tab closed (R-9XT34); nothing is drawn busy
+    /// for it. Not supersedable: saving a file twice gives two files. It creates no session and changes no registry
+    /// entry.
+    Download,
 }
 
 /// The two halves of R-0762X, "Launches and host-registry changes exclude each other". Each side refuses
@@ -307,6 +316,7 @@ impl Work {
             Work::EnvironmentDelete => Lane::Unordered,
             Work::ImportConfig => Lane::Ordered,
             Work::ForgetHost => Lane::Unordered,
+            Work::Download => Lane::Unordered,
         }
     }
 
@@ -352,6 +362,7 @@ impl Work {
             Work::EnvironmentDelete => false,
             Work::ImportConfig => false,
             Work::ForgetHost => false,
+            Work::Download => false,
         }
     }
 
@@ -397,6 +408,7 @@ impl Work {
             Work::EnvironmentDelete => false,
             Work::ImportConfig => true,
             Work::ForgetHost => true,
+            Work::Download => false,
         }
     }
 }
@@ -444,6 +456,8 @@ enum Key {
     Recipe(String),
     /// Settings → Export & import's one configuration import at a time ([`OpKey::config_import`]).
     ConfigImport,
+    /// Numbered by [`next_number`], so any number of saves can run side by side.
+    Download(u64),
 }
 
 impl OpKey {
@@ -572,6 +586,12 @@ impl OpKey {
     /// and the Hosts panel (R-0762X); nothing draws a refusal from it, since the import's question shows its own.
     pub(crate) fn config_import() -> OpKey {
         OpKey(Key::ConfigImport)
+    }
+
+    /// A fresh key for one save into Downloads ([`Work::Download`]): saves never wait for each other, not even two of
+    /// the same file. Fresh in the same way as [`OpKey::new_launch`]'s.
+    pub(crate) fn new_download() -> OpKey {
+        OpKey(Key::Download(next_number()))
     }
 }
 
@@ -999,7 +1019,7 @@ impl NotStarted {
 }
 
 /// One operation in flight: what it is, and the task that waits for its reply. Dropping the entry drops the task, and
-/// with it the completion, but never the helm's work.
+/// with it the completion, but never the helm's work, unless that is a save into Downloads ([`Work::Download`]).
 struct InFlight {
     work: Work,
     /// The task waiting for the request's reply, or `None` for a hold ([`Operations::hold`]): a key held for work
@@ -1478,7 +1498,8 @@ impl Operations {
     }
 
     /// The reset retired this store's UI session: drop every waiting task and recorded failure, and start nothing
-    /// more. The helm's work goes on; only the waiting ends.
+    /// more. The helm's work goes on and only the waiting ends, except for a save into Downloads: its waiting task is
+    /// the transfer, so the save ends here too (R-1ZM6T).
     pub(crate) fn retire(&mut self, cx: &mut Context<Operations>) {
         self.retired = true;
         self.in_flight.clear();

@@ -56,6 +56,7 @@ use serde_json::Value;
 
 use crate::actions;
 use crate::direct_agent::OpenDirectAgent;
+use crate::host_text::HostText;
 use crate::layers::{self, Subject};
 use crate::local_state;
 use crate::notices::{self, Notice};
@@ -212,6 +213,14 @@ pub fn current_store(cx: &App) -> Option<Entity<HelmStore>> {
     let connection = connection(cx)?;
     let session = connection.read(cx).session.clone()?;
     Some(session.read(cx).store.clone())
+}
+
+/// The title of the session filed under `key` as the helm last pushed it, or `None` while its row isn't listed. For a
+/// report that can outlive the row and so has to carry the title from the moment the user acted.
+pub(crate) fn title(key: &str, cx: &App) -> Option<HostText> {
+    let store = current_store(cx)?;
+    let row = store.read(cx).collections().get::<SessionRow>(key)?;
+    Some(HostText::from_host(row.info.title.as_str()))
 }
 
 /// The current UI session's operation store, looked up the same way as [`current_store`] and for the same reason: a

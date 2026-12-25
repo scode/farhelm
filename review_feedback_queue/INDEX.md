@@ -598,10 +598,6 @@ consequences.
   `Sequence::enter` (`templates/sequence.rs:223`) prefix-matches a Tab-completed name again, so if that template is
   gone, a longer-named one launches unseen (`R-RJXBB` and a test may accept it; borderline `high`/`other`).
 
-- [`session-switch-cancels-download-silently.md`](session-switch-cancels-download-silently.md) — A save's task lives in
-  the terminal's `FileLinks` (`terminal/files/download.rs:140`), so switching sessions or closing the tab cancels it
-  with no notice, unlike a cut-off upload (`R-97RYH`; borderline `high`/`other`).
-
 - [`zshenv-path-breaks-proxyjump-sign-in.md`](zshenv-path-breaks-proxyjump-sign-in.md) — Interactive sign-in finds its
   jump helper only through PATH (`ssh_sign_in.rs:242`), so a `~/.zshenv` that sets PATH outright makes every ProxyJump
   host unreachable from Farhelm, though plain ssh works.

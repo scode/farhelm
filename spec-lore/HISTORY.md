@@ -61,6 +61,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   screen. The plan chose to show Export & import again, because that also puts the result in view, and to say in a
   notice that nothing was imported. Source: triage outcome `trailing-config-import-modeless-open-panel.md`, plan
   `config-transfer-is-safe`.
+- 2026-12-24 (R-9XT34, R-X7G70, R-1ZM6T): the maintainer decided that a download goes on after a session switch, and
+  that the notifications say how it ended. It used to be cancelled with its terminal and nothing said so. A reset still
+  ends it, under the generic notice, because the request belongs to the window's connection. Showing progress there, a
+  cancel button, and downloads that survive Quit were left out. Source: triage outcome
+  `session-switch-cancels-download-silently.md` ("Fix them all"), plan `files-arrive-whole`.
 - 2026-12-24 (R-4NRBB): the maintainer decided that files saved on a Mac get the normal warning for downloads. This
   reverses the choice confirmed on 2026-09-07, when the app left the quarantine flag off on purpose. The maintainer also
   confirmed (R-SMCM7) that a save whose file can't be marked is refused and says why, so every save to a drive that

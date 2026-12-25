@@ -2605,6 +2605,11 @@
       "reference": null
     },
     {
+      "golden": "ended-download-notices",
+      "title": "Notices for downloads that ended while their session was out of view",
+      "reference": null
+    },
+    {
       "golden": "restored-notice-stack",
       "title": "An overflowing notice stack showing the newest notice after reconnect",
       "reference": null

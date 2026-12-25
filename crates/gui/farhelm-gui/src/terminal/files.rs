@@ -39,7 +39,8 @@
 //!
 //! An admitted click saves the file into Downloads, and opens the save on the platform's modifier-click
 //! ([`download`]); with Shift added to that modifier it copies the file's contents into the clipboard instead
-//! ([`copy`]). The status line at the top of the terminal says how either went.
+//! ([`copy`]). The status line at the top of the terminal says how either went, unless a save ends while that terminal
+//! isn't the one shown or is dimmed under the unavailable card: then a notice does (R-9XT34).
 //!
 //! Checks go through the UI session's transfers (`UiSession::transfers`), which the terminal hands over as it is made;
 //! tests serve fake ones through the connection, the same path (`Connection::serve_transfers`).
@@ -57,7 +58,7 @@ pub(crate) use download::StatusShown;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::ops::Range;
 
 use farhelm_grid_model::TerminalLink;
@@ -74,6 +75,8 @@ use super::disclosure::{self, Drawn, Hidden};
 use crate::assets::TERMINAL_FONT;
 use crate::components::Role;
 use crate::host_text::{HostSentence, HostText};
+use crate::local_state;
+use crate::operations::OpKey;
 use crate::theme::{self, Palette, Token};
 
 #[cfg(test)]
@@ -84,7 +87,9 @@ const FILE_REFUSAL: &str = Hidden::NotVisible
 /// The display's element id, which tests and the bridge find it by.
 const PANEL_ID: &str = "terminal-file-disclosure";
 
-/// The file checks and downloads of one terminal. Dropping the entity drops its outstanding transfers.
+/// The file checks, saves and copies of one terminal. Dropping the entity drops its check and its copy. Its saves go
+/// on: the operation store holds them, and each reports in a notice when there is no terminal left to report in
+/// ([`download`]).
 pub(crate) struct FileLinks {
     /// The session's served id, which the helm resolves a path against (its working directory and home).
     session: String,
@@ -94,16 +99,22 @@ pub(crate) struct FileLinks {
     /// What the status line at the top of the terminal says about the latest download or copy ([`download`],
     /// [`copy`]).
     status: Option<download::Status>,
-    /// The saves in flight, by the number each was started under. Dropping one abandons it, and the helm then removes
-    /// what it staged; each removes itself when its answer comes.
-    downloads: HashMap<u64, Task<()>>,
-    /// The number the next save is started under.
-    next_download: u64,
+    /// The saves in flight, by their keys in the operation store, which holds the saves themselves. Only the status
+    /// line needs them, to go back to "Downloading…" while one still runs. Each goes when its save ends.
+    downloads: HashSet<OpKey>,
+    /// Whether the owner exists and draws its status line: it is the surface its session's pane draws, rather than
+    /// behind another tab or parked, and isn't dimmed under the unavailable card's veil (R-WHJ9X). Asked when a save
+    /// ends ([`FileLinks::shown`]). The owner has to say it: these links can outlive it, held by the popover of an open
+    /// file display.
+    on_screen: OnScreen,
     /// The copy in flight, if any ([`copy`]). There is at most one: a new copy replaces it, which abandons its read.
     /// Order against every other clipboard write in the app, other terminals' copies included, comes from the app's
     /// write count instead ([`copy`]'s module docs, "The newer copy wins"); this slot only saves the abandoned read.
     copying: Option<Task<()>>,
 }
+
+/// How a [`FileLinks`]' owner says whether it is on screen. It should hold its owner weakly.
+type OnScreen = Box<dyn Fn(&App) -> bool>;
 
 /// Where a hovered file path sits on the surface that drew it, and its file: what a hover is keyed by and what a click
 /// must still find (see the module docs on why there are two kinds).
@@ -214,17 +225,29 @@ impl Check {
 }
 
 impl FileLinks {
-    /// The file links of a terminal of session `session`, checking through `transfers`.
-    pub(crate) fn new(session: String, transfers: Option<Transfers>) -> Self {
+    /// The file links of a terminal of session `session`, checking through `transfers`. `on_screen` says whether the
+    /// terminal is there, drawn in its session's pane and not dimmed, and answers no once it is gone.
+    pub(crate) fn new(
+        session: String,
+        transfers: Option<Transfers>,
+        on_screen: impl Fn(&App) -> bool + 'static,
+    ) -> Self {
         FileLinks {
             session,
             transfers,
             hover: None,
             status: None,
-            downloads: HashMap::new(),
-            next_download: 0,
+            downloads: HashSet::new(),
+            on_screen: Box::new(on_screen),
             copying: None,
         }
+    }
+
+    /// Whether the user can see the status line of the terminal these links belong to: its session is selected, it is
+    /// the tab that session shows, and no card has it dimmed. What is on the line already when a card goes up is
+    /// [`FileLinks::dimmed`]'s.
+    fn shown(&self, cx: &App) -> bool {
+        local_state::selected(cx).as_deref() == Some(self.session.as_str()) && (self.on_screen)(cx)
     }
 
     /// The link whose check belongs to the current hover, including a pending or settled negative check.

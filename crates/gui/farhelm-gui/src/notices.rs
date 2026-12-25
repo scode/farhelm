@@ -10,13 +10,13 @@
 //! Notifications panel draw the records that the helm pushes to the store. The sound owner decides when to play
 //! status chimes.
 //!
-//! A notice can carry the host values it names. The upload banner keeps the original file names and session title
-//! as host text so they remain safe to draw after the session row and terminal are gone.
+//! A notice can carry the host values it names. The upload and download banners keep the original file names and session
+//! title as host text so they remain safe to draw after the session row and terminal are gone.
 
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use gpui::{App, AppContext as _, Entity, Global, SharedString};
+use gpui::{App, AppContext as _, ElementId, Entity, Global, SharedString};
 
 use crate::host_text::{HostSentence, HostText};
 pub use crate::voice::notice::KeptRecording;
@@ -50,6 +50,12 @@ pub enum Notice {
     /// Files whose upload was cut off and whose session has no terminal in the open pane. The banner
     /// outlives the terminal and connection that held the upload.
     InterruptedUpload(Rc<InterruptedUploads>),
+    /// A save into Downloads that ended while the terminal or chat it was started in wasn't the one shown, or was
+    /// dimmed under the unavailable card, whose status line would otherwise have said so (R-9XT34). A failure the line
+    /// did say comes here too when that card hides it before the user pressed it away. Apart from
+    /// [`Notice::InterruptedUpload`], which reports a batch whose end is unknown: this is one save, and its end is
+    /// known.
+    DownloadEnded(Rc<EndedDownload>),
     /// The helm refused an explicit Don't show again after the highlights dialog closed.
     UpgradeHighlightsOptOutFailed,
     /// A dictated recording that waits where the user can't see it. `voice::notice` decides which ones do and
@@ -100,8 +106,8 @@ impl DroppedTransfer {
 }
 
 impl Notice {
-    /// The notice's accessible text. An interrupted-upload banner draws the host parts from its sentence so each
-    /// file name and session title keeps its direction isolation.
+    /// The notice's accessible text. The banners of an interrupted upload and an ended download draw the host parts
+    /// from their sentence so each file name and session title keeps its direction isolation.
     pub fn text(&self) -> SharedString {
         match self {
             Notice::ConnectionLost => {
@@ -137,6 +143,7 @@ impl Notice {
                     .into()
             }
             Notice::InterruptedUpload(upload) => upload.sentence().accessible_name(),
+            Notice::DownloadEnded(download) => download.sentence().accessible_name(),
             Notice::KeptRecording(kept) => kept.sentence().accessible_name(),
             Notice::VoiceInputFailed(message) => message.clone(),
             Notice::TransferDropped(dropped) => dropped.text().into(),
@@ -161,9 +168,8 @@ impl InterruptedUploads {
     /// Build a notice for a nonempty group. An empty title leaves out the destination clause. A sent request's
     /// outcome is unknown if the connection never answers.
     pub(crate) fn new(title: Option<HostText>, files: Vec<HostText>, sent: bool) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
         Self {
-            occurrence: NEXT.fetch_add(1, Ordering::Relaxed),
+            occurrence: next_occurrence(),
             title: title.filter(|title| !title.raw().is_empty()),
             files,
             sent,
@@ -201,6 +207,120 @@ impl InterruptedUploads {
             (false, true) => " was interrupted before it was sent, so nothing was uploaded.",
             (false, false) => " was interrupted before they were sent, so nothing was uploaded.",
         })
+    }
+}
+
+/// A number no earlier notice of this run of the app has: what tells two notices with the same words apart.
+fn next_occurrence() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// One ended save into Downloads, with what the user needs to recognize it once its terminal is out of view. The status
+/// line keeps one for a failure it shows, in case it has to become a notice after all. Each has its own identity, so
+/// two saves of one file give two notices that are dismissed separately.
+#[derive(Debug, PartialEq, Eq, Hash)]
+pub struct EndedDownload {
+    occurrence: u64,
+    file: HostText,
+    title: Option<HostText>,
+    end: DownloadEnd,
+}
+
+impl EndedDownload {
+    /// A notice about the save of `file`, by its name, from the session titled `title` when the user clicked. An empty
+    /// title is left out.
+    pub(crate) fn new(file: HostText, title: Option<HostText>, end: DownloadEnd) -> Self {
+        Self {
+            occurrence: next_occurrence(),
+            file,
+            title: title.filter(|title| !title.raw().is_empty()),
+            end,
+        }
+    }
+
+    /// How the save ended, for the status line, which words it the same way.
+    pub(crate) fn end(&self) -> &DownloadEnd {
+        &self.end
+    }
+
+    /// The banner and its Dismiss button keep this identity across redraws.
+    pub(crate) fn key(&self) -> u64 {
+        self.occurrence
+    }
+
+    /// Which file, from which session, and how its save ended.
+    pub(crate) fn sentence(&self) -> HostSentence {
+        let named = Some((&self.file, self.title.as_ref()));
+        self.end
+            .sentence(("notice-download-ended", self.key()), named)
+    }
+}
+
+/// How a save into Downloads ended, for the two places that can report it: the status line of the terminal or chat it
+/// was started in, and a notice when that isn't shown or is dimmed (R-9XT34).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum DownloadEnd {
+    /// The file is in Downloads, at `path`. `opening` is set when the click asked to open it too.
+    Saved {
+        path: HostText,
+        opening: Option<Opening>,
+    },
+    /// Nothing was saved, and why.
+    Failed(HostText),
+}
+
+/// What came of opening a saved file.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Opening {
+    Opened,
+    /// The helm didn't open it, and said why.
+    Refused(HostText),
+    /// The helm was asked and said nothing about it: no reason to give, and no claim either way.
+    Unanswered,
+    /// The hover offered no opening for this type, so the helm wasn't asked.
+    NotOffered,
+}
+
+impl DownloadEnd {
+    /// The one wording of a save's end. `named` is the file and the title of its session, for a place where nothing
+    /// else says which save it is. The terminal's own line leaves it out.
+    pub(crate) fn sentence(
+        &self,
+        id: impl Into<ElementId>,
+        named: Option<(&HostText, Option<&HostText>)>,
+    ) -> HostSentence {
+        let name = |line: HostSentence, (file, title): (&HostText, Option<&HostText>)| {
+            let line = line.host(file);
+            match title {
+                Some(title) => line.text(" from ").host(title),
+                None => line,
+            }
+        };
+        let line = HostSentence::new(id);
+        match self {
+            DownloadEnd::Failed(why) => match named {
+                Some(named) => name(line.text("Downloading "), named).text(" failed: "),
+                None => line.text("Download failed: "),
+            }
+            .host(why),
+            DownloadEnd::Saved { path, opening } => {
+                let line = match named {
+                    Some(named) => name(line.text("Saved "), named).text(" to "),
+                    None => line.text("Saved to "),
+                }
+                .host(path);
+                match opening {
+                    None => line,
+                    Some(Opening::Opened) => line.text(" · opened"),
+                    Some(Opening::Refused(why)) => line.text(" · not opened: ").host(why),
+                    Some(Opening::Unanswered) => line.text(" · not opened"),
+                    Some(Opening::NotOffered) => {
+                        line.text(" · not opened (this file type can't be opened automatically)")
+                    }
+                }
+            }
+        }
     }
 }
 

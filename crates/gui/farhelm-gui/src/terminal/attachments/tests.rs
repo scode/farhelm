@@ -444,7 +444,7 @@ impl Harness<'_> {
             let row = store
                 .read(cx)
                 .collections()
-                .get::<SessionRow>("s1")
+                .get::<farhelm_proto::ui_channel::SessionRow>("s1")
                 .unwrap();
             assert_eq!(row.info.status, status);
         });

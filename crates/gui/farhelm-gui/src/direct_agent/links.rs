@@ -484,7 +484,15 @@ impl TranscriptLinks {
         tunnels: Entity<Tunnels>,
         cx: &mut Context<DirectAgentView>,
     ) -> Self {
-        let files = cx.new(|_| FileLinks::new(session, transfers));
+        let view = cx.weak_entity();
+        // Under the veil the overlay that holds the file status line isn't drawn either.
+        let on_screen = move |cx: &App| {
+            view.upgrade().is_some_and(|view| {
+                let view = view.read(cx);
+                view.links.is_drawn() && !view.is_inert()
+            })
+        };
+        let files = cx.new(|_| FileLinks::new(session, transfers, on_screen));
         let watch = cx.observe(&files, |_, _, cx| cx.notify());
         let status = cx.subscribe(
             &files,
@@ -887,16 +895,17 @@ impl TranscriptLinks {
     /// nothing. The hover is dropped, so the next draw closes its display ([`TranscriptLinks::place_disclosure`]) and
     /// withdraws its file check ([`TranscriptLinks::follow_hover`]) as if the pointer had left the link. A hold ends
     /// with the hover, and the raised explanation comes down with it; the explanation itself stays, undrawn while the
-    /// view is inert.
+    /// view is inert. A failed save's line moves to a notice ([`FileLinks::dimmed`]).
     ///
     /// Whether the transcript is hovered is left as GPUI last reported it; the view stops asking for a repaint's link
     /// while inert instead (`DirectAgentView::transcript_painted`), so a still pointer cannot find the link again under
     /// the veil.
-    pub(super) fn went_inert(&mut self) {
+    pub(super) fn went_inert(&mut self, cx: &mut Context<DirectAgentView>) {
         self.press = None;
         self.press_visibility = None;
         self.hover = None;
         self.end_hold();
+        self.files.update(cx, |files, cx| files.dimmed(cx));
     }
 
     /// The file status line shows something new (a save or copy started or finished): it replaces a refused click's
