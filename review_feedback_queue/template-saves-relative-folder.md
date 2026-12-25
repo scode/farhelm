@@ -16,19 +16,19 @@ that the template needs changing. Correcting the folder in the launcher helps on
 Confidence: confirmed from source that the value saves and that the host refuses it. That the host's words reach the
 screen unchanged was not traced.
 
-`Draft::refusal` (`crates/gui/farhelm-gui/src/templates/fields.rs:501-555`) refuses only an empty destination. The
-shared checks, `check_template_shape` and `check_stored_template_fields` in
-`crates/farhelm-proto/src/launcher.rs:601-760`, do not look at the folder. Applying a template copies it as it is. The
-refusal comes from `crates/farhelm-supervisor/src/service/core.rs:4391-4399`. The launcher's own folder field does state
-the rule in its help: "an absolute path or starting with ~" (`crates/gui/farhelm-gui/src/launcher/view.rs:2765`).
+`Draft::refusal` (`crates/gui/farhelm-gui/src/templates/fields.rs:501-555`) refuses an empty destination and a
+repository that does not parse, but not a relative folder. The shared checks, `check_template_shape` and
+`check_stored_template_fields` in `crates/farhelm-proto/src/launcher.rs:601-760`, do not look at the folder. Applying a
+template copies it as it is. The refusal comes from `crates/farhelm-supervisor/src/service/core.rs:4391-4399`. The
+launcher's own folder field does state the rule in its help: "an absolute path or starting with ~"
+(`crates/gui/farhelm-gui/src/launcher/view.rs:2765`).
 
 Fix: at Save, refuse a folder that does not start with `/` or `~`, with words such as "Start the folder path with / or
 ~/", and give the field the launcher's help. Whether the folder exists can still wait for the launch.
 
 Bucket: `other`. An easy mistake that is easy to correct once understood.
 
-Coverage: `template-editor-saves-invalid-repository.md` and the plan `template-editor-refuses-bad-values.md` add the
-same kind of check for the repository and do not mention folders. The two belong in one change.
+Coverage: the editor checks the repository the same way (R-6BFEX) and does not check folders.
 
 This came from the whole-product user-experience review at the reviewed commit. It rests on reading the source; nothing
 was built or run.

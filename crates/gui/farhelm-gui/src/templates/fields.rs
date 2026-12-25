@@ -22,10 +22,12 @@
 //!
 //! What this does not decide: whether a template applies to a given launcher (that is
 //! `farhelm_proto::launcher::apply_template`, at application), and the helm's own shape check, which every save runs
-//! too (`check_template_shape`). It does refuse two templates application could only ever refuse, whatever launcher
-//! they meet: a new environment with no recipe chosen, and one with a folder other than its home. Both are the
-//! editor's own refusals and not the shape check's (R-MDN9D), so a stored template that has them can still move with
-//! the configuration (R-GTD84), and its Delete still offers Undo (R-NNAQK).
+//! too (`check_template_shape`). It does refuse templates application could only ever refuse, whatever launcher they
+//! meet: a new environment with no recipe chosen, one with a folder other than its home, a GitHub destination that is
+//! not `owner/repo` (R-6BFEX), and a model for an agent type that offers no model choice (R-72V1B; a model set to
+//! Default is refused there too, as an effort is, although application takes it). These are the editor's own refusals
+//! and not the shape check's (R-MDN9D), so a stored template that has them can still move with the configuration
+//! (R-GTD84), and its Delete still offers Undo (R-NNAQK).
 
 use farhelm_proto::launcher::{
     LaunchCatalogModel, LaunchTemplate, LauncherKind, TEMPLATE_NAME_CAP, TemplateDestination,
@@ -33,6 +35,7 @@ use farhelm_proto::launcher::{
 };
 use farhelm_proto::{LaunchEffort, LaunchHarness, LaunchPermission};
 
+use super::apply::template_repository;
 use super::save::without_recipe;
 use super::summary::permission_label;
 use crate::components::capitalize_validation;
@@ -232,10 +235,12 @@ impl Field {
     }
 
     /// Why a set field does not fit, or `None` when it does. A field that no longer fits the switch or the agent type
-    /// stays visible and refuses saving until it is corrected or removed (R-BKGDB). A model of any text fits an agent
-    /// launch: the editor never refuses a model the catalog does not list; application and the helm judge it later. A
-    /// folder fits a new environment only when it is the environment's home, where every one starts: application
-    /// refuses any other (R-43XN2), and no other template can repair the pair, since this one sets both.
+    /// stays visible and refuses saving until it is corrected or removed (R-BKGDB). A model fits an Agent template
+    /// unless the chosen agent type offers no model choice; one set to Default is refused there too, as an effort is
+    /// (R-72V1B). Its text is not judged against the catalog: the editor never refuses a model the catalog does not
+    /// list; application and the helm judge it later. A folder fits a new environment only when it is the
+    /// environment's home, where every one starts: application refuses any other (R-43XN2), and no other template can
+    /// repair the pair, since this one sets both.
     pub fn refusal(
         self,
         fields: &TemplateFields,
@@ -259,7 +264,6 @@ impl Field {
         {
             return Some(reason);
         }
-        let shell = fields.agent.is_some_and(LaunchHarness::is_shell);
         let custom = fields.agent.is_some_and(LaunchHarness::uses_custom_catalog);
         if self == Field::Yolo && fields.declares_custom_agent() && fields.yolo == Some(false) {
             return Some(farhelm_proto::launcher::CUSTOM_COMMAND_YOLO_REQUIRED.into());
@@ -297,17 +301,12 @@ impl Field {
             && fields.agent.is_some_and(LaunchHarness::is_retired)
             && matches!(
                 self,
-                Field::Prompt | Field::Effort | Field::Permissions | Field::Wrapper
+                Field::Prompt | Field::Model | Field::Effort | Field::Permissions | Field::Wrapper
             )
         {
             return None;
         }
-        let fits = if self == Field::Model {
-            fields.kind == Some(LauncherKind::Agent) && !shell
-        } else {
-            self.offered(fields)
-        };
-        if !fits {
+        if !self.offered(fields) {
             return Some(
                 "doesn't apply to this launch mode or agent. Remove it to save.".to_owned(),
             );
@@ -354,10 +353,9 @@ impl Field {
     }
 
     /// Whether the field's stored text holds characters the editor's single-line inputs cannot show or keep, so it is
-    /// shown escaped and read-only, its raw value kept through unrelated saves until the field is removed and added
-    /// again (R-FFS9P: in every template editor text field, invisible formatting "is shown escaped and read-only,
-    /// retaining its raw value through unrelated saves"). An initial prompt keeps newline and tab editable; anything
-    /// else that is shown escaped makes it read-only too.
+    /// shown escaped and read-only until the field is removed and added again. Its raw value is kept through unrelated
+    /// saves, except where Save refuses it (R-FFS9P has the exceptions, a repository among them). An initial prompt
+    /// keeps newline and tab editable; anything else that is shown escaped makes it read-only too.
     ///
     /// The answer comes from what the field shows ([`farhelm_proto::text::shown_chars`]), so a selector outside an
     /// emoji makes a field read-only and an ordinary "❤️" does not. A save refuses fewer characters (R-MHSFN): a field
@@ -520,9 +518,12 @@ impl Draft {
 
     /// Why this draft cannot be saved, or `None`. The first reason in the old editor's order, with the recipe added: a
     /// wrapper prefix that does not parse, custom words that do not fit their choice, a field that does not fit, a new
-    /// environment with no recipe, then a present text left empty. Fields need not form a complete launch, but another
-    /// template cannot supply the recipe alone, since a recipe and its place travel together. Whether a chosen recipe
-    /// is ready is not checked (R-JWW47). The helm's shape check and the name rules come after this, at the save.
+    /// environment with no recipe, a present text left empty, then a GitHub destination that is not `owner/repo`, in
+    /// application's words (R-6BFEX). The repository is judged only here and not on its row, because half-typed text
+    /// never parses and the row would show an error during every normal entry. Fields need not form a complete launch,
+    /// but another template cannot supply the recipe alone, since a recipe and its place travel together. Whether a
+    /// chosen recipe is ready is not checked (R-JWW47). The helm's shape check and the name rules come after this, at
+    /// the save.
     pub fn refusal(&self, catalog: Option<&[LaunchCatalogModel]>) -> Option<String> {
         if let Some(text) = &self.wrapper_input {
             return Some(match farhelm_proto::split_wrapper_prefix(text) {
@@ -581,6 +582,11 @@ impl Draft {
                 let verb = if label == "host" { "Choose" } else { "Enter" };
                 return Some(format!("{verb} a {label}, or remove this field"));
             }
+        }
+        if let Some(TemplateDestination::Github(text)) = &fields.destination
+            && let Err(reason) = template_repository(text)
+        {
+            return Some(format!("{}: {reason}", Field::Destination.label()));
         }
         None
     }

@@ -8,7 +8,7 @@
 
 use farhelm_helm_client::fake::FakeHelm;
 use farhelm_helm_client::{ApiPath, Method};
-use farhelm_proto::launcher::{LaunchTemplate, LauncherKind, TemplateFields};
+use farhelm_proto::launcher::{LaunchTemplate, LauncherKind, TemplateDestination, TemplateFields};
 use farhelm_proto::ui_channel::{
     Availability, Collection, CollectionChanges, CollectionMeta, CollectionState, HostView,
     KeyedEntry, PREFERENCES_KEY, Preferences,
@@ -531,6 +531,66 @@ fn a_field_that_no_longer_fits_stays_and_refuses_saving(cx: &mut TestAppContext)
         painted(cx)
             .contains("Model: doesn't apply to this launch mode or agent. Remove it to save.")
     );
+    assert!(saves(&mut helm).is_empty());
+}
+
+/// Why: a template that sets a model for Grok Build, which offers no model choice, used to save and was then refused at
+/// every launch. Specified: such a stored template says under its model why it does not fit, without the hint that any
+/// model may be entered (R-72V1B), and Save is refused with the same reason; with the agent type removed, which leaves
+/// the model for another template's agent (R-5EZHH), the hint is back and the reason gone.
+#[gpui::test]
+fn a_model_for_an_agent_without_a_model_choice_refuses_saving(cx: &mut TestAppContext) {
+    let grok = template(
+        "grok",
+        TemplateFields {
+            kind: Some(LauncherKind::Agent),
+            agent: Some(LaunchHarness::GrokBuild),
+            model: Some(Some("grok-code".into())),
+            ..TemplateFields::default()
+        },
+    );
+    let (mut helm, cx) = open_header(cx, &[grok], None);
+    open_editor(&mut helm, "template-open-grok", cx);
+    assert!(drawn(cx, "templates-model-refusal"));
+    assert_eq!(test_support::label(cx, "templates-model-hint"), None);
+    retype(cx, "renamed");
+    click(cx, "templates-save");
+    assert!(
+        painted(cx)
+            .contains("Model: doesn't apply to this launch mode or agent. Remove it to save.")
+    );
+    assert!(saves(&mut helm).is_empty());
+
+    click(cx, "templates-remove-agent");
+    assert!(!drawn(cx, "templates-model-refusal"));
+    assert!(test_support::label(cx, "templates-model-hint").is_some());
+}
+
+/// Why: the refusal of a repository that does not parse quotes the text, which may have been pasted or stored with
+/// characters nobody can see, and a sentence quoting them unseen would call a name bad that looks right. No repository
+/// has such characters (R-V4HG8), so these templates can't be saved, unlike others that hold some (R-FFS9P). Specified:
+/// with a Hangul filler (U+3164) in the repository, saving another change is refused with a sentence that spells the
+/// character out and never paints it raw (R-07RYQ), and nothing is sent.
+#[gpui::test]
+fn a_refused_repository_shows_its_hidden_characters(cx: &mut TestAppContext) {
+    let hidden = template(
+        "hidden",
+        TemplateFields {
+            kind: Some(LauncherKind::Agent),
+            destination: Some(TemplateDestination::Github("acme/pro\u{3164}ject".into())),
+            ..TemplateFields::default()
+        },
+    );
+    let (mut helm, cx) = open_header(cx, &[hidden], None);
+    open_editor(&mut helm, "template-open-hidden", cx);
+    retype(cx, "renamed");
+    click(cx, "templates-save");
+    let text = painted(cx);
+    assert!(
+        text.contains("Destination: \"acme/pro\\u{3164}ject\" is not a GitHub repository"),
+        "{text}"
+    );
+    assert!(!text.contains('\u{3164}'), "{text}");
     assert!(saves(&mut helm).is_empty());
 }
 

@@ -69100,3 +69100,45 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `smxmsvmsmyrp`, bookmark
   `plan/files-arrive-whole/10-background-saves`,
   [#6290](https://github.com/scode/farhelm/pull/6290/changes).
+
+## template-editor-saves-invalid-repository.md
+
+- Outcome: `fix code`
+- Assessment: You make a template and mistype its GitHub repository, for example by leaving out the owner. The editor
+  saves it without complaint. You find out only when you later try to launch from it and it is refused. Confirmed.
+  Checked on main (`230cbcdb1`) by reading the code, not reproduced. templates/fields.rs:502-555 Draft::refusal refuses
+  only an empty destination. farhelm-proto/src/launcher.rs:680 check_template_shape does not look at the repository.
+  templates/apply.rs about 320-345 refuses it on use through parse_github_repo. Bucket: `other`. `other` fits: refused
+  clearly later, nothing lost.
+- Decision: One question settled 8 findings: "Should Farhelm refuse to save something that can never work?" The
+  maintainer chose "Fix them all" on 2026-12-24: The editor refuses with the reason, or the limit goes away. Templates
+  that are already stuck can be deleted. For this finding that means `fix code`. In their feedback on the council's
+  opinion, which doesn't change the scope, they added: "Yeah, these are just basic UX issues, and unless there is
+  extreme complexity, we should just fix them."
+- Completion criteria: Refuse saving when the repository does not parse, with the same words used on launch. About 40
+  lines, tests included. One check before saving covers all four. (With
+  `template-editor-saves-folder-with-new-environment.md`, `template-editor-saves-missing-recipe.md`,
+  `template-editor-saves-model-grok-build-refuses.md`.)
+- Execution: Fixed as decided. Change `soosullz`, bookmark `plan/template-editor-refuses-bad-values/01-template-saves`,
+  [#6302](https://github.com/scode/farhelm/pull/6302/changes).
+
+## template-editor-saves-model-grok-build-refuses.md
+
+- Outcome: `fix spec+code`
+- Assessment: You make a template for Grok Build and set a model. The editor saves it, but every launch from it is
+  refused because Farhelm offers no model choice for Grok Build. Confirmed. Checked on main (`230cbcdb1`) by reading the
+  code, not reproduced. templates/fields.rs:231 lets any agent template hold a model. offers_model is false for Grok
+  Build (farhelm-proto/src/launch.rs:531-549), and launching refuses it (farhelm-proto/src/launcher.rs:1146). A test
+  pins the current saving behavior (fields_tests.rs about 180-203). Bucket: `other`. `other` fits: refused clearly
+  later, nothing lost.
+- Decision: One question settled 8 findings: "Should Farhelm refuse to save something that can never work?" The
+  maintainer chose "Fix them all" on 2026-12-24: The editor refuses with the reason, or the limit goes away. Templates
+  that are already stuck can be deleted. For this finding that means `fix spec+code`. In their feedback on the council's
+  opinion, which doesn't change the scope, they added: "Yeah, these are just basic UX issues, and unless there is
+  extreme complexity, we should just fix them." Rules to change: R-72V1B.
+- Completion criteria: Refuse a model for an agent type that offers no model choice, and say in the rule that only the
+  model's text is unrestricted. About 30 lines, tests included. The rule states the behavior. One check before saving
+  covers all four. (With `template-editor-saves-folder-with-new-environment.md`,
+  `template-editor-saves-invalid-repository.md`, `template-editor-saves-missing-recipe.md`.)
+- Execution: Fixed as decided. Change `soosullz`, bookmark `plan/template-editor-refuses-bad-values/01-template-saves`,
+  [#6302](https://github.com/scode/farhelm/pull/6302/changes).

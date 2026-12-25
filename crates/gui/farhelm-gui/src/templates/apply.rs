@@ -331,14 +331,11 @@ fn check(
         // the next template, so the first refusal in the batch is the one reported, in the old app's words.
         let repository = match &template.fields.destination {
             Some(TemplateDestination::Github(repo)) => {
-                Some(parse_github_repo(repo).map_err(|error| {
+                Some(template_repository(repo).map_err(|reason| {
                     TemplateRefusal {
                         template: template.name.clone(),
                         field: "destination",
-                        reason: format!(
-                            "{repo:?} is not a GitHub repository ({})",
-                            repository_refusal(&error)
-                        ),
+                        reason,
                     }
                     .to_string()
                 })?)
@@ -352,6 +349,18 @@ fn check(
         });
     }
     Ok(cleaned)
+}
+
+/// The repository a template's GitHub destination names, or why its text names none, quoting the text. Application and
+/// the template editor's save check ([`super::fields::Draft::refusal`]) share it, so Save refuses exactly the text that
+/// application would refuse, in the same words (R-6BFEX).
+pub(super) fn template_repository(text: &str) -> Result<GithubRepo, String> {
+    parse_github_repo(text).map_err(|error| {
+        format!(
+            "{text:?} is not a GitHub repository ({})",
+            repository_refusal(&error)
+        )
+    })
 }
 
 /// Why `owner/repo` text is not a repository, in the old app's two sentences (its `GithubRepo::parse` at reference

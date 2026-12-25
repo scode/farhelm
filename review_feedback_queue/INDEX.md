@@ -3068,14 +3068,6 @@ consequences.
   `template_revision` only in Restart with and Replace with (`launcher/view.rs:1208`), so in New and Clone a Launch
   press can send a waiting template that applied after the drawn frame (`R-DT3YT`).
 
-- [`template-editor-saves-invalid-repository.md`](template-editor-saves-invalid-repository.md) — `Draft::refusal`
-  (`templates/fields.rs:534`) does not parse a template's repository, so a pasted GitHub URL saves and every use of the
-  template is then refused (`R-BKGDB`).
-
-- [`template-editor-saves-model-grok-build-refuses.md`](template-editor-saves-model-grok-build-refuses.md) —
-  `Field::refusal` (`templates/fields.rs:293`) lets a model stand on any non-shell agent, so a template switched to Grok
-  Build saves and is refused at every use (`R-BKGDB`; `R-72V1B` may accept it).
-
 - [`wrapper-refusal-test-matches-field-label.md`](wrapper-refusal-test-matches-field-label.md) — Test gap:
   `a_wrapper_prefix_that_does_not_parse_refuses_save` (`templates/editor_tests.rs:2324`) looks for "Wrapper prefix",
   which the field's label always paints, so any status text passes.
