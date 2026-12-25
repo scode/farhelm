@@ -101,10 +101,12 @@ fn hovered(launch: Value, screen_yolo: bool) -> Vec<String> {
         .collect()
 }
 
-/// The launcher's caveat every agent launch's description ends its permission help with.
+/// The launcher's caveat every agent launch's description ends its permission help with. R-X68AF names each thing it
+/// lists as able to loosen a mode, so a rewording keeps them all.
 const CAVEAT: &str = "Farhelm starts the agent with this mode, but can't guarantee what it allows once it's running. \
-                      Your own allow rules, hooks, plugins, sandbox settings, mode changes inside the session, or \
-                      agent updates can all change the behavior. See \"About permission modes\" in the docs.";
+                      Your own allow rules, hooks, plugins, always-allow answers, sandbox settings or switching modes \
+                      inside the session can loosen it, and agents change between versions. See \"About permission \
+                      modes\" in the docs.";
 
 // ---- The host mark --------------------------------------------------------------------------------------------------
 
@@ -496,6 +498,8 @@ fn a_command_or_legacy_description_names_the_assertion_and_the_command() {
 /// A missing agent permission reads as YOLO, with any historical flags still
 /// visible. An older Guarded launch gets today's help but keeps the
 /// command it actually ran, which left the reviewer to Codex.
+/// YOLO is worded as what Farhelm takes the launch for, not as a
+/// fact about the running agent (R-PE5YE).
 #[test]
 fn an_agent_launch_description_gives_the_mode_its_help_and_the_stored_command() {
     let older = agent(
@@ -520,7 +524,7 @@ fn an_agent_launch_description_gives_the_mode_its_help_and_the_stored_command() 
             false
         ),
         format!(
-            "Codex — YOLO: runs with approval and sandbox checks bypassed\n\n\
+            "Codex — YOLO: Farhelm treats this launch as bypassing approval and sandbox checks\n\n\
              {CAVEAT}\n\nLaunched with: codex --older-flag"
         )
     );

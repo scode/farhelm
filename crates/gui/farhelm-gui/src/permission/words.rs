@@ -85,10 +85,12 @@ pub(crate) const fn permission_tooltip(permission: LaunchPermission) -> &'static
     }
 }
 
-/// What `permission` means for `harness`, for the permission help button and Guarded's segment (old
-/// `permission_help`): the mode's heading and explanation, Guarded's flags from the same definition the helm uses (left
-/// out for an agent put in Guarded without flags), and the caveat that Farhelm starts the agent this way but cannot
-/// guarantee how it behaves. Paragraphs are separated by blank lines, a heading from its explanation by a line break.
+/// What `permission` means for `harness`, for the permission help button and Guarded's segment (old `permission_help`):
+/// the mode's heading and explanation, Guarded's flags from the same definition the helm uses (left out for an agent
+/// put in Guarded without flags), and the caveat that Farhelm starts the agent this way but cannot guarantee how it
+/// behaves, naming everything R-X68AF lists that can loosen it. YOLO's explanation says how Farhelm classifies the
+/// launch, not what the agent does (R-PE5YE). Paragraphs are separated by blank lines, a heading from its explanation
+/// by a line break.
 ///
 /// A session row's permission shield describes an agent launch with this same help for its stored permission
 /// (`session_list/row_marks.rs`), as the old row did, so the launcher's explanation and the row's never drift apart.
@@ -100,7 +102,9 @@ pub(crate) fn permission_help(
         Some(LaunchPermission::Guarded) => {
             guarded_mode(harness).unwrap_or(permission_tooltip(LaunchPermission::Guarded))
         }
-        Some(LaunchPermission::Yolo) => "YOLO: runs with approval and sandbox checks bypassed",
+        Some(LaunchPermission::Yolo) => {
+            "YOLO: Farhelm treats this launch as bypassing approval and sandbox checks"
+        }
         Some(value) => permission_tooltip(value),
         None => "Default permission mode",
     };
@@ -114,8 +118,8 @@ pub(crate) fn permission_help(
     }
     help.push_str(
         "\n\nFarhelm starts the agent with this mode, but can't guarantee what it allows once it's running. Your own \
-         allow rules, hooks, plugins, sandbox settings, mode changes inside the session, or agent updates can all \
-         change the behavior. See \"About permission modes\" in the docs.",
+         allow rules, hooks, plugins, always-allow answers, sandbox settings or switching modes inside the session can \
+         loosen it, and agents change between versions. See \"About permission modes\" in the docs.",
     );
     help
 }

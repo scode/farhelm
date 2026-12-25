@@ -1249,27 +1249,6 @@
   "Pick" to "Choose" in the rule's quotation. No code change.
 - Execution: planned in `plans/queue/rules-sessions-and-launching.md`
 
-## trailing-permission-help-omits-always-allow-and-yolo-claim.md
-
-- Outcome: `fix code`
-- Assessment: You hover over a session's permission mark to see how much the agent may do unasked. The help lists things
-  that can change this but not your own "always allow" answers. For sessions without approval checks it states the
-  checks are bypassed as fact, not as Farhelm's reading of the command. Confirmed. Checked on main (`230cbcdb1`) by
-  reading the code, not reproduced. permission/words.rs:103 says "YOLO: runs with approval and sandbox checks bypassed".
-  The caveat at :115-119 lists allow rules, hooks, plugins, sandbox settings, mode changes and updates that "can all
-  change the behavior", without always-allow answers. R-X68AF names "always-allow answers" and "can loosen it"; R-PE5YE
-  says "The YOLO hover describes Farhelm's classification and shows the recorded command." The words were changed
-  deliberately in 6add9ae0f (#5669) and are pinned at session_list/row_marks_tests.rs:523; the old words remain in
-  goldens/foundations.rs:589 and layers/tooltip_tests.rs:94. Paths under crates/gui/farhelm-gui/src/. Bucket: `other`.
-  `other` fits: this is disclosure only; the agent's actual permissions are unaffected.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Restore the two points in the help and align the stale test copies. Alternatively change the two
-  rules to match the shorter wording. About 25 lines, tests included.
-- Execution: planned in `plans/queue/menus-and-help-stay-clear.md`
-
 ## trailing-spec-rules-stale-after-5669-wording.md
 
 - Outcome: `fix spec`
