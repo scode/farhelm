@@ -6222,25 +6222,6 @@
   removal or the changelog fragment), execution blocks and brings the item back to the maintainer.
 - Execution: planned in `plans/queue/launch-answers-tell-the-truth.md`
 
-## dropped-checkout-launch-gives-no-reason.md
-
-- Outcome: `fix code`
-- Assessment: You press Launch for a new checkout and it waits for the folder to be worked out. If that fails or is
-  overtaken by a change, nothing starts and no message says your launch was dropped. Confirmed. Checked on main
-  (`230cbcdb1`) by reading the code, not reproduced. launcher/view/checkout.rs: an overtaken wait returns with no
-  refusal (about 474-475), and a failed preview builds a refusal only after a wake (about 480-486). Showing the prepared
-  launcher (launcher/launch.rs, about 346) adds no words of its own. Bucket: `other`. `other` fits: nothing starts and
-  nothing is lost.
-- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
-  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
-  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
-  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
-  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
-  versus extreme complexity tradeoff."
-- Completion criteria: Return a short refusal sentence for a failed or overtaken preview in every case and show it where
-  launch refusals appear. About 55 lines, tests included.
-- Execution: planned in `plans/queue/launch-answers-tell-the-truth.md`
-
 ## second-launch-press-contradicts-answered-launch.md
 
 - Outcome: `fix code`

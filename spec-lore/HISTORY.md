@@ -48,6 +48,13 @@ where a later entry describes one of those decisions at more length, it repeats 
   and a launch on such a sandbox stays refused. Farhelm may use the saved Tensorlake API key to check its status while
   it is listed. The maintainer accepted that a sandbox suspended later in the same app run, after a setup that failed
   for another reason, is not noticed by itself.
+- 2026-12-24 (R-QHP63, R-Q8HQG, R-EZ7S8): the maintainer decided that whatever was dropped or refused is reported where
+  the user acted, or in the notifications if they have moved on. So a launch that Farhelm drops while it waits for its
+  checkout folder always says why. Before, only one that had just woken its host did, and only when the lookup failed.
+  For R-Q8HQG this adds a case to the wording approved on 2026-12-13. For R-EZ7S8 it narrows "could not be prepared"
+  there to templates and recent setups that could not be read; that a template refused while applying keeps the plain
+  line, decided the same day, stands. That an edit by the user gets a plain line and not the alert was the plan's
+  choice. Source: triage outcome `dropped-checkout-launch-gives-no-reason.md`, plan `launch-answers-tell-the-truth`.
 - 2026-12-24 (R-Q8HQG): the maintainer decided that every untrue message gets the smallest correction that makes it
   true, so the launcher no longer says "Not launched." when the session started or may still start. This replaces the
   part of the wording approved on 2026-12-13 that promised the prefix for every refused launch. That entry's decision on

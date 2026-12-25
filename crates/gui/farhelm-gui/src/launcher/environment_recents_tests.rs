@@ -44,7 +44,7 @@ fn container(recipe: &str) -> LaunchTarget {
 
 /// One Codex launch into a new [`container`] of `recipe`, at `created_at`, into a managed checkout of `repo` if one is
 /// named, as the helm's history of launches into new environments lists it.
-fn environment(recipe: &str, repo: Option<&str>, created_at: i64) -> Value {
+pub(super) fn environment(recipe: &str, repo: Option<&str>, created_at: i64) -> Value {
     json!({
         "host": 7,
         "target": serde_json::to_value(container(recipe)).unwrap(),

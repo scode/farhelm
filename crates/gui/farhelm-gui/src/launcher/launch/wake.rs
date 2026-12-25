@@ -322,7 +322,7 @@ pub(super) fn follow(slot: &mut LaunchSlot, cx: &mut Context<LaunchSlot>) {
             if matches!(host.state, HostStateView::Connected { .. }) {
                 return;
             }
-            Advance::Fail("The host became unavailable before the session could launch")
+            Advance::Fail(super::HOST_LOST)
         }
         Some(host) => wake.wait.observe(&host.state, now, &wake.words),
     };

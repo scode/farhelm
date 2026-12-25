@@ -44,8 +44,10 @@
 //!   showing the launcher) has not asked for its preview yet. Instead of refusing, either waits for the preview and
 //!   starts once it is ready, as the old launcher's guarded submit and quick launch did; any edit, a close, a failed
 //!   preview or another preview cancels the wait, and a quick launch that does not start is shown
-//!   ([`Launcher::submit_or_wait_for_preview`]). The one exception is a quick launch's own template base name taken:
-//!   it waits for the next numbered candidate's preview instead, out of sight ([`Launcher::settle_waiting_launch`]).
+//!   ([`Launcher::submit_or_wait_for_preview`]). A ready preview that names another folder than the question did stops
+//!   the guarded answer's launch too (R-JKVMN). All but a close say why (R-QHP63). The one exception is a quick
+//!   launch's own template base name taken: it waits for the next numbered candidate's preview instead, out of sight
+//!   ([`Launcher::settle_waiting_launch`]).
 
 use farhelm_helm_client::{ApiPath, Method};
 use farhelm_proto::session_requests::GithubCheckoutPreviewBody;
@@ -66,7 +68,7 @@ use crate::focus::Mark;
 use crate::host_text::{HostSentence, HostText, Line};
 use crate::launcher::destination_rows::destination_choice;
 use crate::launcher::draft::{
-    AgentChoices, CommandChoices, DestinationKind, Field, Mode, Tab, checkout_label,
+    AgentChoices, CommandChoices, DestinationKind, Field, LaunchDraft, Mode, Tab, checkout_label,
     repo_identifier,
 };
 use crate::launcher::request::{Preview, UNVERIFIED_HOST, WAIT_FOR_PREVIEW, has_checkout_identity};
@@ -139,6 +141,9 @@ impl PreviewKey {
 /// due when it was armed, or, for a quick launch never shown whose base name was taken, its next candidate's
 /// ([`Launcher::settle_waiting_launch`]).
 struct Armed {
+    /// The draft as it was armed. A choice button reports a press on the choice already shown too, which is no edit and
+    /// must not end the wait ([`Launcher::cancel_changed_checkout_launch`]).
+    draft: Box<LaunchDraft>,
     /// The source consent the press was answered with, carried to the submit the preview releases. Only New and Clone
     /// wait for a preview now (Replace with holds its folder and never has a checkout), so it is the empty consent in
     /// practice; it is kept so that the waiting launch submits exactly what its press would have.
@@ -438,7 +443,9 @@ impl Launcher {
             && self.checkout_preview(cx) == Preview::Waiting
             && let Some(key) = self.preview_key(cx)
         {
+            self.launch_canceled = false;
             self.checkout.armed = Some(Armed {
+                draft: Box::new(self.draft.clone()),
                 source,
                 yolo_consent,
                 mark,
@@ -458,8 +465,11 @@ impl Launcher {
     /// name moving on after a taken folder, a newer configuration revision, a save in the inline setup) drops it, since
     /// its folder is one the user has not seen yet (R-3AJV4: Launch re-previews, "never auto-submitting or picking
     /// another directory"), as does a failed preview. A ready one starts it with its mark, if its launcher is still
-    /// showing or was never shown. A failed preview for the held wake also brings back the launch refusal alert,
-    /// using the failure from that preview. A superseded preview comes back for a new choice.
+    /// showing or was never shown, and [`Launcher::submit`] then holds an answer to the folder it was given for.
+    ///
+    /// A dropped launch always says why, in the launch refusal alert (R-QHP63): the host's own words for a failed
+    /// preview, or that the folder had to be looked up again. The launch was accepted, so without the alert the user
+    /// would wait for a session that never comes. Only a launcher the user has closed says nothing.
     ///
     /// A launch held out of sight follows its own numbered name. When the preview it waits for came back taken and
     /// the taken-name rule moved the name to its next candidate, with all other inputs intact, it waits for that
@@ -469,8 +479,6 @@ impl Launcher {
         let Some(entity) = launcher.upgrade() else {
             return;
         };
-        let after_wake =
-            super::super::launch::waking(cx) && super::super::launch::still_preparing(&entity, cx);
         let settled = entity.update(cx, |launcher, cx| {
             let armed = launcher.checkout.armed.as_ref()?;
             let renamed = launcher.preview_key(cx).filter(|key| {
@@ -488,25 +496,29 @@ impl Launcher {
                 return None;
             }
             let armed = launcher.checkout.armed.as_ref()?;
-            let (start, refusal) = if launcher.preview_key(cx).as_ref() != Some(&armed.key) {
-                (false, None)
+            let sentence = HostSentence::new("launcher-checkout-dropped");
+            let dropped = if launcher.preview_key(cx).as_ref() != Some(&armed.key) {
+                let connected = launcher
+                    .chosen_host(cx)
+                    .is_some_and(|host| matches!(host.state, HostStateView::Connected { .. }));
+                Some(sentence.text(if connected {
+                    super::PREVIEW_OVERTAKEN
+                } else {
+                    super::super::launch::HOST_LOST
+                }))
             } else {
                 match launcher.checkout.preview.answer_for(&armed.key) {
                     None => return None,
-                    Some(Ok(_)) => (true, None),
-                    Some(Err(words)) => (
-                        false,
-                        after_wake.then(|| {
-                            HostSentence::new("launcher-checkout-wake-refusal").host(words)
-                        }),
-                    ),
+                    Some(Ok(_)) => None,
+                    Some(Err(words)) => Some(sentence.host(words)),
                 }
             };
             let armed = launcher.checkout.armed.take()?;
-            if let Some(refusal) = refusal {
-                launcher.wake_refused(refusal, cx);
+            let still_wanted = armed.held_out_of_sight || launcher.layer.is_some();
+            let start = still_wanted && dropped.is_none();
+            if let Some(reason) = dropped.filter(|_| still_wanted) {
+                launcher.wake_refused(reason, cx);
             }
-            let start = start && (armed.held_out_of_sight || launcher.layer.is_some());
             Some((start, armed))
         });
         let Some((start, armed)) = settled else {
@@ -533,10 +545,38 @@ impl Launcher {
         }
     }
 
-    /// Cancel the guarded answer's waiting launch: the draft changed, so it would launch something else than was
-    /// answered.
+    /// End a launch waiting for its checkout folder for a reason the caller shows itself.
     pub(super) fn disarm_checkout_launch(&mut self) {
         self.checkout.armed = None;
+    }
+
+    /// The user's own edit ends a launch waiting for its checkout folder, since it would launch something else than was
+    /// answered. The launcher says so on a plain line: the user did this, so it is no refusal, but the launch they had
+    /// asked for is gone (R-QHP63). An edit that is itself a press of Launch takes the line away again, unread, as
+    /// `submit` shows that press's own result, unless it also dropped a waiting template, when nothing is submitted
+    /// (R-4VP47).
+    pub(super) fn cancel_checkout_launch(&mut self) {
+        if self.checkout.armed.take().is_some() {
+            self.launch_canceled = true;
+        }
+    }
+
+    /// [`Launcher::cancel_checkout_launch`], for a press that may have changed nothing: only if the draft differs from
+    /// the one the launch was armed with.
+    pub(super) fn cancel_changed_checkout_launch(&mut self) {
+        if self
+            .checkout
+            .armed
+            .as_ref()
+            .is_some_and(|armed| *armed.draft != self.draft)
+        {
+            self.cancel_checkout_launch();
+        }
+    }
+
+    /// Whether a launch still waits for its checkout folder.
+    pub(super) fn checkout_launch_waits(&self) -> bool {
+        self.checkout.armed.is_some()
     }
 
     /// This launcher's create came back refused ([`super::super::launch::RefusedLaunch`]): if the helm proved it never

@@ -191,11 +191,13 @@ The spec also calls an agent type a harness, after the vendor program behind it.
   had started (detail).
 - R-0WZW2: A missing bare program makes the session Error naming the program; a wrapper that exits 127 makes it Exited,
   except that a Codex launch whose home probe goes unanswered is Error with Farhelm's explanation (R-158VX).
-- R-Q8HQG: In the session launcher, every refused draft, helm or wake-preparation launch shows a bordered warning alert
-  beside the action, starting "Not launched." (or "Restart error." in Restart mode) unless the session started or may
-  still start (cases in detail); template-refused quick launches follow R-EZ7S8.
-- R-EZ7S8: A quick launch that could not be prepared or was refused while applying a template and opened New says why on
-  one plain warning-colored line, as do errors that are not a refused launch.
+- R-Q8HQG: In the session launcher, every refused draft, helm or wake-preparation launch, and every launch Farhelm drops
+  while it waits for its checkout folder (R-QHP63), shows a bordered warning alert beside the action, starting "Not
+  launched." (or "Restart error." in Restart mode) unless the session started or may still start (cases in detail);
+  template-refused quick launches follow R-EZ7S8.
+- R-EZ7S8: A quick launch whose templates or recent setups could not be read, or that was refused while applying a
+  template, and opened New says why on one plain warning-colored line, as do errors that are not a refused launch; one
+  dropped for its checkout folder gets the alert (R-Q8HQG).
 - R-6F1W6: A folder refusal also marks the folder field and says so under it, naming the host, for as long as the form
   names that host, connection and folder.
 
@@ -765,9 +767,10 @@ review
 ### R-Q8HQG: The refused-launch alert
 
 This covers New, Clone, Replace with and quick-launch refusals from draft validation, the helm or wake preparation; a
-quick launch refused while applying a template shows on the plain warning line instead (R-EZ7S8, R-XENXN). The alert has
-a warning icon, sits beside Launch (or Restart), puts its prefix before the refusal's own words, and is announced to
-assistive technology. The prefix is left out where it would be untrue:
+quick launch refused while applying a template shows on the plain warning line instead (R-EZ7S8, R-XENXN). It also
+covers a launch that Farhelm dropped while it waited for its checkout folder (R-QHP63). The alert has a warning icon,
+sits beside Launch (or Restart), puts its prefix before the refusal's own words, and is announced to assistive
+technology. The prefix is left out where it would be untrue:
 
 - the host did not answer in time, so the launch or restart may still happen (R-JEEEJ);
 - the answer to a New, Clone or Replace with on an existing host was lost or unusable after it was sent, so the session

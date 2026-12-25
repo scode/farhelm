@@ -427,6 +427,10 @@ pub(crate) fn pending_unseen_quick_launch(cx: &mut App) -> bool {
 /// Replace give it too (`crate::session_list::menu::launch_wait`).
 pub(crate) const HOST_CHANGE_IN_FLIGHT: &str = "Wait for the host change to finish";
 
+/// Why an accepted launch that was still being prepared, for a wake or for its checkout folder, was dropped when its
+/// host's connection went.
+pub(super) const HOST_LOST: &str = "The host became unavailable before the session could launch";
+
 /// Put `held` in the slot for the current UI session, or empty it, and notify: a surface drawing New's trigger reads
 /// [`super::entry::new_available`] while it draws, and redraws when the slot it read changes.
 fn hold(held: Option<Held>, cx: &mut App) {
