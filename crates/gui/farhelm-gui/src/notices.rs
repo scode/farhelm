@@ -39,10 +39,14 @@ pub enum Notice {
     /// list, as the old app drew it, never as a banner; it stays until the user dismisses it, and a later late answer
     /// replaces it.
     LateAnswer { always: bool },
-    /// A launch the user had moved on from got the helm's timeout reply: the host did not answer in time, so the create
-    /// may still happen, and its launcher waits with the draft and the reply. Offered and withdrawn as
-    /// [`Notice::LaunchNotStarted`] is, without saying the launch did not start.
+    /// A launch the user had moved on from may still happen: the host did not answer in time, or its answer was lost.
+    /// Its launcher waits with the draft and the reply. Offered and withdrawn as [`Notice::LaunchNotStarted`] is,
+    /// without saying the launch did not start.
     LaunchMayStillStart,
+    /// A Replace with the user had moved on from started its new session and then failed: the old session was not
+    /// removed, or its removal could not be confirmed. The words cover both, and the launcher that waits behind the
+    /// notice holds the exact outcome. Offered and withdrawn as [`Notice::LaunchNotStarted`] is.
+    ReplacementStarted,
     /// A launch into a new environment (a container or a sandbox) that the user had moved on from ended in a way the
     /// launcher cannot learn: its run says it ended without a result, or went away, or the helm never named it. The
     /// environment may exist, so the notice says to check Hosts rather than that nothing launched; its launcher waits
@@ -140,8 +144,14 @@ impl Notice {
                     .into()
             }
             Notice::LaunchMayStillStart => {
-                "Starting the session timed out, so it may still come up. Open the session \
-                 launcher to see the details — your settings are still there."
+                "The host didn't confirm that the session started, so it may still come up. Check \
+                 the session list before trying again, or open the session launcher to see the \
+                 details."
+                    .into()
+            }
+            Notice::ReplacementStarted => {
+                "The new session started, but the old one may still be there. Open the session \
+                 launcher to see the details."
                     .into()
             }
             Notice::EnvironmentLaunchUnknown => {

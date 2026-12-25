@@ -145,6 +145,18 @@ pub const STOP_AND_SUSPEND_CLEANUP_INCOMPLETE_HEADER: &str =
 /// The only value of [`STOP_AND_SUSPEND_CLEANUP_INCOMPLETE_HEADER`].
 pub const STOP_AND_SUSPEND_CLEANUP_INCOMPLETE: &str = "suspension-skipped";
 
+/// Marks a failed Replace whose new session exists: what failed came after its
+/// create, which is removing the source or copying its group, pin or mute.
+///
+/// A client must then not say that nothing started, since launching again would
+/// put a second replacement beside the first. Only the helm's own typed error
+/// sets it. Its absence proves nothing: the reply bound covers the create and
+/// the removal together, so a slow removal ends in the ordinary timeout reply
+/// although the new session exists (R-WBB7X).
+pub const REPLACEMENT_HEADER: &str = "x-farhelm-replacement";
+/// The one value of [`REPLACEMENT_HEADER`].
+pub const REPLACEMENT_EXISTS: &str = "exists";
+
 /// The host-list `cause` for a local row whose supervisor is not running.
 ///
 /// The one unreachable cause a user can fix with a command on the machine they

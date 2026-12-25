@@ -575,6 +575,7 @@ fn is_banner(notice: &Notice) -> bool {
         Notice::ConnectionLost
         | Notice::LaunchNotStarted
         | Notice::LaunchMayStillStart
+        | Notice::ReplacementStarted
         | Notice::EnvironmentLaunchUnknown
         | Notice::UpgradeHighlightsOptOutFailed
         | Notice::VoiceInputFailed(_)
@@ -704,16 +705,17 @@ pub(crate) fn banner(notice: Notice) -> AnyElement {
             &notice,
             "Reopen the session launcher with your settings to see why it didn't start",
         ),
-        // A launch that may still start is offered the same way (its launcher holds the helm's timeout reply).
-        Notice::LaunchMayStillStart => open_launcher_banner(
-            &notice,
-            "Reopen the session launcher with your settings to see the timeout details",
-        ),
-        // So is an environment launch whose end is unknown (its launcher holds what is known of it).
-        Notice::EnvironmentLaunchUnknown => open_launcher_banner(
+        // A launch that may still start is offered the same way (its launcher holds the helm's reply), and so are an
+        // environment launch whose end is unknown and a Replace with whose new session started (each launcher holds
+        // what is known of it).
+        Notice::LaunchMayStillStart | Notice::EnvironmentLaunchUnknown => open_launcher_banner(
             &notice,
             "Reopen the session launcher with your settings to see what happened",
         ),
+        // Without "with your settings": the new session runs already, and those words would invite launching another.
+        Notice::ReplacementStarted => {
+            open_launcher_banner(&notice, "Reopen the session launcher to see what happened")
+        }
         Notice::InterruptedUpload(upload) => Banner::new(upload.sentence()).flush_wrapped_actions(),
         Notice::DownloadEnded(download) => Banner::new(download.sentence()).flush_wrapped_actions(),
         // Not always dismissable, and its Dismiss has to be remembered with the recording.

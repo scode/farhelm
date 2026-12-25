@@ -3,7 +3,7 @@
 //! `#[path]` keeps this as `sessions::tests`, preserving private-item access without widening
 //! production visibility.
 
-use super::{ReplaceUnconfirmed, environment_retained, resolve_owner, store};
+use super::{ReplacementExists, environment_retained, resolve_owner, store};
 use crate::rest_harness::{self, WsTestClient, silent_supervisor};
 use std::time::Duration;
 
@@ -2870,10 +2870,11 @@ async fn a_late_replace_that_lost_its_creates_answer_says_what_may_exist() {
         "{detail}"
     );
     assert_eq!(problem.session_title, LateRemoval::TITLE);
-    assert!(
-        detail.contains("the original session sess-1 was not removed")
-            && detail.contains("replacement may have started"),
-        "{detail}"
+    assert_eq!(
+        detail,
+        "The original session sess-1 was not removed, but its replacement may have started. Check \
+         the session list before replacing it again. The host didn't confirm the launch: the \
+         supervisor connection closed after the request was sent"
     );
     late.finish().await;
 }
@@ -2884,7 +2885,8 @@ async fn a_late_replace_that_lost_its_creates_answer_says_what_may_exist() {
 ///
 /// Specified: that line says that Replace did not finish for a refusal, and
 /// that Farhelm could not confirm it once an answer was lost. Both say that the
-/// environment was kept.
+/// environment was kept. After a create that lost its answer, all of it reads
+/// as whole sentences and keeps what is known of the original.
 #[test]
 fn an_environments_replace_error_claims_a_failure_only_when_it_is_known() {
     use anyhow::Error;
@@ -2893,18 +2895,29 @@ fn an_environments_replace_error_claims_a_failure_only_when_it_is_known() {
         farhelm_proto::ErrorKind::Conflict,
         "refused".into(),
     ));
-    let lost = Error::new(ReplaceUnconfirmed("the original's fate is unknown".into()));
+    let lost = Error::new(ReplacementExists {
+        message: "the original's fate is unknown".into(),
+        original_unknown: true,
+    });
     for (error, opening) in [
         (refused, "Replace did not finish."),
         (lost, "Farhelm could not confirm that Replace finished."),
     ] {
-        let said = environment_retained("box", &error);
-        assert!(said.starts_with(opening), "{said}");
-        assert!(
-            said.ends_with("Environment box and its files were kept"),
-            "{said}"
+        let own = format!("{error:#}");
+        assert_eq!(
+            format!("{:#}", environment_retained("box", error)),
+            format!("{opening} Environment box and its files were kept: {own}")
         );
     }
+    let unanswered =
+        super::mark_unanswered_create(Error::new(crate::SupervisorTransportError::SentUnanswered));
+    let advised = super::advise_unanswered(unanswered, "The original was not removed".into());
+    assert_eq!(
+        format!("{:#}", environment_retained("box", advised)),
+        "Farhelm could not confirm that Replace finished. Environment box and its files were \
+         kept. The original was not removed. The host didn't confirm the launch: the supervisor \
+         connection closed after the request was sent"
+    );
 }
 
 /// A Delete exists to make the session go away, so finding it already gone is
@@ -3205,6 +3218,10 @@ impl LateRemoval {
         let (response, waited) = rest_harness::within_reply_bound(waiting).await.unwrap();
         rest_harness::assert_answered_at_reply_bound(waited, "the operation's reply");
         assert_eq!(response.status(), axum::http::StatusCode::GATEWAY_TIMEOUT);
+        assert!(
+            !says_the_replacement_exists(response.headers()),
+            "the bound answers before the operation says how far it got"
+        );
         let body = axum::body::to_bytes(response.into_body(), 8 * 1024)
             .await
             .unwrap();
@@ -6757,7 +6774,7 @@ async fn a_create_refusal_leaves_the_source_listed() {
     });
 
     let harness = rest_harness::spliced_helm(client_side).await;
-    let (status, body) = post_text(
+    let (status, headers, body) = post_text_headers(
         &harness,
         &harness.local_session_uri("/api/sessions/sess-1/replace"),
         serde_json::json!({}),
@@ -6765,6 +6782,7 @@ async fn a_create_refusal_leaves_the_source_listed() {
     .await;
     assert_eq!(status, axum::http::StatusCode::BAD_REQUEST, "{body}");
     assert!(body.contains("does not exist"), "{body}");
+    assert!(!says_the_replacement_exists(&headers), "none was created");
 
     let (_, value) = get_json(&harness, "/api/sessions").await;
     assert_eq!(row_ids(&value), vec![harness.local_session_ref("sess-1")]);
@@ -6865,7 +6883,7 @@ async fn a_delete_failure_after_a_successful_create_reports_both_ids_and_leaves_
     });
 
     harness.await_refreshed(local).await;
-    let (status, body) = post_text(
+    let (status, headers, body) = post_text_headers(
         &harness,
         &harness.local_session_uri("/api/sessions/sess-1/replace"),
         serde_json::json!({}),
@@ -6876,6 +6894,7 @@ async fn a_delete_failure_after_a_successful_create_reports_both_ids_and_leaves_
         axum::http::StatusCode::INTERNAL_SERVER_ERROR,
         "{body}"
     );
+    assert!(says_the_replacement_exists(&headers), "{headers:?}");
     assert!(body.contains("sess-1"), "must name the source: {body}");
     assert!(body.contains("sess-2"), "must name the replacement: {body}");
     assert!(
@@ -7000,8 +7019,8 @@ async fn a_delete_lost_after_the_supervisor_applied_it_reports_an_unknown_outcom
     harness.await_refreshed(local).await;
     let kill_fleet = harness.fleet.clone();
     let replace_uri = harness.local_session_uri("/api/sessions/sess-1/replace");
-    let (status, body) = {
-        let post = post_text(&harness, &replace_uri, serde_json::json!({}));
+    let (status, headers, body) = {
+        let post = post_text_headers(&harness, &replace_uri, serde_json::json!({}));
         let kill = async move {
             delete_seen_rx
                 .await
@@ -7018,6 +7037,7 @@ async fn a_delete_lost_after_the_supervisor_applied_it_reports_an_unknown_outcom
     );
     assert!(body.contains("sess-1"), "must name the source: {body}");
     assert!(body.contains("sess-2"), "must name the replacement: {body}");
+    assert!(says_the_replacement_exists(&headers), "{headers:?}");
     assert!(
         !body.contains("both sessions still exist"),
         "a lost reply is not proof the source survived: {body}"
@@ -7028,6 +7048,280 @@ async fn a_delete_lost_after_the_supervisor_applied_it_reports_an_unknown_outcom
     );
 
     peer.await.unwrap();
+}
+
+/// A failed copy of the group, pin and mute stops Replace after its create, with
+/// both sessions left. An unmarked reply would make the launcher say that
+/// nothing was launched, although the replacement is running (R-WBB7X).
+///
+/// Specified: with the pins table gone, Replace's create is answered and no
+/// removal follows; the reply is an internal error that names both sessions,
+/// says that the original was not removed, and carries the marker.
+#[farhelm_testtrace::test]
+async fn a_replace_that_could_not_copy_the_viewer_state_says_the_replacement_exists() {
+    use farhelm_proto::ControlMsg;
+    use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
+
+    let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
+    let (harness, local) = spliced_replace_harness(
+        client_side,
+        vec![rest_harness::session("sess-1", 1_700_000_000)],
+    )
+    .await;
+    let fleet = harness.fleet.clone();
+    let (finished, mut held) = tokio::sync::oneshot::channel::<()>();
+    let peer = tokio::spawn(async move {
+        let (r, w) = tokio::io::split(peer_side);
+        let mut reader = FrameReader::new(r);
+        let mut writer = FrameWriter::new(w);
+        handshake(&mut reader, &mut writer, "supervisor")
+            .await
+            .unwrap();
+        let request = parse_control(&reader.read_frame().await.unwrap().unwrap()).unwrap();
+        let ControlMsg::CreateSession { req_id, .. } = request else {
+            panic!("expected CreateSession, got {request:?}");
+        };
+        let mut session = rest_harness::session("sess-2", 1_700_000_500);
+        session.cwd = "/sess-1".into();
+        fleet.edit(local, |script| script.sessions.push(session.clone()));
+        writer
+            .write_control(&ControlMsg::SessionCreated { req_id, session })
+            .await
+            .unwrap();
+        tokio::select! {
+            biased;
+            frame = reader.read_frame() => panic!("the original must be kept: {frame:?}"),
+            _ = &mut held => {}
+        }
+    });
+    harness.await_refreshed(local).await;
+    harness
+        .store
+        .break_session_pins_table_for_test()
+        .await
+        .expect("drop the table for the fixture");
+
+    let (status, headers, body) = post_text_headers(
+        &harness,
+        &harness.local_session_uri("/api/sessions/sess-1/replace"),
+        serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+        "{body}"
+    );
+    assert!(says_the_replacement_exists(&headers), "{headers:?}");
+    assert!(
+        body.starts_with(
+            "created replacement session sess-2 but could not copy the original's group, pin or \
+             mute; the original sess-1 was not removed"
+        ),
+        "{body}"
+    );
+    finished.send(()).unwrap();
+    peer.await.unwrap();
+}
+
+/// A create that was sent and lost its answer may still start its session. The
+/// launcher reads any other status as "Not launched.", which would invite a
+/// second agent on the same prompt in the same folder (R-JEEEJ, R-9972H).
+///
+/// Specified, for a plain folder, a managed checkout and Replace, each with the
+/// connection ending after the create arrived and with a reply that no create
+/// accepts: the reply is the host timeout's 504 without a marker. Its words are
+/// whole sentences that say what may have started, to check the session list
+/// first, and then the cause. Replace sends no removal, and its words say that
+/// the original was not removed.
+#[farhelm_testtrace::test]
+async fn a_create_that_lost_its_answer_may_still_start() {
+    use farhelm_proto::ControlMsg;
+    use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
+
+    for route in ["folder", "checkout", "replace"] {
+        for wrong_reply in [false, true] {
+            let case = format!("{route}, wrong reply: {wrong_reply}");
+            let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
+            let (harness, local) = spliced_replace_harness(
+                client_side,
+                vec![rest_harness::session("sess-1", 1_700_000_000)],
+            )
+            .await;
+            let (create_seen, seen) = tokio::sync::oneshot::channel();
+            let (finished, mut held) = tokio::sync::oneshot::channel::<()>();
+            let peer = tokio::spawn(async move {
+                let (r, w) = tokio::io::split(peer_side);
+                let mut reader = FrameReader::new(r);
+                let mut writer = FrameWriter::new(w);
+                handshake(&mut reader, &mut writer, "supervisor")
+                    .await
+                    .unwrap();
+                let request = parse_control(&reader.read_frame().await.unwrap().unwrap()).unwrap();
+                let ControlMsg::CreateSession {
+                    req_id,
+                    github_checkout,
+                    ..
+                } = request
+                else {
+                    panic!("expected CreateSession, got {request:?}");
+                };
+                assert_eq!(
+                    github_checkout.is_some(),
+                    route == "checkout",
+                    "the premise: {route} takes its own route"
+                );
+                if wrong_reply {
+                    writer
+                        .write_control(&ControlMsg::SessionDeleted {
+                            req_id,
+                            archived: false,
+                            notice: None,
+                        })
+                        .await
+                        .unwrap();
+                }
+                create_seen.send(()).unwrap();
+                tokio::select! {
+                    biased;
+                    // The connection's end reads as an error or as no frame.
+                    frame = reader.read_frame() => assert!(
+                        !matches!(frame, Ok(Some(_))),
+                        "nothing follows the create: {frame:?}"
+                    ),
+                    _ = &mut held => {}
+                }
+            });
+            harness.await_refreshed(local).await;
+            let mut uri = "/api/sessions".to_owned();
+            let mut body = serde_json::json!({
+                "cwd": "/project", "command": {"command": "agent", "yolo": false},
+            });
+            match route {
+                "checkout" => {
+                    harness
+                        .store
+                        .set_checkout_root(None, "/checkouts")
+                        .await
+                        .unwrap();
+                    let (claim, _) = super::create_target(&harness.state, None).unwrap();
+                    let config = harness.store.resolve_checkout_config(None).await.unwrap();
+                    body["cwd"] = serde_json::json!("/checkouts/bar-1");
+                    body["github_checkout"] = serde_json::json!({
+                        "repo": "acme/bar", "title": null, "preview": {
+                            "canonical_root": "/checkouts", "basename": "bar-1",
+                            "cwd": "/checkouts/bar-1",
+                            "config_revision": config.config_revision,
+                            "host": claim.host.to_string(), "incarnation": claim.incarnation,
+                            "installation_identity": "local-identity"
+                        }
+                    });
+                }
+                "replace" => {
+                    uri = harness.local_session_uri("/api/sessions/sess-1/replace");
+                    body = serde_json::json!({});
+                }
+                _ => {}
+            }
+            let fleet = harness.fleet.clone();
+            // A refusal before the create is sent ends the request while the
+            // peer still waits for it, so only a create that arrives may hold
+            // the test: the reply's own status and words then say what broke.
+            let mut request = std::pin::pin!(post_text_headers(&harness, &uri, body));
+            let (status, headers, words) = tokio::select! {
+                early = &mut request => early,
+                arrived = seen => {
+                    arrived.expect("the create reached the peer");
+                    if !wrong_reply {
+                        fleet.kill_connection(local);
+                    }
+                    request.await
+                }
+            };
+            assert_eq!(
+                status,
+                axum::http::StatusCode::GATEWAY_TIMEOUT,
+                "{case}: {words}"
+            );
+            assert!(
+                !headers.contains_key(farhelm_proto::http::CREATE_OUTCOME_HEADER)
+                    && !says_the_replacement_exists(&headers),
+                "{case}: neither outcome is known: {headers:?}"
+            );
+            let advice = if route == "replace" {
+                "The original session sess-1 was not removed, but its replacement may have \
+                 started. Check the session list before replacing it again."
+            } else {
+                "The session may still start. Check the session list before launching again."
+            };
+            let cause = if wrong_reply {
+                "the supervisor answered CreateSession with an unexpected SessionDeleted"
+            } else {
+                "the supervisor connection closed after the request was sent"
+            };
+            assert_eq!(
+                words,
+                format!("{advice} The host didn't confirm the launch: {cause}"),
+                "{case}"
+            );
+            let _ = finished.send(());
+            peer.await.unwrap();
+        }
+    }
+}
+
+/// The status that says "it may still start" belongs to a create that was sent.
+/// Given to anything else it would keep the user from launching again for no
+/// reason, or describe a read or a Delete as a launch (R-9972H).
+///
+/// Specified: of a create's transport failures, all but a request that was
+/// never sent get the host timeout's status. A create never sent, a refusal,
+/// and the same lost answer to another request keep the statuses they had.
+/// Not covered: that Replace marks its create alone. The route tests' harness
+/// answers Replace's read of the source itself, so that read cannot be lost.
+#[farhelm_testtrace::test]
+fn only_a_create_that_was_sent_may_still_start() {
+    use crate::SupervisorTransportError as Lost;
+    use anyhow::Error;
+    use axum::http::StatusCode;
+
+    let status = |error: Error| crate::http_error(error).status();
+    let sent = [
+        Lost::SentUnanswered,
+        Lost::SentWrongReply {
+            request: "CreateSession",
+            reply: "SessionRenamed",
+        },
+        Lost::SentInvalidReply {
+            request: "CreateSession",
+            reply: "SessionCreated",
+            problem: "an empty id",
+        },
+    ];
+    for lost in sent {
+        assert_eq!(
+            status(super::mark_unanswered_create(Error::new(lost.clone()))),
+            StatusCode::GATEWAY_TIMEOUT,
+            "{lost}"
+        );
+        assert_eq!(
+            status(Error::new(lost.clone())),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "another request: {lost}"
+        );
+    }
+    assert_eq!(
+        status(super::mark_unanswered_create(Error::new(Lost::NotSent))),
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    let refused = Error::new(crate::SupervisorError::helm(
+        farhelm_proto::ErrorKind::Conflict,
+        "refused".into(),
+    ));
+    assert_eq!(
+        status(super::mark_unanswered_create(refused)),
+        StatusCode::CONFLICT
+    );
 }
 
 /// A replace on a session whose host is unreachable is refused, with the
@@ -10212,6 +10506,14 @@ fn is_stale_precondition(headers: &axum::http::HeaderMap) -> bool {
     headers
         .get(farhelm_proto::http::PRECONDITION_HEADER)
         .is_some_and(|value| value == farhelm_proto::http::PRECONDITION_INCARNATION)
+}
+
+/// Whether a failed Replace says that its new session exists. Checked on the
+/// header, the one thing the launcher goes by: the body can quote a supervisor.
+fn says_the_replacement_exists(headers: &axum::http::HeaderMap) -> bool {
+    headers
+        .get(farhelm_proto::http::REPLACEMENT_HEADER)
+        .is_some_and(|value| value == farhelm_proto::http::REPLACEMENT_EXISTS)
 }
 
 /// Retain outcome headers as well as prose: a Conflict's text cannot prove

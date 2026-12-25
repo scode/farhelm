@@ -348,6 +348,32 @@ impl Fixture {
         expected_hook_setup: bool,
     ) -> tokio::task::JoinHandle<usize> {
         use farhelm_proto::ControlMsg;
+        self.peer_replying(host, expected_hook_setup, move |req_id| {
+            if refused {
+                ControlMsg::Error {
+                    req_id,
+                    kind: farhelm_proto::ErrorKind::InvalidRequest,
+                    create_unaccepted: true,
+                    message: "injected first session refusal".into(),
+                }
+            } else {
+                ControlMsg::SessionCreated {
+                    req_id,
+                    session: crate::rest_harness::session("initial", 100),
+                }
+            }
+        })
+    }
+
+    /// [`Self::peer`] with `reply` building the create's answer from its
+    /// request ID, for an answer that is neither a session nor a refusal.
+    fn peer_replying(
+        &self,
+        host: HostId,
+        expected_hook_setup: bool,
+        reply: impl FnOnce(u64) -> farhelm_proto::ControlMsg + Send + 'static,
+    ) -> tokio::task::JoinHandle<usize> {
+        use farhelm_proto::ControlMsg;
         use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
         let (client, peer) = tokio::io::duplex(64 * 1024);
         self.harness.fleet.edit(host, |script| {
@@ -381,20 +407,7 @@ impl Fixture {
                 setup_persistent_hooks, expected_hook_setup,
                 "the first create must carry consent for the agent on this destination"
             );
-            let reply = if refused {
-                ControlMsg::Error {
-                    req_id,
-                    kind: farhelm_proto::ErrorKind::InvalidRequest,
-                    create_unaccepted: true,
-                    message: "injected first session refusal".into(),
-                }
-            } else {
-                ControlMsg::SessionCreated {
-                    req_id,
-                    session: crate::rest_harness::session("initial", 100),
-                }
-            };
-            writer.write_control(&reply).await.unwrap();
+            writer.write_control(&reply(req_id)).await.unwrap();
             1
         })
     }
@@ -652,6 +665,60 @@ async fn the_environment_route_answers_202_and_a_refused_launch_ends_its_run() {
         "the failure is published once cleanup has removed the host"
     );
     f.commands.assert_ownership_accounted().await;
+}
+
+/// A new environment's launch that lost its create's answer removes the
+/// environment. Once that is done its session cannot start later, so the
+/// failure must not say that it may (R-0NTQR). The ordinary create's reply does
+/// say so.
+///
+/// Specified: a create answered with a reply that no create accepts ends the
+/// launch with "Not launched.", the host's missing answer and no word of a
+/// session that may still start. When the environment cannot be removed, the
+/// same words are followed by that and by what to do.
+#[farhelm_testtrace::test]
+async fn an_environment_launch_that_lost_its_answer_is_not_launched() {
+    let unanswered = "Not launched. The host didn't confirm the launch: \
+         the supervisor answered CreateSession with an unexpected SessionDeleted";
+    // The whole text, so it also shows that no word of a session that may
+    // still start is in it.
+    assert_eq!(lose_the_first_answer(false).await, unanswered);
+
+    let kept = lose_the_first_answer(true).await;
+    let then = kept.strip_prefix(unanswered);
+    assert!(
+        then.is_some_and(|then| then.starts_with(". Environment ")
+            && then.contains(" could not be removed: ")
+            && then.ends_with(
+                ". Open Hosts to retry Delete environment or recover its files manually."
+            )
+            && !then.contains("..")),
+        "{kept}"
+    );
+}
+
+/// The error of an environment launch whose create gets a reply that no create
+/// accepts, with the environment's removal failing too if `cleanup_fails`.
+async fn lose_the_first_answer(cleanup_fails: bool) -> String {
+    let f = Fixture::new().await;
+    f.commands.gate_session();
+    let (accepted, result) = f.start().await;
+    let host = f.at_session_run().await;
+    assert_eq!(host, accepted.host_id);
+    let peer = f.peer_replying(host, false, |req_id| {
+        farhelm_proto::ControlMsg::SessionDeleted {
+            req_id,
+            archived: false,
+            notice: None,
+        }
+    });
+    if cleanup_fails {
+        f.commands.refuse_removal();
+    }
+    f.commands.release_session();
+    let error = f.finish(host, result).await.unwrap_err().to_string();
+    assert_eq!(peer.await.unwrap(), 1);
+    error
 }
 
 /// A launch task that panics still ends its run, failed with the words the

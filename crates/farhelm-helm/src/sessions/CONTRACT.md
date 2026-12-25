@@ -59,7 +59,8 @@ The merged list and the viewer marks are the session list module's.
 **Waiting on the host**
 
 - R-JEEEJ: Rename, ordinary delete, Stop, Restart, Replace and ordinary create wait at most 20 s for the host, then
-  reply that the host timed out while the work continues.
+  reply that the host timed out while the work continues. An ordinary create, Replace's included, whose answer is lost
+  or unusable after it was sent gets the same status, since it too may still start a session.
 - R-06PFW: The launcher's host reads (Browse, its folder check, checkout preview) stop waiting at the same bound and
   drop the read; the host's own operation may run on.
 - R-KG1D7: Trash routes are bounded the same way: a listing drops its read; a delete replies the host timed out while
@@ -111,7 +112,9 @@ The merged list and the viewer marks are the session list module's.
   before any bookkeeping.
 - R-WBB7X: If Delete fails after Replace creates, name both sessions by ID. A refused or unsent Delete leaves both.
   After a lost or unclear reply, say the replacement exists and the original must be checked before another Delete or
-  retry. Never roll back creation or claim success.
+  retry. Never roll back creation or claim success. A failure the helm reports after the replacement exists, a failed
+  copy of the source's group, pin or mute included, carries the helm-only marker saying so; a host timeout does not
+  (R-JEEEJ).
 - R-APG16: A Replace's reply carries its source Delete's notice, shown wherever that Delete's result is.
 - R-43TD4: Replace with uses the replace endpoint's optional `with` (a whole `CreateReq`, resolved like a create body);
   absent, it is exactly plain Replace.
@@ -195,10 +198,14 @@ The merged list and the viewer marks are the session list module's.
 ### R-JEEEJ: The host reply bound
 
 The bound is `HOST_REPLY_BOUND` in `crates/farhelm-helm/src/sessions.rs`. A caller watching for a reply, as the GUI's
-watchdog does, must wait longer than that.
+watchdog does, must wait longer than that. A create that was never sent does not get this status. A new environment's
+launch reports through its run instead (R-0NTQR).
 
 enforced_by: test:crates/farhelm-helm/src/ui_channel_tests.rs::lifecycle_routes_answer_504_when_the_host_never_answers,
-test:crates/farhelm-helm/src/ui_channel_tests.rs::the_reply_bound_answers_a_slow_host_with_a_timeout_and_keeps_the_work
+test:crates/farhelm-helm/src/ui_channel_tests.rs::the_reply_bound_answers_a_slow_host_with_a_timeout_and_keeps_the_work,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_create_that_lost_its_answer_may_still_start,
+test:crates/farhelm-helm/src/sessions_tests.rs::only_a_create_that_was_sent_may_still_start,
+test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::an_environment_launch_that_lost_its_answer_is_not_launched
 
 ### R-06PFW: Launcher host reads are bounded
 
@@ -386,9 +393,15 @@ since the supervisor may have completed it: the reply says the replacement exist
 must be checked before deleting it again or retrying. Neither shape rolls the create back (killing an agent the caller
 just asked for) or claims success (hiding a session or an uncertainty the caller needs to see).
 
+The marker comes from the helm's own typed error, never from a supervisor's words (R-K9Q1A). The reply bound covers the
+create and the removal together, so a slow removal can end the wait after the replacement exists: that reply is the
+ordinary host timeout, and a missing marker is no proof that there is no replacement.
+
 enforced_by:
 test:crates/farhelm-helm/src/sessions_tests.rs::a_delete_failure_after_a_successful_create_reports_both_ids_and_leaves_both_rows,
-test:crates/farhelm-helm/src/sessions_tests.rs::a_delete_lost_after_the_supervisor_applied_it_reports_an_unknown_outcome
+test:crates/farhelm-helm/src/sessions_tests.rs::a_delete_lost_after_the_supervisor_applied_it_reports_an_unknown_outcome,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_that_could_not_copy_the_viewer_state_says_the_replacement_exists,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_create_refusal_leaves_the_source_listed
 
 ### R-APG16: Replace carries the Delete's notice
 

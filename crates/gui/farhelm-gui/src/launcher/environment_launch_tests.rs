@@ -583,6 +583,7 @@ fn a_reset_during_the_wait_leaves_nothing_behind(cx: &mut TestAppContext) {
     for launch in [
         Notice::LaunchNotStarted,
         Notice::LaunchMayStillStart,
+        Notice::ReplacementStarted,
         Notice::EnvironmentLaunchUnknown,
     ] {
         assert!(

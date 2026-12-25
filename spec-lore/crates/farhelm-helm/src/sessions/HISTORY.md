@@ -27,6 +27,10 @@ current rule.
   unchanged; this reconciles the same day's decision above (kind and mouse fields only) with the new stream rather than
   reopening it; source: maintainer decision 2026-12-08, on the planning questions page of the
   `directly-integrated-harnesses-acp` plan
+- 2026-12-24 (R-JEEEJ, R-WBB7X): the maintainer decided that every untrue message gets the smallest correction that
+  makes it true. A create whose answer was lost after it was sent now gets the timeout's status, and a Replace that
+  fails after its new session exists carries a marker saying so; source: triage outcomes
+  `launch-lost-host-answer-says-not-launched.md` and `replace-with-says-not-launched-after-create.md`
 - 2026-12-24 (R-2ET33, R-TN5FC, R-5KF5P, R-0S4WZ): the maintainer decided that Replace as guarded instead records no
   launch history and no remembered default ("Remember nothing from a copied session"). This replaces the earlier rule,
   under which the guarded answer recorded both as any Replace with does; source: triage outcome

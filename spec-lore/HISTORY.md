@@ -48,6 +48,13 @@ where a later entry describes one of those decisions at more length, it repeats 
   and a launch on such a sandbox stays refused. Farhelm may use the saved Tensorlake API key to check its status while
   it is listed. The maintainer accepted that a sandbox suspended later in the same app run, after a setup that failed
   for another reason, is not noticed by itself.
+- 2026-12-24 (R-Q8HQG): the maintainer decided that every untrue message gets the smallest correction that makes it
+  true, so the launcher no longer says "Not launched." when the session started or may still start. This replaces the
+  part of the wording approved on 2026-12-13 that promised the prefix for every refused launch. That entry's decision on
+  a quick launch refused while applying a template (R-EZ7S8) stands. The host's timeout and a new environment's unknown
+  outcome already went without the prefix, which the rule had not said. Source: triage outcomes
+  `replace-with-says-not-launched-after-create.md` and `launch-lost-host-answer-says-not-launched.md`, plan
+  `launch-answers-tell-the-truth`.
 - 2026-12-24 (R-4VP47, R-5Q8F9, R-YPHS5, R-Q6GC6, R-F8ZQN): the maintainer decided that what the user chose last always
   wins, so an edit made while a template waits for the model list drops the template, and the launcher says so. For
   R-5Q8F9 this closes the rest of the gap accepted on 2026-12-13, by which the template was applied over such an edit.

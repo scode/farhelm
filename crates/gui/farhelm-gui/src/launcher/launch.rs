@@ -24,11 +24,15 @@
 //!   joins the slot's waiting forms ([`Returned`]) until the user opens that notice or asks for the same action on the
 //!   same session again (R-G2CDR). It no longer keeps the launcher busy, so other launches go ahead beside it and
 //!   several forms can wait at once.
-//! - **The host's timeout** (the helm's bounded create answering 504 without saying the create never reached the host)
-//!   is handled as a refusal, except that it is shown without "Not launched." and offered by its own notice, since the
-//!   create may still happen. Once that reply has come, the window no longer counts the launch as in flight, so New,
+//! - **The host's timeout, or a lost answer** (the helm answering 504 without saying the create never reached the host:
+//!   the host took too long, or the connection to it ended before a usable answer, R-JEEEJ) is handled as a refusal,
+//!   except that it is shown without "Not launched." and offered by its own notice, since the create may still happen.
+//!   Once that reply has come, the window no longer counts the launch as in flight, so New,
 //!   another launch and host changes go ahead while the helm may still be creating; a duplicate session is then
 //!   possible, an accepted risk like the one around a lost connection (R-DEQC2).
+//! - **A Replace with whose new session started** but whose old one could not be removed, or not be confirmed removed
+//!   (`HelmMarker::ReplacementExists`), comes back as a refusal does, with the helm's words alone and a notice saying
+//!   that the new session started ([`Notice::ReplacementStarted`]): "Not launched." would invite launching another.
 //! - **The YOLO question.** A refusal saying the host asks before YOLO launches (`HelmMarker::YoloConfirmation`) is a
 //!   follow-up question, not a failure: the launcher comes back the same way, with the question asked in place
 //!   (`view::yolo_question`).
@@ -793,10 +797,10 @@ fn install_of(host: i64, cx: &App) -> Option<Install> {
 /// (the old app's "launcher shows a generic refusal after its target changes").
 const EARLIER_SETUP_REFUSED: &str = "The previous launch was refused before the host changed.";
 
-/// What a create says instead of [`EARLIER_SETUP_REFUSED`] when the helm's host-reply bound cut it off, so it may still
-/// start: "refused" would contradict the notice saying so. These are the old launcher's words too.
-const EARLIER_SETUP_TIMED_OUT: &str =
-    "The previous launch timed out before the host changed, so it may still start.";
+/// What a create says instead of [`EARLIER_SETUP_REFUSED`] when it may still start, because the host took too long or
+/// its answer was lost: "refused" would contradict the notice saying so.
+const EARLIER_SETUP_UNCONFIRMED: &str =
+    "The host changed before it confirmed the previous launch, so that session may still start.";
 
 /// `launcher`'s request (`sent`) settled. `mark` is the user's answer the launch counts from (the press of Launch, or the YOLO
 /// question's answer), which also reopens the launcher: the layer manager refuses a mark the user moved on from.
@@ -888,9 +892,9 @@ fn settle(
             );
         }
         Outcome::Refused(refusal) => {
-            // The bounded create's timeout: the host did not answer within the helm's bound, and the create goes on
-            // behind the reply, so it may still happen. A create that provably never reached the host says so with
-            // its marker, and is refused like any other.
+            // The host did not answer within the helm's bound, or its answer was lost: either way the create may
+            // still happen (R-JEEEJ). A create that provably never reached the host says so with its marker, and is
+            // refused like any other.
             let may_still_start =
                 refusal.status == 504 && !refusal.has(HelmMarker::CreateUnaccepted);
             let moved = source.is_none()
@@ -901,7 +905,7 @@ fn settle(
             let words = if !moved {
                 refusal.words.clone()
             } else if may_still_start {
-                HostText::from_host(EARLIER_SETUP_TIMED_OUT)
+                HostText::from_host(EARLIER_SETUP_UNCONFIRMED)
             } else {
                 HostText::from_host(EARLIER_SETUP_REFUSED)
             };
@@ -910,11 +914,13 @@ fn settle(
                     operations.note(&key, work, words.clone(), cx)
                 });
             }
+            let replacement_started = refusal.has(HelmMarker::ReplacementExists);
             let refused_launch = RefusedLaunch {
                 words,
                 may_still_start,
                 unaccepted: refusal.has(HelmMarker::CreateUnaccepted),
-                complete: false,
+                complete: replacement_started,
+                replacement_started,
                 outcome_unknown: false,
             };
             refused(launcher, refused_launch, window, mark, user_moved_on, cx);
@@ -1163,6 +1169,7 @@ fn run_failed(
         may_still_start: false,
         unaccepted: false,
         complete: true,
+        replacement_started: false,
         outcome_unknown: unknown,
     };
     refused(launcher, refused_launch, window, mark, user_moved_on, cx);
@@ -1213,8 +1220,8 @@ fn opened(
 }
 
 /// A create was refused ([`RefusedLaunch`]). Bring `launcher` back showing the words if the user has not moved on;
-/// otherwise keep it, and post the notice that offers it, the one that does not say "Not launched." when the create may
-/// still happen.
+/// otherwise keep it, and post the notice that offers it. The notice makes the same distinctions as the launcher's own
+/// words (R-Q8HQG).
 fn refused(
     launcher: Entity<Launcher>,
     refused_launch: RefusedLaunch,
@@ -1225,6 +1232,8 @@ fn refused(
 ) {
     let notice = if refused_launch.outcome_unknown {
         Notice::EnvironmentLaunchUnknown
+    } else if refused_launch.replacement_started {
+        Notice::ReplacementStarted
     } else if refused_launch.may_still_start {
         Notice::LaunchMayStillStart
     } else {
@@ -1271,10 +1280,9 @@ pub(super) struct RefusedLaunch {
     /// which has room for one failure per session. A form can wait long after its refusal, and anything started on its
     /// session meanwhile, the other of Replace with and Restart with included, clears the store's words.
     pub(super) words: HostText,
-    /// The reply was the helm's timeout, which says the create may still happen (R-JEEEJ: a bounded command answers
-    /// "that the host timed out while the work continues"). The launcher drops the "Not launched." lead for that one:
-    /// saying the launch failed would invite launching the same draft again while the first create may still start a
-    /// session.
+    /// The reply says that the create may still happen: the host did not answer in time, or its answer was lost
+    /// (R-JEEEJ). The launcher drops the "Not launched." lead for it: saying the launch failed would invite launching
+    /// the same draft again while the first create may still start a session.
     pub(super) may_still_start: bool,
     /// The helm proved this create was never accepted ([`HelmMarker::CreateUnaccepted`]), whatever it was for: nothing
     /// was created. For a managed checkout that means the folder it previewed was taken by another create meanwhile, or
@@ -1283,9 +1291,13 @@ pub(super) struct RefusedLaunch {
     /// conflict and re-previews", never submitting automatically).
     pub(super) unaccepted: bool,
     /// The words are complete as they stand, and the launcher draws them without its "Not launched." lead: an
-    /// environment create's failed run, whose message the helm already starts with that lead, or the launcher's own
-    /// words for a run whose end it cannot learn.
+    /// environment create's failed run, whose message the helm already starts with that lead, the launcher's own
+    /// words for a run whose end it cannot learn, or a Replace with whose new session started, where the lead would be
+    /// untrue.
     pub(super) complete: bool,
+    /// The Replace with created its new session, and what failed came after ([`HelmMarker::ReplacementExists`]). It
+    /// chooses the notice, which `complete` alone cannot, since a failed environment launch sets that too.
+    pub(super) replacement_started: bool,
     /// How the launch ended is unknown, so the environment it made may exist: an environment create's run the helm
     /// marks as ending without a known result, or one that went away. The notice offering the launcher then says to
     /// check Hosts ([`Notice::EnvironmentLaunchUnknown`]).
@@ -1298,6 +1310,7 @@ fn withdraw_idle_notices(returned: &[Returned], cx: &mut App) {
     for notice in [
         Notice::LaunchNotStarted,
         Notice::LaunchMayStillStart,
+        Notice::ReplacementStarted,
         Notice::EnvironmentLaunchUnknown,
     ] {
         if !returned.iter().any(|form| form.notice == notice) {

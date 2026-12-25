@@ -8145,6 +8145,22 @@ impl HelmStore {
             .await
     }
 
+    /// Make the next copy of a session's pin fail for a real reason, so a test
+    /// can stop Replace between its create and its removal. Reached through the
+    /// store for the same reason as [`Self::break_session_seen_table_for_test`].
+    #[cfg(test)]
+    pub(crate) async fn break_session_pins_table_for_test(&self) -> anyhow::Result<()> {
+        self.conn
+            .call(
+                "session_pins drop task panicked",
+                move |conn: &mut Connection| -> anyhow::Result<()> {
+                    conn.execute_batch("DROP TABLE session_pins;")
+                        .context("dropping session_pins for a failure-injection test")
+                },
+            )
+            .await
+    }
+
     /// Remember when a session-owned environment first reached an attempt to destroy it after its supervisor sealed.
     /// The caller checks ownership and holds the host's provisioning lock through destruction. A failed write prevents
     /// that attempt, so a provider failure can always be retried after the helm restarts.

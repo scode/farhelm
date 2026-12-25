@@ -257,8 +257,8 @@ pub enum HelmMarker {
     /// the host is no longer on; re-read and ask again.
     Precondition,
     /// [`crate::http::CREATE_OUTCOME_HEADER`]: a failed create that provably
-    /// was never accepted. Its absence on a failed create means the create
-    /// may still happen.
+    /// was never accepted. Its absence on a failed create proves nothing: the
+    /// session may still start, or exist already ([`Self::ReplacementExists`]).
     CreateUnaccepted,
     /// [`crate::http::YOLO_CONFIRMATION_HEADER`]: a YOLO launch on a host that
     /// asks first; the launch may be sent again only after the user confirms.
@@ -290,12 +290,15 @@ pub enum HelmMarker {
     StopAndSuspendSuspendFailed,
     /// Stop left cleanup unfinished. The helm skipped Suspend altogether.
     StopAndSuspendCleanupIncomplete,
+    /// [`crate::http::REPLACEMENT_HEADER`]: a Replace that failed after its
+    /// new session was created, so a client must not say that nothing started.
+    ReplacementExists,
 }
 
 impl HelmMarker {
     /// Every marker, in the order a [`Reply`] lists them: what the helm
     /// checks a response's headers against.
-    pub const ALL: [HelmMarker; 12] = [
+    pub const ALL: [HelmMarker; 13] = [
         HelmMarker::Precondition,
         HelmMarker::CreateUnaccepted,
         HelmMarker::YoloConfirmation,
@@ -308,6 +311,7 @@ impl HelmMarker {
         HelmMarker::StopAndSuspendReplyBound,
         HelmMarker::StopAndSuspendSuspendFailed,
         HelmMarker::StopAndSuspendCleanupIncomplete,
+        HelmMarker::ReplacementExists,
     ];
 
     /// The response header that states this marker, and the one value it
@@ -351,6 +355,7 @@ impl HelmMarker {
                 http::STOP_AND_SUSPEND_CLEANUP_INCOMPLETE_HEADER,
                 http::STOP_AND_SUSPEND_CLEANUP_INCOMPLETE,
             ),
+            HelmMarker::ReplacementExists => (http::REPLACEMENT_HEADER, http::REPLACEMENT_EXISTS),
         }
     }
 }
@@ -2013,6 +2018,12 @@ mod tests {
                 "x-farhelm-stop-and-suspend-cleanup-incomplete",
                 "suspension-skipped",
                 "stop_and_suspend_cleanup_incomplete",
+            ),
+            (
+                HelmMarker::ReplacementExists,
+                "x-farhelm-replacement",
+                "exists",
+                "replacement_exists",
             ),
         ];
         assert_eq!(
