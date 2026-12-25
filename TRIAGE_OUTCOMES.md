@@ -15784,26 +15784,6 @@
   lines, tests included.
 - Execution: planned in `plans/queue/tests-supervisor-stops.md`
 
-## stopped-container-reported-maybe-running.md
-
-- Outcome: `fix code`
-- Assessment: You stop or delete a session whose agent had started a Podman container that removes itself when it ends.
-  The container stops, but Podman fails to remove it. Farhelm warns that it may still be running, although Podman
-  confirmed that it stopped. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. stop() in
-  crates/farhelm-supervisor/src/service/sweep/podman.rs returns the result of the removal for a self-removing container,
-  even after a successful stop or an inspection that says exited. The notice (service/sweep.rs, about lines 52-68) then
-  says Farhelm "could not confirm that Podman stopped" them, "so they may still be running". The table in
-  stop_checks_failed_state_and_finishes_auto_removal (service/sweep/podman/tests.rs:127) pins this result for both
-  cases. Not verified: Not run against a real Podman; how often the removal fails after a successful stop is unknown.
-  Bucket: `other`. `other` is right: a false warning on a rare path; at worst a stopped container is left behind.
-- Decision: One question settled 98 findings: "Should every message that says something untrue, or gives advice that
-  can't work, be corrected?" The maintainer chose "Fix them all" on 2026-12-24: Each gets the smallest correction that
-  makes it true. Most change only words. A few need Farhelm to find out what really happened first. For this finding
-  that means `fix code`.
-- Completion criteria: Either count a confirmed stop as success whatever the removal does, or keep reporting the failed
-  removal with its own words ("stopped but could not be removed"). About 30 lines, tests included.
-- Execution: planned in `plans/queue/deletes-finish-or-say-why.md`
-
 ## recycled-pid-test-uses-absent-pid.md
 
 - Outcome: `fix code`

@@ -120,14 +120,26 @@ fn fake_podman(
     program
 }
 
+/// Name an outcome without the removal's reason, which quotes the command's
+/// status and is only for the log.
+fn described(outcome: &Outcome) -> &'static str {
+    match outcome {
+        Outcome::Unconfirmed => "unconfirmed",
+        Outcome::Stopped => "stopped",
+        Outcome::NotRemoved(_) => "not removed",
+    }
+}
+
 /// A failed command does not necessarily leave a running container behind.
 /// Use its observed state, including positively confirmed absence, to choose
 /// whether the caller needs a failure notice before continuing the sweep.
+/// A removal that fails after a confirmed stop needs none: warning about a
+/// container that may still be running would be untrue (R-S3YVB).
 #[tokio::test]
 async fn stop_checks_failed_state_and_finishes_auto_removal() {
-    for (auto_remove, stop_body, inspect_body, exists_body, rm_body, success, calls) in [
+    for (auto_remove, stop_body, inspect_body, exists_body, rm_body, expected, calls) in [
         (
-            false, "exit 0", "exit 42", "exit 42", "exit 42", true, "stop\n",
+            false, "exit 0", "exit 42", "exit 42", "exit 42", "stopped", "stop\n",
         ),
         (
             true,
@@ -135,7 +147,7 @@ async fn stop_checks_failed_state_and_finishes_auto_removal() {
             "exit 42",
             "exit 42",
             "exit 0",
-            true,
+            "stopped",
             "stop\nrm\n",
         ),
         (
@@ -144,7 +156,7 @@ async fn stop_checks_failed_state_and_finishes_auto_removal() {
             "exit 42",
             "exit 42",
             "exit 125",
-            false,
+            "not removed",
             "stop\nrm\n",
         ),
         (
@@ -153,7 +165,7 @@ async fn stop_checks_failed_state_and_finishes_auto_removal() {
             "echo exited",
             "exit 42",
             "exit 42",
-            true,
+            "stopped",
             "stop\ninspect\n",
         ),
         (
@@ -162,7 +174,7 @@ async fn stop_checks_failed_state_and_finishes_auto_removal() {
             "echo exited",
             "exit 42",
             "exit 0",
-            true,
+            "stopped",
             "stop\ninspect\nrm\n",
         ),
         (
@@ -171,7 +183,7 @@ async fn stop_checks_failed_state_and_finishes_auto_removal() {
             "echo exited",
             "exit 42",
             "exit 125",
-            false,
+            "not removed",
             "stop\ninspect\nrm\n",
         ),
         (
@@ -180,7 +192,7 @@ async fn stop_checks_failed_state_and_finishes_auto_removal() {
             "echo running",
             "exit 42",
             "exit 42",
-            false,
+            "unconfirmed",
             "stop\ninspect\n",
         ),
         (
@@ -189,7 +201,7 @@ async fn stop_checks_failed_state_and_finishes_auto_removal() {
             "exit 125",
             "exit 1",
             "exit 42",
-            true,
+            "stopped",
             "stop\ninspect\nexists\n",
         ),
         (
@@ -198,7 +210,7 @@ async fn stop_checks_failed_state_and_finishes_auto_removal() {
             "exit 125",
             "exit 125",
             "exit 42",
-            false,
+            "unconfirmed",
             "stop\ninspect\nexists\n",
         ),
     ] {
@@ -211,15 +223,38 @@ async fn stop_checks_failed_state_and_finishes_auto_removal() {
         };
         let container = Container::from_argv(&conmon(&[], cleanup)).unwrap();
         let now = Instant::now();
+        let outcome = stop(&podman, &container, now + STOP_BUDGET, now + BUDGET).await;
+        assert_eq!(described(&outcome), expected, "{outcome:?}");
         assert_eq!(
-            stop(&podman, &container, now + STOP_BUDGET, now + BUDGET).await,
-            success
+            outcome.stop_unconfirmed(),
+            expected == "unconfirmed",
+            "only an unconfirmed stop warns: {outcome:?}"
         );
         assert_eq!(
             std::fs::read_to_string(dir.path().join("calls")).unwrap(),
             calls
         );
     }
+}
+
+/// A removal that never answers runs into the deadline that also bounds the
+/// stop, and must not turn the confirmed stop before it into a container
+/// that may still be running. The calls show that the removal was reached,
+/// so the deadline cannot have ended the stop instead.
+#[tokio::test]
+async fn a_removal_that_never_answers_keeps_the_confirmed_stop() {
+    let dir = tempfile::tempdir().unwrap();
+    let podman = fake_podman(dir.path(), "exit 0", "exit 42", "exit 42", "exec sleep 90");
+    let container =
+        Container::from_argv(&conmon(&[], &["container", "cleanup", "--rm", ID])).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let outcome = stop(&podman, &container, deadline, deadline).await;
+    assert_eq!(described(&outcome), "not removed", "{outcome:?}");
+    assert!(!outcome.stop_unconfirmed(), "no warning: {outcome:?}");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("calls")).unwrap(),
+        "stop\nrm\n"
+    );
 }
 
 /// A stuck Podman child must leave part of the shared deadline for a state
@@ -237,15 +272,14 @@ async fn timed_out_stop_leaves_time_to_confirm_state() {
     );
     let container = Container::from_argv(&conmon(&[], &["container", "cleanup", ID])).unwrap();
     let now = Instant::now();
-    assert!(
-        stop(
-            &podman,
-            &container,
-            now + Duration::from_secs(2),
-            now + BUDGET
-        )
-        .await
-    );
+    let outcome = stop(
+        &podman,
+        &container,
+        now + Duration::from_secs(2),
+        now + BUDGET,
+    )
+    .await;
+    assert_eq!(described(&outcome), "stopped", "{outcome:?}");
     assert_eq!(
         std::fs::read_to_string(dir.path().join("calls")).unwrap(),
         "stop\ninspect\n"

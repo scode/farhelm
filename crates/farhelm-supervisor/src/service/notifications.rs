@@ -36,7 +36,7 @@
 //! - [`NotificationKind::AntigravityPinCorrected`]: the same correction for Antigravity.
 //! - [`NotificationKind::CustomPinCorrected`]: the same correction for a custom-agent report.
 //! - [`NotificationKind::PodmanStopFailed`]: Stop, Restart and tab close,
-//!   when Podman cannot finish a container's cleanup before the process reap.
+//!   when Podman cannot confirm that a container stopped (R-1E79V).
 //!
 //! A stored row may also carry a kind no variant names: earlier releases
 //! recorded `old_terminal` and `old_terminal_ended` for sessions that ran in
@@ -94,8 +94,9 @@ pub(crate) enum NotificationKind {
     AntigravityPinCorrected,
     /// A custom agent's ancestor replaced the conversation first reported by its child.
     CustomPinCorrected,
-    /// Podman's cleanup left a container behind while Farhelm was ending
-    /// the agent or a tab. Resuming a conversation does not settle it.
+    /// Podman could not confirm that a container stopped while Farhelm was
+    /// ending the agent or a tab (R-1E79V). Resuming a conversation does not
+    /// settle it.
     PodmanStopFailed,
 }
 

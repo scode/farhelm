@@ -4237,10 +4237,6 @@ consequences.
   `claude_trust_survives_a_refused_archive` (`service/teardown.rs:2444`) reads `.claude.json` without waiting for the
   background trust worker, so the regression it guards against (R-TG45F) can pass.
 
-- [`stopped-container-reported-maybe-running.md`](stopped-container-reported-maybe-running.md) — For a `--rm` container,
-  `stop()` (`service/sweep/podman.rs:253`) returns the result of `podman rm`, so a container confirmed stopped is
-  reported as possibly still running, against R-78MJ0; a test pins this.
-
 - [`recycled-pid-test-uses-absent-pid.md`](recycled-pid-test-uses-absent-pid.md) — Test gap:
   `a_dead_root_pid_is_never_seeded_into_the_sweep` (`service/sweep.rs:3820`), cited by R-E9QT5, uses a pid no process
   holds, so it would pass without the start-time check it is meant to prove.
