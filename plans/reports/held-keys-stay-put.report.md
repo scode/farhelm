@@ -114,3 +114,128 @@ Skipped:
   fixes, the missing dependency record and one queue item to shorten. Both are in, and the last pass was clean. Nothing
   needed your approval beyond what you had decided.
 - User-facing text review: skipped, because no wording in the app changed.
+
+### Landing
+
+#### What else landed
+
+This plan landed together with `questions-need-a-fresh-click` (#6120 to #6125), which makes clicks and keys answer a
+question only when they were aimed at it. This plan went first. Until just before the landing, main had gained only
+planning files since it was built. Then the triage of the rest of the review queue landed, along with a change to the
+debug information in test builds. Neither touches the app's code, and the code of both plans came through unchanged.
+That triage recorded a decision to fix two findings that this plan already fixes: a key held while the connection drops
+and returns, and a rule missing from a list. I marked both as done in #6126, so that nobody plans them again.
+
+The two plans change the same piece of code, the record of where a key or mouse button was last pressed. Neither was
+built with the other. I combined the two versions, and a separate reviewer walked through mixed sequences of keys and
+clicks in the combined code. They found no case where one plan breaks the other. All the reviewers worked by reading the
+code. The two bugs below were found that way too, and only tests that imitate the Mac's events have shown them.
+
+#### The landing's review
+
+Two reviewers shared the written rules between them, checked this plan and read its code and tests for bugs. They found
+nothing in the rules that needs you, and two small bugs. I fixed both:
+
+- **Backspace could stop deleting too early on a Mac, with an input method (such as Japanese or Chinese).** This one was
+  new with the plan. After opening a session from the sidebar with Enter, a user types with the input method and holds
+  Backspace. The input method takes the first presses, so Farhelm still went by the Enter in the sidebar and ignored the
+  rest of the hold. Now a key that the input method takes also counts as pressed where it was typed (#6126).
+- **A click begun before a message could still answer a permission request after the pause.** On a Mac, press the mouse
+  on Allow, send a message with Enter, wait until the pause is over and let go: the request was approved. That was so
+  before the plan too. I fixed it because you decided that a press counts only for what it began on. Such a click now
+  does nothing, and the next one counts (#6129).
+
+A third reviewer checked both fixes and found a gap in the first. After Enter had answered a question, a second Enter
+held to finish a word in the input method could still lose its repeats. I fixed that the way the reviewer proposed and
+didn't have that last change reviewed again. The three fixes have a test each, and all three tests fail when the fixes
+are taken out.
+
+The third reviewer also described two rarer cases on a Mac with an input method. I left both alone; they are under
+"Leftovers".
+
+#### What changed in the report
+
+- The report's test results are from before the landing's fixes and without the other plan. The results below replace
+  them.
+- The report says that the change can only judge what the system marks as a held key, and names Linux input methods.
+  That still holds, but it is no longer the only known gap: the two rare Mac cases under "Leftovers" come on top. The
+  Backspace problem on a Mac was a different one, and is fixed.
+- The report counts three additions to the written rules beyond the plan's text. The landing's fixes added two more: a
+  key that an input method takes ends the guard against held keys (R-TJPYT), and the pause drops a click begun before it
+  (R-K1HWE). Neither needs your approval, because both follow from what you decided on 2026-12-24.
+- The report says that two findings about a held Escape stay in the queue. You have decided about them since (see
+  "Leftovers").
+
+#### Leftovers
+
+The landing leaves two things behind, which the review found:
+
+- **A slow double-click can still answer a permission request that appears under the pointer.** If a request appears
+  just after the first click and the second click comes more than 0.4 seconds after that, the second click counts. That
+  was so before. The other plan's double-click check covers Farhelm's own questions, not agents' permission requests.
+  Extending it is a product decision, so I left it alone.
+- **On a Mac with an input method, a held key could still act where focus went, in two rare cases.** One is when the
+  place focus moves to still has unfinished text in the input method; the first fix above opens that case. The other,
+  which that fix didn't cause, is when a terminal tab closes while the user holds a key in it, after clicking into it
+  and typing only with the input method. The reviewer found both by reading the code. Nobody has seen either happen, and
+  it isn't clear that the first one can. I left them because they are rare and there was no Mac to check them on.
+
+The executor's leftovers still stand:
+
+- On Linux with Wayland, letters held with some input methods can still type after focus moves. The system doesn't tell
+  Farhelm that the key is held, so there is nothing to fix here.
+- On Linux, holding the prefix that starts a quick-launch sequence and letting go of Shift first can cancel the sequence
+  and reach the terminal. It was so before, and the plan covers only the keys that end a sequence. It isn't in the
+  review queue, so it needs a follow-up if you want it fixed.
+- Four findings about held keys remain, because focus doesn't move in them and this change can't see them. All four now
+  have your decision to fix them, and wait to be planned. A held Escape in New session can close a list and then the
+  window. A held Escape can cancel a drag and then clear the marked sessions. Enter held in the name field of Save as
+  template sends a refused save again and again. On a Mac, Cmd+X held in a New session field can cut the text and then
+  start a sequence.
+- Nobody has tried this on a real Mac, because none was available.
+
+#### Checks
+
+Checks run now, on the two plans of this round together. They ran on commit f2c4deaa, except where a line names another
+one. Commit 1e6bfa2a has both plans but not yet the landing's fixes and their three tests. Commit f62c3c49 is what
+landed: f2c4deaa moved onto main as it was just before the landing, with three triage records closed. The results on
+f2c4deaa still count for it, because the app's code is the same in both. Main's only change to the build in between
+shortens the debug information in debug and test builds.
+
+On the test worker (Linux on arm64):
+
+- All unit tests of the desktop app, `cargo nextest run --locked -p farhelm-gui --lib`; 5287 passed, and the 4 others
+  are ignored by design (run 704a7e93-859f-4cc1-a798-c61961f0f119). Each plan's report gives a smaller total, because
+  the executor ran them without the other plan's tests and without the landing's three.
+- The landing's three new tests with the fixes taken out; all three failed, as they should (run
+  0b0b62d1-b40c-4820-ab7f-0e6e27dd6718).
+- The tests of the app's package, `cargo nextest run --locked -p farhelm-desktop`; 189 passed (run
+  dc7da0ef-e64f-4f8b-910e-da4afa3e9fd7).
+- `cargo clippy --locked --workspace --all-targets -- -D warnings` and
+  `cargo clippy --locked -p farhelm --bins -- -D warnings` passed.
+- The real app, driven from outside, on commit 1e6bfa2a. In the smoke run 48 of 49 steps passed, and the paste step was
+  skipped, as it always is on Linux (run 560e12a5-e87b-4648-925c-6689e539ca56). In the lifecycle run, which quits and
+  reopens the app, every step passed (run becaad20-4e33-4b59-acc2-a637d4f003be). I didn't repeat them after the fixes,
+  because they don't use an input method or answer a permission request.
+
+On the development machine:
+
+- The app's reference pictures, `python3 scripts/check-gui-goldens.py`, on commit 1e6bfa2a; all matched (run
+  0ffcc88d-e413-4da8-87b4-b94b305af56e). They still count, because the fixes draw nothing new.
+- These passed on commit f2c4deaa: `cargo fmt --all --check`, `python3 -B scripts/spec-for check`,
+  `python3 -B scripts/check-gui-lints.py`, `python3 scripts/check-agents-md.py`, `python3 -B scripts/test-gui-agent.py`,
+  `python -B scripts/check-test-sleeps.py` with the isolated interpreter, and `dprint check` (Markdown formatting) on
+  the documents that the fixes changed.
+- These passed on commit f62c3c49: `cargo fmt --all --check`, `python3 -B scripts/spec-for check`,
+  `python3 scripts/check-agents-md.py`, `python3 releasing/check-changelog.py format` and
+  `python3 -B scripts/todo-picker.py check`.
+- `dprint check` passed on commit 1e6bfa2a on the plans' other documents, except the archive of triage decisions, which
+  fails on main too.
+
+Skipped:
+
+- The tests of the helm, the supervisor and the `farhelm` command, and the end-to-end tests that go with them. The plans
+  change only the desktop app.
+- The review of user-facing text. The landing changed no wording in the app.
+- Anything on a Mac, because none was available. Tests stand in for the Mac's input method and its clicks.
+- On-demand CI. Landing does not require it.
