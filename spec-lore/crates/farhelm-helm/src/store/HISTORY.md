@@ -47,6 +47,9 @@ rule.
   tunnels. An import used to keep them all. For the tunnels, that was on the reasoning that they apply to the first
   installation accepted for the entry, as on a host configured before first contact; source: triage outcome
   `trailing-import-colliding-ssh-host-keeps-grants-and-creds.md`
+- 2026-12-24 (R-7D4YH): the maintainer decided that automatic folder trust is saved the way other trust revocations are
+  ("Save it the same way"), so it joins the writes made at FULL. The list had left it out; source: triage outcome
+  `folder-trust-off-lost-on-power-loss.md`
 
 ## Leftover tables
 
