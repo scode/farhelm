@@ -329,7 +329,7 @@ test:crates/farhelm-helm/src/agent_requests.rs::a_stop_waits_for_approval_and_an
 ### R-YART0: Stop is held to the connection it described
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_waiting_stop_never_reaches_a_removed_entries_replacement,
-review
+test:crates/farhelm-helm/src/agent_requests.rs::agent_stop_refuses_a_target_reconnected_while_approval_waited, review
 
 ### R-QK3AE: A plain restart is held to the launch its card showed
 

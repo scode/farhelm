@@ -8832,11 +8832,14 @@ mod tests {
         }
     }
 
-    /// Approval belongs to the target connection whose state the card showed.
-    /// Even a reconnect of the same installation requires a fresh card, rather
-    /// than sending a destructive request against a replacement connection.
-    #[farhelm_testtrace::test]
-    async fn agent_delete_refuses_a_target_reconnected_while_approval_waited() {
+    /// Have a session on the local host ask for what `verb` makes of a session on the remote host, reconnect the remote
+    /// host while the card waits, and only then allow it. Returns what the card showed and how the request ended.
+    ///
+    /// The remote host's scripted supervisor never answers a Stop or a Delete. One that is sent anyway hangs until the
+    /// bound here fails the test, so it cannot be mistaken for a refusal.
+    async fn allow_after_the_target_reconnected(
+        verb: impl FnOnce(String) -> AgentVerb,
+    ) -> (ApprovalAction, AgentOutcome) {
         let (builder, remote) = FleetBuilder::new()
             .await
             .local(HostScript {
@@ -8867,21 +8870,9 @@ mod tests {
         let previous_connection = before.client.unwrap().connection_id();
         let handler = HelmAgentRequests::for_state(&h.state);
         let origin = origin_of(&h, local);
-        let target_id = full_id(&h, remote, "target");
-        let task = tokio::spawn(async move {
-            handler
-                .handle(
-                    origin,
-                    "asker",
-                    AgentVerb::Delete {
-                        session_id: Some(target_id.clone()),
-                        stop_if_running: true,
-                    },
-                )
-                .await
-        });
+        let verb = verb(full_id(&h, remote, "target"));
+        let task = tokio::spawn(async move { handler.handle(origin, "asker", verb).await });
         let card = await_card(&h, &task).await;
-        assert!(matches!(card.action, ApprovalAction::Delete { .. }));
         h.fleet.kill_connection(remote);
         h.await_refreshed_after(remote, before.incarnation).await;
         assert_ne!(
@@ -8897,10 +8888,44 @@ mod tests {
             .await
             .expect("reconnected target must refuse before dispatch")
             .unwrap();
+        (card.action, outcome)
+    }
+
+    /// Approval belongs to the target connection whose state the card showed.
+    /// Even a reconnect of the same installation requires a fresh card, rather
+    /// than sending a destructive request against a replacement connection.
+    #[farhelm_testtrace::test]
+    async fn agent_delete_refuses_a_target_reconnected_while_approval_waited() {
+        let (action, outcome) = allow_after_the_target_reconnected(|target| AgentVerb::Delete {
+            session_id: Some(target),
+            stop_if_running: true,
+        })
+        .await;
+        assert!(matches!(action, ApprovalAction::Delete { .. }));
         assert!(
             matches!(outcome, AgentOutcome::Err { kind: ErrorKind::Conflict, ref message }
                 if message.contains("connection changed") && message.contains("nothing was deleted")),
-            "{outcome:?}; a standalone peer never answers DeleteSession, so dispatch would hang instead"
+            "{outcome:?}"
+        );
+    }
+
+    /// Spec: a Stop whose target host reconnects while its card waits is refused as a conflict that says nothing was
+    /// stopped, and no Stop is sent (R-YART0).
+    ///
+    /// Why: the user allowed stopping what the card described. After a reconnect neither the session's state nor the
+    /// machine behind the host is known to be the one shown. Stop makes this check in code of its own, which the Delete
+    /// test does not run.
+    #[farhelm_testtrace::test]
+    async fn agent_stop_refuses_a_target_reconnected_while_approval_waited() {
+        let (action, outcome) = allow_after_the_target_reconnected(|target| AgentVerb::Stop {
+            session_id: Some(target),
+        })
+        .await;
+        assert!(matches!(action, ApprovalAction::Stop { .. }));
+        assert!(
+            matches!(outcome, AgentOutcome::Err { kind: ErrorKind::Conflict, ref message }
+                if message.contains("connection changed") && message.contains("Nothing was stopped")),
+            "{outcome:?}"
         );
     }
 

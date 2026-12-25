@@ -2371,10 +2371,6 @@ consequences.
   the drag-copy notice (`terminal/attached.rs:3627`), just when the user tries to copy; `R-5QGED` says it shows on every
   such drag, `R-35JH4` causes the refusal.
 
-- [`agent-stop-reconnected-target-untested.md`](agent-stop-reconnected-target-untested.md) — Test gap:
-  `a_waiting_stop_never_reaches_a_removed_entries_replacement` (`agent_requests.rs:11166`) fails in routing with
-  `NotFound`, so it never reaches the connection comparison `R-YART0` promises.
-
 - [`approved-request-origin-recheck-untested.md`](approved-request-origin-recheck-untested.md) — Test gap: neither test
   `R-XC261` cites reaches the origin recheck in `approved()` (`agent_requests.rs:3199`), so removing it would pass.
 
