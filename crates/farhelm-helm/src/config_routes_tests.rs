@@ -20,6 +20,7 @@ use farhelm_proto::gui_api::config_bundle::{
 use tokio::time::Instant;
 use tower::ServiceExt as _;
 
+use crate::manager::HostState;
 use crate::rest_harness::{self, FleetBuilder, Harness, HostScript};
 use crate::store::config_bundle::ConfigBundleError;
 use crate::store::{HostId, SessionKey};
@@ -64,15 +65,36 @@ async fn local_bundle_io_errors_reach_only_the_log() {
 
 // ---- Fixtures ---------------------------------------------------------------
 
-/// A started helm with this machine's host and one ordinary SSH host at `destination`, and that host's ID.
+/// The identity this machine's own host reports in [`this_machine`].
+const THIS_MACHINE: &str = "this-machine";
+
+/// This machine's own host as an import needs it: its supervisor reports an identity, which the helm then records. The
+/// harness's default reports none, and an import is refused until there is one (R-CC2S1).
+fn this_machine() -> HostScript {
+    HostScript {
+        identity: Some(THIS_MACHINE.to_string()),
+        ..HostScript::default()
+    }
+}
+
+/// `builder` started, once the helm has recorded the identity its own host reports as [`THIS_MACHINE`].
+async fn started_and_identified(builder: FleetBuilder) -> Harness {
+    let harness = builder.start().await;
+    let local = rest_harness::local_id(&harness.store).await;
+    harness.await_refreshed_as(local, THIS_MACHINE, 0).await;
+    harness
+}
+
+/// A started helm with this machine's host, its identity recorded, and one ordinary SSH host at `destination`, and that
+/// host's ID.
 async fn helm_with_ssh_host(destination: &str) -> (Harness, HostId) {
     let (builder, ssh) = FleetBuilder::new()
         .await
-        .local(HostScript::default())
+        .local(this_machine())
         .await
         .ssh(destination, HostScript::default())
         .await;
-    (builder.start().await, ssh)
+    (started_and_identified(builder).await, ssh)
 }
 
 /// POST `body` to `uri` through the authenticated router, answering the status and the body.
@@ -362,6 +384,125 @@ async fn an_import_is_refused_while_a_host_is_being_set_up() {
     );
 }
 
+/// Why: an import finds an SSH host that is in fact this machine by comparing it with the recorded identity. Once this
+/// machine's supervisor reports another one, that comparison looks for the wrong machine, and the host would arrive
+/// with the permission grants it had on the exporting helm (R-CC2S1, R-YQD2C).
+/// Specifies: with this machine's own host in identity-mismatch and a bundle whose SSH host has the identity it now
+/// reports, inspection names the identity blocker once, and the import answers 409 with exactly that and replaces
+/// nothing. The same bundle is refused with that blocker beside a busy host's too, since an early refusal names
+/// everything (R-DRTZS).
+#[farhelm_testtrace::test]
+async fn an_import_is_refused_while_this_machine_reports_another_identity() {
+    const REINSTALLED: &str = "this-machine-reinstalled";
+    let (builder, ssh) = FleetBuilder::new()
+        .await
+        .local(HostScript::default())
+        .await
+        .ssh(
+            "me@this-machine.example",
+            HostScript {
+                identity: Some(REINSTALLED.to_string()),
+                ..HostScript::default()
+            },
+        )
+        .await;
+    let source = builder.start().await;
+    source.await_refreshed_as(ssh, REINSTALLED, 0).await;
+    let bundle = export(&source).await;
+
+    let (harness, old) = helm_with_ssh_host("old@destination.example").await;
+    let local = rest_harness::local_id(&harness.store).await;
+    harness.fleet.edit(local, |script| {
+        script.identity = Some(REINSTALLED.to_string());
+    });
+    harness.fleet.kill_connection(local);
+    harness
+        .await_state(local, |state| {
+            matches!(state, HostState::IdentityMismatch { reported, .. } if reported == REINSTALLED)
+        })
+        .await;
+
+    let expected = vec![ConfigImportBlocker::LocalHostUnidentified];
+    let inspection = inspect(&harness, &bundle).await;
+    assert_eq!(inspection.blockers, expected);
+    let (status, body) = import(&harness, &bundle, &inspection.bundle_sha256, false).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body, blocked_text(expected.clone()));
+
+    let busy = super::busy_host(&row(&harness, old).await);
+    let _busy = harness
+        .manager
+        .try_host_provision_lock(old)
+        .expect("the host is idle");
+    let (status, body) = import(&harness, &bundle, &inspection.bundle_sha256, false).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body, blocked_text([vec![busy], expected].concat()));
+    assert_eq!(
+        host_at(&harness, "old@destination.example").await,
+        Some(old)
+    );
+    assert_eq!(host_at(&harness, "me@this-machine.example").await, None);
+}
+
+/// Why: when an SSH entry already holds the identity that this machine's supervisor now reports, the helm calls this
+/// machine's host a duplicate rather than a changed one. It is the case where that entry certainly is this same
+/// machine, so an import that went on would leave exactly that entry its trust (R-CC2S1, R-YQD2C).
+/// Specifies: with an SSH host recorded under the identity this machine's own host starts to report, that host is a
+/// duplicate, and inspection names the identity blocker once.
+#[farhelm_testtrace::test]
+async fn an_import_is_refused_while_this_machine_is_a_duplicate_of_an_ssh_host() {
+    const REINSTALLED: &str = "this-machine-reinstalled";
+    let (builder, ssh) = FleetBuilder::new()
+        .await
+        .local(this_machine())
+        .await
+        .ssh(
+            "me@this-machine.example",
+            HostScript {
+                identity: Some(REINSTALLED.to_string()),
+                ..HostScript::default()
+            },
+        )
+        .await;
+    let harness = started_and_identified(builder).await;
+    harness.await_refreshed_as(ssh, REINSTALLED, 0).await;
+    let bundle = export(&harness).await;
+
+    let local = rest_harness::local_id(&harness.store).await;
+    harness.fleet.edit(local, |script| {
+        script.identity = Some(REINSTALLED.to_string());
+    });
+    harness.fleet.kill_connection(local);
+    harness
+        .await_state(local, |state| matches!(state, HostState::Duplicate { .. }))
+        .await;
+    assert_eq!(
+        inspect(&harness, &bundle).await.blockers,
+        [ConfigImportBlocker::LocalHostUnidentified]
+    );
+}
+
+/// Why: refusing an import whenever this machine's own host is not connected would keep someone whose supervisor is
+/// down from importing at all, though the recorded identity is all the import needs (R-CC2S1).
+/// Specifies: with an identity recorded and this machine's own host unreachable, inspection names no blocker and the
+/// import goes through.
+#[farhelm_testtrace::test]
+async fn an_import_goes_through_while_this_machine_is_only_unreachable() {
+    let (harness, _) = helm_with_ssh_host("dev@build.example").await;
+    let bundle = export(&harness).await;
+    let local = rest_harness::local_id(&harness.store).await;
+    harness.fleet.take_down(local);
+    harness
+        .await_state(local, |state| {
+            matches!(state, HostState::Unreachable { .. })
+        })
+        .await;
+    let inspection = inspect(&harness, &bundle).await;
+    assert_eq!(inspection.blockers, []);
+    let (status, body) = import(&harness, &bundle, &inspection.bundle_sha256, false).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
 /// Why: a second import would otherwise meet the hosts the first one holds and be refused as a setup of this
 /// machine, which tells the user something untrue.
 /// Specifies: while an import runs, the inspection names only another configuration import, and a second import is
@@ -469,7 +610,7 @@ async fn an_import_replaces_the_hosts_the_running_helm_connects_to() {
     let (builder, old) = FleetBuilder::new()
         .await
         .link_opener(Arc::new(|_| Ok(())))
-        .local(HostScript::default())
+        .local(this_machine())
         .await
         .ssh(
             "old@destination.example",
@@ -479,7 +620,7 @@ async fn an_import_replaces_the_hosts_the_running_helm_connects_to() {
             },
         )
         .await;
-    let harness = builder.start().await;
+    let harness = started_and_identified(builder).await;
     harness.await_refreshed(old).await;
     harness
         .store
@@ -576,9 +717,9 @@ async fn an_import_neither_announces_nor_keeps_tunnels_on_a_host_that_is_this_ma
     .await;
     assert_eq!(status, StatusCode::OK);
 
-    // A helm without an identity of its own matches nothing, which shows that the bundle does carry the tunnel.
-    let (unidentified, _) = helm_with_ssh_host("old@destination.example").await;
-    let counts = inspect(&unidentified, &bundle).await.counts;
+    // A helm on another machine matches nothing, which shows that the bundle does carry the tunnel.
+    let (elsewhere, _) = helm_with_ssh_host("old@destination.example").await;
+    let counts = inspect(&elsewhere, &bundle).await.counts;
     assert_eq!(
         (counts.ssh_host_tunnels, counts.ssh_hosts_with_tunnels),
         (1, 1)

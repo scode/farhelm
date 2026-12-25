@@ -967,9 +967,9 @@ fn ask(
             "Replace this Farhelm's configuration with the contents of this file",
         )
     };
-    // A blocker the user must delete cannot be dealt with while the question is open, so offering the
-    // answer would only invite a refusal. A Busy blocker clears by itself, so that one keeps the answer, which the helm
-    // checks again (R-D49ES: the user can wait out a blocker).
+    // Deleting something, or what this machine's own host needs in Hosts, cannot be done while the question is open, so
+    // offering the answer would only invite a refusal. A Busy blocker clears by itself, so that one keeps the answer,
+    // which the helm checks again (R-D49ES: the user can wait out a blocker).
     let confirm_enabled = !blocks_answer(&inspection.blockers);
     let frozen = Inspected {
         file: file.clone(),
@@ -1122,10 +1122,16 @@ impl Render for ImportSummary {
                 )
                 .children(inspection.blockers.iter().map(blocker_line))
                 .children(blocks_answer(&inspection.blockers).then(|| {
+                    let them = if inspection.blockers.len() == 1 {
+                        "this"
+                    } else {
+                        "these"
+                    };
                     text_line(
                         "settings-import-blockers-withheld",
-                        "Cancel, delete these first, then choose Import configuration… again."
-                            .to_owned(),
+                        format!(
+                            "Cancel, take care of {them} first, then choose Import configuration… again."
+                        ),
                     )
                 }))
         });
@@ -1175,12 +1181,15 @@ fn text_line(id: &'static str, text: String) -> Stateful<Div> {
         .child(text)
 }
 
-/// Whether `blockers` hold one only the user can clear, by deleting a sandbox, a container or a recipe's builds. The
-/// question then offers no confirming answer. Busy blockers clear by themselves and leave it offered.
+/// Whether `blockers` hold one the open question leaves no way to clear: a sandbox, a container or a recipe's builds to
+/// delete, or this machine's own host, which may need Take over or another step in Hosts. The question then offers no
+/// confirming answer. That host can also connect while the question is open, but the question would not see it
+/// (R-818J3). Busy blockers clear by themselves and leave the answer offered.
 fn blocks_answer(blockers: &[ConfigImportBlocker]) -> bool {
     blockers.iter().any(|blocker| match blocker {
         ConfigImportBlocker::EnvironmentHost { .. }
-        | ConfigImportBlocker::RecipeArtifacts { .. } => true,
+        | ConfigImportBlocker::RecipeArtifacts { .. }
+        | ConfigImportBlocker::LocalHostUnidentified => true,
         ConfigImportBlocker::Busy { .. } => false,
     })
 }
@@ -1193,6 +1202,7 @@ fn blocker_line(blocker: &ConfigImportBlocker) -> HostSentence {
         ConfigImportBlocker::EnvironmentHost { name } => format!("environment-host:{name}"),
         ConfigImportBlocker::RecipeArtifacts { recipe } => format!("recipe:{recipe}"),
         ConfigImportBlocker::Busy { what } => format!("busy:{what}"),
+        ConfigImportBlocker::LocalHostUnidentified => "local-host".to_owned(),
     };
     let line = HostSentence::new(ElementId::Name(
         format!("settings-import-blocker-{key}").into(),
@@ -1210,6 +1220,12 @@ fn blocker_line(blocker: &ConfigImportBlocker) -> HostSentence {
             .text("Wait for ")
             .host(&HostText::from_host(what.clone()))
             .text(" to finish."),
+        // The entry asks for nothing while it still connects, and for something other than Take over when it is a
+        // duplicate, so neither step alone would do.
+        ConfigImportBlocker::LocalHostUnidentified => line.text(
+            "Your local host isn't connected to this Farhelm. Wait for it to connect, or open Hosts to see what it needs \
+             (for example, Take over).",
+        ),
     }
 }
 

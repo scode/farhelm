@@ -98,6 +98,7 @@ use farhelm_proto::gui_api::config_bundle::{
 use serde::Deserialize;
 
 use crate::AppState;
+use crate::manager::HostState;
 use crate::store::config_bundle::{
     BundleHostRole, ConfigBundleError, ConfigImportApplied, ExportNotImportable, ExportTooLarge,
     MAX_BUNDLE_BYTES, REMOTE_HOSTS_CHANGED, StateDirNotUtf8,
@@ -195,9 +196,10 @@ pub(crate) async fn inspect(State(state): State<Arc<AppState>>, body: Bytes) -> 
 }
 
 /// The running helm's own reasons to refuse an import right now, read
-/// without taking anything: an import already running, hosts whose
-/// provisioning lock is in use, recipes with work in flight, and
-/// provisioning work that holds no host lock yet.
+/// without taking anything: an import already running, this machine's own host
+/// reporting another identity than the recorded one, hosts whose provisioning
+/// lock is in use, recipes with work in flight, and provisioning work that
+/// holds no host lock yet.
 ///
 /// Nothing here may take a lock another operation tries without waiting:
 /// host removal refuses as busy when its try fails (R-09A25), so an
@@ -209,10 +211,11 @@ async fn live_blockers(state: &AppState) -> anyhow::Result<Vec<ConfigImportBlock
     if state.config_imports.running() {
         return Ok(vec![another_import()]);
     }
-    let mut blockers = Vec::new();
-    for row in sorted_rows(state).await? {
+    let rows = sorted_rows(state).await?;
+    let mut blockers = Vec::from_iter(outdated_local_identity(state, &rows));
+    for row in &rows {
         if state.manager.host_provision_lock_in_use(row.id) {
-            blockers.push(busy_host(&row));
+            blockers.push(busy_host(row));
         }
     }
     blockers.extend(
@@ -341,7 +344,7 @@ async fn import_bundle(
     }
     if !extra_blockers.is_empty() {
         // Some host is busy, so the import is refused whatever else holds.
-        return Err(refused_early(state, extra_blockers).await);
+        return Err(refused_early(state, &listed, extra_blockers).await);
     }
 
     // The rows are read again now that their provisioning locks are held.
@@ -360,7 +363,7 @@ async fn import_bundle(
         let changed = ConfigImportBlocker::Busy {
             what: REMOTE_HOSTS_CHANGED.to_string(),
         };
-        return Err(refused_early(state, vec![changed]).await);
+        return Err(refused_early(state, &rows, vec![changed]).await);
     }
     let removed_rows: Vec<&HostRow> = rows
         .iter()
@@ -385,6 +388,7 @@ async fn import_bundle(
         }
     }
     let publication = state.podman_places.lock_claim_publication().await;
+    extra_blockers.extend(outdated_local_identity(state, &rows));
     let recipes = match state.recipe_builds().admit_config_import() {
         Ok(admission) => Some(admission),
         Err(busy) => {
@@ -508,11 +512,17 @@ async fn tear_down_removed_hosts(state: &AppState, applied: &ConfigImportApplied
 /// everything else the inspection would name, so the user sees all there is
 /// to clear at once.
 ///
-/// Every addition is a read that takes nothing: the database's blockers
-/// without the apply's write transaction (a refusal has nothing to commit),
-/// and the recipe and provisioning work in flight. A storage failure reading
-/// them refuses as storage instead.
-async fn refused_early(state: &AppState, mut blockers: Vec<ConfigImportBlocker>) -> ImportFailure {
+/// Every addition is a read that takes nothing: what this machine's own host
+/// in `rows` reports, the database's blockers without the apply's write
+/// transaction (a refusal has nothing to commit), and the recipe and
+/// provisioning work in flight. A storage failure reading them refuses as
+/// storage instead.
+async fn refused_early(
+    state: &AppState,
+    rows: &[HostRow],
+    mut blockers: Vec<ConfigImportBlocker>,
+) -> ImportFailure {
+    blockers.extend(outdated_local_identity(state, rows));
     match state.store.config_import_database_blockers().await {
         Ok(database) => blockers.extend(database),
         Err(error) => return error.into(),
@@ -591,6 +601,32 @@ async fn sorted_rows(state: &AppState) -> anyhow::Result<Vec<HostRow>> {
     Ok(rows)
 }
 
+/// The blocker for this machine's own host while the helm knows that it
+/// reports another identity than the one recorded in `rows` (R-NEN0F,
+/// R-K156Q). The import compares SSH hosts in the bundle with the recorded
+/// identity, so it would miss one that is this machine under its new identity
+/// and leave that host its trust (R-YQD2C).
+///
+/// A host with no recorded identity is the database's own blocker, so the two
+/// never name the same thing twice. Only the state shown now is read, so a
+/// host that is connecting or unreachable is not refused, even if it reported
+/// another identity before the user pressed Retry: refusing on those states
+/// would keep a user whose supervisor is down from importing at all.
+fn outdated_local_identity(state: &AppState, rows: &[HostRow]) -> Option<ConfigImportBlocker> {
+    let local = rows
+        .iter()
+        .find(|row| match row.kind.config_bundle_role() {
+            BundleHostRole::ThisMachine => true,
+            BundleHostRole::RemoteHost | BundleHostRole::Excluded => false,
+        })?;
+    local.host_identity.as_ref()?;
+    matches!(
+        state.manager.state_for_registry_row(local)?,
+        HostState::IdentityMismatch { .. } | HostState::Duplicate { .. }
+    )
+    .then_some(ConfigImportBlocker::LocalHostUnidentified)
+}
+
 /// The blocker for a host whose provisioning lock is taken.
 fn busy_host(row: &HostRow) -> ConfigImportBlocker {
     ConfigImportBlocker::Busy {
@@ -619,6 +655,11 @@ fn describe(blocker: &ConfigImportBlocker) -> String {
             format!("recipe {recipe}'s built images or unfinished work (delete the recipe first)")
         }
         ConfigImportBlocker::Busy { what } => format!("{what} (wait for it to finish)"),
+        ConfigImportBlocker::LocalHostUnidentified => {
+            "your local host isn't connected (wait for it to connect, or open Hosts to see what it needs, such as \
+             Take over)"
+                .to_string()
+        }
     }
 }
 
@@ -636,8 +677,8 @@ fn refusal(error: ConfigBundleError) -> Response {
         | ConfigBundleError::OverLimit(_)
         | ConfigBundleError::UnsupportedSchema { .. } => StatusCode::UNPROCESSABLE_ENTITY,
         // The request does not match what the user confirmed, or this
-        // machine holds something that must go first: the dialog stays open
-        // with the reason.
+        // machine has something to settle first: the dialog stays open with
+        // the reason.
         ConfigBundleError::VersionMismatchNotAccepted { .. }
         | ConfigBundleError::DigestMismatch
         | ConfigBundleError::Blocked(_) => StatusCode::CONFLICT,

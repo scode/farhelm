@@ -116,7 +116,8 @@ error rule and its full list of best-effort exceptions are in the global part.
   question or Delete, a launch or a host-registry change is in flight, or, once its file is chosen, while a question,
   dialog or menu is open over Settings; a launch is refused while an import is out. Choosing the file otherwise shows
   Export & import again and takes back a close of Settings still under way. A path that is not valid UTF-8 is refused
-  before sending, and a blocker only a deletion clears withholds the confirming answer.
+  before sending, and a blocker that needs a deletion, or this machine's own host never having connected to this Farhelm
+  or being known to report a different identity (R-CC2S1), withholds the confirming answer.
 
 ## Rules
 
@@ -570,16 +571,18 @@ the question opens over that page and its outcome is in view. It also takes back
 waiting for work (R-NR1D5) or for its own saves (R-MBG7X), since the choice is newer; those saves go on. A file or
 destination path that is not valid UTF-8 is refused before sending. If the user moves on during the inspection, no
 question opens and the page says so (R-51X61). A recipe build or Delete does not refuse the press; the helm's inspection
-names it as work to wait for (R-TV26A). A blocker only a deletion clears (a sandbox, a container, a recipe's built
-images or unfinished work) withholds the confirming answer, since the open question leaves no way to delete it
-(R-D49ES).
+names it as work to wait for (R-TV26A). Two kinds of blocker withhold the confirming answer (R-D49ES). A sandbox, a
+container, or a recipe's built images or unfinished work has to be deleted, which the open question leaves no way to do.
+This machine's own host never having connected to this Farhelm, or being known to report a different identity (R-CC2S1),
+may need Take over or another step in Hosts. It clears once that host connects, also while the question is open, but the
+open question does not see that, so the user chooses the file again.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::an_import_is_refused_at_the_answer_and_at_the_press_while_other_work_is_out,
 test:crates/gui/farhelm-gui/src/settings/tests.rs::idle_auto_suspend_saves_only_minutes_and_blocks_import_and_close,
 test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::an_import_is_refused_while_a_leftover_delete_question_is_open,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_path_that_is_not_utf8_is_refused_before_anything_is_sent,
-test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_blocker_the_user_must_delete_withholds_the_confirming_answer,
+test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_blocker_the_user_must_clear_withholds_the_confirming_answer,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::choosing_a_file_shows_export_and_import_again,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_chosen_file_the_helm_refuses_says_so_in_view,
 test:crates/gui/farhelm-gui/src/settings/transfer_tests.rs::a_file_chosen_under_the_close_question_imports_nothing_and_says_so,

@@ -1701,29 +1701,61 @@ fn enter_on_the_import_question_keeps_the_configuration(cx: &mut TestAppContext)
     assert_eq!(import_work(cx), None);
 }
 
-/// R-D49ES and R-818J3: a blocker only the user can clear (a sandbox or container to delete, a recipe's builds)
-/// cannot be dealt with while the question is open, so the question must not offer an answer that can only be refused;
-/// a blocker that clears by itself keeps the answer, which the helm checks again. Specified: with an environment-host
-/// blocker the confirming answer sends nothing and the group says to cancel and delete first; with only a Busy blocker
-/// the answer sends the import.
+/// R-D49ES and R-818J3: a blocker the user has to clear elsewhere (a sandbox or container to delete, a recipe's builds,
+/// this machine's own host to take over) cannot be dealt with while the question is open, so the question must not
+/// offer an answer that can only be refused; a blocker that clears by itself keeps the answer, which the helm checks
+/// again. Specified: with an environment-host blocker, and with the one about this machine's own host, the blocker's
+/// line says what to do, the group says to cancel and take care of it first, and the confirming answer sends nothing;
+/// with only a Busy blocker the answer sends the import.
 #[gpui::test]
-fn a_blocker_the_user_must_delete_withholds_the_confirming_answer(cx: &mut TestAppContext) {
+fn a_blocker_the_user_must_clear_withholds_the_confirming_answer(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_transfer(cx);
-    let mut blocked = inspection("1.2.3", "1.2.3");
-    blocked.blockers = vec![ConfigImportBlocker::EnvironmentHost {
-        name: "sandbox-1".to_owned(),
-    }];
-    import_and_inspect(&mut fake, cx, blocked);
-    let group = labels(cx);
+    for (blocker, line) in [
+        (
+            ConfigImportBlocker::EnvironmentHost {
+                name: "sandbox-1".to_owned(),
+            },
+            "Delete the sandbox or container sandbox-1 first.",
+        ),
+        (
+            ConfigImportBlocker::LocalHostUnidentified,
+            "Your local host isn't connected to this Farhelm. Wait for it to connect, or open Hosts to see what it needs \
+             (for example, Take over).",
+        ),
+    ] {
+        let mut blocked = inspection("1.2.3", "1.2.3");
+        blocked.blockers = vec![blocker];
+        import_and_inspect(&mut fake, cx, blocked);
+        let group = labels(cx);
+        for words in [
+            line,
+            "Cancel, take care of this first, then choose Import configuration… again.",
+        ] {
+            assert!(
+                group.iter().any(|label| label == words),
+                "{words:?} is among {group:?}"
+            );
+        }
+        click(cx, "prompt-confirm");
+        settle(cx);
+        assert!(fake.take().is_empty(), "the withheld answer sends nothing");
+        click(cx, "prompt-cancel");
+        settle(cx);
+    }
+
+    let mut several = inspection("1.2.3", "1.2.3");
+    several.blockers = vec![
+        ConfigImportBlocker::EnvironmentHost {
+            name: "sandbox-1".to_owned(),
+        },
+        ConfigImportBlocker::LocalHostUnidentified,
+    ];
+    import_and_inspect(&mut fake, cx, several);
+    let words = "Cancel, take care of these first, then choose Import configuration… again.";
     assert!(
-        group
-            .iter()
-            .any(|label| label.contains("Cancel, delete these first")),
-        "{group:?}"
+        labels(cx).iter().any(|label| label == words),
+        "several blockers are \"these\""
     );
-    click(cx, "prompt-confirm");
-    settle(cx);
-    assert!(fake.take().is_empty(), "the withheld answer sends nothing");
     click(cx, "prompt-cancel");
     settle(cx);
 
