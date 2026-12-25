@@ -56,7 +56,8 @@ versions privately. Confirm no Farhelm binaries or state exist in either fresh c
 run,” not a product pass.
 
 Fixture setup resolves OS/CUA permissions, tester installation and inference consent before a release run. During
-actual checks, a permission, login or tool refusal is a harness bug: stop and retain the failed attempt. Never grant
+actual checks, a permission, login or tool refusal is a harness bug: stop and retain the failed attempt. BRICK-TEST.md,
+"Checks for both runners", says which failures stop the pair and which only cost a P1 or P2 check. Never grant
 permissions or request manual approval to rescue that run. Ordinary Farhelm confirmations, including its YOLO launch
 confirmation and per-run workspace trust, are authorized product actions handled by the guest tester. Do not change
 confirmation preferences to suppress them. Use the actual native tool-returned image as GUI evidence; `screencapture`

@@ -73133,3 +73133,24 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `nopxrvrr`, bookmark
   `plan/tools-release-checks/05-pool-and-results`,
   [#6401](https://github.com/scode/farhelm/pull/6401/changes).
+
+## trailing-skydive-p1-p2-error-latches-automation-failure.md
+
+- Outcome: `fix code`
+- Assessment: During a release test, a tool error in a less important check marks the whole run as failed. The
+  maintainer cannot continue to the remaining checks or clean up normally, although the guide says such an error should
+  not do that. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced.
+  releasing/mac-vm-test/skydive.py record marks an automation failure for a could-not-run problem in any tier. That then
+  blocks the next tier (brick_test.py:1890 through 2117) and ordinary cleanup (2421). BRICK-TEST.md:32-34 says 'Neither
+  a P1 nor a P2 failure invalidates P0, blocks cleanup or fences bonus passes', and :344-345 and :693-697 agree. Lines
+  :774 and :1008-1011 say any automation or tool failure stops the attempt. The discard-failed route works around it.
+  Bucket: `other`. The bucket fits, with one of the larger effects among the tooling findings.
+- Decision: One question settled 52 findings: "How much should be spent on faults in the maintainer's own tools?" The
+  maintainer chose "Fix what gives a wrong result, touches your own settings or gets stuck, drop the rest" on
+  2026-12-24: Keeps the November 21 rule and counts a check that passes wrongly as corrupt evidence. For this finding
+  that means `fix code`.
+- Completion criteria: Mark the run failed only for errors in the top tier and for permission blocks, record the others
+  as could not run, and align the guide's stop wording. About 40 lines, tests included.
+- Execution: Fixed as decided. Change `ponkkoyv`, bookmark
+  `plan/tools-release-checks/06-lesser-tool-errors`,
+  [#6402](https://github.com/scode/farhelm/pull/6402/changes).
