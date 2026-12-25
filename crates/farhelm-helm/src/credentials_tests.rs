@@ -424,7 +424,8 @@ async fn raw_upgrade_state(
 /// when null), turns launch Subscription stamps into null and legacy
 /// Subscription stamps into `"Absent"`. Schema 109 also invalidates Cleared
 /// and Endpoint Claude launch stamps on recipe hosts, since either could
-/// predate an unrecorded subscription delivery. Unrelated fields survive,
+/// predate an unrecorded subscription delivery, and schema 115 forgets every
+/// known GitHub stamp there (R-FZTH7). Unrelated fields survive,
 /// and records needing no change, null and malformed records stay byte for
 /// byte. Replaying the steps through a version-only rewind changes nothing.
 #[farhelm_testtrace::test]
@@ -664,6 +665,7 @@ async fn schema_107_drops_subscription_logins_and_preserves_everything_else() {
     fields.remove("codex_auth");
     fields.insert("claude".into(), "Absent".into());
     fields.insert("claude_environment".into(), serde_json::Value::Null);
+    fields.insert("github".into(), serde_json::Value::Null);
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&record(0).unwrap()).unwrap(),
         expected
@@ -680,6 +682,7 @@ async fn schema_107_drops_subscription_logins_and_preserves_everything_else() {
     );
     let mut expected = serde_json::from_str::<serde_json::Value>(modern_record).unwrap();
     expected["claude_environment"] = serde_json::Value::Null;
+    expected["github"] = serde_json::Value::Null;
     for index in [2, 3] {
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&record(index).unwrap()).unwrap(),

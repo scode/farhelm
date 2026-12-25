@@ -243,6 +243,21 @@ impl E2eProvisioningBackend {
 
 #[async_trait]
 impl ProvisioningBackend for E2eProvisioningBackend {
+    async fn remove_temporary_copies(
+        &self,
+        target: &ProvisioningTarget,
+        _directory: &Path,
+        prefix: &str,
+    ) -> Result<(), BackendFailure> {
+        let event = if prefix.starts_with(".agent-credentials") {
+            "sweep-agent-credentials-copies"
+        } else {
+            "sweep-github-token-copies"
+        };
+        self.action(target, event).await?;
+        Ok(())
+    }
+
     async fn remove_owned_file(
         &self,
         target: &ProvisioningTarget,

@@ -148,8 +148,9 @@ this module implements.
 
 - R-4FXJF: `SyncCredentialFile` is full-authority and declared-helm only, serialized off the reader behind a monotonic
   delivering-connection fence (`CredentialFileReplaced`) and per-slot nonzero order (`CredentialFileBehind`), writing or
-  removing only its slot atomically (0600), keeping authority and content-validation refusals fixed while reporting OS
-  I/O errors on write/remove failures, and never logging or echoing content (detail).
+  removing only its slot atomically (0600) and clearing that slot's leftover staged copies, keeping authority and
+  content-validation refusals fixed while reporting OS I/O errors on write/remove failures, and never logging or echoing
+  content (detail).
 
 **Attachments**
 
@@ -382,14 +383,20 @@ independently. The slots' orders are kept in memory only, for the same reason as
 
 Content the supervisor's own reader of that file would refuse is refused, not installed, because installing it would
 turn a delivery the helm saw succeed into launches that fail later. A removal fsyncs the directory, so a crash cannot
-bring back a credential the helm has recorded as withdrawn. Authority, order-zero, and content-validation refusals are
-fixed text so credential content is never echoed; file write/remove I/O failures may include the OS I/O error (error
-kind / errno, never content) in both the log and the Error reply (R-4Z3DG).
+bring back a credential the helm has recorded as withdrawn. Once a request passes the fence and the order check, its
+file operation starts by removing the slot's own staged copies (`.<name>.tmp-<uuid>`) that an interrupted write left.
+The directory fsync covers them. A copy that cannot be removed fails the request, whose order counts as tried. A request
+answered Replaced or Behind removes nothing. Authority, order-zero, and content-validation refusals are fixed text so
+credential content is never echoed; file write/remove I/O failures may include the OS I/O error (error kind / errno,
+never content) in both the log and the Error reply (R-4Z3DG).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/credential_files.rs::a_delivery_installs_and_replaces_the_exact_private_file,
 test:crates/farhelm-supervisor/src/service/credential_files.rs::a_removal_unlinks_only_its_slot_and_tolerates_absence,
 test:crates/farhelm-supervisor/src/service/credential_files.rs::removing_an_absent_file_still_syncs_the_directory,
+test:crates/farhelm-supervisor/src/service/credential_files.rs::a_request_removes_its_slots_staged_copies,
+test:crates/farhelm-supervisor/src/service/credential_files.rs::a_request_that_is_not_tried_leaves_staged_copies,
+test:crates/farhelm-supervisor/src/service/credential_files.rs::a_staged_copy_that_cannot_be_removed_fails_the_request,
 test:crates/farhelm-supervisor/src/service/credential_files.rs::refused_content_leaves_the_installed_file_and_is_never_echoed,
 test:crates/farhelm-supervisor/src/service/credential_files.rs::failed_file_operations_report_the_os_error_without_the_token,
 test:crates/farhelm-supervisor/src/service/credential_files.rs::a_request_ordered_before_an_applied_one_is_behind_and_leaves_the_file,

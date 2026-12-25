@@ -118,7 +118,8 @@ R-..." adds only what this module does past that product rule.
 - R-FZTH7: Each host's nonsecret delivery record (`hosts.tensorlake_credential_delivery`) is read and written at runtime
   only by the delivery component, except that identity adoption removes its state-file stamps. A schema upgrade may
   rewrite or remove stamps for retired credentials or invalidate stamps to force reconciliation (R-VRQS8). Schema 111
-  invalidates tokenless Claude launch stamps on recipe and ordinary SSH hosts.
+  invalidates tokenless Claude launch stamps on recipe and ordinary SSH hosts. Schema 115 invalidates every environment
+  host's Claude launch and GitHub stamps once, so credentials left behind earlier are removed.
 
 **Connections and replacement pushes**
 
@@ -462,12 +463,19 @@ These schema upgrades in `store.rs` depend on the record's JSON field names (R-V
   stamp cannot distinguish an empty token from the placeholder (R-ZCNA5). Recipe hosts and ordinary SSH hosts both need
   the shared file refreshed on reconnect. The `json_valid` guard skips malformed records. Replaying the step would
   invalidate current tokenless stamps too.
+- Schema 115 sets every known `$.claude_environment` and `$.github` stamp on an environment host to null, so its next
+  connection writes or removes both files and removes leftover copies. Earlier releases could record a stamp that did
+  not match the host. `$.codex_environment` stays, since it still guards early setup. Ordinary SSH hosts are not
+  touched. gh's Git helper setup therefore runs once more where a token is selected (R-GEKT5). The `json_valid` guard
+  skips malformed records.
 
 enforced_by:
 test:/crates/farhelm-helm/src/credentials_tests.rs::schema_107_drops_subscription_logins_and_preserves_everything_else,
 test:/crates/farhelm-helm/src/store.rs::schema_109_refreshes_a_container_once_and_leaves_its_ssh_place_alone,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::schema_111_refreshes_tokenless_claude_on_recipe_hosts_once,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::schema_111_refreshes_tokenless_claude_on_ssh_hosts_once,
+test:/crates/farhelm-helm/src/store.rs::schema_115_forgets_every_environment_hosts_deliveries_once,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::schema_115_removes_credentials_an_earlier_release_left_behind_once,
 review
 
 ### R-XVWGW: The connection's lifetime lease
@@ -606,8 +614,8 @@ The command is token-free. A missing gh completes the slot without a warning (R-
 the token file is sent (R-0FYHC) until this step succeeds, so after a failure the next delivery sends the token file
 again, or removes it if no token is chosen by then. Whether the step runs is decided from the stamp as it was before the
 send, so it can run once more on a host that had completed it whenever that stamp was forgotten: after an interrupted
-delivery, a take-over or an adoption. Endpoint stamps committed earlier stay successful. On an ordinary SSH host the
-GitHub slot installs or removes only the token file (R-2DMB9).
+delivery, a take-over, an adoption or a schema step (R-FZTH7). Endpoint stamps committed earlier stay successful. On an
+ordinary SSH host the GitHub slot installs or removes only the token file (R-2DMB9).
 
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_failed_gh_setup_keeps_the_file_and_retries_only_the_unfinished_slot,

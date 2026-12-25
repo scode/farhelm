@@ -168,10 +168,6 @@ consequences.
   cleanup owed after a Take over lives only in memory (`credential_delivery.rs:1000`), so a helm exit before it finishes
   leaves the other helm's API key or GitHub token in use with no warning.
 
-- [`interrupted-delivery-leaves-token-copy.md`](interrupted-delivery-leaves-token-copy.md) — A credential delivery cut
-  off partway leaves a temporary copy of the token on the host, and withdrawal deletes only the final file
-  (`credential_delivery.rs:1983`, `credential_files.rs:277`).
-
 - [`mac-uninstall-deletes-oddly-named-mount.md`](mac-uninstall-deletes-oddly-named-mount.md) — On a remote Mac,
   Uninstall's mount check (`provisioning/macos.rs:407`) silently skips a volume whose mount line has a second `on` or
   ` (`, so `rm -rf` deletes the files on it when it sits in Farhelm's folder (`R-KKKEH`).
@@ -823,10 +819,6 @@ consequences.
 - [`trailing-service-core-manifest-omits-agent-credentials.md`](trailing-service-core-manifest-omits-agent-credentials.md)
   — Spec manifest: `crates/farhelm-supervisor/src/service/core/CONTRACT.md:4` still omits `environments-credentials` and
   `crates/SHARED/agent-credentials.md` participation after `#5366`.
-
-- [`trailing-agent-credentials-shared-omits-provisioning.md`](trailing-agent-credentials-shared-omits-provisioning.md) —
-  Spec manifest: `crates/SHARED/agent-credentials.md:2` omits `crates/farhelm-helm/src/provisioning` from its
-  `participants` list.
 
 - [`trailing-5366-manifests-omit-direct-depends-edges.md`](trailing-5366-manifests-omit-direct-depends-edges.md) — Spec
   manifests: four manifests touched in `#5366` (`service/core/host_launch`, `service/capture`, `procs`, `layers`) still

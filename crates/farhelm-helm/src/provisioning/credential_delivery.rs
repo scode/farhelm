@@ -1900,7 +1900,8 @@ impl CredentialDelivery {
 
     /// Replace (`Some`) or remove (`None`) one of Farhelm's private state files
     /// on the host, atomically and with mode 0600 either way. `Ok` means the
-    /// file holds this content (or is gone); over the supervisor connection
+    /// file holds this content, or that it and every copy an interrupted
+    /// delivery left are gone; over the supervisor connection
     /// that may have taken a resend above another helm's order
     /// ([`Self::sync_over_connection`]).
     ///
@@ -1960,9 +1961,17 @@ impl CredentialDelivery {
                         .await
                         .map_err(|error| error.redacted_reason(wording.install))?;
                 } else {
-                    backend
-                        .remove_owned_file(target, &path)
-                        .await
+                    // An install cut off halfway leaves the credential in a
+                    // temporary copy, so removing the file alone would not
+                    // withdraw it (R-42X20). A failed sweep does not keep the
+                    // file: that is what new sessions read. An install
+                    // needs no such step, since it sweeps these copies itself.
+                    let swept = backend
+                        .remove_temporary_copies(target, state_dir, wording.temporary)
+                        .await;
+                    let removed = backend.remove_owned_file(target, &path).await;
+                    removed
+                        .and(swept)
                         .map_err(|error| format!("{} — {}", wording.remove, error.rendered()))?;
                 }
                 Ok(())

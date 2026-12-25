@@ -629,6 +629,31 @@ mod tests {
                 .expect("a prepared fixture peer"))
         }
 
+        async fn remove_temporary_copies(
+            &self,
+            _target: &ProvisioningTarget,
+            directory: &Path,
+            prefix: &str,
+        ) -> Result<(), BackendFailure> {
+            self.record(if prefix.starts_with(".agent-credentials") {
+                "sweep-agent-credentials-copies"
+            } else {
+                "sweep-github-token-copies"
+            })?;
+            // The fixture's own directory may not exist yet, as on a host
+            // nothing was delivered to.
+            if self.stateful.load(std::sync::atomic::Ordering::SeqCst)
+                && let Ok(mut entries) = tokio::fs::read_dir(directory).await
+            {
+                while let Some(entry) = entries.next_entry().await.unwrap() {
+                    if entry.file_name().to_str().unwrap().starts_with(prefix) {
+                        tokio::fs::remove_file(entry.path()).await.unwrap();
+                    }
+                }
+            }
+            self.reply()
+        }
+
         async fn remove_owned_file(
             &self,
             _target: &ProvisioningTarget,
@@ -14249,6 +14274,111 @@ if gate.exists():
         );
         assert!(!script.contains("find "));
         assert!(!script.contains("rm -rf"));
+    }
+
+    /// Why it matters: withdrawing a credential runs this sweep in the
+    /// supervisor's state directory, beside other files, and reports the
+    /// credential gone on its word.
+    ///
+    /// Specified, running the real script: only regular files named with the
+    /// given prefix and a canonical UUID go; another file's copy, a near match
+    /// and a symlink stay. In a directory that refuses unlinks, or one that
+    /// cannot be listed, the failure is returned, and a directory that does not
+    /// exist has nothing to remove.
+    #[cfg(unix)]
+    #[farhelm_testtrace::test]
+    async fn removing_temporary_copies_is_narrow_and_reports_failure() {
+        const PREFIX: &str = ".github-token.farhelm-tmp-";
+        let root = tempfile::tempdir().unwrap();
+        let backend = test_system_backend(root.path());
+        let target = ProvisioningTarget::Local;
+        let state = root.path().join("far helm's state");
+        ProvisioningBackend::remove_temporary_copies(&backend, &target, &state, PREFIX)
+            .await
+            .expect("nothing to remove");
+
+        std::fs::create_dir(&state).unwrap();
+        let named = |prefix: &str| state.join(format!("{prefix}{}", uuid::Uuid::new_v4()));
+        let copies = [named(PREFIX), named(PREFIX)];
+        let keep = [
+            state.join("github-token"),
+            named(".agent-credentials.farhelm-tmp-"),
+            state.join(format!("{PREFIX}not-a-uuid")),
+        ];
+        for path in copies.iter().chain(&keep) {
+            std::fs::write(path, b"fictional").unwrap();
+        }
+        let link = named(PREFIX);
+        std::os::unix::fs::symlink(&keep[0], &link).unwrap();
+
+        set_mode(&state, 0o500).await.unwrap();
+        assert!(
+            std::fs::remove_file(&copies[0]).is_err(),
+            "premise: the directory refuses unlinks (not running as root)"
+        );
+        // 0o300 allows the unlink but hides the names the sweep looks for.
+        for mode in [0o500, 0o300] {
+            set_mode(&state, mode).await.unwrap();
+            let failed =
+                ProvisioningBackend::remove_temporary_copies(&backend, &target, &state, PREFIX)
+                    .await;
+            set_mode(&state, 0o700).await.unwrap();
+            assert!(
+                failed
+                    .expect_err("a copy is still there")
+                    .rendered()
+                    .contains("removing the file on the host"),
+                "{mode:o}"
+            );
+            assert!(copies.iter().all(|copy| copy.exists()), "{mode:o}");
+        }
+
+        ProvisioningBackend::remove_temporary_copies(&backend, &target, &state, PREFIX)
+            .await
+            .unwrap();
+        for copy in &copies {
+            assert!(!copy.exists(), "{} stayed", copy.display());
+        }
+        for path in &keep {
+            assert!(path.is_file(), "{} was removed", path.display());
+        }
+        assert!(
+            std::fs::symlink_metadata(&link).is_ok(),
+            "the symlink stays"
+        );
+    }
+
+    /// Why it matters: a credential is recorded as withdrawn when this script
+    /// succeeds, and never looked for again. A host where the name check itself
+    /// cannot run must not read as a host without copies.
+    ///
+    /// Specified, running the real script with only `rm` on the child's
+    /// `PATH`: a leftover copy stays and the script fails.
+    #[cfg(unix)]
+    #[farhelm_testtrace::test]
+    fn an_orphan_cleanup_that_cannot_check_names_fails() {
+        const PREFIX: &str = ".github-token.farhelm-tmp-";
+        let root = tempfile::tempdir().unwrap();
+        let (bin, state) = (root.path().join("bin"), root.path().join("state"));
+        std::fs::create_dir(&bin).unwrap();
+        std::fs::create_dir(&state).unwrap();
+        std::os::unix::fs::symlink("/bin/rm", bin.join("rm")).unwrap();
+        let copy = state.join(format!("{PREFIX}{}", uuid::Uuid::new_v4()));
+        std::fs::write(&copy, b"fictional").unwrap();
+        let script = orphan_cleanup_script(&state, PREFIX).unwrap();
+        let run = |path: &Path| {
+            std::process::Command::new("/bin/sh")
+                .args(["-c", &script])
+                .env("PATH", path)
+                .output()
+                .unwrap()
+                .status
+        };
+
+        assert!(!run(&bin).success(), "grep is missing");
+        assert!(copy.exists(), "premise: nothing removed the copy");
+        assert!(run(Path::new("/usr/bin:/bin")).success());
+        assert!(!copy.exists(), "premise: the script works with grep");
     }
 
     /// Local convergence streams hashes, installs one immutable payload

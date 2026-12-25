@@ -559,7 +559,9 @@ impl Fixture {
                             | "write-claude-onboarding"
                             | "wrote-claude-settings"
                             | "wrote-agent-credentials"
+                            | "sweep-agent-credentials-copies"
                             | "remove-agent-credentials"
+                            | "sweep-github-token-copies"
                             | "remove-github-token"
                             | "configure-github-helper"
                     )
@@ -2876,8 +2878,10 @@ async fn preparation_refusal_never_checkpoints_or_creates_a_host_clone() {
                     "read-agent-settings"
                         | "wrote-claude-settings"
                         | "wrote-agent-credentials"
+                        | "sweep-agent-credentials-copies"
                         | "remove-agent-credentials"
                         | "configure-github-helper"
+                        | "sweep-github-token-copies"
                         | "remove-github-token"
                 )
             )),

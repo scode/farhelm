@@ -26,6 +26,9 @@ rule.
   rows, whose cause is unknown) and the nullable `preferences.idle_auto_suspend_minutes`. Only the preference travels in
   a configuration bundle.
 
+- 2026-12-24 (R-D550Q): helm schema 115 forgot every environment host's Claude launch and GitHub delivery stamps, the
+  one-time check for leftover credentials that the maintainer adopted at planning of `removed-credentials-stay-removed`.
+
 ## Decisions
 
 - 2026-12-22 (R-XQSR9): the maintainer confirmed new limits on a configuration bundle, on export as well as import: 32

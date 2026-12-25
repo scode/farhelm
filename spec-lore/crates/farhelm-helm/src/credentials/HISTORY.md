@@ -28,6 +28,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   kept those stamps until success because setup reads them: only Claude's stamp is cleared, and setup reads Codex's.
   Source: triage outcome `lost-delivery-reply-keeps-withdrawn-credential.md`.
 
+- 2026-12-24 (R-FZTH7, R-GEKT5): the maintainer adopted a one-time check for credentials that earlier releases left on
+  sandboxes and containers. Schema 115 makes it by forgetting what those hosts were delivered. That gh's Git setup can
+  run once more there follows from it, and is the plan's choice: preventing it would need a new marker. Source: planning
+  page of `removed-credentials-stay-removed`.
+
 ## Protocol and schema changes
 
 - undated (R-XSVRY, R-ZVWEX): protocol 85 moved Claude recipe credentials from settings-file keys to injection from the

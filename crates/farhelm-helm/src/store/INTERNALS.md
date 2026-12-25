@@ -12,9 +12,10 @@ environment host row (R-SQ5AE) are stated here.
 - R-VQGS2: Owning helm-store opens try WAL before migrations and continue in the current mode with a warning if that
   fails; non-owning opens never convert.
 - R-R87KW: Schema migration and local-row setup are atomic or repeatable database-only work.
-- R-D550Q: Schemas 107, 109 and 111 rewrite stored JSON under `json_valid` guards. Their paths never follow later
+- R-D550Q: Schemas 107, 109, 111 and 115 rewrite stored JSON under `json_valid` guards. Their paths never follow later
   renames and current code must accept what they write. Only 107 is safe to replay unchanged. Schema 111 invalidates
-  tokenless Claude launch stamps on all hosts, including ordinary SSH hosts.
+  tokenless Claude launch stamps on all hosts, including ordinary SSH hosts. Schema 115 invalidates every environment
+  host's Claude launch and GitHub stamps.
 - R-P98PP: The separate checkout-config CLI opener keeps FULL sync.
 - R-CEPQG: Shared read-write opens set the supervisor's 6 MiB journal size limit at WAL rewind.
 - R-68XSY: Owning opens refresh planner statistics as needed and log store sizes after schema setup.
@@ -72,10 +73,15 @@ hosts and ordinary SSH hosts reconcile the shared file on reconnect (R-FZTH7), r
 selection still calls for it. Keep the schema-110 paths and accept the null on read. Replaying this step would also
 invalidate current tokenless Claude stamps.
 
+Schema 115 sets `$.claude_environment` and `$.github` to null in every valid delivery record of an environment host
+(R-FZTH7). Its paths name the schema-114 keys and current decoding must accept the nulls. Replaying it would clear
+stamps that current delivery wrote.
+
 enforced_by:
 test:crates/farhelm-helm/src/credentials_tests.rs::schema_107_drops_subscription_logins_and_preserves_everything_else,
 test:crates/farhelm-helm/src/store.rs::schema_109_refreshes_a_container_once_and_leaves_its_ssh_place_alone,
-test:crates/farhelm-helm/src/store.rs::schema_111_invalidates_only_explicitly_tokenless_claude_stamps, review
+test:crates/farhelm-helm/src/store.rs::schema_111_invalidates_only_explicitly_tokenless_claude_stamps,
+test:crates/farhelm-helm/src/store.rs::schema_115_forgets_every_environment_hosts_deliveries_once, review
 
 ### R-P98PP: The checkout-config CLI keeps FULL
 

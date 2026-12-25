@@ -465,6 +465,26 @@ pub(crate) trait ProvisioningBackend: Send + Sync {
         crate::ssh::tailscale::TailscaleSshAccess::prepare(state_dir, destination).await
     }
 
+    /// Remove the temporary copies that interrupted installs left in
+    /// `directory`: the regular files named `prefix` and a canonical UUID.
+    ///
+    /// Every install already sweeps its destination's copies, but as well as
+    /// it can, only logging a failure. Withdrawing a credential needs the
+    /// answer: it is not done while a copy of the secret is still there
+    /// (R-42X20). The caller must own the prefix and keep installs of that file
+    /// out meanwhile.
+    async fn remove_temporary_copies(
+        &self,
+        _target: &ProvisioningTarget,
+        _directory: &Path,
+        _prefix: &str,
+    ) -> Result<(), BackendFailure> {
+        Err(BackendFailure::new(
+            "this backend cannot remove the managed credential file",
+            "",
+        ))
+    }
+
     /// Remove one Farhelm-owned credential file. Absence is already clean.
     async fn remove_owned_file(
         &self,
@@ -1973,11 +1993,17 @@ pub(super) const REMOTE_RUNTIME_PREFIX: &str = "if [ -z \"${XDG_RUNTIME_DIR-}\" 
 mod tensorlake_backend;
 
 /// Render the bounded remote sweep used for one destination directory.
+///
+/// Its exit status is the proof that no copy is left: withdrawing a credential
+/// records the withdrawal on it (R-42X20). So the script fails when it cannot
+/// list an existing directory, cannot check a name (`grep` missing or killed
+/// is not "no match") or cannot remove a copy, and it tries the remaining
+/// copies first. A directory that does not exist holds no copies.
 pub(super) fn orphan_cleanup_script(parent: &Path, prefix: &str) -> anyhow::Result<String> {
     let parent = shell_path(parent)?;
     let prefix = crate::ssh::shell_quote(prefix);
     Ok(format!(
-        "prefix={prefix}; for path in {parent}/\"$prefix\"*; do [ -f \"$path\" ] && [ ! -L \"$path\" ] || continue; base=${{path##*/}}; suffix=${{base#\"$prefix\"}}; printf '%s' \"$suffix\" | grep -Eq '^[0-9a-f]{{8}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{12}}$' || continue; rm -f -- \"$path\" || exit 1; done",
+        "prefix={prefix}; if [ -e {parent} ]; then [ -r {parent} ] && [ -x {parent} ] || exit 1; fi; failed=0; for path in {parent}/\"$prefix\"*; do [ -f \"$path\" ] && [ ! -L \"$path\" ] || continue; base=${{path##*/}}; suffix=${{base#\"$prefix\"}}; printf '%s' \"$suffix\" | grep -Eq '^[0-9a-f]{{8}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{12}}$'; case $? in 0) rm -f -- \"$path\" || failed=1 ;; 1) ;; *) failed=1 ;; esac; done; exit $failed",
     ))
 }
 
@@ -2771,6 +2797,21 @@ fn handshake_io_failure(error: &std::io::Error) -> bool {
 
 #[async_trait]
 impl ProvisioningBackend for SystemBackend {
+    async fn remove_temporary_copies(
+        &self,
+        target: &ProvisioningTarget,
+        directory: &Path,
+        prefix: &str,
+    ) -> Result<(), BackendFailure> {
+        // The same words as for the file itself: a failure ends up in the host's warning, where which of its files
+        // could not be removed makes no difference to what the user does next.
+        let context = "removing the file on the host";
+        let script = orphan_cleanup_script(directory, prefix)
+            .map_err(|error| BackendFailure::new(context, error.to_string()))?;
+        self.require_shell(target, &script, context).await?;
+        Ok(())
+    }
+
     async fn remove_owned_file(
         &self,
         target: &ProvisioningTarget,

@@ -1,5 +1,5 @@
 +++
-participants = ["crates/farhelm-common","crates/farhelm-helm/src/credentials","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/checkouts","crates/farhelm-proto","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm"]
+participants = ["crates/farhelm-common","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/provisioning","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/checkouts","crates/farhelm-proto","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm"]
 parts = ["environments-credentials", "harness-claude"]
 +++
 
@@ -22,13 +22,13 @@ reads them at spawn. Which credentials a user can pick, and where, is the enviro
   ignore the resulting bearer header.
 - R-WPGZ2: The helm sends the extended agent-credentials file only after a compatible supervisor (protocol 87 or later)
   connects; until then setup may write the old Claude-only format and leaves a delivered combined file alone.
-- R-5XH5Y: An empty credential snapshot unlinks the owned agent-credentials file.
+- R-5XH5Y: An empty credential snapshot unlinks the owned agent-credentials file and Farhelm's staged copies of it.
 
 **The GitHub token file**
 
 - R-EAJ19: The GitHub slot atomically installs a 0600 token file, through stdin (environment hosts) or
   `SyncCredentialFile` (ordinary SSH hosts), at the shared `github-token` path in the supervisor's state directory, or
-  unlinks only that file for None.
+  for None, unlinks only that file and Farhelm's staged copies of it.
 - R-EWAC4: The supervisor's token reader trims the file, rejects an unreadable file with the OS I/O error (never file
   contents) and empty, NUL-containing or invalid-UTF-8 values with fixed errors; a missing file leaves the child
   environment ordinary.
@@ -75,17 +75,22 @@ test:crates/farhelm-common/src/recipe_credentials.rs::codex_endpoint_and_token_a
 
 ### R-5XH5Y: An empty snapshot removes the file
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_removal_is_not_done_while_a_leftover_copy_stays,
+test:crates/farhelm-supervisor/src/service/credential_files.rs::a_request_removes_its_slots_staged_copies, review
 
 ### R-EAJ19: The GitHub token file
 
 Beyond R-15CW7 (a recipe's GitHub block selects None or a GitHub-token name): recipes and ordinary SSH hosts persist
 optional `github_token_credential` names. The GitHub slot atomically installs 0600 bytes at `github_token::host_file` of
-the supervisor's state directory, the shared `github-token` basename, or unlinks only that file for None: through stdin
-on environment hosts, and through the supervisor's `SyncCredentialFile` handler on ordinary SSH hosts.
+the supervisor's state directory, the shared `github-token` basename, or, for None, unlinks only that file and Farhelm's
+staged copies of it: through stdin on environment hosts, and through the supervisor's `SyncCredentialFile` handler on
+ordinary SSH hosts.
 
 enforced_by:
-test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::github_delivery_replaces_on_push_and_removes_on_reconnect
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::github_delivery_replaces_on_push_and_removes_on_reconnect,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_removal_is_not_done_while_a_leftover_copy_stays,
+test:crates/farhelm-supervisor/src/service/credential_files.rs::a_request_removes_its_slots_staged_copies
 
 ### R-EWAC4: Reading the GitHub token file
 
