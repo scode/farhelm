@@ -1,7 +1,7 @@
 # The helm's session routes: internals
 
 Rules for changing how the session routes resolve their target, record what a mutation did, compose Replace, carry the
-one-time initial prompt, open saved files and keep tunnel listeners.
+one-time initial prompt, open saved files, clean up staged downloads and keep tunnel listeners.
 
 ## Summary
 
@@ -31,6 +31,7 @@ one-time initial prompt, open saved files and keep tunnel listeners.
 
 - R-93WEZ: The helm reads the open list for each stat hint and again at open time; the opener sees only the new local
   save.
+- R-BC6W2: Download staging leftovers from earlier builds, crashes and force-quits are not reclaimed (accepted gap).
 
 **Tunnel listeners**
 
@@ -121,6 +122,18 @@ test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_with_body_forwards_its
 The choice or the file can change after hover.
 
 enforced_by: test:crates/farhelm-helm/src/downloads.rs::stat_exposes_open_hint_only_with_native_capability, review
+
+### R-BC6W2: Download staging is cleaned only on quit
+
+An instance of R-7NVTN (crash and force-quit leftovers stay uncovered by default). The desktop app's quit handler
+(`crates/farhelm-desktop/src/lib.rs`) removes only this process's own staging directories
+(`crates/farhelm-helm/src/downloads.rs`). The temporary file of a configuration export is R-BX66A's.
+
+Accepted: the process that is quitting knows exactly which directories are its own, while a sweep at a later start would
+have to tell a live owner's directories from abandoned ones, including those older builds wrote. Leaving these leftovers
+is the default the maintainer confirmed on 2026-10-20.
+
+enforced_by: review
 
 ### R-71PG1: Tunnel listener binds
 

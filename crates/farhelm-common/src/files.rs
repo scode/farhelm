@@ -91,7 +91,7 @@
 //!
 //! # The fault-injection seam
 //!
-//! [`FaultSeam`] MEDIATES the four operations a staged write performs —
+//! [`FaultSeam`] MEDIATES the operations a staged write performs —
 //! it does not merely observe them after the fact. `write_staged` calls
 //! `seam.write(..)`, `seam.fsync_file(..)`, `seam.rename(..)` or
 //! `seam.link(..)`, and `seam.fsync_dir(..)` instead of calling
@@ -145,6 +145,14 @@
 //!   filesystem's own atomicity rather than by a check-then-create the
 //!   other uploader could interleave with.
 //!
+//! A stream that publishes into a folder of the user's rather than one of
+//! Farhelm's own ([`StagedStream::publish_on_any_drive`]: a desktop save into
+//! Downloads) has a second way for a drive without hard links, such as exFAT
+//! or FAT. It creates the free name as an empty file, which also fails
+//! `EEXIST`, and renames the staged file over it. The content still appears
+//! whole and no file that was there before is touched, but for a moment the
+//! name holds an empty file (R-SH24Q, with its accepted gap).
+//!
 //! Durability sits at the best-effort-atomic tier: the temp file is
 //! fsync'd before publication (so a torn file is never observable at the
 //! published path) and the directory is not (a crash mid-upload simply
@@ -176,7 +184,7 @@ use std::io::{self, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-/// Mediates the four filesystem operations a staged write performs,
+/// Mediates the filesystem operations a staged write performs,
 /// rather than merely being notified after each one — see the module
 /// docs' "fault-injection seam" section for why that distinction is
 /// load-bearing, not stylistic. Every method's default body IS the real
@@ -209,7 +217,9 @@ pub trait FaultSeam {
 
     /// Publish by RENAMING the temp file over the destination — durability-
     /// bearing and best-effort-atomic tiers, both of which REPLACE
-    /// whatever was previously at the destination.
+    /// whatever was previously at the destination. A [`StagedStream`] that
+    /// found no hard links renames too, over the empty file it just
+    /// [reserved](Self::reserve) there.
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
         fs::rename(from, to)
     }
@@ -220,6 +230,18 @@ pub trait FaultSeam {
     /// replace it.
     fn link(&self, from: &Path, to: &Path) -> io::Result<()> {
         fs::hard_link(from, to)
+    }
+
+    /// Take a destination name by creating an empty file there, which fails
+    /// with `EEXIST` when the name is taken. The first half of publishing a
+    /// [`StagedStream`] on a drive without hard links.
+    fn reserve(&self, path: &Path) -> io::Result<()> {
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+            .map(drop)
     }
 
     /// `fsync` the destination's parent directory, forcing the `rename`'s
@@ -240,9 +262,10 @@ pub trait FaultSeam {
     /// Remove a staged temp file this call owns, on the failure path (or,
     /// for [`StagedStream`], on the abort path — an abandoned upload's
     /// temp is debris the moment the transfer gives up, not at the next
-    /// startup sweep).
+    /// startup sweep). The empty file a [`StagedStream`] reserved for a rename
+    /// that then failed goes the same way.
     ///
-    /// Mediated like the other four so a test can prove the CLEANUP half
+    /// Mediated like the others so a test can prove the CLEANUP half
     /// of the contract as well as the publish half: that a failed write is
     /// followed by a removal at all, and that a removal which itself fails
     /// is folded into the returned error rather than silently dropped.
@@ -402,13 +425,24 @@ fn remove_temp_after_failure(
     seam: &dyn FaultSeam,
     original: io::Error,
 ) -> io::Error {
-    match seam.remove_temp(temp_path) {
+    remove_after_failure("staged temp file", temp_path, seam, original)
+}
+
+/// [`remove_temp_after_failure`] for any file this call made; `what` names it
+/// in the error when it can't be removed.
+fn remove_after_failure(
+    what: &str,
+    path: &Path,
+    seam: &dyn FaultSeam,
+    original: io::Error,
+) -> io::Error {
+    match seam.remove_temp(path) {
         Ok(()) => original,
         Err(cleanup_error) => io::Error::new(
             original.kind(),
             format!(
-                "{original}; could not remove staged temp file {}: {cleanup_error}",
-                temp_path.display()
+                "{original}; could not remove {what} {}: {cleanup_error}",
+                path.display()
             ),
         ),
     }
@@ -561,10 +595,11 @@ pub async fn write_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
 ///
 /// The lifecycle is explicit on purpose: [`create`](Self::create) stages
 /// the temp file, [`write_chunk`](Self::write_chunk) appends, and exactly
-/// one of [`publish_no_clobber`](Self::publish_no_clobber) or
-/// [`abandon`](Self::abandon) ends it. Both consume `self`, so a
+/// one of [`publish_no_clobber`](Self::publish_no_clobber),
+/// [`publish_on_any_drive`](Self::publish_on_any_drive) or
+/// [`abandon`](Self::abandon) ends it. All consume `self`, so a
 /// half-finished stream is not a value a caller can accidentally keep
-/// using. Both attempt staging cleanup; neither removes a published file.
+/// using. All attempt staging cleanup; none removes a published file.
 ///
 /// ## The temp file's fate is not left to the caller's diligence
 ///
@@ -585,11 +620,13 @@ pub async fn write_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// (`farhelm_supervisor::attachments::sweep_staging`) is the backstop for debris and for
 /// the case no in-process cleanup can cover at all,
 /// a hard crash (`farhelm_supervisor::attachments::reconcile_at_startup`). What never
-/// varies is the other half: nothing partial is ever published.
+/// varies is the other half: nothing partial is ever published. An empty file
+/// can be, for a moment or after a crash, but only by
+/// [`publish_on_any_drive`](Self::publish_on_any_drive).
 pub struct StagedStream {
-    /// `None` once the stream has been finished (published or abandoned)
-    /// or once a failure closed it, which is also what makes the
-    /// post-failure state inert rather than half-usable.
+    /// `None` once the content is [flushed](Self::flush), the stream has been
+    /// finished (published or abandoned) or a failure closed it, which is
+    /// also what makes the post-failure state inert rather than half-usable.
     file: Option<File>,
     temp_path: PathBuf,
     /// Where publication candidates are resolved — a DIFFERENT directory
@@ -660,7 +697,7 @@ impl StagedStream {
     pub fn write_chunk(&mut self, seam: &dyn FaultSeam, bytes: &[u8]) -> io::Result<()> {
         let Some(file) = self.file.as_mut() else {
             return Err(io::Error::other(
-                "this staged stream was already finished or failed",
+                "this staged stream was already flushed, finished or failed",
             ));
         };
         match seam.write(file, bytes) {
@@ -669,8 +706,26 @@ impl StagedStream {
         }
     }
 
-    /// Flush the staged content and publish it under the FIRST candidate
-    /// name that is not already taken, returning the published path.
+    /// Make the staged content durable and close it, so that what is left of
+    /// publishing works on names alone and is quick.
+    ///
+    /// Both ways to publish do it when the caller hasn't. Calling it first is
+    /// for a caller that publishes under a lock and must not hold it for as
+    /// long as a large file takes to flush.
+    /// Nothing can be written afterwards, and a failure ends the stream as a
+    /// failed write does.
+    pub fn flush(&mut self, seam: &dyn FaultSeam) -> io::Result<()> {
+        let Some(file) = self.file.take() else {
+            return Err(io::Error::other(
+                "this staged stream was already flushed, finished or failed",
+            ));
+        };
+        seam.fsync_file(&file).map_err(|e| self.fail(seam, e))
+    }
+
+    /// Flush the staged content, unless [`flush`](Self::flush) already did,
+    /// and publish it under the FIRST candidate name that is not already
+    /// taken, returning the published path.
     ///
     /// Publication is no-clobber by construction: each attempt is a
     /// `link`, which the kernel fails with `EEXIST` rather than replacing
@@ -683,31 +738,61 @@ impl StagedStream {
     ///
     /// `candidates` running out is a genuine failure (nothing published,
     /// temp cleaned), not a silent overwrite: the caller's sequence is
-    /// what decides how hard to try.
+    /// what decides how hard to try. So is every other error: once a link
+    /// succeeds this returns the path. The supervisor tells its peer that
+    /// nothing was stored on the strength of that (R-69QAJ).
     ///
     /// Once the link succeeds, the destination is an ordinary attachment.
     /// Abandoning the caller's wait cannot undo it: `Drop` and staging
     /// sweeps remove only the temp name. A caller that stops awaiting this
     /// operation cannot conclude that no file was published.
-    pub fn publish_no_clobber<I>(
+    pub fn publish_no_clobber<I>(self, seam: &dyn FaultSeam, candidates: I) -> io::Result<PathBuf>
+    where
+        I: IntoIterator<Item = String>,
+    {
+        self.publish(seam, candidates, false)
+    }
+
+    /// [`publish_no_clobber`](Self::publish_no_clobber) for a folder on
+    /// whatever drive the user keeps it on, which may have no hard links
+    /// (exFAT, FAT, some network shares).
+    ///
+    /// When the link fails for another reason than a taken name (systems
+    /// report a missing hard link feature with different errors), this takes
+    /// the name with an empty file and renames the staged file over it. That
+    /// is weaker. For a moment the name holds an empty file, which a crash can
+    /// leave behind. No file that was there before the reservation is touched,
+    /// but one that another program puts at that name between the two steps is
+    /// replaced, or removed when the rename fails (R-SH24Q's accepted gap).
+    /// Attachments promise never to show an empty file (R-8QVF2) and don't use
+    /// this. A drive that is really broken fails this way too, and that failure
+    /// is the one reported.
+    pub fn publish_on_any_drive<I>(self, seam: &dyn FaultSeam, candidates: I) -> io::Result<PathBuf>
+    where
+        I: IntoIterator<Item = String>,
+    {
+        self.publish(seam, candidates, true)
+    }
+
+    /// The body of both ways to publish. `any_drive` allows the reservation
+    /// and the rename where the hard link fails.
+    fn publish<I>(
         mut self,
         seam: &dyn FaultSeam,
         candidates: I,
+        any_drive: bool,
     ) -> io::Result<PathBuf>
     where
         I: IntoIterator<Item = String>,
     {
-        let Some(file) = self.file.take() else {
+        if self.finished {
             return Err(io::Error::other(
                 "this staged stream was already finished or failed",
             ));
-        };
-        if let Err(e) = seam.fsync_file(&file) {
-            return Err(self.fail(seam, e));
         }
-        // The descriptor's job is done once the content is durable; the
-        // publication below works purely on names.
-        drop(file);
+        if self.file.is_some() {
+            self.flush(seam)?;
+        }
 
         for candidate in candidates {
             let destination = self.publish_dir.join(&candidate);
@@ -723,8 +808,25 @@ impl StagedStream {
                     return Ok(destination);
                 }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) if !any_drive => return Err(self.fail(seam, e)),
+                Err(_) => {}
+            }
+            // No hard links here: take the name, then rename over it.
+            match seam.reserve(&destination) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(e) => return Err(self.fail(seam, e)),
             }
+            return match seam.rename(&self.temp_path, &destination) {
+                Ok(()) => {
+                    self.finished = true;
+                    Ok(destination)
+                }
+                Err(e) => {
+                    let e = remove_after_failure("the empty file", &destination, seam, e);
+                    Err(self.fail(seam, e))
+                }
+            };
         }
         Err(self.fail(
             seam,
@@ -764,8 +866,8 @@ impl StagedStream {
 }
 
 impl Drop for StagedStream {
-    /// The catch-all for a stream that ended without `publish_no_clobber`
-    /// or `abandon` — a panic, or an async task cancelled mid-transfer.
+    /// The catch-all for a stream that ended without being published or
+    /// abandoned — a panic, or an async task cancelled mid-transfer.
     ///
     /// Deliberately NOT seam-mediated and deliberately silent: `Drop` has
     /// nowhere to report to, and the seam exists to let tests fail an
@@ -1780,6 +1882,131 @@ mod tests {
              load-bearing"
         );
         std::fs::remove_file(&temp).unwrap();
+    }
+
+    /// A drive without hard links, which refuses them as Linux does on exFAT
+    /// and FAT volumes: with `EPERM`. Those volumes were seen to do the rest
+    /// for real, the exclusive create and the rename over it. `fails` names
+    /// operations that fail besides.
+    struct PlainDrive {
+        fails: &'static [&'static str],
+    }
+
+    impl PlainDrive {
+        fn run(&self, step: &str, real: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+            if self.fails.contains(&step) {
+                return Err(io::Error::other(format!("injected failure at {step}")));
+            }
+            real()
+        }
+    }
+
+    impl FaultSeam for PlainDrive {
+        fn link(&self, _: &Path, to: &Path) -> io::Result<()> {
+            // Linux looks at the name before it asks the filesystem.
+            let kind = if to.exists() {
+                io::ErrorKind::AlreadyExists
+            } else {
+                io::ErrorKind::PermissionDenied
+            };
+            Err(kind.into())
+        }
+        fn reserve(&self, path: &Path) -> io::Result<()> {
+            self.run("reserve", || RealFs.reserve(path))
+        }
+        fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+            self.run("rename", || RealFs.rename(from, to))
+        }
+        fn remove_temp(&self, path: &Path) -> io::Result<()> {
+            self.run("remove", || RealFs.remove_temp(path))
+        }
+    }
+
+    /// A stream that holds `mine`, beside a `shot.png` that was there before it.
+    fn beside_a_taken_name(dir: &Path, seam: &dyn FaultSeam) -> StagedStream {
+        std::fs::write(dir.join("shot.png"), b"theirs").unwrap();
+        let mut stream = StagedStream::create(&staging_under(dir), dir, "shot.png", seam).unwrap();
+        stream.write_chunk(seam, b"mine").unwrap();
+        stream
+    }
+
+    /// The candidates of [`beside_a_taken_name`]'s stream.
+    fn shots() -> [String; 2] {
+        ["shot.png".into(), "shot-1.png".into()]
+    }
+
+    /// A Downloads folder on an external drive is an ordinary setup, and every
+    /// save into one failed at its last step (R-SH24Q).
+    ///
+    /// Specified: where links are refused, the publication for any drive puts
+    /// the whole content under the first free name, leaves the file that had
+    /// the first name alone, and leaves nothing in staging.
+    #[farhelm_testtrace::test]
+    fn publishing_on_any_drive_works_without_hard_links() {
+        let tmp = tempfile::tempdir().unwrap();
+        let seam = PlainDrive { fails: &[] };
+        let stream = beside_a_taken_name(tmp.path(), &seam);
+        let published = stream.publish_on_any_drive(&seam, shots()).unwrap();
+        assert_eq!(published, tmp.path().join("shot-1.png"));
+        assert_eq!(std::fs::read(&published).unwrap(), b"mine");
+        assert_eq!(
+            std::fs::read(tmp.path().join("shot.png")).unwrap(),
+            b"theirs"
+        );
+        assert_staging_empty(tmp.path());
+    }
+
+    /// The reservation is a file the user never asked for, so a save that
+    /// fails after making it has to take it away again (R-M10FN), and must not
+    /// take away anything else.
+    ///
+    /// Specified: when the reservation or the rename fails, that failure is
+    /// reported, no file is left under the new name or in staging, and the
+    /// file that had the first name is unchanged. When the removal fails too,
+    /// the error names both failures.
+    #[farhelm_testtrace::test]
+    fn a_failure_without_hard_links_leaves_no_reservation() {
+        for fails in [&["reserve"], &["rename"]] {
+            let tmp = tempfile::tempdir().unwrap();
+            let seam = PlainDrive { fails };
+            let stream = beside_a_taken_name(tmp.path(), &seam);
+            let error = stream.publish_on_any_drive(&seam, shots()).unwrap_err();
+            assert!(error.to_string().contains(fails[0]), "{error}");
+            assert!(!tmp.path().join("shot-1.png").exists(), "{fails:?}");
+            assert_eq!(
+                std::fs::read(tmp.path().join("shot.png")).unwrap(),
+                b"theirs"
+            );
+            assert_staging_empty(tmp.path());
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let seam = PlainDrive {
+            fails: &["rename", "remove"],
+        };
+        let stream = beside_a_taken_name(tmp.path(), &seam);
+        let error = stream.publish_on_any_drive(&seam, shots()).unwrap_err();
+        let error = error.to_string();
+        assert!(
+            error.contains("failure at rename")
+                && error.contains("could not remove the empty file"),
+            "{error}"
+        );
+    }
+
+    /// The weaker publication is only for a folder of the user's. Attachments
+    /// promise never to show an empty file (R-8QVF2, R-YWXPG).
+    ///
+    /// Specified: the ordinary publication fails where a link can't be made,
+    /// with nothing published or left in staging.
+    #[farhelm_testtrace::test]
+    fn an_ordinary_publication_needs_hard_links() {
+        let tmp = tempfile::tempdir().unwrap();
+        let seam = PlainDrive { fails: &[] };
+        let stream = beside_a_taken_name(tmp.path(), &seam);
+        stream.publish_no_clobber(&seam, shots()).unwrap_err();
+        assert!(!tmp.path().join("shot-1.png").exists());
+        assert_staging_empty(tmp.path());
     }
 
     /// The staging directory the streaming tests hand [`StagedStream`],

@@ -445,10 +445,6 @@ consequences.
   is deleted or its drive is gone, `attempt()` (`service/spare_builder.rs:337`) fails on every launch before it prepares
   a spare or tidies the cache, with only a log line.
 
-- [`downloads-need-hard-link-support.md`](downloads-need-hard-link-support.md) — `publish_no_clobber`
-  (`farhelm-common/src/files.rs:665`) publishes only by hard link, so every desktop download fails when Downloads is on
-  exFAT, FAT or some network shares (`R-M10FN`; borderline `high`/`other`).
-
 - [`unrecorded-supervisor-blocks-updated-app.md`](unrecorded-supervisor-blocks-updated-app.md) — If the app dies between
   starting its supervisor and recording it (`farhelm-desktop/src/lib.rs:1444`), a later update with a new protocol
   refuses every launch and tells the user to stop a supervisor they never started.

@@ -75,12 +75,7 @@ reason = "stays in crates/farhelm-desktop/src"
 [[allowance]]
 file = "INTERNALS.md"
 kind = "summary"
-reason = "37 rule summaries come to 6.4 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
-
-[[allowance]]
-file = "INTERNALS.md"
-kind = "size"
-reason = "about 35 rules on startup, replacing the local supervisor and the saved window frame, just over the 20 KB budget; splitting the window frame into its own module is a redesign"
+reason = "36 rule summaries come to 6.3 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # The desktop app process: contract

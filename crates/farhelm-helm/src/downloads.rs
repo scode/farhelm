@@ -10,20 +10,22 @@ use crate::{AppState, DownloadGuard, http_error};
 use axum::extract::{Path as AxPath, State};
 use axum::response::IntoResponse;
 use axum::{Json, body::Body};
-use farhelm_common::files::{RealFs, StagedStream};
+use farhelm_common::files::{FaultSeam, RealFs, StagedStream};
 use farhelm_proto::file_transfers::{DownloadReply, FileRequest, FileStat};
 use farhelm_proto::open_extensions::OpenExtensions;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 
 /// Weak owners bound tracking to live saves without delaying their ordinary cleanup.
-/// None closes admission before Quit removes directories; creation holds the same lock.
+/// None closes admission before Quit removes directories; creation and publication hold
+/// the same lock, so Quit never finds a save half created or half published.
 struct NativeStaging(Mutex<Option<Vec<Weak<tempfile::TempDir>>>>);
 static NATIVE_STAGING: NativeStaging = NativeStaging(Mutex::new(Some(Vec::new())));
 
 impl NativeStaging {
     /// Remove this process's partial saves even though hard exit skips their destructors.
-    /// No transfer is awaited, and a completed publication outside staging survives.
+    /// No transfer is awaited, only a publication already under way, which touches names and
+    /// no content. A completed publication outside staging survives.
     fn cleanup(&self) {
         // A poisoned lock still holds a valid list (a panic elsewhere cannot leave it half-written), and this runs
         // inside the desktop app's quit callback, where a panic aborts the app on macOS.
@@ -45,7 +47,8 @@ impl NativeStaging {
 /// Call from the desktop app's quit path, before its event loop exits; the
 /// desktop app's quit handler does (`farhelm-desktop`'s `run`). It runs
 /// synchronously on the main thread inside that handler, so it must stay fast
-/// (it only removes directories) and must not panic; a second call does
+/// (it only removes directories and waits for a publication already under way,
+/// which touches names and no content) and must not panic; a second call does
 /// nothing, since the first closes admission for good.
 /// Crashes and force-quits cannot run this process-local cleanup.
 pub fn cleanup_native_downloads() {
@@ -59,7 +62,7 @@ pub type FileOpener = Arc<dyn Fn(&Path) -> Result<(), String> + Send + Sync>;
 /// The desktop's save directory and local-file dispatch travel together.
 /// A server helm supplies neither, since its clients may be on other machines.
 pub struct NativeDownloads {
-    /// Publication and staging share this filesystem for atomic saves.
+    /// Publication and staging share this filesystem, so that a save's contents appear whole.
     pub directory: PathBuf,
     /// OS dispatch runs only after a successful save and extension admission.
     pub opener: FileOpener,
@@ -262,8 +265,8 @@ fn basename(path: &str) -> anyhow::Result<String> {
 }
 
 /// The desktop's naming convention preserves the final extension, including
-/// dotfiles. No existence check precedes publication; atomic no-clobber links
-/// resolve concurrent saves against this same candidate sequence.
+/// dotfiles. No existence check precedes publication; taking a name fails when
+/// it is taken, which resolves concurrent saves against this same sequence.
 /// Numbered copies shorten only the stem to fit a 255-byte component, at a
 /// UTF-8 boundary. The original name is untouched; an extension that leaves no
 /// room for a stem keeps the existing filesystem refusal rather than changing
@@ -307,7 +310,10 @@ struct NativeSave(Option<SaveFiles>);
 
 impl NativeSave {
     /// Request private permissions at creation rather than relying on umask.
-    /// The temp directory shares the publication filesystem for atomic links.
+    /// The temp directory shares the publication filesystem, which a hard link
+    /// and a rename both need. The user can keep Downloads on any drive: exFAT
+    /// and FAT on Linux accept these permissions and ignore them, so staging
+    /// is not private there (R-ESSR9).
     fn create(directory: PathBuf, registry: &NativeStaging) -> anyhow::Result<Self> {
         use std::os::unix::fs::PermissionsExt;
         let mut owners = registry.0.lock().unwrap();
@@ -338,12 +344,42 @@ impl NativeSave {
     }
 
     /// Publish only a fully received stream. Ownership stays on the blocking
-    /// thread through the no-clobber link and cosmetic staging cleanup.
-    fn publish(mut self, name: String) -> anyhow::Result<PathBuf> {
-        let files = self.0.take().unwrap();
-        let result = files.file.publish_no_clobber(&RealFs, candidates(name));
-        drop(files.directory);
-        result.map_err(Into::into)
+    /// thread through publication and cosmetic staging cleanup.
+    ///
+    /// Without hard links, publication creates the name as an empty file and
+    /// renames the save over it (R-SH24Q). Quit exits without running
+    /// destructors, so one that came between the two would leave that file.
+    /// Holding the lock Quit's cleanup takes puts Quit before both, which fails
+    /// the save, or after both and the removal that follows a failed rename.
+    /// The flush can take long and comes before the lock, so Quit stays prompt
+    /// (R-WP6AH).
+    fn publish(
+        mut self,
+        name: String,
+        registry: &NativeStaging,
+        seam: &dyn FaultSeam,
+    ) -> anyhow::Result<PathBuf> {
+        // Bindings drop in reverse, so an early return still ends the file before its directory.
+        let SaveFiles {
+            directory,
+            mut file,
+        } = self.0.take().unwrap();
+        file.flush(seam)?;
+        let owners = registry.0.lock().unwrap();
+        let result = match *owners {
+            Some(_) => file
+                .publish_on_any_drive(seam, candidates(name))
+                .map_err(Into::into),
+            None => {
+                drop(file);
+                Err(anyhow::anyhow!("the app is quitting"))
+            }
+        };
+        // The staging folder goes while the lock is still held. A Quit waiting for it exits right after its cleanup,
+        // which no longer sees a folder whose owner has let go of it.
+        drop(directory);
+        drop(owners);
+        result
     }
 
     /// A reported transfer error waits for removal before returning a refusal.
@@ -369,10 +405,11 @@ impl Drop for NativeSave {
     }
 }
 
-/// Private staging shares the Downloads filesystem, so publication is atomic
-/// even when the system temp directory is on another volume. The owned temp
-/// directory and StagedStream clean up on errors and task cancellation; no
-/// partially received file is published under a user-visible save name.
+/// Private staging shares the Downloads filesystem, so a save's contents
+/// appear whole even when the system temp directory is on another volume. The
+/// owned temp directory and StagedStream clean up on errors and task
+/// cancellation; no partially received file is published under a user-visible
+/// save name.
 async fn save_download(mut download: DownloadGuard, directory: PathBuf) -> anyhow::Result<PathBuf> {
     let name = basename(&download.info.path)?;
     let mut save =
@@ -392,7 +429,7 @@ async fn save_download(mut download: DownloadGuard, directory: PathBuf) -> anyho
             }
         }
     }
-    tokio::task::spawn_blocking(move || save.publish(name)).await?
+    tokio::task::spawn_blocking(move || save.publish(name, &NATIVE_STAGING, &RealFs)).await?
 }
 
 #[cfg(test)]
@@ -419,7 +456,7 @@ mod tests {
         let published = create(&registry)
             .write_chunk(b"complete".to_vec())
             .unwrap()
-            .publish("saved.txt".into())
+            .publish("saved.txt".into(), &registry, &RealFs)
             .unwrap();
         registry.cleanup();
         assert!(!staging.exists());
@@ -428,6 +465,98 @@ mod tests {
         assert!(NativeSave::create(downloads.path().join("new"), &registry).is_err());
         assert!(!downloads.path().join("new").exists());
         foreign.cleanup().await.unwrap();
+    }
+
+    /// A drive without hard links, on which Quit arrives in the middle of a
+    /// publication: during the rename, a second thread starts the cleanup. The
+    /// seam checks that the save holds the lock which that cleanup needs.
+    struct QuitDuringRename {
+        registry: Arc<NativeStaging>,
+        fail: bool,
+        quit: Mutex<Option<std::thread::JoinHandle<()>>>,
+    }
+
+    impl FaultSeam for QuitDuringRename {
+        fn fsync_file(&self, file: &std::fs::File) -> std::io::Result<()> {
+            assert!(
+                self.registry.0.try_lock().is_ok(),
+                "Quit doesn't have to wait for a large file's flush"
+            );
+            RealFs.fsync_file(file)
+        }
+        fn link(&self, _: &Path, _: &Path) -> std::io::Result<()> {
+            Err(std::io::ErrorKind::PermissionDenied.into())
+        }
+        fn rename(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+            assert_eq!(
+                std::fs::read(to).unwrap(),
+                b"",
+                "the premise: the name is reserved"
+            );
+            // Asked before the cleanup starts, so only the save can be holding it.
+            assert!(
+                self.registry.0.try_lock().is_err(),
+                "the save holds the lock that Quit's cleanup needs"
+            );
+            let registry = Arc::clone(&self.registry);
+            *self.quit.lock().unwrap() = Some(std::thread::spawn(move || registry.cleanup()));
+            if self.fail {
+                return Err(std::io::Error::other("injected failure at rename"));
+            }
+            RealFs.rename(from, to)
+        }
+        fn remove_temp(&self, path: &Path) -> std::io::Result<()> {
+            assert!(path.exists(), "Quit has removed nothing yet");
+            RealFs.remove_temp(path)
+        }
+    }
+
+    /// On a drive without hard links a save's name first appears as an empty
+    /// file. Quit runs no destructors, so if it could fall between that and
+    /// the rename, the user would find an empty file in Downloads after an
+    /// ordinary Quit (R-NVVVC, R-SH24Q).
+    ///
+    /// Specified: a Quit that arrives during the rename waits for it, and when
+    /// the rename fails also for the removal of the reservation. The save then
+    /// is whole, or has failed and left nothing, its staging folder included.
+    /// A save whose publication starts after Quit's cleanup fails and creates
+    /// no name. Quit never waits for the flush, which can be long (R-WP6AH).
+    #[farhelm_testtrace::test]
+    async fn quit_never_falls_between_reservation_and_rename() {
+        for fail in [false, true] {
+            let downloads = tempfile::tempdir().unwrap();
+            let registry = Arc::new(NativeStaging(Mutex::new(Some(Vec::new()))));
+            let seam = QuitDuringRename {
+                registry: Arc::clone(&registry),
+                fail,
+                quit: Mutex::new(None),
+            };
+            let create = || {
+                NativeSave::create(downloads.path().into(), &registry)
+                    .unwrap()
+                    .write_chunk(b"complete".to_vec())
+                    .unwrap()
+            };
+            let (save, late) = (create(), create());
+            let saved = save.publish("saved.txt".into(), &registry, &seam);
+            let quit = seam.quit.lock().unwrap().take();
+            quit.expect("the premise: Quit came during the rename")
+                .join()
+                .unwrap();
+            let name = downloads.path().join("saved.txt");
+            if fail {
+                assert!(saved.unwrap_err().to_string().contains("rename"));
+                assert!(!name.exists());
+            } else {
+                assert_eq!(saved.unwrap(), name);
+                assert_eq!(std::fs::read(&name).unwrap(), b"complete");
+            }
+
+            let refused = late.publish("late.txt".into(), &registry, &RealFs);
+            assert!(refused.unwrap_err().to_string().contains("quitting"));
+            let left = std::fs::read_dir(downloads.path()).unwrap().count();
+            assert_eq!(left, usize::from(!fail), "nothing but a whole save is left");
+        }
     }
 
     /// Build this fixture's public reference from its registered entry, keeping wire IDs bare.
@@ -494,7 +623,7 @@ mod tests {
                     .unwrap();
             stream.write_chunk(&RealFs, b"second copy").unwrap();
             let saved = stream
-                .publish_no_clobber(&RealFs, candidates(name))
+                .publish_on_any_drive(&RealFs, candidates(name))
                 .unwrap();
             assert_eq!(saved, downloads.path().join(format!("{shortened} (1).pdf")));
             assert!(saved.file_name().unwrap().to_str().unwrap().len() <= 255);

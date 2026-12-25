@@ -714,31 +714,6 @@
   at the current root. About 75 lines, tests included.
 - Execution: planned in `plans/queue/checkout-spares-never-block.md`
 
-## downloads-need-hard-link-support.md
-
-- Outcome: `fix code`
-- Assessment: Your Downloads folder is on an exFAT or FAT drive, or on a network share of that kind. You click a file
-  link in a session to save the file. The whole file is transferred, then the save fails with a system error and nothing
-  is kept, every time. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. publish_no_clobber
-  (crates/farhelm-common/src/files.rs:642-693) publishes only through seam.link, which is fs::hard_link
-  (files.rs:217-219). Only AlreadyExists tries the next name; any other error deletes the staged file and fails. Desktop
-  saves stage inside and publish into dirs::download_dir() (crates/farhelm-desktop/src/lib.rs:720;
-  crates/farhelm-helm/src/downloads.rs:314-347). No fallback, no early check, no other destination. The repository
-  already uses exclusive renames elsewhere (crates/farhelm-supervisor/src/installation/mod.rs, working_copies.rs). Not
-  verified: That exFAT, FAT and some network shares refuse hard links is general platform knowledge, not tried here. Nor
-  was it checked which of them support an exclusive rename on Linux and macOS. Bucket: `high`. `high` is defensible
-  because it is a total failure for those users; `other` fits as well, since the setup is uncommon and the source file
-  is intact.
-- Decision: One question settled 29 findings: "Should one slow, failed or oversized thing be kept from breaking or
-  blocking everything around it?" The maintainer chose "Fix all" on 2026-12-24: Farhelm retries a failed check before
-  giving up, does slow work without holding up other actions, and refuses an oversized request instead of dropping the
-  connection. Whatever it does to be faster falls back to the slower way when it fails. For this finding that means
-  `fix code`.
-- Completion criteria: When hard links aren't supported, publish with an exclusive rename, or reserve the free name with
-  an exclusive create and rename over it. The second works on every filesystem. Or accept it in the rule and say so in
-  the error. About 80 lines, tests included.
-- Execution: planned in `plans/queue/files-arrive-whole.md`
-
 ## unrecorded-supervisor-blocks-updated-app.md
 
 - Outcome: `fix code`
