@@ -95,7 +95,7 @@ use gpui::{
 
 use super::SessionList;
 use super::host_rail::identity;
-use super::menu::LAUNCH_PENDING;
+use super::menu::{LAUNCH_PENDING, waiting_for_launch};
 use crate::assets::Icon;
 use crate::components::{Button, HoverHelp, IconButton, ListRow, Tier};
 use crate::focus::{self, Mark};
@@ -482,8 +482,8 @@ pub(super) struct Shown {
     pub(super) failed: bool,
     /// Whether a session launch is in flight, which holds Update, Update all and Always update back: the rule is the one
     /// [`crate::hosts::update::start`] refuses by ([`crate::hosts::launch_in_flight`]), and the buttons say so in the
-    /// launcher triggers' words for a pending launch ([`super::menu::LAUNCH_PENDING`], [`waiting`]). Not part of the
-    /// [`LayoutKey`]: the buttons keep their place and size.
+    /// launcher triggers' words for a pending launch ([`super::menu::LAUNCH_PENDING`], [`waiting_for_launch`]). Not part
+    /// of the [`LayoutKey`]: the buttons keep their place and size.
     pub(super) launch_pending: bool,
 }
 
@@ -743,7 +743,9 @@ fn header(shown: &Shown, heading: String, list: &WeakEntity<SessionList>) -> Any
         .tier(Tier::Neutral)
         .compact()
         .when(pending, |button| {
-            button.busy(true).accessible_name(waiting("Update all"))
+            button
+                .busy(true)
+                .accessible_name(waiting_for_launch("Update all"))
         })
         .on_click(move |_, window, cx| {
             let mark = Mark::take(cx);
@@ -763,7 +765,7 @@ fn header(shown: &Shown, heading: String, list: &WeakEntity<SessionList>) -> Any
         .tier(Tier::Neutral)
         .compact()
         .when(pending, |button| {
-            button.busy(true).accessible_name(waiting("Always update"))
+            button.busy(true).accessible_name(waiting_for_launch("Always update"))
         })
         .on_click(move |_, window, cx| {
             let mark = Mark::take(cx);
@@ -959,7 +961,7 @@ fn row_element(
         Kind::Update { .. } => {
             let name = update::accessible_name(&row.host);
             let name = if launch_pending {
-                waiting(&name).into()
+                waiting_for_launch(&name).into()
             } else {
                 name
             };
@@ -1146,18 +1148,6 @@ fn bar(id: i64, steps: Option<&Steps>, palette: &Palette) -> AnyElement {
             )
         })
         .into_any_element()
-}
-
-/// The accessible name of an update action held back while a session launch is in flight, `label` with why: a busy
-/// button cannot report its state to assistive technology, so its name says it cannot act (`components::Button::busy`),
-/// in the session header's "Restart unavailable" form, followed by the launcher triggers' reason
-/// ([`LAUNCH_PENDING`]), "Update all unavailable: wait for the pending launch to finish".
-fn waiting(label: &str) -> String {
-    let mut reason = LAUNCH_PENDING.to_owned();
-    if let Some(first) = reason.get_mut(..1) {
-        first.make_ascii_lowercase();
-    }
-    format!("{label} unavailable: {reason}")
 }
 
 /// The progress card of host `id`'s run, made when the working row's hover shows; an empty view if the run ended just

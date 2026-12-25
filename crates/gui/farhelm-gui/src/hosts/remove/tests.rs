@@ -755,9 +755,11 @@ const LAUNCH_REFUSAL: &str =
 /// The migration's rule (decided 2026-11-14, after the old app refused a host change during a launch): a host's removal
 /// is refused, with a reason, while a session launch is in flight, and the launcher refuses its side while a host
 /// change is. The launcher's New or Clone creates a session, and so do a Restart and a Replace, so each counts. A press
-/// that does nothing would leave the user guessing. Specified: while a launch under a fresh launch key, then a
-/// session's Restart, then a session's Replace is in flight, Remove opens no question, sends nothing, and the Hosts
-/// panel's line reads [`LAUNCH_REFUSAL`]; once that work is answered, Remove asks as usual and the line is gone.
+/// that does nothing would leave the user guessing. The menu greys Remove meanwhile, so only a press on a frame drawn
+/// before the launch gets this far, and the test calls the command itself. Specified: while a launch under a fresh
+/// launch key, then a session's Restart, then a session's Replace is in flight, Remove opens no question, sends nothing,
+/// and the Hosts panel's line reads [`LAUNCH_REFUSAL`]; once that work is answered, the menu's Remove asks as usual and
+/// the line is gone.
 #[gpui::test]
 fn a_session_launch_in_flight_refuses_remove_with_a_reason(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_hosts(cx, vec![preferences(false)]);
@@ -767,7 +769,8 @@ fn a_session_launch_in_flight_refuses_remove_with_a_reason(cx: &mut TestAppConte
         (OpKey::session("s1"), Work::Replace),
     ] {
         let launch = start_work(&mut helm, cx, key, work);
-        press_remove(cx);
+        cx.update(|window, cx| super::start(2, &Mark::take(cx), window, cx));
+        settle(cx);
         assert!(!any_open(cx), "no question while a {work:?} runs");
         assert_eq!(sent(&mut helm), []);
         assert_eq!(

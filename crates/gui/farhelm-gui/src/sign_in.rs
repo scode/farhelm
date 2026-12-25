@@ -13,7 +13,7 @@ use farhelm_proto::ui_channel::{HostStateView, HostView, SshConnectionPurpose, S
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, FontWeight, Global,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, RenderOnce, Role,
-    Styled as _, WeakEntity, Window, WindowId, div, px,
+    Styled as _, WeakEntity, Window, WindowId, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::components::{Button, HoverHelp, Tier};
@@ -21,6 +21,7 @@ use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, HostText};
 use crate::hosts::setup_sign_in::Waiting;
 use crate::layers::{self, Anchor, LayerId, Popover};
+use crate::session_list::menu::{LAUNCH_PENDING, waiting_for_launch};
 use crate::sign_in_form::SignInForm;
 use crate::{session, theme};
 
@@ -524,14 +525,26 @@ impl RenderOnce for Action {
             });
         }
         let track = location.anchor.track_visibility(location.visible.clone());
+        // With no question open this sends the host menu's Retry, so it waits for a session launch as Retry does
+        // (R-X9EF2). With one open it only shows that question, which nothing has to wait for.
+        let waits = question(id_host, cx).is_none() && crate::hosts::launch_in_flight(cx);
         let control = Button::new(
             self.id,
             self.label,
-            HoverHelp::tooltip("Sign in to this SSH host"),
+            HoverHelp::tooltip(if waits {
+                LAUNCH_PENDING
+            } else {
+                "Sign in to this SSH host"
+            }),
             Role::Button,
         )
         .tier(Tier::Neutral)
         .compact()
+        .when(waits, |button| {
+            button
+                .busy(true)
+                .accessible_name(waiting_for_launch(self.label))
+        })
         .focus(&location.focus)
         .on_click(move |_, window, cx| {
             let mark = Mark::take(cx);

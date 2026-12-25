@@ -769,6 +769,17 @@ fn panel_with_a_failed_setup(
     (helm, cx)
 }
 
+/// Re-run `build-box`'s setup by the command itself, as a press on a menu drawn before a launch started does. The menu
+/// greys Re-run while a launch is in flight, so a click there reaches nothing.
+fn rerun_past_the_menu(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        let host = crate::hosts::listed(2, cx).expect("build-box is listed");
+        let asks = super::asks_first(cx);
+        super::rerun(&host, asks, focus::Mark::take(cx), window, cx);
+    });
+    settle(cx);
+}
+
 /// Choose Re-run from `build-box`'s menu and check that it sent its probe; the probe's id.
 fn choose_rerun(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> u64 {
     click(cx, "host-menu-toggle-2");
@@ -1290,15 +1301,14 @@ fn set_up_of_a_rerun_during_a_launch_says_why_on_the_panel(cx: &mut TestAppConte
 
 /// Why this matters: Re-run starts a host registry change too (its probe can register an answering supervisor, and its
 /// plan leads to a setup), so it waits for a launch as Add does, and says why. Specified: with a session's `Replace` in
-/// flight, choosing Re-run on `build-box` sends nothing and the panel's line says "Re-run build-box: not started, a
-/// session launch is in progress; try again when it finishes"; once the Replace settles, Re-run sends its probe and the
-/// line goes.
+/// flight, a Re-run of `build-box` from a menu drawn before the Replace sends nothing, and the panel's line says "Re-run
+/// build-box: not started, a session launch is in progress; try again when it finishes"; once the Replace settles,
+/// Re-run sends its probe and the line goes.
 #[gpui::test]
 fn re_run_during_a_launch_sends_nothing_and_says_why_on_the_panel(cx: &mut TestAppContext) {
     let (mut helm, cx) = panel_with_a_failed_setup(cx, false);
     let replace = start_work(&mut helm, cx, Work::Replace, OpKey::session("s1"));
-    click(cx, "host-menu-toggle-2");
-    click(cx, "host-menu-rerun");
+    rerun_past_the_menu(cx);
     assert_eq!(helm.commands(), [], "no probe was sent");
     assert_eq!(
         label(cx, "hosts-setup-not-started"),
@@ -1346,8 +1356,7 @@ fn a_setup_refused_during_a_launch_after_the_user_moved_on_says_add_host_on_the_
 fn a_setup_that_goes_out_takes_the_not_started_line_away(cx: &mut TestAppContext) {
     let (mut helm, cx) = panel_with_a_failed_setup(cx, false);
     let replace = start_work(&mut helm, cx, Work::Replace, OpKey::session("s1"));
-    click(cx, "host-menu-toggle-2");
-    click(cx, "host-menu-rerun");
+    rerun_past_the_menu(cx);
     assert!(
         label(cx, "hosts-setup-not-started").is_some(),
         "the premise: the line shows"

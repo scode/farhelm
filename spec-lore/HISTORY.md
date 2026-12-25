@@ -1707,6 +1707,9 @@ retired: R-976QA
   Hosts and the button's hover name the other Farhelm instead. Source: the triage outcome of
   `older-protocol-host-hides-other-owner.md`, plan `hosts-reconnect-with-reasons` and its planning question on updating
   a host that another Farhelm manages.
+- 2026-12-24 (R-X9EF2, R-B6TC1): the maintainer decided that host commands which have to wait for a launch are disabled
+  while it runs and name it, as Suspend and Resume are; source: the triage outcome for
+  `host-command-refusal-hidden-from-rail`.
 
 ## Host setup and provisioning
 

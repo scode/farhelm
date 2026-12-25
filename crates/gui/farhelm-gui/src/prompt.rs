@@ -169,7 +169,9 @@ use gpui::{
 };
 
 use crate::actions::Dismiss;
-use crate::components::{self, Button, DialogFrame, HoverHelp, Role, Tier, scroll_from_controls};
+use crate::components::{
+    self, Button, DialogFrame, HoverHelp, Role, Tier, scroll_from_controls, unavailable_name,
+};
 use crate::focus::{self, Mark, ReturnTo};
 use crate::host_text::Line;
 use crate::layers::{self, Anchor, AnchoredDialog, Dialog, Dismissal, LayerId, Subject};
@@ -251,7 +253,9 @@ impl Answer {
     }
 
     /// Recheck this answer's availability while the question is open. Other answers keep their own availability
-    /// because the condition can hold just one part of the operation, such as Suspend following Stop.
+    /// because the condition can hold just one part of the operation, such as Suspend following Stop. While `reason`
+    /// gives one, a sentence in the app's words, it is the button's hover help and, for a screen reader, which hover
+    /// help never reaches, part of its name.
     pub(crate) fn disabled_while(
         mut self,
         reason: impl Fn(&App) -> Option<&'static str> + 'static,
@@ -1092,6 +1096,12 @@ impl<T: Clone + 'static> Render for Prompt<T> {
         .busy(busy)
         .focus(&self.cancel_focus)
         .on_click(answer(Which::Cancel, cx));
+        // A greyed answer says why in its name too ([`unavailable_name`] has the reason).
+        let named =
+            |button: Button, label: &SharedString, reason: Option<&'static str>| match reason {
+                Some(reason) => button.accessible_name(unavailable_name(label, reason)),
+                None => button,
+            };
         let confirm_reason = question.confirm.disabled_reason(cx);
         let confirm = Button::new(
             "prompt-confirm",
@@ -1104,6 +1114,7 @@ impl<T: Clone + 'static> Render for Prompt<T> {
         .busy(busy)
         .focus(&self.confirm_focus)
         .on_click(answer(Which::Confirm, cx));
+        let confirm = named(confirm, &question.confirm.label, confirm_reason);
         // The extra answers sit between Cancel and Confirm, in the order added, in reading order and in Tab's order.
         let alternatives = question
             .alternatives
@@ -1112,7 +1123,7 @@ impl<T: Clone + 'static> Render for Prompt<T> {
             .enumerate()
             .map(|(index, (alternative, focus))| {
                 let reason = alternative.disabled_reason(cx);
-                Button::new(
+                let button = Button::new(
                     SharedString::from(format!("prompt-alternative-{index}")),
                     alternative.label.clone(),
                     reason.map_or_else(|| alternative.help.clone(), HoverHelp::tooltip),
@@ -1122,7 +1133,8 @@ impl<T: Clone + 'static> Render for Prompt<T> {
                 .disabled(reason.is_some())
                 .busy(busy)
                 .focus(focus)
-                .on_click(answer(Which::Alternative(index), cx))
+                .on_click(answer(Which::Alternative(index), cx));
+                named(button, &alternative.label, reason)
             });
         let answers: Vec<Button> = std::iter::once(cancel)
             .chain(alternatives)

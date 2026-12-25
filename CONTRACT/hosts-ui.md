@@ -496,11 +496,13 @@ can connect after the update only if it runs this protocol version too. Clicking
 confirmation, and inline progress replaces the button.
 
 Exceptions: local hosts, hosts whose update options are still loading, and hosts occupied by setup or another run keep
-the plain words with no button.
+the plain words with no button. While a session launch is pending the button stays but is disabled, and its hover says
+to wait for that launch (R-0762X).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/update/tests.rs::the_inline_update_shows_on_an_older_remote_host_and_starts_the_update,
-test:crates/gui/farhelm-gui/src/hosts/update/tests.rs::the_hover_names_both_builds_the_urgency_and_the_action, review
+test:crates/gui/farhelm-gui/src/hosts/update/tests.rs::the_hover_names_both_builds_the_urgency_and_the_action,
+test:crates/gui/farhelm-gui/src/hosts/update/tests.rs::the_inline_update_and_update_all_wait_for_a_launch, review
 
 ### R-TSR6T: Updating the helm's own machine
 
@@ -516,7 +518,8 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/offers/tests.rs::the_local_hosts_update_is_greyed_and_points_at_the_installer,
 test:crates/gui/farhelm-gui/src/hosts/offers/tests.rs::the_greyed_updates_reason_is_this_platforms_way_to_update,
 test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::the_local_hosts_greyed_update_says_why_and_sends_nothing,
-test:crates/gui/farhelm-gui/src/hosts/offers/tests.rs::in_the_desktop_app_the_local_hosts_update_checks_for_a_release
+test:crates/gui/farhelm-gui/src/hosts/offers/tests.rs::in_the_desktop_app_the_local_hosts_update_checks_for_a_release,
+test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::the_apps_own_update_check_waits_for_no_launch
 
 ### R-CCWQD: An available Update alone is not a needed update
 

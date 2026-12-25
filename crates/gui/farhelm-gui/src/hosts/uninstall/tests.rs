@@ -1,6 +1,6 @@
 //! Tests of uninstalling a host over the helm client's fake: the menu's Uninstall and what it sends under which key,
 //! the confirmation and its plan, the run in the row, where each refusal shows (the refusal dialog, under the row), the
-//! removal notice and what withdraws it, and the launch refusal before anything is sent and after the confirmation.
+//! removal notice and what withdraws it, and what a session launch holds back before and after the question opens.
 //!
 //! Every test starts from the Hosts panel's harness (`hosts/tests.rs`) in a column of the sidebar's width and a window as
 //! large as the reference screens', and every step ends in one of the shared harness's step helpers, so the focus and
@@ -19,6 +19,7 @@ use gpui::{TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
 
 use super::{MOVED_ON, Plan};
+use crate::focus::Mark;
 use crate::host_text::tests::painted_words;
 use crate::hosts::LAUNCH_IN_FLIGHT;
 use crate::hosts::progress::tests::step;
@@ -27,8 +28,10 @@ use crate::hosts::tests::{
 };
 use crate::operations::{OpKey, Work};
 use crate::session;
+use crate::session_list::host_rail::tests::hover_help;
+use crate::session_list::menu::LAUNCH_PENDING;
 use crate::test_support::{
-    any_open, click, focused_id, frame, keys, label, meta, one_command, settle,
+    any_open, click, focused_id, frame, keys, label, meta, one_command, settle, show_next_frame,
 };
 
 // ---- Fixtures and steps ----------------------------------------------------------------------------------------------
@@ -759,15 +762,16 @@ fn an_uninstall_is_registry_work_and_only_its_run_is_live_work() {
 // ---- During a launch -------------------------------------------------------------------------------------------------
 
 /// The migration's rule (2026-11-14): a host registry change refuses to start while a session launch is in flight,
-/// with a reason, and uninstall forgets the host it removes. Specified: with a launcher New in flight, the menu's
-/// Uninstall sends nothing, opens nothing and the Hosts panel's line says "Uninstall build-box: not started, …"; once
-/// the launch settles, Uninstall sends its plan request and the line goes.
+/// with a reason, and uninstall forgets the host it removes. The menu greys Uninstall meanwhile, so only a press on a
+/// frame drawn before the launch gets this far, and the test calls the command itself. Specified: with a launcher New in
+/// flight, Uninstall sends nothing, opens nothing and the Hosts panel's line says "Uninstall build-box: not started, …";
+/// once the launch settles, the menu's Uninstall sends its plan request and the line goes.
 #[gpui::test]
 fn a_launch_in_flight_refuses_uninstall_before_sending(cx: &mut TestAppContext) {
     let (mut helm, cx) = panel(cx);
     let launch = start_work(&mut helm, cx, Work::Launch, OpKey::new_launch());
-    click(cx, "host-menu-toggle-2");
-    click(cx, "host-menu-uninstall");
+    cx.update(|window, cx| super::start(2, Mark::take(cx), window, cx));
+    settle(cx);
     assert_eq!(helm.commands(), []);
     assert!(!any_open(cx));
     let line = format!("Uninstall build-box: {LAUNCH_IN_FLIGHT}");
@@ -782,46 +786,113 @@ fn a_launch_in_flight_refuses_uninstall_before_sending(cx: &mut TestAppContext) 
     assert_eq!(label(cx, "hosts-uninstall-not-started"), None);
 }
 
-/// R-0762X and R-0GZCQ: a launch can start while the uninstall question is open, for example a quick launch that was
-/// still being prepared when Uninstall was chosen. The confirmed uninstall is then not sent, but its question has closed
-/// as if it were, and the Hosts panel's line is out of sight when Uninstall was chosen from a host's avatar in the
-/// sidebar. Specified: with the question open, a launch goes out and Uninstall is pressed; nothing is sent, and the
-/// refusal dialog names the host and says that a session is launching, without a Remove and with no line in the panel;
-/// Enter closes it, focus is back on the menu's toggle, and no removal notice is owed when the host leaves the list.
+/// R-X9EF2: a launch can start while one of uninstall's own dialogs is open, from another surface. An answer
+/// that then closed the dialog and sent nothing would lose the user's decision, so the answer waits where the user can
+/// see it wait (R-0762X, R-0GZCQ).
+///
+/// Specified: with the uninstall question open, a session's Restart starting greys its Uninstall, whose hover help is
+/// "Wait for the pending launch to finish" and whose name says so too; a click on it sends nothing and leaves the
+/// question open. With the refusal dialog that offers Remove open, the same greys Remove, which is also named with the
+/// reason, while Close still closes. In both, the answer works again when the Restart ends.
 #[gpui::test]
-fn a_launch_that_starts_under_the_question_refuses_the_confirmed_uninstall_in_a_dialog(
-    cx: &mut TestAppContext,
-) {
+fn open_uninstall_dialogs_wait_for_a_launch_that_starts(cx: &mut TestAppContext) {
     let (mut helm, cx) = panel(cx);
     let plan = choose_uninstall(&mut helm, cx);
     helm.reply(plan, 200, Some(plan_reply()));
     settle(cx);
+    assert_eq!(label(cx, "prompt-confirm").as_deref(), Some("Uninstall"));
+    let restart = start_work(&mut helm, cx, Work::Restart, OpKey::session("s1"));
     assert_eq!(
-        label(cx, "uninstall-title").as_deref(),
-        Some("Uninstall Farhelm · build-box"),
-        "the premise: the question is open"
+        hover_help(cx, "prompt-confirm").as_deref(),
+        Some(LAUNCH_PENDING)
     );
-    start_work(&mut helm, cx, Work::Launch, OpKey::new_launch());
+    assert_eq!(
+        label(cx, "prompt-confirm").as_deref(),
+        Some("Uninstall unavailable: wait for the pending launch to finish")
+    );
     click(cx, "prompt-confirm");
-    assert_eq!(helm.commands(), [], "nothing was sent");
-    assert_eq!(work(cx), None, "and no uninstall is running");
+    assert_eq!(helm.commands(), [], "the greyed answer sent nothing");
+    assert!(any_open(cx), "the question stayed");
+    helm.reply(restart, 200, None);
+    settle(cx);
+    click(cx, "prompt-confirm");
+    let (confirm, _) = one_command(&mut helm, Method::Post, "/api/hosts/2/uninstall");
+
+    helm.reply_marked(
+        confirm,
+        409,
+        vec![HelmMarker::RemoveHostInstead],
+        Some(json!(
+            "the host's identity changed; remove it from the list instead"
+        )),
+    );
+    settle(cx);
+    assert_eq!(label(cx, "host-refusal-remove").as_deref(), Some("Remove"));
+    let restart = start_work(&mut helm, cx, Work::Restart, OpKey::session("s1"));
+    assert_eq!(
+        label(cx, "host-refusal-remove").as_deref(),
+        Some("Remove unavailable: wait for the pending launch to finish")
+    );
+    assert_eq!(
+        hover_help(cx, "host-refusal-remove").as_deref(),
+        Some(LAUNCH_PENDING)
+    );
+    click(cx, "host-refusal-remove");
     assert_eq!(
         label(cx, "host-refusal-title").as_deref(),
-        Some("Uninstall Farhelm · build-box")
+        Some("Uninstall Farhelm · build-box"),
+        "the greyed Remove did nothing"
     );
-    let reason = format!("Uninstall {LAUNCH_IN_FLIGHT}");
-    assert_eq!(
-        label(cx, "host-refusal-reason").as_deref(),
-        Some(reason.as_str())
-    );
-    assert_eq!(label(cx, "host-refusal-remove"), None, "without a Remove");
-    assert_eq!(label(cx, "hosts-uninstall-not-started"), None);
-
-    assert_eq!(focused_id(cx).as_deref(), Some("host-refusal-done"));
-    keys(cx, "enter");
-    assert!(!any_open(cx), "Enter closed it");
-    assert_eq!(focused_id(cx).as_deref(), Some("host-menu-toggle-2"));
-    push_forgotten(&mut helm);
+    helm.reply(restart, 200, None);
     settle(cx);
-    assert_eq!(label(cx, "uninstall-notice-summary"), None);
+    assert_eq!(label(cx, "host-refusal-remove").as_deref(), Some("Remove"));
+    start_work(&mut helm, cx, Work::Restart, OpKey::session("s1"));
+    click(cx, "host-refusal-done");
+    assert!(!any_open(cx), "Close waits for nothing");
+}
+
+/// R-YT23K: with removals set not to ask, Remove in the refusal dialog forgets the host at once. The greyed Remove keeps
+/// focus while it waits for a launch, so an Enter pressed on it can arrive just after the launch ends, before the user
+/// has seen that Remove works again. That press was made on a control that couldn't act, and must not remove the host.
+///
+/// Specified: with focus on the greyed Remove, a Restart that ends and an Enter before the next frame shows send nothing
+/// and leave the dialog open. Once a frame has shown Remove working, Enter sends the removal.
+#[gpui::test]
+fn an_enter_meant_for_the_greyed_remove_does_not_remove_the_host(cx: &mut TestAppContext) {
+    let (mut helm, cx) = panel_over(
+        cx,
+        vec![
+            hosts(&reference_hosts()),
+            progress(&[]),
+            crate::hosts::remove::tests::preferences(true),
+        ],
+    );
+    let confirm = confirm_uninstall(&mut helm, cx);
+    helm.reply_marked(
+        confirm,
+        409,
+        vec![HelmMarker::RemoveHostInstead],
+        Some(json!(
+            "the host's identity changed; remove it from the list instead"
+        )),
+    );
+    settle(cx);
+    let restart = start_work(&mut helm, cx, Work::Restart, OpKey::session("s1"));
+    keys(cx, "tab");
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some("host-refusal-remove"),
+        "the premise: the greyed Remove holds focus"
+    );
+    show_next_frame(cx);
+
+    helm.reply(restart, 200, None);
+    settle(cx);
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    assert_eq!(helm.commands(), [], "the early Enter removed nothing");
+    assert!(any_open(cx), "the dialog stayed");
+
+    keys(cx, "enter");
+    let _ = one_command(&mut helm, Method::Delete, "/api/hosts/2");
 }

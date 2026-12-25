@@ -178,7 +178,7 @@ pub enum Tier {
     /// `.btn.host-update-button`: a Hosts row's inline `↑ Update`, outlined in its own ink on no fill, in a compact box
     /// (`padding: 2px 5px`) that never shrinks, with the control hover fill. The ink carries the update's urgency
     /// without borrowing a filled tier: the warning amber for an optional update, the strong danger red for a
-    /// `required` one (`[data-update-kind="required"]`).
+    /// `required` one (`[data-update-kind="required"]`). Drawn at half opacity while busy ([`Button::busy`]) or disabled.
     HostUpdate { required: bool },
     /// `.approval-waiting`: a waiting agent request's header below the expanded approval card, a full-width row on the
     /// raised `--bg-2` with the warning amber edge and the larger corner, `padding: 6px 12px`, the control hover fill,
@@ -393,6 +393,18 @@ type KeyHandler = Rc<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>;
 
 /// A button owner's secondary-click handler ([`Button::on_secondary_click`]).
 type SecondaryHandler = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
+
+/// The accessible name of a control that can't act now, `label` with `reason`, a sentence in the app's words, after it.
+/// Neither a busy button nor a greyed one, nor a greyed menu item, reports its state to assistive technology, and hover
+/// help isn't read out, so the name says both. It takes the session header's "Restart unavailable" form: "Uninstall
+/// unavailable: wait for the pending launch to finish".
+pub(crate) fn unavailable_name(label: &str, reason: &str) -> String {
+    let mut reason = reason.to_owned();
+    if let Some(first) = reason.get_mut(..1) {
+        first.make_ascii_lowercase();
+    }
+    format!("{label} unavailable: {reason}")
+}
 
 impl Button {
     /// Keep the fill, ink and keyboard ring legible on a surface that stays dark
@@ -1254,9 +1266,11 @@ impl RenderOnce for Button {
             .text_color(theme::color(text))
             // A transparent edge where a tier has none keeps every tier the same size.
             .border_color(theme::color(edge.unwrap_or(theme::TRANSPARENT)))
-            // `.tab-close:disabled { opacity: 0.5 }`: a × whose tab is closing, or that cannot be pressed, reads so.
+            // `.tab-close:disabled { opacity: 0.5 }`: a × whose tab is closing, or that cannot be pressed, reads so. A
+            // host's inline Update that waits for something reads like a disabled one, which is dimmed below.
             .when(
-                matches!(self.tier, Tier::TerminalTabClose { .. }) && (self.busy || self.disabled),
+                matches!(self.tier, Tier::TerminalTabClose { .. }) && (self.busy || self.disabled)
+                    || matches!(self.tier, Tier::HostUpdate { .. }) && self.busy,
                 |button| button.opacity(0.5),
             )
             // `.session-tunnel-toggle`: `gap: 3px`, `font-size: 11px`, `line-height: 1.4`, `border-radius: 8px`.

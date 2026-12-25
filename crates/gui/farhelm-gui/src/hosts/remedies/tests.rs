@@ -460,27 +460,30 @@ fn the_host_settings_button_waits_with_the_menus_settings(cx: &mut TestAppContex
 /// The migration's rule (2026-11-14): a host registry change refuses to start while a session launch is in flight, with
 /// a reason, and Adopt rewrites the registry's entry. Retry changes none, but on a connected host it drops the
 /// connection a launch's create may still be waiting on, so it waits too, as both did behind the old app's page-wide
-/// lock (decided by the migration's settings-and-hosts area on 2026-11-15). Each line stays until its own action
-/// starts: another action starting does not make it untrue. Specified: with a launcher New in flight, Retry sends
-/// nothing and the Hosts panel's line says "Retry build-box: not started, …", and Adopt sends nothing and the line says
-/// "Adopt build-box: not started, …"; once the launch has settled, a Retry goes out and the Adopt line stays, and then
-/// an Adopt goes out and the line goes.
+/// lock (decided by the migration's settings-and-hosts area on 2026-11-15). The menu greys both meanwhile, so only a
+/// press on a frame drawn before the launch gets this far, and the test calls the commands themselves. Each line stays
+/// until its own action starts: another action starting does not make it untrue. Specified: with a launcher New in
+/// flight, Retry sends nothing and the Hosts panel's line says "Retry build-box: not started, …", and Adopt sends
+/// nothing and the line says "Adopt build-box: not started, …"; once the launch has settled, a Retry goes out and the
+/// Adopt line stays, and then an Adopt goes out and the line goes.
 #[gpui::test]
 fn a_launch_holds_both_back_and_each_line_lasts_until_its_own_action_starts(
     cx: &mut TestAppContext,
 ) {
     let (mut helm, cx) = panel(cx, &listed_with(mismatch(REPORTED)));
     let launch = start_work(&mut helm, cx, Work::Launch, OpKey::new_launch());
-    click(cx, "host-menu-toggle-2");
-    click(cx, "host-menu-retry");
+    cx.update(|window, cx| super::retry(2, false, focus::Mark::take(cx), window, cx));
+    settle(cx);
     assert_eq!(helm.commands(), []);
     let retry_line = format!("Retry build-box: {LAUNCH_IN_FLIGHT}");
     assert_eq!(
         label(cx, "hosts-retry-not-started").as_deref(),
         Some(retry_line.as_str())
     );
-    click(cx, "host-menu-toggle-2");
-    click(cx, "host-menu-adopt");
+    cx.update(|window, cx| {
+        super::adopt(2, REPORTED.into(), focus::Mark::take(cx), window, cx);
+    });
+    settle(cx);
     assert_eq!(helm.commands(), []);
     let adopt_line = format!("Adopt build-box: {LAUNCH_IN_FLIGHT}");
     assert_eq!(

@@ -29,10 +29,11 @@
 //! - **Always update counts the plans without a first answer** ([`super::status`]), held hosts and single Updates
 //!   included, and saves its preference once there are none.
 //! - **Refused before sending.** While a session launch is in flight anywhere ([`super::launch_in_flight`]: the
-//!   launcher's New or Clone, a session's Restart or Replace), an Update is not sent, and the Hosts panel's line says
-//!   why once per press, naming the host ("Update <host>: not started, …", or "Re-run <host>: …" for the menu's Re-run
-//!   of a failed Update), or "Update all: not started, …" for the heading's press, as Remove, setup and Re-run say
-//!   theirs ([`super::setup::not_started`]). This is the migration's rule, decided by its orchestrator on 2026-11-14
+//!   launcher's New or Clone, a session's Restart or Replace), an Update is not sent. The controls are unavailable
+//!   then, so this answers a press on a frame drawn before the launch. The Hosts panel's line says why once per press,
+//!   naming the host ("Update <host>: not started, …", or "Re-run <host>: …" for the menu's Re-run of a failed Update),
+//!   or "Update all: not started, …" for the heading's press, as Remove, setup and Re-run say theirs
+//!   ([`super::setup::not_started`]). This is the migration's rule, decided by its orchestrator on 2026-11-14
 //!   after the old app refused a host change during a launch and the reverse: each side refuses its own action while
 //!   the other's work is in flight in the operation store, with a reason, and no shared lock. A press that meets other
 //!   work under the host's key sends nothing and records nothing: no control offers Update on a busy host, so only a
@@ -51,7 +52,8 @@
 //!   ("Needs update", red, required) and whose Update is available, the outlined `↑ Update` beside the phase words. Its
 //!   hover names both builds (and both protocols for a skew), says whether updating is optional or required, and that
 //!   clicking installs the helm's version ([`hover`]). Pressing it starts the Update and moves focus to the row's menu
-//!   toggle, since the row's progress takes the button's place.
+//!   toggle, since the row's progress takes the button's place. While a session launch is in flight it stays, dimmed,
+//!   and says to wait for the launch, as Update all, the menu's Update and the attention list's do (R-X9EF2).
 //!
 //! The refusal dialog draws Remove for a refusal the helm marks "remove instead" ([`super::refusal`]); the helm sets
 //! that marker only on an uninstall plan's refusals, and the old Update never offered Remove, so an Update's refusal
@@ -81,6 +83,7 @@ use crate::focus::{self, Mark};
 use crate::host_text::{HostSentence, HostText};
 use crate::operations::{self, Command, OpKey, Outcome, Work};
 use crate::session;
+use crate::session_list::menu::{LAUNCH_PENDING, waiting_for_launch};
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -492,24 +495,40 @@ pub(crate) fn accessible_name(host: &HostView) -> SharedString {
 /// available (`available`, from the panel's frame) or its phase establishes no urgency. Names the kind and host, with
 /// [`hover`] as its hover help. Pressing it starts the Update and moves focus to `toggle`, the row's menu toggle, as
 /// the old button did: the row's progress takes the button's place, which would leave focus nowhere.
+///
+/// While a session launch is in flight (`launch_pending`) it is dimmed and says to wait for the launch, in its help and
+/// in its accessible name, since hover help isn't read out. It is busy ([`Button::busy`]) rather than disabled, as the
+/// attention list's Update for the same host is, so the keyboard still reaches it and its reason.
 pub(crate) fn button(
     host: &HostView,
     available: bool,
+    launch_pending: bool,
     toggle: Option<FocusHandle>,
 ) -> Option<AnyElement> {
     let urgency = urgency(&host.state).filter(|_| available)?;
-    let help = hover(&host.state)?;
+    let (name, help) = if launch_pending {
+        (
+            waiting_for_launch(&accessible_name(host)).into(),
+            HoverHelp::tooltip(LAUNCH_PENDING),
+        )
+    } else {
+        (
+            accessible_name(host),
+            HoverHelp::sentence(hover(&host.state)?),
+        )
+    };
     let id = host.id;
     let button = Button::new(
         SharedString::from(format!("host-update-{id}")),
         "Update",
-        HoverHelp::sentence(help).ring_radius(crate::theme::metrics::RADIUS_SM - gpui::px(1.)),
+        help.ring_radius(crate::theme::metrics::RADIUS_SM - gpui::px(1.)),
         Role::Button,
     )
     .tier(Tier::HostUpdate {
         required: urgency == Urgency::Required,
     })
-    .accessible_name(accessible_name(host))
+    .accessible_name(name)
+    .busy(launch_pending)
     .content(
         div()
             .flex()

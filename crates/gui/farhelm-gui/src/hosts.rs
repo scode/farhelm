@@ -173,6 +173,7 @@ use crate::local_time::{self, Zone};
 use crate::operations::{Command, Failure, NotStarted, OpKey, Outcome, Work};
 use crate::render_count;
 use crate::session::{self, PerSession};
+use crate::session_list::menu::{LAUNCH_PENDING, waiting_for_launch};
 use crate::theme::{self, Palette, Token, metrics};
 use crate::ticker;
 use identity::host_mark;
@@ -191,8 +192,7 @@ const ADD_SIZE: f32 = 24.;
 /// "Remove <host>: ", "Update <host>: ", "Update all: ", "Uninstall <host>: ", "Retry <host>: ", "Adopt <host>: " on
 /// the Hosts panel's line, "Destination: " in the host settings): the old app's form for an action refused while
 /// another runs ("<action>: not started, another operation is in progress; try again", `list/lifecycle.rs` at the
-/// reference commit), naming the launch. After "Uninstall " it is also the whole reason in the refusal dialog of a
-/// confirmed uninstall ([`uninstall`]).
+/// reference commit), naming the launch.
 pub(crate) const LAUNCH_IN_FLIGHT: &str =
     "can't start while a session is launching. Try again once it finishes.";
 
@@ -505,6 +505,8 @@ struct RowInput<'a> {
     sign_in: Option<crate::sign_in::Status>,
     /// Whether the host's Update is available ([`update::available`]), which the inline Update needs.
     updatable: bool,
+    /// Whether a session launch holds host-registry changes back ([`launch_in_flight`]), which dims the inline Update.
+    launch_pending: bool,
     /// The host's lifecycle offer ([`offers::Offers::lifecycle`]), which the inline Resume needs.
     lifecycle: Option<(offers::Lifecycle, bool)>,
     /// Why a launch holds this host's lifecycle controls, independent of registry changes.
@@ -553,6 +555,7 @@ impl Render for HostsPanel {
         let mut count = None;
         // Whether any host's Update is available now, which makes Update all available.
         let mut any_updatable = false;
+        let launch_pending = launch_in_flight(cx);
         if let Some(store) = session::current_store(cx) {
             let collections = store.read(cx).collections();
             if let Some(meta) = collections.meta(Collection::Hosts) {
@@ -611,6 +614,7 @@ impl Render for HostsPanel {
                             status,
                             sign_in: crate::sign_in::status(host, cx),
                             updatable: available,
+                            launch_pending,
                             lifecycle: offered.lifecycle,
                             settings_enabled: offered.settings_enabled,
                             lifecycle_refusal: crate::launcher::launch::host_lifecycle_refusal(
@@ -635,15 +639,28 @@ impl Render for HostsPanel {
         self.keep_time(pulsing, counting, window, cx);
         // `.hosts-heading-actions`: Update all at the heading's end, the free room split around the Details switch, as
         // both carried `margin-left: auto`.
+        // During a session launch it names the launch, as the attention list's Update all does, unless no host could
+        // be updated anyway.
+        let update_all_waits = launch_pending && any_updatable;
         let update_all = Button::new(
             "hosts-update-all",
             "Update all",
-            HoverHelp::tooltip("Update every remote host with an available update").below(),
+            HoverHelp::tooltip(if update_all_waits {
+                LAUNCH_PENDING
+            } else {
+                "Update every remote host with an available update"
+            })
+            .below(),
             Role::Button,
         )
         .tier(Tier::Neutral)
         .compact()
         .disabled(!any_updatable)
+        .when(update_all_waits, |button| {
+            button
+                .busy(true)
+                .accessible_name(waiting_for_launch("Update all"))
+        })
         .on_click(|_, window, cx| {
             // Every host the registry lists at the press; `update::start_all` decides there which of them it updates.
             let mark = Mark::take(cx);
@@ -987,7 +1004,12 @@ impl HostsPanel {
                         input.lifecycle_refusal,
                     ))
                     .child(phase_status(host, None, 1., palette))
-                    .children(update::button(host, input.updatable, opener))
+                    .children(update::button(
+                        host,
+                        input.updatable,
+                        input.launch_pending,
+                        opener,
+                    ))
                     .children(toggle),
                 )
             }

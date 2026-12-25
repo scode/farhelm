@@ -9,8 +9,10 @@ use farhelm_proto::ui_channel::{
 use gpui::{TestAppContext, VisualTestContext, px, size};
 use serde_json::json;
 
-use crate::hosts::tests::{aliased, connected, connecting, host, hosts, progress, run};
-use crate::session_list::host_rail::tests::answer_everything;
+use crate::hosts::tests::{aliased, connected, connecting, host, hosts, progress, run, start_work};
+use crate::operations::{OpKey, Work};
+use crate::session_list::host_rail::tests::{answer_everything, hover_help};
+use crate::session_list::menu::LAUNCH_PENDING;
 use crate::session_list::tests::{listing, preferences_state, session};
 use crate::test_support::{
     MainWindow, any_open, click, focused_id, frame, keys, label, meta, open_main, settle,
@@ -532,6 +534,44 @@ fn explicit_sign_in_waits_for_the_requested_hosts_question(cx: &mut TestAppConte
         label(app.cx, "ssh-sign-in-question-0").as_deref(),
         Some("Verification code:")
     );
+}
+
+/// R-X9EF2, R-KJ5VF: with no question open, Sign in sends the same request as the host menu's Retry, which waits for a
+/// session launch, so the two must look and act alike. With a question open the button only shows it, and holding that
+/// back would leave the sign-in to time out behind a launch it has nothing to do with.
+///
+/// Specified: with a launch in flight, the attention row's Sign in is named "Sign in unavailable: wait for the pending
+/// launch to finish", says to wait in its hover help, and a click sends no Retry. A question that then arrives turns it
+/// into Answer, which opens the question while the launch is still out.
+#[gpui::test]
+fn sign_in_waits_for_a_launch_only_while_no_question_is_open(cx: &mut TestAppContext) {
+    let mut app = open(cx, &[], HostStateView::SignInNeeded);
+    start_work(&mut app.helm, app.cx, Work::Launch, OpKey::new_launch());
+    assert_eq!(
+        label(app.cx, ANSWER).as_deref(),
+        Some("Sign in unavailable: wait for the pending launch to finish")
+    );
+    assert_eq!(hover_help(app.cx, ANSWER).as_deref(), Some(LAUNCH_PENDING));
+    click(app.cx, ANSWER);
+    assert!(
+        app.helm
+            .commands()
+            .iter()
+            .all(|command| !command.path.ends_with("/retry")),
+        "the press sent no Retry"
+    );
+
+    // Kept from opening by itself: the user is not at the host, and the test presses the button.
+    publish(
+        &mut app.helm,
+        &[question(FIRST, 2, "Verification code:", false)],
+        &[],
+        app.cx,
+    );
+    assert!(!any_open(app.cx), "premise: the question waits in the list");
+    assert_eq!(label(app.cx, ANSWER).as_deref(), Some("Answer"));
+    click(app.cx, ANSWER);
+    assert!(answer_focused(app.cx));
 }
 
 /// Why this matters: a question about a container host's new address shows in Host settings, under the field the user

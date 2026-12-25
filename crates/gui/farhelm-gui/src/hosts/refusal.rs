@@ -1,9 +1,5 @@
-//! The host refusal dialog: why an action on a host was refused, in a dialog keyed to that host, with Close, and Remove
-//! when the helm says removing the host is the remedy.
-//!
-//! The reason is nearly always the helm's. The app has one of its own ([`Refusal::own`]): it doesn't send a confirmed
-//! uninstall while a session is being launched. To the user that is the same thing, an action that was asked for and
-//! did not happen, so it looks the same (R-KJ5VF), without a Remove.
+//! The host refusal dialog: the helm's reason for refusing an action on a host, in a dialog keyed to that host, with
+//! Close, and Remove when the helm says removing the host is the remedy.
 //!
 //! Ported from the old app's `HostRefusalDialog` (`hosts.rs`, reference commit `24bc0580`): "<action> · <name>" with
 //! the host's mark, "Couldn't complete this action" in red under it, then the host's full destination in the monospace
@@ -20,14 +16,16 @@
 //! arrive ([`Refusal::of`] takes the action's words).
 //!
 //! Close in the footer and the header's × dismiss the refusal. Remove takes its confirmation choice from the
-//! presented footer. The refusal keeps the host snapshot from when it opened, so it stays readable if the registry
-//! stops listing the host meanwhile.
+//! presented footer, and waits for a session launch in flight as the host menu's does (R-X9EF2), while Close stays
+//! available. The refusal keeps the host snapshot from when it opened, so it stays readable if the registry stops listing
+//! the host meanwhile.
 
 use farhelm_proto::host_appearance::{HostColor, HostIcon};
 use farhelm_proto::ui_channel::{HelmMarker, HostView};
 use gpui::{
     AnyWindowHandle, App, AppContext as _, ClickEvent, Context, FocusHandle, FontWeight,
-    IntoElement, ParentElement as _, Render, Styled as _, WeakEntity, Window, div, px,
+    IntoElement, ParentElement as _, Render, Styled as _, WeakEntity, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 
 use super::identity::{display_name, host_mark};
@@ -38,6 +36,7 @@ use crate::host_text::{self, HostSentence, HostText};
 use crate::layers::{self, Dialog, LayerId};
 use crate::operations::OpKey;
 use crate::prompt::ActionFrame;
+use crate::session_list::menu::{LAUNCH_PENDING, waiting_for_launch};
 use crate::theme::{self, metrics};
 
 /// The host's mark in the header's tile, as the other host dialogs draw it.
@@ -76,7 +75,7 @@ pub(crate) struct Refusal {
     destination: HostText,
     icon: HostIcon,
     color: HostColor,
-    /// The helm's words, or the app's own.
+    /// The helm's words.
     reason: HostText,
     /// Whether the helm marked the refusal "remove instead", which draws Remove.
     remove_instead: bool,
@@ -90,23 +89,14 @@ impl Refusal {
         refusal: &crate::operations::Refusal,
     ) -> Refusal {
         Refusal {
-            remove_instead: refusal.has(HelmMarker::RemoveHostInstead),
-            ..Refusal::own(action, view, refusal.words.clone())
-        }
-    }
-
-    /// `action` on `view` refused for `reason`, without a Remove: only the helm can say that removing the host is the
-    /// remedy. For a reason of the app's own, of an action it did not send.
-    pub(super) fn own(action: &'static str, view: &HostView, reason: HostText) -> Refusal {
-        Refusal {
             action,
             host: view.clone(),
             name: display_name(view),
             destination: HostText::from_host(view.destination.as_deref().unwrap_or(&view.name)),
             icon: view.icon,
             color: view.color,
-            reason,
-            remove_instead: false,
+            reason: refusal.words.clone(),
+            remove_instead: refusal.has(HelmMarker::RemoveHostInstead),
         }
     }
 }
@@ -197,8 +187,9 @@ struct RefusalDialog {
     close: FocusHandle,
     /// Set right after the layer opens; what both Close controls close.
     layer: Option<LayerId>,
-    /// Remove and its confirmation policy become eligible together when the footer frame is presented.
-    remove_frame: ActionFrame<(HostView, bool)>,
+    /// Remove, its confirmation policy and whether a session launch holds it back become eligible together when the
+    /// footer frame is presented.
+    remove_frame: ActionFrame<(HostView, bool), bool>,
 }
 
 /// A click handler that closes the dialog through the layer manager, as Escape does.
@@ -264,19 +255,27 @@ impl Render for RefusalDialog {
         // `.host-refusal-remove`: after Close, as the old footer drew it. The mark is this click's, taken before the
         // dialog closes, so Remove host's question opens through it.
         let remove = refusal.remove_instead.then(|| {
+            // Whether Remove can act is part of the frame: a press aimed at the greyed Remove must not remove the host
+            // because the launch ended just before it (R-YT23K).
+            let waits = super::launch_in_flight(cx);
             let frame = self.remove_frame.capture(
                 (refusal.host.clone(), super::remove::asks_first(cx)),
-                (),
+                !waits,
                 window,
             );
             let close = dismiss(weak.clone());
             Button::new(
                 "host-refusal-remove",
                 "Remove",
-                HoverHelp::tooltip(REMOVE_HELP),
+                HoverHelp::tooltip(if waits { LAUNCH_PENDING } else { REMOVE_HELP }),
                 Role::Button,
             )
             .tier(Tier::Danger)
+            .when(waits, |button| {
+                button
+                    .busy(true)
+                    .accessible_name(waiting_for_launch("Remove"))
+            })
             .on_click(move |event, window, cx| {
                 let Some((drawn, asks)) = frame.shown() else {
                     return;

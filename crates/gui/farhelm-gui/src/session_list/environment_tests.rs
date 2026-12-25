@@ -1808,6 +1808,13 @@ fn a_launch_holds_its_hosts_stop_and_suspend_answer(cx: &mut TestAppContext) {
         hover_help(cx, "prompt-alternative-0").as_deref(),
         Some("A session is still starting on this host. Try again once it finishes.")
     );
+    assert_eq!(
+        label_of(cx, "prompt-alternative-0").as_deref(),
+        Some(
+            "Stop and suspend unavailable: a session is still starting on this host. Try again once it finishes."
+        ),
+        "a screen reader hears the reason"
+    );
     test_support::click(cx, "prompt-alternative-0");
     assert_eq!(
         label_of(cx, "prompt-confirm").as_deref(),
