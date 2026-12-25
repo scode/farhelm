@@ -295,25 +295,6 @@
   patch, with a test of the clearing. About 30 lines, tests included.
 - Execution: planned in `plans/queue/keyboards-type-their-letters.md`
 
-## trailing-lone-modifier-chord-leaves-voice-error-pill.md
-
-- Outcome: `fix spec+code`
-- Assessment: With voice dictation on a single modifier key, holding that key to type a character or shortcut in a plain
-  terminal tab shows a message that dictation works only in an agent's main tab. The message stays for eight seconds
-  although the user never asked to dictate. The typed character still arrives. Confirmed. Checked on main (`230cbcdb1`)
-  by reading the code, not reproduced. In crates/gui/farhelm-gui/src/actions.rs (about 895-925) a pending key press is
-  kept only while its cancel hint applies, and that needs a recording that is opening or listening
-  (voice/controller.rs:215). A refused press shows an error instead, so it is dropped at once, and the later key that
-  joins the chord has nothing to discard. The refusal text is set in the controller's press_shortcut (about :400). Not
-  verified: Not run on a Mac. Bucket: `high`. other fits: it is a misleading message, and typing is unaffected. ordinary
-  holds only for users of a single-key dictation shortcut.
-- Decision: One question settled 24 findings: "Should these separate, ordinary bugs be fixed?" The maintainer chose "Fix
-  them all" on 2026-12-24: Right-to-left wrapping is the largest, at about 250 lines. For this finding that means
-  `fix spec+code`. Rules to change: R-6VHWT.
-- Completion criteria: Two shapes. (a) Remember a refused press and clear its message when another key joins. (b) Show
-  the refusal only when the key is released alone. About 65 lines, tests included. The rule states the behavior.
-- Execution: planned in `plans/queue/voice-stops-and-sends.md`
-
 ## trailing-voice-overlay-readiness-missing-aria-live.md
 
 - Outcome: `fix code`

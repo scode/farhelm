@@ -358,11 +358,6 @@ consequences.
   `windowDidResignKey:`/`windowDidBecomeKey:`, dropping the first lone-modifier press after losing and regaining focus
   while that modifier was held (borderline `high`/`other`).
 
-- [`trailing-lone-modifier-chord-leaves-voice-error-pill.md`](trailing-lone-modifier-chord-leaves-voice-error-pill.md) —
-  `actions::voice_modifiers` (`actions.rs:846`) filters `keys.lone` on `controller::active(cx)`, clearing
-  `LonePress::Started` on synchronous refusals so lone-modifier chords or Option-drags in shell tabs or refused surfaces
-  leave an 8-second voice error pill on screen (`R-6VHWT`; borderline `high`/`other`).
-
 - [`trailing-voice-overlay-readiness-missing-aria-live.md`](trailing-voice-overlay-readiness-missing-aria-live.md) —
   `voice-readiness` (`Role::Status`, `voice/overlay.rs`) has no accessible value and no live setting, so macOS VoiceOver
   does not announce when the microphone is ready (`R-EF4P7`; borderline `high`/`other`, elevated from the reviewer's

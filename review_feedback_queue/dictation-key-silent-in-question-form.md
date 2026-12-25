@@ -24,7 +24,8 @@ question is answered.
 
 Fix: when a form is open and holds the focus, show a message such as "Dictation can't answer a question. Type your
 answer." For the default lone modifier key, show it only on a clean tap or hold, so that typing a symbol with Right
-Option in the text box does not raise it (see `trailing-lone-modifier-chord-leaves-voice-error-pill.md`).
+Option in the text box does not raise it (see `trailing-lone-modifier-chord-leaves-voice-error-pill.md` in
+`TRIAGE_OUTCOMES_ARCHIVE.md`).
 
 Confidence: confirmed from source. Suggested bucket: `other`, since typing works and nothing is lost.
 

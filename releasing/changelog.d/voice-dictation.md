@@ -13,7 +13,8 @@ speaking so users know when the microphone is ready.
 While you hold Right Option to record, the recording bar shows how to cancel. Pressing another key cancels without
 typing or running its usual Farhelm shortcut. For example, Right Option+1 cancels instead of answering a permission
 request. This applies to whichever single modifier you choose for dictation. macOS or an input method may still act
-on the key.
+on the key. In a shell tab, or when the agent or the microphone isn't available, a message says why dictation can't
+start. If you were using the modifier for a character or shortcut, the message goes as soon as you press the other key.
 
 Settings refuses Farhelm's fixed shortcuts for dictation, including those for Copy, Paste, Undo and Redo. It accepts
 keys that move the cursor in text, such as Cmd+Left, and dictation then takes them over in the prompt editor.

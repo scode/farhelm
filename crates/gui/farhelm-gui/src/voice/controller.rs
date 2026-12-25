@@ -284,6 +284,12 @@ impl Status {
             && matches!(self.phase, Phase::Opening | Phase::Listening { .. })
     }
 
+    /// Whether this is only the message about a lone modifier's press that
+    /// recorded nothing. Such a message never stands beside a recording.
+    pub(crate) fn lone_modifier_error(&self) -> bool {
+        self.lone_modifier && matches!(self.phase, Phase::Error(_))
+    }
+
     /// The pill of a recording that goes on from its bar. No key is held, and
     /// the label stays empty until an input is looked up.
     fn for_kept(target: EntityId, uid: Option<String>) -> Self {
