@@ -104,23 +104,24 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   headings without reply metadata. Neither includes a destination hidden behind a closed label. Only fully visible table
   targets act. A link moved under the pointer by table layout or panning waits for pointer movement too.
 - R-PW8TS: Only assistant replies render pipe tables. Require a complete matching header and delimiter in one quote
-  context outside code, never joining across blocks or gaps. Keep streaming tails visible, absent trailing values empty
-  and surplus rows literal. A completed pipe-free line ends the table. Keep aligned columns at every width, wrapping
-  within cells first. Start column widths from the header and first complete rows and refine them as later complete
-  valid rows arrive, using spare space first, moving live only for a material height improvement without introducing
-  horizontal pan from a late long value alone (a genuinely wider unbroken glyph still bypasses the live-move gate and
-  cooldown), pausing automatic moves across all tables in the transcript during a selection drag or link press and on
-  that table during a scrollbar drag or table pan (including momentum) until end, cancellation or focus loss (explicit
-  pane resize or text-size changes refit immediately, holding the active allocation strategy across an oscillating
-  resize drag until rest), and solving once when the table closes (never on silence or across a gap) so live streaming
-  and replay match at the same settled width. Pan all columns together per table by deliberate horizontal gesture,
-  Shift+wheel, draggable scrollbar or keyboard. Show where more remains. Vertical input always scrolls the transcript as
-  over prose, even over the rail. What is left of a table's pan never moves another table or the transcript (when a pan
-  ends is in detail). Keep one accessible and selectable header, with values in reading order and column context even
-  outside the view. Pin it to the top of the view while the table's rows scroll by, unless it is taller than a quarter
-  of the view. It yields to the table end without taking space, hiding actions or changing how far the wheel moves the
-  transcript. The page keys go less far where they have to, so that no row passes behind it or the scrollbar unseen, and
-  a drag onto it from elsewhere selects only to the first row below it.
+  context outside code, never joining across blocks or gaps. A table indented by four or more columns needs the same
+  indentation on every line, and is drawn that far in (limit in detail). Keep streaming tails visible, absent trailing
+  values empty and surplus rows literal. A completed pipe-free line ends the table. Keep aligned columns at every width,
+  wrapping within cells first. Start column widths from the header and first complete rows and refine them as later
+  complete valid rows arrive, using spare space first, moving live only for a material height improvement without
+  introducing horizontal pan from a late long value alone (a genuinely wider unbroken glyph still bypasses the live-move
+  gate and cooldown), pausing automatic moves across all tables in the transcript during a selection drag or link press
+  and on that table during a scrollbar drag or table pan (including momentum) until end, cancellation or focus loss
+  (explicit pane resize or text-size changes refit immediately, holding the active allocation strategy across an
+  oscillating resize drag until rest), and solving once when the table closes (never on silence or across a gap) so live
+  streaming and replay match at the same settled width. Pan all columns together per table by deliberate horizontal
+  gesture, Shift+wheel, draggable scrollbar or keyboard. Show where more remains. Vertical input always scrolls the
+  transcript as over prose, even over the rail. What is left of a table's pan never moves another table or the
+  transcript (when a pan ends is in detail). Keep one accessible and selectable header, with values in reading order and
+  column context even outside the view. Pin it to the top of the view while the table's rows scroll by, unless it is
+  taller than a quarter of the view. It yields to the table end without taking space, hiding actions or changing how far
+  the wheel moves the transcript. The page keys go less far where they have to, so that no row passes behind it or the
+  scrollbar unseen, and a drag onto it from elsewhere selects only to the first row below it.
 - R-TVR0D: Every piece of host or agent text in the surface, controls and transcript alike, is escaped (R-07RYQ).
 - R-Q52B9: A directly integrated agent's transcript and prompt editor draw at the terminal text size and step with it.
   Transcript times, stats, quiet notices and the values on the prompt strip are one point smaller, down to the smallest
@@ -754,11 +755,15 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_link_moved_by_a_
 
 Only assistant replies render pipe tables. A table starts with a header line that has a pipe outside its cells and a
 delimiter line that has one too and as many cells, each of one or more hyphens with an optional colon at either end for
-the column's alignment. Both need to be complete, in the same quote context and outside code. Never join a table across
-reply blocks, a tool call or an output gap. While a reply is still arriving, keep its last lines visible as they come,
-and turn them into a table once the delimiter is complete. A blank line, the start of another block or a completed line
-without a pipe ends the table. A row's missing trailing values are empty. A row with more cells than the header stays as
-the agent wrote it, over the whole width of the pane, and the table goes on after it.
+the column's alignment. Both need to be complete, in the same quote context and outside code. Up to three spaces before
+a line mean nothing. With four or more, or with a tab among them, as in a list item, the header, the delimiter and every
+row need exactly the same indentation, and a line with another one ends the table. Such a table is drawn that far in, a
+row with too many cells included, but the indentation never takes more than half of the pane's room for text. It is no
+part of any row, so a copy leaves it out (R-Z6HX9). Never join a table across reply blocks, a tool call or an output
+gap. While a reply is still arriving, keep its last lines visible as they come, and turn them into a table once the
+delimiter is complete. A blank line, the start of another block or a completed line without a pipe ends the table. A
+row's missing trailing values are empty. A row with more cells than the header stays as the agent wrote it, apart from
+an indented table's indentation (above), over the whole width that leaves in the pane, and the table goes on after it.
 
 Keep the columns aligned at every pane width. Values wrap within their cells first.
 
@@ -821,6 +826,9 @@ test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::a_shrinking_table_
 test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::only_what_a_row_says_sizes_its_columns,
 test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_table_is_open_until_its_reply_is_over,
 test:crates/gui/farhelm-gui/src/direct_agent/table.rs::a_header_and_its_delimiter_start_a_table,
+test:crates/gui/farhelm-gui/src/direct_agent/table.rs::an_indented_table_keeps_one_indentation,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_tables_indentation_is_in_none_of_its_rows,
+test:crates/gui/farhelm-gui/src/direct_agent/tests/tables.rs::an_indented_table_is_drawn_further_in,
 test:crates/gui/farhelm-gui/src/direct_agent/table.rs::a_near_miss_stays_prose,
 test:crates/gui/farhelm-gui/src/direct_agent/table.rs::a_table_ends_where_another_block_begins,
 test:crates/gui/farhelm-gui/src/direct_agent/table.rs::a_row_reports_the_cells_it_has,

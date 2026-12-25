@@ -7740,9 +7740,9 @@ impl DirectAgentView {
         focus::stop_after_contents(stop, &grid.stop).into_any_element()
     }
 
-    /// What is left of a table's rows: the gutter, with the reply's mark where that is the caller's to draw, and the
-    /// bar of the quote the table is in.
-    fn table_lead(&self, row: &Row, mark: bool) -> gpui::Div {
+    /// What is left of a table's rows: the gutter, with the reply's mark where that is the caller's to draw, the bar of
+    /// the quote the table is in, and the table's own indentation.
+    fn table_lead(&self, grid: &Grid, row: &Row, mark: bool) -> gpui::Div {
         let dim = tone_color(Tone::Dim);
         let gutter = self.gutter();
         div()
@@ -7764,6 +7764,9 @@ impl DirectAgentView {
                         .border_l_1()
                         .border_color(dim.opacity(0.55)),
                 )
+            })
+            .when(grid.indent > px(0.), |lead| {
+                lead.child(div().flex_none().w(grid.indent))
             })
     }
 
@@ -7792,7 +7795,7 @@ impl DirectAgentView {
             .w_full()
             .px(px(PANE_PADDING))
             .pt(row_gap(heading).max(px(5.)))
-            .child(self.table_lead(heading, true))
+            .child(self.table_lead(grid, heading, true))
             .child(
                 div()
                     .flex()
@@ -7848,8 +7851,8 @@ impl DirectAgentView {
     }
 
     /// One row of a table, drawn as wide as the pane has room for and shifted by the table's pan. Only the cells the
-    /// agent wrote are drawn. A surplus line ([`RowText::Host`]) isn't in the grid at all: it wraps over the whole pane
-    /// and stays put, so all of it can be read without panning.
+    /// agent wrote are drawn. A surplus line ([`RowText::Host`]) isn't in the grid at all: it wraps over all of the pane
+    /// that the table's indentation leaves and stays put, so all of it can be read without panning.
     ///
     /// Assistive technology hears each cell with its column's title. When a click opens the row, one button says it
     /// all.
@@ -7954,7 +7957,7 @@ impl DirectAgentView {
             .flex()
             .w_full()
             .px(px(PANE_PADDING))
-            .child(self.table_lead(row, false))
+            .child(self.table_lead(grid, row, false))
             .child(content);
         let line = self.pressable(index, row, px(0.), line, cx);
         let line = match control {
@@ -7999,7 +8002,7 @@ impl DirectAgentView {
             .w_full()
             .h(px(RAIL))
             .px(px(PANE_PADDING))
-            .child(self.table_lead(heading, false).h_full());
+            .child(self.table_lead(grid, heading, false).h_full());
         if self.inert {
             return rail.into_any_element();
         }

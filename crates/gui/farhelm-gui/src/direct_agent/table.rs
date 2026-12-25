@@ -17,6 +17,13 @@
 //! - A last line without a pipe may be the first half of a row, so it doesn't end the table yet.
 //!
 //! Whether more may come is the caller's to say. A finished turn is not enough of a reason to think that it won't.
+//!
+//! ## An indented table
+//!
+//! Agents indent a table that belongs to a list item. This reader knows no lists, so it can't tell that indentation from
+//! the one that makes a line code in Markdown. It goes by what the lines have in common instead: once they are
+//! indented by four or more columns, or with a tab, all of them need the very same [`lead`]. A table that lines up has
+//! that, and code with pipes in it hardly ever does next to a delimiter.
 
 use std::ops::Range;
 
@@ -39,6 +46,9 @@ pub(super) struct Table {
     /// Its lines, by number within the reply: the header, the delimiter, then the body.
     pub(super) lines: Range<usize>,
     pub(super) columns: Vec<Align>,
+    /// How many bytes each of its lines starts with, after the quote marks, that only indent the table ([`lead`]). They
+    /// are the same bytes on every line and no part of any cell.
+    pub(super) lead: usize,
     /// No later text can add a row to it.
     pub(super) complete: bool,
 }
@@ -61,7 +71,7 @@ pub(super) fn find(text: &str, ended: bool) -> Found {
     let mut blocks = ReplyBlocks::default();
     // The line just read, if a delimiter below it would make it a header.
     let mut header: Option<Header> = None;
-    let mut open: Option<(Table, usize)> = None;
+    let mut open: Option<(Table, Margin)> = None;
     let mut next = 0;
     for (number, line) in text.split_inclusive('\n').enumerate() {
         let at = next;
@@ -75,13 +85,18 @@ pub(super) fn find(text: &str, ended: bool) -> Found {
             .strip_suffix('\r')
             .filter(|_| terminated.is_some() || !ended);
         let (depth, body, place) = blocks.read(shown.unwrap_or(line));
+        let margin = Margin {
+            depth,
+            lead: lead(body),
+        };
+        let content = &body[margin.lead.len()..];
         let above = header.take();
 
         if let Some((table, _)) = open
             .as_mut()
-            .filter(|(_, at)| *at == depth && place == Place::Text)
-            && !starts_block(body)
-            && pipes(body).next().is_some()
+            .filter(|(_, at)| *at == margin && place == Place::Text)
+            && !starts_block(content)
+            && pipes(content).next().is_some()
         {
             table.lines.end = number + 1;
             continue;
@@ -99,34 +114,38 @@ pub(super) fn find(text: &str, ended: bool) -> Found {
             continue;
         }
         if let Some(above) = above {
-            let columns = delimiter(body)
-                .filter(|columns| columns.len() == above.cells && depth == above.depth);
+            let columns = delimiter(content)
+                .filter(|columns| columns.len() == above.cells && margin == above.margin);
             if !whole {
                 found.pending = if shown.is_some() {
                     // Only the line break is still to come.
                     columns.is_some()
-                } else if depth < above.depth {
+                } else if depth < above.margin.depth {
                     // The rest of its quote marks may be.
                     body.trim_start_matches([' ', '\t']).is_empty()
+                } else if margin == above.margin {
+                    begins_delimiter(content, above.cells)
                 } else {
-                    depth == above.depth && begins_delimiter(body, above.cells)
+                    // The rest of its indentation may be.
+                    depth == above.margin.depth && above.margin.lead.starts_with(body)
                 };
             } else if let Some(columns) = columns {
                 let table = Table {
                     at: above.at,
                     lines: number - 1..number + 1,
                     columns,
+                    lead: margin.lead.len(),
                     complete: false,
                 };
-                open = Some((table, depth));
+                open = Some((table, margin));
                 continue;
             }
         }
-        if !starts_block(body) && pipes(body).next().is_some() {
+        if !starts_block(content) && pipes(content).next().is_some() {
             header = Some(Header {
                 at,
-                depth,
-                cells: cells(body).len(),
+                margin,
+                cells: cells(content).len(),
             });
         }
     }
@@ -140,13 +159,34 @@ pub(super) fn find(text: &str, ended: bool) -> Found {
 }
 
 /// A line that a delimiter below it would turn into a table's header.
-struct Header {
+struct Header<'a> {
     at: usize,
-    depth: usize,
+    margin: Margin<'a>,
     cells: usize,
 }
 
-/// The cells of one table line (without its quote marks), as byte ranges of it with the padding left out.
+/// What is to the left of a line's content. All the lines of a table have the same.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Margin<'a> {
+    /// How many quotes the line is in.
+    depth: usize,
+    lead: &'a str,
+}
+
+/// The spaces and tabs that indent a line (without its quote marks), where they mean anything. Up to three spaces don't,
+/// so that a header and a delimiter a little out of line are still a table. A tab always does, since it reaches at
+/// least the fourth column.
+fn lead(line: &str) -> &str {
+    let lead = &line[..line.len() - line.trim_start_matches([' ', '\t']).len()];
+    if lead.len() > 3 || lead.contains('\t') {
+        lead
+    } else {
+        ""
+    }
+}
+
+/// The cells of one table line (without its quote marks and its [`lead`]), as byte ranges of it with the padding left
+/// out.
 ///
 /// The outermost pipes are optional and make no cells of their own. Only the ASCII space is padding: a tab is part of
 /// what the agent wrote, and is shown as such.
@@ -231,14 +271,10 @@ fn begins_delimiter(line: &str, count: usize) -> bool {
         && if closed { align(last).is_some() } else { begun }
 }
 
-/// Whether a line begins something that can't be part of a table, even with pipes in it: indented code, a heading or a
-/// list item. Quotes and fences are gone by now ([`ReplyBlocks`]). HTML isn't interpreted, so none of it counts.
+/// Whether a line begins something that can't be part of a table, even with pipes in it: a heading or a list item. Quotes,
+/// fences ([`ReplyBlocks`]) and the [`lead`] are gone by now. HTML isn't interpreted, so none of it counts.
 fn starts_block(line: &str) -> bool {
     let text = line.trim_start_matches(' ');
-    // A tab reaches at least the fourth column, which is where indented code starts.
-    if line.len() - text.len() > 3 || text.starts_with('\t') {
-        return true;
-    }
     let digits = text.bytes().take_while(u8::is_ascii_digit).count();
     let marker = match digits {
         0 => text.strip_prefix(['-', '*', '+']),
@@ -275,6 +311,7 @@ mod tests {
                     .map(|number| {
                         // Within a table every line has the same quote depth, so the marks strip the same way.
                         let (_, body, _) = ReplyBlocks::default().read(lines[number]);
+                        let body = &body[table.lead..];
                         cells(body).into_iter().map(|cell| &body[cell]).collect()
                     })
                     .collect()
@@ -296,6 +333,7 @@ mod tests {
                 at: 7,
                 lines: 1..5,
                 columns: vec![Align::Left, Align::Center],
+                lead: 0,
                 complete: true,
             }]
         );
@@ -313,8 +351,8 @@ mod tests {
 
     /// Anything short of a complete pair must stay the prose or code it is today, since a reply is full of pipes that
     /// are not tables. Specified: no table for a delimiter with another number of cells, without a pipe or with
-    /// anything but hyphens and colons in it; for a header that is a heading, a list item or indented; or where a code
-    /// fence or a quote separates the two.
+    /// anything but hyphens and colons in it; for a header that is a heading or a list item; where the two are indented
+    /// differently, by four or more columns or with a tab; or where a code fence or a quote separates them.
     #[test]
     fn a_near_miss_stays_prose() {
         for text in [
@@ -329,6 +367,11 @@ mod tests {
             "12. a | b\n--- | ---\n",
             "    a | b\n--- | ---\n",
             "\ta | b\n--- | ---\n",
+            "a | b\n    --- | ---\n",
+            "    a | b\n     --- | ---\n",
+            "\ta | b\n    --- | ---\n",
+            "    # a | b\n    --- | ---\n",
+            "    - a | b\n    --- | ---\n",
             "#\ta | b\n--- | ---\n",
             "a | b\n- | -\n",
             "a \\| b\n--- | ---\n",
@@ -343,9 +386,23 @@ mod tests {
         }
     }
 
+    /// Agents indent the table of a list item, and one that stays raw text is hard to read. Specified: a header and a
+    /// delimiter with the same spaces or tabs before them start a table at that indentation, in a quote too, and no cell
+    /// holds any of it. A row with other indentation ends the table, however little it differs.
+    #[test]
+    fn an_indented_table_keeps_one_indentation() {
+        for lead in ["    ", "      ", "\t", " \t ", "> \t", ">     "] {
+            let text = format!("{lead}a|b\n{lead}-|-\n{lead}1|\t2\n{lead} 3|4\n");
+            let found = find(&text, true);
+            assert_eq!(found.tables.len(), 1, "{text:?}");
+            assert_eq!(found.tables[0].lines, 0..3, "{text:?}");
+            assert_eq!(read(&text), [[["a", "b"], ["1", "\t2"]]], "{text:?}");
+        }
+    }
+
     /// Where a table stops decides which lines wrap as prose. Specified: a blank line, a line without a pipe, a list
-    /// item, a heading, indented code, a fence and a change of quote depth each end it, whatever pipes they hold. A line
-    /// after the end can start another table.
+    /// item, a heading, an indented line, a fence and a change of quote depth each end it, whatever pipes they hold. A
+    /// line after the end can start another table.
     #[test]
     fn a_table_ends_where_another_block_begins() {
         for end in [
@@ -412,6 +469,8 @@ mod tests {
             ">> a|b\n >\t> -|-\r\n>> 1|2\n> 3|4\n",
             "```\na|b\n-|-\n```\na|b\r\n-|-\r\n- x | y\n",
             "cat a | sort\n--|\n---\n| :- |\n| - |\n| : |\n",
+            "1. x\n\n      a|b\n      -|-\n      1|2\n      |3\n   4|5\n",
+            "> \t a|b\n> \t -|-\n> \t 1|2\n> \t3|4\n",
             "```a|b```\na|b\n-|-\n1|2\n",
             "````\n```\na|b\n-|-\n````\na|b\n-|-\n1|2\n",
         ] {
@@ -526,6 +585,12 @@ mod tests {
             ("ab\n-", false),
             ("# a|b\n-", false),
             ("a|b\n\n-", false),
+            ("    a|b\n  ", true),
+            ("    a|b\n    -", true),
+            ("    a|b\n  -", false),
+            ("    a|b\n     ", false),
+            ("\ta|b\n ", false),
+            ("a|b\n    ", false),
         ] {
             assert_eq!(find(text, false).pending, pending, "{text:?}");
         }

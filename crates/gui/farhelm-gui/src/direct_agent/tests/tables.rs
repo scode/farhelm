@@ -164,6 +164,59 @@ fn a_reply_table_reads_as_columns(cx: &mut TestAppContext) {
     assert!(h.named("3 rows").is_some());
 }
 
+/// Why this matters: a table in a list item is indented by the agent. Drawn at the edge it would look like it belongs to
+/// something else, and in a narrow pane the indentation must not take the room the values need.
+///
+/// Specified: an indented table's cells, a row with too many of them included, are as many characters further in than
+/// the same table's without the indentation. In a pane where that would be more than half of the room for text, it is
+/// half. The table still ends at the pane's right edge, so panning brings its last column into view whole.
+#[gpui::test]
+fn an_indented_table_is_drawn_further_in(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let lead = " ".repeat(12);
+    let lines = ["|a|b|", "|-|-|", "|one|two|", "|x|y|zzz|"];
+    let indented = lines.map(|line| format!("{lead}{line}")).join("\n");
+    h.attach(snapshot(
+        vec![
+            reply(
+                &lines
+                    .join("\n")
+                    .replace("one", "flush")
+                    .replace("two", "flat"),
+            ),
+            notice("between"),
+            reply(&indented),
+            notice("after"),
+        ],
+        None,
+        Vec::new(),
+    ));
+    let cell = h.cell();
+    let further = |h: &mut Harness<'_>| {
+        let (flush, inner) = (h.place("a: flush").left(), h.place("a: one").left());
+        f32::from(inner - flush) / cell
+    };
+    assert!((further(&mut h) - 12.).abs() < 0.1, "{}", further(&mut h));
+    let surplus: Vec<_> = test_support::frame(h.cx)
+        .into_iter()
+        .filter(|node| node.label.as_deref() == Some("|x|y|zzz|"))
+        .map(|node| f32::from(node.bounds.left()) / cell)
+        .collect();
+    assert_eq!(surplus.len(), 2, "the premise: a surplus row in each table");
+    assert!((surplus[1] - surplus[0] - 12.).abs() < 0.1, "{surplus:?}");
+
+    // 16 cells for a table's columns are 15 for text, so half of that is less than the 12 the agent wrote.
+    h.table_cells(16);
+    let narrow = further(&mut h);
+    assert!((7. ..=8.).contains(&narrow), "{narrow}");
+    let edge = 16. + cell * 17.5;
+    assert!(f32::from(h.place("b: two").right()) > edge, "the premise");
+    let at = h.place("a: one").center();
+    h.swipe(at, -100_000., 0.);
+    let end = f32::from(h.place("b: two").right());
+    assert!(end <= edge && end > edge - cell * 2., "{end} of {edge}");
+}
+
 /// Why this matters: the reader spends nearly all their time going up and down, and a table that catches the wheel on
 /// the way makes the whole transcript feel broken.
 ///

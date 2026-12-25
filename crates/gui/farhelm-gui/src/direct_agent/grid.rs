@@ -71,6 +71,8 @@ pub(super) struct Grid {
     pub(super) view: Pixels,
     /// How far right the view is.
     pub(super) pan: Pixels,
+    /// How far in all of it is drawn, surplus rows, Copy table and the scrollbar included.
+    pub(super) indent: Pixels,
     /// The table's own Tab stop, for panning it from the keyboard.
     pub(super) stop: FocusHandle,
     pub(super) copy: FocusHandle,
@@ -106,8 +108,9 @@ pub(super) struct Tables {
     pub(super) shown: Rc<Shown>,
     /// The table whose thumb is being dragged. Its columns must not move under the hand.
     pub(super) dragged: Option<TableId>,
-    /// What the last frame drew, to tell when a table's text has moved sideways.
-    drawn: HashMap<TableId, Rc<[Pixels]>>,
+    /// What the last frame drew, to tell when a table's text has moved sideways: how far in the table was, and its
+    /// columns' widths.
+    drawn: HashMap<TableId, (Pixels, Rc<[Pixels]>)>,
     /// Whether a table in the last layout has columns that only wait for the user to let go.
     waits_for_hand: bool,
     /// How long until the first of the other tables that wait may move its columns, by the last layout.
@@ -398,7 +401,10 @@ impl Tables {
                 } else {
                     px(0.)
                 };
-                let room = (width - quote + cell * PADDING).max(cell);
+                // In a narrow pane the indentation gives way before the text does.
+                let width = width - quote;
+                let indent = (cell * table.indent as f32).min(width.max(px(0.)) * 0.5);
+                let room = (width - indent + cell * PADDING).max(cell);
                 let hand = hand || self.dragged == Some(table.id);
                 let pan = self.pans.panning(table.id, now);
                 match held
@@ -424,6 +430,7 @@ impl Tables {
                     total,
                     view,
                     pan: self.pans.offset(table.id, held.most),
+                    indent,
                     stop: held.stop.clone(),
                     copy: held.copy.clone(),
                 }
@@ -473,17 +480,20 @@ impl Tables {
         Some(self.held.get(&id)?.most)
     }
 
-    /// The rows of every table whose columns are other than in the last frame, a new table's included. Their text has
-    /// then moved, maybe under a pointer that is resting there.
+    /// The rows of every table whose columns or indentation are other than in the last frame, a new table's included.
+    /// Their text has then moved, maybe under a pointer that is resting there.
     pub(super) fn columns_moved(&mut self, grids: &[Grid]) -> Vec<Range<usize>> {
         let now = grids
             .iter()
-            .map(|grid| (grid.id, grid.widths.clone()))
+            .map(|grid| (grid.id, (grid.indent, grid.widths.clone())))
             .collect();
         let last = std::mem::replace(&mut self.drawn, now);
         grids
             .iter()
-            .filter(|grid| last.get(&grid.id) != Some(&grid.widths))
+            .filter(|grid| {
+                last.get(&grid.id)
+                    .is_none_or(|(indent, widths)| (*indent, widths) != (grid.indent, &grid.widths))
+            })
             .map(|grid| grid.rows.clone())
             .collect()
     }

@@ -2467,10 +2467,6 @@ consequences.
   (`direct_agent/transcript/work.rs:359`) counts a notice as newer activity, so the heading says `Thinking details`
   while the activity line still says `Thinking` (`R-F20D9`).
 
-- [`indented-reply-table-stays-raw.md`](indented-reply-table-stays-raw.md) — `table.rs` (`direct_agent/table.rs:240`)
-  refuses a table indented four or more columns as code, though the transcript draws those lines as prose, so tables in
-  nested lists stay raw pipes (`R-PW8TS`).
-
 - [`table-pan-wiring-untested.md`](table-pan-wiring-untested.md) — Test gap: no view-level test sends Shift, a touch
   phase or a pointer move to table panning (`direct_agent/view.rs:7677`, `:9244`), so that wiring could break unnoticed
   (`R-PW8TS`).
