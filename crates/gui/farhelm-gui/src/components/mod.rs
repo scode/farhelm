@@ -537,8 +537,8 @@ pub(crate) type MainAction = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// The choice controls' Enter rule: with the owner's main action given, a plain Enter on the focused choice applies it
 /// and then runs that action, so a launcher's Enter launches from any of its choices. The segments and chips of a
-/// button group, plain radios, the checkbox and the closed select all go through here, and so do an area's own
-/// controls through [`on_enter_choice`], so they cannot drift apart on it. It is the old launcher's `enter_choice`
+/// button group, plain radios, the checkbox and the closed select all go through here, and so does the shared tab strip
+/// through [`on_enter_choice`], so they cannot drift apart on it. It is the old launcher's `enter_choice`
 /// (`launch_controls.rs` at reference commit `24bc0580`), which R-YPHS5 describes control by control.
 ///
 /// `apply` is what the choice under focus means: choosing a segment or a tab. A control that shows a value rather than
@@ -583,23 +583,23 @@ pub(crate) fn enter_choice(
     true
 }
 
-/// Give an area's own choice control the choice controls' Enter rule ([`enter_choice`]): a plain Enter while it has
-/// focus runs `apply` and then `main`, a held Enter does nothing, and a modified Enter or any other key goes on to the
-/// element's other key listeners. It is for the launcher's Agent and Command tabs, which the launcher draws itself
-/// (R-XBXJ6); this layer's controls take the rule through their `on_enter`
-/// builders. As with [`enter_choice`], `apply` must write the owner's state directly, because `main` reads it right
-/// after; a choice sent through `window.dispatch_action` would reach `main` too late.
+/// Give an element the choice controls' Enter rule ([`enter_choice`]): a plain Enter while it has focus runs `apply`
+/// and then `main`, a held Enter does nothing, and a modified Enter or any other key goes on to the element's other key
+/// listeners. The shared tab strip ([`TabStrip`]) uses it when its owner gives it a main action; the launcher's Agent
+/// and Command tabs are that strip (R-XBXJ6). This layer's other choice controls call [`enter_choice`] from their own
+/// key listeners. As with [`enter_choice`], `apply` must write the owner's state directly, because `main` reads it
+/// right after; a choice sent through `window.dispatch_action` would reach `main` too late.
 ///
 /// It handles keys only. Pair it with [`activate_on_click`] for the control's click, which ignores the click GPUI makes
 /// from the released Enter; a plain `on_click` would apply the choice a second time on that release. Put it before the
 /// element's own key listener, since GPUI stops at the first listener on an element that takes the key.
 ///
 /// ```ignore
-/// let tab = div().id("launch-kind-agent"); // and its focus tracking, role and label
+/// let tab = div().id("first-tab"); // and its focus tracking, role and label
 /// let tab = components::on_enter_choice(
 ///     tab,
-///     move |window, cx| choose_tab(LaunchTab::Agent, window, cx),
-///     move |window, cx| launch(window, cx),
+///     move |window, cx| choose(0, window, cx),
+///     move |window, cx| main_action(window, cx),
 /// )
 /// .on_key_down(move |event, window, cx| tab_strip_arrows(event, window, cx));
 /// ```
