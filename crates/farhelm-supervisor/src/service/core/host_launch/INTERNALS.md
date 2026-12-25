@@ -39,7 +39,8 @@ CONTRACT.
   host's own is R-5S878's (a directly integrated agent's settle is R-BQ832's).
 - R-9QPBX: Restart never settles a tab's launch record, and its sweep spares tab-marked processes.
 - R-E956A: Terminal Restart encodes scrollback after stop once caught up (or at 5 s) on the blocking pool (R-817Q5,
-  R-KTME5); direct agents copy their runtime's transcript before stopping with no wait (detail).
+  R-KTME5); direct agents copy their runtime's transcript before stopping with no wait, or read the newest settled
+  host's within a time limit (R-BQ832).
 - R-PDDWJ: Beyond R-TK73X, the new launch starts in a new host through the create's start, at the previous size, seeded
   (when there is a seed) with the old history fitted to `MAX_SNAPSHOT` by dropping the oldest.
 - R-5S878: Once the new launch is published, Restart ends the old host and, once its end is confirmed, removes its
@@ -229,8 +230,12 @@ once its runtime has caught up with the host's journal and processed the exit re
 and after at most five seconds otherwise, when the history is what had been processed (which is logged). It is encoded
 on the blocking pool by the old runtime's own task, which keeps the emulator whatever becomes of the request. A directly
 integrated agent's Restart instead copies its runtime's transcript before the stop and waits for nothing (R-KTME5).
+After an unconfirmed launch no runtime caught up with, it reads the newest settled host's before the stop, within a time
+limit (`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832).
 
 enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_host_that_hangs_or_hangs_up_is_not_read_now,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_old_host_that_hangs_up_refuses_the_restart_for_now,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::the_seed_can_hold_what_the_old_program_printed_as_it_stopped,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_restart_seed_holds_the_history_and_gives_the_emulator_back
 
@@ -251,12 +256,15 @@ test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_starts_a_new_host_th
 Published means confirmed, or published as launching when only the confirmation's write failed. The old host is ended
 through its runtime's `Shutdown`, else by the verified signal to the process the runtime adopted. Only on a platform
 that named no peer (so no process was adopted) is a host at its socket whose tag names this session shut down over a new
-connection. Once the old host is confirmed ended, every launch record of the session naming its socket is removed. A
-host that cannot be confirmed ended is logged and left, with its records, to the session's Delete, which finds it by its
-record, and to the next start.
+connection. A host whose transcript Restart read has no runtime
+(`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832): it is shut down over a new connection that checks
+its tag again, else by the verified signal to the process it was read from. Once the old host is confirmed ended, every
+launch record of the session naming its socket is removed. A host that cannot be confirmed ended is logged and left,
+with its records, to the session's Delete, which finds it by its record, and to the next start.
 
-enforced_by: test:crates/farhelm/tests/e2e/host_relaunches.rs::a_failed_confirmation_write_still_ends_the_old_host,
-review
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_conversation_survives_restarts_that_fail,
+test:crates/farhelm/tests/e2e/host_relaunches.rs::a_failed_confirmation_write_still_ends_the_old_host, review
 
 ### R-YDY4Q: Publication respects an orderly stop
 

@@ -12,8 +12,9 @@ undelivered prompts are lost even if it works.
 ## Details
 
 Bucket: `high`. The warnings that named undelivered prompts are lost for sure, and the session's visible history is lost
-for good if the next load fails too. It would be `highest`, as in trailing-ambiguous-restart-loses-transcript.md, once a
-shipped agent is shown to continue by `session/load` and to get stuck or fail there twice; that was not checked.
+for good if the next load fails too. It would be `highest`, as the since fixed
+trailing-ambiguous-restart-loses-transcript.md was (now in `TRIAGE_OUTCOMES_ARCHIVE.md`), once a shipped agent is shown
+to continue by `session/load` and to get stuck or fail there twice; that was not checked.
 
 From the whole-codebase review at `4e37eb7dfda23b360aa77897bab84c00336c7631` (run
 `f1a108c4-0585-4d24-b2d5-a858ee355b4a`, Claude Code `claude -p`, `claude-opus-5-6` at high effort under

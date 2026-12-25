@@ -68,6 +68,7 @@ use std::ffi::OsString;
 use anyhow::Context as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use farhelm_proto::direct_agent::{DirectAgentOutput, NoticeKind};
 use farhelm_proto::{AgentKind, FailedRun, StreamKind};
@@ -80,7 +81,8 @@ use super::{
 use crate::agent_kind::IntegrationSnapshot;
 use crate::direct_agent::driver::{LaunchPlan, held_prompt_label};
 use crate::direct_agent::runtime::{
-    CarriedRun, ClosingReading, KnownRun, Link, RuntimeConfig, Stopped,
+    CarriedRun, ClosingReading, HostRunUnread, KnownRun, Link, RuntimeConfig, Stopped,
+    read_host_run,
 };
 use crate::direct_agent::{DirectAgentHandle, DirectStatus};
 use crate::hosts::agent_client::AgentConnection;
@@ -667,7 +669,8 @@ enum RefusedAction {
 ///   do through Farhelm ends it, so no way out is named;
 /// - any other: deleting the session, which ends the host. A tag
 ///   accepted by teardown can still fail to identify the particular
-///   agent on an Error row. Qualify the advice in that case.
+///   agent on an Error row (`identified` is then false). Qualify the
+///   advice in that case.
 ///
 /// Where the refused action is itself a Delete that would end the host, only
 /// its promise that the agent had ended was wrong, so the way out is to
@@ -680,7 +683,7 @@ enum RefusedAction {
 /// the desktop app, a remote host's has no restart control, and a
 /// supervisor that restarts reads the host the same way.
 fn stopped_direct_refusal(
-    status: &DirectStatus,
+    identified: bool,
     stopped: Stopped,
     reason: &str,
     action: RefusedAction,
@@ -733,7 +736,7 @@ fn stopped_direct_refusal(
         };
         format!("nothing was {verb}; {way_out}")
     };
-    let caveat = if stopped.delete_ends_host() && status.run_id().is_none() {
+    let caveat = if stopped.delete_ends_host() && !identified {
         ". If the session shows Error, deletion is blocked because the failed run can't be identified"
     } else {
         ""
@@ -760,7 +763,12 @@ pub(crate) fn undeletable_direct_host(entry: &SessionEntry) -> Option<super::Req
     (!stopped.delete_ends_host()).then(|| {
         super::RequestError::new(
             super::ErrorKind::Conflict,
-            stopped_direct_refusal(&status, stopped, reason, RefusedAction::Delete),
+            stopped_direct_refusal(
+                status.run_id().is_some(),
+                stopped,
+                reason,
+                RefusedAction::Delete,
+            ),
         )
     })
 }
@@ -822,7 +830,12 @@ pub(super) fn direct_restart_may_stop(
         None => match status.stopped_for_good() {
             Some((stopped, reason)) => Err(RequestError::new(
                 ErrorKind::Conflict,
-                stopped_direct_refusal(status, stopped, reason, RefusedAction::Restart),
+                stopped_direct_refusal(
+                    status.run_id().is_some(),
+                    stopped,
+                    reason,
+                    RefusedAction::Restart,
+                ),
             )),
             None => Err(RequestError::new(
                 ErrorKind::Conflict,
@@ -1096,9 +1109,12 @@ pub(super) fn continues_none_refusal(captured: Option<&str>) -> String {
 /// ([`direct_restart_may_stop`]).
 pub(crate) fn unreadable_direct_stop_refusal(status: &DirectStatus, socket: &Path) -> String {
     match status.stopped_for_good() {
-        Some((stopped, reason)) => {
-            stopped_direct_refusal(status, stopped, reason, RefusedAction::Stop)
-        }
+        Some((stopped, reason)) => stopped_direct_refusal(
+            status.run_id().is_some(),
+            stopped,
+            reason,
+            RefusedAction::Stop,
+        ),
         None => retrying_host_refusal(socket, "this session's", "nothing was stopped"),
     }
 }
@@ -1111,9 +1127,12 @@ pub(crate) fn unreadable_direct_stop_refusal(status: &DirectStatus, socket: &Pat
 /// refuses it first.
 pub(super) fn unreadable_direct_delete_refusal(status: &DirectStatus, socket: &Path) -> String {
     match status.stopped_for_good() {
-        Some((stopped, reason)) => {
-            stopped_direct_refusal(status, stopped, reason, RefusedAction::Delete)
-        }
+        Some((stopped, reason)) => stopped_direct_refusal(
+            status.run_id().is_some(),
+            stopped,
+            reason,
+            RefusedAction::Delete,
+        ),
         None => retrying_host_refusal(socket, "this session's", "nothing was deleted"),
     }
 }
@@ -1208,6 +1227,13 @@ pub(crate) struct EarlierLaunches {
     /// host and record as it was, for the next Restart or Delete to pin
     /// again; dropping these connections leaves the hosts running.
     pub(crate) hosts: Vec<EarlierHost>,
+    /// The settled host whose transcript this Restart carries, once
+    /// [`Supervisor::read_newest_settled_host`] took it out of `hosts`. Its
+    /// launch stays in `settled` and its child in `roots`, so its agent is
+    /// swept with the others; the host and its record stay until the new
+    /// host is published, because it holds the only copy of the transcript
+    /// if this Restart fails too (R-BQ832).
+    pub(crate) carried: Option<CarriedHost>,
 }
 
 /// One of [`EarlierLaunches::hosts`]: a settled launch's agent host, tagged
@@ -1222,7 +1248,35 @@ pub(crate) struct EarlierHost {
     generation: i64,
     socket: PathBuf,
     connection: AgentConnection,
+    /// The host's answer after its child was pinned, the newest on the
+    /// connection: how far its output stands, and whether its agent exited,
+    /// for a Restart that reads its run.
+    info: agent_host::protocol::Info,
 }
+
+/// [`EarlierLaunches::carried`]: what ending that host later needs, kept
+/// from the connection it was read over, which is dropped once it is read.
+pub(crate) struct CarriedHost {
+    generation: i64,
+    socket: PathBuf,
+    /// The process the host was read from. Its tag was checked on that
+    /// connection, so if the host no longer answers when its turn comes, the
+    /// verified signal may go to this process (R-FYA95).
+    process: Option<HostProcess>,
+    /// Whether the run read there left anything to show: a transcript, or
+    /// prompts that never reached its agent. Only such a host is worth
+    /// keeping through the start. One without (a launch that failed before
+    /// its agent said anything) ends before the start like every other
+    /// settled host ([`Supervisor::end_earlier_agent_hosts`]).
+    has_history: bool,
+}
+
+/// How long a Restart may take to read an earlier host's transcript
+/// ([`Supervisor::read_newest_settled_host`]). The output a host keeps after
+/// its last checkpoint is bounded and in memory (R-G7KCV), so a healthy one
+/// is read in a fraction of this. The limit is for a host that hangs: the
+/// user is waiting on the Restart, and nothing has stopped yet.
+const SETTLED_HOST_READ_LIMIT: Duration = Duration::from_secs(10);
 
 /// What a Restart's or the startup retry's check of one recorded launch
 /// found at its socket ([`Supervisor::check_recorded_agent_host`]).
@@ -2369,12 +2423,12 @@ impl Supervisor {
     /// (`running` is `None`), the row's own launch is one of them too: an
     /// unconfirmed launch the reload or a retried create could not adopt
     /// (R-1PMHJ), whose first stage may still be starting its agent or whose
-    /// host may run one. Nothing reads that host, and a Restart with no
-    /// runtime carries no transcript from it, so it is settled like any
-    /// other rather than left to run beside the new agent on the same
-    /// conversation. `Err` names the first host that may still run (or
-    /// whose running child, or whose launch record, this build cannot
-    /// read), and the Restart is refused
+    /// host may run one. No runtime reads that host, so it is settled like
+    /// any other rather than left to run beside the new agent on the same
+    /// conversation; the caller may still read its transcript over the kept
+    /// connection ([`Self::read_newest_settled_host`]). `Err` names the
+    /// first host that may still run (or whose running child, or whose
+    /// launch record, this build cannot read), and the Restart is refused
     /// before anything stops or starts, as Delete keeps the session; the
     /// hosts checked before it are left running with their records, since
     /// none was ended.
@@ -2455,6 +2509,7 @@ impl Supervisor {
                         generation,
                         socket,
                         connection: *connection,
+                        info,
                     });
                 }
             }
@@ -2466,6 +2521,113 @@ impl Supervisor {
             ));
         }
         Ok(earlier)
+    }
+
+    /// The run a Restart of session `entry` carries from the newest agent host
+    /// its settle found still there, or `None` when the transcript is not to
+    /// be had from one (R-BQ832). `old` is the runtime the Restart replaces.
+    ///
+    /// A Restart that failed without its cleanup being confirmed leaves the
+    /// session on a launch that was never confirmed, with nothing following
+    /// the previous run, while that run's host lives on under its launch
+    /// record. This is where its conversation is brought back. The newest host
+    /// is enough: every launch starts from a checkpoint that already holds the
+    /// transcript before it, so reading several would show things twice.
+    ///
+    /// Only that state qualifies. With a confirmed launch, or a runtime that
+    /// had a run in hand ([`DirectAgentHandle::followed_a_run`]), an older
+    /// host still recorded would bring back a history without the last run's
+    /// part, and nothing would show the hole. The row's empty address is what
+    /// says the launch was never confirmed (R-HSF8C), and not its outcome: a
+    /// Stop records an exit over `Launching` and leaves the address empty.
+    ///
+    /// The host is read before anything stops, over the connection the settle
+    /// kept (R-K6QFQ), and becomes [`EarlierLaunches::carried`]. A refusal
+    /// drops that connection with the rest and leaves every host and record
+    /// as it was. It names what the user can do: try again when the host
+    /// could not be read in time, or update Farhelm or delete the session
+    /// when this build cannot read its state (R-HADPJ, R-0GZCQ). Starting the
+    /// new agent without the history would be the silent loss this prevents.
+    ///
+    /// Prompts `old` still held are added to the ones the host's run held,
+    /// so the new run names them all as not delivered.
+    async fn read_newest_settled_host(
+        &self,
+        entry: &SessionEntry,
+        old: Option<&DirectAgentHandle>,
+        earlier: &mut EarlierLaunches,
+    ) -> anyhow::Result<Option<CarriedRun>> {
+        use super::{ErrorKind, RequestError};
+        let id = &entry.info.id;
+        if old.is_some_and(DirectAgentHandle::followed_a_run) {
+            return Ok(None);
+        }
+        let Some(newest) = (0..earlier.hosts.len()).max_by_key(|at| earlier.hosts[*at].generation)
+        else {
+            return Ok(None);
+        };
+        // The caller holds the session's lifecycle claim, so no other
+        // Restart or Stop moves the row between this and the sweep.
+        let confirmed = self
+            .store
+            .session(id)
+            .await
+            .context("reading this session's saved state")?
+            .is_none_or(|row| !row.terminal_address.is_empty());
+        if confirmed {
+            return Ok(None);
+        }
+        let EarlierHost {
+            generation,
+            socket,
+            connection,
+            info,
+        } = earlier.hosts.swap_remove(newest);
+        let process = connection.peer();
+        let read = read_host_run(
+            connection,
+            &info,
+            entry.snapshot.kind,
+            SETTLED_HOST_READ_LIMIT,
+        )
+        .await;
+        let mut run = match read {
+            Ok(run) => run,
+            Err(unread) => {
+                warn!(session = %id, generation, socket = %socket.display(), ?unread,
+                    "could not read the earlier agent host whose transcript a restart needs");
+                let message = match unread {
+                    HostRunUnread::NotNow(why) => format!(
+                        "Farhelm couldn't read this session's conversation history ({why}), so \
+                         nothing was restarted. Try again."
+                    ),
+                    HostRunUnread::Unusable { reason, stopped } => stopped_direct_refusal(
+                        crate::service::status::entry_info(entry).failed_run()
+                            != Some(FailedRun::Unknown),
+                        stopped,
+                        &reason,
+                        RefusedAction::Restart,
+                    ),
+                };
+                return Err(RequestError::new(ErrorKind::Conflict, message).into());
+            }
+        };
+        // Tidied here already, so that a run holding only what a Restart
+        // never shows (its metadata, say) counts as one without history.
+        run.transcript = tidy_carried(run.transcript);
+        let has_history = !(run.transcript.is_empty() && run.queued.is_empty());
+        if let Some(old) = old {
+            run.queued.extend(old.carried_run().queued);
+        }
+        info!(session = %id, generation, socket = %socket.display(),
+            "carrying the transcript of an earlier launch's agent host into a restart");
+        earlier.carried = Some(CarriedHost {
+            generation,
+            socket,
+            process,
+            has_history,
+        });
+        Ok(Some(run))
     }
 
     /// Find what serves launch `generation` of session `session_id`, whose
@@ -2644,6 +2806,10 @@ impl Supervisor {
     /// confirmed, so every child was reaped from its pinned root while its
     /// host still ran.
     ///
+    /// The host whose transcript the Restart carries is not among them
+    /// ([`EarlierLaunches::carried`]), and its record stays with it: without
+    /// the record a Restart after this one failed could not find the host.
+    ///
     /// As Delete counts them (R-BYFGV), a host whose shutdown over its
     /// connection is not confirmed counts as ended once a fresh look finds
     /// it gone. `Err` names a host that may still run: its record is kept,
@@ -2664,8 +2830,23 @@ impl Supervisor {
                 Err(why) => unended.push((host.generation, why)),
             }
         }
+        // A host that was read but held nothing to carry goes now too. Its
+        // kept connection is spent, so it is reached as a carried one is.
+        if let Some(host) = earlier.carried.take_if(|host| !host.has_history) {
+            match self
+                .end_agent_host_adopted(&host.socket, id, host.process, false)
+                .await
+            {
+                Ok(()) => {}
+                Err(_) if self.agent_host_confirmed_gone(&host.socket).await => {}
+                Err(why) => unended.push((host.generation, why)),
+            }
+        }
+        let carried = earlier.carried.as_ref().map(|host| host.generation);
         for (generation, artifacts) in &earlier.settled {
-            if !unended.iter().any(|(unended, _)| unended == generation) {
+            if carried != Some(*generation)
+                && !unended.iter().any(|(unended, _)| unended == generation)
+            {
                 artifacts.remove_host_record_best_effort().await;
             }
         }
@@ -3314,14 +3495,17 @@ impl Supervisor {
     /// and an agent host the session's launch records name, other than the
     /// one the runtime holds, that may still run
     /// ([`Self::settle_earlier_agent_hosts`]; with no runtime, the row's own
-    /// launch's included). The settle runs while the old runtime still takes
-    /// input and its viewer stays attached, so the last of these refusals is
-    /// made where the old runtime closes, under the lock its input takes
-    /// ([`restart_may_close`]): an agent that started working during the
+    /// launch's included). After an unconfirmed launch with nothing following
+    /// it, the transcript comes from the newest of those hosts instead of a
+    /// runtime ([`Self::read_newest_settled_host`]), and one that cannot be
+    /// read refuses the Restart too. The settle runs while the old runtime
+    /// still takes input and its viewer stays attached, so the last of these
+    /// refusals is made where the old runtime closes, under the lock its input
+    /// takes ([`restart_may_close`]): an agent that started working during the
     /// settle, a `/clear` that began holding prompts, or a runtime that lost
-    /// its link (a reconnect catching up with its host's tail included), refuses
-    /// the Restart then, with the
-    /// runtime and its viewer left as they were (R-2AHS7, R-BB0YW). Shell
+    /// its link (a reconnect catching up with its host's tail included),
+    /// refuses the Restart then, with the runtime and its viewer left as they
+    /// were (R-2AHS7, R-BB0YW). Shell
     /// tabs are left as they are.
     ///
     /// The reply describes the published entry as a listing would, read once
@@ -3510,6 +3694,18 @@ impl Supervisor {
             }
         };
 
+        // With no run of its own to carry, a session left by a failed Restart
+        // gets its transcript from the host that failure left running. Nothing
+        // will record a conversation read there, so a mismatch is refused in
+        // the words that name the recorded one, never "try again shortly".
+        let decided = match self
+            .read_newest_settled_host(entry, old.as_ref(), &mut earlier)
+            .await?
+        {
+            Some(run) => restart_carry(Some(run), named_given, &conversation, |_| false)?,
+            None => decided,
+        };
+
         // The last check before anything stops (R-2AHS7, R-BB0YW): the
         // decision-time one above came before the directory, store and
         // settle awaits, which can take seconds while the agent's input is
@@ -3552,16 +3748,17 @@ impl Supervisor {
         // one. Read after the close, so it holds
         // what the run said up to the close: a closed runtime's task stops at
         // its next turn, so what the agent writes between the close and the
-        // stop is not carried.
+        // stop is not carried. A transcript read from a settled host stands:
+        // the runtime then had none, and its prompts are in it already.
         let carried = match &old {
-            Some(old) => restart_carry(
+            Some(old) if earlier.carried.is_none() => restart_carry(
                 Some(old.carried_run()),
                 named_given,
                 &conversation,
                 recordable,
             )
             .unwrap_or(decided),
-            None => decided,
+            Some(_) | None => decided,
         };
         // The running agent's root, read once the runtime is closed, after
         // the earlier hosts were settled; a refusal here reopens the
@@ -3965,6 +4162,24 @@ impl Supervisor {
                 Err(why) => warn!(session = %id, %why,
                     "could not end a restarted direct agent's previous host; the next Restart \
                      or Delete ends it"),
+            }
+        }
+        // The same for a host the transcript was read from instead: it has no
+        // runtime, so it is reached over a new connection, which checks its
+        // tag again, or else by the process it was read from (R-5S878).
+        if let Some(host) = &earlier.carried {
+            match self
+                .end_agent_host_adopted(&host.socket, &id, host.process, false)
+                .await
+            {
+                Ok(()) => {
+                    LaunchArtifacts::for_launch(&self.state_dir, &id, host.generation)
+                        .remove_host_record_best_effort()
+                        .await;
+                }
+                Err(why) => warn!(session = %id, generation = host.generation, %why,
+                    "could not end the agent host a restart carried its transcript from; the \
+                     next Restart or Delete ends it"),
             }
         }
         if let Some(error) = unconfirmed {

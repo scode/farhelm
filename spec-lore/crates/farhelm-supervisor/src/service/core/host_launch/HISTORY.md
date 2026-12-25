@@ -24,6 +24,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   its row, quoted: "Use the saved launch information to find the matching agent, without sending the same prompt twice."
   The same outcome asked for "a gate on actual complexity"; source: triage outcome
   `trailing-direct-agent-reload-skips-launch-records` (`TRIAGE_OUTCOMES_ARCHIVE.md`).
+- 2026-12-24 (R-RZ3CE, R-KTME5, R-NKQG2, R-817Q5, R-E956A, R-5S878): the maintainer decided on 2026-12-24 that nothing
+  typed or shown in the chat view is lost silently and that a failed restart keeps the old conversation. For a directly
+  integrated agent this replaces the accepted loss of the history after an ambiguously failed Restart (R-NKQG2), which
+  stays accepted for terminal agents, and the 2026-12-08 choice that only a runtime that adopted its host gives a
+  transcript (R-KTME5); source: triage outcome `trailing-ambiguous-restart-loses-transcript.md`, plan
+  failed-restart-keeps-conversation, PR 01.
 
 ## Earlier behavior
 

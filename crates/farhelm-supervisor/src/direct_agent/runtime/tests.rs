@@ -1216,6 +1216,7 @@ fn a_transcript_replay_ends_the_viewers_attached_before_it() {
         child: None,
         continues_none: false,
         dropped_queue: Vec::new(),
+        followed: true,
         dropped_config_overrides: None,
         dropped_stderr_tail: None,
     };
@@ -1434,6 +1435,42 @@ fn a_failed_restarts_error_outlives_its_agents_exit() {
     }
 }
 
+/// A Restart's core that carried `carried` and whose `session/load` is still
+/// out, so that transcript is set aside, which is asserted.
+fn loading_core(carried: &[DirectAgentOutput]) -> Core {
+    let (driver, protocol) = new_driver(
+        AgentKind::AntigravityAcp,
+        crate::direct_agent::TEST_RUN_TAG,
+        QueuedPromptIds::starting_at_one(),
+    )
+    .expect("direct");
+    let mut core = Core::fresh(
+        LaunchPlan {
+            initial_prompt: None,
+            model: None,
+            effort: None,
+            guarded: false,
+            conversation: Some("c-1".to_string()),
+            restart: true,
+            ..fixture_plan()
+        },
+        protocol,
+        driver,
+        carried.to_vec(),
+    );
+    core.begin(1);
+    stdout(
+        &mut core,
+        b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabilities\":{\"loadSession\":true}}}\n",
+        2,
+    );
+    assert!(
+        !core.transcript_events().starts_with(carried),
+        "the premise: the load set the carried transcript aside"
+    );
+    core
+}
+
 /// Why: as above (R-A6JEC), when the replay never finishes rather than
 /// failing: an agent that dies on the conversation it is loading (a
 /// damaged one that crashes its load, say), or output lost mid-replay,
@@ -1453,44 +1490,10 @@ fn a_load_cut_short_keeps_the_carried_transcript() {
         recordings: Vec::new(),
         prompt_id: None,
     }];
-    let loading = || {
-        let (driver, protocol) = new_driver(
-            AgentKind::AntigravityAcp,
-            crate::direct_agent::TEST_RUN_TAG,
-            QueuedPromptIds::starting_at_one(),
-        )
-        .expect("direct");
-        let mut core = Core::fresh(
-            LaunchPlan {
-                initial_prompt: None,
-                model: None,
-                effort: None,
-                guarded: false,
-                conversation: Some("c-1".to_string()),
-                restart: true,
-                ..fixture_plan()
-            },
-            protocol,
-            driver,
-            carried.clone(),
-        );
-        core.begin(1);
-        stdout(
-            &mut core,
-            b"{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"agentCapabilities\":{\"loadSession\":true}}}\n",
-            2,
-        );
-        assert!(
-            !core.transcript_events().starts_with(&carried),
-            "the premise: the load set the carried transcript aside"
-        );
-        core
-    };
-
-    let mut gapped = loading();
+    let mut gapped = loading_core(&carried);
     let at = gapped.offset();
     gapped.on_gap(at, at + 10, 3);
-    let mut exited = loading();
+    let mut exited = loading_core(&carried);
     exited.on_exited(ChildExit::Code(1), 3);
     for (name, core) in [("gap", gapped), ("exit", exited)] {
         assert!(
@@ -3401,6 +3404,7 @@ fn shared_with_history() -> SharedState {
         child: None,
         continues_none: false,
         dropped_queue: Vec::new(),
+        followed: true,
         dropped_config_overrides: None,
         dropped_stderr_tail: None,
     };
@@ -9665,6 +9669,7 @@ async fn a_carried_pin_roots_a_runtime_whose_host_is_gone_until_the_identity_cha
                 adopted_host: Some(host),
                 config_overrides: Some(choice.clone()),
                 queued: vec![held.clone()],
+                followed: true,
                 continues_none: true,
                 refused: false,
             },
@@ -9686,6 +9691,7 @@ async fn a_carried_pin_roots_a_runtime_whose_host_is_gone_until_the_identity_cha
         assert_eq!(handle.settled_config_overrides(), Some(choice.clone()));
         assert_eq!(handle.carried_run().queued, std::slice::from_ref(&held));
         assert!(handle.continues_no_conversation());
+        assert!(kept.followed && handle.followed_a_run());
     }
 }
 
@@ -9847,5 +9853,229 @@ async fn a_host_whose_running_child_cannot_be_pinned_is_not_adopted() {
     assert!(status.core.is_none(), "nothing was restored: {status:?}");
     assert_eq!(handle.pinned_child_root(), Ok(None));
     handle.close();
+    stand_in.task.abort();
+}
+
+// ---- Reading a host's run once ---------------------------------------------------
+
+/// The checkpoint of a run in conversation `s1` that answered nothing yet:
+/// its first prompt, `asked`, was sent, its turn asks a permission question,
+/// and `waiting` is queued behind that question. For tests of a Restart that
+/// finds this run in a host no runtime follows
+/// (`service::core::tests::direct_agents`): a queued prompt in a stored
+/// checkpoint is otherwise reached only by racing the runtime's own
+/// checkpoints.
+pub(crate) fn run_checkpoint(asked: &str, waiting: &str) -> Vec<u8> {
+    let mut core = core();
+    core.begin(1);
+    // [`OPENED`] by an agent that can continue a conversation, without which
+    // the run would report none.
+    let opened = String::from_utf8_lossy(OPENED).replace(
+        r#""agentCapabilities":{}"#,
+        r#""agentCapabilities":{"loadSession":true}"#,
+    );
+    stdout(&mut core, opened.as_bytes(), 2);
+    all_written(&mut core);
+    let send = |core: &mut Core, text: &str, id: &str| {
+        core.on_input(
+            DirectAgentInput::SendPrompt {
+                text: text.to_string(),
+                attachments: Vec::new(),
+                recordings: Vec::new(),
+                prompt_id: id.to_string(),
+            },
+            3,
+        )
+        .expect("prompt");
+        all_written(core);
+    };
+    send(&mut core, asked, "prompt-1");
+    // This agent takes prompts mid-turn; a question holds them back.
+    stdout(&mut core, PERMISSION_REQUEST, 3);
+    send(&mut core, waiting, "prompt-2");
+    let run = core.carried_run();
+    assert_eq!(run.queued.len(), 1, "premise: {waiting:?} waits");
+    assert_eq!(run.conversation.as_deref(), Some("s1"), "premise");
+    checkpoint::encode(core.checkpoint_body())
+}
+
+/// [`SH_AGENT`] continuing a conversation with `session/resume` instead of
+/// `session/load`. A load replays the conversation in place of the transcript
+/// a Restart carried (R-TK73X), and `SH_AGENT` replays nothing, so a test
+/// about what was carried needs an agent that leaves the transcript alone.
+pub(crate) fn resuming_agent() -> String {
+    let resuming = SH_AGENT
+        .replace(
+            r#""loadSession":true"#,
+            r#""sessionCapabilities":{"resume":{}}"#,
+        )
+        .replace("session/load", "session/resume");
+    assert!(
+        resuming.contains(r#""resume":{}"#) && resuming.contains("session/resume"),
+        "premise: SH_AGENT still has what this replaces"
+    );
+    resuming
+}
+
+/// An agent in POSIX sh that says `text` in conversation `s1` at once and
+/// then only reads: output that follows whatever checkpoint its host was
+/// started with.
+pub(crate) fn last_words_agent(text: &str) -> String {
+    let line = String::from_utf8(agent_says(text)).expect("JSON is UTF-8");
+    assert!(!line.contains('\''), "premise: it fits in sh quotes");
+    format!("printf '%s\\n' '{line}'; exec cat >/dev/null")
+}
+
+/// The newest `Info` of the agent host at `socket`, over a connection of its
+/// own that is dropped again. Only for a host nothing else holds: connecting
+/// takes a host over.
+pub(crate) async fn agent_host_info(socket: &std::path::Path) -> Info {
+    AgentConnection::connect_with(socket, ClientDeadlines::default())
+        .await
+        .expect("the agent host answers")
+        .1
+}
+
+/// Wait until the agent host at `socket`, which nothing else may hold, has
+/// journaled some of its agent's output.
+pub(crate) async fn until_agent_host_has_output(socket: &std::path::Path) {
+    let written = tokio::time::timeout(WAIT, async {
+        while agent_host_info(socket).await.end == 0 {
+            // sleep-ok: polling a host for journaled output, which it announces only to a reader; bounded by WAIT
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert!(written.is_ok(), "the agent wrote nothing within {WAIT:?}");
+}
+
+/// Why: a core whose record of unsent messages is full stops at the next
+/// output line until messages are sent, and reading a host for a Restart
+/// sends none (R-PS4ZX, R-BQ832). Waiting for that room would refuse every
+/// Restart of such a session for good.
+///
+/// Specified: the host of a flooding agent that can continue its
+/// conversation, left by a runtime that had deferred its output, is read well
+/// within the limit, and gives the run's conversation. Reading took no input
+/// position and stored no checkpoint.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_whose_output_waits_for_room_is_read_up_to_there() {
+    // A run names its conversation only when its agent can continue one.
+    let agent = FLOOD_AGENT.replace(
+        r#""agentCapabilities":{}"#,
+        r#""agentCapabilities":{"loadSession":true}"#,
+    );
+    assert_ne!(agent, FLOOD_AGENT, "premise: the capability was added");
+    let host = host(&agent, launch(None)).await;
+    let handle = DirectAgentHandle::start(host.config.clone());
+    until_core(&handle, "the agent's output to be deferred", Core::deferred).await;
+    handle.close();
+    until(&handle, "the task to notice the close", |status| {
+        matches!(status.link, Link::Closed { .. })
+    })
+    .await;
+
+    let (connection, info) =
+        AgentConnection::connect_with(&host.config.socket, ClientDeadlines::default())
+            .await
+            .expect("the host answers");
+    assert!(
+        info.end > info.checkpoint_offset,
+        "premise: output is left after the checkpoint"
+    );
+    let run = read_host_run(connection, &info, AgentKind::AntigravityAcp, WAIT)
+        .await
+        .expect("a deferred run is read, not waited for");
+    assert_eq!(run.conversation.as_deref(), Some("s1"));
+    let after = agent_host_info(&host.config.socket).await;
+    assert_eq!(
+        (after.checkpoint_seq, after.input_accepted),
+        (info.checkpoint_seq, info.input_accepted),
+        "nothing was stored or sent"
+    );
+    drop(host.dir);
+}
+
+/// Why: a Restart that reads a host whose agent is still loading its
+/// conversation ends that agent, so the load never finishes, and the history
+/// it set aside is the only copy (R-A6JEC, R-BQ832). Reading just the few
+/// events replayed so far would lose it, and would make the host look like
+/// one with nothing worth keeping if the Restart failed again.
+///
+/// Specified: a host whose stored checkpoint has a `session/load` out, and
+/// whose agent still runs without answering, gives the transcript the load
+/// set aside.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_read_during_a_load_gives_the_history_set_aside() {
+    let carried = vec![DirectAgentOutput::UserPrompt {
+        text: "earlier prompt".to_string(),
+        attachments: Vec::new(),
+        recordings: Vec::new(),
+        prompt_id: None,
+    }];
+    let mut core = loading_core(&carried);
+    all_written(&mut core);
+    let host = host(
+        "exec cat >/dev/null",
+        checkpoint::encode(core.checkpoint_body()),
+    )
+    .await;
+    let (connection, info) =
+        AgentConnection::connect_with(&host.config.socket, ClientDeadlines::default())
+            .await
+            .expect("the host answers");
+    assert_eq!(info.child_exit, None, "premise: the agent still runs");
+    let run = read_host_run(connection, &info, AgentKind::AntigravityAcp, WAIT)
+        .await
+        .expect("the host is read");
+    assert!(run.transcript.starts_with(&carried), "{run:?}");
+    drop(host.dir);
+}
+
+/// Why: a Restart waits on this read with nothing stopped yet, so a host
+/// that hangs must end it, and as something another try may cure: calling it
+/// unreadable would send the user to Delete, which loses the conversation
+/// (R-BQ832, R-0GZCQ).
+///
+/// Specified: a host that stops answering once it is asked for its output
+/// gives "not now" naming the time limit; one that closes the connection
+/// instead gives "not now" too; and one without any checkpoint is unusable.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_that_hangs_or_hangs_up_is_not_read_now() {
+    let dir = farhelm_teststate::tempdir().expect("state directory");
+    let socket = dir.path().join("host");
+    let stand_in = StandInAgentHost::unpinnable(&socket, b"tag".to_vec());
+    let connect = || AgentConnection::connect_with(&socket, ClientDeadlines::default());
+    let kind = AgentKind::AntigravityAcp;
+
+    let (connection, info) = connect().await.expect("the stand-in answers");
+    let hung_up = read_host_run(connection, &info, kind, WAIT).await;
+    assert!(
+        matches!(hung_up, Err(HostRunUnread::NotNow(_))),
+        "{hung_up:?}"
+    );
+
+    let (connection, info) = connect().await.expect("the stand-in answers");
+    stand_in
+        .mute
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let hung = read_host_run(connection, &info, kind, Duration::from_millis(200)).await;
+    assert!(
+        matches!(&hung, Err(HostRunUnread::NotNow(why)) if why.contains("timed out")),
+        "{hung:?}"
+    );
+
+    stand_in
+        .mute
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    let (connection, mut info) = connect().await.expect("the stand-in answers");
+    info.checkpoint_seq = 0;
+    assert_eq!(
+        read_host_run(connection, &info, kind, WAIT).await,
+        Err(HostRunUnread::Unusable {
+            reason: NO_CHECKPOINT.to_string(),
+            stopped: Stopped::Unusable,
+        })
+    );
     stand_in.task.abort();
 }

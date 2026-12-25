@@ -24,10 +24,6 @@ consequences.
   failed Delete that ended the host, `KnownRun` forgets it, `:2800`; two faults; `R-XJFA6` may accept it; borderline,
   elevated from reviewer's `other`).
 
-- [`trailing-ambiguous-restart-loses-transcript.md`](trailing-ambiguous-restart-loses-transcript.md) — After a failed
-  Restart that can't be confirmed cleaned up (`service/core/direct_agents.rs:4056`), the session loses sight of its
-  transcript and queued prompts, and the next Restart ends the host that still holds them, without a word.
-
 - [`trailing-closed-run-discards-later-in-flight-prompts.md`](trailing-closed-run-discards-later-in-flight-prompts.md) —
   When a direct agent ends with prompts unanswered, `DirectAgentView::drop_unsendable` names the first and counts the
   others, but keeps the text of none of them (`direct_agent/view.rs:3092`).

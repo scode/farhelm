@@ -48,9 +48,11 @@ part.
   old transcript above a separator (tool calls it left unfinished shown cancelled), or replaces it with the agent's own
   replay of the conversation followed by the new run's own warnings.
 - R-KZ016: If the new terminal does not start, a failed start Farhelm confirms has ended keeps the previous terminal for
-  another Restart; an unconfirmed one leaves the session with no terminal.
+  another Restart; an unconfirmed one leaves the session with no terminal; a directly integrated agent's next Restart
+  still brings the old conversation back while the process holding it runs (exceptions in detail).
 - R-8Y3CF: Restart starts with an empty terminal when the old scrollback cannot be read or copied, or when the old
-  terminal is gone.
+  terminal is gone; a directly integrated agent's Restart is refused instead while its old conversation is still there
+  but cannot be read (R-KZ016).
 - R-YHMHC: Restart never paints a captured screen into the relaunched terminal: it is blank until the new agent draws,
   and the previous run's last visible frame is lost.
 - R-RS0C3: Restart touches the agent terminal only; the session's open terminal tabs keep running until closed.
@@ -282,19 +284,32 @@ test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restar
 ### R-KZ016: A failed new terminal
 
 The previous terminal is kept with its agent stopped. A session left with no terminal starts an empty one at its next
-Restart.
+Restart. After a directly integrated agent's failed Restart, the next one shows the old conversation while the process
+holding it runs. If Farhelm can't read it, Restart is refused with nothing stopped, saying what to do, rather than start
+without it. Exception: if Farhelm had caught up with the new agent and the process holding that agent has since ended,
+the next Restart starts without the old conversation
+(`crates/farhelm-supervisor/src/service/core/host_launch/CONTRACT.md`, R-NKQG2). Farhelm knows this only until it
+restarts on that host: after that, the next Restart shows the old conversation, without what the new agent added
+(`crates/farhelm-supervisor/src/direct_agent/INTERNALS.md`, R-BQ832).
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::only_an_unconfirmed_launch_nothing_followed_reads_an_older_host,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_conversation_survives_restarts_that_fail,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unreadable_old_host_refuses_the_restart_and_delete_ends_it,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_old_host_that_hangs_up_refuses_the_restart_for_now,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::an_unusable_replacement_host_is_ended_and_the_restart_unwound, review
 
 ### R-8Y3CF: When Restart starts empty
 
 If the old scrollback cannot be read or copied, Restart starts the new terminal empty and records a log entry. The old
-terminal is gone when the process that kept it ended or the host rebooted.
+terminal is gone when the process that kept it ended or the host rebooted. A directly integrated agent's Restart is
+refused instead while its old conversation is still there but cannot be read (R-KZ016).
 
 Accepted gap: the scrollback is lost in those cases.
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_unreadable_old_host_refuses_the_restart_and_delete_ends_it,
+review
 
 ### R-YHMHC: Restart never paints a captured screen
 
@@ -347,17 +362,20 @@ resumed instead of the one the agent had switched to.
 For a directly integrated agent, the decision is the moment Restart reads the run's conversation and its transcript
 together and compares that conversation with the one it would resume. If by then the agent has switched to a
 conversation Farhelm has not recorded yet, that is a mismatch, and an unnamed Restart refuses it, to try again shortly
-(the supervisor's direct-agent rules). A clear that completes later, while Restart settles the session's earlier
-launches or as it closes and stops the old run, does not undo the decision: an unnamed Restart resumes the conversation
-it selected with that conversation's own transcript, a consistent pair, never one conversation under another's
-transcript. The checks Restart makes after the decision still apply: while the agent runs and the clear still holds a
-prompt for its new conversation as the old run closes, Restart refuses, to try again once it has been sent (the
-supervisor's direct-agent rules); a prompt the clear held that sets the agent working before the old run closes needs
-consent to stop it (R-2AHS7); and if the switch was recorded for the session before Restart relaunches, Restart's last
-comparison with the recorded conversation stops the relaunch, after the old agent has been stopped; otherwise the brief
-window above applies.
+(the supervisor's direct-agent rules). When the transcript comes from the host of an earlier failed Restart, that
+refusal names the saved conversation instead, since nothing will record the other one. A clear that completes later,
+while Restart settles the session's earlier launches or as it closes and stops the old run, does not undo the decision:
+an unnamed Restart resumes the conversation it selected with that conversation's own transcript, a consistent pair,
+never one conversation under another's transcript. The checks Restart makes after the decision still apply: while the
+agent runs and the clear still holds a prompt for its new conversation as the old run closes, Restart refuses, to try
+again once it has been sent (the supervisor's direct-agent rules); a prompt the clear held that sets the agent working
+before the old run closes needs consent to stop it (R-2AHS7); and if the switch was recorded for the session before
+Restart relaunches, Restart's last comparison with the recorded conversation stops the relaunch, after the old agent has
+been stopped; otherwise the brief window above applies.
 
-enforced_by: review
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_old_host_in_another_conversation_refuses_only_an_unnamed_restart,
+review
 
 ### R-Q6EV7: Never learning a conversation is a defect
 
