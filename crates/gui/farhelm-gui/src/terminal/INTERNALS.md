@@ -369,8 +369,9 @@ phase) or non-left release anywhere in the window cancels pending link presses, 
 messages (R-QGTVP), selection drags in progress, and drag-notice press tracking while leaving PTY mouse reporting
 (`self.reporting`) and a new left press's capture-phase visibility check undisturbed. Switching away from a main
 terminal or shell tab, or from its session while its set stays parked (`AttachedTerminal::tab_hidden`), cancels the same
-gesture state. It also clears the last-painted grid record (R-ESYF1) and stops the terminal being the voice target
-(R-2P4J5), which an interrupted gesture does not.
+gesture state. It also ends the hover (R-7V1TS), tells a program that asked that its terminal lost focus (R-CAP7W),
+clears the last-painted grid record (R-ESYF1) and stops the terminal being the voice target (R-2P4J5), which an
+interrupted gesture does not.
 
 A canceled drag is not a completed selection (R-D132T, R-TASG4): it ends uncopied and its highlight goes, even if it
 began with a double-click and has since grown. Text that a double-click, triple-click or Shift-click selected at the
@@ -385,7 +386,9 @@ test:set/tests.rs::a_tab_switch_cancels_a_terminal_link_press,
 test:set/tests.rs::a_tab_switch_copies_a_word_double_clicked_and_still_held,
 test:set/tests.rs::leaving_the_session_cancels_a_shell_tabs_link_press,
 test:set/tests.rs::leaving_the_session_abandons_a_shell_tabs_selection_drag,
-test:set/tests.rs::leaving_the_session_copies_a_word_double_clicked_and_still_held
+test:set/tests.rs::leaving_the_session_copies_a_word_double_clicked_and_still_held,
+test:set/tests.rs::a_program_hears_that_its_tab_was_left_and_chosen_again,
+test:set/tests.rs::a_tab_chosen_again_shows_no_hover_the_pointer_left_behind
 
 ### R-MAM83: A wrapped web link resolves whole
 

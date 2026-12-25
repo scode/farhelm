@@ -241,6 +241,33 @@ impl Window<'_> {
             .any(|request| matches!(request, FakeTerminalRequest::Input { .. }))
     }
 
+    /// Have the program behind stream `index` ask for focus reports (mode 1004), or stop asking.
+    fn ask_for_focus(&mut self, index: usize, asking: bool) {
+        self.opened.borrow_mut()[index].0.output(
+            serde_json::from_value(
+                json!({"t":"state","mouse":"off","focus":asking,"alt_screen":false,
+                "default_fg":null,"default_bg":null,"history_trimmed":false,"exit":null}),
+            )
+            .unwrap(),
+        );
+        settle(self.cx);
+    }
+
+    /// The focus reports among what stream `index` received since the last call, in order. Everything else it received
+    /// is taken and dropped.
+    fn focus_reports(&self, index: usize) -> Vec<bool> {
+        self.received(index)
+            .into_iter()
+            .filter_map(|request| match request {
+                FakeTerminalRequest::Input {
+                    input: GridInput::Focus { focused },
+                    ..
+                } => Some(focused),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Push session a's row listing `tabs`, as the helm does when its tabs change.
     fn push_tabs(&mut self, tabs: &[&str]) {
         self.helm.push(CollectionChanges {
@@ -557,6 +584,107 @@ fn choosing_a_tab_shows_and_focuses_its_terminal(cx: &mut TestAppContext) {
     keys(window.cx, "z");
     assert!(window.typed_into(agent));
     assert!(!window.typed_into(t1));
+}
+
+/// An editor that asked for focus reports (mode 1004) saves or reloads its file on them, so it must hear that the user
+/// went to another tab, as it would over SSH in a terminal of its own (R-CAP7W). The terminal left behind stays attached
+/// but is no longer drawn, and drawing is where a focus change is otherwise noticed.
+///
+/// Specified: with the agent's program asking, a step to Terminal 1 sends it one report that focus was lost, and a step
+/// back one that it was gained. The steps are by the keyboard, which moves the choice and the focus at once. A click
+/// could draw the agent's terminal unfocused between its press and its release, and that draw reports by itself. While
+/// its tab is hidden, a program that starts asking hears that it is unfocused, and the window going to the background and
+/// back tells it nothing. The shell never asked and hears nothing.
+#[gpui::test]
+fn a_program_hears_that_its_tab_was_left_and_chosen_again(cx: &mut TestAppContext) {
+    let mut window = open(cx, snapshot(&["t1"]));
+    let (agent, t1) = (window.stream_of(None), window.stream_of(Some("t1")));
+    window.go_live(agent, "agent");
+    window.go_live(t1, "shell");
+    window.ask_for_focus(agent, true);
+    assert_eq!(window.focus_reports(agent), [true], "the premise: focused");
+
+    let (_, next) = tab_chords();
+    keys(window.cx, next);
+    assert_eq!(window.chosen().as_deref(), Some("t1"), "the premise: left");
+    assert_eq!(window.focus_reports(agent), [false]);
+    window.ask_for_focus(agent, false);
+    window.ask_for_focus(agent, true);
+    assert_eq!(window.focus_reports(agent), [false], "asking while hidden");
+    window.cx.deactivate_window();
+    settle(window.cx);
+    window.cx.update(|w, _| w.activate_window());
+    settle(window.cx);
+    assert_eq!(window.focus_reports(agent), [false; 0], "still hidden");
+
+    keys(window.cx, next);
+    assert_eq!(window.chosen(), None, "the premise: back");
+    assert_eq!(window.focus_reports(agent), [true]);
+    assert_eq!(window.focus_reports(t1), [false; 0]);
+}
+
+/// The pointer that leaves a terminal while another tab shows leaves no trace there. The hidden terminal hears no
+/// pointer moves, so what it lit up for the pointer, its scrollbar and the underline of the link beneath it, stayed lit
+/// when the user came back with the pointer somewhere else.
+///
+/// Specified: with the pointer on a printed link, the link is hovered and the scrollbar shows. After a step to Terminal 1
+/// and back, by the keyboard and with the pointer moved to the tab strip meanwhile, neither does. The same holds if the
+/// pointer reached the link just after the step, through the frame drawn before it. Once the pointer is over the link
+/// again, both do.
+#[gpui::test]
+fn a_tab_chosen_again_shows_no_hover_the_pointer_left_behind(cx: &mut TestAppContext) {
+    let mut window = open(cx, snapshot(&["t1"]));
+    let (agent, t1) = (window.stream_of(None), window.stream_of(Some("t1")));
+    window.go_live(agent, "https://example.com/");
+    window.go_live(t1, "shell");
+    let terminal = window.set();
+    let terminal = window.cx.update(|_, cx| terminal.read(cx).agent().clone());
+    let lit = |window: &mut Window| {
+        window.cx.update(|_, cx| {
+            let terminal = terminal.read(cx);
+            (
+                terminal.scrollbar_shown(),
+                !terminal.underlined_rows(cx).is_empty(),
+            )
+        })
+    };
+    let link = window.cx.update(|_, cx| {
+        terminal
+            .read(cx)
+            .place_of("example.com", cx)
+            .expect("the link is on screen")
+    });
+    window.point_at(link);
+    assert_eq!(lit(&mut window), (true, true), "the premise: hovered");
+
+    let (_, next) = tab_chords();
+    keys(window.cx, next);
+    assert_eq!(window.chosen().as_deref(), Some("t1"), "the premise: left");
+    let strip = test_support::center(window.cx, AGENT_TAB_ID);
+    window.point_at(strip);
+    keys(window.cx, next);
+    assert_eq!(window.chosen(), None, "the premise: back");
+    assert_eq!(lit(&mut window), (false, false));
+
+    let set = window.set();
+    window.cx.update(|w, cx| {
+        let mark = Mark::take(cx);
+        set.update(cx, |set, cx| set.choose(Some("t1".into()), &mark, w, cx));
+        let late = gpui::MouseMoveEvent {
+            position: link,
+            pressed_button: None,
+            modifiers: Modifiers::none(),
+        };
+        w.dispatch_event(gpui::PlatformInput::MouseMove(late), cx);
+    });
+    settle(window.cx);
+    window.point_at(strip);
+    keys(window.cx, next);
+    assert_eq!(window.chosen(), None, "the premise: back again");
+    assert_eq!(lit(&mut window), (false, false), "after a late move");
+
+    window.point_at(link);
+    assert_eq!(lit(&mut window), (true, true), "the hover works again");
 }
 
 /// The shortcut follows the displayed order, including the main terminal. A confirmed close can precede its roster

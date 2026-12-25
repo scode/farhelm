@@ -734,7 +734,8 @@ fn a_hover_is_silent_until_the_host_confirms_the_file_is_ready(cx: &mut TestAppC
 /// check must not outlive the pointer (R-HDDB6: "Each hover checks afresh ... Leaving cancels it"). Specified (the old
 /// "real departure aborts and hides, and a later same-path hover checks afresh", and the e2e "leaving cancels lookup
 /// and the next hover checks again"): leaving while checking abandons the request and hides the display; the next
-/// hover on the same path asks again, and its answer shows.
+/// hover on the same path asks again, and its answer shows. A step to another tab abandons a pending check at once,
+/// although the terminal isn't drawn again.
 #[gpui::test]
 fn each_hover_checks_afresh_and_leaving_cancels(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -751,6 +752,13 @@ fn each_hover_checks_afresh_and_leaving_cancels(cx: &mut TestAppContext) {
     assert!(!second.abandoned());
     h.answer(second, ready("/work/fresh.txt", 8));
     assert_eq!(h.line("terminal-file-status").as_deref(), Some("8 B"));
+
+    h.rest_on(off);
+    h.rest_on(on);
+    let third = h.check("fresh.txt");
+    assert!(!third.abandoned(), "the premise: still pending");
+    h.hide();
+    assert!(third.abandoned(), "so did hiding the tab");
 }
 
 // ---- Tiers and refusals ----------------------------------------------------------------------------------------------
@@ -2890,10 +2898,7 @@ impl Files<'_> {
 
     /// Another tab of the session takes this terminal's place in the pane: its set tells it so and stops drawing it.
     fn hide(&mut self) {
-        let owner = self.owner.clone();
-        self.cx
-            .update(|_, cx| owner.update(cx, |owner, cx| owner.tab_hidden(cx)));
-        self.close_terminal();
+        self.hide_terminal();
         settle(self.cx);
     }
 }
