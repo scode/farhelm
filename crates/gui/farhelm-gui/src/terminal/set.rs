@@ -1141,7 +1141,8 @@ pub struct TerminalSet {
     /// Which terminal the strip last drew as shown: a shell tab, or `None` for the main terminal. The close chord has
     /// no element of its own to carry what it was pressed against, as a × does, so it reads this instead
     /// ([`TerminalSet::close_shown`]), and [`ShownAction::shown`] admits it only once that frame is on screen, not
-    /// merely drawn (R-TS3VJ). The same choice drawn again keeps its snapshot, so an unrelated redraw (a hover, a
+    /// merely drawn (R-TS3VJ). The same choice drawn again keeps its snapshot until the set is parked
+    /// ([`TerminalSet::forget_shown_choice`]), so an unrelated redraw (a hover, a
     /// terminal's output) never makes the chord wait a frame; a new choice, the shown tab's new name, or its × turning
     /// busy or available again starts a new one ([`DrawnTab`]), and so does the strip turning inert or live
     /// ([`DrawnChoice`]). A `RefCell` for the same reason as `close_anchors`.
@@ -1543,6 +1544,17 @@ impl TerminalSet {
         };
         terminal.update(cx, |terminal, cx| terminal.tab_hidden(cx));
         true
+    }
+
+    /// Forget which terminal the user was last shown, for a set about to be parked while another session is open
+    /// (`session_pane`). The strip usually returns exactly as it was left, and drawing it would then reuse the old
+    /// record as already on screen. A close shortcut pressed before the returning frame shows would end a shell the
+    /// user has not seen again (R-M0DN7, R-TS3VJ). Forgotten, the record counts only once that frame is on screen.
+    ///
+    /// Only for a set that leaves the screen: a set still drawn keeps its record, which is how
+    /// [`Self::close_shown`] tells a tab that has just gone from a main terminal the user was looking at.
+    pub(crate) fn forget_shown_choice(&self) {
+        self.shown_choice.borrow_mut().clear();
     }
 
     /// Return the nearest earlier tab in the old strip that still appears in the roster and has no confirmed close.
@@ -2826,8 +2838,10 @@ impl TerminalSet {
         let this = set.read(cx);
         let drawn = this.shown_choice.borrow().current();
         let shown = drawn.as_ref().map(ShownAction::shown);
-        // Inert as the user sees it: the strip's frame on screen says, and only with no strip drawn yet does the set's
-        // own flag. A frame drawn but not yet on screen leaves it open, and the press then does nothing below.
+        // Inert as the user sees it: the strip's frame on screen says, and only with no strip drawn yet, or none since
+        // the set was parked, does the set's own flag. A frame drawn but not yet on screen leaves it open, and the
+        // press then does nothing below. Returning `false` is safe even with nothing drawn: the header's Delete refuses
+        // a press before its own frame shows.
         match shown {
             Some(Some(choice)) if choice.inert => return false,
             None if this.inert => return false,
@@ -2837,7 +2851,8 @@ impl TerminalSet {
         let Some(id) = this.chosen.clone() else {
             // The main terminal is chosen.
             return match shown {
-                // The strip has never been drawn, or the frame on screen shows the main terminal too.
+                // No strip drawn yet, or none since the set was parked, or the frame on screen shows the main terminal
+                // too.
                 None | Some(Some(None)) => false,
                 // The strip's last frame is not on screen yet, or it shows a shell tab that has since gone.
                 Some(None | Some(Some(_))) => true,

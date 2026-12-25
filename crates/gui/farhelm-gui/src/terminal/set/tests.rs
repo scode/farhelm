@@ -7723,6 +7723,83 @@ fn shell_beside_a_pending_prompt<'a>(
     (window, view, terminal, on)
 }
 
+/// With Skip session confirmations on, leave session a with its shell tab t1 shown and its set parked, let b show, and
+/// come back: a's strip is drawn again, as it was left, but that frame is not on screen yet.
+fn return_to_an_unshown_tab(cx: &mut TestAppContext) -> Window<'_> {
+    let (mut window, view, _, _) = shell_beside_a_pending_prompt(cx, "shell");
+    window.cx.update(|_, cx| push_skips_undrawn(true, cx));
+    settle(window.cx);
+    test_support::show_next_frame(window.cx);
+    assert_eq!(
+        window.strip_on_screen(),
+        Some(Some(("t1".to_owned(), true))),
+        "the premise: t1 is on screen"
+    );
+    leave_and_return(&mut window, &view, test_support::show_next_frame);
+    assert_eq!(
+        window.strip_on_screen(),
+        None,
+        "the returning frame is drawn, not on screen"
+    );
+    deletes_sent(&mut window);
+    window
+}
+
+/// Press the close-tab shortcut of either platform against the frame last drawn, shown or not: nothing may be asked or
+/// sent.
+fn assert_close_shortcuts_do_nothing(window: &mut Window) {
+    window.cx.dispatch_action(crate::actions::CloseTerminalTab);
+    settle(window.cx);
+    type_mac_cmd_w(window);
+    assert_eq!(window.questions(), (None, 0), "nothing asked");
+    assert_eq!(deletes_sent(window), [""; 0], "nothing sent");
+}
+
+/// R-M0DN7, R-TS3VJ: a parked set usually comes back exactly as it was left, so the close shortcut used to count its
+/// tab as on screen already. Farhelm can also switch back by itself, when the open session is deleted elsewhere, so a
+/// press meant for that session could end a shell, and everything it runs, before the user saw it again.
+///
+/// Specified: with confirmations skipped and t1 shown, leave a for b and return. Before the returning frame is on
+/// screen, Close terminal tab and the Mac's Cmd+W each ask nothing and send nothing, and showing the frame replays
+/// neither. After that, Close terminal tab closes t1.
+#[gpui::test]
+fn the_close_shortcut_waits_for_a_parked_sessions_tab_to_be_shown_again(cx: &mut TestAppContext) {
+    let mut window = return_to_an_unshown_tab(cx);
+    assert_close_shortcuts_do_nothing(&mut window);
+
+    test_support::show_next_frame(window.cx);
+    assert_eq!(deletes_sent(&mut window), [""; 0], "nothing replayed");
+    window.cx.dispatch_action(crate::actions::CloseTerminalTab);
+    settle(window.cx);
+    assert_eq!(deletes_sent(&mut window), ["/api/sessions/a/tabs/t1"]);
+}
+
+/// R-M0DN7: over an inert strip the user can see, the Mac's Cmd+W deletes the session. A session can also become
+/// unavailable while its returning frame is not on screen yet, and the user has then seen neither the tab nor the card,
+/// so the press must not start that Delete. Specified: as above, but a's host stops answering before the returning
+/// frame shows; both shortcuts then ask nothing and send nothing. Once the frame shows, Cmd+W asks the Delete question.
+#[gpui::test]
+fn the_close_shortcut_does_nothing_when_a_returning_session_becomes_unavailable(
+    cx: &mut TestAppContext,
+) {
+    let mut window = return_to_an_unshown_tab(cx);
+    push_direct_a(&mut window, |row| {
+        row["tabs"] = json!([{ "id": "t1" }]);
+        row["stale"] = json!(true);
+    });
+    let set = window.set();
+    assert!(
+        window.cx.update(|_, cx| set.read(cx).is_inert()),
+        "the premise: a became unavailable"
+    );
+    assert_eq!(window.strip_on_screen(), None, "the premise: not shown yet");
+    assert_close_shortcuts_do_nothing(&mut window);
+
+    test_support::show_next_frame(window.cx);
+    type_mac_cmd_w(&mut window);
+    assert_asks_to_delete(&mut window);
+}
+
 /// Switching sessions hides a shell tab as switching tabs does, whenever the session left behind stays mounted for its
 /// agent's submitted work. The hidden tab misses the drag away and the release, so a link press that outlived the
 /// switch would open the link on return, with no preview of its target (R-DVRZ1, R-Y6G4A). Specified: with a link in
