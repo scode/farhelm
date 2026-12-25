@@ -2215,10 +2215,6 @@ consequences.
   — `restore` (`direct_agent/acp.rs:1514`) trusts tool details saved before #5959 and #5963 fixed how they are read, so
   a question carried across the update can still show a wrong edit or an older command.
 
-- [`trailing-stop-guard-passes-failed-direct-launch.md`](trailing-stop-guard-passes-failed-direct-launch.md) — Stop's
-  ended-agent guard (`service/handlers.rs:930`) passes for a failed direct launch whose host may still exist, against
-  `R-JGQCF`, `R-Y0HXW` and `R-2ABHP`; no route to a running agent was found.
-
 - [`trailing-enter-sends-fragment-when-default-withdrawn.md`](trailing-enter-sends-fragment-when-default-withdrawn.md) —
   When an agent withdraws the highlighted slash command just before Enter and nothing else matches
   (`direct_agent/view.rs:4871`), the unfinished text and attached files are sent as a prompt (`R-51AQN` is unclear,

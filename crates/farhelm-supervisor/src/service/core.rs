@@ -65,7 +65,8 @@ pub(crate) use direct_agents::{
 };
 use direct_agents::{DirectStart, LaunchedHost};
 pub(crate) use direct_agents::{
-    check_failed_run, is_agent_launch_record, runs_direct, unreadable_direct_stop_refusal,
+    check_failed_run, is_agent_launch_record, runs_direct, unproven_end_stop_refusal,
+    unreadable_direct_stop_refusal,
 };
 
 /// The tracing target every event from this module and its `vendor` children
