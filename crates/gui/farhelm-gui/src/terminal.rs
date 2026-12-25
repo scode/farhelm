@@ -379,6 +379,11 @@ pub struct TerminalView {
     /// the screen again, a reset), so a hover never outlives the text it read: a redraw that changes, moves or removes
     /// the link drops it, and one that brings a link under a still pointer shows it.
     hovered_link: Option<TerminalLink>,
+    /// A path the grid model joined over a program's line break under [`Self::hover`], once the host said it has no
+    /// file there: [`TerminalView::link_at`] then gives the row's own path in its place (R-1TGWM). It lasts for this
+    /// hover only, until the model no longer finds that path under the pointer, so nothing about files is remembered
+    /// between hovers (R-JTMKN).
+    missing_join: Option<TerminalLink>,
     /// The current grid's paint record. Row and viewport changes withdraw it until paint records the new frame.
     painted_grid: Rc<Cell<Option<PaintedGrid>>>,
     /// The attached terminal confirmed that the current printed path names a downloadable file.
@@ -418,6 +423,7 @@ impl TerminalView {
             selection: None,
             hover: None,
             hovered_link: None,
+            missing_join: None,
             painted_grid: Rc::default(),
             path_hover_ready: false,
             cols: 0,
@@ -689,7 +695,8 @@ impl TerminalView {
     /// link there, so it gets no underline, pointer, display, file check or click, and a press on it reaches a program
     /// that reports the mouse like a press on plain text. Its cells stay the hyperlink's, so no printed address or
     /// path is found there instead. Filtering here rather than in the hover alone keeps the hover and a release's
-    /// check agreeing on what is a link.
+    /// check agreeing on what is a link. So does answering here with a row's own path where the host has no file at the
+    /// path joined with the next row ([`TerminalView::take_row_path`]).
     pub fn link_at(&self, position: Position) -> Option<TerminalLink> {
         match self.model.link_at(position) {
             Some(link)
@@ -699,7 +706,27 @@ impl TerminalView {
                 None
             }
             Some(link) => Some(link),
-            None => self.model.path_link_at(position),
+            None => match self.model.path_link_at(position) {
+                Some(link) if self.missing_join.as_ref() == Some(&link) => {
+                    self.model.row_path_link_at(position)
+                }
+                found => found,
+            },
+        }
+    }
+
+    /// The host has no file it can read at the hovered path: when that path was joined over a program's line break, the
+    /// link under the pointer becomes the row's own path, which the owner then checks like any other new hover
+    /// (R-1TGWM). A path that was not joined stays the hovered link, and so does a row's own path once it was taken.
+    /// That is what ends the asking when neither exists: giving up the row's path too would bring the joined one back,
+    /// and the owner would ask the host about the two in turn for as long as the pointer rests there.
+    fn take_row_path(&mut self) {
+        let row_path = self
+            .hover_position()
+            .and_then(|position| self.model.row_path_link_at(position));
+        if self.hovered_link != row_path {
+            self.missing_join = self.hovered_link.take();
+            self.refresh_hovered_link();
         }
     }
 
@@ -755,7 +782,16 @@ impl TerminalView {
     }
 
     /// File readiness belongs to the current link. Movement and output both withdraw it when they change that link.
+    /// They also end what is known of a missing joined path, once that path is no longer what the model finds there.
     fn refresh_hovered_link(&mut self) -> bool {
+        if self.missing_join.is_some() {
+            let found = self
+                .hover_position()
+                .and_then(|position| self.model.path_link_at(position));
+            if found != self.missing_join {
+                self.missing_join = None;
+            }
+        }
         let link = self.link_under_hover();
         if link == self.hovered_link {
             return false;
@@ -773,13 +809,18 @@ impl TerminalView {
         }
     }
 
-    /// The link the grid model finds under [`Self::hover`] in what the view shows now; none on the notice line.
+    /// The link under [`Self::hover`] in what the view shows now ([`TerminalView::link_at`]); none on the notice line.
     fn link_under_hover(&self) -> Option<TerminalLink> {
+        self.link_at(self.hover_position()?)
+    }
+
+    /// Where in the text [`Self::hover`] is now; nowhere on the notice line, which is not text.
+    fn hover_position(&self) -> Option<Position> {
         let (col, row) = self.hover?;
         if self.row_is_notice(row) {
             return None;
         }
-        self.link_at(Position {
+        Some(Position {
             line: self.line_at_row(row)?,
             col,
         })

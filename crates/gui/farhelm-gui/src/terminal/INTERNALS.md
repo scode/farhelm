@@ -56,7 +56,8 @@ displays and clicks, file copy, what the terminal carries across a UI-session re
 - R-04JD0: Every remote fragment in the file display goes through the host-text element: escaped, direction-isolated,
   format characters visible.
 - R-7V1TS: A file hover is the link under the pointer: the same link on a redraw keeps its host check, a changed link is
-  a new hover and checks again, and leaving abandons the check.
+  a new hover and checks again, and leaving abandons the check; a joined path the host can't find or read gives way to
+  the row's own path (R-1TGWM).
 - R-HS80C: Only a `Ready` host check enables a file link's underline, pointing hand and click; it and a `TooLarge` one
   open its display; pending checks, other refusals and errors stay silent.
 - R-PZMVY: A file click needs a presented, fully visible, uncovered display at press (re-arming if clipped or covered,
@@ -261,7 +262,9 @@ enforced_by: test:files/tests.rs::a_hosts_file_name_with_format_characters_is_sh
 Beyond R-HDDB6: A hover is the link as the grid model finds it under the pointer: its file (the path as printed) and its
 cells (`files.rs`). A redraw that finds the same link again is the same hover and keeps its host check, including a
 settled non-actionable result. A changed link (other text over the same cells, a path that grew, other cells) is a new
-hover and checks again. Leaving drops the check, and dropping its future abandons the request on the helm.
+hover and checks again. Leaving drops the check, and dropping its future abandons the request on the helm. One
+exception: when the host reports that a path joined over a program's line break doesn't exist or can't be read, the view
+takes the row's own path as the link there, which is a new hover with its own check (R-1TGWM).
 
 The file links key a hover by a `LinkRange`: the grid's link for a terminal, or, for a directly integrated agent's
 transcript, which has no cells, a transcript row with a byte range of its shown text and the path as printed. The same
@@ -271,7 +274,10 @@ refusals, the save and the copy) is one code path for both surfaces.
 enforced_by: test:files/tests.rs::each_hover_checks_afresh_and_leaving_cancels,
 test:files/tests.rs::ready_for_a_transcript_stretch_requires_the_same_row_range_and_file,
 test:files/tests.rs::a_rewrite_under_the_pointer_withdraws_the_check_only_when_the_paths_text_changes,
-test:files/tests.rs::output_replacing_a_held_back_over_limit_path_checks_the_new_path
+test:files/tests.rs::output_replacing_a_held_back_over_limit_path_checks_the_new_path,
+test:files/tests.rs::two_paths_that_look_like_one_cut_path_are_each_offered,
+test:files/tests.rs::only_a_missing_joined_path_gives_way_and_only_while_its_text_stays,
+test:files/tests.rs::two_missing_readings_settle_and_ask_nothing_more
 
 ### R-HS80C: Only a ready check makes a file link live
 

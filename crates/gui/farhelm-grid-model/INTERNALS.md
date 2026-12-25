@@ -54,7 +54,9 @@ must hold:
 Both checks read the full line, so URI chunk exclusions and diagnostic suffixes still apply. Both halves share the whole
 target and mapped range, with padding and indentation left out of the target. Consecutive possible hard cuts are left
 unchanged rather than reconstructing a three-row path. Terminal wrap handling and the 8192-unit bound (R-1A6GH) remain
-in force.
+in force. The model can also give a row's own path without the join, which the terminal offers when the host reports the
+joined path missing or unreadable (R-1TGWM). The terminal's view remembers that for the current hover; the model
+doesn't.
 
 The head and tail exclusions exist because the fit rule cannot tell a cut from a TUI's own hard-wrapped output, whose
 full-width rows end in a sentence or label and whose next row can be another path or a drawn rule. A tail may still
@@ -70,7 +72,8 @@ test:tests/paths.rs::a_head_ending_in_punctuation_or_a_label_never_joins_the_pat
 test:tests/paths.rs::a_tail_that_opens_a_new_home_path_is_never_a_continuation,
 test:tests/paths.rs::a_divider_line_below_a_path_is_never_its_continuation,
 test:tests/paths.rs::the_divider_rule_needs_three_rule_glyphs_at_the_tails_start,
-test:tests/paths.rs::a_cut_of_the_reported_path_still_joins_wherever_it_falls
+test:tests/paths.rs::a_cut_of_the_reported_path_still_joins_wherever_it_falls,
+test:tests/paths.rs::the_row_lookup_gives_each_rows_own_path_under_a_join
 
 ### R-JTMKN: No shell directory tracking or hover cache
 

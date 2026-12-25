@@ -2165,30 +2165,6 @@
   characters are added to the table. No code change.
 - Execution: planned in `plans/queue/rules-terminal-and-agents.md`
 
-## two-long-paths-joined-as-one.md
-
-- Outcome: `fix spec+code`
-- Assessment: A command lists exactly two long file paths, one per line, in a terminal of ordinary width. Farhelm takes
-  the second line for the rest of the first and looks for a file with both names run together. Neither path can be
-  clicked or downloaded. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not reproduced. paths.rs
-  `cut_path_link` (about 472-525) joins when the lower token is at least as wide as the free columns less four, and its
-  exclusions are punctuation, `~/` and dividers only, not a tail that is a complete path itself. `path_links` (about
-  347-380) then drops both single-row paths because the joined one overlaps them, and nothing falls back when the host
-  reports the joined file missing. I checked the arithmetic for 48 and 52 columns at width 80: 28 free is less than 52,
-  so they join. Three or more such rows form a chain and are left alone, as the finding says. The test
-  `a_tail_that_opens_a_new_home_path_is_never_a_continuation` (tests/paths.rs:585) records the same harm ("leaving
-  neither file clickable") and fixed only the `~/` spelling. Not verified: Not run. Bucket: `other`. `other` is right;
-  links are missing and nothing wrong is opened or saved.
-- Decision: One question settled 26 findings: "Should the terminal's keys, links, scrolling and text be right in the
-  cases programs really use?" The maintainer chose "Fix all but the four that need a rare mode or a half-erased wide
-  character" on 2026-12-24: Those four are added to the written list of accepted differences, so that they aren't
-  reported again. A paste in the first moment after a reconnect waits until Farhelm knows how the program wants it. For
-  this finding that means `fix spec+code`. Rules to change: R-1TGWM, R-1ZDXK.
-- Completion criteria: Offer the two separate paths again when the host doesn't find the joined file, or refuse to join
-  when the lower row is a path in its own right. Refusing is simpler but breaks a real break in the middle of a folder
-  path, whose rest also looks like a path. About 90 lines, tests included. The rule states the behavior.
-- Execution: planned in `plans/queue/terminal-links-open-whole.md`
-
 ## suspended-card-golden-readiness-check-inert.md
 
 - Outcome: `fix code`

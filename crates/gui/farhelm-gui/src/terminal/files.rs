@@ -18,7 +18,9 @@
 //! - One hover, one check. A hover is the link as the grid model finds it under the pointer: its file (the path as
 //!   printed) and its cells. A redraw that finds the same link again is the same hover and keeps its check; a changed
 //!   link (other text over the same cells, a path that grew, other cells) is a new hover and checks again. Leaving
-//!   drops the check, and dropping its future abandons the request on the helm.
+//!   drops the check, and dropping its future abandons the request on the helm. When the host has no file at a path
+//!   the grid joined over a program's line break, the view takes the row's own path as the link there, which is a new
+//!   hover with its own check (R-1TGWM, [`FileLinks::missing`]).
 //! - Only a check that found a downloadable file admits a click, and only for the link it checked: the owner finds the
 //!   link again from the live text at the release, and a click counts only when that link's cells and file are still
 //!   the checked one's ([`FileLinks::ready_for`]). The press must come after the answer's display reached the screen
@@ -196,6 +198,9 @@ enum Check {
     /// A readable regular file the host refuses to send because it is over the download limit (R-XRKHP). Disclosed, so
     /// the user learns why the path does nothing, but never acted on.
     TooLarge(FileStat),
+    /// The host has no file it can read at the path. As silent as [`Check::NotActionable`], but the owner of a terminal
+    /// asks for it ([`FileLinks::missing`]): a path joined over a program's line break may be two complete ones.
+    Missing,
     /// Retain a settled negative result for this hover. Redraws must not keep asking about the same path.
     NotActionable,
 }
@@ -208,17 +213,20 @@ impl Check {
         match stat.info.status {
             DownloadFileStatus::Ready => Self::Ready(stat),
             DownloadFileStatus::TooLarge => Self::TooLarge(stat),
-            DownloadFileStatus::NotFound
-            | DownloadFileStatus::Folder
-            | DownloadFileStatus::NotReadable
-            | DownloadFileStatus::NotRegular => Self::NotActionable,
+            // "Can't be read" counts as missing because that is what the host answers below a file: with `/x/a.txt`
+            // listed above `/y/b.txt`, the joined `/x/a.txt/y/b.txt` fails with "not a directory", which its
+            // `io_status` reports as `NotReadable` (R-R73TB). Telling the two apart on the host would leave the fault
+            // on every host with an older supervisor.
+            DownloadFileStatus::NotFound | DownloadFileStatus::NotReadable => Self::Missing,
+            DownloadFileStatus::Folder | DownloadFileStatus::NotRegular => Self::NotActionable,
         }
     }
 
-    /// Whether this answer gets a disclosure, which the owner must be told about so that it draws one.
-    fn disclosed(&self) -> bool {
+    /// Whether the owner must draw again for this answer: to show its disclosure, or to look for another path under the
+    /// pointer ([`FileLinks::missing`]).
+    fn redraws_owner(&self) -> bool {
         match self {
-            Check::Ready(_) | Check::TooLarge(_) => true,
+            Check::Ready(_) | Check::TooLarge(_) | Check::Missing => true,
             Check::Checking | Check::NotActionable => false,
         }
     }
@@ -285,7 +293,7 @@ impl FileLinks {
             }
             (None, None) => (Check::NotActionable, None),
         };
-        let disclosed = check.disclosed();
+        let redraws = check.redraws_owner();
         self.hover = Some(Hover {
             link,
             platform,
@@ -293,7 +301,7 @@ impl FileLinks {
             staged: was_staged,
             _stat: stat,
         });
-        if disclosed {
+        if redraws {
             cx.notify();
         }
     }
@@ -305,7 +313,7 @@ impl FileLinks {
             return;
         };
         hover.check = answer.map_or(Check::NotActionable, Check::from_stat);
-        if hover.check.disclosed() {
+        if hover.check.redraws_owner() {
             cx.notify();
         }
     }
@@ -326,8 +334,14 @@ impl FileLinks {
     pub(crate) fn disclosure_stat(&self, link: &LinkRange) -> Option<&FileStat> {
         match self.checked(link)? {
             Check::Ready(stat) | Check::TooLarge(stat) => Some(stat),
-            Check::Checking | Check::NotActionable => None,
+            Check::Checking | Check::Missing | Check::NotActionable => None,
         }
+    }
+
+    /// Whether the host answered that it has no file it can read at this link's path. A check that failed to get an
+    /// answer says nothing about the file, so it is not missing.
+    pub(crate) fn missing(&self, link: &LinkRange) -> bool {
+        matches!(self.checked(link), Some(Check::Missing))
     }
 
     /// The current hover's check, if `link` is still the link it checked: the same place and the same file.

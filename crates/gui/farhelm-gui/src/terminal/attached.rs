@@ -2432,6 +2432,14 @@ impl Render for AttachedTerminal {
                 if view.viewport.set_top_padding(padding) {
                     view.update_shown();
                 }
+                // The host has no file at the hovered path, which may be two paths printed one per line. The view then
+                // hovers the row's own path, and `follow_files`, later in this frame, checks that one.
+                let missing = view.hovered_link().is_some_and(|link| {
+                    self.files.read(cx).missing(&LinkRange::Grid(link.clone()))
+                });
+                if missing {
+                    view.take_row_path();
+                }
                 let ready = view
                     .hovered_link()
                     .is_some_and(|link| self.file_hover_ready(link, cx));
