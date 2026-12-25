@@ -117,7 +117,8 @@ test:/crates/farhelm-helm/src/transport.rs::natural_exit_with_open_stderr_has_on
 
 ### R-TEF1W: Sign-ins sharing a master are serialized
 
-enforced_by: review
+enforced_by: test:/crates/farhelm-helm/src/ssh_sign_in/tests.rs::a_second_sign_in_says_the_first_has_not_finished,
+review
 
 ### R-1CMJN: The askpass rendezvous
 
@@ -134,7 +135,8 @@ container host's address change (R-S6JK2)), show interactive SSH's error text an
 where offered) even after the first question. Use the same bounds and escaping as for other SSH errors. Keep
 post-question output out of logs (including automatic-update failure logs), persistent state, and agent replies.
 
-enforced_by: review
+enforced_by:
+test:/crates/farhelm-helm/src/ssh_sign_in/tests.rs::setup_keeps_a_failed_final_check_alongside_the_ssh_exit, review
 
 ### R-W88EW: Cancel kills before closing the helper
 

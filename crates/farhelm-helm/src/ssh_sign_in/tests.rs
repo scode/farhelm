@@ -49,6 +49,7 @@ async fn cancellation_kills_the_owned_process_and_revokes_the_question() {
                         &questions,
                         &Attempt::for_sessions(17, true),
                         Instant::now() + TEST_WAIT,
+                        TEST_WAIT,
                         &mut |_| {},
                     )
                     .await;
@@ -123,6 +124,7 @@ async fn a_silent_peer_expires_without_a_sign_in_question() {
             &questions,
             &Attempt::for_sessions(17, false),
             Instant::now(),
+            TEST_WAIT,
             &mut |_| panic!("the silent peer should never publish a question"),
         )
         .await
@@ -139,28 +141,90 @@ async fn a_silent_peer_expires_without_a_sign_in_question() {
     );
 }
 
-/// Exercise the real inspection, interactive process and final socket check.
-/// The stand-in speaks the same askpass framing as the setup tests, so a
-/// synthetic echo must have made the round trip through the helper socket.
-async fn sign_in_fixture(mode: &str, attempt: Attempt) -> anyhow::Result<()> {
-    let dir = tempfile::tempdir_in("/tmp").unwrap();
-    let program = dir.path().join("ssh");
-    std::fs::write(
-        &program,
-        r#"#!/usr/bin/env python3
+/// A sign-in relay with a stand-in for the SSH client, for the real inspection, interactive process and final socket
+/// check. The stand-in speaks the same askpass framing as the setup tests, so a synthetic echo must have made the round
+/// trip through the helper socket. `mode` picks what it does.
+struct StandIn {
+    dir: tempfile::TempDir,
+    questions: Arc<Questions>,
+    changed: tokio::sync::watch::Receiver<u64>,
+    relay: SignIn,
+}
+
+impl StandIn {
+    fn new(mode: &str) -> Self {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let program = dir.path().join("ssh");
+        std::fs::write(&program, STAND_IN).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::write(dir.path().join("mode"), mode).unwrap();
+        let questions = Arc::new(Questions::default());
+        let events = Arc::new(crate::feed::FleetEvents::new());
+        let changed = events.subscribe();
+        questions.publish_to(events);
+        let relay = SignIn::new(
+            dir.path().into(),
+            "/bin/true".into(),
+            Arc::clone(&questions),
+        );
+        Self {
+            dir,
+            questions,
+            changed,
+            relay,
+        }
+    }
+
+    async fn establish(
+        &self,
+        attempt: &Attempt,
+        connect_timeout: Duration,
+        on_question: &mut (dyn FnMut(bool) + Send),
+    ) -> anyhow::Result<()> {
+        self.relay
+            .establish(
+                &self.dir.path().join("ssh"),
+                "fixture.invalid",
+                SignInAccess::Resolve(ssh::SshAccessKind::UserConfig),
+                attempt,
+                connect_timeout,
+                on_question,
+            )
+            .await
+    }
+
+    /// Answer the one open question the way the user would.
+    fn reply(&self, answer: Answer) {
+        let shown = self.questions.list();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(
+            self.questions.reply(&shown[0].id, answer),
+            axum::http::StatusCode::NO_CONTENT
+        );
+    }
+
+    /// Let a stand-in in `late` mode, which waits after its answer, finish signing in.
+    fn finish(&self) {
+        std::fs::write(self.dir.path().join("finish"), "").unwrap();
+    }
+}
+
+const STAND_IN: &str = r#"#!/usr/bin/env python3
 import os
 from pathlib import Path
 import socket
 import struct
 import sys
+import time
 
 root = Path(__file__).parent
 mode = (root / "mode").read_text()
 if "-O" in sys.argv:
-    if not (root / "ran").exists():
+    # As with the real client, there is no connection to reuse before the login is through.
+    if not (root / ("finish" if mode == "late" else "ran")).exists():
         print("expected absence", file=sys.stderr)
         sys.exit(255)
-    if mode == "recovered":
+    if mode in ("recovered", "late"):
         sys.exit(0)
     print("final socket failure", file=sys.stderr)
     sys.exit(255)
@@ -209,6 +273,13 @@ with socket.socket(socket.AF_UNIX) as connection:
         size = struct.unpack("!H", response.read(2))[0]
         answer = response.read(size)
         assert answer == b"fixture-code"
+if mode == "late":
+    # This process has a group of its own, so nothing ends it when the test process is killed.
+    for _ in range(6000):
+        if (root / "finish").exists():
+            sys.exit(0)
+        time.sleep(0.01)
+    sys.exit("the test never let the login finish")
 if mode == "silent":
     sys.exit(255)
 if mode == "echo":
@@ -218,29 +289,15 @@ if mode == "lost-client":
 print("unrelated\x1berror", file=sys.stderr)
 print("wrapper output")
 sys.exit(0 if mode == "missing" else 75)
-"#,
-    )
-    .unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
-    std::fs::write(dir.path().join("mode"), mode).unwrap();
-    let questions = Arc::new(Questions::default());
-    let events = Arc::new(crate::feed::FleetEvents::new());
-    let mut changed = events.subscribe();
-    questions.publish_to(events);
-    let relay = SignIn::new(
-        dir.path().into(),
-        "/bin/true".into(),
-        Arc::clone(&questions),
-    );
+"#;
+
+/// One whole sign-in with the user's part played by `mode`.
+async fn sign_in_fixture(mode: &str, attempt: Attempt) -> anyhow::Result<()> {
+    let stand_in = StandIn::new(mode);
+    let mut changed = stand_in.changed.clone();
+    let questions = Arc::clone(&stand_in.questions);
     let mut on_question = |_: bool| {};
-    let run = relay.establish(
-        &program,
-        "fixture.invalid",
-        SignInAccess::Resolve(ssh::SshAccessKind::UserConfig),
-        &attempt,
-        TEST_WAIT,
-        &mut on_question,
-    );
+    let run = stand_in.establish(&attempt, TEST_WAIT, &mut on_question);
     tokio::pin!(run);
     if !matches!(
         mode,
@@ -382,6 +439,147 @@ async fn setup_keeps_a_failed_final_check_alongside_the_ssh_exit() {
     assert!(card.contains("SSH started: no"));
     assert!(card.contains(&std::io::Error::from_raw_os_error(libc::ENOENT).to_string()));
     assert!(!format!("{error:#}").contains("unrelated"));
+
+    // SSH can also exit 0 without leaving a connection. Then its own words, on either stream, and the check's result
+    // are all the user has to go by, for setup as for sessions (R-9242Z).
+    let error = sign_in_fixture("missing", Attempt::for_draft())
+        .await
+        .unwrap_err();
+    assert!(error.is::<SignInNeeded>());
+    let card = error
+        .downcast_ref::<CommandFailure>()
+        .unwrap()
+        .clone()
+        .into_sign_in_view()
+        .sign_in
+        .unwrap();
+    assert!(card.contains("Exit status: 0"));
+    assert!(card.contains("wrapper output"));
+    assert!(card.contains("final socket failure"));
+    assert!(card.contains("Exit status: 255"));
+    let public = format!("{error:#}");
+    assert!(!public.contains("wrapper output"));
+    assert!(!public.contains("final socket failure"));
+}
+
+/// The two minutes belong to the user. Without time of its own, SSH would be stopped seconds after an answer given in
+/// time, and the host would wait for another sign-in as though nobody had answered (R-CGPVE).
+///
+/// The connection timeouts are those of sessions and of setup. The clock jumps past the question's end only while the
+/// stand-in waits for this test, so starting and ending processes keeps real time.
+#[farhelm_testtrace::test(flavor = "current_thread")]
+async fn a_late_answer_leaves_ssh_its_ordinary_time() {
+    const LEFT: Duration = Duration::from_secs(5);
+    for (attempt, connect_timeout) in [
+        (Attempt::for_sessions(17, false), Duration::from_secs(20)),
+        (Attempt::for_draft(), Duration::from_secs(15)),
+    ] {
+        let stand_in = StandIn::new("late");
+        let (asking, mut asked) = tokio::sync::watch::channel(false);
+        let mut on_question = |open: bool| {
+            asking.send_replace(open);
+        };
+        let run = stand_in.establish(&attempt, connect_timeout, &mut on_question);
+        tokio::pin!(run);
+        tokio::select! {
+            result = &mut run => panic!("SSH ended before asking: {result:?}"),
+            ready = timeout(TEST_WAIT * 2, asked.wait_for(|open| *open)) => { ready.unwrap().unwrap(); }
+        }
+        tokio::time::pause();
+        tokio::time::advance(QUESTION_LIFETIME - LEFT).await;
+        tokio::time::resume();
+        stand_in.reply(Answer::Send("fixture-code".into()));
+        tokio::select! {
+            result = &mut run => panic!("SSH ended before its answer was delivered: {result:?}"),
+            ready = timeout(TEST_WAIT, asked.wait_for(|open| !open)) => { ready.unwrap().unwrap(); }
+        }
+        tokio::time::pause();
+        tokio::time::advance(LEFT + Duration::from_secs(1)).await;
+        tokio::time::resume();
+        // One poll is enough for a passed deadline to end the attempt, before the stand-in can hide it by finishing.
+        tokio::select! {
+            biased;
+            result = &mut run => panic!("SSH was stopped with the question's deadline: {result:?}"),
+            () = std::future::ready(()) => {}
+        }
+        stand_in.finish();
+        timeout(TEST_WAIT * 2, run)
+            .await
+            .expect("the stand-in was told to finish")
+            .expect("SSH had its ordinary time after the answer");
+    }
+}
+
+/// Two spellings of one machine share a socket, so the second sign-in waits for the first and can give up while the
+/// first still has a question open. It must say what to do about that. It must not claim that a question is open,
+/// because the first can also still be finishing after its answer (R-TEF1W, R-0GZCQ).
+#[farhelm_testtrace::test(flavor = "current_thread")]
+async fn a_second_sign_in_says_the_first_has_not_finished() {
+    let stand_in = StandIn::new("late");
+    // Both sign in for setup: sessions and setup have separate sockets, so those two never wait for each other.
+    let (first, second) = (
+        Attempt::for_host(17, SharedConnection::Provisioning),
+        Attempt::for_draft(),
+    );
+    let (asking, mut asked) = tokio::sync::watch::channel(false);
+    let mut on_question = |open: bool| {
+        asking.send_replace(open);
+    };
+    let run = stand_in.establish(&first, QUESTION_LIFETIME, &mut on_question);
+    tokio::pin!(run);
+    tokio::select! {
+        result = &mut run => panic!("SSH ended before asking: {result:?}"),
+        ready = timeout(TEST_WAIT * 2, asked.wait_for(|open| *open)) => { ready.unwrap().unwrap(); }
+    }
+    for answered in [false, true] {
+        if answered {
+            stand_in.reply(Answer::Send("fixture-code".into()));
+            tokio::select! {
+                result = &mut run => panic!("SSH ended before its answer was delivered: {result:?}"),
+                ready = timeout(TEST_WAIT, asked.wait_for(|open| !open)) => { ready.unwrap().unwrap(); }
+            }
+        }
+        let mut on_second = |_: bool| panic!("the second sign-in should ask nothing");
+        let refused = stand_in.establish(&second, TEST_WAIT, &mut on_second);
+        tokio::pin!(refused);
+        // The second one holds the gate too once it waits. Only then may its clock jump: its own socket checks before
+        // that run real processes.
+        let waiting = async {
+            while stand_in
+                .relay
+                .gates
+                .lock()
+                .unwrap()
+                .values()
+                .all(|gate| gate.strong_count() < 2)
+            {
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::select! {
+            result = &mut run => panic!("the first sign-in ended early: {result:?}"),
+            result = &mut refused => panic!("the second sign-in never waited: {result:?}"),
+            ready = timeout(TEST_WAIT * 2, waiting) => ready.expect("the second sign-in should reach the gate"),
+        }
+        tokio::time::pause();
+        tokio::time::advance(TEST_WAIT).await;
+        tokio::time::resume();
+        let error = tokio::select! {
+            result = &mut run => panic!("the first sign-in ended early: {result:?}"),
+            result = timeout(TEST_WAIT, refused) => result.unwrap().unwrap_err(),
+        };
+        assert_eq!(
+            format!("{error:#}"),
+            "Another SSH sign-in to the same machine hasn't finished. If a sign-in prompt is open, finish or cancel \
+             it first, then try again."
+        );
+        assert_eq!(stand_in.questions.list().len(), usize::from(!answered));
+    }
+    stand_in.finish();
+    timeout(TEST_WAIT * 2, run)
+        .await
+        .expect("the stand-in was told to finish")
+        .expect("the first sign-in is unaffected");
 }
 
 /// An authenticated master wins even when the remote refuses the throwaway

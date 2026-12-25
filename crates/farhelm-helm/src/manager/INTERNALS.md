@@ -68,8 +68,6 @@ refreshed, and the reconnection trail in the helm's log. The registry's tables l
   for a user action.
 - R-D77PC: One connection attempt has a 20-second budget covering the transport, recording that credential cleanup is
   due before a take-over (R-VFXDK), hellos, identity recording and the browser-link setting.
-- R-CGPVE: SSH preflight has its own 20-second deadline, replaced by two minutes per SSH question; expiry after a
-  question ends the attempt and stops automatic retries.
 - R-6Y9YG: An expired ordinary attempt names the last observed connection stage; the ladder and re-probe cadence carry
   on as for any failure.
 - R-Z4DX3: Stage evidence is kept outside the cancelled attempt; local socket, waiting for hello and final setup are
@@ -329,15 +327,6 @@ enforced_by: test:crates/farhelm-helm/src/manager.rs::a_frozen_duplicate_never_d
 ### R-D77PC: The per-attempt budget
 
 enforced_by: test:crates/farhelm-helm/src/manager.rs::a_peer_that_accepts_and_never_says_hello_still_advances_the_ladder
-
-### R-CGPVE: SSH preflight deadlines
-
-An interactive SSH preflight's 20-second deadline is its own. Each SSH question replaces it with two minutes for the
-user's answer. Expiry before any question is an ordinary connection failure.
-
-enforced_by:
-test:crates/farhelm-helm/src/manager.rs::silent_ssh_preflight_keeps_the_retry_ladder_and_limits_startup_origin,
-test:crates/farhelm-helm/src/ssh_sign_in/tests.rs::a_silent_peer_expires_without_a_sign_in_question, review
 
 ### R-6Y9YG: An expired attempt is an ordinary failure
 

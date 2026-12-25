@@ -1714,11 +1714,6 @@ consequences.
   Maintainer drift test: outer `START_LIMIT` timeout in `drift/acp_base.rs:346-371` preempts inner `START_LIMIT` viewer
   waits, discarding startup diagnostics and `COULD NOT RUN` refusal classification.
 
-- [`trailing-setup-ssh-signin-drops-stdout-and-master-check.md`](trailing-setup-ssh-signin-drops-stdout-and-master-check.md)
-  — Setup SSH sign-in (`ssh_sign_in.rs:253-257,304-310`) leaves `sessions`-only guards on stdout piping and post-exit-0
-  `check_master` `explain_missing`, discarding stdout and `ssh -O check` diagnostics for
-  `SharedConnection::Provisioning`.
-
 - [`trailing-cleanup-temporary-failure-drops-safe-refusal.md`](trailing-cleanup-temporary-failure-drops-safe-refusal.md)
   — `cleanup_temporary_failure` (`provisioning/backend.rs:1756-1769`) constructs `BackendFailure::new` with
   `safe_refusal: None`, dropping `SessionLimitRefusal` when temp cleanup also fails on a full SSH master.
@@ -2860,10 +2855,6 @@ consequences.
   `R-VBQB6` keep an OpenSSH 7.6 floor against `R-8VFFN`'s Ubuntu 24.04 client; for that alone `ssh.rs:113` leaves
   `SessionType`, `StdinNull` and `ForkAfterAuthentication` able to cut a host off.
 
-- [`late-ssh-answer-cut-off-by-question-deadline.md`](late-ssh-answer-cut-off-by-question-deadline.md) —
-  `InteractiveChild::run` (`ssh_sign_in.rs:722`) does not renew the question's two-minute deadline after an answer, so a
-  late but valid answer leaves SSH only seconds to log in before the host is frozen.
-
 - [`tailscale-mode-skips-match-host-blocks.md`](tailscale-mode-skips-match-host-blocks.md) —
   `TailscaleSshAccess::options` passes `-o HostName=` with the Tailscale IP (`ssh/tailscale.rs:153`), so `Match host`
   blocks and `%h` in the user's SSH config no longer see the host's name and their login, key or port is ignored.
@@ -2978,10 +2969,6 @@ consequences.
 - [`unreadable-cached-binary-test-never-reads.md`](unreadable-cached-binary-test-never-reads.md) — Test gap:
   `an_unhashable_cached_binary_is_discarded_and_refetched` (`provisioning/release_payloads.rs:2943`) plants a directory,
   which an earlier check refuses, so a read failure turned into a permanent setup error would pass.
-
-- [`second-ssh-spelling-times-out-behind-question.md`](second-ssh-spelling-times-out-behind-question.md) — A second SSH
-  spelling of a machine waits only 15 s behind the first one's open sign-in question (`ssh_sign_in.rs:204`), then fails
-  with "waiting for an SSH sign-in turn" instead of naming that question (`R-0GZCQ`).
 
 - [`mac-supervisor-plist-test-omits-settings.md`](mac-supervisor-plist-test-omits-settings.md) — Test gap:
   `plist_preserves_children_and_escapes_arguments` (`provisioning/macos.rs:560`), the only named enforcement of
