@@ -1349,6 +1349,7 @@ Here's what each layer changes and why, in application order. Sizes are `git app
 | `label-value`            | gpui 84 / 0                                                                               | Give a plain label its name as the text screen readers read |
 | `accessibility-press`    | gpui 205 / 1                                                                              | Ignore a screen reader's press on a covered control         |
 | `right-to-left-wrap`     | gpui 537 / 10                                                                             | Stack wrapped Hebrew and Arabic rows in reading order       |
+| `macos-ax-focus`         | gpui_platform_macos 11 / 8                                                                | Report the focused control to Mac dictation apps            |
 
 Each layer was checked against the 0.3.0 source before it was ported, and only what 0.3.0 still lacks is here.
 `capture-alpha` was not carried over. It made screenshot capture use the surface's premultiplied-alpha mode: 0.3.0's
@@ -1474,6 +1475,11 @@ renderer keeps that mode with its pipelines and applies it to every frame it dra
   start with its lowest byte, so they are only approximate in a right-to-left row. Farhelm calls neither for wrapped
   text. The order of the rows is a rule of the app (R-V21EK). Nobody has looked at the result on a Mac. Drop the layer
   if upstream wraps in reading order.
+- **macos-ax-focus.** AppKit asks the first responder which control has focus. GPUI makes its drawing view first
+  responder but installs AccessKit on that view's parent. In a GPUI window on a Mac the parent reported a text field
+  while the app reported only the window. Speechify stops there without trying to paste. The layer installs AccessKit on
+  the drawing view and gives it the current focus state in case the window is already key. Drop it when upstream reports
+  the focused control through the application.
 
 Two Linux hunks are carried but never compiled by the workspace: the bridge's capture hook in `src/linux/x11/window.rs`
 and native-key's event conversion in `src/linux/x11/client.rs`. The workspace builds `gpui_platform` without its `x11`
@@ -1580,6 +1586,7 @@ git apply --directory=vendor/gpui patches/gpui/reduce-motion-observer/gpui-0.3.0
 git apply --directory=vendor/gpui patches/gpui/label-value/gpui-0.3.0.patch
 git apply --directory=vendor/gpui patches/gpui/accessibility-press/gpui-0.3.0.patch
 git apply --directory=vendor/gpui patches/gpui/right-to-left-wrap/gpui-0.3.0.patch
+git apply --directory=vendor/gpui_platform_macos patches/gpui/macos-ax-focus/gpui_platform_macos-0.3.0.patch
 ```
 
 - Remove `vendor/gpui-agent/docs/`, `vendor/gpui-agent/scripts/`, `vendor/gpui-agent/patches/` and
