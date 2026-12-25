@@ -2638,10 +2638,6 @@ consequences.
   terminal (`terminal/set.rs:2072`) ignores the inline YOLO question that `R-DEXZZ` says must block it; answering while
   the tab opens closes the question and drops the Replace with only a debug log.
 
-- [`drag-under-question-drops-confirmed-action.md`](drag-under-question-drops-confirmed-action.md) — A drag released
-  under an open question starts a move on the same session, so the confirmed Delete, Stop, Replace or Restart
-  (`session_list/delete.rs:398`) or a Rename Save is refused as busy with only a debug log (`R-08Z5Q`).
-
 - [`new-group-dead-end-when-session-gone.md`](new-group-dead-end-when-session-gone.md) — `Subject::NewGroup`
   (`session_list/rename.rs:358`) keeps sending its original list, so one session deleted while the dialog is open makes
   every Create fail without naming it, and the marks are already cleared.

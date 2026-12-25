@@ -24,6 +24,7 @@ use crate::layers;
 use crate::main_view::MainView;
 use crate::operations::OpKey;
 use crate::session;
+use crate::session_list::menu_tests::label_of;
 use crate::session_list::tests::{Fixture, listing, preferences, row_order, session};
 use crate::test_support::started;
 use crate::test_support::{self, any_open, frame, keys, settle, terminal_focused};
@@ -283,7 +284,9 @@ fn the_shortcut_with_no_session_open_does_nothing(cx: &mut TestAppContext) {
 /// R-DEXZZ: an open lifecycle confirmation or a pending request refuses another lifecycle action, and the old app
 /// refused to open Rename on a session with a request in flight. A Rename sent behind a Delete would race it.
 /// Specified: with a Delete of `a` in flight the shortcut opens nothing; with the editor already open when a Delete of
-/// `a` starts, Enter sends no rename and leaves the draft as it was, not saving.
+/// `a` starts, Enter sends no rename, keeps the typed name and says it wasn't saved, since a Save that did nothing at all
+/// left the user pressing it again (R-08Z5Q). Once the Delete is refused, saving again sends the name and clears that
+/// line.
 #[gpui::test]
 fn a_rename_is_refused_while_a_delete_of_that_session_is_in_flight(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_main(cx, fleet("a"));
@@ -312,17 +315,56 @@ fn a_rename_is_refused_while_a_delete_of_that_session_is_in_flight(cx: &mut Test
         any_open(cx),
         "the premise: with the Delete settled, the editor opens"
     );
+    keys(cx, "x");
+    let typed = field(cx);
     start_delete(cx);
     keys(cx, "enter");
+    let held = helm.commands();
     assert!(
-        helm.commands()
-            .iter()
-            .all(|command| command.method == Method::Delete),
+        held.iter().all(|command| command.method == Method::Delete),
         "the Save behind the Delete sent nothing"
     );
     let opened = editor(cx);
     let saving = cx.update(|_, cx| opened.read(cx).title.draft().is_saving());
     assert!(!saving, "and the draft is not waiting on a save");
+    assert_eq!(field(cx), typed);
+    assert_eq!(
+        label_of(cx, "rename-refusal").as_deref(),
+        Some("Not saved: another operation was in progress. Try again.")
+    );
+
+    for command in held {
+        helm.reply(command.id, 409, Some(json!("busy, nothing was deleted")));
+    }
+    settle(cx);
+    keys(cx, "enter");
+    let (_, title) = one_rename(&mut helm);
+    assert_eq!(title, json!(typed));
+    assert_eq!(label_of(cx, "rename-refusal"), None);
+}
+
+/// Why this matters: "Try again" is advice nobody can follow once the session is gone and Save is disabled for good.
+///
+/// Specified: Save finds the session busy and says so. A complete listing without the session then leaves only the line
+/// that says it is no longer available.
+#[gpui::test]
+fn the_busy_line_goes_when_the_session_is_gone(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_main(cx, fleet("old"));
+    keys(cx, RENAME);
+    keys(cx, "x");
+    cx.update(|_, cx| {
+        crate::session_list::bulk::hold("a", crate::operations::Work::SessionGroup, cx)
+    })
+    .expect("the premise: a was free");
+    keys(cx, "enter");
+    assert_eq!(
+        label_of(cx, "rename-refusal").as_deref(),
+        Some("Not saved: another operation was in progress. Try again."),
+        "the premise: Save found a busy"
+    );
+    push(&mut helm, only(&[session("b")]), &["a"], cx);
+    assert!(cx.debug_bounds("rename-unavailable").is_some());
+    assert_eq!(label_of(cx, "rename-refusal"), None);
 }
 
 // ---- The draft -----------------------------------------------------------------------------------------------------

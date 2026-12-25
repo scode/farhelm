@@ -914,25 +914,25 @@ pub(crate) const LAUNCH_PENDING: &str = "Wait for the pending launch to finish";
 ///
 /// What reaches this is a stale press or a confirmation of a question that opened before the change started (a YOLO
 /// question stays open inline while the user goes on). R-0GZCQ has every failed operation surface its error and no
-/// dialog close as though it succeeded, so the refusal cannot be silent. The note ([`Operations::note`]) is written
-/// only while nothing runs on the key, since a note beside running work would outlive it, and the store refuses a
-/// second request on the key anyway.
+/// dialog close as though it succeeded, so the refusal cannot be silent.
 ///
-/// [`Operations::note`]: crate::operations::Operations::note
+/// A session with other work in flight is not refused here. The operation store refuses the start for that, and the
+/// caller then reports it (`super::bulk::not_sent`, or a bulk action's own not-started line). Waiting for the host
+/// change alone would not have helped it.
 pub(crate) fn refuse_for_host_change(key: &str, work: Work, cx: &mut App) -> bool {
     let Some(reason) = launch_wait(cx) else {
         return false;
     };
+    if outcome::in_flight(key, cx).is_some() {
+        return false;
+    }
     tracing::debug!(
         ?work,
         "a lifecycle request waited for a host change and was not sent"
     );
     if let Some(operations) = session::current_operations(cx) {
-        let key = OpKey::session(key);
         operations.update(cx, |operations, cx| {
-            if operations.in_flight(&key).is_none() {
-                operations.note(&key, work, HostText::from_host(reason), cx);
-            }
+            operations.note(&OpKey::session(key), work, HostText::from_host(reason), cx);
         });
     }
     true

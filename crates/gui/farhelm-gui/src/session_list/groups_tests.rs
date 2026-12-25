@@ -12,7 +12,7 @@ use serde_json::json;
 use super::menu_tests::{any_layer, drawn, label_of, snapshot};
 use super::row_tests::node;
 use super::tests::{Fixture, change, listing_meta, open_main, row_order, session};
-use crate::operations::OpKey;
+use crate::operations::{OpKey, Work};
 use crate::session;
 use crate::test_support::{self, focused_id, frame};
 
@@ -406,6 +406,46 @@ fn marked_new_group_sends_one_request_and_clears_marks_at_dispatch(cx: &mut Test
         test_support::focused_id(cx).is_some(),
         "Tab can reach a drawn control after the editor closes"
     );
+}
+
+/// Why this matters: the button here is Create, so a line that something was "not saved" would leave the user wondering
+/// what. A dropped press with no line at all would look like a broken button (R-08Z5Q, R-NFHE1).
+///
+/// Specified: another new group is being made when Create is pressed. Nothing is sent, the dialog keeps the name and
+/// both marks, and it says that the group was not created.
+#[gpui::test]
+fn a_new_group_that_finds_another_in_progress_says_it_was_not_created(cx: &mut TestAppContext) {
+    use super::marking::{Gesture, MENU_TOGGLE_ID};
+    let state = grouped_snapshot(&[session("a"), session("b")], Vec::new());
+    let (mut fake, list, cx) = super::marking_tests::open_list(cx, state);
+    let _ = group_commands(&mut fake);
+    cx.update(|_, cx| {
+        list.update(cx, |list, cx| {
+            list.row_clicked("a", Gesture::Toggle, cx);
+            list.row_clicked("b", Gesture::Toggle, cx);
+        })
+    });
+    test_support::settle(cx);
+    test_support::click(cx, MENU_TOGGLE_ID);
+    test_support::click(cx, "session-marked-menu-group");
+    test_support::click(cx, "session-marked-menu-group-new");
+    cx.update(|_, cx| {
+        let operations = session::current_operations(cx).expect("the premise: a connected helm");
+        operations.update(cx, |operations, cx| {
+            let key = OpKey::new_session_group();
+            operations.hold(&key, Work::SessionGroup, cx)
+        })
+    })
+    .expect("the premise: no other group was being made");
+    test_support::keys(cx, "w o r k enter");
+    assert!(group_commands(&mut fake).is_empty());
+    assert!(drawn(cx, "rename-field"));
+    assert_eq!(
+        label_of(cx, "rename-refusal").as_deref(),
+        Some("Not created: another operation was in progress. Try again.")
+    );
+    test_support::keys(cx, "escape");
+    assert!(drawn(cx, MENU_TOGGLE_ID), "both sessions are still marked");
 }
 
 /// Why this matters: a move of several marked sessions sends one request at a time, so the later ones wait. The user has

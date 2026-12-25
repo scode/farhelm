@@ -510,16 +510,15 @@ pub(crate) fn command(
     ))
 }
 
-/// Send `key`'s Restart with `stop_if_running` through the operation store and start its wait's clock. A session that
-/// already has a request in flight sends nothing, and nothing is sent while a host change is in flight
-/// ([`menu::refuse_for_host_change`]).
+/// Send `key`'s Restart with `stop_if_running` through the operation store and start its wait's clock. Nothing is sent for
+/// a session that already has a request in flight ([`super::bulk::not_sent`]) or while a host change is in flight
+/// ([`menu::refuse_for_host_change`]), and the row says which.
 pub(crate) fn send(key: &str, stop_if_running: bool, cx: &mut App) {
     if menu::refuse_for_host_change(key, Work::Restart, cx) {
         return;
     }
-    match start(key, stop_if_running, false, |_| {}, cx) {
-        Ok(()) | Err(NotStarted::Retired | NotStarted::Path(_)) => {}
-        Err(refused) => tracing::debug!(?refused, "a Restart was not sent"),
+    if let Err(refused) = start(key, stop_if_running, false, |_| {}, cx) {
+        super::bulk::not_sent(key, Work::Restart, "Restart", refused, cx);
     }
 }
 

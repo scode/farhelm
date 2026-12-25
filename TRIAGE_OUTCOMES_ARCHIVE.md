@@ -69840,3 +69840,30 @@ Entries are appended in the order they graduate and are otherwise kept as they w
 - Execution: Fixed as decided. Change `xrztmpszwomq`, bookmark
   `plan/bulk-actions-cover-what-you-see/05-group-move-hidden`,
   [#6312](https://github.com/scode/farhelm/pull/6312/changes).
+
+## drag-under-question-drops-confirmed-action.md
+
+- Outcome: `fix code`
+- Assessment: While dragging a session with the mouse, you open its Delete, Stop, Replace, Restart or Rename by
+  keyboard, let go of the mouse, and confirm. The dialog closes as if it had worked, but nothing was deleted, stopped or
+  restarted. In Rename, Save simply does nothing. Confirmed. Checked on main (`230cbcdb1`) by reading the code, not
+  reproduced. delete.rs:396-400 and environment_delete.rs:236-238 only write a debug log when the session's key is busy;
+  confirming() has already closed the prompt. rename.rs save() likewise only logs `not_started`. `menu::refused`
+  (menu.rs:825-831) does not include a live drag. `cancel_drag` has two callers, both voice Escape paths
+  (actions.rs:801, 820), so opening a dialog leaves the drag alive, and pin_drag.rs `watch` receives the release over
+  any layer. R-08Z5Q says an open question must 'show a refusal if the operation cannot proceed' and that silently
+  dropping the answer 'would look like success'. Not verified: Stop, Replace and Restart's own log lines were not
+  re-read line by line. Nothing was run. Bucket: `other`. `other` is right: nothing is destroyed and a second try works.
+- Decision: One question settled 55 findings: "Should an action that fails, is refused or is dropped always say so where
+  you are looking?" The maintainer chose "Fix them all" on 2026-12-24: Whatever was dropped or refused is reported where
+  you acted, or in the notifications if you have moved on. A download goes on when you switch sessions, and the
+  notifications say when it is done. For this finding that means `fix code`. In their feedback on the council's opinion,
+  which doesn't change the scope, they added: "The only reason not to fix any such things would be a rarity/consequence
+  versus extreme complexity tradeoff."
+- Completion criteria: Two shapes: end a live drag when a dialog opens, which removes this route for every action in one
+  place but changes the behavior accepted on 2026-11-21; or show 'not started, another operation was in progress. Try
+  again.' on the row (and in Rename) whenever a confirmed action finds the session busy. The second also covers routes
+  nobody has found yet. About 80 lines, tests included.
+- Execution: Fixed as decided. Change `knyomozqvxqr`, bookmark
+  `plan/bulk-actions-cover-what-you-see/06-refused-after-confirm`,
+  [#6313](https://github.com/scode/farhelm/pull/6313/changes).

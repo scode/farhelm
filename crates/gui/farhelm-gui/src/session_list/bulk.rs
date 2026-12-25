@@ -108,10 +108,10 @@
 //!   press, or from the question's answer, however late its turn comes. The batch clears its own targets' marks when it
 //!   finishes, as Stop's and Delete's do; a row it left out keeps its mark.
 //!
-//! **The not-started line.** A bulk action that skips a busy row leaves "<action>: not started, " and the operation store's
-//! shared reason on the row ([`not_started`]), in the store's slot for the session, so the row, its menu, and the open
-//! session's header and card draw it as any other line of the session's ([`super::outcome`]), and the session's next
-//! operation clears it.
+//! **The not-started line.** A bulk action that skips a busy row, or an action on one session that finds it busy once
+//! it is confirmed, leaves "<action>: not started, " and the operation store's shared reason on the row
+//! ([`not_started`]), in the store's slot for the session, so the row, its menu, and the open session's header and card
+//! draw it as any other line of the session's ([`super::outcome`]), and the session's next operation clears it.
 //!
 //! **Environment sessions** (a session in its own Tensorlake sandbox or Podman container,
 //! [`super::environment_delete`]). Ported from the old `list/lifecycle.rs` (`sends_delete`, `delete_requests`,
@@ -178,26 +178,41 @@ use crate::theme::{self, metrics};
 
 // ---- The not-started line --------------------------------------------------------------------------------------------
 
-/// Leave `key`'s row the line saying a bulk action skipped it: "not started, " and the operation store's shared reason
-/// ([`NotStarted::BUSY_REASON`]), recorded as `work`, the work the action would have sent (a pin, a seen toggle, a
-/// Stop, a Delete), so the row's line leads with that work's ordinary name ([`super::outcome`]). A work whose line
-/// shows the helm's words alone (a Delete's) gets `label` as its name instead. Nothing is recorded while the window is
-/// inert.
+/// Leave `key`'s row the line saying that an action the user took sent nothing for it: "not started, " and the operation
+/// store's shared reason ([`NotStarted::BUSY_REASON`]), recorded as `work`, the work the action would have sent (a pin,
+/// a seen toggle, a Stop, a Delete), so the row's line leads with that work's ordinary name ([`super::outcome`]). A
+/// work whose line shows the helm's words alone (a Delete's) gets `label` as its name instead. Nothing is recorded
+/// while the window is inert. A bulk action uses it for the rows it skipped, and an action on one session for an answer
+/// it couldn't carry out ([`not_sent`]).
 ///
-/// A session whose environment is being deleted was skipped for that, not for another operation, so its line gives
+/// A session whose environment is being deleted was refused for that, not for another operation, so its line gives
 /// that reason alone after the name ([`super::environment::deleting_reason`]), as the old batch's "Delete: <reason>"
 /// did: "another operation was in progress. Try again." would be false there, and trying again cannot help.
 ///
 /// The line is recorded even while the request that refused the action is still in flight, which
 /// [`crate::operations::Operations::note`] otherwise warns against: here outliving that request is the point, since the
-/// bulk action still did not happen once the request settles, and a refusal it settles with replaces the line, as a
-/// later error replaced the old app's row error.
+/// action still did not happen once the request settles, and a refusal it settles with replaces the line, as a later
+/// error replaced the old app's row error.
 pub(super) fn not_started(key: &str, work: Work, label: &str, cx: &mut App) {
     let reason = match super::environment::deleting_reason(key, cx) {
         Some(reason) => reason.to_owned(),
         None => format!("not started, {}", NotStarted::BUSY_REASON),
     };
     leave_line(key, work, label, &reason, cx);
+}
+
+/// Report that the user's own action on one session was `refused` by the operation store. A confirmed question has closed
+/// by now, so a log line alone would look as if the action had worked (R-08Z5Q). The controls refuse a busy session
+/// before they ask, but work can still start while the question is open: a drag begun before it, released over it, sends
+/// its move.
+///
+/// Only a busy session gets the line ([`not_started`]). The store's other refusals mean an inert window, which every
+/// control already shows, and a key no helm serves.
+pub(super) fn not_sent(key: &str, work: Work, label: &str, refused: NotStarted, cx: &mut App) {
+    tracing::debug!(?refused, label, "a session's action was not sent");
+    if let NotStarted::Busy(_) = refused {
+        not_started(key, work, label, cx);
+    }
 }
 
 /// Why a queued environment Delete was not sent after an earlier one into the same environment met the helm's 504

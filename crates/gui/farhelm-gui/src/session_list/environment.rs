@@ -87,8 +87,9 @@ use gpui::{AnyWindowHandle, App, BorrowAppContext as _, Global, Window};
 use serde_json::json;
 
 use super::availability::SessionAction;
+use super::bulk_environment::work;
 use super::status::HostLookup;
-use super::{menu, outcome};
+use super::{bulk, menu, outcome};
 use crate::components::{HoverHelp, Tier};
 use crate::environment_ui::{ProviderUi, StopTarget, target_label};
 use crate::hosts::identity::phase;
@@ -791,12 +792,22 @@ pub(crate) fn resume_command(host: i64) -> Result<Command, PathError> {
     ))
 }
 
-/// Send `asked` through the operation store on its session's key. A session with a request in flight sends nothing.
+/// Leave `asked`'s session the line that says why its action went no further ([`bulk::leave_line`]).
+fn explain(asked: &Asked, reason: &str, cx: &mut App) {
+    let verb = asked.verb;
+    bulk::leave_line(&asked.key, work(verb), verb.name(), reason, cx);
+}
+
+/// Send `asked` through the operation store on its session's key. Nothing is sent for a session with a request in flight
+/// or on a host that a launch or a change of its own rules out now ([`lifecycle_refusal`]), and its row says which: a
+/// question may have been confirmed long after it opened.
 fn send(asked: Asked, cx: &mut App) {
-    if lifecycle_refusal(asked.host, cx).is_some() {
+    if let Some(refusal) = lifecycle_refusal(asked.host, cx) {
+        explain(&asked, refusal, cx);
         return;
     }
     let command = command(&asked);
+    let (key, verb) = (asked.key.clone(), asked.verb);
     match super::start_request(
         &OpKey::session(&asked.key),
         command,
@@ -809,7 +820,7 @@ fn send(asked: Asked, cx: &mut App) {
         Err(NotStarted::Path(_)) => {
             tracing::warn!("an environment request whose ids cannot be path segments was not sent");
         }
-        Err(refused) => tracing::debug!(?refused, "an environment request was not sent"),
+        Err(refused) => bulk::not_sent(&key, work(verb), verb.name(), refused, cx),
     }
 }
 

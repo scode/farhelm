@@ -23,12 +23,13 @@
 //!   Replace, Restart, seen-toggle, pin or move line carries its operation's name in front of the words, as that slot
 //!   did, and a Rename or Delete refusal shows the words alone, as before. The open session's header shows the same
 //!   line below its top row ([`pane_line`]), as the old header's error lines did.
-//! - **A bulk action's not-started line is one of them.** A marked row a bulk action skipped because its commands were
-//!   refused says so ("Pin: not started, …", "Delete: not started, …"), and [`super::bulk`] records that line in the
-//!   same slot with [`crate::operations::Operations::note`], so it lasts until the session's next operation starts and a
-//!   refusal the busy request settles with replaces it, as the old app's one error slot did. When bulk Stop
-//!   excludes a session with a Stop and suspend notice or recovery offer, its explanation shares that line
-//!   and its lifetime. The earlier outcome still determines the ink and the action offered.
+//! - **A not-started line is one of them.** A marked row a bulk action skipped because its commands were refused says
+//!   so ("Pin: not started, …", "Delete: not started, …"), and so does a session whose own confirmed action found it
+//!   busy. [`super::bulk`] records that line in the same slot with [`crate::operations::Operations::note`], so it lasts
+//!   until the session's next operation starts and a refusal the busy request settles with replaces it, as the old
+//!   app's one error slot did. When bulk Stop excludes a session with a Stop and suspend notice or recovery offer, or a
+//!   Suspend of such a session sends nothing, the explanation shares that line and its lifetime. The earlier outcome
+//!   still determines the ink and the action offered.
 //! - **The wait clock is the ticker's, never a timer of its own.** One clock serves Replace and Restart, the two
 //!   requests R-4WWSV and R-N3XXK give this line, and a session has at most one, since it has at most one request in
 //!   flight. A [`ticker::after`] deadline shows the line two seconds after the request; from then the line counts the

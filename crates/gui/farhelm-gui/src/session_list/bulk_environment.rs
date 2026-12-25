@@ -391,7 +391,7 @@ impl Group<'_> {
 }
 
 /// Holds, progress, refusals and settlement all describe the same operation.
-fn work(verb: Verb) -> Work {
+pub(super) fn work(verb: Verb) -> Work {
     match verb {
         Verb::Suspend => Work::Suspend,
         Verb::Resume => Work::Resume,

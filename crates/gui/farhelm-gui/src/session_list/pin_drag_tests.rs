@@ -28,7 +28,7 @@ use super::menu_tests::{drawn, label_of, push, snapshot};
 use super::pin_drag::{GRIP_HELP, GRIP_LABEL};
 use super::pins_tests::away;
 use super::tests::{acknowledge_commands, change, listing_meta, open_main, row_order, session};
-use crate::actions::RENAME_SESSION_CHORD;
+use crate::actions::{DELETE_SESSION_CHORD, RENAME_SESSION_CHORD};
 use crate::test_support::{self, focused_id, frame};
 
 // ---- Fixtures and helpers ------------------------------------------------------------------------------------------
@@ -986,6 +986,49 @@ fn the_apps_shortcuts_still_act_during_a_drag(cx: &mut TestAppContext) {
     drag_to(cx, beside);
     release(cx, beside);
     assert!(sent(&mut fake).is_empty());
+}
+
+/// Why this matters: a drag goes on under a question the keyboard opened, and its release sends a move. The question's
+/// answer then found the session busy, and closed as if it had worked (R-08Z5Q).
+///
+/// Specified: with open pin a dragged to c's top, the Delete shortcut asks about a. The release sends the move, whose
+/// answer is held. Confirm sends no Delete and a's row says it wasn't started, which stays once the move succeeds.
+#[gpui::test]
+fn a_delete_confirmed_after_a_drop_under_its_question_says_it_was_not_started(
+    cx: &mut TestAppContext,
+) {
+    let (mut fake, cx) = open_main(cx, three_pins());
+    away(cx);
+    sent(&mut fake);
+    press_grip(cx, "a");
+    let target = near_top(cx, "c");
+    drag_to(cx, target);
+    assert!(
+        drawn(cx, "session-pin-drop-c:before"),
+        "the premise: a drag"
+    );
+    test_support::keys(cx, DELETE_SESSION_CHORD);
+    assert!(drawn(cx, "prompt"), "the premise: Delete asks");
+    release(cx, target);
+    let commands = fake.commands();
+    let [held] = commands.as_slice() else {
+        panic!("one move and nothing else: {commands:?}");
+    };
+    assert_eq!(held.path, "/api/sessions/a/pin-order");
+
+    test_support::click(cx, "prompt-confirm");
+    test_support::settle(cx);
+    assert!(!any_layer(cx));
+    assert!(fake.commands().is_empty(), "no Delete");
+    let line = Some("Delete: not started, another operation was in progress. Try again.");
+    assert_eq!(label_of(cx, "session-outcome-a").as_deref(), line);
+    fake.reply(held.id, 200, None);
+    test_support::settle(cx);
+    assert_eq!(
+        label_of(cx, "session-outcome-a").as_deref(),
+        line,
+        "the move's success doesn't take back that Delete was dropped"
+    );
 }
 
 /// R-7PYY6: "Escape ... cancels", whatever holds focus, as the old document-level listener had it. A press on the grip

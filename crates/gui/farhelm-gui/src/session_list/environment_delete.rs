@@ -223,16 +223,18 @@ pub(crate) fn command(
 
 /// Send the environment Delete `frozen` holds through the operation store, on its session's key, and settle it
 /// ([`settle`]) with `again` as the way to ask the whole lane if the helm answers "unasked". Nothing is sent for a
-/// session with a request in flight or whose environment is being deleted now.
+/// session with a request in flight or whose environment is being deleted now, and its row says which.
 pub(super) fn send(frozen: Frozen, again: Option<AskAgain>, cx: &mut App) {
     if frozen.environment.is_none() {
         return;
     }
-    if environment::deleting_reason(&frozen.key, cx).is_some() {
+    let key = frozen.key.clone();
+    if environment::deleting_reason(&key, cx).is_some() {
+        super::bulk::not_started(&key, Work::EnvironmentDelete, "Delete", cx);
         return;
     }
     if let Err(refused) = start(frozen, again, |_, _| {}, cx) {
-        tracing::debug!(?refused, "an environment Delete was not sent");
+        super::bulk::not_sent(&key, Work::EnvironmentDelete, "Delete", refused, cx);
     }
 }
 

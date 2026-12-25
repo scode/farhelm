@@ -396,9 +396,10 @@ pub(super) fn send_after_yolo_question(
     send_as(key, sent, guarded, window, cx);
 }
 
-/// Send `key`'s Replace as `sent` says, unless a host change is in flight ([`menu::refuse_for_host_change`], which says
-/// so on the session). A YOLO question's permanent answer confirmed then has already written its host's setting, which
-/// stays written while the Replace waits for the user to ask again.
+/// Send `key`'s Replace as `sent` says, unless a host change is in flight ([`menu::refuse_for_host_change`]) or the
+/// session has other work in flight ([`super::bulk::not_sent`]). Both say so on the session. A YOLO question's
+/// permanent answer confirmed then has already written its host's setting, which stays written while the Replace waits
+/// for the user to ask again.
 fn send_as(
     key: &str,
     sent: Sent,
@@ -409,9 +410,8 @@ fn send_as(
     if menu::refuse_for_host_change(key, Work::Replace, cx) {
         return;
     }
-    match start_sent(key, sent, with, window, |_| {}, cx) {
-        Ok(()) | Err(NotStarted::Retired | NotStarted::Path(_)) => {}
-        Err(refused) => tracing::debug!(?refused, "a Replace was not sent"),
+    if let Err(refused) = start_sent(key, sent, with, window, |_| {}, cx) {
+        super::bulk::not_sent(key, Work::Replace, "Replace", refused, cx);
     }
 }
 
