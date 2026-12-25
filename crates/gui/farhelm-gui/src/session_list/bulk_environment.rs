@@ -10,7 +10,7 @@ mod dispatch;
 use farhelm_helm_client::Collections;
 use farhelm_proto::{
     HostStopSessionTarget, SessionStopRequest,
-    ui_channel::{Availability, Collection, HostView, SessionRow},
+    ui_channel::{HostView, SessionRow},
 };
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, EntityId, FontWeight, IntoElement,
@@ -27,7 +27,7 @@ use super::{
     availability::Blocker,
     bulk::{self, BulkQuestion, Status},
     environment::{self, Environment, HostActivity, StopDisposition, Verb},
-    menu, retired, stop,
+    marking, menu, retired, stop,
 };
 use crate::{
     components::{HoverHelp, Tier},
@@ -400,25 +400,13 @@ struct Checking {
 }
 
 impl SessionList {
-    /// Check the marks and both views of the filter. A push can arrive before the next frame,
-    /// and the helm can carry an open session outside the order it serves for the current query.
+    /// Keep the rows still marked and still in the list ([`SessionList::shown_now`]).
     fn still_shown(&mut self, action: &mut DrawnEnvAction, collections: &Collections, cx: &App) {
-        let shown = self.marking.shown();
-        let current = self.current.current(cx);
-        let Some(meta) = collections
-            .meta(Collection::Sessions)
-            .filter(|meta| !current.hosts_shown && meta.availability == Availability::Available)
-        else {
-            action.rows.clear();
-            return;
-        };
-        let visible: HashSet<_> = meta.order.iter().collect();
-        let marked: HashSet<_> = shown.iter().collect();
-        action.rows.retain(|row| {
-            visible.contains(&row.key)
-                && marked.contains(&row.key)
-                && current.marks.contains(&row.key)
-        });
+        let shown = self.shown_now(collections, cx);
+        let marks = &self.current.current(cx).marks;
+        action
+            .rows
+            .retain(|row| marking::still_marked(&row.key, &shown, marks));
     }
 
     /// What `drawn` still authorizes now. Rows that are no longer marked or shown are dropped. Rows that may no longer

@@ -27,14 +27,17 @@ use super::environment_tests::{
 };
 use super::host_rail::tests::{filtered, hover_help};
 use super::marking::{CLEAR_ID, COUNT_ID, MENU_ID, MENU_TOGGLE_ID};
-use super::marking_tests::{click_with, count, ctrl, fleet, requests, rows, start_rename, stored};
+use super::marking_tests::{
+    click_with, count, ctrl, ctrl_click_before_redraw, fleet, requests, rows, start_rename, stored,
+};
 use super::menu_tests::{any_layer, drawn, ended, entry, label_of, push, snapshot};
 use super::pins_tests::away;
 use super::retired_tests::retired;
 use super::row_tests::texts_within;
 use super::status::{self, Live};
 use super::tests::{
-    Fixture, change, listing_meta, painted_frame as texts, preferences_state, selected, session,
+    Fixture, carrying, change, listing_meta, painted_frame as texts, preferences_state, selected,
+    session,
 };
 use crate::components::Role;
 use crate::environment_ui::ProviderUi;
@@ -1079,6 +1082,111 @@ fn a_left_out_sessions_tabs_do_not_make_a_bulk_delete_ask(cx: &mut TestAppContex
         label_of(cx, "session-outcome-a").as_deref(),
         Some("Delete: This session's sandbox is being deleted, so its actions are unavailable")
     );
+}
+
+/// Why this matters: a user who unmarks a session and at once presses Delete has just said to leave that session out,
+/// and both can be handled before the bar is drawn again. A Delete cannot be taken back. A session left out has no say
+/// in whether to ask either: the question the user turned off would come back over rows that need none (R-PAD9D).
+/// Specified: with Skip on, a (one tab, so its Delete asks) and b (no tabs) marked, a unmarked and Delete pressed
+/// within one frame, nothing asks and only b's Delete goes; with a alone marked and unmarked the same way, the press
+/// asks nothing and sends nothing.
+#[gpui::test]
+fn a_session_unmarked_just_before_a_bulk_delete_is_left_out(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) =
+        open_list(cx, snapshot(&[(session("a"), 1), (session("b"), 0)], true));
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    assert_eq!(count(cx).as_deref(), Some("2 marked"), "the premise");
+    show_next_frame(cx);
+    let button = test_support::center(cx, DELETE_ID);
+    let row = test_support::center(cx, "session-row-a");
+    cx.update(|window, cx| {
+        ctrl_click_before_redraw(row, window, cx);
+        test_support::click_before_redraw(button, window, cx);
+    });
+    test_support::settle(cx);
+    assert!(!drawn(cx, "prompt"), "a's tab is not at stake");
+    let (deletes, others) = lifecycle(fake.commands());
+    assert_eq!(
+        owned(&deletes),
+        [delete("/api/sessions/b?refuse_if_tabs_open=true")]
+    );
+    answer(&mut fake, &others);
+    fake.reply(deletes[0].id, 409, Some(json!("refused")));
+    test_support::settle(cx);
+
+    mark(cx, &["session-row-a"]);
+    assert_eq!(count(cx).as_deref(), Some("1 marked"), "the premise");
+    show_next_frame(cx);
+    let button = test_support::center(cx, DELETE_ID);
+    let row = test_support::center(cx, "session-row-a");
+    cx.update(|window, cx| {
+        ctrl_click_before_redraw(row, window, cx);
+        test_support::click_before_redraw(button, window, cx);
+    });
+    test_support::settle(cx);
+    assert!(!drawn(cx, "prompt"));
+    assert!(lifecycle(fake.commands()).0.is_empty());
+}
+
+/// Why this matters: a bulk action covers the marked sessions the user sees (R-PTEYX), and the list can lose one, to a
+/// filter for example, before the bar is drawn again. The open session is the case a check of the store would miss:
+/// the helm goes on sending it while the list leaves it out. Specified: with a (open) and b marked, a push that keeps a
+/// but no longer lists it, and Delete pressed before the next frame, only b's Delete goes, and nothing asks about a's
+/// tab.
+#[gpui::test]
+fn a_session_the_list_just_lost_is_left_out_of_a_bulk_delete(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) =
+        open_list(cx, snapshot(&[(session("a"), 1), (session("b"), 0)], true));
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    assert_eq!(count(cx).as_deref(), Some("2 marked"), "the premise");
+    show_next_frame(cx);
+    let button = test_support::center(cx, DELETE_ID);
+    let meta = carrying(listing_meta(&["b"], 2, false), "a");
+    let hidden = farhelm_helm_client::collections::decode_changes(change(meta, &[], &[])).unwrap();
+    cx.update(|window, cx| {
+        let store = crate::session::current_store(cx).unwrap();
+        store.update(cx, |store, cx| store.apply(&hidden, cx));
+        test_support::click_before_redraw(button, window, cx);
+    });
+    test_support::settle(cx);
+    assert!(!drawn(cx, "prompt"));
+    assert_eq!(
+        owned(&lifecycle(fake.commands()).0),
+        [delete("/api/sessions/b?refuse_if_tabs_open=true")]
+    );
+}
+
+/// Why this matters: the question's Confirm is the press that really deletes, so it must drop a session the list has just
+/// lost as the press that asked does (R-G7ACS). The question itself still names that session, because a listing that
+/// only hides a session never rewords it. Specified: the Delete question about a (open, listing a tab) and b is up; a
+/// push keeps a but no longer lists it, and Confirm is pressed before the next frame; only b's Delete goes.
+#[gpui::test]
+fn a_session_the_list_just_lost_is_left_out_of_a_confirmed_bulk_delete(cx: &mut TestAppContext) {
+    let (mut fake, _list, cx) =
+        open_list(cx, snapshot(&[(session("a"), 1), (session("b"), 0)], true));
+    requests(&mut fake);
+    mark(cx, &["session-row-a", "session-row-b"]);
+    test_support::click(cx, DELETE_ID);
+    test_support::settle(cx);
+    assert!(drawn(cx, "prompt"), "the premise: a's tab makes it ask");
+    show_next_frame(cx);
+    let confirm = test_support::center(cx, "prompt-confirm");
+    let meta = carrying(listing_meta(&["b"], 2, false), "a");
+    let hidden = farhelm_helm_client::collections::decode_changes(change(meta, &[], &[])).unwrap();
+    cx.update(|window, cx| {
+        let store = crate::session::current_store(cx).unwrap();
+        store.update(cx, |store, cx| store.apply(&hidden, cx));
+        test_support::click_before_redraw(confirm, window, cx);
+    });
+    test_support::settle(cx);
+    let (deletes, _) = lifecycle(fake.commands());
+    let paths: Vec<&str> = deletes
+        .iter()
+        .map(|command| command.path.split('?').next().unwrap())
+        .collect();
+    assert_eq!(paths, ["/api/sessions/b"]);
 }
 
 /// A preference update can arrive before the window shows it. Stop on the presented bar still needs the confirmation

@@ -75,10 +75,6 @@ consequences.
   is replayed as a click at the control's center, so for a covered or scrolled-away control it can allow an agent's
   request or delete a trashed folder (`vendor/gpui/src/window.rs:8329`; overlaps calculated).
 
-- [`bulk-action-hits-session-just-unmarked.md`](bulk-action-hits-session-just-unmarked.md) — `bulk_lifecycle` and
-  `bulk_start` (`session_list/bulk.rs:1047`, `:1384`) skip the still-marked check that Confirm makes, so an unasked
-  Delete can remove a session unmarked just before (`R-5NHH8` may accept it; borderline).
-
 - [`sent-dictation-lost-on-quick-switch.md`](sent-dictation-lost-on-quick-switch.md) — Switching session or tab right
   after Send, before the recorder hands over its last audio, silently discards the whole dictated prompt
   (`voice/controller.rs:521`; `R-MC1DX` and `R-D30DP` against `R-2P4J5`).
