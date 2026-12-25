@@ -579,58 +579,102 @@ function." and "A message is tied to what it is about and goes away with it." Th
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-25 (claim afbcc2).
+### 2026-12-25: answer to a blocked question
 
-### What is done
+The question, as the executor put it:
 
-This plan corrects messages in Settings that are untrue or stay too long, and stops Settings from pulling you back to a
-page while you are doing something else. It settles eleven review findings. Everything is built, tested and reviewed, in
-eight draft pull requests: [#6540](https://github.com/scode/farhelm/pull/6540/changes),
-[#6542](https://github.com/scode/farhelm/pull/6542/changes),
-[#6544](https://github.com/scode/farhelm/pull/6544/changes),
-[#6546](https://github.com/scode/farhelm/pull/6546/changes),
-[#6547](https://github.com/scode/farhelm/pull/6547/changes),
-[#6548](https://github.com/scode/farhelm/pull/6548/changes), [#6549](https://github.com/scode/farhelm/pull/6549/changes)
-and [#6550](https://github.com/scode/farhelm/pull/6550/changes).
+> Blocked on 2026-12-25 (claim afbcc2).
+>
+> ### What is done
+>
+> This plan corrects messages in Settings that are untrue or stay too long, and stops Settings from pulling you back to
+> a page while you are doing something else. It settles eleven review findings. Everything is built, tested and
+> reviewed, in eight draft pull requests: [#6540](https://github.com/scode/farhelm/pull/6540/changes),
+> [#6542](https://github.com/scode/farhelm/pull/6542/changes),
+> [#6544](https://github.com/scode/farhelm/pull/6544/changes),
+> [#6546](https://github.com/scode/farhelm/pull/6546/changes),
+> [#6547](https://github.com/scode/farhelm/pull/6547/changes),
+> [#6548](https://github.com/scode/farhelm/pull/6548/changes),
+> [#6549](https://github.com/scode/farhelm/pull/6549/changes) and
+> [#6550](https://github.com/scode/farhelm/pull/6550/changes).
+>
+> One step is left that this run can't do itself: the review of the wording.
+>
+> For your information, not questions, two things about the fix that hides an outdated key result:
+>
+> - It has 106 changed lines, 84 added and 22 removed. Its triage entry says to stop if it goes over about 100. I read
+>   106 as about 100 and carried on.
+> - It adds one rare case where Settings stays open without a reason. You start a Tensorlake key Test, save a key on the
+>   other page while it runs, and press Close. If the Test then fails and the save succeeds, Settings stays open, but
+>   the Test's error is already hidden because the key has changed. A fix would go well past the size limit. The plan
+>   `host-commands-do-not-wait`, which has not landed yet, makes the case impossible.
+>
+> ### Question: how should the wording review be settled?
+>
+> Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
+> reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed
+> out on the machine this plan ran on, and signing in needs your account.
+>
+> These are the new or changed texts:
+>
+> - The footer of the Notifications page: "Sounds and announcements save right away. Blocked agents and ntfy alerts wait
+>   for Save." It used to say "Switches save right away. Form changes wait for Save.", which isn't true for the switches
+>   of Blocked agents and ntfy alerts.
+> - "Deleting…" in a credential's form while the credential is being deleted. It used to say "Saving…".
+> - A red "!" beside Checkouts in the list of Settings pages, when a folder or post-clone command could not be saved
+>   after you had moved on, until you look at the page. Its help says "A save on this page failed. Open it to see why.",
+>   and a screen reader hears "save failed" with the page's name.
+>
+> The Checkouts page also loses its remark that changes from the command line or an agent show there right away. That
+> was untrue, and nothing replaces it.
+>
+> 1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer** (recommended).
+>    The range is `8387deba94bf161bece116c65ce1bf72042bfaaa..ea47813070e1538a094c086880588f67c1e29dc5`. Earlier plans
+>    that stopped for this reason were settled this way, on the machine of the agent that lands the plans. The next
+>    agent to take this plan applies the findings and delivers. It needs nothing from you while that machine is signed
+>    in, and one sign-in to Antigravity otherwise.
+> 2. **Accept the texts as they are, for this plan only.** The next agent delivers without the review, and the report
+>    says so. The risk is small: there are three short texts, and the code and rule reviews found nothing untrue in
+>    them.
+>
+> If no machine is signed in and that can't change soon, take the second.
 
-One step is left that this run can't do itself: the review of the wording.
+The maintainer's answer:
 
-For your information, not questions, two things about the fix that hides an outdated key result:
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". If the maintainer later decides differently, that is a follow-up, not a reason to stop this plan.
 
-- It has 106 changed lines, 84 added and 22 removed. Its triage entry says to stop if it goes over about 100. I read 106
-  as about 100 and carried on.
-- It adds one rare case where Settings stays open without a reason. You start a Tensorlake key Test, save a key on the
-  other page while it runs, and press Close. If the Test then fails and the save succeeds, Settings stays open, but the
-  Test's error is already hidden because the key has changed. A fix would go well past the size limit. The plan
-  `host-commands-do-not-wait`, which has not landed yet, makes the case impossible.
+**The answer is the first option. The wording review is done, so nobody has to sign in for this plan, and nothing is
+waived.** The landing monitor's machine is signed in to Antigravity. The monitor ran the review there as
+`.agents/user-facing-text-review.md` requires: on `gemini-4-neon` at `high` effort, over the whole stack as pushed
+(`8387deba94..ea47813070`, #6540, #6542, #6544 and #6546 to #6550). Its findings follow in full. The list below says
+which to take. Keep the meaning, and say in the report which ones you took and who ran the review.
 
-### Question: how should the wording review be settled?
+- Don't run the review again, unless you change user-visible wording beyond these findings. If you have to and
+  Antigravity is signed out where you are, block again and name the changed sentences.
+- There is one finding. Take it. Applying it needs no second wording review.
+- If the mark can only ever appear beside Checkouts today, a plain sentence that names Checkouts is enough.
+- 106 changed lines for the fix that hides an outdated key result count as "about 100". Keep saying so in the report, as
+  you do now.
+- The rare case where Settings stays open without a reason can stay as it is. `host-commands-do-not-wait` is finished
+  and waits to land, so keep the case in the report, with that plan as the one that ends it.
+- Where a rule, a test, a changelog draft or a reference picture quotes a sentence you change, change it too. The rules'
+  meaning stays as it is.
+- Then rerun the tests that quote the messages and deliver.
 
-Every plan that changes text a user sees gets one last review of that wording. The repository's rules allow only one
-reviewer for it, Gemini Neon through the Antigravity command line tool, and forbid a substitute. That tool is signed out
-on the machine this plan ran on, and signing in needs your account.
+### Findings
 
-These are the new or changed texts:
-
-- The footer of the Notifications page: "Sounds and announcements save right away. Blocked agents and ntfy alerts wait
-  for Save." It used to say "Switches save right away. Form changes wait for Save.", which isn't true for the switches
-  of Blocked agents and ntfy alerts.
-- "Deleting…" in a credential's form while the credential is being deleted. It used to say "Saving…".
-- A red "!" beside Checkouts in the list of Settings pages, when a folder or post-clone command could not be saved after
-  you had moved on, until you look at the page. Its help says "A save on this page failed. Open it to see why.", and a
-  screen reader hears "save failed" with the page's name.
-
-The Checkouts page also loses its remark that changes from the command line or an agent show there right away. That was
-untrue, and nothing replaces it.
-
-1. **Run the review on a machine where Antigravity is signed in, and give its findings in the answer** (recommended).
-   The range is `8387deba94bf161bece116c65ce1bf72042bfaaa..ea47813070e1538a094c086880588f67c1e29dc5`. Earlier plans that
-   stopped for this reason were settled this way, on the machine of the agent that lands the plans. The next agent to
-   take this plan applies the findings and delivers. It needs nothing from you while that machine is signed in, and one
-   sign-in to Antigravity otherwise.
-2. **Accept the texts as they are, for this plan only.** The next agent delivers without the review, and the report says
-   so. The risk is small: there are three short texts, and the code and rule reviews found nothing untrue in them.
-
-If no machine is signed in and that can't change soon, take the second.
+- **Location**: `crates/gui/farhelm-gui/src/settings/frame.rs:411`
+  (`Settings -> navigation sidebar -> row marked with !`)
+  - **Before**: `"A save on this page failed. Open it to see why."`
+  - **After**: `"A save on the {label} page failed. Open it to see why."` (for Checkouts:
+    `"A save on the Checkouts page failed. Open it to see why."`; for `Section::CustomAgent`, compose with
+    `HostSentence` like `Section::nav_help` in `crates/gui/farhelm-gui/src/settings/custom_agents.rs:67-76` so a custom
+    agent's name stays escaped)
+  - **Why**: Surface accuracy — this hover help sits on a closed page's row in the sidebar list while another page or
+    search results are open beside it, so `"on this page"` clashes with `"Open it"` and with the footer's
+    `"on this page"` (`crates/gui/farhelm-gui/src/settings/editing.rs:826,844`), which refers to the currently open
+    page; naming the section matches `Section::nav_help` (`"Show {label} settings"`). No spec rule or changelog fragment
+    quotes this tooltip verbatim.
