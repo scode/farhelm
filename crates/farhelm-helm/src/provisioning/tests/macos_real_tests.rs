@@ -194,6 +194,22 @@ impl OwnedMac {
         pid
     }
 
+    /// Return the state directory that uninstall's inspection reads for the
+    /// running job.
+    ///
+    /// `launchctl print` is a diagnostic format, and the reading of its
+    /// `arguments` block was written without a sample. A wrong reading would
+    /// refuse every uninstall of a Mac, so this checks it on a real job.
+    async fn running_state_dir(&self) -> PathBuf {
+        let script = format!(
+            "{}\n[ \"$active\" = active ] || exit 1\nprintf '%s' \"$running_state\"\n",
+            self.job_script()
+        );
+        self.shell(&script, "read the owned supervisor's state directory")
+            .await
+            .into()
+    }
+
     /// Inspect only the four processes the two interactive shells identified.
     /// PID plus start time and command distinguishes survival from reconstruction;
     /// post-replay shell variables separately prove the programs kept their state.
@@ -676,6 +692,7 @@ async fn remote_macos_setup_update_crash_recovery_and_uninstall() {
         let retained = MacTerminals { session: &session.id, tab: &tab.id, nonce: &nonce, identity: &identity, processes: &processes };
         mac_assert_survival(&fixture, &manager, host, retained, "initial setup survival").await;
         assert_eq!(fixture.launchd_exit_timeout().await, "60", "launchd's exit timeout for the set-up job");
+        assert_eq!(fixture.running_state_dir().await, fixture.state, "the folder uninstall compares with the connected supervisor's");
 
         let before_update = fixture.supervisor_pid().await;
         if let Some(update) = &update { *payloads.0.lock().unwrap() = update.clone(); }

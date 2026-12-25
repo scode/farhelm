@@ -402,8 +402,9 @@ rule here that starts "Beyond R-..." adds to that product rule.
 - R-K8PV2: A connected host needs a fresh, untruncated session list (a live round trip, never the cache) with no unended
   session (a directly integrated agent's Error counts until the listing reports its agent ended) and no live tab
   (accepted gap in detail).
-- R-Y1A56: A connected host needs its supervisor service running (the Linux unit or the Mac's loaded job); a supervisor
-  started some other way is refused.
+- R-Y1A56: A connected host needs its supervisor service running (the Linux unit or the Mac's loaded job) on the state
+  directory of the supervisor the helm is connected to; any other case, an unreadable process or directory included, is
+  refused (narrow accepted gap in detail).
 - R-G0382: For a connected host, Uninstall requires the fresh probe to report exactly the recorded identity, a missing
   one included.
 - R-ESM6M: The unit systemd loaded, or the plist launchd loaded, must be the planned service file after home
@@ -1060,9 +1061,16 @@ test:/crates/farhelm-helm/src/provisioning.rs::uninstall_refuses_a_truncated_ses
 ### R-Y1A56: A connected host's service must be running
 
 A connected supervisor whose service is absent was started some other way, and removing its lib directory would leave it
-running from deleted files.
+running from deleted files. If the service runs on another state directory, it is a different supervisor: uninstall
+would stop that one and end sessions it never checked. The service's directory is the one its main process (on a Mac,
+the loaded job) was started with, and the two are compared as the host resolves them, with the home normalization of
+R-F8F56. A service with no running process, or whose directory cannot be read or resolved, is refused.
 
-enforced_by: review
+Accepted gap: a service that is just failing to start on the directory a hand-started supervisor already holds can match
+for a moment.
+
+enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::uninstall_refuses_hosts_whose_removal_farhelm_does_not_own,
+test:macos.rs::inspection_reads_the_running_jobs_state_directory, review
 
 ### R-G0382: The probe must report the recorded identity
 

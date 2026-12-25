@@ -2901,6 +2901,48 @@ impl ProvisioningService {
         .map(resolved)
         .transpose()?
         .expect("the state directory was asked for or reported by default");
+        // The checks above show that some supervisor runs under the service,
+        // not that it is the connected one. An account can have both, for
+        // example after an Update of a host whose supervisor was started by
+        // hand. Uninstall would then stop the service's supervisor, whose
+        // sessions nobody checked, and leave the connected one running from
+        // deleted files (R-Y1A56).
+        if client.is_some() {
+            let connected = state_dir.named.display();
+            let remove_instead = "To stop using this host without uninstalling, choose Remove \
+                                  in this host's menu instead.";
+            match &inspection.running_state_dir {
+                Some(running) if running.canonical.as_ref() == Some(&state_dir.canonical) => {}
+                Some(running) if running.canonical.is_some() => {
+                    return Err(refused(format!(
+                        "The supervisor running under {unit} uses {}, but Farhelm is connected to \
+                         the one using {connected}. Uninstalling would stop the wrong supervisor. \
+                         {remove_instead}",
+                        running.path.display()
+                    )));
+                }
+                Some(running) => {
+                    return Err(refused(format!(
+                        "The supervisor running under {unit} uses {}, but Farhelm can't tell where \
+                         that folder leads, so it can't confirm it is the connected supervisor \
+                         (using {connected}). Fix that folder on the host, then choose Uninstall \
+                         again. {remove_instead}",
+                        running.path.display()
+                    )));
+                }
+                // Also a service between two starts, which counts as running
+                // but has no process, so this doesn't say that one is there.
+                // Nor does it advise waiting: a service file that names no
+                // data folder gets here every time.
+                None => {
+                    return Err(refused(format!(
+                        "Farhelm can't tell which data folder {unit} is using, so it can't confirm \
+                         it is the connected supervisor (using {connected}). Choose Uninstall again. \
+                         {remove_instead}"
+                    )));
+                }
+            }
+        }
         let farhelm = rest.next();
         // A run that failed after removing the lib directory leaves an
         // unconnected host whose registered binary lies in a directory that

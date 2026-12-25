@@ -96,6 +96,15 @@ retired: R-3MZ0B
   alone could have read a denied lookup as absent and skipped the stop; source: third review of PR 1 of plan
   directly-integrated-harnesses-acp.
 
+## Uninstall of a remote host
+
+- 2026-12-24 (R-Y1A56): uninstall used to require only that the service was active and loaded from the planned file, so
+  on an account with a second, hand-started supervisor it could check one supervisor's sessions and stop the other. The
+  maintainer chose to have it compare the state directory of the service's process with the connected supervisor's and
+  refuse on a mismatch, and approved the stricter wording. No sequence that ended live sessions was found; the fix was
+  chosen because uninstall would act on a service it had not checked. Source: triage outcome
+  `uninstall-stops-unmatched-supervisor.md`, planning of `host-uninstall-is-complete`.
+
 ## Testing
 
 - undated (R-NK9MM, R-SVF5R, R-V1DGV): provisioning used to be gated to `ID=ubuntu`; the retired gate existed to forbid
