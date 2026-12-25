@@ -10,7 +10,7 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 - [in-flight 801cf8] `launcher-lists-stay-steady.md` — Keep clicks, Enter and highlights in the launcher's side column and the switcher on the row you chose, and explain refused rows. (after `launch-answers-tell-the-truth.md`)
 - [complete] `tools-spec-lookup.md` — Make the tool that lists the rules for a change stop missing or hiding some of them, with no change to the app.
 - [complete] `tests-end-to-end.md` — Make whole-system tests of uploads, tabs, take-overs, Stop and Delete catch the mistakes they are named after.
-- [complete] `tests-supervisor-store.md` — Repair 15 tests so that mistakes in saved session data or in what Restart brings back are caught before a release.
+- [landing 095720] `tests-supervisor-store.md` — Repair 15 tests so that mistakes in saved session data or in what Restart brings back are caught before a release.
 - [complete] `tests-supervisor-sessions.md` — Make thirteen tests of creating, restarting, stopping and deleting sessions fail when that behavior breaks.
 - [pending] `tests-supervisor-stops.md` — Make the tests of uploads, Delete, cleanup and conversation reports on a host catch the mistakes they are named after. (after `restored-backup-keeps-newer-work.md`, `tests-supervisor-sessions.md`)
 - [in-flight 5ae775] `tests-helm-connections.md` — Make twelve tests of the app's and hosts' connections catch the faults they were written for. (after `config-transfer-is-safe.md`, `ssh-sign-in-completes.md`, `containers-leave-nothing-behind.md`)
