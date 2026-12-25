@@ -1277,10 +1277,6 @@ consequences.
   subtracting JSON envelope headroom, so control-character-heavy events of those kinds exceed `MAX_EVENT_BYTES` and drop
   on checkpoint restore (reply text was fixed).
 
-- [`trailing-r-1p2zg-contradicts-ended-direct-error-delete.md`](trailing-r-1p2zg-contradicts-ended-direct-error-delete.md)
-  — Spec text: `R-1P2ZG` (`service/sweep/CONTRACT.md:385`) still says sandbox/container Error sessions never delete with
-  consent to stop their agent, contradicting `R-399SH` and `R-P529B` for ended direct Errors.
-
 - [`trailing-service-core-manifest-omits-agent-credentials.md`](trailing-service-core-manifest-omits-agent-credentials.md)
   — Spec manifest: `crates/farhelm-supervisor/src/service/core/CONTRACT.md:4` still omits `environments-credentials` and
   `crates/SHARED/agent-credentials.md` participation after `#5366`.
